@@ -113,7 +113,6 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     if (busyRetryRef.current.timer) clearTimeout(busyRetryRef.current.timer)
     busyRetryRef.current = { count: 0, timer: null }
   }
-  const isReturningToRoomRef = useRef(false)
   /** 녹음이 엔진 믹스를 쓰는 중인지 (엔진 정지 시 녹음도 멈춘다: M4) */
   const recordingFromEngineRef = useRef(false)
   /**
@@ -147,11 +146,13 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   const buildJoinMessageRef = useRef(buildJoinMessage)
   buildJoinMessageRef.current = buildJoinMessage
 
+  const actionsRef = useRef<RoomActions | null>(null)
   const { send, clientIdRef, isOpen, restart: restartSignaling, hasAnonResume } = useSignaling({
     onReady: (id, resumed) => onReadyRef.current(id, resumed),
     onMessage: (p) => onMessageRef.current(p),
     onClosed: () => onClosedRef.current(),
     onGaveUp: () => onGaveUpRef.current(),
+    onIdentityLost: () => actionsRef.current?.leaveRoom(),
     isInRoom: () => store.getSnapshot().connection.currentRoomId !== null,
     getJoinMessage: () => buildJoinMessageRef.current(false),
     getRoomId: () => store.getSnapshot().connection.currentRoomId,
@@ -277,6 +278,11 @@ export function RoomProvider({ children }: { children: ReactNode }) {
 
     const leaveRoom = () => {
       const { send: sendMsg, session: s, viewer: v, mixer: m, recording: rec, restartSignaling: restart } = d()
+      // 이미 나왔다(나가기 연타, 나가기 뒤 화면이 내려갈 때의 정리): leave를 다시 보내지 않는다. 연결만 살려 둔다
+      if (conn().currentRoomId === null) {
+        restart()
+        return
+      }
       sendMsg({ type: 'leave' })
       roomPasswordRef.current = null
       joinOnReadyRef.current = 'none'
@@ -372,6 +378,10 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         rejoiningRef.current = false
         // 새 입장 = 새 세션: 폴백 알림을 다시 띄운다
         shownFallbackNoticesRef.current.clear()
+        // 음소거(마스터·내 입력)는 앞 방에서 이어지지 않는다(사용자 결정 2026-12-01). 볼륨·모니터·클릭 설정은 그대로.
+        // 미니 플레이어 복귀·재연결·"다시 입장"은 여기를 지나지 않아 유지된다
+        store.patch('mixer', { masterMuted: false })
+        if (d().session.getState().inputMuted) d().session.setInputMuted(false)
         // 이 연결에서 직접 join을 보낸다 (ready 전이면 큐에 넣었다가 보낸다)
         joinOnReadyRef.current = 'none'
         clearBusyRetry()
@@ -530,30 +540,18 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       deleteRecording: (id) => d().recording.deleteRecording(id),
 
       enterMiniPlayerMode: () => {
-        if (isReturningToRoomRef.current) {
-          isReturningToRoomRef.current = false
-          return
-        }
         if (!conn().currentRoomId) return
         store.patch('miniPlayer', { active: true })
       },
-      exitMiniPlayerMode: () => {
-        store.patch('miniPlayer', { active: false })
-        leaveRoom()
-      },
-      returnToRoom: () => {
-        const roomId = conn().currentRoomId
-        if (!roomId) return null
-        isReturningToRoomRef.current = true
-        store.patch('miniPlayer', { active: false })
-        return roomId
-      },
-      clearMiniPlayerMode: () => {
-        if (store.getSnapshot().miniPlayer.active) isReturningToRoomRef.current = true
-        store.patch('miniPlayer', { active: false })
-      },
+      exitMiniPlayerMode: leaveRoom,
+      // 여기서 숨기지 않는다: 합주실 화면이 실제로 뜰 때 그 화면이 clearMiniPlayerMode로 숨긴다.
+      // 이동이 다른 이동에 덮여 합주실이 안 떠도 세션만 남고 미니 플레이어가 사라지지 않게
+      returnToRoom: () => conn().currentRoomId,
+      clearMiniPlayerMode: () => store.patch('miniPlayer', { active: false }),
     }
   })
+
+  actionsRef.current = actions
 
   // --- 시그널링 이벤트 ---
   onReadyRef.current = (id, resumed) => {

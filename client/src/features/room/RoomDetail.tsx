@@ -41,8 +41,8 @@ export function RoomDetail() {
   const { pendingRequests, requestNotice, dismissRequestNotice, approveRequest, rejectRequest, pendingInstrumentChanges, approveInstrumentChange, rejectInstrumentChange, requestInstrumentChange } = useRoomRequests()
   const { recordings, deleteRecording } = useRoomRecordings()
 
-  const { room, loading, hostNickname, loadError, retry } = useRoomDetailData(roomId)
-  useRoomPresence(roomId, room)
+  const { room, loading, hostNickname, loadError, notFound, retry } = useRoomDetailData(roomId)
+  useRoomPresence(roomId, room, notFound)
 
   // 연주자 여부는 엔진 상태에서 파생 (엔진 시작 실패 시 자동으로 관람자로 남는다)
   const isPerformer = isPerforming
