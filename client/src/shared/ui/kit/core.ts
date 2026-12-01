@@ -15,8 +15,10 @@ export { Notice } from './Notice'
 export { Panel } from './Panel'
 export { Slider } from './Slider'
 export { StatusDot } from './StatusDot'
+export { Tag } from './Tag'
 export { TextInput } from './TextInput'
 export { UiButton } from './UiButton'
+export { uiButtonClass } from './uiButtonClass'
 export { loadUiFonts } from './loadUiFonts'
 
 /** 새 화면의 맨 바깥에 거는 클래스: 글꼴과 같은 폭 숫자(안쪽에 상속) */

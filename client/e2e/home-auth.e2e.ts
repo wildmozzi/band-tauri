@@ -1,4 +1,5 @@
 import { ALICE } from './fixtures'
+import { siteHeader } from './screens'
 import { expect, test } from './test'
 
 test('홈 화면이 렌더되고 합주실로 이동할 수 있다', async ({ page }) => {
@@ -27,15 +28,16 @@ test('로그인: 틀린 비밀번호는 오류, 맞는 비밀번호는 세션 �
 
   // 돌아갈 곳(state.from)이 없으면 합주실 목록으로 (PR #22 리뷰 L-2: 기본 복귀 경로 /rooms 유지)
   await expect(page).toHaveURL(/\/rooms$/)
-  await expect(page.locator('.user-email')).toHaveText(ALICE.email)
+  await expect(siteHeader(page).getByText(ALICE.email, { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '로그아웃' })).toBeVisible()
 
   // 세션이 저장돼 새로고침 후에도 유지되고, 서버 API에는 Bearer 토큰으로 본인 확인이 간다
   await page.reload()
-  await expect(page.locator('.user-email')).toHaveText(ALICE.email)
+  await expect(siteHeader(page).getByText(ALICE.email, { exact: true })).toBeVisible()
   await expect.poll(() => mock.api.callsTo('GET', '/api/payment/subscription').map(c => c.userId)).toContain(ALICE.id)
 
   // 로그아웃
   await page.getByRole('button', { name: '로그아웃' }).click()
-  await expect(page.locator('nav').getByRole('link', { name: '로그인' })).toBeVisible()
+  await expect(siteHeader(page).getByRole('link', { name: '로그인' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '로그아웃' })).toHaveCount(0)
 })

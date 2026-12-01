@@ -13,6 +13,7 @@
  */
 import type { Page } from '@playwright/test'
 import { GUITAR_POST, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
+import { roomRow } from './screens'
 import { expect, test } from './test'
 
 const FIXED_NOW = new Date('2026-11-10T12:00:00.000Z')
@@ -47,7 +48,7 @@ test('홈', async ({ page }) => {
 
 test('합주실 목록', async ({ page }) => {
   await page.goto('/rooms')
-  await expect(page.locator('.room-card').filter({ hasText: ROCK_ROOM.title })).toBeVisible()
+  await expect(roomRow(page, ROCK_ROOM.title)).toBeVisible()
   await settle(page)
   await expect(page).toHaveScreenshot('rooms.png', SHOT)
 })

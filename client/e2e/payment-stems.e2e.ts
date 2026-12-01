@@ -1,4 +1,5 @@
 import { ALICE, STEM_HISTORY } from './fixtures'
+import { siteHeader } from './screens'
 import { expect, test } from './test'
 
 test.describe('결제', () => {
@@ -25,7 +26,7 @@ test.describe('결제', () => {
     await mock.loginAs(ALICE)
     // 요금제 화면에서 진입 (직접 URL 진입은 아래 테스트)
     await page.goto('/pricing')
-    await expect(page.locator('.user-email')).toHaveText(ALICE.email)
+    await expect(siteHeader(page).getByText(ALICE.email, { exact: true })).toBeVisible()
     await page.locator('.standard-button').click()
     await expect(page).toHaveURL(/\/payment\?plan=standard$/)
     await expect(page.getByRole('heading', { name: '결제하기' })).toBeVisible()
@@ -68,7 +69,7 @@ test.describe('결제', () => {
     await mock.loginAs(ALICE)
     await page.goto('/payment?plan=standard')
     await expect(page.getByRole('heading', { name: '결제하기' })).toBeVisible()
-    await expect(page.locator('.user-email')).toHaveText(ALICE.email)
+    await expect(siteHeader(page).getByText(ALICE.email, { exact: true })).toBeVisible()
     await expect(page).toHaveURL(/\/payment\?plan=standard$/)
   })
 })

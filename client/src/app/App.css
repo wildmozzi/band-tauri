@@ -1,6 +1,6 @@
 /* 색·간격 등 디자인 토큰은 styles/tokens.css (P3-8)
- * 이 파일에 남은 것 (P3-2 ③-3): 앱 셸(내비게이션·레이아웃·푸터·404), 여러 화면이 함께 쓰는 규칙(.form-group·.btn-* 등),
- * 일부 선택자만 쓰이는 묶음 규칙. 한 화면 전용 규칙은 그 화면 폴더의 CSS로 옮겼고, 클래스가 소스 어디에도 나오지 않던 규칙(옛 합주실 입장·세션 화면 등)은 지웠다. */
+ * 이 파일에 남은 것 (P3-2 ③-3): 여러 옛 화면이 함께 쓰는 규칙(.form-group·.btn-* 등),
+ * 일부 선택자만 쓰이는 묶음 규칙. 앱 틀(머리글·바닥글·404)은 app/shell의 CSS Modules로 옮겼다(UI 개편 3단계 a). 한 화면 전용 규칙은 그 화면 폴더의 CSS로 옮겼고, 클래스가 소스 어디에도 나오지 않던 규칙(옛 합주실 입장·세션 화면 등)은 지웠다. */
 
 * {
   margin: 0;
@@ -12,128 +12,6 @@ body {
   font-family: var(--font-body);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-}
-
-.app {
-  min-height: 100vh;
-  background: radial-gradient(circle at 20% 0%, rgba(95, 77, 255, 0.18), transparent 60%),
-    radial-gradient(circle at 80% 0%, rgba(255, 118, 175, 0.25), transparent 55%), var(--bg-app);
-  color: var(--neutral-50);
-  display: flex;
-  flex-direction: column;
-}
-
-.app-content {
-  flex: 1;
-}
-
-/* ===== Navigation ===== */
-.top-nav {
-  max-width: 1400px;
-  width: 100%;
-  margin: 0 auto;
-  padding: 20px 32px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  backdrop-filter: blur(12px);
-  background: var(--panel-a60);
-  border-bottom: 1px solid var(--border);
-  position: sticky;
-  top: 0;
-  z-index: 100;
-}
-
-.brand a {
-  display: flex;
-  flex-direction: column;
-  text-decoration: none;
-  color: inherit;
-}
-
-.brand span {
-  font-weight: 700;
-  font-size: 1.25rem;
-  background: var(--gradient-accent);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
-.brand small {
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  font-weight: 500;
-}
-
-.nav-links {
-  display: flex;
-  gap: 28px;
-  align-items: center;
-}
-
-.nav-links a {
-  color: var(--white-a80);
-  text-decoration: none;
-  font-weight: 500;
-  font-size: 0.95rem;
-  transition: color 0.2s;
-  position: relative;
-}
-
-.nav-links a:hover {
-  color: white;
-}
-
-.nav-links a::after {
-  content: '';
-  position: absolute;
-  bottom: -4px;
-  left: 0;
-  width: 0;
-  height: 2px;
-  background: var(--accent);
-  transition: width 0.3s;
-}
-
-.nav-links a:hover::after {
-  width: 100%;
-}
-
-.nav-actions {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.user-menu {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.user-email {
-  font-size: 0.9rem;
-  color: var(--text-muted);
-}
-
-.nav-cta {
-  padding: 8px 20px;
-  background: var(--gradient-accent);
-  border: none;
-  border-radius: var(--radius-pill);
-  color: white;
-  font-weight: 600;
-  cursor: pointer;
-  text-decoration: none;
-  font-size: 0.9rem;
-  transition: transform 0.2s, box-shadow 0.2s;
-}
-
-.nav-cta:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-glow-md);
 }
 
 .eyebrow {
@@ -153,81 +31,6 @@ body {
   max-width: 700px;
   margin-left: auto;
   margin-right: auto;
-}
-
-.primary-cta,
-.ghost-cta {
-  white-space: nowrap;
-  padding: 14px 32px;
-  font-size: 1rem;
-  font-weight: 600;
-  border-radius: 28px;
-  text-decoration: none;
-  cursor: pointer;
-  transition: all 0.2s;
-  border: none;
-}
-
-.primary-cta {
-  background: var(--gradient-accent);
-  color: white;
-}
-
-.primary-cta:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-glow-lg);
-}
-
-.ghost-cta {
-  background: transparent;
-  border: 2px solid var(--border);
-  color: white;
-}
-
-.ghost-cta:hover {
-  border-color: var(--accent);
-  background: var(--violet-500-a10);
-}
-
-.primary-cta,
-.ghost-cta {
-  font-family: inherit;
-}
-
-.primary-cta:disabled,
-.ghost-cta:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  transform: none;
-  box-shadow: none;
-}
-
-/* ===== 404 (P3-12 ⑦) ===== */
-.not-found-page {
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 96px 20px;
-  text-align: center;
-}
-
-.not-found-page h1 {
-  font-size: 2rem;
-  margin-bottom: 16px;
-}
-
-.not-found-page p {
-  color: var(--text-muted);
-  margin-bottom: 32px;
-  /* 긴 경로만 끊고 한국어 문장은 어절 단위로 (P3-12d) */
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-}
-
-.not-found-actions {
-  display: flex;
-  gap: 16px;
-  justify-content: center;
-  flex-wrap: wrap;
 }
 
 .form-group {
@@ -296,40 +99,6 @@ body {
   cursor: pointer;
 }
 
-.status-badge {
-  padding: 4px 12px;
-  border-radius: var(--radius-xl);
-  font-size: 0.75rem;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.status-badge.open {
-  background: var(--green-400-a20);
-  color: var(--success);
-}
-
-.status-badge.recording {
-  background: var(--yellow-400-a20);
-  color: var(--warning);
-}
-
-.status-badge.locked {
-  background: var(--red-400-a20);
-  color: var(--error);
-}
-
-.room-stats {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
-}
-
-/* Room Stats - Free/Approval */
-.stat-value.free {
-  color: var(--success);
-}
-
 /* ===== Room Detail / Entrance ===== */
 
 .stat-value {
@@ -394,17 +163,6 @@ body {
   color: var(--text-muted);
 }
 
-/* ===== Footer ===== */
-.app-footer {
-  max-width: 1400px;
-  margin: 0 auto;
-  padding: 40px 32px;
-  text-align: center;
-  color: var(--text-muted);
-  border-top: 1px solid var(--border);
-  font-size: 0.9rem;
-}
-
 /* ===== Responsive ===== */
 @media (max-width: 1024px) {
   .session-content,
@@ -417,17 +175,6 @@ body {
   .recording-sidebar,
   .community-sidebar {
     order: -1;
-  }
-}
-
-@media (max-width: 768px) {
-
-  .nav-links {
-    display: none;
-  }
-
-  .top-nav {
-    padding: 16px 20px;
   }
 }
 
@@ -632,23 +379,6 @@ body {
   background: linear-gradient(90deg, var(--success), var(--warning), var(--error));
   border-radius: var(--radius-sm);
   transition: width 0.1s ease;
-}
-
-/* Navigation Settings Button */
-.nav-settings {
-  font-size: 1.25rem;
-  padding: 8px;
-  text-decoration: none;
-  opacity: 0.8;
-  transition: opacity 0.2s;
-  background: none;
-  border: none;
-  cursor: pointer;
-  color: inherit;
-}
-
-.nav-settings:hover {
-  opacity: 1;
 }
 
 /* Loading State */
@@ -1204,12 +934,7 @@ body {
   background: linear-gradient(90deg, var(--green-400), var(--yellow-400), var(--red-400));
 }
 
-/* 방 목록 카드의 인원 줄, 오디오 설정의 통계 항목 (옛 미니 플레이어 CSS에서). 인원 줄의 배치(display·gap)는 위쪽 .room-stats 규칙이 이기고 있었으므로 글자 크기·색만 옮긴다 */
-.room-stats {
-  font-size: 11px;
-  color: var(--gray-400);
-}
-
+/* 오디오 설정의 통계 항목 (옛 미니 플레이어 CSS에서) */
 .stat-item {
   display: flex;
   align-items: center;

@@ -1,0 +1,73 @@
+import { Suspense, useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { LATENCY_MEASURE_SECTION_ID, OPEN_AUDIO_SETTINGS_EVENT, OPEN_LATENCY_MEASURE_EVENT } from '../../native/audioSettingsEvents'
+import { profilePhotoOf, useAuth } from '../../features/auth'
+import { AudioSettings } from '../../features/settings'
+import { PlanStatus } from '../../features/payment'
+import { SiteHeader } from './SiteHeader'
+import { useCompactHeader } from './useCompactHeader'
+
+/**
+ * 사이트 머리글에 로그인 상태·로그아웃·오디오 설정 창을 잇는다(모양은 SiteHeader).
+ * hidden: 머리글은 그리지 않고 오디오 설정 창과 그 여는 이벤트만 남긴다(창 전체를 쓰는 화면, shared/lib/appChrome)
+ */
+export function Navigation({ hidden = false }: { hidden?: boolean }) {
+  const { user, signOut } = useAuth()
+  const navigate = useNavigate()
+  const compact = useCompactHeader()
+  const [showAudioSettings, setShowAudioSettings] = useState(false)
+
+  // 메트로놈 패널의 "지연 측정 열기"(P2-3c): 합주실을 떠나지 않게 오디오 설정 모달을 열고 지연 측정 절로 스크롤한다
+  useEffect(() => {
+    const open = () => {
+      setShowAudioSettings(true)
+      // 모달은 지연 로딩이라 처음 열 때는 그 절이 몇 프레임 뒤에 생긴다 — 생길 때까지(최대 약 2초) 기다렸다가 스크롤
+      let tries = 120
+      const scroll = () => {
+        const el = document.getElementById(LATENCY_MEASURE_SECTION_ID)
+        if (el) el.scrollIntoView({ block: 'start' })
+        else if (--tries > 0) requestAnimationFrame(scroll)
+      }
+      requestAnimationFrame(scroll)
+    }
+    window.addEventListener(OPEN_LATENCY_MEASURE_EVENT, open)
+    // 합주실 "저장된 장치를 찾을 수 없어 기본 장치로 시작" 알림의 "오디오 설정"(P2-27): 모달만 연다
+    const openSettings = () => setShowAudioSettings(true)
+    window.addEventListener(OPEN_AUDIO_SETTINGS_EVENT, openSettings)
+    return () => {
+      window.removeEventListener(OPEN_LATENCY_MEASURE_EVENT, open)
+      window.removeEventListener(OPEN_AUDIO_SETTINGS_EVENT, openSettings)
+    }
+  }, [])
+
+  const handleSignOut = async () => {
+    try {
+      await signOut()
+      navigate('/')
+    } catch (error) {
+      console.error('Sign out error:', error)
+    }
+  }
+
+  return (
+    <>
+      {/* 오디오 설정 창은 머리글 바깥에 그린다(머리글을 숨긴 화면에서도 열린다) */}
+      {showAudioSettings && (
+        <Suspense fallback={null}>
+          <AudioSettings isModal onClose={() => setShowAudioSettings(false)} />
+        </Suspense>
+      )}
+
+      {!hidden && (
+        <SiteHeader
+          // 서버가 기록한 사진 URL만 (서버만 쓰는 app_metadata, P2-12)
+          account={user ? { email: user.email ?? '', photoUrl: profilePhotoOf(user) ?? null } : null}
+          plan={<PlanStatus compact />}
+          compact={compact}
+          onOpenAudioSettings={() => setShowAudioSettings(true)}
+          onSignOut={() => void handleSignOut()}
+        />
+      )}
+    </>
+  )
+}

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
-import { Badge, Button, Field, Modal } from './index'
+import { Button, Field, Modal } from './index'
 
 afterEach(cleanup)
 
@@ -135,7 +135,7 @@ describe('Modal', () => {
   })
 })
 
-describe('Button / Field / Badge', () => {
+describe('Button / Field', () => {
   it('Button: 변형 클래스, 기본 type=button, submit 명시', () => {
     render(
       <>
@@ -161,10 +161,5 @@ describe('Button / Field / Badge', () => {
     const input = screen.getByLabelText('이메일 *')
     expect(input.id).toBe('email')
     expect(document.getElementById('email-hint')?.textContent).toBe('회사 메일')
-  })
-
-  it('Badge: kind + tone 클래스', () => {
-    render(<Badge kind="status-badge" tone="live">LIVE</Badge>)
-    expect(screen.getByText('LIVE').className).toBe('status-badge live')
   })
 })

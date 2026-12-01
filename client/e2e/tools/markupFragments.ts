@@ -20,7 +20,7 @@ export const STYLE_PROPS = [
   'font-size', 'font-weight', 'line-height', 'white-space', 'flex-grow', 'flex-shrink', 'flex-basis', 'gap', 'text-align', 'cursor', 'z-index',
 ] as const
 
-const page = (inner: string) => `<div class="app"><main class="app-content">${inner}</main></div>`
+const page = (inner: string) => `<main>${inner}</main>`
 
 export const MARKUP_FRAGMENTS: readonly MarkupFragment[] = [
   {

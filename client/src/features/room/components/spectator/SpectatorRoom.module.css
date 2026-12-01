@@ -2,7 +2,7 @@
  * 웹 관람 화면. PC: 내비게이션 아래 남은 화면 높이에 맞춘 두 칸(왼쪽 내용, 오른쪽 채팅 360px) — 채팅 입력창이 스크롤 없이 보인다.
  * 휴대폰(폭 768px 이하)과 낮은 창(높이 540px 이하 — 가로로 든 휴대폰): 세로로 쌓고 페이지가 스크롤된다. 채팅은 남은 높이를 쓰되
  * 화면 높이의 70%를 넘지 않고(글이 많으면 칸 안에서 스크롤 — 새 글과 입력창이 한 화면에 보인다) 300px보다 작아지지 않는다.
- * --ui-nav-height는 앱 내비게이션(app/Navigation)이 실제 높이로 채운다.
+ * --ui-nav-height는 사이트 머리글(app/shell/SiteHeader)이 실제 높이로 채운다.
  */
 .room {
   background: var(--ui-bg);
@@ -15,7 +15,7 @@
   display: flex;
   gap: 24px;
   box-sizing: border-box;
-  max-width: 1040px;
+  max-width: var(--ui-page-width);
   height: calc(100vh - var(--ui-nav-height));
   min-height: 480px;
   margin: 0 auto;

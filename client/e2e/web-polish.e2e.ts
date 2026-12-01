@@ -4,6 +4,7 @@
  */
 import type { Page } from '@playwright/test'
 import { ALICE, BOB, GUITAR_POST, ROCK_ROOM } from './fixtures'
+import { mainNav, siteFooter, siteHeader } from './screens'
 import { expect, test } from './test'
 
 /** 렌더 중 navigate() 호출 시 React Router가 남기는 경고를 모은다 (⑥) */
@@ -19,13 +20,13 @@ test.describe('탭 제목·서비스명 (①②)', () => {
   test('라우트마다 IndigoMuse 탭 제목, 이전 이름(BandSpace)과 템플릿 제목이 없다', async ({ page }) => {
     await page.goto('/')
     await expect(page).toHaveTitle('IndigoMuse — 온라인 합주실')
-    await expect(page.locator('nav .brand')).toContainText('IndigoMuse')
-    await expect(page.locator('.app-footer')).toContainText('IndigoMuse')
+    await expect(siteHeader(page).getByRole('link', { name: /^IndigoMuse/ })).toHaveAttribute('href', '/')
+    await expect(siteFooter(page)).toContainText('IndigoMuse')
     await expect(page.locator('body')).not.toContainText('BandSpace')
 
-    await page.locator('nav').getByRole('link', { name: '합주실' }).click()
+    await mainNav(page).getByRole('link', { name: '합주실' }).click()
     await expect(page).toHaveTitle('IndigoMuse — 합주실')
-    await page.locator('nav').getByRole('link', { name: '커뮤니티' }).click()
+    await mainNav(page).getByRole('link', { name: '커뮤니티' }).click()
     await expect(page).toHaveTitle('IndigoMuse — 커뮤니티')
 
     await page.goto('/auth')
@@ -43,17 +44,18 @@ test.describe('홈 문구 (③④)', () => {
     for (const banned of [/18\s*ms/, /3\s*지역/, /KR · JP · US/, /서울 · 도쿄 · LA/, /20ms 이하/, /SYNCROOM/i]) {
       await expect(body).not.toContainText(banned)
     }
-    await expect(page.locator('.hero-stats')).toContainText('최대 6명')
-    await expect(page.locator('.hero-stats')).toContainText('웹 관람')
+    const facts = page.getByRole('list', { name: '한눈에 보기' })
+    await expect(facts).toContainText('최대 6명')
+    await expect(facts).toContainText('웹 관람')
     // 배포본은 WASAPI만 — ASIO는 옵트인 빌드라 '지원'으로 단정하지 않는다 (PR #22 리뷰 M-1)
     await expect(body).not.toContainText(/ASIO\s*[·/]\s*WASAPI/)
     await expect(body).not.toContainText(/ASIO 지원(?! 예정)/)
-    await expect(page.locator('.hero-stats')).toContainText('WASAPI 저지연(독점 모드) · ASIO 예정')
+    await expect(facts).toContainText('WASAPI 저지연(독점 모드) · ASIO 예정')
   })
 
   test('홈에 데스크톱 앱 다운로드 버튼 (VITE_DESKTOP_DOWNLOAD_URL)', async ({ page }) => {
     await page.goto('/')
-    const download = page.locator('.hero-actions').getByRole('link', { name: '📥 데스크톱 앱 다운로드' })
+    const download = page.getByRole('main').getByRole('link', { name: '데스크톱 앱 다운로드', exact: true })
     await expect(download).toHaveAttribute('href', 'https://download.e2e.test/band-desktop')
     await expect(download).toHaveAttribute('target', '_blank')
   })
@@ -115,7 +117,7 @@ test('없는 경로는 404 화면 (⑦)', async ({ page }) => {
   await page.goto('/no-such-page')
   await expect(page.getByRole('heading', { level: 1, name: '페이지를 찾을 수 없습니다' })).toBeVisible()
   await expect(page).toHaveTitle('IndigoMuse — 페이지를 찾을 수 없음')
-  await page.locator('.not-found-page').getByRole('link', { name: '홈으로' }).click()
+  await page.getByRole('region', { name: '페이지를 찾을 수 없습니다' }).getByRole('link', { name: '홈으로' }).click()
   await expect(page).toHaveURL(/\/$/)
 })
 

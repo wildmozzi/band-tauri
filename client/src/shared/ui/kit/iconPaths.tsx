@@ -31,6 +31,9 @@ export const ICON_PATHS = {
   crown: <path d="M3.5 15.5h13l1-8.5-4.2 3L10 4.5 6.7 10 2.5 7z" />,
   folder: <path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3.6l1.8 2H16a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5z" />,
   swap: <path d="M4 7h11.5M12.5 4l3 3-3 3M16 13H4.5M7.5 10l-3 3 3 3" />,
+  menu: <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" />,
+  lock: <><rect x="4.5" y="9" width="11" height="8" rx="1.5" /><path d="M7 9V6.5a3 3 0 0 1 6 0V9" /></>,
+  download: <path d="M10 3v9.5M6 9l4 4 4-4M4 16.5h12" />,
   broadcast: <><circle cx="10" cy="8" r="1.6" /><path d="M10 9.6V17M6.6 11.4a4.8 4.8 0 0 1 0-6.8M13.4 4.6a4.8 4.8 0 0 1 0 6.8M4.2 13.8a8.2 8.2 0 0 1 0-11.6M15.8 2.2a8.2 8.2 0 0 1 0 11.6" /></>,
 } satisfies Record<string, ReactElement>
 

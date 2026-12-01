@@ -16,9 +16,11 @@ import {
   StatusDot,
   TabPanel,
   Tabs,
+  Tag,
   TextArea,
   TextInput,
   UiButton,
+  uiButtonClass,
   uiText,
   type MeterHandle,
 } from '../../shared/ui/kit'
@@ -138,6 +140,14 @@ export function UiPreview() {
             <UiButton size="sm" pressed={!muted} onClick={() => setMuted(!muted)}>
               모니터링
             </UiButton>
+          </div>
+          <div className={styles.row}>
+            <a href="/dev/ui" className={uiButtonClass({ variant: 'primary' })}>
+              버튼 모양 링크
+            </a>
+            <a href="/dev/ui" className={uiButtonClass({ size: 'sm' })}>
+              링크 sm
+            </a>
           </div>
           <div className={styles.row}>
             <IconButton icon="settings" aria-label="오디오 설정" />
@@ -276,7 +286,7 @@ export function UiPreview() {
           <TextInput aria-label="꺼진 입력" defaultValue="꺼진 입력" disabled />
         </Section>
 
-        <Section title="면·상태 점">
+        <Section title="면·상태 점·꼬리표">
           <div className={styles.row}>
             <Panel padding="sm">panel</Panel>
             <Panel padding="sm" tone="raised">
@@ -291,6 +301,11 @@ export function UiPreview() {
             <StatusDot status="warn">지연 큼</StatusDot>
             <StatusDot status="bad">끊김</StatusDot>
             <StatusDot status="ok" label="연결됨" />
+          </div>
+          <div className={styles.row}>
+            <Tag>초보환영</Tag>
+            <Tag>정기모임</Tag>
+            <Tag tone="accent">Standard</Tag>
           </div>
         </Section>
 

@@ -50,8 +50,9 @@
 ```
 client/src/
 ├─ main.tsx                 진입점(index.html이 가리킴). 전역 CSS 순서: tokens → (앱) → index
-├─ app/                     App.tsx, routes.tsx, routeTable.ts, pageTitle.ts, queryClient.ts,
-│                           Navigation.tsx(앱 셸), NotFound.tsx, App.css·index.css(전역 스타일), dev/(부품 미리보기 — 개발·e2e 빌드만)
+├─ app/                     App.tsx, routes.tsx, routeTable.ts, pageTitle.ts, queryClient.ts, NotFound.tsx,
+│                           shell/(앱 틀: AppFrame·SiteHeader·Navigation — 아래 "앱 틀"), App.css·index.css(전역 스타일),
+│                           dev/(부품 미리보기 UiPreview, 앱 틀 미리보기 ShellPreview — 개발·e2e 빌드만)
 ├─ features/
 │  ├─ room/                 합주실 안(라이브 세션): 입구(RoomDetail — 방 정보·입장·화면 고르기)·데스크톱 앱 화면·웹 관람 화면·채팅·미니 플레이어
 │  │  ├─ state/             RoomSessionStore·signalReducer·RoomProvider(디스패처)·선택자 훅(roomHooks)·미디어 훅(시그널링·관람 수신·웹 믹서·녹음)
@@ -61,6 +62,8 @@ client/src/
 │  │  ├─ hooks/             화면 전용 훅(입장/퇴장·방장 동작·설정 폼·메트로놈 조작·엔진 녹음 등)
 │  │  └─ dev/               합주실 미리보기(/dev/room — 개발·e2e 빌드만)
 │  ├─ rooms/                방 카탈로그: 목록·만들기·내 방 관리, 방 모델·서버 상태(조회/수정/삭제), 입장 규칙(비밀번호·코드·초대 링크)
+│  │  ├─ components/        새 디자인으로 옮긴 조각(목록 화면: RoomListView·RoomRow·RoomCodeJoin·GenreFilter). 옛 화면(만들기·내 합주실·편집)은 옮길 때 여기로 온다
+│  │  └─ dev/               미리보기용 가짜 방(/dev/shell — 개발·e2e 빌드만)
 │  ├─ auth/                 로그인 세션(AuthProvider·useAuth·useRequireAuth)·로그인 화면, 사용자 프로필 데이터(profiles 테이블 query·프로필 사진 URL `profilePhotoOf`)
 │  ├─ settings/             오디오 장치 설정(AudioSettingsProvider)·지연/에코 측정·진단 내보내기·개발 서버 대상·앱 업데이트 알림·설정 화면
 │  ├─ payment/              요금제·결제(Toss)·구독 상태(PremiumProvider·usePremium)·플랜 안내
@@ -72,7 +75,7 @@ client/src/
 │  └─ demo-mixlab/          믹스 연습 데모
 ├─ native/                  엔진 브릿지(위 1절)
 └─ shared/
-   ├─ ui/                   Button·Card·Badge·Field·Modal·cx, 디자인 토큰(tokens.css), DesktopDownloadButton
+   ├─ ui/                   옛 부품 Button·Field·Modal, cx, 디자인 토큰(tokens.css), 앱 내려받기 버튼(새 모양 AppDownloadButton, 옛 모양 DesktopDownloadButton)
    │  └─ kit/               새 디자인 부품(UI 개편, 5절)
    ├─ lib/                  supabaseClient, apiUrl·authHeaders, brand, devServerTarget, theme(테마 전환), appChrome(앱 틀 숨김 요청), preloadable, webrtcAudio, database.types
    └─ test/                 테스트 도우미(queryWrapper, supabaseMock) — 테스트에서만 import
@@ -185,12 +188,13 @@ client/src/
   - 테마: `shared/lib/theme`(`ThemeController`)가 첫 그리기 전에 `<html data-theme>`를 정한다. 화면을 다 옮길 때까지 `THEME_ROLLOUT_COMPLETE=false`라 항상 다크. 다른 `--ui-*`에서 파생되는 토큰은 다크·라이트 두 블록에 다시 적는다.
   - 자주 바뀌는 레벨은 `Meter`의 `ref.set()`으로 그린다(리렌더 없음). 세로 `Slider`는 Chromium 119+·Firefox 120+·Safari 17.4+라 데스크톱 앱 믹서에만 쓴다.
   - 글꼴(IBM Plex Sans KR)은 자체 호스팅이다 — 선언은 지연 CSS 묶음(`loadUiFonts`), 파일은 쓰인 글자 조각만 받는다(`vite/uiFonts.ts`). 외부 글꼴 요청 금지(CSP).
-  - 모양 확인은 개발 서버의 `/dev/ui`(`app/dev/UiPreview`, e2e 빌드에도 있고 운영 빌드에는 없다). 부품을 바꾸면 여기에 상태를 더하고 `e2e/ui-preview` 기준 이미지를 갱신한다. 옮긴 화면은 엔진·서버 없이 가짜 상태로 그리는 미리보기를 둔다 — 데스크톱 앱 합주실은 `/dev/room?view=performer|member|viewer&theme=dark|light`(`features/room/dev/RoomPreview`, 기준 이미지 `e2e/desktop-room`), 웹 관람 화면은 `/dev/room?view=web|web-host&theme=dark|light`(창을 1200×700·390×780으로, 기준 이미지 `e2e/spectator-room`).
+  - 모양 확인은 개발 서버의 `/dev/ui`(`app/dev/UiPreview`, e2e 빌드에도 있고 운영 빌드에는 없다). 부품을 바꾸면 여기에 상태를 더하고 `e2e/ui-preview` 기준 이미지를 갱신한다. 옮긴 화면은 엔진·서버 없이 가짜 상태로 그리는 미리보기를 둔다 — 데스크톱 앱 합주실은 `/dev/room?view=performer|member|viewer&theme=dark|light`(`features/room/dev/RoomPreview`, 기준 이미지 `e2e/desktop-room`), 웹 관람 화면은 `/dev/room?view=web|web-host&theme=dark|light`(창을 1200×700·390×780으로, 기준 이미지 `e2e/spectator-room`), 앱 틀·홈·합주실 목록은 `/dev/shell`(아래 "앱 틀").
+  - 화면을 옮기는 것은 링크다: `<a>`·라우터 `<Link>`에 `uiButtonClass()`(버튼과 같은 모양)를 건다 — 버튼(`UiButton`)에 `navigate`를 달지 않는다. 짧은 꼬리표(태그·분류·요금제 이름)는 `Tag`.
 - **CSS는 그 화면 옆에(옛 화면).** 디자인 토큰(`shared/ui/tokens.css`)과 전역 스타일(`app/App.css`, `app/index.css`)만 밖에 둔다. 지금 앱은 모든 화면을 즉시 import하므로 CSS가 한 번들로 합쳐지고, **파일 사이 우선순위는 import 순서(모듈 방문 순서)를 따른다.** 같은 선택자를 두 파일에서 정의하지 말 것(③ 후속 정리 대상).
 
 ### 데스크톱 앱 합주실 화면 (`features/room/components/desktop`, UI 개편 2단계)
 
-창 하나에 다 들어가는 화면이다(설계 크기 960×600, 창 최소 800×600). 창 전체를 쓰므로 앱 내비게이션·바닥글은 숨긴다(`shared/lib/appChrome` — 화면이 요청하고 `app/App`이 구독한다. 다른 화면으로는 머리글의 "합주실 목록으로"로 나가고 세션은 미니 플레이어로 이어진다).
+창 하나에 다 들어가는 화면이다(설계 크기 960×600, 창 최소 800×600). 창 전체를 쓰므로 사이트 머리글·바닥글은 숨긴다(`shared/lib/appChrome` — 화면이 요청하고 `app/App`이 구독한다. 다른 화면으로는 머리글의 "합주실 목록으로"로 나가고 세션은 미니 플레이어로 이어진다).
 
 ```
 RoomHeader      방 이름 · "연주자 n/6, 관람 m명" · (방장) RequestsPopover · 방 정보 · 방 설정 · 오디오 설정 · 나가기
@@ -210,10 +214,10 @@ RoomHeader      방 이름 · "연주자 n/6, 관람 m명" · (방장) RequestsP
 
 ### 웹 관람 화면 (`features/room/components/spectator`, UI 개편 2단계 B)
 
-웹(브라우저)은 관람 전용이라 `RoomDetail`이 `isNativeApp()`이 아니면 이 화면을 그린다. 사이트 머리글·바닥글은 옛 내비게이션을 그대로 쓴다.
+웹(브라우저)은 관람 전용이라 `RoomDetail`이 `isNativeApp()`이 아니면 이 화면을 그린다. 사이트 머리글·바닥글은 앱 틀이 그린다(아래 "앱 틀").
 
 - **조각**: `SpectatorRoom`(배치·머리글·대화상자 여닫기) → `BroadcastCard`(듣는 상태·레벨·음소거·음량·녹음) · `PerformerCards`(연주자 카드, 방장에게는 내리기 메뉴) · `RoomChat`. 글과 상태 판정은 `spectatorModel`(순수 함수).
-- **배치**(`SpectatorRoom.module.css`): 폭 769px 이상은 내비게이션 아래 남은 높이(`100dvh - var(--ui-nav-height)`, Navigation이 실제 높이로 채운다)에 맞춘 두 칸 — 왼쪽 내용(길면 그 칸만 스크롤), 오른쪽 채팅 360px(1024px 이하 300px). 폭 768px 이하와 높이 540px 이하(가로로 든 휴대폰)는 세로로 쌓고 페이지가 스크롤된다: 채팅 칸은 남은 높이를 쓰되 300px~화면 높이의 70% 안에 묶여 글이 많아도 칸 안에서 스크롤된다(새 글과 입력창이 한 화면). 연주자 한 줄은 폭 768px 이하에서만.
+- **배치**(`SpectatorRoom.module.css`): 폭 769px 이상은 사이트 머리글 아래 남은 높이(`100dvh - var(--ui-nav-height)`, 머리글이 실제 높이로 채운다)에 맞춘 두 칸 — 왼쪽 내용(길면 그 칸만 스크롤), 오른쪽 채팅 360px(1024px 이하 300px). 폭 768px 이하와 높이 540px 이하(가로로 든 휴대폰)는 세로로 쌓고 페이지가 스크롤된다: 채팅 칸은 남은 높이를 쓰되 300px~화면 높이의 70% 안에 묶여 글이 많아도 칸 안에서 스크롤된다(새 글과 입력창이 한 화면). 연주자 한 줄은 폭 768px 이하에서만.
 - **소리 조절은 전체 음량·음소거 하나**(`useRoomMixer`의 master — 미니 플레이어와 같은 값). 방송은 방송 담당 연주자의 믹스 하나라 연주자별 조절이 없다.
 - **듣는 상태**는 `data-testid="broadcast-status"`의 `data-status`(idle·connecting·live·error)로도 드러난다(e2e가 본다).
 - **첫 화면 묶음**: 이 화면은 웹 첫 화면 JS에 실린다. 누를 때만 필요한 것(방 정보·방 설정·녹음 목록 대화상자)과 방장만 쓰는 것(참여 요청 팝업, 연주자 메뉴)은 `spectator/lazyParts`로 쓸 때 받는다(대화상자는 입장 2초 뒤 미리 받는다). **받기 실패는 그 조각에서 끝난다**: `shared/lib/preloadable`의 경계가 잡고 `renderError`로 정한 안내(대화상자는 화면 아래 "불러오지 못했습니다 · 다시 시도 · 닫기", 방장 도구는 그 자리의 다시 시도 버튼)를 보인다 — 방 화면과 세션은 그대로다. `React.lazy`를 경계 없이 쓰지 않는다(조각 하나가 앱 전체를 내린다). `import()`는 `lazyImports.ts`에 모아 시험이 실패를 일으킬 수 있게 했다. 데스크톱 앱 화면 코드(`components/desktop`)를 여기서 import하지 않는다(`e2e/native-split`).
@@ -231,6 +235,24 @@ RoomHeader      방 이름 · "연주자 n/6, 관람 m명" · (방장) RequestsP
 - **미니 플레이어**(`components/FloatingMiniPlayer`): 화면 오른쪽 아래(휴대폰은 아래에 가로로), 버튼은 좁은 화면에서 44px. 방 이름은 세션 저장소가 아니라 방 상세 query 캐시에서 읽는다(`features/rooms`의 `useRoomTitle` — 보이는 동안만). 이름 변경은 설정 저장의 캐시 패치와 목록 화면의 실시간 알림에 실린 값으로 따라간다 — 알림마다 방 상세를 다시 읽지 않는다(목록 밖 화면에 있으면 다른 기기의 변경은 돌아오거나 목록을 열 때까지 모를 수 있다). 긴 이름은 한 줄 말줄임, 전체 이름은 도움말과 돌아가기 버튼의 설명. 빈 곳 누르기·"합주실로 돌아가기"(마우스를 올리거나 포커스가 오면 보임)로 돌아간다. 웹 첫 화면 묶음이라 `kit/core`만 쓰고, 처음 보일 때 글꼴을 받는다.
 - **화면 아래에 뜨는 알림과 겹치지 않기**: `settings/UpdateNotice`가 떠 있는 동안 차지한 높이(배너 높이 + 아래 여백 24 + 간격 8)를 `<html>`의 `--ui-bottom-notice`에 적는다. 미니 플레이어는 `bottom: max(24px, var(--ui-bottom-notice))`로 그 위에 놓이고, 데스크톱 앱 합주실은 그만큼 `padding-bottom`을 준다. 화면 아래에 새로 띄우는 것은 이 값을 읽는다.
 - **미리보기**: `/dev/room?dialog=info|settings|recordings|instrument|instrument-change`(고른 `view` 위에 그 대화상자), `?view=mini|mini-performer`(미니 플레이어만). 기준 이미지 `e2e/room-dialogs`.
+
+### 앱 틀·홈·합주실 목록 (UI 개편 3단계 a)
+
+`app/shell`이 앱 틀이다. 모양과 연결을 나눈다: 그리기만 하는 조각(`AppFrame`·`SiteHeader`·`HomeView`·`RoomListView`)과 데이터·화면 이동을 잇는 조각(`Navigation`·`Home`·`Rooms`).
+
+```
+AppFrame        머리글 자리 · <main>(화면) · 바닥글. 바탕색만 정한다 — 글자색·글꼴은 옛 화면이 전역에서 물려받는다
+└ Navigation    로그인 상태·로그아웃·오디오 설정 창(합주실이 보내는 이벤트 포함)·좁은 폭 판정 → SiteHeader
+  └ SiteHeader  <header> 안의 <nav> 한 줄(52px): 서비스 이름 · 주 메뉴(navLinks.ts) · 오디오 설정 · 로그인 | 계정
+```
+
+- **머리글은 어느 폭에서나 한 줄**이다(예전에는 휴대폰에서 두세 줄 158~227px). 주 메뉴는 폭이 모자라면 그 자리에서 옆으로 밀리고(CSS, 지금 화면의 항목이 가려져 있으면 보이는 곳으로 민다), 계정 항목(요금제·프로필·이메일·로그아웃)은 폭 900px 이하에서 "계정 메뉴" 버튼 아래로 접는다. 접는 쪽은 구조가 달라 JS(`useCompactHeader`)로 고른다 — 두 구조를 다 그리고 CSS로 숨기면 같은 버튼이 문서에 두 번 생긴다. 휴대폰(480px 이하)은 서비스 이름을 표시(마크)만 보이고 머리글을 화면 위에 고정하지 않는다.
+- 주 메뉴를 메뉴 버튼(햄버거)으로 접지 않는다: 메뉴 링크와 로그인 링크는 어느 폭에서나 머리글의 내비게이션 안에 바로 있어야 한다(`e2e/mini-player`가 390px에서 그대로 누른다).
+- 머리글 높이는 `--ui-nav-height`로 알린다(웹 관람 화면이 남은 높이에 맞춘다). 본문 폭은 `--ui-page-width`(1040px) 하나로 머리글·바닥글·홈·목록·웹 관람 화면이 맞춘다.
+- **옛 화면과 같이 쓰는 동안**: 틀은 바탕색(`--ui-bg`)만 정하고 글자색·글꼴은 건드리지 않는다 — 옛 화면은 `index.css`의 `:root`·`body`에서 물려받는다. 새 화면은 자기 맨 바깥에서 `uiText`와 글자색을 건다. 옛 대화상자(내 합주실·방 편집·오디오 설정)는 새 화면의 글꼴·글자색을 물려받지 않게 화면 바깥에 그린다.
+- **합주실 목록**(`features/rooms/components`): `RoomListView`(제목 줄·방 코드 입장 `RoomCodeJoin`·장르 `GenreFilter`·목록과 그 상태) → `RoomRow`. 줄 어디를 눌러도 들어간다 — 방 이름 링크 하나가 줄 전체를 덮고(`::after`), 끝의 "입장"은 눈에 보이는 표시일 뿐이다(화면 낭독기·키보드에는 줄마다 링크 하나). 들어가는 곳은 `roomAccess.roomEntryTarget`(잠긴 방 + 로그인 전이면 로그인 화면으로, 돌아올 방을 넘긴다). 넓은 화면의 칸 이름은 머리줄이, 좁은 화면과 화면 낭독기에는 값 앞의 이름이 알린다.
+- **미리보기** `/dev/shell?screen=home|rooms|not-found&user=guest|member&list=ready|empty|loading|error&theme=dark|light`(`app/dev/ShellPreview`): 실제 틀을 숨기고(appChrome) 테마를 건 컨테이너 안에 같은 틀과 화면을 가짜 값으로 그린다. 기준 이미지 `e2e/shell`(PC 1200×700·휴대폰 390×780, 다크·라이트).
+- **미리보기 묶음과 첫 화면 JS**: 미리보기는 지연 묶음이지만 e2e 빌드에는 들어 있고, 첫 화면 예산(`e2e/bundle-budget`)은 그 빌드로 잰다. 지연 묶음이 첫 묶음에만 있던 기능을 직접 import하면 번들러(Rolldown)가 그 기능을 첫 묶음에서 따로 떼어 내 첫 화면 JS가 커진다(home·payment를 import했을 때 약 2.3 kB). 그래서 그런 조각은 라우트 표(`routes.tsx`)가 만들어 props로 넘기고, 미리보기 전용 데이터(가짜 방)만 지연 묶음에 둔다(`loadPreviewRooms`). 이미 따로 묶인 기능(rooms, kit)은 미리보기가 공개 API 전체를 거쳐 import해도 된다 — 내부 모듈 몇 개만 골라 import하면 그 묶음이 둘로 갈라진다.
 
 ### 스타일 규칙 (새 화면·옮긴 화면)
 
@@ -254,7 +276,7 @@ RoomHeader      방 이름 · "연주자 n/6, 관람 m명" · (방장) RequestsP
 
 **전역 CSS에 남겨도 되는 것** — 새 전역 CSS 파일은 만들 수 없다(`*.module.css`가 아니고 목록에도 없으면 실패).
 - `shared/ui/tokens.css`: 토큰 정의(1~3층 옛 토큰은 화면을 다 옮긴 뒤 지운다).
-- `app/index.css`: `box-sizing`, `body` 기본, 키보드 포커스 기본(`:where()`, 명시도 0)처럼 모든 화면의 바탕. 나머지(전역 `button` 모양·플랜·광고 배너 등)와 `App.css`·`Navigation.css`는 옮기면서 없앤다.
+- `app/index.css`: `box-sizing`, `body` 기본, 키보드 포커스 기본(`:where()`, 명시도 0)처럼 모든 화면의 바탕. 나머지(전역 `button` 모양 등)와 `App.css`는 옮기면서 없앤다 — 앱 틀·홈·합주실 목록·요금제 표시의 규칙은 지웠고(UI 개편 3단계 a), 남은 것은 아직 옛 모양인 화면이 쓰는 규칙이다.
 
 ## 6. 경계 규칙과 강제
 

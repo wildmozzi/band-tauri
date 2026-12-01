@@ -1,0 +1,25 @@
+/* 면(panel·raised) 위에 놓는 꼬리표. 라이트는 raised가 panel과 같은 색이라 테두리로 가른다 */
+.tag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+/* 고대비 모드에서는 투명 테두리가 시스템 색으로 그려져 꼬리표 모양이 남는다 */
+.accent {
+  border-color: transparent;
+  background: var(--ui-sel-bg);
+  color: var(--ui-sel-ink);
+  font-weight: 500;
+}

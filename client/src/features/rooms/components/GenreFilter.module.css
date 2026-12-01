@@ -1,0 +1,20 @@
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+/*
+ * 좁은 화면: 44px 버튼 열셋을 여러 줄로 쌓으면 목록이 화면 밖으로 밀린다 — 한 줄로 두고 옆으로 민다(잘린 버튼이 더 있음을 알린다).
+ * 화면 양옆 여백(16px)까지 스크롤 영역을 넓히고, 위아래 여백은 잘리는 포커스 선의 자리다.
+ */
+@media (max-width: 768px) {
+  .filters {
+    flex-wrap: nowrap;
+    gap: 4px;
+    margin: -3px -16px;
+    padding: 3px 16px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}

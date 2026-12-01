@@ -292,3 +292,46 @@
   color: inherit;
   font-size: 0.95rem;
 }
+
+/* 태그 "+N" 팝업과 악기 자리 수(RoomTags) — 옛 방 목록 카드 CSS(RoomCard.css, UI 개편 3단계 a에서 지움)에 있던 규칙을 글자 그대로 옮겼다 */
+.tags-popup {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--bg-panel-strong);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 150px;
+  max-width: 250px;
+  box-shadow: var(--shadow-md);
+  z-index: 100;
+}
+
+.tags-popup::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 6px solid transparent;
+  border-top-color: var(--border);
+}
+
+.popup-tag {
+  padding: 4px 8px;
+  background: var(--white-a08);
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  color: var(--color-text-subtle);
+  white-space: nowrap;
+}
+
+.inst-slot-count {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}

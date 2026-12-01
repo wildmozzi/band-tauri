@@ -126,7 +126,7 @@ test.describe('지연 조각을 받지 못할 때 (#272 리뷰 H-1)', () => {
     await expect(alert).toBeVisible()
     // 방 화면·세션은 그대로다
     await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
-    await expect(page.locator('nav').first()).toBeVisible()
+    await expect(page.getByRole('banner')).toBeVisible()
     await expect(broadcast(page)).toBeVisible()
     await expect(draft).toHaveValue('쓰던 글')
     expect(mock.signaling.messages('leave')).toHaveLength(0)

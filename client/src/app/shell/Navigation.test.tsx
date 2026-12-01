@@ -1,0 +1,123 @@
+// @vitest-environment jsdom
+// 머리글에 이은 것: 로그인 상태, 로그아웃 뒤 홈으로, 오디오 설정 창(버튼·합주실이 보내는 이벤트), 머리글 숨김, 앱 틀
+import { act } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, useLocation } from 'react-router-dom'
+import { OPEN_AUDIO_SETTINGS_EVENT, OPEN_LATENCY_MEASURE_EVENT } from '../../native/audioSettingsEvents'
+import { AppFrame } from './AppFrame'
+import { Navigation } from './Navigation'
+
+const auth = vi.hoisted(() => ({
+  user: null as { id: string; email: string; app_metadata: Record<string, unknown> } | null,
+  signOut: vi.fn(async () => {}),
+}))
+vi.mock('../../features/auth', () => ({
+  useAuth: () => auth,
+  profilePhotoOf: (user: { app_metadata: { photo?: string } } | null) => user?.app_metadata.photo,
+}))
+vi.mock('../../features/settings', () => ({
+  AudioSettings: ({ onClose }: { onClose: () => void }) => (
+    <div role="dialog" aria-label="오디오 설정">
+      <button onClick={onClose}>닫기</button>
+    </div>
+  ),
+}))
+vi.mock('../../features/payment', () => ({ PlanStatus: ({ compact }: { compact?: boolean }) => <a href="/pricing">{compact ? '요금제 이름표' : '요금제 카드'}</a> }))
+
+function Where() {
+  return <span data-testid="where">{useLocation().pathname}</span>
+}
+const show = (hidden = false) =>
+  render(
+    <MemoryRouter initialEntries={['/rooms']}>
+      <Navigation hidden={hidden} />
+      <Where />
+    </MemoryRouter>,
+  )
+const settingsDialog = () => screen.queryByRole('dialog', { name: '오디오 설정' })
+
+beforeEach(() => {
+  auth.user = null
+  auth.signOut.mockClear()
+})
+afterEach(cleanup)
+
+describe('Navigation', () => {
+  it('로그인 전: 로그인 링크가 있고 계정 항목은 없다', () => {
+    show()
+    const banner = within(screen.getByRole('banner'))
+    expect(banner.getByRole('link', { name: '로그인' }).getAttribute('href')).toBe('/auth')
+    expect(banner.queryByRole('button', { name: '로그아웃' })).toBeNull()
+    expect(banner.queryByRole('link', { name: '요금제 이름표' })).toBeNull()
+  })
+
+  it('로그인 후: 이메일·요금제 이름표·서버가 기록한 프로필 사진을 보이고, 로그아웃하면 홈으로 간다', async () => {
+    auth.user = { id: 'u1', email: 'alice@example.com', app_metadata: { photo: 'https://img.example/alice.png' } }
+    show()
+    const banner = within(screen.getByRole('banner'))
+    expect(banner.getByText('alice@example.com')).toBeTruthy()
+    expect(banner.getByRole('link', { name: '요금제 이름표' })).toBeTruthy()
+    expect(banner.getByRole('link', { name: '프로필' }).querySelector('img')?.getAttribute('src')).toBe('https://img.example/alice.png')
+    fireEvent.click(banner.getByRole('button', { name: '로그아웃' }))
+    expect(auth.signOut).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/'))
+  })
+
+  it('로그아웃에 실패하면 그 화면에 남는다', async () => {
+    auth.user = { id: 'u1', email: 'alice@example.com', app_metadata: {} }
+    auth.signOut.mockRejectedValueOnce(new Error('offline'))
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    show()
+    fireEvent.click(screen.getByRole('button', { name: '로그아웃' }))
+    await waitFor(() => expect(error).toHaveBeenCalled())
+    expect(screen.getByTestId('where').textContent).toBe('/rooms')
+    error.mockRestore()
+  })
+
+  it('오디오 설정 버튼이 창을 열고, 창의 닫기가 닫는다', async () => {
+    show()
+    expect(settingsDialog()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '오디오 설정' }))
+    expect(await screen.findByRole('dialog', { name: '오디오 설정' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    expect(settingsDialog()).toBeNull()
+  })
+
+  it.each([OPEN_AUDIO_SETTINGS_EVENT, OPEN_LATENCY_MEASURE_EVENT])('합주실이 보내는 %s 이벤트가 창을 연다 — 머리글을 숨긴 화면에서도', async (event) => {
+    show(true)
+    expect(screen.queryByRole('banner')).toBeNull()
+    act(() => void window.dispatchEvent(new Event(event)))
+    expect(await screen.findByRole('dialog', { name: '오디오 설정' })).toBeTruthy()
+  })
+})
+
+describe('AppFrame', () => {
+  it('머리글 · 본문(main) · 바닥글 순서로 놓는다', () => {
+    render(<AppFrame header={<header>머리글</header>}>화면</AppFrame>)
+    expect(screen.getByRole('main').textContent).toBe('화면')
+    expect(screen.getByRole('contentinfo').textContent).toBe('IndigoMuse · 연주는 데스크톱 앱에서, 관람은 웹에서.')
+    const order = [screen.getByRole('banner'), screen.getByRole('main'), screen.getByRole('contentinfo')]
+    expect(order.every((el, i) => i === 0 || order[i - 1].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+  })
+
+  it('footer를 끄면 바닥글이 없다(창 전체를 쓰는 화면)', () => {
+    render(
+      <AppFrame header={null} footer={false}>
+        화면
+      </AppFrame>,
+    )
+    expect(screen.queryByRole('contentinfo')).toBeNull()
+    expect(screen.getByRole('main')).toBeTruthy()
+  })
+
+  it('다른 틀 안에 다시 그리면(미리보기) 본문이 main이 아니다', () => {
+    render(
+      <AppFrame nested header={null}>
+        화면
+      </AppFrame>,
+    )
+    expect(screen.queryByRole('main')).toBeNull()
+    expect(screen.getByText('화면')).toBeTruthy()
+  })
+})

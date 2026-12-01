@@ -1,10 +1,11 @@
+// 옛 모양의 태그·악기 표시 — '내 합주실' 대화상자(MyRoomsModal)만 쓴다. 방 목록은 components/RoomRow가 새 부품으로 그린다.
 import { findInstrument, type InstrumentSlot } from './roomModel'
-import './RoomCard.css'
+import './MyRoomsModal.css'
 
 interface TagOverflowProps {
   roomId: string
   tags: string[]
-  /** 'room-card-tag' | 'my-room-tag' */
+  /** 'my-room-tag' */
   tagClassName: string
   expanded: boolean
   onToggle: (e: React.MouseEvent, roomId: string) => void
@@ -38,9 +39,9 @@ export function TagOverflow({ roomId, tags, tagClassName, expanded, onToggle }: 
 
 interface InstrumentBadgesProps {
   slots: InstrumentSlot[]
-  /** 'room-card-instruments' | 'my-room-instruments' */
+  /** 'my-room-instruments' */
   className: string
-  /** 'room-card-inst' | 'my-room-inst' */
+  /** 'my-room-inst' */
   itemClassName: string
 }
 

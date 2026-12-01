@@ -20,15 +20,18 @@ import {
   StatusDot,
   TabPanel,
   Tabs,
+  Tag,
   TextArea,
   TextInput,
   UiButton,
+  uiButtonClass,
   type MeterHandle,
 } from './index'
 import checkboxStyles from './Checkbox.module.css'
 import panelStyles from './Panel.module.css'
 import fieldStyles from './field.module.css'
 import sliderStyles from './Slider.module.css'
+import tagStyles from './Tag.module.css'
 import buttonStyles from './UiButton.module.css'
 
 afterEach(cleanup)
@@ -928,6 +931,51 @@ describe('UiButton 크기·강조', () => {
     expect(small.classList.contains(buttonStyles.accent)).toBe(true)
     expect(screen.getByRole('button', { name: '메뉴' }).querySelector('svg')!.getAttribute('width')).toBe('16')
     expect(screen.getByRole('button', { name: '설정' }).querySelector('svg')!.getAttribute('width')).toBe('20')
+  })
+})
+
+describe('uiButtonClass (버튼 모양 링크)', () => {
+  it('링크에 걸면 UiButton과 같은 클래스가 붙고 링크는 링크로 남는다', () => {
+    render(
+      <>
+        <UiButton variant="primary" size="sm" touch className="mine">
+          버튼
+        </UiButton>
+        <a href="/rooms" className={uiButtonClass({ variant: 'primary', size: 'sm', touch: true }, 'mine')}>
+          링크
+        </a>
+        <a href="/auth" className={uiButtonClass()}>
+          기본
+        </a>
+      </>,
+    )
+    const link = screen.getByRole('link', { name: '링크' })
+    expect(link.className).toBe(screen.getByRole('button', { name: '버튼' }).className)
+    expect([...link.classList]).toEqual(expect.arrayContaining([buttonStyles.button, buttonStyles.primary, buttonStyles.sm, buttonStyles.touch, 'mine']))
+    expect(link.getAttribute('href')).toBe('/rooms')
+    // 기본값은 UiButton과 같은 secondary md
+    const plain = screen.getByRole('link', { name: '기본' })
+    expect(plain.classList.contains(buttonStyles.secondary)).toBe(true)
+    expect([buttonStyles.sm, buttonStyles.xs, buttonStyles.touch].some((c) => plain.classList.contains(c))).toBe(false)
+  })
+})
+
+describe('Tag', () => {
+  it('기본은 neutral, accent만 강조 클래스가 붙고 나머지 속성을 넘긴다', () => {
+    render(
+      <>
+        <Tag className="mine" title="태그">
+          초보환영
+        </Tag>
+        <Tag tone="accent">Standard</Tag>
+      </>,
+    )
+    const neutral = screen.getByText('초보환영')
+    expect(neutral.tagName).toBe('SPAN')
+    expect([...neutral.classList]).toEqual(expect.arrayContaining([tagStyles.tag, 'mine']))
+    expect(neutral.classList.contains(tagStyles.accent)).toBe(false)
+    expect(neutral.getAttribute('title')).toBe('태그')
+    expect(screen.getByText('Standard').classList.contains(tagStyles.accent)).toBe(true)
   })
 })
 

@@ -122,90 +122,12 @@
 /* ===== PremiumModal.css에서 옮김 ===== */
 /* Premium Modal Styles */
 
-/* Plan Status Compact (Navigation) */
-.plan-status-compact {
-  display: flex;
-  align-items: center;
-}
-
-.plan-badge-compact {
-  padding: 4px 10px;
-  border-radius: var(--radius-xl);
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: white;
-  white-space: nowrap;
-}
-
-/* Plan Status Card (Full) */
-.plan-status-card {
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  padding: 16px;
-}
-
-.plan-status-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 12px;
-}
-
-.plan-status-header .plan-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.plan-status-header h3 {
-  font-size: 1rem;
-  font-weight: 600;
-  margin: 0;
-}
-
 .plan-badge {
   padding: 2px 8px;
   border-radius: var(--radius-md);
   font-size: 0.7rem;
   font-weight: 600;
   color: white;
-}
-
-.upgrade-link {
-  font-size: 0.85rem;
-  color: var(--accent);
-  text-decoration: none;
-  font-weight: 500;
-}
-
-.upgrade-link:hover {
-  text-decoration: underline;
-}
-
-.plan-limits {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.limit-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 0.85rem;
-}
-
-.limit-label {
-  color: var(--text-muted);
-}
-
-.limit-value {
-  font-weight: 500;
-}
-
-.limit-item.warning .limit-value {
-  color: var(--warning);
 }
 
 .modal-header {
