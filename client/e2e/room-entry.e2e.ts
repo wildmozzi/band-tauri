@@ -1,4 +1,5 @@
 import { BOB, JAZZ_ROOM, JAZZ_ROOM_PASSWORD, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
+import { roomLink } from './screens'
 import { expect, test } from './test'
 
 test.describe('비밀번호 방 입장', () => {
@@ -8,7 +9,7 @@ test.describe('비밀번호 방 입장', () => {
 
   test('틀리면 남은 횟수를 알려 주고, 맞으면 입장한다', async ({ page, mock }) => {
     await page.goto('/rooms')
-    await page.locator('.room-card').filter({ hasText: JAZZ_ROOM.title }).click()
+    await roomLink(page, JAZZ_ROOM.title).click()
 
     const gate = page.getByRole('region', { name: '합주실 입장' })
     await expect(gate.getByRole('heading', { name: JAZZ_ROOM.title })).toBeVisible()

@@ -11,14 +11,17 @@ import {
   NumberField,
   Panel,
   Popover,
+  ScrollRow,
   Select,
   Slider,
   StatusDot,
   TabPanel,
   Tabs,
+  Tag,
   TextArea,
   TextInput,
   UiButton,
+  uiButtonClass,
   uiText,
   type MeterHandle,
 } from '../../shared/ui/kit'
@@ -43,6 +46,7 @@ const SWATCHES = [
   'bg', 'panel', 'raised', 'line', 'edge', 'edge-strong', 'text', 'text-sub', 'text-faint', 'primary', 'primary-ink', 'accent', 'accent-ink',
   'sel-bg', 'sel-ink', 'ok', 'warn', 'bad', 'bad-ink', 'track', 'cap', 'cap-edge', 'hover', 'active',
 ]
+const GENRES = ['전체', '록', '재즈', '블루스', '클래식', '팝', '힙합', '일렉트로닉', '포크']
 const STRIPS = [
   { name: '도윤', db: '0 dB', value: 0.78, level: 0.64 },
   { name: '서연', db: '−3 dB', value: 0.68, level: 0.48 },
@@ -62,6 +66,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 export function UiPreview() {
   const [theme, setTheme] = useState<Theme>('dark')
   const [muted, setMuted] = useState(true)
+  const [genre, setGenre] = useState('재즈')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [note, setNote] = useState('매주 금요일 10시, 셔플 위주로 편하게 연주해요.')
   const [monitor, setMonitor] = useState<Monitor>('monitor')
@@ -140,6 +145,14 @@ export function UiPreview() {
             </UiButton>
           </div>
           <div className={styles.row}>
+            <a href="/dev/ui" className={uiButtonClass({ variant: 'primary' })}>
+              버튼 모양 링크
+            </a>
+            <a href="/dev/ui" className={uiButtonClass({ size: 'sm' })}>
+              링크 sm
+            </a>
+          </div>
+          <div className={styles.row}>
             <IconButton icon="settings" aria-label="오디오 설정" />
             <IconButton icon="leave" aria-label="나가기" variant="secondary" />
             <IconButton icon="send" aria-label="보내기" variant="primary" />
@@ -160,6 +173,18 @@ export function UiPreview() {
               </li>
             ))}
           </ul>
+        </Section>
+
+        <Section title="옆으로 미는 줄">
+          <div className={styles.narrow}>
+            <ScrollRow role="group" aria-label="장르" current={genre}>
+              {GENRES.map((g) => (
+                <UiButton key={g} size="sm" variant="ghost" pressed={genre === g} onClick={() => setGenre(g)}>
+                  {g}
+                </UiButton>
+              ))}
+            </ScrollRow>
+          </div>
         </Section>
 
         <Section title="탭">
@@ -276,7 +301,7 @@ export function UiPreview() {
           <TextInput aria-label="꺼진 입력" defaultValue="꺼진 입력" disabled />
         </Section>
 
-        <Section title="면·상태 점">
+        <Section title="면·상태 점·꼬리표">
           <div className={styles.row}>
             <Panel padding="sm">panel</Panel>
             <Panel padding="sm" tone="raised">
@@ -291,6 +316,11 @@ export function UiPreview() {
             <StatusDot status="warn">지연 큼</StatusDot>
             <StatusDot status="bad">끊김</StatusDot>
             <StatusDot status="ok" label="연결됨" />
+          </div>
+          <div className={styles.row}>
+            <Tag>초보환영</Tag>
+            <Tag>정기모임</Tag>
+            <Tag tone="accent">Standard</Tag>
           </div>
         </Section>
 

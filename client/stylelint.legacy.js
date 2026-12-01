@@ -5,7 +5,6 @@
  */
 export const LEGACY_CSS = [
   'src/app/App.css',
-  'src/app/Navigation.css',
   'src/app/index.css',
   'src/features/auth/Auth.css',
   'src/features/auth/AuthChecking.css',
@@ -17,7 +16,6 @@ export const LEGACY_CSS = [
   'src/features/demo-karaoke/karaokeGlobal.css',
   'src/features/demo-mixlab/MixLab.css',
   'src/features/demo-recording/Recording.css',
-  'src/features/home/Home.css',
   'src/features/payment/Payment.css',
   'src/features/payment/PremiumModal.css',
   'src/features/payment/Pricing.css',
@@ -27,8 +25,6 @@ export const LEGACY_CSS = [
   'src/features/profile/profileGlobal.css',
   'src/features/rooms/CreateRoom.css',
   'src/features/rooms/MyRoomsModal.css',
-  'src/features/rooms/RoomCard.css',
-  'src/features/rooms/Rooms.css',
   'src/features/settings/AudioSettings.css',
   'src/features/settings/AudioSettingsPage.css',
   'src/features/settings/DevServerSettings.css',

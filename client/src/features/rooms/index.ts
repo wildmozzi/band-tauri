@@ -42,3 +42,10 @@ export {
   totalSlotCount,
 } from './roomModel'
 export type { DetailRoom, InstrumentSlot } from './roomModel'
+// 합주실 목록 화면의 모양과 그 화면이 쓰는 장르 거르기·태그 펼치기 — 앱 틀 미리보기(/dev/shell)가 서버 없이 그린다
+export { RoomListView } from './components/RoomListView'
+export { filterRooms } from './roomFilters'
+export { useExpandedTags } from './useExpandedTags'
+export type { RoomListState } from './useRoomList'
+/** 미리보기용 가짜 방(개발 서버·e2e 빌드의 /dev/shell에서만 부른다 — 운영 빌드에는 묶음이 생기지 않는다) */
+export const loadPreviewRooms = () => import('./dev/previewRooms')

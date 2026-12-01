@@ -23,6 +23,7 @@ import type { Page } from '@playwright/test'
 import { ALICE, GUITAR_POST, JAZZ_ROOM, JAZZ_ROOM_PASSWORD, REMOTE_PERFORMER, ROCK_ROOM } from '../fixtures'
 import type { MockBackend } from '../mocks'
 import { fulfillJson } from '../mocks/http'
+import { roomRow } from '../screens'
 import { installFakeTauri } from '../mocks/tauri'
 import { expect, test } from '../test'
 
@@ -68,13 +69,13 @@ const SCREENS: Screen[] = [
       await expect(page.getByRole('dialog', { name: '오디오 설정' })).toBeVisible()
     },
   },
-  { name: 'rooms', path: '/rooms', ready: p => p.locator('.room-card').filter({ hasText: ROCK_ROOM.title }) },
-  { name: 'rooms-login', path: '/rooms', login: true, ready: p => p.locator('.room-card').filter({ hasText: ROCK_ROOM.title }) },
+  { name: 'rooms', path: '/rooms', ready: p => roomRow(p, ROCK_ROOM.title) },
+  { name: 'rooms-login', path: '/rooms', login: true, ready: p => roomRow(p, ROCK_ROOM.title) },
   {
     name: 'my-rooms-modal',
     path: '/rooms',
     login: true,
-    ready: p => p.locator('.room-card').filter({ hasText: ROCK_ROOM.title }),
+    ready: p => roomRow(p, ROCK_ROOM.title),
     act: async page => {
       await page.getByRole('button', { name: /내 합주실/ }).click()
       await expect(page.locator('.my-room-edit-btn').first()).toBeVisible()
@@ -84,7 +85,7 @@ const SCREENS: Screen[] = [
     name: 'room-edit-modal',
     path: '/rooms',
     login: true,
-    ready: p => p.locator('.room-card').filter({ hasText: ROCK_ROOM.title }),
+    ready: p => roomRow(p, ROCK_ROOM.title),
     act: async page => {
       await page.getByRole('button', { name: /내 합주실/ }).click()
       await page.locator('.my-room-edit-btn').first().click()

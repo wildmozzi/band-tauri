@@ -1,33 +1,36 @@
 import { JAZZ_ROOM, POP_ROOM, PRIVATE_ROOM, ROCK_ROOM } from './fixtures'
+import { genreButton, roomRow, roomRows } from './screens'
 import { expect, test } from './test'
 
 test.describe('합주실 목록', () => {
   test('공개 방만 보이고 비공개 방은 숨겨진다, 장르 필터가 동작한다', async ({ page }) => {
     await page.goto('/rooms')
-    const cards = page.locator('.room-card')
+    const cards = roomRows(page)
     await expect(cards).toHaveCount(3)
-    await expect(cards.locator('h3')).toHaveText([ROCK_ROOM.title, `🔒 ${JAZZ_ROOM.title}`, POP_ROOM.title])
+    await expect(cards.getByRole('heading', { level: 3 })).toHaveText([ROCK_ROOM.title, JAZZ_ROOM.title, POP_ROOM.title])
     await expect(page.getByText(PRIVATE_ROOM.title)).toHaveCount(0)
 
     // 비밀번호 방 표시, 승인제 표시
-    const jazz = cards.filter({ hasText: JAZZ_ROOM.title })
-    await expect(jazz.getByTitle('비밀번호 필요')).toBeVisible()
-    await expect(jazz.locator('.stat-value.approval')).toHaveText('승인')
+    const jazz = roomRow(page, JAZZ_ROOM.title)
+    await expect(jazz.getByRole('img', { name: '비밀번호 필요' })).toBeVisible()
+    await expect(roomRow(page, ROCK_ROOM.title).getByRole('img', { name: '비밀번호 필요' })).toHaveCount(0)
+    await expect(jazz.getByText('승인', { exact: true })).toBeVisible()
+    await expect(roomRow(page, ROCK_ROOM.title).getByText('자유', { exact: true })).toBeVisible()
 
     // 장르 필터
-    await page.locator('.room-filters').getByRole('button', { name: '재즈' }).click()
+    await genreButton(page, '재즈').click()
     await expect(cards).toHaveCount(1)
     await expect(cards.first()).toContainText(JAZZ_ROOM.title)
 
-    await page.locator('.room-filters').getByRole('button', { name: '팝' }).click()
+    await genreButton(page, '팝').click()
     // 비공개 팝 방은 필터에서도 보이지 않는다
     await expect(cards).toHaveCount(1)
     await expect(cards.first()).toContainText(POP_ROOM.title)
 
-    await page.locator('.room-filters').getByRole('button', { name: '메탈' }).click()
+    await genreButton(page, '메탈').click()
     await expect(page.getByText('해당 장르의 합주실이 없습니다.')).toBeVisible()
 
-    await page.locator('.room-filters').getByRole('button', { name: '전체' }).click()
+    await genreButton(page, '전체').click()
     await expect(cards).toHaveCount(3)
   })
 
@@ -37,12 +40,12 @@ test.describe('합주실 목록', () => {
 
     // 알아볼 수 없는 코드
     await codeInput.fill('not-a-room-code')
-    await page.locator('.room-code-join').getByRole('button', { name: '입장' }).click()
+    await page.getByRole('button', { name: '입장', exact: true }).click()
     await expect(page.getByText('방 코드나 초대 링크를 확인해주세요.')).toBeVisible()
 
     // 초대 링크 형식
     await codeInput.fill(`https://band.e2e.test/rooms/${PRIVATE_ROOM.id.toUpperCase()}`)
-    await page.locator('.room-code-join').getByRole('button', { name: '입장' }).click()
+    await page.getByRole('button', { name: '입장', exact: true }).click()
     await expect(page).toHaveURL(new RegExp(`/rooms/${PRIVATE_ROOM.id}$`))
     await expect(page.getByRole('heading', { level: 1, name: PRIVATE_ROOM.title })).toBeVisible()
 
@@ -53,7 +56,7 @@ test.describe('합주실 목록', () => {
 
   test('Supabase Realtime: 다른 사람이 방을 만들면 목록이 새로고침 없이 갱신된다', async ({ page, mock }) => {
     await page.goto('/rooms')
-    const cards = page.locator('.room-card')
+    const cards = roomRows(page)
     await expect(cards).toHaveCount(3)
     // 목록 화면이 rooms 변경을 구독했다(supabase-js realtime → 가짜 Realtime)
     await expect.poll(() => mock.supabase.realtimeSubscriptions('rooms')).toBeGreaterThan(0)

@@ -15,20 +15,24 @@ import {
   NumberField,
   Panel,
   Popover,
+  ScrollRow,
   Select,
   Slider,
   StatusDot,
   TabPanel,
   Tabs,
+  Tag,
   TextArea,
   TextInput,
   UiButton,
+  uiButtonClass,
   type MeterHandle,
 } from './index'
 import checkboxStyles from './Checkbox.module.css'
 import panelStyles from './Panel.module.css'
 import fieldStyles from './field.module.css'
 import sliderStyles from './Slider.module.css'
+import tagStyles from './Tag.module.css'
 import buttonStyles from './UiButton.module.css'
 
 afterEach(cleanup)
@@ -928,6 +932,259 @@ describe('UiButton 크기·강조', () => {
     expect(small.classList.contains(buttonStyles.accent)).toBe(true)
     expect(screen.getByRole('button', { name: '메뉴' }).querySelector('svg')!.getAttribute('width')).toBe('16')
     expect(screen.getByRole('button', { name: '설정' }).querySelector('svg')!.getAttribute('width')).toBe('20')
+  })
+})
+
+describe('uiButtonClass (버튼 모양 링크)', () => {
+  it('링크에 걸면 UiButton과 같은 클래스가 붙고 링크는 링크로 남는다', () => {
+    render(
+      <>
+        <UiButton variant="primary" size="sm" touch className="mine">
+          버튼
+        </UiButton>
+        <a href="/rooms" className={uiButtonClass({ variant: 'primary', size: 'sm', touch: true }, 'mine')}>
+          링크
+        </a>
+        <a href="/auth" className={uiButtonClass()}>
+          기본
+        </a>
+      </>,
+    )
+    const link = screen.getByRole('link', { name: '링크' })
+    expect(link.className).toBe(screen.getByRole('button', { name: '버튼' }).className)
+    expect([...link.classList]).toEqual(expect.arrayContaining([buttonStyles.button, buttonStyles.primary, buttonStyles.sm, buttonStyles.touch, 'mine']))
+    expect(link.getAttribute('href')).toBe('/rooms')
+    // 기본값은 UiButton과 같은 secondary md
+    const plain = screen.getByRole('link', { name: '기본' })
+    expect(plain.classList.contains(buttonStyles.secondary)).toBe(true)
+    expect([buttonStyles.sm, buttonStyles.xs, buttonStyles.touch].some((c) => plain.classList.contains(c))).toBe(false)
+  })
+})
+
+describe('ScrollRow', () => {
+  /** jsdom은 배치를 계산하지 않는다 — 줄의 보이는 폭 100, 내용 폭 300, 항목은 60씩 */
+  let width = 100
+  const observers: Array<() => void> = []
+  /** 예약된 다음 프레임 일 */
+  const frames = new Map<number, () => void>()
+  let frameId = 0
+  /** 폭이 바뀌었다고 알리고 다음 프레임까지 돌린다 */
+  const resize = () =>
+    act(() => {
+      observers.forEach((run) => run())
+      const due = [...frames.values()]
+      frames.clear()
+      due.forEach((run) => run())
+    })
+  let disconnected = 0
+  beforeEach(() => {
+    width = 100
+    observers.length = 0
+    disconnected = 0
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width)
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(300)
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(60)
+    vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) {
+      return Number(this.dataset.index ?? 0) * 60
+    })
+    frames.clear()
+    vi.stubGlobal('requestAnimationFrame', (run: () => void) => {
+      frames.set(++frameId, run)
+      return frameId
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => void frames.delete(id))
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly run: () => void) {}
+        observe() {
+          observers.push(this.run)
+        }
+        disconnect() {
+          disconnected++
+        }
+      },
+    )
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  const items = (pressed: number) =>
+    [0, 1, 2, 3, 4].map((i) => (
+      <button key={i} data-index={i} aria-pressed={i === pressed}>
+        항목 {i}
+      </button>
+    ))
+  const row = () => screen.getByRole('group', { name: '줄' })
+  const scrollTo = (left: number) => {
+    row().scrollLeft = left
+    fireEvent.scroll(row())
+  }
+  const more = () => [row().hasAttribute('data-more-start'), row().hasAttribute('data-more-end')]
+
+  it('가려진 것이 있는 쪽에만 표시를 단다 — 밀면 따라 바뀐다', () => {
+    render(
+      <ScrollRow role="group" aria-label="줄" current="0">
+        {items(0)}
+      </ScrollRow>,
+    )
+    expect(more()).toEqual([false, true])
+    scrollTo(80)
+    expect(more()).toEqual([true, true])
+    scrollTo(200)
+    expect(more()).toEqual([true, false])
+  })
+
+  it('폭이 넉넉하면 표시가 없다', () => {
+    width = 300
+    render(
+      <ScrollRow role="group" aria-label="줄">
+        {items(0)}
+      </ScrollRow>,
+    )
+    expect(more()).toEqual([false, false])
+  })
+
+  it('고른 항목이 바뀌면 흐림(28px) 안쪽까지 들여온다 — 오른쪽·왼쪽, 보이는 항목은 그대로', () => {
+    const { rerender } = render(
+      <ScrollRow role="group" aria-label="줄" current="0">
+        {items(0)}
+      </ScrollRow>,
+    )
+    expect(row().scrollLeft).toBe(0)
+    // 항목 3(180~240): 오른쪽 끝 + 28이 보이는 폭 끝에
+    rerender(
+      <ScrollRow role="group" aria-label="줄" current="3">
+        {items(3)}
+      </ScrollRow>,
+    )
+    expect(row().scrollLeft).toBe(240 + 28 - 100)
+    expect(more()).toEqual([true, true])
+    // 항목 1(60~120): 왼쪽 끝 − 28까지
+    rerender(
+      <ScrollRow role="group" aria-label="줄" current="1">
+        {items(1)}
+      </ScrollRow>,
+    )
+    expect(row().scrollLeft).toBe(60 - 28)
+  })
+
+  it('마우스·터치로 누르며 옮겨 간 포커스에는 밀지 않는다 — 누르는 사이에 줄이 움직이면 누름이 사라진다', () => {
+    render(
+      <ScrollRow role="group" aria-label="줄" current="0">
+        {items(0)}
+      </ScrollRow>,
+    )
+    const partly = screen.getByRole('button', { name: '항목 1' }) // 60~120, 보이는 폭 100
+    fireEvent.pointerDown(partly)
+    fireEvent.focus(partly)
+    expect(row().scrollLeft).toBe(0)
+    // 그 뒤 키보드로 옮긴 포커스는 다시 들여온다
+    fireEvent.keyDown(partly, { key: 'Tab' })
+    fireEvent.focus(screen.getByRole('button', { name: '항목 2' }))
+    expect(row().scrollLeft).toBe(180 + 28 - 100)
+  })
+
+  it('화면에서 내려가면 폭 변화를 더 보지 않는다', () => {
+    const { unmount } = render(
+      <ScrollRow role="group" aria-label="줄" current="0">
+        {items(0)}
+      </ScrollRow>,
+    )
+    expect(observers).toHaveLength(1)
+    expect(disconnected).toBe(0)
+    // 폭 변화를 알린 직후 내려가면 예약한 일도 취소한다
+    observers.forEach((run) => run())
+    expect(frames.size).toBe(1)
+    unmount()
+    expect(disconnected).toBe(1)
+    expect(frames.size).toBe(0)
+  })
+
+  it('키보드로 포커스가 간 항목을 들여온다 — 맨 앞 항목은 0까지', () => {
+    render(
+      <ScrollRow role="group" aria-label="줄" current="0">
+        {items(0)}
+      </ScrollRow>,
+    )
+    fireEvent.keyDown(document.body, { key: 'Tab' })
+    fireEvent.focus(screen.getByRole('button', { name: '항목 4' }))
+    expect(row().scrollLeft).toBe(300 + 28 - 100)
+    fireEvent.focus(screen.getByRole('button', { name: '항목 0' }))
+    expect(row().scrollLeft).toBe(0)
+  })
+
+  it('줄의 폭이 바뀌면(화면 회전) 고른 항목을 다시 들여오고 표시를 다시 잰다', () => {
+    width = 300
+    render(
+      <ScrollRow role="group" aria-label="줄" current="3">
+        {items(3)}
+      </ScrollRow>,
+    )
+    expect(row().scrollLeft).toBe(0)
+    width = 100
+    resize()
+    expect(row().scrollLeft).toBe(240 + 28 - 100)
+    expect(more()).toEqual([true, true])
+  })
+
+  it('포커스가 줄 안에 있으면 폭이 바뀔 때 고른 항목이 아니라 포커스가 있는 항목을 지킨다', () => {
+    width = 150 // 항목(60)과 양쪽 흐림(28×2)이 함께 들어가는 폭
+    render(
+      <ScrollRow role="group" aria-label="줄" current="0">
+        {items(0)}
+      </ScrollRow>,
+    )
+    const focused = screen.getByRole('button', { name: '항목 3' })
+    fireEvent.keyDown(document.body, { key: 'Tab' })
+    act(() => focused.focus())
+    expect(row().scrollLeft).toBe(240 + 28 - 150)
+    resize()
+    expect(row().scrollLeft).toBe(240 + 28 - 150)
+    // 포커스가 줄 밖으로 나가면 다시 고른 항목(항목 0)을 들여온다
+    act(() => focused.blur())
+    resize()
+    expect(row().scrollLeft).toBe(0)
+  })
+
+  it('as로 목록(ul)을 그리고, 쓰는 쪽의 onScroll·onFocus·클래스도 그대로 불린다', () => {
+    const onScroll = vi.fn()
+    const onFocus = vi.fn()
+    render(
+      <ScrollRow as="ul" className="mine" aria-label="목록" onScroll={onScroll} onFocus={onFocus}>
+        <li>
+          <a href="/x">링크</a>
+        </li>
+      </ScrollRow>,
+    )
+    const list = screen.getByRole('list', { name: '목록' })
+    expect(list.tagName).toBe('UL')
+    expect(list.classList.contains('mine')).toBe(true)
+    fireEvent.scroll(list)
+    fireEvent.focus(screen.getByRole('link', { name: '링크' }))
+    expect(onScroll).toHaveBeenCalledTimes(1)
+    expect(onFocus).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Tag', () => {
+  it('기본은 neutral, accent만 강조 클래스가 붙고 나머지 속성을 넘긴다', () => {
+    render(
+      <>
+        <Tag className="mine" title="태그">
+          초보환영
+        </Tag>
+        <Tag tone="accent">Standard</Tag>
+      </>,
+    )
+    const neutral = screen.getByText('초보환영')
+    expect(neutral.tagName).toBe('SPAN')
+    expect([...neutral.classList]).toEqual(expect.arrayContaining([tagStyles.tag, 'mine']))
+    expect(neutral.classList.contains(tagStyles.accent)).toBe(false)
+    expect(neutral.getAttribute('title')).toBe('태그')
+    expect(screen.getByText('Standard').classList.contains(tagStyles.accent)).toBe(true)
   })
 })
 

@@ -1,0 +1,180 @@
+/* 홈: 본문 폭(--ui-page-width) 안에 소개 · 핵심 기능 · 쓰는 순서 · (로그인) 내 요금제를 세로로 놓는다 */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 56px;
+  box-sizing: border-box;
+  max-width: var(--ui-page-width);
+  margin: 0 auto;
+  padding: 56px 20px 72px;
+  color: var(--ui-text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.hero {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.eyebrow {
+  margin: 0 0 8px;
+  color: var(--ui-text-faint);
+  font-size: var(--ui-fs-md);
+  font-weight: 500;
+}
+
+.title {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.lead {
+  max-width: 620px;
+  margin: 12px 0 0;
+  color: var(--ui-text-sub);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 40px;
+  margin: 40px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 12px;
+  border-left: 2px solid var(--ui-line);
+}
+
+.factTitle {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.factDetail {
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-md);
+}
+
+.features {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.feature {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.featureTitle {
+  margin: 4px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.featureText {
+  margin: 0;
+  color: var(--ui-text-sub);
+}
+
+.featureDetails {
+  margin: auto 0 0;
+  padding-top: 4px;
+  color: var(--ui-text-faint);
+  font-size: var(--ui-fs-sm);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+}
+
+.heading {
+  margin: 0 0 20px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  padding-top: 14px;
+  border-top: 1px solid var(--ui-edge);
+}
+
+.stepTitle {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.stepText {
+  margin: 0;
+  color: var(--ui-text-sub);
+}
+
+@media (max-width: 900px) {
+  .features {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .page {
+    gap: 40px;
+    padding: 32px 16px 48px;
+  }
+
+  .title {
+    font-size: 26px;
+  }
+
+  .facts {
+    flex-direction: column;
+    margin-top: 28px;
+  }
+
+  .steps {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+}
+
+@media (max-width: 520px) {
+  .features {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

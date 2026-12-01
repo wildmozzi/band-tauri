@@ -42,45 +42,6 @@
   background: var(--white-a20);
 }
 
-/* Navigation 프로필 아이콘 */
-.profile-icon-link {
-  display: flex;
-  align-items: center;
-  margin-right: 1rem;
-}
-
-.nav-profile-photo {
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-round);
-  object-fit: cover;
-  border: 2px solid var(--white-a30);
-  transition: all 0.3s ease;
-}
-
-.nav-profile-photo:hover {
-  border-color: var(--violet-500);
-  transform: scale(1.05);
-}
-
-.nav-profile-default {
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-round);
-  background: var(--gradient-violet);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1.2rem;
-  border: 2px solid var(--white-a30);
-  transition: all 0.3s ease;
-}
-
-.nav-profile-default:hover {
-  border-color: var(--violet-500);
-  transform: scale(1.05);
-}
-
 .plan-badge {
   padding: 0.5rem 1rem;
   border-radius: var(--radius-pill);

@@ -1,0 +1,39 @@
+/*
+ * 옆으로 미는 한 줄. 스크롤바는 숨기고, 가려진 것이 있는 쪽 가장자리(28px — ScrollRow.tsx의 SCROLL_ROW_FADE)를 흐린다.
+ * 안쪽 여백은 잘리는 포커스 선의 자리이고, 같은 만큼 바깥 여백을 당겨 줄의 크기는 그대로다.
+ */
+.row {
+  --ui-row-fade-start: 0px;
+  --ui-row-fade-end: 0px;
+
+  position: relative; /* 항목의 자리(offsetLeft)를 이 줄 기준으로 잰다 */
+  display: flex;
+  min-width: 0;
+  margin: -3px;
+  padding: 3px;
+  overflow-x: auto;
+  list-style: none;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    var(--ui-mask) var(--ui-row-fade-start),
+    var(--ui-mask) calc(100% - var(--ui-row-fade-end)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    var(--ui-mask) var(--ui-row-fade-start),
+    var(--ui-mask) calc(100% - var(--ui-row-fade-end)),
+    transparent
+  );
+}
+
+.row[data-more-start] {
+  --ui-row-fade-start: 28px;
+}
+
+.row[data-more-end] {
+  --ui-row-fade-end: 28px;
+}

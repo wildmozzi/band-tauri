@@ -11,7 +11,7 @@
  *   --primary → --accent, --primary-dark → --indigo-400, --text → --color-text, --text-secondary → --color-text-subtle,
  *   --bg-input → --color-surface, --bg-elevated → --bg-panel-strong, --dark-bg → --bg-app
  * 정의 안 된 var()는 선언 전체가 무효가 되므로(상속값/초기값) 새 변수는 반드시 여기서 정의한다.
- * (내비게이션 높이 --ui-nav-height는 기본값만 여기 있고 Navigation이 실행 중에 문서 루트에 실제 값을 넣는다)
+ * (사이트 머리글 높이 --ui-nav-height는 기본값만 여기 있고 머리글이 실행 중에 문서 루트에 실제 값을 넣는다)
  */
 :root {
   /* ===== 1. 팔레트 ===== */
@@ -408,5 +408,7 @@
   --ui-control-sm: 24px;
   --ui-control-md: 32px;
   --ui-control-touch: 44px; /* 좁은 화면에서 손가락으로 누르는 자리 */
-  --ui-nav-height: 80px; /* 앱 내비게이션 높이 — Navigation이 실행 중에 문서 루트에 실제 값으로 덮어쓴다 */
+  --ui-nav-height: 52px; /* 사이트 머리글 높이 — 머리글(app/shell/SiteHeader)이 실행 중에 문서 루트에 실제 값으로 덮어쓴다 */
+  --ui-page-width: 1040px; /* 웹 화면 본문의 최대 폭 — 머리글·바닥글·화면이 같은 폭에 맞춘다 */
+  --ui-mask: #000; /* mask-image에서 "보이는 부분"을 칠하는 불투명 색(화면에 그려지는 색이 아니다) */
 }

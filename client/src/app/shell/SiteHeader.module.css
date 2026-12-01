@@ -1,0 +1,228 @@
+/*
+ * 사이트 머리글. 어느 폭에서나 한 줄 52px(테두리 포함): 이름 · 주 메뉴 · 오디오 설정 · 계정.
+ * 폭이 모자라면 주 메뉴가 그 자리에서 옆으로 밀리고(가려진 쪽 가장자리를 흐려 더 있음을 알린다), 계정 항목은 SiteHeader가 계정 메뉴로 접는다(compact).
+ * 화면 위에 붙어 있다가(sticky) 휴대폰(폭 480px 이하)에서는 본문과 함께 스크롤된다 — 작은 화면을 계속 가리지 않는다.
+ */
+.header {
+  position: sticky;
+  z-index: 100;
+  top: 0;
+  flex: none;
+  box-sizing: border-box;
+  height: 52px;
+  border-bottom: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  box-sizing: border-box;
+  max-width: var(--ui-page-width);
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 20px;
+  white-space: nowrap;
+}
+
+.brand {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+.mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-primary);
+  color: var(--ui-primary-ink);
+}
+
+.edition {
+  color: var(--ui-text-faint);
+  font-size: var(--ui-fs-sm);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+/* 주 메뉴: 남는 폭을 쓰고 모자라면 옆으로 민다(kit ScrollRow — 가려진 쪽 가장자리를 흐린다) */
+.links {
+  flex: 1;
+  gap: 2px;
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--ui-control-md);
+  padding: 0 10px;
+  border-radius: var(--ui-radius-md);
+  color: var(--ui-text-sub);
+  text-decoration: none;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.link:hover {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+}
+
+.link[aria-current='page'] {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+  font-weight: 500;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.profile {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  text-decoration: none; /* 사진이 없을 때의 첫 글자에 링크 밑줄이 그어지지 않게 */
+}
+
+.email {
+  overflow: hidden;
+  max-width: 200px;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-md);
+  text-overflow: ellipsis;
+}
+
+/* ===== 좁은 머리글의 계정 메뉴: 계정 메뉴 버튼 아래에 뜬다 ===== */
+.accountMenu {
+  position: absolute;
+  top: 100%;
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  box-sizing: border-box;
+  min-width: 200px;
+  max-width: calc(100% - 16px);
+  margin-top: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-edge);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-raised);
+  box-shadow: var(--ui-shadow);
+}
+
+.menuEmail {
+  overflow: hidden;
+  max-width: 100%;
+  margin: 0 0 4px;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menuProfile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--ui-control-touch);
+  padding-right: 8px;
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-text);
+  text-decoration: none;
+}
+
+/* 메뉴와 계정 항목이 빠듯한 폭: 이메일은 프로필 화면에서 본다 */
+@media (max-width: 1100px) {
+  .email {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .bar {
+    gap: 8px;
+    padding: 0 12px 0 16px;
+  }
+
+  .actions {
+    gap: 4px;
+  }
+}
+
+/* 누르는 자리 44px(휴대폰·태블릿 세로) */
+@media (max-width: 768px) {
+  .brand {
+    min-height: var(--ui-control-touch);
+  }
+
+  .link {
+    min-width: var(--ui-control-touch);
+    min-height: var(--ui-control-touch);
+  }
+}
+
+@media (max-width: 480px) {
+  .header {
+    position: relative;
+  }
+
+  .brand {
+    justify-content: center;
+    min-width: var(--ui-control-touch);
+  }
+
+  /* 휴대폰: 주 메뉴에 폭을 주려고 서비스 이름은 표시(마크)만 보인다 — 이름은 화면 낭독기에 남긴다 */
+  .name {
+    position: absolute;
+    overflow: hidden;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+  }
+
+  .edition {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .link {
+    transition: none;
+  }
+}
+
+/* 고대비 모드: 배경색으로만 가르던 지금 화면 표시를 밑줄로, 마크는 글자색으로 */
+@media (forced-colors: active) {
+  .link[aria-current='page'] {
+    text-decoration: underline;
+  }
+
+  .mark {
+    forced-color-adjust: none;
+    background: CanvasText;
+    color: Canvas;
+  }
+}

@@ -18,6 +18,19 @@ export function parseRoomCode(input: string): string | null {
   return exact ? exact[0].toLowerCase() : null
 }
 
+/** 목록에서 방으로 들어가는 링크의 목적지 */
+export interface RoomEntryTarget {
+  to: string
+  /** 로그인 화면이 로그인 뒤 돌아갈 곳 */
+  state?: { from: string }
+}
+
+/** 목록에서 방으로 들어가는 곳: 잠긴 방은 로그인해야 들어간다 — 로그인 화면으로 보내고 돌아올 방을 넘긴다 */
+export function roomEntryTarget(room: { id: string; status: string }, signedIn: boolean): RoomEntryTarget {
+  const path = `/rooms/${room.id}`
+  return room.status === 'locked' && !signedIn ? { to: '/auth', state: { from: path } } : { to: path }
+}
+
 /** 초대 링크. 데스크톱 앱(tauri://)에서는 웹 주소(VITE_PUBLIC_WEB_URL)를 쓴다 */
 export function inviteLink(roomId: string, webBase: string | undefined, origin: string): string {
   const base = webBase || (/^https?:/.test(origin) ? origin : '')

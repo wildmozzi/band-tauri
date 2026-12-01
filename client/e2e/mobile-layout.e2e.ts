@@ -10,6 +10,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 import { ALICE, BOB, BOB_COMMENT, GUITAR_POST, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
+import { accountMenuButton, genreButton, mainNav, menuLinks, roomRow, roomRows, siteHeader } from './screens'
 import { expect, test } from './test'
 
 /** 1×1 PNG (글 작성 이미지 미리보기) */
@@ -60,7 +61,7 @@ async function eachViewport(page: Page, viewports: { width: number; height: numb
 test.describe('좁은 화면: 가로 넘침 없음', () => {
   const SCREENS: { name: string; path: string; login?: boolean; ready: (p: Page) => Locator }[] = [
     { name: '홈', path: '/', ready: p => p.getByRole('heading', { level: 1, name: '온라인 합주실' }) },
-    { name: '합주실 목록', path: '/rooms', ready: p => p.locator('.room-card').filter({ hasText: ROCK_ROOM.title }) },
+    { name: '합주실 목록', path: '/rooms', ready: p => roomRow(p, ROCK_ROOM.title) },
     { name: '커뮤니티', path: '/community', ready: p => p.getByRole('link', { name: GUITAR_POST.title }).first() },
     { name: '게시물', path: `/community/${GUITAR_POST.id}`, ready: p => p.getByRole('heading', { level: 1, name: GUITAR_POST.title }) },
     { name: '로그인', path: '/auth', ready: p => p.locator('form.auth-form') },
@@ -91,7 +92,9 @@ test.describe('좁은 화면: 관람 화면', () => {
     await eachViewport(page, NARROW, async () => {
       expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
       await expect(page.getByTestId('broadcast-status')).toBeInViewport()
-      await expectTouchTargets(page.locator('.top-nav .nav-links a, .top-nav .nav-cta, .top-nav .nav-settings'), '내비게이션')
+      await expectTouchTargets(siteHeader(page).getByRole('button'), '머리글 버튼(오디오 설정)')
+      await expectTouchTargets(siteHeader(page).getByRole('link'), '머리글 링크(서비스 이름·메뉴·로그인)')
+      expect((await siteHeader(page).boundingBox())!.height, '머리글 높이').toBeLessThanOrEqual(56)
       await expectTouchTargets(headerButtons(page), '방 머리글')
       await expectTouchTargets(page.getByRole('region', { name: '합주 방송' }).getByRole('button'), '방송 카드(음소거·녹음)')
       const volume = (await page.getByRole('slider', { name: '음량' }).boundingBox())!
@@ -189,6 +192,28 @@ test.describe('좁은 화면: 관람 화면', () => {
     })
   })
 
+  // 사이트 머리글이 한 줄(52px)이 된 뒤로 휴대폰에서도 채팅 칸의 아래 끝(입력창·로그인 안내)이 스크롤 없이 보인다 (#275 리뷰 L-2).
+  // 방장은 머리글 버튼이 두 줄이 되고 방 소개가 길면 내용이 늘어나므로, 관람자와 한 줄짜리 방 소개(ROCK_ROOM)를 기준으로 본다
+  for (const who of ['비로그인 관람자', '로그인한 관람자'] as const) {
+    test(`휴대폰 첫 화면: ${who}의 채팅 칸 아래 끝이 스크롤 없이 화면 안에 있다`, async ({ page, mock }) => {
+      if (who === '로그인한 관람자') await mock.loginAs(BOB)
+      mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
+      await page.setViewportSize({ width: 390, height: 780 })
+      await page.goto(`/rooms/${ROCK_ROOM.id}`)
+      await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
+      const chat = page.getByRole('complementary', { name: '채팅' })
+      const entry = who === '로그인한 관람자' ? chat.getByRole('textbox', { name: '메시지' }) : chat.getByRole('link', { name: '로그인' })
+      await eachViewport(page, [{ width: 390, height: 780 }, { width: 360, height: 780 }, { width: 390, height: 844 }], async vp => {
+        // 연결 중 안내 줄이 사라진 뒤의 배치를 본다. 아래로 4px 이상 남는다(소수점 아래로 걸치는 값이 아니다)
+        await expect.poll(async () => (await entry.boundingBox())!.y + (await entry.boundingBox())!.height, { message: '입력 자리의 아래 끝' }).toBeLessThanOrEqual(vp.height - 4)
+        expect(await page.evaluate(() => window.scrollY), '스크롤하지 않았다').toBe(0)
+        await expect(entry).toBeInViewport({ ratio: 1 })
+        const header = (await siteHeader(page).boundingBox())!
+        expect(header.y, '머리글이 화면 맨 위에 있다').toBe(0)
+      })
+    })
+  }
+
   test('태블릿 가로(1024px)에서도 채팅이 보인다', async ({ page, mock }) => {
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
     await page.setViewportSize({ width: 1024, height: 768 })
@@ -282,34 +307,102 @@ test.describe('좁은 화면: 합주실 목록', () => {
   test('카드의 참여 방식(자유·승인)이 한 줄로 보이고, 방 코드 입장·필터·입장 버튼이 44px 이상', async ({ page }) => {
     await page.setViewportSize(PHONES[1])
     await page.goto('/rooms')
-    const card = page.locator('.room-card').filter({ hasText: ROCK_ROOM.title })
+    const card = roomRow(page, ROCK_ROOM.title)
     await expect(card).toBeVisible()
     await eachViewport(page, NARROW, async () => {
       // 글자 범위의 줄 상자 수 — 한 글자씩 세로로 줄바꿈되면 2
-      const value = card.locator('.stat-value').nth(1)
+      const value = card.getByText('자유', { exact: true })
       const lines = await value.evaluate(el => {
         const range = document.createRange()
         range.selectNodeContents(el)
         return new Set(Array.from(range.getClientRects()).map(r => Math.round(r.top))).size
       })
       expect(lines, '참여 방식 줄 수').toBeLessThanOrEqual(1)
-      await expectTouchTargets(page.locator('.room-code-join input, .room-code-join button'), '방 코드 입장')
-      await expectTouchTargets(page.locator('.room-filters .filter-chip'), '장르 필터')
-      await expectTouchTargets(page.locator('.room-card .room-enter-btn'), '입장 버튼')
+      await expectTouchTargets(page.getByRole('textbox', { name: '방 코드 또는 초대 링크' }), '방 코드 입력칸')
+      await expectTouchTargets(page.getByRole('button', { name: '입장', exact: true }), '방 코드 입장')
+      await expectTouchTargets(page.getByRole('button', { name: /^(내 합주실|새 합주실 만들기)$/ }), '내 합주실·새 합주실')
+      await expectTouchTargets(page.getByRole('group', { name: '장르' }).getByRole('button'), '장르 필터')
+      // 줄 전체가 방으로 들어가는 자리다(방 이름 링크가 줄을 덮는다) — 줄과 끝의 입장 표시 크기를 본다
+      await expectTouchTargets(roomRows(page), '목록의 줄')
+      await expectTouchTargets(card.getByText('입장', { exact: true }), '입장 표시')
+      expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
     })
+    // 장르 버튼은 한 줄에 두고 옆으로 민다 — 끝의 장르도 밀어서 누를 수 있다
+    await page.setViewportSize(PHONES[1])
+    const genres = await page.getByRole('group', { name: '장르' }).getByRole('button').evaluateAll(els => els.map(el => Math.round(el.getBoundingClientRect().top)))
+    expect(new Set(genres).size, '장르 버튼 줄 수').toBe(1)
+    await genreButton(page, '기타').click()
+    await expect(genreButton(page, '기타')).toHaveAttribute('aria-pressed', 'true')
+    await expect(genreButton(page, '기타')).toBeInViewport({ ratio: 1 })
   })
 
-  test('360px 내비: 메뉴 글자가 겹치지 않고(가로 스크롤) 폰에서는 상단에 고정하지 않는다', async ({ page, mock }) => {
+  test('휴대폰 머리글: 한 줄(56px 이하)이고 메뉴는 그 자리에서 옆으로 민다, 계정 항목은 계정 메뉴에, 폰에서는 상단에 고정하지 않는다', async ({ page, mock }) => {
     await mock.loginAs(ALICE)
     await page.setViewportSize(PHONES[1])
     await page.goto('/rooms')
-    await expect(page.locator('.room-card').first()).toBeVisible()
-    const boxes = await page.locator('.top-nav .nav-links a').evaluateAll(els => els.map(el => el.getBoundingClientRect()).map(r => ({ l: r.left, r: r.right })))
-    for (let i = 1; i < boxes.length; i++) expect(boxes[i].l, `메뉴 ${i}번 겹침`).toBeGreaterThanOrEqual(boxes[i - 1].r)
-    await expect(page.locator('nav.top-nav')).toHaveCSS('position', 'static')
+    await expect(roomRows(page).first()).toBeVisible()
+    const header = siteHeader(page)
+    const links = menuLinks(page)
+    const headerHeight = async () => (await header.boundingBox())!.height
+    // 예전 머리글은 휴대폰에서 두세 줄(158~227px)이라 합주실 채팅을 화면 밖으로 밀었다
+    await eachViewport(page, [...PHONES, { width: 320, height: 640 }], async () => {
+      expect(await headerHeight(), '머리글 높이').toBeLessThanOrEqual(56)
+      expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
+      await expect(accountMenuButton(page)).toBeInViewport({ ratio: 1 })
+      await expect(header.getByRole('button', { name: '오디오 설정' })).toBeInViewport({ ratio: 1 })
+      // 메뉴 글자가 겹치지 않는다(가로 스크롤)
+      const boxes = await links.evaluateAll(els => els.map(el => el.getBoundingClientRect()).map(r => ({ l: r.left, r: r.right })))
+      expect(boxes).toHaveLength(6)
+      for (let i = 1; i < boxes.length; i++) expect(boxes[i].l, `메뉴 ${i}번 겹침`).toBeGreaterThanOrEqual(boxes[i - 1].r)
+      await expectTouchTargets(links, '메뉴 링크')
+      await expectTouchTargets(header.getByRole('button'), '머리글 버튼(오디오 설정·계정 메뉴)')
+      await expectTouchTargets(header.getByRole('link', { name: /^IndigoMuse/ }), '서비스 이름')
+    })
+    // 지금 화면(합주실)의 메뉴는 보이는 곳에 있고, 잘려 있던 끝의 메뉴도 밀어서 누를 수 있다
+    await page.setViewportSize(PHONES[1])
+    await expect(links.filter({ hasText: '합주실' })).toBeInViewport({ ratio: 1 })
+    for (const hidden of ['커뮤니티', '노래방(데모)']) await expect(links.filter({ hasText: hidden })).not.toBeInViewport({ ratio: 1 })
+    await links.filter({ hasText: '커뮤니티' }).click()
+    await expect(page).toHaveURL(/\/community$/)
+    await expect(links.filter({ hasText: '커뮤니티' })).toBeInViewport({ ratio: 1 })
+    await expect(links.filter({ hasText: '커뮤니티' })).toHaveAttribute('aria-current', 'page')
+    // 화면을 새로 열어도 지금 화면의 메뉴가 보이는 곳으로 밀려 있다(받던 요청이 끝난 뒤에 새로 연다 — WebKit은 끊긴 요청을 오류로 남긴다)
+    await expect(page.getByRole('link', { name: GUITAR_POST.title }).first()).toBeVisible()
+    await page.waitForLoadState('networkidle')
+    await page.reload()
+    await expect(links.filter({ hasText: '커뮤니티' })).toBeInViewport({ ratio: 1 })
+
+    // 계정 항목은 계정 메뉴 안에 있다
+    await expect(header.getByRole('button', { name: '로그아웃' })).toHaveCount(0)
+    await accountMenuButton(page).click()
+    await expect(accountMenuButton(page)).toHaveAttribute('aria-expanded', 'true')
+    await expect(header.getByText(ALICE.email, { exact: true })).toBeVisible()
+    await eachViewport(page, PHONES, async vp => {
+      for (const item of [header.getByRole('link', { name: '프로필' }), header.getByRole('link', { name: '무료 플랜' }), header.getByRole('button', { name: '로그아웃' })]) {
+        await expectTouchTargets(item, '계정 메뉴 항목')
+        const box = (await item.boundingBox())!
+        expect(box.x, '계정 메뉴 왼쪽').toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width, '계정 메뉴 오른쪽').toBeLessThanOrEqual(vp.width)
+      }
+      // 계정 메뉴는 머리글 아래에 뜬다 — 머리글 높이(합주실 화면이 쓰는 --ui-nav-height)는 그대로다
+      expect(await headerHeight(), '계정 메뉴를 편 머리글 높이').toBeLessThanOrEqual(56)
+      expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
+    })
+    await header.getByRole('link', { name: '프로필' }).click()
+    await expect(page).toHaveURL(/\/profile$/)
+    await expect(accountMenuButton(page)).toHaveAttribute('aria-expanded', 'false')
+
+    await page.setViewportSize(PHONES[1])
+    await expect(header).toHaveCSS('position', 'relative')
     // 태블릿부터는 상단 고정 유지
     await page.setViewportSize({ width: 768, height: 1024 })
-    await expect(page.locator('nav.top-nav')).toHaveCSS('position', 'sticky')
+    await expect(header).toHaveCSS('position', 'sticky')
+    // 넓은 화면에서는 계정 항목이 머리글 한 줄에 놓이고 계정 메뉴 버튼이 없다
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await expect(accountMenuButton(page)).toHaveCount(0)
+    await expect(header.getByRole('button', { name: '로그아웃' })).toBeVisible()
+    expect(await headerHeight(), '넓은 머리글 높이').toBeLessThanOrEqual(56)
+    expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
   })
 })
 
@@ -324,7 +417,7 @@ test.describe('좁은 화면: 합주실 목록', () => {
 async function mainTargets(page: Page): Promise<Locator> {
   await page.evaluate(() => {
     for (const el of Array.from(document.querySelectorAll('[data-e2e-touch]'))) el.removeAttribute('data-e2e-touch')
-    const main = document.querySelector('main.app-content')
+    const main = document.querySelector('main')
     if (!main) return
     // 카드 컨테이너는 대상도 덮개도 아니다(카드 높이는 따로 보고, 카드 위 칩은 각자 센다)
     const transparent = (el: Element) => el.matches('.community-post-card')
@@ -353,7 +446,7 @@ async function mainTargets(page: Page): Promise<Locator> {
       if (!covered) el.setAttribute('data-e2e-touch', '')
     }
   })
-  return page.locator('main.app-content [data-e2e-touch]')
+  return page.locator('main [data-e2e-touch]')
 }
 
 test.describe('좁은 화면: 커뮤니티 터치 대상 44px (P3-24 후속)', () => {
@@ -393,7 +486,7 @@ test.describe('좁은 화면: 커뮤니티 터치 대상 44px (P3-24 후속)', (
     await expect(comment).toBeVisible()
     await eachViewport(page, NARROW, async () => expectTouchTargets(await mainTargets(page), '댓글'))
     await page.getByRole('button', { name: '수정', exact: true }).click()
-    await expect(page.locator('main.app-content textarea').filter({ hasText: BOB_COMMENT.content })).toBeVisible()
+    await expect(page.getByRole('main').locator('textarea').filter({ hasText: BOB_COMMENT.content })).toBeVisible()
     await eachViewport(page, NARROW, async () => expectTouchTargets(await mainTargets(page), '댓글 수정 폼'))
     await page.getByRole('button', { name: '취소', exact: true }).click()
     await page.getByRole('button', { name: '삭제', exact: true }).click()
@@ -406,10 +499,12 @@ test.describe('좁은 화면: 커뮤니티 터치 대상 44px (P3-24 후속)', (
     await page.setViewportSize(PHONES[0])
     await page.goto('/community/create')
     await expect(page.getByRole('heading', { level: 1, name: '새 게시물 작성' })).toBeVisible()
-    await eachViewport(page, NARROW, async () => {
-      await expectTouchTargets(await mainTargets(page), '글 작성')
-      await expectTouchTargets(page.locator('.top-nav .plan-status-compact'), '요금제 배지')
-    })
+    await eachViewport(page, NARROW, async () => expectTouchTargets(await mainTargets(page), '글 작성'))
+    // 요금제 이름표는 좁은 머리글에서 계정 메뉴 안에 있다
+    await accountMenuButton(page).click()
+    await eachViewport(page, NARROW, async () => expectTouchTargets(siteHeader(page).getByRole('link', { name: '무료 플랜' }), '요금제 이름표'))
+    await accountMenuButton(page).click()
+    await expect(siteHeader(page).getByRole('link', { name: '무료 플랜' })).toHaveCount(0)
     // 태그·이미지를 넣은 뒤에만 나오는 × 버튼(원래 24px, #253 리뷰 L-2)
     await page.getByPlaceholder('태그 입력 후 추가 버튼 클릭').fill('톤')
     await page.getByRole('button', { name: '추가', exact: true }).click()
@@ -437,5 +532,201 @@ test.describe('좁은 화면: 방장 관람자로 내리기 44px (P3-24 후속)'
       await expectTouchTargets(card.getByRole('alertdialog').getByRole('button'), '내리기 확인')
       expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
     })
+  })
+})
+
+test.describe('좁은 화면: 옆으로 미는 줄과 계정 메뉴 (#275 리뷰 M-1·M-2)', () => {
+  /** 줄의 [왼쪽, 오른쪽]에 가려진 것이 있다는 표시 */
+  const edges = (row: Locator) => row.evaluate(el => [el.hasAttribute('data-more-start'), el.hasAttribute('data-more-end')])
+  /** 항목이 줄의 보이는 폭 안에 온전히 들어와 있는가 */
+  async function expectInside(item: Locator, row: Locator, what: string) {
+    const [i, r] = [(await item.boundingBox())!, (await row.boundingBox())!]
+    expect(i.x, `${what} 왼쪽`).toBeGreaterThanOrEqual(r.x - 0.5)
+    expect(i.x + i.width, `${what} 오른쪽`).toBeLessThanOrEqual(r.x + r.width + 0.5)
+  }
+
+  test('주 메뉴: 가려진 쪽 가장자리를 흐려 더 있음을 알리고, 포커스가 간 항목과 화면을 돌린 뒤의 지금 항목을 들여온다', async ({ page }) => {
+    await page.setViewportSize(PHONES[1])
+    await page.goto('/rooms')
+    await expect(roomRows(page).first()).toBeVisible()
+    const row = mainNav(page).getByRole('list')
+    const link = (name: string) => menuLinks(page).filter({ hasText: name })
+    // 글자 폭에 따라 우연히 잘려 보이는 것에 기대지 않는다 — 가려진 항목이 있으면 그쪽 끝이 흐려진다
+    for (const width of [360, 390, 412, 480, 600, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      // 320px은 지금 화면(합주실) 항목을 들이느라 조금 밀려 왼쪽에도 가려진 것이 생긴다 — 그때는 왼쪽도 흐려진다
+      await expect.poll(() => edges(row), { message: `${width}px 가장자리 표시` }).toEqual([width === 320, true])
+      await expectInside(link('합주실'), row, `${width}px 지금 화면 항목`)
+      const mask = await row.evaluate(el => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage)
+      expect(mask, `${width}px 흐림`).toContain('linear-gradient')
+    }
+
+    // 일부만 보이던 항목에 포커스가 가면 줄 안으로 들어온다(글자와 포커스 선이 잘리지 않는다)
+    // 키보드로 옮겨 온 포커스만 들여온다(마우스·터치로 누를 때는 밀지 않는다 — 아래 "일부만 보이는 항목 누르기"). 이 시험은 여기까지
+    // 마우스·터치 입력이 없어 포커스가 키보드로 옮겨 온 것으로 본다(WebKit은 Tab이 링크에 가지 않는 것이 기본이라 포커스를 직접 옮긴다)
+    await page.setViewportSize(PHONES[1])
+    await link('Mix Lab').focus()
+    await expectInside(link('Mix Lab'), row, 'Mix Lab')
+    await expect.poll(() => edges(row)).toEqual([true, true])
+    await link('노래방(데모)').focus()
+    await expectInside(link('노래방(데모)'), row, '노래방(데모)')
+    await expect.poll(() => edges(row)).toEqual([true, false])
+    await link('홈').focus()
+    await expectInside(link('홈'), row, '홈')
+    await expect.poll(() => edges(row)).toEqual([false, true])
+
+    // 가로로 들었다가 세로로 돌려도(둘 다 좁은 머리글) 지금 화면의 항목이 보이는 곳에 있다
+    await page.setViewportSize({ width: 844, height: 390 })
+    await link('커뮤니티').click()
+    await expect(page).toHaveURL(/\/community$/)
+    await expect(page.getByRole('link', { name: GUITAR_POST.title }).first()).toBeVisible()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect.poll(async () => {
+      const [i, r] = [(await link('커뮤니티').boundingBox())!, (await row.boundingBox())!]
+      return i.x >= r.x - 0.5 && i.x + i.width <= r.x + r.width + 0.5
+    }, { message: '돌린 뒤 지금 화면 항목이 줄 안에 있다' }).toBe(true)
+    expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
+  })
+
+  test('장르 고르기: 가려진 쪽 가장자리를 흐리고, 고른 장르는 보이는 곳에 있다', async ({ page }) => {
+    await page.setViewportSize(PHONES[1])
+    await page.goto('/rooms')
+    await expect(roomRows(page).first()).toBeVisible()
+    const row = page.getByRole('group', { name: '장르' })
+    await expect.poll(() => edges(row)).toEqual([false, true])
+    await genreButton(page, '기타').click()
+    await expectInside(genreButton(page, '기타'), row, '기타')
+    await expect.poll(() => edges(row)).toEqual([true, false])
+    await page.keyboard.press('Shift')
+    await genreButton(page, '클래식').focus()
+    await expectInside(genreButton(page, '클래식'), row, '클래식')
+    await expect.poll(() => edges(row)).toEqual([true, true])
+    // 넓은 화면은 여러 줄로 감싸므로 가려진 것이 없다
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await expect.poll(() => edges(row)).toEqual([false, false])
+  })
+
+  test('계정 메뉴: 메뉴의 링크로 다른 화면에 갔다가 뒤로 돌아와도 닫혀 있다', async ({ page, mock }) => {
+    await mock.loginAs(ALICE)
+    await page.setViewportSize(PHONES[0])
+    await page.goto('/rooms')
+    await expect(roomRows(page).first()).toBeVisible()
+    const header = siteHeader(page)
+    await accountMenuButton(page).click()
+    await header.getByRole('link', { name: '무료 플랜' }).click()
+    await expect(page).toHaveURL(/\/pricing$/)
+    await expect(page.getByRole('heading', { level: 1, name: '합주의 새로운 경험을 시작하세요' })).toBeVisible()
+    await expect(header.getByRole('button', { name: '로그아웃' })).toHaveCount(0)
+    await page.goBack()
+    await expect(page).toHaveURL(/\/rooms$/)
+    await expect(roomRows(page).first()).toBeVisible()
+    await expect(accountMenuButton(page)).toHaveAttribute('aria-expanded', 'false')
+    await expect(header.getByRole('button', { name: '로그아웃' })).toHaveCount(0)
+    // 목록을 가리지 않는다 — 첫 줄을 바로 누를 수 있다
+    await expect(roomRows(page).first().getByRole('link')).toBeInViewport()
+  })
+})
+
+test.describe('좁은 화면: 일부만 보이는 항목 누르기 (#275 재리뷰 H-1)', () => {
+  /** 줄의 오른쪽 끝에 걸쳐 일부만 보이는 항목과, 그 보이는 부분 안의 한 점 */
+  async function partlyVisible(row: Locator, items: Locator) {
+    const r = (await row.boundingBox())!
+    for (const item of await items.all()) {
+      const b = (await item.boundingBox())!
+      const shown = r.x + r.width - b.x
+      if (shown >= 12 && b.x + b.width > r.x + r.width + 4) return { item, name: (await item.textContent())!.trim(), x: b.x + Math.min(10, shown / 2), y: b.y + b.height / 2 }
+    }
+    throw new Error('일부만 보이는 항목이 없다 — 폭을 다시 고른다')
+  }
+  /** locator.click은 누르기 전에 항목을 화면에 들여오므로 쓰지 않는다 — 지금 자리에서 그대로 누른다 */
+  async function press(page: Page, at: { x: number; y: number }, touch: boolean) {
+    if (touch) return page.touchscreen.tap(at.x, at.y)
+    await page.mouse.move(at.x, at.y)
+    await page.mouse.down()
+    await page.mouse.up()
+  }
+  const inputs = (hasTouch: boolean | undefined) => (hasTouch ? [false, true] : [false])
+
+  test('주 메뉴: 일부만 보이는 항목을 그 자리에서 누르면 그 화면으로 간다(누르는 사이에 줄이 밀려 누름이 사라지지 않는다)', async ({ page, hasTouch }) => {
+    for (const touch of inputs(hasTouch)) {
+      // 이 폭(로그인 전)에서는 커뮤니티가 줄 끝에 걸친다
+      await page.setViewportSize({ width: 460, height: 800 })
+      await page.goto('/rooms')
+      await expect(roomRows(page).first()).toBeVisible()
+      const target = await partlyVisible(mainNav(page).getByRole('list'), menuLinks(page))
+      expect(target.name).toBe('커뮤니티')
+      await press(page, target, touch)
+      await expect(page, touch ? '터치' : '마우스').toHaveURL(/\/community$/)
+      await expect(page.getByRole('link', { name: GUITAR_POST.title }).first()).toBeVisible()
+      // 옮겨 간 뒤에는 지금 화면의 항목이 줄 안에 온전히 들어와 있다
+      await expect(target.item).toHaveAttribute('aria-current', 'page')
+      await expect(target.item).toBeInViewport({ ratio: 1 })
+    }
+  })
+
+  test('장르: 일부만 보이는 장르를 그 자리에서 누르면 그 장르가 골라진다', async ({ page, hasTouch, browserName }) => {
+    for (const touch of inputs(hasTouch)) {
+      await page.setViewportSize(PHONES[0])
+      await page.goto('/rooms')
+      await expect(roomRows(page)).toHaveCount(3)
+      const row = page.getByRole('group', { name: '장르' })
+      const target = await partlyVisible(row, row.getByRole('button'))
+      await press(page, target, touch)
+      await expect(target.item, `${touch ? '터치' : '마우스'}: ${target.name}`).toHaveAttribute('aria-pressed', 'true')
+      await expect(genreButton(page, '전체')).toHaveAttribute('aria-pressed', 'false')
+      await expect(target.item).toBeInViewport({ ratio: 1 })
+    }
+    // 마우스로 누른 뒤에도 키보드로 옮기는 포커스는 들여온다: Tab으로 다음 장르(가려져 있다)로 간다.
+    // 누른 버튼이 포커스를 받는 chromium에서만 본다(WebKit은 누른 버튼에 포커스를 주지 않는다)
+    if (browserName === 'chromium') {
+      const row = page.getByRole('group', { name: '장르' })
+      const pressed = row.getByRole('button', { pressed: true })
+      await expect(pressed).toBeFocused()
+      await page.keyboard.press('Tab')
+      const next = row.locator('button:focus')
+      await expect(next).not.toHaveAttribute('aria-pressed', 'true')
+      const [b, r] = [(await next.boundingBox())!, (await row.boundingBox())!]
+      expect(b.x, '다음 장르 왼쪽').toBeGreaterThanOrEqual(r.x - 0.5)
+      expect(b.x + b.width, '다음 장르 오른쪽').toBeLessThanOrEqual(r.x + r.width + 0.5)
+    }
+  })
+})
+
+test.describe('좁은 화면: 계정 메뉴의 포커스 (#275 재리뷰 M-5·L-9)', () => {
+  test('Tab으로 계정 메뉴를 지나가면 메뉴가 닫히고 포커스는 다음 자리로 간다 — 계정 메뉴 버튼으로 되돌아오지 않는다', async ({ page, mock }) => {
+    await mock.loginAs(ALICE)
+    await page.setViewportSize(PHONES[0])
+    await page.goto('/rooms')
+    await expect(roomRows(page).first()).toBeVisible()
+    const header = siteHeader(page)
+    await accountMenuButton(page).click()
+    const signOut = header.getByRole('button', { name: '로그아웃' })
+    await signOut.focus()
+    await page.keyboard.press('Tab')
+    await expect(signOut).toHaveCount(0)
+    await expect(accountMenuButton(page)).toHaveAttribute('aria-expanded', 'false')
+    // 머리글 다음의 첫 조작 요소(목록 화면의 '내 합주실')에 가 있다
+    await expect(page.getByRole('button', { name: '내 합주실' })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: '새 합주실 만들기' })).toBeFocused()
+  })
+
+  test('Esc로 닫으면 계정 메뉴 버튼으로 돌아오고, 프로필 화면에서 프로필을 골라도 닫힌다', async ({ page, mock }) => {
+    await mock.loginAs(ALICE)
+    await page.setViewportSize(PHONES[0])
+    await page.goto('/profile')
+    await expect(page.getByRole('heading', { name: '프로필 설정' })).toBeVisible()
+    const header = siteHeader(page)
+    await accountMenuButton(page).click()
+    await header.getByRole('button', { name: '로그아웃' }).focus()
+    await page.keyboard.press('Escape')
+    await expect(accountMenuButton(page)).toHaveAttribute('aria-expanded', 'false')
+    await expect(accountMenuButton(page)).toBeFocused()
+
+    await accountMenuButton(page).click()
+    await header.getByRole('link', { name: '프로필' }).click()
+    await expect(page).toHaveURL(/\/profile$/)
+    await expect(accountMenuButton(page)).toHaveAttribute('aria-expanded', 'false')
+    await expect(header.getByRole('button', { name: '로그아웃' })).toHaveCount(0)
   })
 })

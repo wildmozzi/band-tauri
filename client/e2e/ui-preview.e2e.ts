@@ -25,8 +25,8 @@ for (const theme of THEMES) {
     test.skip(browserName !== 'chromium', '시각 기준 이미지는 chromium만')
     await page.setViewportSize({ width: 1280, height: 800 })
     await open(page, theme)
-    // 앱 셸은 미리보기 대상이 아니다(내비게이션이 바뀌어도 이 기준은 그대로)
-    await page.addStyleTag({ content: 'nav, .app-footer { display: none !important; }' })
+    // 앱 틀은 미리보기 대상이 아니다(머리글·바닥글이 바뀌어도 이 기준은 그대로)
+    await page.addStyleTag({ content: '[data-testid="app-header"], [data-testid="app-footer"] { display: none !important; }' })
     await page.getByRole('button', { name: '참여 요청 1' }).click() // 팝업은 열린 모습으로
     await page.mouse.move(0, 0)
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
@@ -257,23 +257,30 @@ test('사용자 강조색: data-accent=custom과 --ui-accent만 주면 선택 �
   await expect(selected).not.toHaveCSS('color', 'rgb(242, 196, 126)')
 })
 
-test('글꼴: 자체 호스팅 woff2만, 화면에 쓰인 조각만 받는다. 새 부품을 안 쓰는 화면은 받지 않는다', async ({ page }) => {
+test('글꼴: 자체 호스팅 woff2만, 화면에 쓰인 조각만 받는다. 글꼴 선언은 첫 화면 CSS와 따로 받는다', async ({ page }) => {
   const fonts: string[] = []
   page.on('request', (r) => {
     if (r.resourceType() === 'font') fonts.push(r.url())
   })
+  // 어느 화면이든 사이트 머리글·바닥글이 새 부품 글꼴을 쓴다(UI 개편 3단계 a부터) — 글꼴 선언은 첫 그리기 뒤에 따로 붙는 CSS다
   await page.goto('/')
   await expect(page.getByRole('heading', { level: 1, name: '온라인 합주실' })).toBeVisible()
+  await expect.poll(() => fonts.length).toBeGreaterThan(0)
   await page.waitForLoadState('networkidle')
-  expect(fonts).toEqual([])
-  expect(await page.evaluate(() => Array.from(document.styleSheets).some((s) => s.href?.includes('uiFontFaces')))).toBe(false)
+  const sheets = await page.evaluate(() => Array.from(document.styleSheets).map((s) => s.href ?? ''))
+  expect(sheets.filter((href) => href.includes('uiFontFaces'))).toHaveLength(1)
+  expect(sheets.findIndex((href) => href.includes('uiFontFaces')), '글꼴 선언은 첫 화면 CSS 뒤에 붙는다').toBeGreaterThan(sheets.findIndex((href) => /\/assets\/index-/.test(href)))
+  const home = fonts.length
+  test.info().annotations.push({ type: 'home-font-files', description: String(home) })
 
   await page.goto('/dev/ui')
-  await expect.poll(() => fonts.length).toBeGreaterThan(0)
+  await expect.poll(() => fonts.length).toBeGreaterThan(home)
   await page.waitForLoadState('networkidle')
   const origin = new URL(page.url()).origin
   for (const url of fonts) expect(url.startsWith(`${origin}/assets/`) && url.endsWith('.woff2'), url).toBe(true)
   test.info().annotations.push({ type: 'ui-preview-font-files', description: String(fonts.length) })
+  // 홈은 부품 미리보기보다 적은 글자를 쓴다 — 쓰인 글자의 조각만 받는다
+  expect(home).toBeLessThan(fonts.length)
   expect(fonts.length).toBeLessThan(150) // 전체 282개
   expect(await page.evaluate(() => document.fonts.check("500 13px 'IBM Plex Sans KR'", '메트로놈'))).toBe(true)
 })

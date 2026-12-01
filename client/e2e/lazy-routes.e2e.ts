@@ -4,6 +4,7 @@
  */
 import type { Page } from '@playwright/test'
 import { ALICE, GUITAR_POST } from './fixtures'
+import { mainNav, roomRows } from './screens'
 import { expect, test } from './test'
 
 const h1 = (name: string) => (p: Page) => p.getByRole('heading', { level: 1, name })
@@ -37,7 +38,7 @@ test.describe('지연 로딩 라우트 직접 진입', () => {
 test('내비게이션으로 즉시 로드 화면 ↔ 지연 로딩 화면을 오간다', async ({ page }) => {
   await page.goto('/')
   await expect(h1('온라인 합주실')(page)).toBeVisible()
-  const nav = page.locator('nav')
+  const nav = mainNav(page)
 
   await nav.getByRole('link', { name: '커뮤니티' }).click()
   await expect(page.getByRole('link', { name: GUITAR_POST.title }).first()).toBeVisible()
@@ -50,5 +51,5 @@ test('내비게이션으로 즉시 로드 화면 ↔ 지연 로딩 화면을 오
   // 합주 경로(즉시 로드)로 돌아온다
   await nav.getByRole('link', { name: '합주실', exact: true }).click()
   await expect(page).toHaveURL(/\/rooms$/)
-  await expect(page.locator('.room-card').first()).toBeVisible()
+  await expect(roomRows(page).first()).toBeVisible()
 })
