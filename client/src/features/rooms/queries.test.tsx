@@ -39,18 +39,53 @@ describe('방 이름 (useRoomTitle — 미니 플레이어)', () => {
     expect(client.isFetching()).toBe(0)
   })
 
-  it('목록의 실시간 변경(다른 기기의 방장이 이름을 바꿈)이 오면 다시 읽어 따라간다', async () => {
+  it('목록의 실시간 알림: 지금 방의 새 이름은 알림에 실린 값으로 따라가고, 어느 방이 바뀌어도 상세를 다시 읽지 않는다', async () => {
     sb.mock!.setResult('rooms', { data: [] })
     const { wrapper, client } = createQueryWrapper()
     client.setQueryData(roomKeys.detail('r1'), detail('r1', '옛 이름'))
-    let title = '옛 이름'
-    const spy = vi.spyOn(roomsApi, 'getRoomDetail').mockImplementation(async (id) => detail(id, title))
-    const { result } = renderHook(() => { useRoomsQuery(); return useRoomTitle('r1') }, { wrapper })
-    expect(result.current).toBe('옛 이름')
-    title = '새 이름'
-    act(() => sb.mock!.emitChange())
-    await waitFor(() => expect(result.current).toBe('새 이름'))
-    spy.mockRestore()
+    const read = vi.spyOn(roomsApi, 'getRoomDetail').mockImplementation(async (id) => detail(id, '서버 이름'))
+    try {
+      const { result } = renderHook(() => { useRoomsQuery(); return useRoomTitle('r1') }, { wrapper })
+      await waitFor(() => expect(client.isFetching()).toBe(0))
+
+      const lists = () => sb.mock!.calls.filter(c => c.table === 'rooms').length
+      const before = lists()
+      for (let i = 0; i < 5; i++) await act(async () => sb.mock!.emitChange(room('other', { title: '다른 방', current_participants: i })))
+      await waitFor(() => expect(lists()).toBeGreaterThan(before)) // 양성 대조: 목록은 다시 읽는다
+      expect(result.current).toBe('옛 이름')
+
+      await act(async () => sb.mock!.emitChange(room('r1', { title: '새 이름' })))
+      await waitFor(() => expect(result.current).toBe('새 이름'))
+      await act(async () => sb.mock!.emitChange()) // 삭제 알림(행 없음)
+      expect(result.current).toBe('새 이름')
+      await waitFor(() => expect(client.isFetching()).toBe(0))
+      expect(read).not.toHaveBeenCalled()
+      // 다음에 새로 볼 때 다시 읽게 stale 표시는 남는다
+      expect(client.getQueryState(roomKeys.detail('r1'))?.isInvalidated).toBe(true)
+    } finally {
+      read.mockRestore()
+    }
+  })
+
+  it('조회 수: 받아 둔 값이 새것이면 계속 보고 있어도 0건, 30초 넘었으면 보기 시작할 때 1건', async () => {
+    vi.useFakeTimers()
+    const read = vi.spyOn(roomsApi, 'getRoomDetail').mockImplementation(async (id) => detail(id, '서버 이름'))
+    try {
+      const { wrapper, client } = createQueryWrapper()
+      client.setQueryData(roomKeys.detail('r1'), detail('r1', '옛 이름'))
+      const first = renderHook(() => useRoomTitle('r1'), { wrapper })
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000) })
+      expect(read).toHaveBeenCalledTimes(0)
+      expect(first.result.current).toBe('옛 이름')
+      first.unmount()
+      const second = renderHook(() => useRoomTitle('r1'), { wrapper })
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000) })
+      expect(read).toHaveBeenCalledTimes(1)
+      expect(second.result.current).toBe('서버 이름')
+    } finally {
+      read.mockRestore()
+      vi.useRealTimers()
+    }
   })
 
   it('내 합주실 설정에서 이름을 바꾸면 저장 뒤 바로 따라간다', async () => {

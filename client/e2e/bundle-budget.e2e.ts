@@ -13,7 +13,7 @@ import { expect, test } from './test'
 
 /**
  * 첫 화면 JS gzip 상한(kB, node zlib 기본 수준). 측정 193.45 kB(#216) → 186.89 kB(supabase storage·functions 제외)
- * → 179.36 kB(연주자 전용 UI 지연) + 약 3% 여유. UI 개편 2단계 뒤 184.77 kB → 178.1 kB(supabase 안쪽 모듈 축소, P2-35 ①)
+ * → 179.36 kB(연주자 전용 UI 지연) + 약 3% 여유. UI 개편 2단계 뒤 184.77 kB → 178.30 kB(supabase 안쪽 모듈 축소, 미니 플레이어 방 이름 포함, P2-35)
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 

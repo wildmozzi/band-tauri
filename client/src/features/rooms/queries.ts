@@ -8,8 +8,9 @@
  *   ['rooms', 'detail', roomId]  방 상세 (RoomDetail, 기본값을 채운 DetailRoom). 비공개 방도 id로 조회된다
  *
  * 무효화 규칙
- *   rooms 테이블 실시간 변경 → 목록·내 방·상세 모두 무효화(구독은 useRoomsQuery가 켜져 있는 동안만).
- *     비활성 쿼리(닫힌 모달, 떠난 상세)는 stale 표시만 하므로 요청은 늘지 않는다
+ *   rooms 테이블 실시간 변경 → 목록·내 방 무효화(구독은 useRoomsQuery가 켜져 있는 동안만). 비활성 쿼리(닫힌 모달)는 stale 표시만 한다.
+ *     상세는 stale 표시만 하고 다시 읽지 않는다 — 미니 플레이어가 보고 있어도 요청은 늘지 않는다(서버가 입·퇴장마다 어느 방이든 고친다).
+ *     바뀐 방의 이름만 알림에 실려 온 값으로 캐시에 넣는다(미니 플레이어의 방 이름)
  *   내 방 모달 열기 → 열 때마다 서버에서 다시 읽는다(첫 열기 포함)
  *   내 방 삭제   → 내 방 캐시에서 제거 + 목록 무효화
  *   내 방 수정   → 내 방 캐시에 패치 적용 + 목록 무효화. 내 합주실 설정(useRoomEditor)은 상세 캐시도 갱신(미니 플레이어의 방 이름)
@@ -33,8 +34,10 @@ import { normalizeDetailRoom, type DetailRoom } from './roomModel'
 export const roomKeys = {
   all: ['rooms'] as const,
   list: () => [...roomKeys.all, 'list'] as const,
-  mine: (userId: string | null | undefined) => [...roomKeys.all, 'mine', userId ?? null] as const,
-  detail: (roomId: string | null | undefined) => [...roomKeys.all, 'detail', roomId ?? null] as const,
+  mines: () => [...roomKeys.all, 'mine'] as const,
+  mine: (userId: string | null | undefined) => [...roomKeys.mines(), userId ?? null] as const,
+  details: () => [...roomKeys.all, 'detail'] as const,
+  detail: (roomId: string | null | undefined) => [...roomKeys.details(), roomId ?? null] as const,
 }
 
 function requireClient() {
@@ -98,13 +101,13 @@ export const roomsApi = {
     return room.current_participants ?? 0
   },
 
-  /** rooms 테이블 변경 구독. 반환값을 호출하면 해제 */
-  subscribeRoomChanges(onChange: () => void): () => void {
+  /** rooms 테이블 변경 구독. changed는 바뀐 뒤의 행(삭제면 비어 있다). 반환값을 호출하면 해제 */
+  subscribeRoomChanges(onChange: (changed: Partial<DbRoom>) => void): () => void {
     if (!supabase) return () => {}
     const sb = supabase
     const channel = sb
       .channel('rooms-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, onChange)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, (payload) => onChange(payload.new))
       .subscribe()
     return () => {
       sb.removeChannel(channel)
@@ -121,9 +124,13 @@ export function useRoomsQuery() {
 
   useEffect(() => {
     if (!enabled) return
-    return roomsApi.subscribeRoomChanges(() => {
+    return roomsApi.subscribeRoomChanges(({ id, title }) => {
+      // 캐시에 넣으면 stale 표시가 풀리므로 이름을 먼저 넣고 표시한다
+      if (id && title) patchRoomDetailCache(qc, id, { title })
+      void qc.invalidateQueries({ queryKey: roomKeys.details(), refetchType: 'none' })
       // RoomDetail(이 계층 밖)의 수정·삭제도 실시간으로 들어오므로 내 방까지 무효화한다
-      void qc.invalidateQueries({ queryKey: roomKeys.all })
+      void qc.invalidateQueries({ queryKey: roomKeys.list() })
+      void qc.invalidateQueries({ queryKey: roomKeys.mines() })
     })
   }, [enabled, qc])
 
@@ -207,7 +214,7 @@ export function useRoomDetailQuery(roomId: string | undefined) {
 
 /**
  * 방 이름만(미니 플레이어). 방 상세와 같은 캐시라 방 화면이 받아 둔 이름을 그대로 쓰고, 이름이 바뀌면(설정 저장의 캐시 패치,
- * 목록의 실시간 무효화) 따라 바뀐다. 떠나는 순간 30초 넘은 값이면 한 번 다시 읽는다. roomId가 없으면 조회하지 않는다. 모르면 null
+ * 목록의 실시간 알림) 따라 바뀐다. 떠나는 순간 30초 넘은 값이면 한 번 다시 읽는다. roomId가 없으면 조회하지 않는다. 모르면 null
  */
 export function useRoomTitle(roomId: string | undefined): string | null {
   return useQuery({ ...roomDetailOptions(roomId), select: selectTitle }).data ?? null

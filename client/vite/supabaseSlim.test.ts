@@ -4,10 +4,12 @@
  * - 패키지 안쪽에서 바꾼 모듈(supabaseSlimModules)도 같다: 바꾸는 자리가 설치된 패키지에 있고, 가져오는 이름이 빈 구현에 모두 있는지.
  * - 별칭이 걸린 createClient가 그대로 만들어지고 auth·from·rpc·channel이 있으며, storage·functions를 쓰면 바로 오류인지.
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { build, type Plugin, type Rollup, type UserConfig } from 'vite'
+import { fileURLToPath } from 'node:url'
+import { build, optimizeDeps, resolveConfig, type Plugin, type Rollup, type UserConfig } from 'vite'
 import { describe, expect, it, vi } from 'vitest'
 import appConfig from '../vite.config'
 import * as ethereumStub from './supabase-stubs/auth-ethereum'
@@ -54,6 +56,35 @@ describe('패키지 안쪽 모듈 바꾸기 (supabaseSlimModules)', () => {
   it('앱 빌드 설정에 걸려 있다 (e2e 빌드 쪽은 e2e/bundle-budget이 산출물로 본다)', () => {
     const plugins = (appConfig as UserConfig).plugins!.flat() as Plugin[]
     expect(plugins.map((p) => p.name)).toContain(supabaseSlimModules().name)
+  })
+
+  it('개발 서버의 의존성 사전 묶음에도 같은 빈 구현이 들어간다 (개발과 운영의 인증 경로가 같다)', { timeout: 30_000 }, async () => {
+    const cacheDir = mkdtempSync(join(tmpdir(), 'band-slim-'))
+    try {
+      const config = await resolveConfig(
+        {
+          configFile: false,
+          root: fileURLToPath(new URL('.', import.meta.url)), // index.html이 없는 곳 — 앱 의존성까지 훑지 않고 supabase만 묶는다
+          cacheDir,
+          logLevel: 'error',
+          resolve: { alias: SUPABASE_SLIM_ALIAS },
+          plugins: [supabaseSlimModules()],
+          optimizeDeps: { include: ['@supabase/supabase-js'], noDiscovery: true },
+        },
+        'serve',
+      )
+      await optimizeDeps(config, true)
+      const code = jsFiles(join(cacheDir, 'deps')).map((f) => readFileSync(f, 'utf8')).join('')
+      // 묶음 전체를 실패 출력에 싣지 않게 있는지만 비교한다
+      const has = (text: string) => code.includes(text)
+      expect(has('signInWithPassword'), '양성 대조: supabase auth가 묶였다').toBe(true)
+      expect(has('지갑 로그인은 이 앱 번들에서 뺐습니다'), '빈 구현').toBe(true)
+      expect(has('Browser does not support WebAuthn'), '원래 webauthn').toBe(false)
+      expect(has('wants you to sign in with your Ethereum account'), '원래 ethereum').toBe(false)
+      expect(has('__esDecorate'), 'tslib 전체').toBe(false)
+    } finally {
+      rmSync(cacheDir, { recursive: true, force: true })
+    }
   })
 
   it('바꾸는 자리마다 그 모듈을 실제로 가져오는 파일이 설치돼 있다 (옮겨지거나 이름이 바뀌면 조용히 다시 실린다)', () => {

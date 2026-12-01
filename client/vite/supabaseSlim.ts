@@ -14,6 +14,7 @@
  * - postgrest-js(CJS)의 tslib → __importDefault 하나. CJS의 require는 tslib 전체를 싣는데 쓰는 것은 그것뿐이다.
  *   auth-js 등의 ESM import는 건드리지 않는다(쓰는 도우미만 남는다).
  * - auth-js의 lib/webauthn(패스키 MFA)·lib/web3/ethereum(지갑 로그인) → 쓰면 바로 오류를 던지는 빈 구현. 앱은 이메일 로그인만 쓴다.
+ *   쓰게 되면 아래 SUPABASE_SLIM_MODULES에서 그 항목부터 뺀다.
  * 가져오는 이름이 늘거나 파일이 옮겨지면 supabaseSlim.test.ts가, 다시 실리면 e2e/bundle-budget이 실패한다.
  */
 import { fileURLToPath } from 'node:url'
@@ -34,14 +35,18 @@ export const SUPABASE_SLIM_MODULES: readonly { importer: RegExp; source: string;
   { importer: /\/@supabase\/auth-js\/dist\/module\/GoTrueClient\.js$/, source: './lib/web3/ethereum', stub: stub('auth-ethereum') },
 ]
 
-/** 앱 빌드·e2e 빌드가 같이 쓴다. 개발 서버의 의존성 사전 묶음과 vitest(노드용 CJS를 쓴다)에는 걸리지 않는다 — 원래 모듈 그대로라 크기만 다르다 */
+/** 앱 빌드·e2e 빌드·개발 서버(의존성 사전 묶음)에 똑같이 걸린다 — 뺀 기능을 쓰면 개발 중에도 같은 오류가 난다. vitest는 노드용 CJS를 써서 걸리지 않는다 */
 export function supabaseSlimModules(): Plugin {
+  const name = 'band-supabase-slim'
+  const resolveId = (source: string, importer: string | undefined): string | null => {
+    if (!importer) return null
+    return SUPABASE_SLIM_MODULES.find((m) => m.source === source && m.importer.test(importer.replace(/\\/g, '/')))?.stub ?? null
+  }
   return {
-    name: 'band-supabase-slim',
+    name,
     enforce: 'pre',
-    resolveId(source, importer) {
-      if (!importer) return null
-      return SUPABASE_SLIM_MODULES.find((m) => m.source === source && m.importer.test(importer.replace(/\\/g, '/')))?.stub ?? null
-    },
+    // 사전 묶음은 앱 플러그인을 거치지 않으므로 따로 건다
+    config: () => ({ optimizeDeps: { rolldownOptions: { plugins: [{ name, resolveId }] } } }),
+    resolveId,
   }
 }

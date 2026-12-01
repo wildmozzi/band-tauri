@@ -664,8 +664,15 @@ test.describe('미니 플레이어: 방 이름', () => {
     await navLink(page, '합주실').click()
     await expect(mini(page).getByText(ROCK_ROOM.title, { exact: true })).toBeVisible()
     await expect.poll(() => mock.supabase.realtimeSubscriptions('rooms')).toBeGreaterThan(0)
+    // 어느 방이 바뀌든(서버가 입·퇴장마다 고친다) 방 상세를 다시 읽지 않는다
+    const reads: string[] = []
+    page.on('request', r => { if (r.url().includes('/rpc/get_room')) reads.push(r.url()) })
+    const lists = mock.supabase.db.count('GET', 'rooms')
+    for (let i = 0; i < 5; i++) mock.supabase.pushTableChange('rooms', 'UPDATE', { ...POP_ROOM, current_participants: i })
+    await expect.poll(() => mock.supabase.db.count('GET', 'rooms'), '양성 대조: 목록은 다시 읽는다').toBeGreaterThan(lists)
     mock.supabase.pushTableChange('rooms', 'UPDATE', rename(mock, '이름이 바뀐 방'))
     await expect(mini(page).getByText('이름이 바뀐 방', { exact: true })).toBeVisible()
+    expect(reads).toEqual([])
     expect(leaves(mock)).toHaveLength(0)
   })
 

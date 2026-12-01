@@ -99,6 +99,18 @@ describe('FloatingMiniPlayer', () => {
       expect(within(mini()!).queryByText('금요일 밤 잼')).toBeNull()
     })
 
+    it('보이는 동안에만 방 상세를 본다 — 합주실 안에서는 방 화면만 조회한다', () => {
+      know('room-1', '금요일 밤 잼')
+      const watching = () => query.client.getQueryCache().find({ queryKey: roomKeys.detail('room-1') })!.getObserversCount()
+      act(() => store.update({ miniPlayer: { active: false } }))
+      inRoom(<FloatingMiniPlayer />)
+      expect(watching()).toBe(0)
+      act(() => store.update({ miniPlayer: { active: true } }))
+      expect(watching()).toBe(1)
+      act(() => store.update({ miniPlayer: { active: false } }))
+      expect(watching()).toBe(0)
+    })
+
     it('다른 방으로 옮기면 그 방의 이름이다', () => {
       know('room-1', '금요일 밤 잼')
       know('room-2', '다른 방')
