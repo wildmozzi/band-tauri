@@ -1,0 +1,103 @@
+/* 모달(1000)은 미니 플레이어(990)보다 위, 업데이트 알림(1100)보다 아래 — 옛 모달과 같은 층 */
+.overlay {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 16px;
+}
+
+.backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--ui-overlay);
+}
+
+.panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 100%;
+  border: 1px solid var(--ui-edge);
+  border-radius: var(--ui-radius-lg);
+  outline: none;
+  background: var(--ui-raised);
+  box-shadow: var(--ui-shadow);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  line-height: 1.45;
+}
+
+.sm {
+  max-width: 360px;
+}
+
+.md {
+  max-width: 480px;
+}
+
+.lg {
+  max-width: 560px;
+}
+
+.header {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 12px 12px 16px;
+  border-bottom: 1px solid var(--ui-line);
+}
+
+.heading {
+  flex: 1;
+  min-width: 0;
+  padding-top: 5px;
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.description {
+  margin: 2px 0 0;
+  color: var(--ui-text-sub);
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.footer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--ui-line);
+}
+
+@media (max-width: 768px) {
+  .overlay {
+    padding: 12px;
+  }
+
+  .heading {
+    padding-top: 11px;
+  }
+}

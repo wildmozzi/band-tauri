@@ -63,3 +63,11 @@
     color: GrayText;
   }
 }
+
+/* 좁은 화면에서는 손가락으로 누른다 — 줄 전체가 누르는 자리다 */
+@media (max-width: 768px) {
+  .touch {
+    min-height: var(--ui-control-touch);
+    font-size: 15px;
+  }
+}

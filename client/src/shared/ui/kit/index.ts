@@ -7,10 +7,12 @@ import { loadUiFonts } from './loadUiFonts'
 
 export * from './core'
 export { Checkbox } from './Checkbox'
+export { Dialog } from './Dialog'
 export { NumberField } from './NumberField'
 export { Popover } from './Popover'
 export { Select, type SelectOption } from './Select'
 export { TabPanel, Tabs, type TabItem } from './Tabs'
+export { TextArea } from './TextArea'
 
 // 부품 묶음이 처음 실릴 때 글꼴을 받기 시작한다
 if (import.meta.env.MODE !== 'test') void loadUiFonts()

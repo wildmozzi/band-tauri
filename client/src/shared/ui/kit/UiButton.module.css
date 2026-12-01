@@ -92,6 +92,7 @@
 /* 좁은 화면에서는 손가락으로 누른다 — 크기 변형보다 뒤에 적어 어느 크기든 44px이 된다 */
 @media (max-width: 768px) {
   .touch {
+    min-width: var(--ui-control-touch);
     min-height: var(--ui-control-touch);
     padding: 0 16px;
     font-size: var(--ui-fs-md);

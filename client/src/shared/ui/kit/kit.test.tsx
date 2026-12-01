@@ -6,6 +6,7 @@ import { Modal } from '../index'
 import {
   Avatar,
   Checkbox,
+  Dialog,
   Icon,
   ICON_NAMES,
   IconButton,
@@ -19,10 +20,12 @@ import {
   StatusDot,
   TabPanel,
   Tabs,
+  TextArea,
   TextInput,
   UiButton,
   type MeterHandle,
 } from './index'
+import checkboxStyles from './Checkbox.module.css'
 import panelStyles from './Panel.module.css'
 import fieldStyles from './field.module.css'
 import sliderStyles from './Slider.module.css'
@@ -1011,5 +1014,152 @@ describe('touch (좁은 화면에서 누르는 자리 키우기)', () => {
     for (const name of Object.keys(core) as (keyof typeof core)[]) expect(all[name]).toBe(core[name])
     expect('Popover' in core).toBe(false)
     expect('Tabs' in core).toBe(false)
+  })
+})
+
+describe('Dialog', () => {
+  function Opener({ onClose }: { onClose?: () => void }) {
+    const [open, setOpen] = useState(false)
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          열기
+        </button>
+        <button type="button">바깥 버튼</button>
+        {open && (
+          <Dialog
+            title="방 정보"
+            description="이 방에 대한 설명"
+            onClose={() => {
+              onClose?.()
+              setOpen(false)
+            }}
+            footer={<button type="button">저장</button>}
+          >
+            <button type="button">안쪽 버튼</button>
+          </Dialog>
+        )}
+      </>
+    )
+  }
+  const open = () => {
+    const opener = screen.getByRole('button', { name: '열기' })
+    opener.focus()
+    fireEvent.click(opener)
+    return screen.getByRole('dialog', { name: '방 정보' })
+  }
+
+  it('제목이 이름, 설명이 설명이 되고(aria), 모달이다. 설명이 없으면 aria-describedby도 없다', () => {
+    render(<Opener />)
+    const dialog = open()
+    expect(dialog.getAttribute('aria-modal')).toBe('true')
+    expect(document.getElementById(dialog.getAttribute('aria-describedby')!)!.textContent).toBe('이 방에 대한 설명')
+    expect(screen.getByRole('heading', { level: 2, name: '방 정보' })).toBeTruthy()
+    cleanup()
+    render(
+      <Dialog title="설명 없음" onClose={() => {}}>
+        내용
+      </Dialog>,
+    )
+    expect(screen.getByRole('dialog', { name: '설명 없음' }).hasAttribute('aria-describedby')).toBe(false)
+    // 버튼 줄이 없으면 그 자리도 없다
+    expect(screen.queryByRole('contentinfo')).toBeNull()
+  })
+
+  it('열면 포커스가 대화상자로 들어가고, Tab은 안에서 돈다(마지막 → 처음, Shift+Tab은 처음 → 마지막)', () => {
+    render(<Opener />)
+    const dialog = open()
+    expect(document.activeElement).toBe(dialog)
+    const close = screen.getByRole('button', { name: '닫기' })
+    const save = screen.getByRole('button', { name: '저장' })
+    // 안에서의 이동은 브라우저가 한다 — 끝에서 처음으로, 처음에서 끝으로 넘기는 것만 대화상자가 한다
+    save.focus()
+    fireEvent.keyDown(document, { key: 'Tab' })
+    expect(document.activeElement).toBe(close)
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(save)
+  })
+
+  it('닫기 버튼·Esc·바깥(가림막) 누르기로 닫히고, 닫으면 열기 전 자리로 포커스가 돌아간다. 안쪽을 누르는 것은 닫지 않는다', () => {
+    const onClose = vi.fn()
+    render(<Opener onClose={onClose} />)
+    let dialog = open()
+    fireEvent.click(screen.getByRole('button', { name: '안쪽 버튼' }))
+    fireEvent.click(dialog)
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '열기' }))
+
+    open()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    dialog = open()
+    // 가림막은 대화상자 바로 앞 형제다
+    fireEvent.click(dialog.previousElementSibling!)
+    expect(onClose).toHaveBeenCalledTimes(3)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('옛 Modal 위에 떠도 맨 위 것만 Esc에 반응한다(같은 스택)', () => {
+    const onOuter = vi.fn()
+    const onTop = vi.fn()
+    render(
+      <Modal className="m" title="아래" onClose={onOuter}>
+        <Dialog title="위" onClose={onTop}>
+          내용
+        </Dialog>
+      </Modal>,
+    )
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onTop).toHaveBeenCalledTimes(1)
+    expect(onOuter).not.toHaveBeenCalled()
+  })
+})
+
+describe('TextArea · touch (Select · Checkbox)', () => {
+  it('TextArea: 여러 줄 입력칸 — 이름·값·바뀜·잘못된 값 표시, touch', () => {
+    const onChange = vi.fn()
+    render(
+      <>
+        <TextArea aria-label="설명" value="소개" onChange={(e) => onChange(e.target.value)} rows={3} invalid touch />
+        <TextArea aria-label="보통" defaultValue="" />
+      </>,
+    )
+    const area = screen.getByRole('textbox', { name: '설명' }) as HTMLTextAreaElement
+    expect(area.tagName).toBe('TEXTAREA')
+    expect(area.value).toBe('소개')
+    expect(area.rows).toBe(3)
+    expect(area.getAttribute('aria-invalid')).toBe('true')
+    expect(area.classList.contains(fieldStyles.touch)).toBe(true)
+    fireEvent.change(area, { target: { value: '새 소개' } })
+    expect(onChange).toHaveBeenCalledWith('새 소개')
+    const plain = screen.getByRole('textbox', { name: '보통' })
+    expect(plain.hasAttribute('aria-invalid')).toBe(false)
+    expect(plain.classList.contains(fieldStyles.touch)).toBe(false)
+  })
+
+  it('Select·Checkbox에 touch를 주면 좁은 화면용 변형 클래스가 붙는다(안 주면 없다)', () => {
+    const options = [{ value: 'a', label: '가' }]
+    render(
+      <>
+        <Select touch label="큰 목록" value="a" onChange={() => {}} options={options} />
+        <Select label="보통 목록" value="a" onChange={() => {}} options={options} />
+        <Checkbox touch checked onChange={() => {}}>
+          큰 체크
+        </Checkbox>
+        <Checkbox checked onChange={() => {}}>
+          보통 체크
+        </Checkbox>
+      </>,
+    )
+    expect(screen.getByRole('combobox', { name: '큰 목록' }).classList.contains(fieldStyles.touch)).toBe(true)
+    expect(screen.getByRole('combobox', { name: '보통 목록' }).classList.contains(fieldStyles.touch)).toBe(false)
+    expect(screen.getByRole('checkbox', { name: '큰 체크' }).closest('label')!.classList.contains(checkboxStyles.touch)).toBe(true)
+    expect(screen.getByRole('checkbox', { name: '보통 체크' }).closest('label')!.classList.contains(checkboxStyles.touch)).toBe(false)
   })
 })

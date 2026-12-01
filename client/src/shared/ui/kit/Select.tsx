@@ -19,18 +19,20 @@ export interface SelectProps<Value extends string> extends Omit<SelectHTMLAttrib
   onChange: (value: Value) => void
   options: readonly SelectOption<Value>[]
   size?: 'sm' | 'md'
+  /** 좁은 화면(폭 768px 이하)에서 높이를 44px로 키운다 */
+  touch?: boolean
 }
 
 const SIZE = { sm: field.sm, md: field.md } satisfies Record<NonNullable<SelectProps<string>['size']>, string>
 
 /** 네이티브 select에 입력칸 모양을 입힌다(펼친 목록·키보드·읽기는 브라우저 그대로) */
-export function Select<Value extends string>({ label, value, onChange, options, size = 'md', className, ...rest }: SelectProps<Value>) {
+export function Select<Value extends string>({ label, value, onChange, options, size = 'md', touch, className, ...rest }: SelectProps<Value>) {
   return (
     <select
       aria-label={label}
       value={value}
       title={options.find((o) => o.value === value)?.title}
-      className={cx(base.text, base.focusRingInset, base.disableable, field.field, SIZE[size], styles.select, className)}
+      className={cx(base.text, base.focusRingInset, base.disableable, field.field, SIZE[size], touch && field.touch, styles.select, className)}
       onChange={(e) => {
         const next = options.find((o) => o.value === e.target.value)
         if (next) onChange(next.value)
