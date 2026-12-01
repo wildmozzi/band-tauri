@@ -54,6 +54,7 @@ export default defineConfig({
         '**/mobile-layout.e2e.ts',
         '**/web-followup.e2e.ts',
         '**/rooms.e2e.ts',
+        '**/room-forms.e2e.ts',
         '**/room-entry.e2e.ts',
         '**/reconnect.e2e.ts',
         '**/mini-player.e2e.ts',

@@ -1,4 +1,4 @@
-import type { Room } from '../roomModel'
+import type { MyRoom, Room } from '../roomModel'
 
 const room = (fields: Partial<Room> & Pick<Room, 'id' | 'title' | 'genre'>): Room => ({
   vibe: '함께 음악을 만들어요',
@@ -69,4 +69,51 @@ export const PREVIEW_ROOMS: Room[] = [
     ],
   }),
   room({ id: 'preview-6', title: '클래식 실내악 리허설', vibe: '현악 사중주 악보를 미리 받아 오세요.', genre: '클래식', musicians: 3, capacity: 4, tags: ['경력자'], freeJoin: false, hasPassword: true }),
+]
+
+const myRoom = (fields: Partial<MyRoom> & Pick<MyRoom, 'id' | 'title'>): MyRoom => ({
+  description: null,
+  host_id: 'preview-host',
+  max_participants: 6,
+  current_participants: 0,
+  status: 'open',
+  genre: null,
+  tags: [],
+  created_at: '2026-11-02T10:00:00.000Z',
+  free_join: true,
+  instrument_slots: [],
+  is_private: false,
+  has_password: false,
+  ...fields,
+})
+
+/** 내 합주실 미리보기의 가짜 방: 상태 셋, 비공개·비밀번호, 긴 이름·소개, 숨는 태그, 악기 자리. 첫 방을 방 설정 미리보기에도 쓴다 */
+export const PREVIEW_MY_ROOMS: MyRoom[] = [
+  myRoom({
+    id: 'preview-mine-1',
+    title: '금요일 밤 블루스 잼',
+    description: '매주 금요일 10시, 셔플 위주로 편하게 연주해요. 처음 오신 분도 환영해요. 앰프 모델링은 각자 준비하고, 박자는 공유 메트로놈에 맞춰요.',
+    genre: '블루스',
+    max_participants: 8,
+    current_participants: 3,
+    tags: ['즉흥연주', '초보환영', '정기모임', '금요일', '녹음가능'],
+    free_join: false,
+    instrument_slots: [
+      { instrument: 'guitar', count: 2 },
+      { instrument: 'bass', count: 1 },
+      { instrument: 'drums', count: 1 },
+    ],
+  }),
+  myRoom({ id: 'preview-mine-2', title: '비밀 연습실', status: 'locked', genre: '팝', is_private: true, has_password: true }),
+  myRoom({
+    id: 'preview-mine-3',
+    title: '띄어쓰기없이아주길게지은합주실이름이어도줄밖으로넘치지않아야합니다',
+    status: 'recording',
+    genre: '재즈',
+    max_participants: 20,
+    current_participants: 12,
+    tags: ['커버곡'],
+    has_password: true,
+    instrument_slots: [{ instrument: 'keyboard', count: 1 }],
+  }),
 ]

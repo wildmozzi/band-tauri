@@ -74,7 +74,8 @@ function DialogPreview({ dialog, isHost }: { dialog: PreviewDialog; isHost: bool
         />
       )
     case 'settings':
-      return <RoomSettingsModal room={PREVIEW_ROOM} form={form} />
+      // 서버가 공개 여부·비밀번호를 내려 주는 방(그 칸들이 보인다)
+      return <RoomSettingsModal room={{ ...PREVIEW_ROOM, is_private: false, has_password: true }} form={form} />
     case 'recordings':
       return <RecordingsModal recordings={PREVIEW_RECORDINGS} onDelete={nothing} onClose={nothing} />
     case 'instrument':

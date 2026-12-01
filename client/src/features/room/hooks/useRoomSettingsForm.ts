@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { isSupabaseConfigured } from '../../../shared/lib/supabaseClient'
-import { setRoomPassword, validateRoomPasswordInput, patchRoomDetailCache, useUpdateRoomMutation, buildRoomUpdate, effectiveRoomCapacity, instrumentsNotInSlots, setSlotCount, toggleTag, totalSlotCount } from '../../rooms'
-import type { DetailRoom, InstrumentSlot } from '../roomDetailModel'
+import { buildRoomUpdate, NEW_ROOM_FIELDS, patchRoomDetailCache, roomEditFieldsOf, setRoomPassword, useRoomFields, useUpdateRoomMutation, validateRoomPasswordInput, validateRoomTitle } from '../../rooms'
+import type { DetailRoom } from '../roomDetailModel'
 
 export type PasswordMode = 'keep' | 'set' | 'clear'
 
@@ -16,31 +16,20 @@ export function useRoomSettingsForm(room: DetailRoom | null, roomId: string | un
   const qc = useQueryClient()
   const updateRoom = useUpdateRoomMutation()
   const [showRoomSettings, setShowRoomSettings] = useState(false)
-  const [editTitle, setEditTitle] = useState('')
-  const [editDescription, setEditDescription] = useState('')
-  const [editGenre, setEditGenre] = useState('')
-  const [editMaxParticipants, setEditMaxParticipants] = useState(8)
-  const [editFreeJoin, setEditFreeJoin] = useState(true)
-  const [editInstrumentSlots, setEditInstrumentSlots] = useState<InstrumentSlot[]>([])
-  const [editTags, setEditTags] = useState<string[]>([])
-  const [editCustomTag, setEditCustomTag] = useState('')
+  const fields = useRoomFields(NEW_ROOM_FIELDS)
   const [editIsPrivate, setEditIsPrivate] = useState(false)
   /** 비밀번호: 그대로 / 새로 설정 / 해제 */
   const [editPasswordMode, setEditPasswordMode] = useState<PasswordMode>('keep')
   const [editPassword, setEditPassword] = useState('')
   const [settingsSaving, setSettingsSaving] = useState(false)
+  /** 연 횟수 — 저장하는 동안 닫고 다시 열었으면 끝난 저장이 새로 연 대화상자를 닫지 않는다 */
+  const openings = useRef(0)
 
   // 방 설정 모달 열기
   const openRoomSettings = () => {
     if (!room) return
-    setEditTitle(room.title)
-    setEditDescription(room.description || '')
-    setEditGenre(room.genre || '기타')
-    setEditMaxParticipants(effectiveRoomCapacity(room.max_participants))
-    setEditFreeJoin(room.free_join)
-    setEditInstrumentSlots([...room.instrument_slots])
-    setEditTags([...(room.tags || [])])
-    setEditCustomTag('')
+    openings.current += 1
+    fields.reset(roomEditFieldsOf(room))
     setEditIsPrivate(room.is_private === true)
     setEditPasswordMode('keep')
     setEditPassword('')
@@ -49,41 +38,13 @@ export function useRoomSettingsForm(room: DetailRoom | null, roomId: string | un
 
   const closeRoomSettings = () => setShowRoomSettings(false)
 
-  // 악기 슬롯 관리
-  const handleSlotCountChange = (instrument: string, count: number) => {
-    setEditInstrumentSlots(prev => setSlotCount(prev, instrument, count))
-  }
-
-  const handleAddInstrument = (instrumentId: string) => {
-    if (!editInstrumentSlots.find(s => s.instrument === instrumentId)) {
-      setEditInstrumentSlots(prev => [...prev, { instrument: instrumentId, count: 1 }])
-    }
-  }
-
-  const handleRemoveInstrument = (instrument: string) => {
-    setEditInstrumentSlots(prev => prev.filter(s => s.instrument !== instrument))
-  }
-
-  // 태그 토글
-  const handleEditTagToggle = (tag: string) => {
-    setEditTags(prev => toggleTag(prev, tag))
-  }
-
-  // 커스텀 태그 추가
-  const handleAddEditCustomTag = () => {
-    const tag = editCustomTag.trim()
-    if (tag && !editTags.includes(tag)) {
-      setEditTags(prev => [...prev, tag])
-      setEditCustomTag('')
-    }
-  }
-
   // 방 설정 저장
   const handleSaveRoomSettings = async () => {
     if (!isHost || !roomId || !isSupabaseConfigured()) return
 
-    if (!editTitle.trim()) {
-      alert('방 제목을 입력하세요.')
+    const titleProblem = validateRoomTitle(fields.values.title)
+    if (titleProblem) {
+      alert(titleProblem)
       return
     }
     if (editPasswordMode === 'set') {
@@ -95,21 +56,14 @@ export function useRoomSettingsForm(room: DetailRoom | null, roomId: string | un
     }
 
     setSettingsSaving(true)
+    const opening = openings.current
 
     try {
-      const fields = buildRoomUpdate({
-        title: editTitle,
-        description: editDescription,
-        genre: editGenre,
-        maxParticipants: editMaxParticipants,
-        freeJoin: editFreeJoin,
-        tags: editTags,
-        instrumentSlots: editInstrumentSlots,
-      })
+      const update = buildRoomUpdate(fields.values)
       // 마이그레이션 008 전(컬럼 없음)에는 보내지 않는다
       const privacy = room?.is_private !== undefined ? { is_private: editIsPrivate } : {}
 
-      await updateRoom.mutateAsync({ roomId, userId: userId!, update: { ...fields, ...privacy } })
+      await updateRoom.mutateAsync({ roomId, userId: userId!, update: { ...update, ...privacy } })
 
       // 비밀번호는 서버가 해시해 저장한다
       let hasPassword = room?.has_password
@@ -118,9 +72,9 @@ export function useRoomSettingsForm(room: DetailRoom | null, roomId: string | un
       }
 
       // 화면(상세 캐시) 갱신
-      patchRoomDetailCache(qc, roomId, { ...fields, ...privacy, has_password: hasPassword })
+      patchRoomDetailCache(qc, roomId, { ...update, ...privacy, has_password: hasPassword })
 
-      setShowRoomSettings(false)
+      if (openings.current === opening) setShowRoomSettings(false)
     } catch (err) {
       console.error('Failed to update room settings:', err)
       alert(settingsSaveErrorMessage(err))
@@ -133,26 +87,11 @@ export function useRoomSettingsForm(room: DetailRoom | null, roomId: string | un
     showRoomSettings,
     openRoomSettings,
     closeRoomSettings,
-    editTitle, setEditTitle,
-    editDescription, setEditDescription,
-    editGenre, setEditGenre,
-    editMaxParticipants, setEditMaxParticipants,
-    editFreeJoin, setEditFreeJoin,
-    editInstrumentSlots,
-    editTags,
-    editCustomTag, setEditCustomTag,
+    fields,
     editIsPrivate, setEditIsPrivate,
     editPasswordMode, setEditPasswordMode,
     editPassword, setEditPassword,
     settingsSaving,
-    // 아직 추가되지 않은 악기 목록 / 총 악기 슬롯 수
-    availableToAdd: instrumentsNotInSlots(editInstrumentSlots),
-    editTotalSlots: totalSlotCount(editInstrumentSlots),
-    handleSlotCountChange,
-    handleAddInstrument,
-    handleRemoveInstrument,
-    handleEditTagToggle,
-    handleAddEditCustomTag,
     handleSaveRoomSettings,
   }
 }

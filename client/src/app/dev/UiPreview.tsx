@@ -3,6 +3,8 @@ import {
   Avatar,
   Checkbox,
   Dialog,
+  FormField,
+  FormGroup,
   Icon,
   ICON_NAMES,
   IconButton,
@@ -15,6 +17,7 @@ import {
   Select,
   Slider,
   StatusDot,
+  Switch,
   TabPanel,
   Tabs,
   Tag,
@@ -67,6 +70,7 @@ export function UiPreview() {
   const [theme, setTheme] = useState<Theme>('dark')
   const [muted, setMuted] = useState(true)
   const [genre, setGenre] = useState('재즈')
+  const [freeJoin, setFreeJoin] = useState(true)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [note, setNote] = useState('매주 금요일 10시, 셔플 위주로 편하게 연주해요.')
   const [monitor, setMonitor] = useState<Monitor>('monitor')
@@ -299,6 +303,27 @@ export function UiPreview() {
           <TextInput aria-label="방 제목" defaultValue="금요일 밤 블루스 잼" />
           <TextInput aria-label="잘못된 값" defaultValue="잘못된 값" invalid />
           <TextInput aria-label="꺼진 입력" defaultValue="꺼진 입력" disabled />
+        </Section>
+
+        <Section title="폼 칸·스위치">
+          <FormField label="방 제목 (필수)" hint="100자까지" error="방 제목을 입력하세요.">
+            {(control) => <TextInput {...control} placeholder="예: 주말 재즈 세션" />}
+          </FormField>
+          <FormField label="설명">{(control) => <TextArea {...control} rows={2} placeholder="선택사항" />}</FormField>
+          <FormGroup label="참여 방식" hint="묶음의 도움말">
+            <Switch checked={freeJoin} onChange={setFreeJoin} description={freeJoin ? '누구나 바로 연주자로 참여할 수 있습니다' : '방장이 승인해야 연주자로 참여할 수 있습니다'}>
+              자유 참여
+            </Switch>
+            <Switch checked={!freeJoin} onChange={(on) => setFreeJoin(!on)}>
+              반대로
+            </Switch>
+            <Switch checked onChange={() => {}} disabled>
+              켜진 채 꺼짐
+            </Switch>
+            <Switch checked={false} onChange={() => {}} disabled>
+              꺼진 채 꺼짐
+            </Switch>
+          </FormGroup>
         </Section>
 
         <Section title="면·상태 점·꼬리표">

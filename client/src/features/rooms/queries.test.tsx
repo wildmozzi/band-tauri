@@ -92,11 +92,10 @@ describe('방 이름 (useRoomTitle — 미니 플레이어)', () => {
     sb.mock!.setResult('rooms', { data: null })
     const { wrapper, client } = createQueryWrapper()
     client.setQueryData(roomKeys.detail('r1'), detail('r1', '옛 이름'))
-    const { result } = renderHook(() => ({ editor: useRoomEditor('u1', () => {}), title: useRoomTitle('r1') }), { wrapper })
-    act(() => result.current.editor.openEditor(room('r1', { title: '옛 이름' })))
-    act(() => result.current.editor.setEditTitle('새 이름'))
+    const { result } = renderHook(() => ({ editor: useRoomEditor(room('r1', { title: '옛 이름' }), 'u1', () => {}), title: useRoomTitle('r1') }), { wrapper })
+    act(() => result.current.editor.fields.set({ title: '새 이름' }))
     expect(result.current.title).toBe('옛 이름')
-    await act(() => result.current.editor.handleSave())
+    await act(() => result.current.editor.save())
     await waitFor(() => expect(result.current.title).toBe('새 이름'))
   })
 })
@@ -133,25 +132,25 @@ describe('rooms queries', () => {
     await waitFor(() => expect(sb.mock!.calls.length).toBe(before + 1)) // 목록만 다시 읽음
   })
 
-  it('내 방 모달을 처음 열 때 캐시가 fresh여도 서버에서 다시 읽는다', async () => {
+  it('내 방은 볼 때마다 캐시가 fresh여도 서버에서 다시 읽고, 읽는 동안은 불러오는 중이다', async () => {
     sb.mock!.setResult('rooms', { data: [room('server')] })
     const { wrapper, client } = createQueryWrapper()
     client.setQueryData(roomKeys.mine('u1'), [room('cached')])
     const { result } = renderHook(() => useMyRooms('u1'), { wrapper })
-    expect(result.current.myRooms.map(r => r.id)).toEqual(['cached'])
+    expect(result.current.list).toEqual({ status: 'loading' })
 
-    await act(() => result.current.fetchMyRooms())
-
-    await waitFor(() => expect(result.current.myRooms.map(r => r.id)).toEqual(['server']))
+    await waitFor(() => expect(result.current.list).toMatchObject({ status: 'ready', rooms: [{ id: 'server' }] }))
+    expect(argsOf(sb.mock!.calls[0], 'eq')).toEqual([['host_id', 'u1']])
+    expect(argsOf(sb.mock!.calls[0], 'order')[0]).toEqual(['created_at', { ascending: false }])
   })
 
-  it('내 방은 enabled가 될 때 host_id로 조회한다', async () => {
+  it('내 방은 사용자가 있어야 host_id로 조회한다', async () => {
     sb.mock!.setResult('rooms', { data: [room('m1')] })
     const { wrapper } = createQueryWrapper()
-    const { result, rerender } = renderHook(({ on }) => useMyRoomsQuery('u1', on), { wrapper, initialProps: { on: false } })
+    const { result, rerender } = renderHook(({ userId }) => useMyRoomsQuery(userId), { wrapper, initialProps: { userId: undefined as string | undefined } })
 
     expect(sb.mock!.client.from).not.toHaveBeenCalled()
-    rerender({ on: true })
+    rerender({ userId: 'u1' })
     await waitFor(() => expect(result.current.data?.map(r => r.id)).toEqual(['m1']))
     expect(argsOf(sb.mock!.calls[0], 'eq')).toContainEqual(['host_id', 'u1'])
   })

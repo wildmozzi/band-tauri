@@ -169,25 +169,30 @@ describe('InstrumentSelectModal · InstrumentChangeModal', () => {
 })
 
 describe('RoomSettingsModal', () => {
+  type Fields = RoomSettingsForm['fields']
+  const makeFields = (values: Partial<Fields['values']> = {}, over: Partial<Fields> = {}): Fields => ({
+    values: {
+      title: '금요일 잼', description: '소개', genre: '블루스', maxParticipants: 8, freeJoin: false,
+      instrumentSlots: [{ instrument: 'guitar', count: 2 }, { instrument: 'bass', count: 0 }, { instrument: 'drums', count: 10 }],
+      tags: ['초보환영', '우리끼리'],
+      ...values,
+    },
+    set: vi.fn(), reset: vi.fn(),
+    customTag: '', setCustomTag: vi.fn(), addCustomTag: vi.fn(), toggleTag: vi.fn(),
+    setSlotCount: vi.fn(), addInstrument: vi.fn(), removeInstrument: vi.fn(),
+    availableToAdd: [{ id: 'vocal', name: '보컬', icon: '🎤' }, { id: 'keyboard', name: '건반', icon: '🎹' }],
+    totalSlots: 12,
+    ...over,
+  })
   const makeForm = (over: Partial<RoomSettingsForm> = {}) =>
     ({
       showRoomSettings: true, openRoomSettings: vi.fn(), closeRoomSettings: vi.fn(),
-      editTitle: '금요일 잼', setEditTitle: vi.fn(),
-      editDescription: '소개', setEditDescription: vi.fn(),
-      editGenre: '블루스', setEditGenre: vi.fn(),
-      editMaxParticipants: 8, setEditMaxParticipants: vi.fn(),
-      editFreeJoin: false, setEditFreeJoin: vi.fn(),
-      editInstrumentSlots: [{ instrument: 'guitar', count: 2 }, { instrument: 'bass', count: 0 }, { instrument: 'drums', count: 10 }],
-      editTags: ['초보환영', '우리끼리'],
-      editCustomTag: '', setEditCustomTag: vi.fn(),
+      fields: makeFields(),
       editIsPrivate: false, setEditIsPrivate: vi.fn(),
       editPasswordMode: 'keep', setEditPasswordMode: vi.fn(),
       editPassword: '', setEditPassword: vi.fn(),
       settingsSaving: false,
-      availableToAdd: [{ id: 'vocal', name: '보컬', icon: '🎤' }, { id: 'keyboard', name: '건반', icon: '🎹' }],
-      editTotalSlots: 12,
-      handleSlotCountChange: vi.fn(), handleAddInstrument: vi.fn(), handleRemoveInstrument: vi.fn(),
-      handleEditTagToggle: vi.fn(), handleAddEditCustomTag: vi.fn(), handleSaveRoomSettings: vi.fn(),
+      handleSaveRoomSettings: vi.fn(),
       ...over,
     }) as unknown as RoomSettingsForm
   const settings = (form: RoomSettingsForm, room: DetailRoom = ROOM) => render(<RoomSettingsModal room={room} form={form} />)
@@ -199,15 +204,15 @@ describe('RoomSettingsModal', () => {
     const title = screen.getByLabelText('방 제목 (필수)') as HTMLInputElement
     expect(title.value).toBe('금요일 잼')
     fireEvent.change(title, { target: { value: '토요일 잼' } })
-    expect(form.setEditTitle).toHaveBeenCalledWith('토요일 잼')
+    expect(form.fields.set).toHaveBeenLastCalledWith({ title: '토요일 잼' })
     fireEvent.change(screen.getByLabelText('설명'), { target: { value: '새 소개' } })
-    expect(form.setEditDescription).toHaveBeenCalledWith('새 소개')
+    expect(form.fields.set).toHaveBeenLastCalledWith({ description: '새 소개' })
     fireEvent.change(screen.getByRole('combobox', { name: '장르' }), { target: { value: '재즈' } })
-    expect(form.setEditGenre).toHaveBeenCalledWith('재즈')
+    expect(form.fields.set).toHaveBeenLastCalledWith({ genre: '재즈' })
     const max = screen.getByRole('combobox', { name: /최대 인원/ }) as HTMLSelectElement
     expect(max.value).toBe('8')
     fireEvent.change(max, { target: { value: '4' } })
-    expect(form.setEditMaxParticipants).toHaveBeenCalledWith(4)
+    expect(form.fields.set).toHaveBeenLastCalledWith({ maxParticipants: 4 })
   })
 
   it('태그: 고른 태그는 눌린 모양, 누르면 그 태그를 뒤집고, 직접 쓴 태그를 더하고, 고른 태그를 뺀다', () => {
@@ -217,20 +222,30 @@ describe('RoomSettingsModal', () => {
     expect(within(tags).getByRole('button', { name: '초보환영' }).getAttribute('aria-pressed')).toBe('true')
     expect(within(tags).getByRole('button', { name: '경력자' }).getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(within(tags).getByRole('button', { name: '경력자' }))
-    expect(form.handleEditTagToggle).toHaveBeenLastCalledWith('경력자')
+    expect(form.fields.toggleTag).toHaveBeenLastCalledWith('경력자')
     fireEvent.change(screen.getByRole('textbox', { name: '직접 쓴 태그' }), { target: { value: '금요일' } })
-    expect(form.setEditCustomTag).toHaveBeenCalledWith('금요일')
-    expect(form.handleAddEditCustomTag).not.toHaveBeenCalled()
+    expect(form.fields.setCustomTag).toHaveBeenCalledWith('금요일')
+    expect(form.fields.addCustomTag).not.toHaveBeenCalled()
     fireEvent.click(within(tags).getByRole('button', { name: '추가' }))
-    expect(form.handleAddEditCustomTag).toHaveBeenCalledTimes(1)
-    // 입력칸에서 Enter(폼 제출)도 태그를 더하고, 페이지를 다시 열지 않는다(기본 제출을 막는다 — 다시 열리면 세션이 끊긴다)
-    const submit = createEvent.submit(screen.getByRole('textbox', { name: '직접 쓴 태그' }).closest('form')!)
-    fireEvent(screen.getByRole('textbox', { name: '직접 쓴 태그' }).closest('form')!, submit)
-    expect(submit.defaultPrevented).toBe(true)
-    expect(form.handleAddEditCustomTag).toHaveBeenCalledTimes(2)
+    expect(form.fields.addCustomTag).toHaveBeenCalledTimes(1)
+    // 입력칸에서 Enter도 태그를 더하고, 폼을 제출하지 않는다(기본 동작을 막는다 — 페이지가 다시 열리면 세션이 끊긴다)
+    const pressEnter = (init: KeyboardEventInit = {}) => {
+      const input = screen.getByRole('textbox', { name: '직접 쓴 태그' })
+      const enter = createEvent.keyDown(input, { key: 'Enter', ...init })
+      fireEvent(input, enter)
+      return enter.defaultPrevented
+    }
+    expect(pressEnter()).toBe(true)
+    expect(form.fields.addCustomTag).toHaveBeenCalledTimes(2)
+    // 한글을 조합하는 중의 Enter는 더하지 않는다(제출도 하지 않는다)
+    expect(pressEnter({ isComposing: true })).toBe(true)
+    expect(form.fields.addCustomTag).toHaveBeenCalledTimes(2)
+    // 다른 글쇠는 막지 않는다
+    expect(fireEvent.keyDown(screen.getByRole('textbox', { name: '직접 쓴 태그' }), { key: 'a' })).toBe(true)
+    expect(form.fields.addCustomTag).toHaveBeenCalledTimes(2)
     expect(within(screen.getByRole('list', { name: '고른 태그' })).getAllByRole('listitem')).toHaveLength(2)
     fireEvent.click(button('우리끼리 태그 빼기'))
-    expect(form.handleEditTagToggle).toHaveBeenLastCalledWith('우리끼리')
+    expect(form.fields.toggleTag).toHaveBeenLastCalledWith('우리끼리')
   })
 
   it('악기 구성: 자리 줄이기·늘리기는 한 자리씩(0과 10에서 멈춤), 빼기, 악기 추가', () => {
@@ -239,42 +254,42 @@ describe('RoomSettingsModal', () => {
     expect(screen.getByText(/모두 12자리/)).toBeTruthy()
     expect(screen.getByLabelText('기타 2자리')).toBeTruthy()
     fireEvent.click(button('기타 자리 줄이기'))
-    expect(form.handleSlotCountChange).toHaveBeenLastCalledWith('guitar', 1)
+    expect(form.fields.setSlotCount).toHaveBeenLastCalledWith('guitar', 1)
     fireEvent.click(button('기타 자리 늘리기'))
-    expect(form.handleSlotCountChange).toHaveBeenLastCalledWith('guitar', 3)
+    expect(form.fields.setSlotCount).toHaveBeenLastCalledWith('guitar', 3)
     expect((button('베이스 자리 줄이기') as HTMLButtonElement).disabled).toBe(true)
     expect((button('베이스 자리 늘리기') as HTMLButtonElement).disabled).toBe(false)
     expect((button('드럼 자리 늘리기') as HTMLButtonElement).disabled).toBe(true)
     expect((button('드럼 자리 줄이기') as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(button('베이스 빼기'))
-    expect(form.handleRemoveInstrument).toHaveBeenCalledWith('bass')
+    expect(form.fields.removeInstrument).toHaveBeenCalledWith('bass')
     const add = screen.getByRole('combobox', { name: '악기 추가' })
     expect(within(add).getAllByRole('option').map((o) => o.textContent)).toEqual(['+ 악기 추가', '보컬', '건반'])
     fireEvent.change(add, { target: { value: 'keyboard' } })
-    expect(form.handleAddInstrument).toHaveBeenCalledWith('keyboard')
+    expect(form.fields.addInstrument).toHaveBeenCalledWith('keyboard')
     cleanup()
-    settings(makeForm({ availableToAdd: [] }))
+    settings(makeForm({ fields: makeFields({}, { availableToAdd: [] }) }))
     expect(screen.queryByRole('combobox', { name: '악기 추가' })).toBeNull()
   })
 
   it('참여 방식·공개 여부: 체크 상태와 설명이 값을 따르고, 공개 체크는 비공개 값을 뒤집어 넘긴다', () => {
     const form = makeForm()
     settings(form)
-    const free = screen.getByRole('checkbox', { name: '자유 참여' }) as HTMLInputElement
+    const free = screen.getByRole('switch', { name: '자유 참여' }) as HTMLInputElement
     expect(free.checked).toBe(false)
     expect(screen.getByText('방장이 승인해야 연주자로 참여할 수 있습니다')).toBeTruthy()
     fireEvent.click(free)
-    expect(form.setEditFreeJoin).toHaveBeenCalledWith(true)
-    const shown = screen.getByRole('checkbox', { name: '합주실 목록에 공개' }) as HTMLInputElement
+    expect(form.fields.set).toHaveBeenCalledWith({ freeJoin: true })
+    const shown = screen.getByRole('switch', { name: '합주실 목록에 공개' }) as HTMLInputElement
     expect(shown.checked).toBe(true)
     expect(screen.getByText('합주실 목록에 표시됩니다')).toBeTruthy()
     fireEvent.click(shown)
     expect(form.setEditIsPrivate).toHaveBeenCalledWith(true)
     cleanup()
-    settings(makeForm({ editFreeJoin: true, editIsPrivate: true }))
-    expect((screen.getByRole('checkbox', { name: '자유 참여' }) as HTMLInputElement).checked).toBe(true)
+    settings(makeForm({ fields: makeFields({ freeJoin: true }), editIsPrivate: true }))
+    expect((screen.getByRole('switch', { name: '자유 참여' }) as HTMLInputElement).checked).toBe(true)
     expect(screen.getByText('누구나 바로 연주자로 참여할 수 있습니다')).toBeTruthy()
-    expect((screen.getByRole('checkbox', { name: '합주실 목록에 공개' }) as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByRole('switch', { name: '합주실 목록에 공개' }) as HTMLInputElement).checked).toBe(false)
     expect(screen.getByText(/목록에 보이지 않습니다/)).toBeTruthy()
   })
 
@@ -298,9 +313,9 @@ describe('RoomSettingsModal', () => {
 
   it('서버가 공개 여부·비밀번호 값을 주지 않는 방에는 그 칸이 없다', () => {
     settings(makeForm(), { ...ROOM, is_private: undefined, has_password: undefined })
-    expect(screen.queryByRole('checkbox', { name: '합주실 목록에 공개' })).toBeNull()
+    expect(screen.queryByRole('switch', { name: '합주실 목록에 공개' })).toBeNull()
     expect(screen.queryByRole('combobox', { name: '비밀번호 바꾸기' })).toBeNull()
-    expect(screen.getByRole('checkbox', { name: '자유 참여' })).toBeTruthy()
+    expect(screen.getByRole('switch', { name: '자유 참여' })).toBeTruthy()
   })
 
   it('저장은 저장을, 취소와 닫기는 닫기를 부른다. 저장하는 동안은 둘 다 꺼진다', () => {

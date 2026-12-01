@@ -1,0 +1,6 @@
+/* 버튼 줄 위에 온 폭으로 — 본문이 어디까지 스크롤돼 있든 보인다 */
+.error {
+  flex: 1 1 100%;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-md);
+}

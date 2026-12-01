@@ -292,8 +292,8 @@ describe('useRoomSettingsForm', () => {
 
     act(() => result.current.openRoomSettings())
     act(() => {
-      result.current.setEditTitle('  새 제목 ')
-      result.current.handleSlotCountChange('drums', 0)
+      result.current.fields.set({ title: '  새 제목 ' })
+      result.current.fields.setSlotCount('drums', 0)
       result.current.setEditIsPrivate(true)
       result.current.setEditPasswordMode('set')
       result.current.setEditPassword('secret12')
@@ -329,6 +329,43 @@ describe('useRoomSettingsForm', () => {
     expect(setRoomPassword).not.toHaveBeenCalled()
   })
 
+  it('제목이 비면 저장하지 않고 알린다', async () => {
+    const { wrapper } = createQueryWrapper()
+    const { result } = renderHook(() => useRoomSettingsForm(detail(), 'r1', 'h1', true), { wrapper })
+
+    act(() => result.current.openRoomSettings())
+    act(() => result.current.fields.set({ title: '   ' }))
+    await act(() => result.current.handleSaveRoomSettings())
+
+    expect(window.alert).toHaveBeenCalledWith('방 제목을 입력하세요.')
+    expect(sb.mock!.client.from).not.toHaveBeenCalled()
+    expect(result.current.showRoomSettings).toBe(true)
+  })
+
+  it('저장하는 동안 닫고 다시 열면, 끝난 저장이 새로 연 대화상자를 닫지 않는다', async () => {
+    sb.mock!.setResult('rooms', { data: null })
+    const { wrapper } = createQueryWrapper()
+    const { result } = renderHook(() => useRoomSettingsForm(detail(), 'r1', 'h1', true), { wrapper })
+    let finish!: () => void
+    vi.mocked(setRoomPassword).mockReturnValueOnce(new Promise((resolve) => (finish = () => resolve(true))))
+
+    act(() => result.current.openRoomSettings())
+    act(() => {
+      result.current.setEditPasswordMode('set')
+      result.current.setEditPassword('secret12')
+    })
+    let saving!: Promise<void>
+    await act(async () => { saving = result.current.handleSaveRoomSettings() })
+    act(() => result.current.closeRoomSettings())
+    act(() => result.current.openRoomSettings())
+    await act(async () => {
+      finish()
+      await saving
+    })
+    expect(result.current.showRoomSettings).toBe(true)
+    expect(result.current.settingsSaving).toBe(false)
+  })
+
   it('잘못된 비밀번호면 저장하지 않고 알린다', async () => {
     const { wrapper } = createQueryWrapper()
     const { result } = renderHook(() => useRoomSettingsForm(detail(), 'r1', 'h1', true), { wrapper })
@@ -353,7 +390,7 @@ describe('useRoomSettingsForm', () => {
     const { result } = renderHook(() => useRoomSettingsForm(room, 'r1', 'h1', true), { wrapper })
 
     act(() => result.current.openRoomSettings())
-    act(() => result.current.setEditTitle('바뀐 제목'))
+    act(() => result.current.fields.set({ title: '바뀐 제목' }))
     await act(() => result.current.handleSaveRoomSettings())
 
     expect(window.alert).toHaveBeenCalledWith('설정 저장에 실패했습니다: denied')

@@ -10,3 +10,14 @@
   padding-bottom: 6px;
   resize: vertical;
 }
+
+/* 내용만큼 자라는 여러 줄(grow): 줄 수(rows)는 가장 낮은 높이가 된다. 줄 높이는 입력칸(1.4), 위아래 여백 6 + 테두리 1씩 */
+@supports (field-sizing: content) {
+  .grow {
+    --ui-area-rows: 2;
+
+    field-sizing: content;
+    min-height: calc(var(--ui-area-rows) * 1.4em + 14px);
+    resize: none;
+  }
+}

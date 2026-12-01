@@ -1,0 +1,45 @@
+/* 화면을 받지 못했을 때: 화면 자리의 위쪽 가운데 */
+.page {
+  box-sizing: border-box;
+  width: calc(100% - 32px);
+  max-width: 640px;
+  margin: 32px auto;
+  border: 1px solid var(--ui-edge);
+  border-radius: var(--ui-radius-md);
+}
+
+/* 대화상자를 받지 못했을 때: 화면 아래 가운데에 떠 있다 — 미니 플레이어(990)보다 위, 업데이트 알림이 뜨면 그 위로 올라간다 */
+.floating {
+  position: fixed;
+  z-index: 1000;
+  right: 16px;
+  bottom: max(24px, var(--ui-bottom-notice, 0px));
+  left: 16px;
+  box-sizing: border-box;
+  max-width: 440px;
+  margin: 0 auto;
+  border: 1px solid var(--ui-edge);
+  border-radius: var(--ui-radius-md);
+  box-shadow: var(--ui-shadow);
+}
+
+/* 화면을 받는 동안 */
+.pageLoading {
+  margin: 0;
+  padding: 96px 16px;
+  color: var(--ui-text-sub);
+  font-size: 14px;
+  text-align: center;
+  animation: lazy-screen-delay 0.3s step-end;
+}
+
+/* 금방 받으면 보이지 않는다(깜박임 방지) */
+.delayed {
+  animation: lazy-screen-delay 0.3s step-end;
+}
+
+@keyframes lazy-screen-delay {
+  from {
+    visibility: hidden;
+  }
+}

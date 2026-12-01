@@ -289,6 +289,8 @@ describe('RoomPasswordGate · EntryState', () => {
   const error = (code: JoinError['code'], over: Partial<JoinError> = {}): JoinError => ({ code, roomId: 'room-1', remainingAttempts: null, retryAfterMs: null, ...over })
   const gate = (joinError: JoinError, passwordInput = '') => render(<RoomPasswordGate title="금요일 잼" joinError={joinError} passwordInput={passwordInput} {...handlers} />)
   const card = () => screen.getByRole('region', { name: '합주실 입장' })
+  /** 입력칸의 설명(aria-describedby) */
+  const reasonOf = (input: HTMLElement) => document.getElementById(input.getAttribute('aria-describedby')!)!.textContent
 
   it('비밀번호를 처음 묻는다: 안내(경고 아님), 비어 있으면 입장이 꺼져 있고, 쓰면 값을 넘긴다', () => {
     gate(error('password-required'))
@@ -301,11 +303,20 @@ describe('RoomPasswordGate · EntryState', () => {
     fireEvent.click(button('목록으로'))
     expect(handlers.onLeave).toHaveBeenCalledTimes(1)
     expect(handlers.onSubmit).not.toHaveBeenCalled()
+    // 안내가 입력칸의 설명이고, 아직 잘못된 값은 아니다
+    const input = screen.getByLabelText('합주실 비밀번호')
+    expect(reasonOf(input)).toContain('비밀번호가 걸린 합주실입니다')
+    expect(input.hasAttribute('aria-invalid')).toBe(false)
+    expect(document.activeElement).toBe(input)
   })
 
   it('비밀번호가 틀렸다: 경고로 알리고, 입장을 누르면 제출한다', () => {
     gate(error('password-invalid', { remainingAttempts: 4 }), 'wrong')
     expect(screen.getByRole('alert').textContent).toContain('남은 시도 4회')
+    const input = screen.getByLabelText('합주실 비밀번호')
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(reasonOf(input)).toContain('남은 시도 4회')
+    expect(document.activeElement).toBe(input)
     expect((button('입장') as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(button('입장'))
     expect(handlers.onSubmit).toHaveBeenCalledTimes(1)

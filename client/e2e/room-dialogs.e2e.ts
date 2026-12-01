@@ -9,6 +9,8 @@
 import type { Locator, Page } from '@playwright/test'
 import { BOB, JAZZ_ROOM, JAZZ_ROOM_PASSWORD } from './fixtures'
 import { expect, test } from './test'
+import { relayout } from './relayout'
+import { expectTouchTargets } from './touchTargets'
 
 const SHOT = { maxDiffPixelRatio: 0.001 } as const
 const PC = { width: 1200, height: 700 }
@@ -26,22 +28,7 @@ async function openPreview(page: Page, query: string, ready: Locator) {
   await page.evaluate(() => document.fonts.ready)
   await page.waitForLoadState('networkidle')
   await page.evaluate(() => document.fonts.ready)
-}
-
-/** 보이는 요소 모두가 44×44 이상인지 */
-async function expectTouchTargets(locator: Locator, what: string) {
-  const sizes = await locator.evaluateAll((els) =>
-    els
-      .map((el) => ({ el, r: el.getBoundingClientRect() }))
-      .filter(({ r }) => r.width > 0 && r.height > 0)
-      .map(({ el, r }) => `${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 14)} ${Math.round(r.width)}x${Math.round(r.height)}`),
-  )
-  expect(sizes.length, `${what}: 보이는 요소가 있어야 한다`).toBeGreaterThan(0)
-  const small = sizes.filter((s) => {
-    const [w, h] = s.split(' ').at(-1)!.split('x').map(Number)
-    return w < 44 || h < 44
-  })
-  expect(small, `${what}: 44px 미만 터치 대상`).toEqual([])
+  if (query.includes('dialog=settings')) await relayout(page)
 }
 
 const DIALOGS = [
@@ -66,6 +53,18 @@ test.describe('대화상자 모양 (미리보기)', () => {
       await page.setViewportSize(d.size)
       await openPreview(page, `view=${d.view}&dialog=${d.key}&theme=dark`, page.getByRole('dialog', { name: d.name }))
       await expect(page).toHaveScreenshot(`dialog-${d.key}-dark.png`, SHOT)
+    })
+  }
+  for (const [size, viewport] of Object.entries({ pc: PC, phone: PHONE })) {
+    test(`settings 아래쪽(스위치·비밀번호 바꾸기) — 라이트 ${size}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      const dialog = page.getByRole('dialog', { name: '합주실 설정' })
+      await openPreview(page, 'view=web-host&dialog=settings&theme=light', dialog)
+      await dialog.getByRole('combobox', { name: '비밀번호 바꾸기' }).selectOption('set')
+      await dialog.getByLabel('새 비밀번호').scrollIntoViewIfNeeded()
+      await dialog.getByText('이미 들어와 있는 참여자는').scrollIntoViewIfNeeded()
+      await page.evaluate(() => document.fonts.ready)
+      await expect(dialog).toHaveScreenshot(`dialog-settings-bottom-light-${size}.png`, SHOT)
     })
   }
   // 웹에서 여는 대화상자는 휴대폰에서도 본다

@@ -78,7 +78,7 @@ const SCREENS: Screen[] = [
     ready: p => roomRow(p, ROCK_ROOM.title),
     act: async page => {
       await page.getByRole('button', { name: /내 합주실/ }).click()
-      await expect(page.locator('.my-room-edit-btn').first()).toBeVisible()
+      await expect(page.getByRole('dialog', { name: '내가 만든 합주실' }).getByRole('button', { name: '설정' }).first()).toBeVisible()
     },
   },
   {
@@ -88,8 +88,8 @@ const SCREENS: Screen[] = [
     ready: p => roomRow(p, ROCK_ROOM.title),
     act: async page => {
       await page.getByRole('button', { name: /내 합주실/ }).click()
-      await page.locator('.my-room-edit-btn').first().click()
-      await expect(page.locator('.room-edit-modal')).toBeVisible()
+      await page.getByRole('dialog', { name: '내가 만든 합주실' }).getByRole('button', { name: '설정' }).first().click()
+      await expect(page.getByRole('dialog', { name: '합주실 설정' })).toBeVisible()
     },
   },
   { name: 'room-create', path: '/rooms/create', login: true, ready: h1('새 합주실 만들기') },
