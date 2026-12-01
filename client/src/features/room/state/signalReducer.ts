@@ -245,6 +245,8 @@ function reduceParticipants(s: RoomState, p: SignalPayload, ctx: SignalContext):
 
   switch (p.type) {
     case 'room-state': {
+      // 이미 나왔다(나가기와 엇갈려 늦게 온 응답): 방 밖에 참가자·입장 완료 상태를 남기지 않는다
+      if (conn.currentRoomId === null) return { handled: true, patch: null, effects: [] }
       const peerIds = Array.isArray(p.peerIds) ? (p.peerIds as unknown[]).filter((x): x is string => typeof x === 'string' && x !== self) : []
       const participants = Array.isArray(p.participants) ? (p.participants as unknown[]).filter(isParticipant) : []
       const roster: Record<string, PeerInstrument> = {}
