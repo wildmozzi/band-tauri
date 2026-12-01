@@ -63,7 +63,13 @@ test.describe('배치 (미리보기)', () => {
         // 채팅은 방송 카드 오른쪽에 나란히
         expect(side.x).toBeGreaterThanOrEqual(card.x + card.width)
         expect(side.width).toBe(width > 1024 ? 360 : 300)
-        expect(side.y + side.height).toBeLessThanOrEqual(height + 1)
+        // 내비게이션 높이(--ui-nav-height)는 창 크기가 바뀐 다음 프레임에 갱신된다 — 자리 잡을 때까지 본다
+        await expect
+          .poll(async () => {
+            const b = await box(chat(page))
+            return b.y + b.height
+          }, { message: '채팅 칸 아래쪽(px)' })
+          .toBeLessThanOrEqual(height + 1)
         await expect(chat(page).getByRole('textbox', { name: '메시지' })).toBeInViewport({ ratio: 1 })
         await expect(page.getByRole('button', { name: '나가기' })).toBeInViewport({ ratio: 1 })
         expect(await page.evaluate(() => window.scrollY)).toBe(0)
