@@ -12,6 +12,8 @@ export interface UiButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon?: ReactNode
   /** 토글 버튼의 눌림 상태. 주면 aria-pressed가 붙는다 */
   pressed?: boolean
+  /** 좁은 화면(폭 768px 이하 — 휴대폰·태블릿 세로)에서 누르는 자리를 44px로 키운다. 웹 화면의 버튼에 쓴다 */
+  touch?: boolean
 }
 
 const VARIANT = {
@@ -25,7 +27,7 @@ const SIZE = { xs: styles.xs, sm: styles.sm, md: undefined } satisfies Record<No
 
 /** 새 공용 버튼. type 기본값은 'button' — 폼 제출 버튼은 type="submit"을 명시한다 */
 export const UiButton = forwardRef<HTMLButtonElement, UiButtonProps>(function UiButton(
-  { variant = 'secondary', size = 'md', icon, pressed, type = 'button', className, children, ...rest },
+  { variant = 'secondary', size = 'md', icon, pressed, touch, type = 'button', className, children, ...rest },
   ref,
 ) {
   return (
@@ -33,7 +35,7 @@ export const UiButton = forwardRef<HTMLButtonElement, UiButtonProps>(function Ui
       ref={ref}
       type={type}
       aria-pressed={pressed}
-      className={cx(base.text, base.focusRing, base.disableable, base.pressable, styles.button, VARIANT[variant], SIZE[size], className)}
+      className={cx(base.text, base.focusRing, base.disableable, base.pressable, styles.button, VARIANT[variant], SIZE[size], touch && styles.touch, className)}
       {...rest}
     >
       {icon}

@@ -8,11 +8,13 @@ export interface TextInputProps extends Omit<InputHTMLAttributes<HTMLInputElemen
   type?: 'text' | 'search' | 'email' | 'password' | 'url' | 'tel'
   /** 잘못된 값 표시(aria-invalid). 이유 글은 aria-describedby로 잇는다 */
   invalid?: boolean
+  /** 좁은 화면(폭 768px 이하)에서 높이를 44px로 키운다(글자는 16px — iOS가 입력칸을 확대하지 않게) */
+  touch?: boolean
 }
 
 /** 한 줄 글자 입력. 이름은 <label>이나 aria-label로 준다 */
 export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function TextInput(
-  { type = 'text', invalid, className, ...rest },
+  { type = 'text', invalid, touch, className, ...rest },
   ref,
 ) {
   return (
@@ -20,7 +22,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
       ref={ref}
       type={type}
       aria-invalid={invalid || undefined}
-      className={cx(base.text, base.focusRingInset, base.disableable, field.field, field.md, styles.input, className)}
+      className={cx(base.text, base.focusRingInset, base.disableable, field.field, field.md, touch && field.touch, styles.input, className)}
       {...rest}
     />
   )

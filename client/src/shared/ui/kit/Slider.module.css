@@ -19,6 +19,16 @@
   --ui-cap-h: 14px;
 }
 
+/* 좁은 화면의 손가락 조작(가로) — 손잡이 크기 변형(barCap)보다 뒤에 적는다 */
+@media (max-width: 768px) {
+  .touch {
+    --ui-cap-w: 24px;
+    --ui-cap-h: 24px;
+
+    height: var(--ui-control-touch);
+  }
+}
+
 .vertical {
   --ui-cap-w: 20px;
   --ui-cap-h: 12px;

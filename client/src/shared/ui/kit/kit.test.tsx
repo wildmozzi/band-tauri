@@ -24,6 +24,8 @@ import {
   type MeterHandle,
 } from './index'
 import panelStyles from './Panel.module.css'
+import fieldStyles from './field.module.css'
+import sliderStyles from './Slider.module.css'
 import buttonStyles from './UiButton.module.css'
 
 afterEach(cleanup)
@@ -977,5 +979,37 @@ describe('Notice', () => {
   it('아이콘은 장식이다(뜻은 글이 준다)', () => {
     render(<Notice tone="warn">주의</Notice>)
     expect(screen.queryByRole('img')).toBeNull()
+  })
+})
+
+describe('touch (좁은 화면에서 누르는 자리 키우기)', () => {
+  it('UiButton·IconButton·TextInput·가로 Slider에 touch 변형 클래스가 붙고, 안 주면 붙지 않는다', () => {
+    render(
+      <>
+        <UiButton touch>음소거</UiButton>
+        <UiButton>보통</UiButton>
+        <IconButton touch icon="send" aria-label="전송" />
+        <TextInput touch aria-label="메시지" />
+        <TextInput aria-label="보통 입력" />
+        <Slider touch label="음량" value={0.5} onChange={() => {}} />
+        <Slider touch label="세로" orientation="vertical" value={0.5} onChange={() => {}} />
+      </>,
+    )
+    expect(screen.getByRole('button', { name: '음소거' }).classList.contains(buttonStyles.touch)).toBe(true)
+    expect(screen.getByRole('button', { name: '보통' }).classList.contains(buttonStyles.touch)).toBe(false)
+    expect(screen.getByRole('button', { name: '전송' }).classList.contains(buttonStyles.touch)).toBe(true)
+    expect(screen.getByRole('textbox', { name: '메시지' }).classList.contains(fieldStyles.touch)).toBe(true)
+    expect(screen.getByRole('textbox', { name: '보통 입력' }).classList.contains(fieldStyles.touch)).toBe(false)
+    expect(screen.getByRole('slider', { name: '음량' }).parentElement!.classList.contains(sliderStyles.touch)).toBe(true)
+    // 세로 페이더는 데스크톱 앱 전용이라 키우지 않는다
+    expect(screen.getByRole('slider', { name: '세로' }).parentElement!.classList.contains(sliderStyles.touch)).toBe(false)
+  })
+
+  it('core 입구는 전체 입구와 같은 부품을 내보낸다(첫 화면용 부분 집합)', async () => {
+    const core = await import('./core')
+    const all = await import('./index')
+    for (const name of Object.keys(core) as (keyof typeof core)[]) expect(all[name]).toBe(core[name])
+    expect('Popover' in core).toBe(false)
+    expect('Tabs' in core).toBe(false)
   })
 })
