@@ -1,11 +1,25 @@
-/* 대화상자를 받지 못했을 때의 안내: 화면 아래에 떠 있다(방 화면 바깥에 그려 어디를 보고 있든 보인다) */
+/*
+ * 대화상자를 받지 못했을 때의 안내: 화면 아래에 떠 있다(방 화면 바깥에 그려 어디를 보고 있든 보인다).
+ * 두 칸 배치에서는 왼쪽(내용) 칸의 아래에 둔다 — 가운데에 두면 오른쪽 채팅 입력칸을 덮는다(#272 재리뷰 R-2).
+ * 왼쪽 끝은 방 화면의 내용 폭(최대 1040px, 양옆 20px)에 맞춘다. 쌓는 배치(폭 768px 이하·높이 540px 이하)는 화면 폭을 쓴다.
+ */
 .floating {
   position: fixed;
   z-index: 1200;
-  right: 16px;
-  bottom: 16px;
-  left: 16px;
-  max-width: 440px;
-  margin: 0 auto;
+  bottom: 24px;
+  left: max(20px, calc(50% - 500px));
+  box-sizing: border-box;
+  width: min(440px, calc(100% - 40px - 300px - 24px));
   box-shadow: var(--ui-shadow);
+}
+
+@media (max-width: 768px), (max-height: 540px) {
+  .floating {
+    right: 16px;
+    bottom: 16px;
+    left: 16px;
+    width: auto;
+    max-width: 440px;
+    margin: 0 auto;
+  }
 }
