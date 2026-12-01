@@ -13,7 +13,7 @@ import { expect, test } from './test'
 
 /**
  * 첫 화면 JS gzip 상한(kB, node zlib 기본 수준). 측정 193.45 kB(#216) → 186.89 kB(supabase storage·functions 제외)
- * → 179.36 kB(연주자 전용 UI 지연) + 약 3% 여유
+ * → 179.36 kB(연주자 전용 UI 지연) + 약 3% 여유. UI 개편 2단계 뒤 184.77 kB → 178.1 kB(supabase 안쪽 모듈 축소, P2-35 ①)
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 
@@ -63,12 +63,21 @@ test('첫 화면 JS gzip 크기가 예산 안이다', () => {
 })
 
 /** 클라이언트가 쓰지 않아 뺀 supabase-js 부분(vite/supabaseSlim.ts)의 고유 문자열 — 다시 실리면(별칭 빠짐 등) 실패 */
-const SUPABASE_EXCLUDED_MARKERS = ['object/upload/sign', 'object/list', 'iceberg', 'Failed to send a request to the Edge Function']
+const SUPABASE_EXCLUDED_MARKERS = ['object/upload/sign', 'object/list', 'iceberg', 'Failed to send a request to the Edge Function',
+  // auth-js 안쪽 모듈(supabaseSlimModules): 패스키 MFA, 지갑 로그인
+  'Browser does not support WebAuthn', 'wants you to sign in with your Ethereum account']
 
-test('supabase-js의 storage·functions는 어느 JS 묶음에도 없다', () => {
+test('supabase-js의 storage·functions·패스키·지갑 로그인은 어느 JS 묶음에도 없다', () => {
   const all = readdirSync(dist + 'assets').filter(f => f.endsWith('.js')).map(f => read('assets/' + f)).join('\n')
   expect(all.includes('auth/v1'), '양성 대조: supabase auth가 번들에 있어야 함').toBe(true)
   for (const marker of SUPABASE_EXCLUDED_MARKERS) expect(all.includes(marker), `${marker}가 번들에 실림`).toBe(false)
+})
+
+test('tslib은 첫 화면 JS에 쓰는 도우미만 실린다 (postgrest-js의 require가 전체를 끌어오지 않는다)', () => {
+  const firstLoad = firstLoadScripts().map(read).join('
+')
+  expect(firstLoad.includes('PostgrestError'), '양성 대조: postgrest가 첫 화면 JS에 있어야 함').toBe(true)
+  for (const helper of ['__esDecorate', '__makeTemplateObject', '__disposeResources']) expect(firstLoad.includes(helper), `tslib ${helper}가 첫 화면 JS에 실림`).toBe(false)
 })
 
 test('데스크톱 앱 합주실 화면과 연주자 전용 UI는 첫 화면 JS에 없고 지연 묶음에만 있다', () => {

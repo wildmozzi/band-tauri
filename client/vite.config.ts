@@ -5,7 +5,7 @@ import basicSsl from '@vitejs/plugin-basic-ssl'
 import fs from 'fs'
 import { fileURLToPath } from 'url'
 import { bandServerProxy } from './vite/bandServerProxy'
-import { SUPABASE_SLIM_ALIAS } from './vite/supabaseSlim'
+import { SUPABASE_SLIM_ALIAS, supabaseSlimModules } from './vite/supabaseSlim'
 import { BROWSER_TARGET } from './vite/browserTargets'
 import { uiFonts } from './vite/uiFonts'
 
@@ -19,7 +19,7 @@ const hasLocalCert = fs.existsSync(keyPath) && fs.existsSync(certPath)
 
 // 개발 실행에서 VITE_*_URL=auto면 앱이 이 개발 서버의 /__band_server/... 로 서버에 붙는다(P1-12b, vite/bandServerProxy)
 const serverDir = fileURLToPath(new URL('../server', import.meta.url))
-const plugins: PluginOption[] = [react(), bandServerProxy(serverDir), uiFonts()]
+const plugins: PluginOption[] = [react(), bandServerProxy(serverDir), uiFonts(), supabaseSlimModules()]
 if (!hasLocalCert) plugins.push(basicSsl())
 
 // https://vitejs.dev/config/
