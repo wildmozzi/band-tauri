@@ -562,10 +562,9 @@ test.describe('좁은 화면: 옆으로 미는 줄과 계정 메뉴 (#275 리뷰
     }
 
     // 일부만 보이던 항목에 포커스가 가면 줄 안으로 들어온다(글자와 포커스 선이 잘리지 않는다)
-    // 키보드로 옮겨 온 포커스만 들여온다(마우스·터치로 누를 때는 밀지 않는다 — 아래 "일부만 보이는 항목 누르기").
-    // WebKit은 Tab이 링크에 가지 않는 것이 기본이라, 키를 누른 뒤 포커스를 옮겨 키보드 입력임을 알린다
+    // 키보드로 옮겨 온 포커스만 들여온다(마우스·터치로 누를 때는 밀지 않는다 — 아래 "일부만 보이는 항목 누르기"). 이 시험은 여기까지
+    // 마우스·터치 입력이 없어 포커스가 키보드로 옮겨 온 것으로 본다(WebKit은 Tab이 링크에 가지 않는 것이 기본이라 포커스를 직접 옮긴다)
     await page.setViewportSize(PHONES[1])
-    await page.keyboard.press('Shift')
     await link('Mix Lab').focus()
     await expectInside(link('Mix Lab'), row, 'Mix Lab')
     await expect.poll(() => edges(row)).toEqual([true, true])
@@ -665,7 +664,7 @@ test.describe('좁은 화면: 일부만 보이는 항목 누르기 (#275 재리�
     }
   })
 
-  test('장르: 일부만 보이는 장르를 그 자리에서 누르면 그 장르가 골라진다', async ({ page, hasTouch }) => {
+  test('장르: 일부만 보이는 장르를 그 자리에서 누르면 그 장르가 골라진다', async ({ page, hasTouch, browserName }) => {
     for (const touch of inputs(hasTouch)) {
       await page.setViewportSize(PHONES[0])
       await page.goto('/rooms')
@@ -676,6 +675,19 @@ test.describe('좁은 화면: 일부만 보이는 항목 누르기 (#275 재리�
       await expect(target.item, `${touch ? '터치' : '마우스'}: ${target.name}`).toHaveAttribute('aria-pressed', 'true')
       await expect(genreButton(page, '전체')).toHaveAttribute('aria-pressed', 'false')
       await expect(target.item).toBeInViewport({ ratio: 1 })
+    }
+    // 마우스로 누른 뒤에도 키보드로 옮기는 포커스는 들여온다: Tab으로 다음 장르(가려져 있다)로 간다.
+    // 누른 버튼이 포커스를 받는 chromium에서만 본다(WebKit은 누른 버튼에 포커스를 주지 않는다)
+    if (browserName === 'chromium') {
+      const row = page.getByRole('group', { name: '장르' })
+      const pressed = row.getByRole('button', { pressed: true })
+      await expect(pressed).toBeFocused()
+      await page.keyboard.press('Tab')
+      const next = row.locator('button:focus')
+      await expect(next).not.toHaveAttribute('aria-pressed', 'true')
+      const [b, r] = [(await next.boundingBox())!, (await row.boundingBox())!]
+      expect(b.x, '다음 장르 왼쪽').toBeGreaterThanOrEqual(r.x - 0.5)
+      expect(b.x + b.width, '다음 장르 오른쪽').toBeLessThanOrEqual(r.x + r.width + 0.5)
     }
   })
 })

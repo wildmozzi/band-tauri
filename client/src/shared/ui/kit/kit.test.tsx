@@ -1109,6 +1109,25 @@ describe('ScrollRow', () => {
     expect(more()).toEqual([true, true])
   })
 
+  it('포커스가 줄 안에 있으면 폭이 바뀔 때 고른 항목이 아니라 포커스가 있는 항목을 지킨다', () => {
+    width = 150 // 항목(60)과 양쪽 흐림(28×2)이 함께 들어가는 폭
+    render(
+      <ScrollRow role="group" aria-label="줄" current="0">
+        {items(0)}
+      </ScrollRow>,
+    )
+    const focused = screen.getByRole('button', { name: '항목 3' })
+    fireEvent.keyDown(document.body, { key: 'Tab' })
+    act(() => focused.focus())
+    expect(row().scrollLeft).toBe(240 + 28 - 150)
+    act(() => observers.forEach((run) => run()))
+    expect(row().scrollLeft).toBe(240 + 28 - 150)
+    // 포커스가 줄 밖으로 나가면 다시 고른 항목(항목 0)을 들여온다
+    act(() => focused.blur())
+    act(() => observers.forEach((run) => run()))
+    expect(row().scrollLeft).toBe(0)
+  })
+
   it('as로 목록(ul)을 그리고, 쓰는 쪽의 onScroll·onFocus·클래스도 그대로 불린다', () => {
     const onScroll = vi.fn()
     const onFocus = vi.fn()

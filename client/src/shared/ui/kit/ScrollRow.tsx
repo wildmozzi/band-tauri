@@ -7,7 +7,7 @@ export interface ScrollRowProps extends HTMLAttributes<HTMLElement> {
   as?: 'div' | 'ul'
   /**
    * 지금 고른 항목이 무엇인지(경로, 고른 값 등). 바뀌면 그 항목(aria-current='page'나 aria-pressed='true')이 가려져 있을 때 보이는 곳으로 민다.
-   * 줄의 폭이 바뀔 때(창 크기·화면 회전)도 다시 맞춘다
+   * 줄의 폭이 바뀔 때(창 크기·화면 회전)도 다시 맞춘다 — 포커스가 줄 안에 있으면 고른 항목 대신 포커스가 있는 항목을
    */
   current?: string
 }
@@ -51,13 +51,16 @@ export function ScrollRow({ as: Tag = 'div', current, className, onFocus, onScro
     watchInputModality()
     const row = ref.current
     if (!row) return
-    const settle = () => {
-      reveal(row.querySelector<HTMLElement>(CURRENT))
-      measure()
-    }
-    settle()
+    const current = () => row.querySelector<HTMLElement>(CURRENT)
+    reveal(current())
+    measure()
     if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(settle)
+    // 폭이 바뀌면 다시 맞춘다. 포커스가 줄 안에 있으면 그 항목을 지킨다 — 고른 항목으로 되돌리면 방금 들여온 포커스 항목이 다시 가려진다
+    const observer = new ResizeObserver(() => {
+      const focused = document.activeElement instanceof HTMLElement && row.contains(document.activeElement) ? document.activeElement : null
+      reveal(focused ?? current())
+      measure()
+    })
     observer.observe(row)
     return () => observer.disconnect()
   }, [current, measure, reveal])
