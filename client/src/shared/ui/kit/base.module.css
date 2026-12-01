@@ -1,0 +1,109 @@
+/*
+ * 부품이 같이 쓰는 조각. TSX에서 cx(base.text, base.focusRing, styles.…)처럼 이어 쓴다.
+ * 다른 파일의 composes는 쓰지 않는다 — Vite가 가져온 CSS를 쓰는 파일마다 복사해 넣어, 나중 사본이 앞 부품의 규칙을 덮는다.
+ * 부품 파일은 여기 속성을 다시 적지 않는다(같은 명시도끼리 겹치면 묶음 순서가 결과를 정한다).
+ * 순서에 기대는 상태 조합(선택 < 꺼짐)은 이 파일 안에서만 겹친다.
+ */
+
+/* 글꼴과 같은 폭 숫자(박자·시간·지연). 안쪽에 상속되므로 화면은 맨 바깥에 한 번만 건다(kit의 uiText) */
+.text {
+  font-family: var(--ui-font);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===== 포커스 선 ===== */
+.focusRing:focus-visible,
+.focusRingInset:focus-visible,
+.nativeInput:focus-visible ~ .focusTarget {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 1px;
+}
+
+/* 테두리 위에 겹쳐 그린다(입력칸) */
+.focusRingInset:focus-visible {
+  outline-offset: -1px;
+}
+
+.nativeInput:focus-visible ~ .focusTarget {
+  outline-offset: 2px;
+}
+
+/* ===== 투명한 네이티브 입력 + 직접 그린 모양 =====
+ * 뒤따르는 형제 중 포커스 선은 focusTarget, 꺼짐 흐림은 dimTarget이 대신 그린다 */
+.nativeInput {
+  position: absolute;
+  margin: 0;
+  opacity: 0;
+}
+
+.nativeInput:disabled {
+  opacity: 0; /* 전역 input:disabled보다 세게 */
+}
+
+/* ===== 누르는 것(버튼·탭): 전역 button 되돌리기와 선택 모양 ===== */
+.pressable {
+  margin: 0;
+  border-radius: var(--ui-radius-sm);
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 1;
+  transform: none;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.pressable:hover {
+  transform: none;
+}
+
+/* 눌린 토글·팝업을 연 버튼·고른 탭 — 어느 종류든 같은 선택 모양 */
+.pressable[aria-pressed='true'],
+.pressable[aria-pressed='true']:hover:not(:disabled),
+.pressable[aria-expanded='true'],
+.pressable[aria-expanded='true']:hover:not(:disabled),
+.pressable[aria-selected='true'],
+.pressable[aria-selected='true']:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--ui-sel-bg);
+  color: var(--ui-sel-ink);
+  font-weight: 500;
+}
+
+/* ===== 꺼짐 (요소의 disabled, 입력을 감싼 것은 data-disabled) ===== */
+.disableable:disabled,
+.disableable[data-disabled],
+.nativeInput:disabled ~ .dimTarget {
+  opacity: 0.45;
+}
+
+.disableable:disabled,
+.disableable[data-disabled] {
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pressable {
+    transition: none;
+  }
+}
+
+/* 고대비 모드(Windows): 배경·글자색이 시스템 색으로 강제돼 색으로만 가르던 선택·꺼짐이 사라진다 */
+@media (forced-colors: active) {
+  .pressable[aria-pressed='true'],
+  .pressable[aria-pressed='true']:hover:not(:disabled),
+  .pressable[aria-expanded='true'],
+  .pressable[aria-expanded='true']:hover:not(:disabled),
+  .pressable[aria-selected='true'],
+  .pressable[aria-selected='true']:hover:not(:disabled) {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .disableable:disabled,
+  .disableable[data-disabled] {
+    color: GrayText;
+    opacity: 1;
+  }
+}

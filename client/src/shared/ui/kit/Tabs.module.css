@@ -1,0 +1,22 @@
+.list {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tab {
+  flex: none;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-md);
+  font-weight: 500;
+}
+
+.tab:hover:not(:disabled) {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+}

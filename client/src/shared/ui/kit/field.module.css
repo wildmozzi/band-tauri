@@ -1,0 +1,36 @@
+/* 입력칸 모양 — TextInput·NumberField가 같이 쓴다. 크기는 md·sm 중 하나를 고른다 */
+.field {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--ui-edge-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  color-scheme: var(--ui-color-scheme);
+  font-size: var(--ui-fs-md);
+  line-height: 1.4;
+  opacity: 1;
+}
+
+.md {
+  min-height: var(--ui-control-md);
+  padding: 0 10px;
+}
+
+.sm {
+  min-height: var(--ui-control-sm);
+  padding: 0 4px;
+}
+
+.field::placeholder {
+  color: var(--ui-text-faint);
+  opacity: 1;
+}
+
+.field:focus-visible {
+  border-color: var(--ui-focus);
+}
+
+.field[aria-invalid='true'] {
+  border-color: var(--ui-bad);
+}

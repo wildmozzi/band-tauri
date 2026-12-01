@@ -8,13 +8,14 @@ import { fileURLToPath } from 'node:url'
 import { E2E_VITE_ENV } from './env'
 import { expect, test } from './test'
 
-function bundleJs(): string {
+function bundle(ext: '.js' | '.css'): string {
   const assets = fileURLToPath(new URL('./.dist/assets/', import.meta.url))
   return readdirSync(assets)
-    .filter(f => f.endsWith('.js'))
+    .filter(f => f.endsWith(ext))
     .map(f => readFileSync(assets + f, 'utf8'))
     .join('\n')
 }
+const bundleJs = () => bundle('.js')
 
 test('E2E 빌드에는 가짜 env 값만 들어 있다', () => {
   const js = bundleJs()
@@ -69,9 +70,14 @@ test('운영 설정으로 빌드하면 부품 미리보기·새 부품 CSS·글�
     expect(bundleJs().includes('UI 부품 미리보기'), '양성 대조: e2e 빌드에는 있어야 함').toBe(true)
     for (const marker of ['UI 부품 미리보기', '/dev/ui', 'ui-preview']) expect(text.includes(marker), marker).toBe(false)
     expect(files.filter(f => f.startsWith('UiPreview'))).toEqual([])
-    // 아직 새 부품을 쓰는 운영 화면이 없다 — 첫 화면을 옮기는 PR에서 아래 두 줄을 지운다
+    // 아직 새 부품을 쓰는 운영 화면이 없다 — 첫 화면을 옮기는 PR에서 여기부터 끝까지 지운다
     expect(files.filter(f => /\.woff2?$|^uiFontFaces/.test(f))).toEqual([])
-    for (const marker of ['ui-btn', 'ui-popover__panel', '@font-face']) expect(text.includes(marker), marker).toBe(false)
+    // 클래스 이름은 빌드가 정하므로 부품 CSS만 쓰는 토큰 참조로 찾는다(토큰 정의 자체는 첫 화면 CSS에 있다)
+    const e2eCss = bundle('.css')
+    for (const marker of ['var(--ui-font)', 'var(--ui-control-md)', '@font-face']) {
+      expect(e2eCss.includes(marker), `양성 대조: e2e 빌드에는 ${marker}가 있어야 함`).toBe(true)
+      expect(text.includes(marker), marker).toBe(false)
+    }
   } finally {
     rmSync(out, { recursive: true, force: true })
   }

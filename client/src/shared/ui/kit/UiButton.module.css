@@ -1,0 +1,70 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: var(--ui-control-md);
+  padding: 0 14px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  font-weight: 500;
+  text-align: center;
+  box-shadow: none;
+}
+
+.sm {
+  min-height: var(--ui-control-sm);
+  padding: 0 10px;
+  gap: 5px;
+  font-size: var(--ui-fs-sm);
+}
+
+.primary {
+  background: var(--ui-primary);
+  color: var(--ui-primary-ink);
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--ui-primary-hover);
+}
+
+.secondary {
+  border-color: var(--ui-edge-strong);
+  font-weight: 400;
+}
+
+.ghost {
+  color: var(--ui-text-sub);
+  font-weight: 400;
+}
+
+.secondary:hover:not(:disabled),
+.ghost:hover:not(:disabled) {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+}
+
+.secondary:active:not(:disabled),
+.ghost:active:not(:disabled) {
+  background: var(--ui-active);
+}
+
+.danger {
+  background: var(--ui-bad);
+  color: var(--ui-bad-ink);
+}
+
+.danger:hover:not(:disabled) {
+  background: var(--ui-bad-hover);
+}
+
+.iconOnly {
+  width: var(--ui-control-md);
+  padding: 0;
+}
+
+.iconOnly.sm {
+  width: var(--ui-control-sm);
+}

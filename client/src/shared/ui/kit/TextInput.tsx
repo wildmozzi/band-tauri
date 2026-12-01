@@ -1,5 +1,8 @@
 import { forwardRef, type InputHTMLAttributes } from 'react'
 import { cx } from '../cx'
+import base from './base.module.css'
+import field from './field.module.css'
+import styles from './TextInput.module.css'
 
 export interface TextInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'size'> {
   type?: 'text' | 'search' | 'email' | 'password' | 'url' | 'tel'
@@ -12,5 +15,13 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
   { type = 'text', invalid, className, ...rest },
   ref,
 ) {
-  return <input ref={ref} type={type} aria-invalid={invalid || undefined} className={cx('ui-input', 'ui-textinput', className)} {...rest} />
+  return (
+    <input
+      ref={ref}
+      type={type}
+      aria-invalid={invalid || undefined}
+      className={cx(base.text, base.focusRingInset, base.disableable, field.field, field.md, styles.input, className)}
+      {...rest}
+    />
+  )
 })

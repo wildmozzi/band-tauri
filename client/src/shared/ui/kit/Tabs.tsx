@@ -1,5 +1,7 @@
 import { useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { cx } from '../cx'
+import base from './base.module.css'
+import styles from './Tabs.module.css'
 
 export interface TabItem<Id extends string = string> {
   id: Id
@@ -18,8 +20,8 @@ export interface TabsProps<Id extends string> {
   className?: string
 }
 
-const tabId = (base: string, id: string) => `${base}-tab-${id}`
-const panelId = (base: string, id: string) => `${base}-panel-${id}`
+const tabId = (prefix: string, id: string) => `${prefix}-tab-${id}`
+const panelId = (prefix: string, id: string) => `${prefix}-panel-${id}`
 
 /** 탭 묶음. Tab 키로는 고른 탭 하나만 들르고, ←/→·Home/End로 옮기면 바로 고른다 */
 export function Tabs<Id extends string>({ idBase, label, items, value, onChange, className }: TabsProps<Id>) {
@@ -48,7 +50,7 @@ export function Tabs<Id extends string>({ idBase, label, items, value, onChange,
   }
 
   return (
-    <div ref={listRef} role="tablist" aria-label={label} className={cx('ui-tabs', className)} onKeyDown={onKeyDown}>
+    <div ref={listRef} role="tablist" aria-label={label} className={cx(styles.list, className)} onKeyDown={onKeyDown}>
       {items.map((t) => (
         <button
           key={t.id}
@@ -59,7 +61,7 @@ export function Tabs<Id extends string>({ idBase, label, items, value, onChange,
           aria-controls={t.id === value ? panelId(idBase, t.id) : undefined}
           tabIndex={t.id === entry ? 0 : -1}
           disabled={t.disabled}
-          className="ui-tab"
+          className={cx(base.text, base.focusRing, base.disableable, base.pressable, styles.tab)}
           onClick={() => {
             if (t.id !== value) onChange(t.id)
           }}
@@ -88,7 +90,7 @@ export function TabPanel({ idBase, tab, focusable = false, children, className }
       id={panelId(idBase, tab)}
       aria-labelledby={tabId(idBase, tab)}
       tabIndex={focusable ? 0 : undefined}
-      className={cx('ui-tabpanel', className)}
+      className={cx(base.text, base.focusRing, className)}
     >
       {children}
     </div>

@@ -1,5 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import { cx } from '../cx'
+import base from './base.module.css'
+import field from './field.module.css'
+import styles from './NumberField.module.css'
 
 export interface NumberFieldProps {
   /** 이름(aria-label) */
@@ -60,10 +63,10 @@ export function NumberField({ label, value, onChange, min, max, unit, disabled, 
   }
 
   return (
-    <span className={cx('ui-number', className)}>
+    <span className={cx(base.text, styles.number, className)}>
       <input
         type="number"
-        className="ui-input ui-number__input"
+        className={cx(base.text, base.focusRingInset, base.disableable, field.field, field.sm, styles.input)}
         aria-label={label}
         inputMode="numeric"
         min={min}
@@ -77,7 +80,7 @@ export function NumberField({ label, value, onChange, min, max, unit, disabled, 
           if (e.key === 'Enter') commit()
         }}
       />
-      {unit != null && <span className="ui-number__unit">{unit}</span>}
+      {unit != null && <span className={styles.unit}>{unit}</span>}
     </span>
   )
 }

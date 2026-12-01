@@ -15,9 +15,11 @@ import {
   Tabs,
   TextInput,
   UiButton,
+  uiText,
   type MeterHandle,
 } from '../../shared/ui/kit'
-import './uiPreview.css'
+import { cx } from '../../shared/ui/cx'
+import styles from './UiPreview.module.css'
 
 type Theme = 'dark' | 'light'
 type Monitor = 'monitor' | 'pa'
@@ -41,8 +43,8 @@ const STRIPS = [
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <Panel as="section" className="ui-preview__section">
-      <h2>{title}</h2>
+    <Panel as="section" className={styles.section}>
+      <h2 className={styles.sectionTitle}>{title}</h2>
       {children}
     </Panel>
   )
@@ -66,9 +68,9 @@ export function UiPreview() {
   const meterRef = useRef<MeterHandle>(null)
 
   return (
-    <div className="ui-preview" data-theme={theme} data-testid="ui-preview">
-      <header className="ui-preview__head">
-        <h1>UI 부품 미리보기</h1>
+    <div className={cx(uiText, styles.preview)} data-theme={theme} data-testid="ui-preview">
+      <header className={styles.head}>
+        <h1 className={styles.title}>UI 부품 미리보기</h1>
         <Tabs
           idBase="preview-theme"
           label="미리보기 테마"
@@ -81,24 +83,24 @@ export function UiPreview() {
         />
       </header>
 
-      <TabPanel idBase="preview-theme" tab={theme} className="ui-preview__grid">
+      <TabPanel idBase="preview-theme" tab={theme} className={styles.grid}>
         <Section title="색">
-          <ul className="ui-preview__swatches">
+          <ul className={styles.swatches}>
             {SWATCHES.map((s) => (
-              <li key={s}>
-                <span style={{ background: `var(--ui-${s})` }} />
+              <li key={s} className={styles.item}>
+                <span className={styles.chip} style={{ background: `var(--ui-${s})` }} />
                 {s}
               </li>
             ))}
           </ul>
-          <p>본문 글자 가나다 ABC 0123456789</p>
-          <p className="ui-preview__sub">보조 글자, 연주자 5/6, 관람 12명</p>
-          <p className="ui-preview__faint">흐린 글자, 메시지 입력</p>
+          <p className={styles.text}>본문 글자 가나다 ABC 0123456789</p>
+          <p className={cx(styles.text, styles.sub)}>보조 글자, 연주자 5/6, 관람 12명</p>
+          <p className={cx(styles.text, styles.faint)}>흐린 글자, 메시지 입력</p>
         </Section>
 
         <Section title="버튼">
           {SIZES.map((size) => (
-            <div key={size} className="ui-preview__row">
+            <div key={size} className={styles.row}>
               {VARIANTS.map((v) => (
                 <UiButton key={v} variant={v} size={size}>
                   {v} {size}
@@ -106,14 +108,14 @@ export function UiPreview() {
               ))}
             </div>
           ))}
-          <div className="ui-preview__row">
+          <div className={styles.row}>
             {VARIANTS.map((v) => (
               <UiButton key={v} variant={v} disabled>
                 {v} 꺼짐
               </UiButton>
             ))}
           </div>
-          <div className="ui-preview__row">
+          <div className={styles.row}>
             <UiButton variant="primary" icon={<Icon name="metronome" />}>
               메트로놈 시작
             </UiButton>
@@ -125,7 +127,7 @@ export function UiPreview() {
               모니터링
             </UiButton>
           </div>
-          <div className="ui-preview__row">
+          <div className={styles.row}>
             <IconButton icon="settings" aria-label="오디오 설정" />
             <IconButton icon="leave" aria-label="나가기" variant="secondary" />
             <IconButton icon="send" aria-label="보내기" variant="primary" />
@@ -136,9 +138,9 @@ export function UiPreview() {
         </Section>
 
         <Section title="아이콘 16 / 20">
-          <ul className="ui-preview__icons">
+          <ul className={styles.icons}>
             {ICON_NAMES.map((n) => (
-              <li key={n}>
+              <li key={n} className={styles.item}>
                 <Icon name={n} />
                 <Icon name={n} size={20} />
                 <span>{n}</span>
@@ -159,12 +161,12 @@ export function UiPreview() {
             onChange={setMonitor}
           />
           <TabPanel idBase="preview-monitor" tab={monitor} focusable>
-            <p className="ui-preview__sub">{monitor === 'monitor' ? '내 귀에만 들리는 소리' : '관람자에게 들리는 소리'}</p>
+            <p className={cx(styles.text, styles.sub)}>{monitor === 'monitor' ? '내 귀에만 들리는 소리' : '관람자에게 들리는 소리'}</p>
           </TabPanel>
         </Section>
 
         <Section title="아바타">
-          <div className="ui-preview__row">
+          <div className={styles.row}>
             {(['sm', 'md', 'lg'] as const).map((size) => (
               <Avatar key={size} name="도윤" size={size} />
             ))}
@@ -178,7 +180,7 @@ export function UiPreview() {
 
         <Section title="레벨 막대">
           <Meter label="방송 소리" value={0.62} right={0.55} stereo />
-          <div className="ui-preview__row">
+          <div className={styles.row}>
             <div style={{ width: 120, '--ui-meter-size': '4px' } as React.CSSProperties}>
               <Meter ref={meterRef} label="연주자 레벨" value={0.3} />
             </div>
@@ -186,7 +188,7 @@ export function UiPreview() {
               ref로 90%
             </UiButton>
           </div>
-          <div className="ui-preview__row" style={{ height: 80 }}>
+          <div className={styles.row} style={{ height: 80 }}>
             {[0, 0.25, 0.5, 0.75, 1].map((v) => (
               <Meter key={v} orientation="vertical" value={v} />
             ))}
@@ -195,22 +197,22 @@ export function UiPreview() {
         </Section>
 
         <Section title="슬라이더">
-          <div className="ui-preview__row">
-            <span className="ui-preview__grow">
+          <div className={styles.row}>
+            <span className={styles.grow}>
               <Slider label="방송 음량" value={volume} onChange={setVolume} valueText={`${Math.round(volume * 100)}%`} />
             </span>
-            <span className="ui-num" data-testid="volume">
+            <span data-testid="volume">
               {Math.round(volume * 100)}%
             </span>
           </div>
           <Slider label="클릭 크기" cap="bar" tone="neutral" value={click} onChange={setClick} />
           <Slider label="꺼진 슬라이더" value={0.4} onChange={() => {}} disabled />
-          <div className="ui-preview__strips">
+          <div className={styles.strips}>
             {STRIPS.map((s, i) => (
-              <div key={s.name} className="ui-preview__strip">
+              <div key={s.name} className={styles.strip}>
                 <Avatar name={s.name} size="sm" />
                 <strong>{s.name}</strong>
-                <div className="ui-preview__fader">
+                <div className={styles.fader}>
                   <Meter orientation="vertical" value={s.level} />
                   <Slider
                     label={`${s.name} 음량`}
@@ -219,14 +221,14 @@ export function UiPreview() {
                     onChange={(v) => setFaders((f) => f.map((x, j) => (j === i ? v : x)))}
                   />
                 </div>
-                <span className="ui-num">{s.db}</span>
+                <span>{s.db}</span>
                 <UiButton size="sm">음소거</UiButton>
               </div>
             ))}
-            <div className="ui-preview__strip">
+            <div className={styles.strip}>
               <Avatar name="?" size="sm" />
               <strong>꺼짐</strong>
-              <div className="ui-preview__fader">
+              <div className={styles.fader}>
                 <Meter orientation="vertical" />
                 <Slider label="꺼진 페이더" orientation="vertical" value={0.5} onChange={() => {}} disabled />
               </div>
@@ -235,13 +237,13 @@ export function UiPreview() {
         </Section>
 
         <Section title="입력">
-          <div className="ui-preview__row">
+          <div className={styles.row}>
             <Checkbox checked={countIn} onChange={setCountIn}>
               카운트인
             </Checkbox>
             <NumberField label="카운트인 마디 수" value={bars} onChange={setBars} min={1} max={8} unit="마디" />
           </div>
-          <div className="ui-preview__row">
+          <div className={styles.row}>
             <Checkbox checked={clickInRec} onChange={setClickInRec}>
               녹음 중에도 클릭
             </Checkbox>
@@ -257,7 +259,7 @@ export function UiPreview() {
         </Section>
 
         <Section title="면·상태 점">
-          <div className="ui-preview__row">
+          <div className={styles.row}>
             <Panel padding="sm">panel</Panel>
             <Panel padding="sm" tone="raised">
               raised
@@ -266,7 +268,7 @@ export function UiPreview() {
               bg square
             </Panel>
           </div>
-          <div className="ui-preview__row">
+          <div className={styles.row}>
             <StatusDot status="ok">오디오 정상</StatusDot>
             <StatusDot status="warn">지연 큼</StatusDot>
             <StatusDot status="bad">끊김</StatusDot>
@@ -276,7 +278,7 @@ export function UiPreview() {
 
         <Section title="팝업">
           {/* 포커스되는 조상(모달 본문 등) 안에서도 여는 버튼으로 닫혀야 한다(Safari) */}
-          <div className="ui-preview__popover" tabIndex={-1}>
+          <div className={styles.popover} data-testid="popover-area" tabIndex={-1}>
             <Popover
               open={requestOpen}
               onOpenChange={setRequestOpen}
@@ -286,10 +288,10 @@ export function UiPreview() {
               )}
             >
               <div>
-                <strong>지호</strong> <span className="ui-preview__sub">보컬</span>
+                <strong>지호</strong> <span className={styles.sub}>보컬</span>
               </div>
-              <div className="ui-preview__sub">연주에 참여하고 싶어 해요</div>
-              <div className="ui-preview__row">
+              <div className={styles.sub}>연주에 참여하고 싶어 해요</div>
+              <div className={styles.row}>
                 <UiButton variant="primary" onClick={() => setRequestOpen(false)}>
                   받기
                 </UiButton>
@@ -307,8 +309,8 @@ export function UiPreview() {
               label="끝 팝업"
               trigger={(p) => <UiButton {...p}>끝 팝업</UiButton>}
             >
-              <div className="ui-preview__sub">화면 끝을 넘지 않게 안쪽으로 밀립니다</div>
-              <div className="ui-preview__row">
+              <div className={styles.sub}>화면 끝을 넘지 않게 안쪽으로 밀립니다</div>
+              <div className={styles.row}>
                 <UiButton disabled={busy} onClick={() => setBusy(true)}>
                   누르면 꺼짐
                 </UiButton>

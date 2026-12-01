@@ -1,7 +1,7 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-// 새 토큰(--ui-*)의 확정 값·글자 대비와 "새 부품은 --ui-* 토큰만 쓴다" 규칙
+// 새 토큰(--ui-*)의 확정 값·글자 대비. "새 CSS는 정의된 --ui-* 토큰만 쓴다"는 Stylelint가 본다
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
 const css = read('./tokens.css')
 
@@ -78,35 +78,4 @@ describe.each(['dark', 'light'] as const)('--ui 토큰 (%s)', (name) => {
 
 it('두 테마가 같은 토큰을 정의한다', () => {
   expect(Object.keys(THEMES.light).sort()).toEqual(Object.keys(THEMES.dark).sort())
-})
-
-describe('새 부품 CSS', () => {
-  const kit = read('./kit/kit.css')
-  const defined = new Set([...css.matchAll(/(--[\w-]+)\s*:/g), ...kit.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]))
-  /** 쓰는 쪽이 넘기는 값: 슬라이더 비율(컴포넌트 인라인), 막대 굵기(기본값 있음) */
-  const fromOutside = new Set(['--ui-slider-ratio', '--ui-meter-size'])
-
-  it('--ui-* 토큰만 쓰고 전부 정의돼 있다', () => {
-    const used = [...kit.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1])
-    expect(used.length).toBeGreaterThan(50)
-    expect(used.filter((v) => !v.startsWith('--ui-'))).toEqual([])
-    expect(used.filter((v) => !defined.has(v) && !fromOutside.has(v))).toEqual([])
-  })
-
-  it('색을 직접 적지 않고, 모든 선택자가 ui- 클래스로 시작한다', () => {
-    expect(kit.match(/#[0-9a-f]{3,8}\b|rgba?\(/gi)).toBeNull()
-    const selectors = [...kit.matchAll(/([^{}]+)\{/g)].flatMap((m) => m[1].split(',')).map((s) => s.trim()).filter((s) => !s.startsWith('@'))
-    expect(selectors.filter((s) => !s.startsWith('.ui-'))).toEqual([])
-  })
-
-  it('부품 TSX의 클래스도 ui- 접두사만 쓴다', () => {
-    const dir = new URL('./kit/', import.meta.url)
-    const tsx = readdirSync(dir).filter((f) => f.endsWith('.tsx') && !f.endsWith('.test.tsx'))
-    expect(tsx.length).toBeGreaterThan(10)
-    for (const f of tsx) {
-      for (const [, cls] of readFileSync(new URL(f, dir), 'utf8').matchAll(/className="([^"]+)"/g)) {
-        for (const c of cls.split(/\s+/)) expect(c, f).toMatch(/^ui-/)
-      }
-    }
-  })
 })

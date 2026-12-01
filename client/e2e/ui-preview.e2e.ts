@@ -3,7 +3,7 @@
  * 실제 브라우저에서의 슬라이더(세로 포함)·팝업 동작, 자체 호스팅 글꼴. 운영 빌드에 없는지는 build-safety가 본다.
  * 시각 기준 갱신 방법은 visual.e2e.ts 머리말과 같다.
  */
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './test'
 
 const THEMES = [
@@ -97,7 +97,7 @@ test('세로 페이더: 위쪽을 누르면 크게, 손잡이 그림이 네이�
   const value = async () => Number(await fader.inputValue())
   const box = (await fader.boundingBox())!
   expect(box.height).toBeGreaterThan(box.width * 2)
-  const cap = fader.locator('xpath=following-sibling::span[contains(@class,"ui-slider__cap")]')
+  const cap = fader.locator('~ [data-part="cap"]')
 
   for (const at of [0.15, 0.5, 0.85]) {
     const y = box.y + box.height * at
@@ -128,7 +128,7 @@ test('가로 슬라이더: 누른 자리에 손잡이가 온다, 값 글자가 �
   const box = (await slider.boundingBox())!
   const x = box.x + box.width * 0.25
   await page.mouse.click(x, box.y + box.height / 2)
-  const cap = (await slider.locator('xpath=following-sibling::span[contains(@class,"ui-slider__cap")]').boundingBox())!
+  const cap = (await slider.locator('~ [data-part="cap"]').boundingBox())!
   expect(Math.abs(cap.x + cap.width / 2 - x)).toBeLessThanOrEqual(3)
   await expect(page.getByTestId('volume')).toHaveText(`${Math.round(Number(await slider.inputValue()) * 100)}%`)
 })
@@ -154,7 +154,7 @@ test('팝업: 키보드로 열고 Esc로 닫으면 버튼으로, 빈 곳을 눌�
 for (const ancestor of ['포커스되는 조상 안', '조상 없음'] as const) {
   test(`팝업: 여는 버튼을 다시 누르면 닫히고 버튼으로 돌아온다 (${ancestor}, #267 M-1)`, async ({ page }) => {
     await open(page)
-    if (ancestor === '조상 없음') await page.locator('.ui-preview__popover').evaluate((el) => el.removeAttribute('tabindex'))
+    if (ancestor === '조상 없음') await page.getByTestId('popover-area').evaluate((el) => el.removeAttribute('tabindex'))
     const trigger = page.getByRole('button', { name: '참여 요청 1' })
     const dialog = page.getByRole('dialog', { name: '참여 요청' })
     for (let i = 0; i < 2; i++) {
@@ -209,25 +209,27 @@ test('고대비(forced-colors): 체크·탭·토글·막대·상태 점이 구�
   test.skip(browserName !== 'chromium', 'forced-colors 흉내는 chromium만')
   await open(page)
   await page.emulateMedia({ forcedColors: 'active' })
-  const css = (selector: string, prop: string) =>
-    preview(page).locator(selector).first().evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop)
+  const css = (target: Locator, prop: string) => target.first().evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop)
+  const bg = (target: Locator) => css(target, 'background-color')
+  const ui = preview(page)
 
   await expect(page.getByRole('checkbox', { name: '카운트인' }).locator('~ span svg')).toHaveCSS('visibility', 'visible')
   await expect(page.getByRole('checkbox', { name: '녹음 중에도 클릭' }).locator('~ span svg')).toHaveCSS('visibility', 'hidden')
-  expect(await css('.ui-tab[aria-selected="true"]', 'background-color')).not.toBe(await css('.ui-tab[aria-selected="false"]', 'background-color'))
-  expect(await css('.ui-btn[aria-pressed="true"]', 'background-color')).not.toBe(await css('.ui-btn[aria-pressed="false"]', 'background-color'))
-  expect(await css('.ui-meter__fill', 'background-color')).not.toBe(await css('.ui-meter__bar', 'background-color'))
-  expect(await css('.ui-meter__bar', 'border-top-style')).toBe('solid')
-  expect(await css('.ui-slider--horizontal .ui-slider__fill', 'background-color')).not.toBe(
-    await css('.ui-slider--horizontal .ui-slider__track', 'background-color'),
-  )
+  expect(await bg(ui.getByRole('tab', { selected: true }))).not.toBe(await bg(ui.getByRole('tab', { selected: false })))
+  expect(await bg(ui.getByRole('button', { pressed: true }))).not.toBe(await bg(ui.getByRole('button', { pressed: false })))
+  const meter = ui.getByRole('meter', { name: '방송 소리' })
+  expect(await bg(meter.locator('[data-part="fill"]'))).not.toBe(await bg(meter.locator('[data-part="bar"]')))
+  expect(await css(meter.locator('[data-part="bar"]'), 'border-top-style')).toBe('solid')
+  const track = ui.getByRole('slider', { name: '방송 음량' }).locator('~ [data-part="track"]')
+  expect(await bg(track.locator('[data-part="fill"]'))).not.toBe(await bg(track))
   const shapes = await Promise.all(
-    ['.ui-status__dot--ok', '.ui-status__dot--warn', '.ui-status__dot--bad'].map(async (s) =>
-      [await css(s, 'background-color'), await css(s, 'border-top-left-radius')].join(' '),
-    ),
+    ['ok', 'warn', 'bad'].map(async (status) => {
+      const dot = ui.locator(`[data-status="${status}"]`)
+      return [await bg(dot), await css(dot, 'border-top-left-radius')].join(' ')
+    }),
   )
   expect(new Set(shapes).size).toBe(3)
-  const surface = await css('.ui-panel', 'background-color')
+  const surface = await bg(ui.locator('section'))
   expect(shapes[0].startsWith(surface)).toBe(false)
 })
 

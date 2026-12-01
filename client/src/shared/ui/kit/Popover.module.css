@@ -1,0 +1,37 @@
+.popover {
+  position: relative;
+  display: inline-flex;
+}
+
+.panel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  width: max-content;
+  min-width: 180px;
+  max-width: min(320px, calc(100vw - 32px));
+  padding: 14px;
+  border: 1px solid var(--ui-edge);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-raised);
+  box-shadow: var(--ui-shadow);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+}
+
+.start {
+  left: 0;
+}
+
+.end {
+  right: 0;
+}
+
+/* 프로그램으로 준 포커스에는 테두리를 그리지 않는다(안쪽 조작 요소의 포커스 표시는 그대로) */
+.panel:focus,
+.panel:focus-visible {
+  outline: none;
+}
