@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import textInputStyles from '../../shared/ui/kit/TextInput.module.css'
 import type { CreateRoomInput } from './roomApi'
 
 const h = vi.hoisted(() => ({
@@ -149,6 +150,13 @@ describe('칸마다 보내는 값', () => {
     submit()
     await waitFor(() => expect(h.createRoom).toHaveBeenCalledTimes(1))
     expect(sent().password).toBeNull()
+  })
+
+  it('설명 칸은 내용만큼 자란다(세 줄부터)', () => {
+    show()
+    const area = screen.getByRole('textbox', { name: '설명' }) as HTMLTextAreaElement
+    expect(area.classList.contains(textInputStyles.grow)).toBe(true)
+    expect(area.rows).toBe(3)
   })
 
   it('글자 수 상한: 제목 100 · 설명 500 · 태그 20 · 비밀번호 64', () => {

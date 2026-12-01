@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
+import styles from './lazyScreens.module.css'
 
 const h = vi.hoisted(() => ({ fail: true, user: { id: 'u1' } as { id: string } | null, loads: { myRooms: 0, createRoom: 0 } }))
 const chunkError = () => new Error('Failed to fetch dynamically imported module')
@@ -125,13 +126,14 @@ describe('받는 동안', () => {
     h.fail = false
     showRooms()
     fireEvent.click(button('내 합주실'))
-    expect(screen.getByText('내 합주실을 불러오는 중...').closest('[role="status"]')).not.toBeNull()
+    expect(screen.getByText('내 합주실을 불러오는 중...').closest('[role="status"]')!.classList.contains(styles.delayed)).toBe(true)
     expect(await screen.findByRole('dialog', { name: '내가 만든 합주실' })).toBeTruthy()
     expect(screen.queryByText('내 합주실을 불러오는 중...')).toBeNull()
     cleanup()
 
     render(<CreateRoom />)
     expect(screen.getByRole('status').textContent).toBe('불러오는 중...')
+    expect(screen.getByRole('status').classList.contains(styles.delayed)).toBe(true)
     expect(await screen.findByRole('heading', { name: '새 합주실 만들기' })).toBeTruthy()
     expect(screen.queryByRole('status')).toBeNull()
   })

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // 지연 조각을 거듭 못 받으면 새로고침을 준다(#276 리뷰 M-1). 받기는 늘 실패하게 둔다 — 성공하면 조각이 기억된다
+import type { ComponentType } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
@@ -17,7 +18,6 @@ vi.mock('./lazyImports', () => ({
 }))
 
 import * as parts from './lazyParts'
-import type { ComponentType } from 'react'
 
 beforeEach(() => void vi.spyOn(console, 'error').mockImplementation(() => {}))
 afterEach(() => {

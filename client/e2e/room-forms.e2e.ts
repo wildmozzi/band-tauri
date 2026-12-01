@@ -180,6 +180,11 @@ test.describe('배치 (미리보기)', () => {
     await area.fill('긴 설명 '.repeat(100))
     expect(await innerScroll()).toBeLessThanOrEqual(0)
     const grown = await height()
+    // 줄바꿈만 가득해도 화면 절반까지만 자라고, 그때는 칸 안에서 스크롤한다
+    await area.fill('\n'.repeat(499))
+    expect(await height()).toBeLessThanOrEqual(PHONE.height / 2 + 1)
+    expect(await height()).toBeGreaterThan(grown)
+    expect(await innerScroll()).toBeGreaterThan(0)
     // 비우면 세 줄 높이까지만 줄어든다
     await area.fill('')
     expect(await height()).toBeLessThan(grown)
