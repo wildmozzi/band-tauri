@@ -8,12 +8,12 @@ import { useRoomDetailData } from './hooks/useRoomDetailData'
 import { useRoomPresence } from './hooks/useRoomPresence'
 import { RoomPasswordGate } from './components/RoomChrome'
 import { DesktopRoom } from './components/desktop/desktopRoomLoader'
-import { WebRoom } from './components/WebRoom'
+import { SpectatorRoom } from './components/spectator/SpectatorRoom'
 import './RoomDetail.css'
 
 /**
  * 합주실 화면의 입구: 방 정보를 불러오고 입장시킨 뒤(불러오는 중·연결 중·비밀번호·정원 초과 안내 포함) 화면을 고른다.
- * 데스크톱 앱은 연주 화면(components/desktop/DesktopRoom, 지연 묶음), 웹은 관람 화면(components/WebRoom).
+ * 데스크톱 앱은 연주 화면(components/desktop/DesktopRoom, 지연 묶음), 웹은 관람 화면(components/spectator/SpectatorRoom).
  * 서버 상태(방 상세·방장 닉네임)는 features/rooms·auth의 query 훅, 실시간 상태(시그널링·엔진·믹서·채팅)는
  * state/RoomProvider(RoomSessionStore)가 갖고 화면은 state/roomHooks의 선택 구독 훅으로 읽는다.
  */
@@ -109,6 +109,6 @@ export function RoomDetail() {
     )
   }
 
-  const Screen = isNativeApp() ? DesktopRoom : WebRoom
+  const Screen = isNativeApp() ? DesktopRoom : SpectatorRoom
   return <Screen room={room} hostNickname={hostNickname} isHost={isHost} onLeave={handleLeave} />
 }

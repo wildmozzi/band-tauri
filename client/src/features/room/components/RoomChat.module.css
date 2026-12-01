@@ -71,3 +71,13 @@
   font-weight: 500;
   text-decoration: underline;
 }
+
+/* 좁은 화면(웹): 로그인 링크도 손가락으로 누를 수 있는 크기 */
+@media (max-width: 768px) {
+  .touchLink {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--ui-control-touch);
+    padding: 0 12px;
+  }
+}

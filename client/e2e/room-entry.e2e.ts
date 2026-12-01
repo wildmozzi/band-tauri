@@ -59,7 +59,7 @@ test.describe('비밀번호 방 입장', () => {
     await mock.loginAs(BOB) // JAZZ_ROOM의 방장
     await page.goto(`/rooms/${JAZZ_ROOM.id}`)
     await expect(page.getByRole('heading', { level: 1, name: JAZZ_ROOM.title })).toBeVisible()
-    await expect(page.getByRole('button', { name: '⚙️ 방 설정' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '방 설정' })).toBeVisible()
     await expect(page.locator('.room-password-card')).toHaveCount(0)
   })
 
@@ -72,7 +72,7 @@ test.describe('비밀번호 방 입장', () => {
     const readsBefore = detailReads()
 
     page.once('dialog', dialog => void dialog.accept())
-    await page.getByRole('button', { name: 'ℹ️ 정보' }).click()
+    await page.getByRole('button', { name: '방 정보' }).click()
     await page.getByRole('button', { name: '🗑️ 합주실 삭제' }).click()
     await expect(page).toHaveURL(/\/rooms$/)
     expect(db.table('rooms').some(r => r.id === JAZZ_ROOM.id)).toBe(false)
@@ -91,7 +91,7 @@ test.describe('정원 초과 (P3-12b)', () => {
     const card = page.locator('.room-password-card')
     await expect(card.getByRole('alert')).toHaveText(`합주실 정원(관람 포함 ${ROCK_ROOM.max_participants}명)이 가득 찼습니다. 잠시 후 다시 시도하세요.`)
     await expect(card.getByPlaceholder('합주실 비밀번호')).toHaveCount(0)
-    await expect(page.locator('.chat-panel')).toHaveCount(0)
+    await expect(page.getByRole('complementary', { name: '채팅' })).toHaveCount(0)
 
     // 다시 시도: 아직 차 있으면 같은 안내가 다시 뜬다
     await card.getByRole('button', { name: '다시 시도' }).click()
@@ -110,29 +110,29 @@ test.describe('관람자(웹)', () => {
 
     await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
     // 원격 연주자는 목록에 보인다
-    await expect(page.locator('.performers-panel')).toContainText(REMOTE_PERFORMER.nickname)
+    await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
     // 웹은 관람 전용: 연주 참여 버튼 대신 데스크톱 앱 안내
-    const notice = page.locator('.web-notice')
-    await expect(notice).toContainText('연주는 데스크톱 앱에서')
-    await expect(notice.getByRole('link', { name: '📥 데스크톱 앱 다운로드' })).toHaveAttribute('href', 'https://download.e2e.test/band-desktop')
+    await expect(page.getByText('연주는 데스크톱 앱에서 할 수 있어요.')).toBeVisible()
+    await expect(page.getByRole('link', { name: '앱 받아서 연주하기' })).toHaveAttribute('href', 'https://download.e2e.test/band-desktop')
     await expect(page.getByRole('button', { name: /연주 참여하기/ })).toHaveCount(0)
     // 관람자에게 방장 전용 버튼은 없다
-    await expect(page.getByRole('button', { name: '⚙️ 방 설정' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '방 설정' })).toHaveCount(0)
 
     // 채팅 보내기
-    const chat = page.locator('.chat-panel')
+    const chat = page.getByRole('complementary', { name: '채팅' })
+    const input = chat.getByRole('textbox', { name: '메시지' })
     await expect(chat).toContainText('채팅을 시작해보세요!')
-    await chat.getByPlaceholder('메시지 입력...').fill('안녕하세요, 구경 왔어요')
+    await input.fill('안녕하세요, 구경 왔어요')
     await chat.getByRole('button', { name: '전송' }).click()
-    await expect(chat.locator('.chat-message.me')).toContainText('안녕하세요, 구경 왔어요')
-    await expect(chat.getByPlaceholder('메시지 입력...')).toHaveValue('')
+    // 내가 보낸 글은 내 것으로 표시된다
+    await expect(chat.getByRole('log').locator('[data-own]')).toContainText('안녕하세요, 구경 왔어요')
+    await expect(input).toHaveValue('')
     await expect.poll(() => mock.signaling.messages('chat').map(m => m.message)).toEqual(['안녕하세요, 구경 왔어요'])
 
     // 원격 채팅 받기
     mock.signaling.pushChat(ROCK_ROOM.id, REMOTE_PERFORMER, '어서 오세요!')
-    const remote = chat.locator('.chat-message:not(.me)')
-    await expect(remote.locator('.chat-nickname')).toHaveText(REMOTE_PERFORMER.nickname)
-    await expect(remote.locator('.chat-text')).toHaveText('어서 오세요!')
+    const remote = chat.getByRole('log').locator('p:not([data-own])')
+    await expect(remote).toHaveText(`${REMOTE_PERFORMER.nickname}어서 오세요!`)
   })
 
   test('로그인하지 않은 관람자는 채팅을 읽기만 하고, 입력창 대신 로그인 안내를 본다 (P2-14c)', async ({ page, mock }) => {
@@ -140,13 +140,13 @@ test.describe('관람자(웹)', () => {
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
     await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
 
-    const chat = page.locator('.chat-panel')
+    const chat = page.getByRole('complementary', { name: '채팅' })
     await expect(chat.getByRole('note')).toContainText('로그인하면 채팅할 수 있어요')
-    await expect(chat.getByPlaceholder('메시지 입력...')).toHaveCount(0)
+    await expect(chat.getByRole('textbox')).toHaveCount(0)
     await expect(chat.getByRole('button', { name: '전송' })).toHaveCount(0)
     // 다른 사람의 채팅은 그대로 보인다
     mock.signaling.pushChat(ROCK_ROOM.id, REMOTE_PERFORMER, '어서 오세요!')
-    await expect(chat.locator('.chat-message:not(.me) .chat-text')).toHaveText('어서 오세요!')
+    await expect(chat.getByRole('log').locator('p:not([data-own])')).toContainText('어서 오세요!')
     expect(mock.signaling.messages('chat')).toEqual([])
 
     await chat.getByRole('link', { name: '로그인' }).click()

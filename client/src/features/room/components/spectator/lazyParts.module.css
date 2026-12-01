@@ -1,0 +1,11 @@
+/* 대화상자를 받지 못했을 때의 안내: 화면 아래에 떠 있다(방 화면 바깥에 그려 어디를 보고 있든 보인다) */
+.floating {
+  position: fixed;
+  z-index: 1200;
+  right: 16px;
+  bottom: 16px;
+  left: 16px;
+  max-width: 440px;
+  margin: 0 auto;
+  box-shadow: var(--ui-shadow);
+}

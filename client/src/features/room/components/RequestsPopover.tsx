@@ -1,17 +1,16 @@
 import { useState, type FocusEvent, type FormEvent } from 'react'
-import { Icon, Popover, TextInput, UiButton } from '../../../../shared/ui/kit'
-import { useRejectPicker } from '../../hooks/useRejectPicker'
-import { REJECT_REASON_PRESETS } from '../../state/performRequestState'
-import { useRoomRequests, type InstrumentChangeRequest, type PerformRequest } from '../../state/roomHooks'
-import { instrumentInfo } from '../../roomDetailModel'
-import { requestsLabel } from './mixerModel'
+import { Icon, Popover, TextInput, UiButton } from '../../../shared/ui/kit'
+import { useRejectPicker } from '../hooks/useRejectPicker'
+import { REJECT_REASON_PRESETS } from '../state/performRequestState'
+import { useRoomRequests, type InstrumentChangeRequest, type PerformRequest } from '../state/roomHooks'
+import { instrumentInfo, requestsLabel } from '../roomDetailModel'
 import styles from './RequestsPopover.module.css'
 
 /**
- * 방장: 머리글의 "참여 요청 n" 버튼과 팝업. 연주 참여 요청과 악기 변경 요청을 받거나 거절한다(참여 요청 거절은 사유를 고른다).
+ * 방장(데스크톱 앱·웹 공용): 머리글의 "참여 요청 n" 버튼과 팝업. 연주 참여 요청과 악기 변경 요청을 받거나 거절한다(참여 요청 거절은 사유를 고른다).
  * 요청이 없으면 버튼도 없다. 새 요청이 오면 버튼이 나타나고 화면 낭독기에 알린다(팝업을 열면 알림을 지운다).
  */
-export function RequestsPopover() {
+export function RequestsPopover({ touch }: { /** 좁은 화면에서 누르는 자리를 키운다(웹) */ touch?: boolean }) {
   const { pendingRequests, requestNotice, dismissRequestNotice, approveRequest, rejectRequest, pendingInstrumentChanges, approveInstrumentChange, rejectInstrumentChange } =
     useRoomRequests()
   const picker = useRejectPicker(rejectRequest)
@@ -46,7 +45,7 @@ export function RequestsPopover() {
             align="end"
             className={styles.panel}
             trigger={(p) => (
-              <UiButton {...p} size="sm" variant="accent" icon={<Icon name="userPlus" />}>
+              <UiButton touch={touch} {...p} size="sm" variant="accent" icon={<Icon name="userPlus" />}>
                 {requestsLabel(pendingRequests.length, pendingInstrumentChanges.length)}
               </UiButton>
             )}
@@ -56,6 +55,7 @@ export function RequestsPopover() {
               <PerformRequestItem
                 key={request.oderId}
                 request={request}
+                touch={touch}
                 rejecting={picker.rejectingId === request.oderId}
                 reason={picker.rejectReason}
                 onReasonChange={picker.setRejectReason}
@@ -69,6 +69,7 @@ export function RequestsPopover() {
               <InstrumentChangeItem
                 key={request.oderId}
                 request={request}
+                touch={touch}
                 onApprove={() => approveInstrumentChange(request.oderId)}
                 onReject={() => rejectInstrumentChange(request.oderId)}
               />
@@ -82,6 +83,7 @@ export function RequestsPopover() {
 
 function PerformRequestItem({
   request,
+  touch,
   rejecting,
   reason,
   onReasonChange,
@@ -91,6 +93,7 @@ function PerformRequestItem({
   onReject,
 }: {
   request: PerformRequest
+  touch?: boolean
   /** 거절 사유를 고르는 중 */
   rejecting: boolean
   reason: string
@@ -114,13 +117,14 @@ function PerformRequestItem({
         <>
           <div className={styles.actions}>
             {REJECT_REASON_PRESETS.map((preset) => (
-              <UiButton key={preset} size="sm" onClick={() => onReject(preset)}>
+              <UiButton touch={touch} key={preset} size="sm" onClick={() => onReject(preset)}>
                 {preset}
               </UiButton>
             ))}
           </div>
           <form className={styles.actions} onSubmit={submit}>
             <TextInput
+              touch={touch}
               aria-label="거절 사유"
               placeholder="직접 입력 (선택)"
               value={reason}
@@ -128,27 +132,37 @@ function PerformRequestItem({
               maxLength={200}
               className={styles.reason}
             />
-            <UiButton type="submit" size="sm" variant="danger">
+            <UiButton touch={touch} type="submit" size="sm" variant="danger">
               거절
             </UiButton>
-            <UiButton size="sm" onClick={onCancelReject}>
+            <UiButton touch={touch} size="sm" onClick={onCancelReject}>
               취소
             </UiButton>
           </form>
         </>
       ) : (
         <div className={styles.actions}>
-          <UiButton variant="primary" onClick={onApprove}>
+          <UiButton touch={touch} variant="primary" onClick={onApprove}>
             받기
           </UiButton>
-          <UiButton onClick={onStartReject}>거절</UiButton>
+          <UiButton touch={touch} onClick={onStartReject}>거절</UiButton>
         </div>
       )}
     </div>
   )
 }
 
-function InstrumentChangeItem({ request, onApprove, onReject }: { request: InstrumentChangeRequest; onApprove: () => void; onReject: () => void }) {
+function InstrumentChangeItem({
+  request,
+  touch,
+  onApprove,
+  onReject,
+}: {
+  request: InstrumentChangeRequest
+  touch?: boolean
+  onApprove: () => void
+  onReject: () => void
+}) {
   return (
     <div className={styles.item}>
       <div>
@@ -159,10 +173,10 @@ function InstrumentChangeItem({ request, onApprove, onReject }: { request: Instr
       </div>
       <div className={styles.sub}>악기를 바꾸고 싶어 해요</div>
       <div className={styles.actions}>
-        <UiButton variant="primary" onClick={onApprove}>
+        <UiButton touch={touch} variant="primary" onClick={onApprove}>
           받기
         </UiButton>
-        <UiButton onClick={onReject}>거절</UiButton>
+        <UiButton touch={touch} onClick={onReject}>거절</UiButton>
       </div>
     </div>
   )

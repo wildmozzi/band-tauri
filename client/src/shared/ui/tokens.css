@@ -11,7 +11,7 @@
  *   --primary → --accent, --primary-dark → --indigo-400, --text → --color-text, --text-secondary → --color-text-subtle,
  *   --bg-input → --color-surface, --bg-elevated → --bg-panel-strong, --dark-bg → --bg-app
  * 정의 안 된 var()는 선언 전체가 무효가 되므로(상속값/초기값) 새 변수는 반드시 여기서 정의한다.
- * (예외: --app-nav-height는 Navigation이 실행 중에 문서 루트에 넣는다)
+ * (내비게이션 높이 --ui-nav-height는 기본값만 여기 있고 Navigation이 실행 중에 문서 루트에 실제 값을 넣는다)
  */
 :root {
   /* ===== 1. 팔레트 ===== */
@@ -407,4 +407,6 @@
   /* 조작 부품 높이. 휴대폰 화면은 자기 컨테이너에서 44px 등으로 덮어쓴다 */
   --ui-control-sm: 24px;
   --ui-control-md: 32px;
+  --ui-control-touch: 44px; /* 좁은 화면에서 손가락으로 누르는 자리 */
+  --ui-nav-height: 80px; /* 앱 내비게이션 높이 — Navigation이 실행 중에 문서 루트에 실제 값으로 덮어쓴다 */
 }

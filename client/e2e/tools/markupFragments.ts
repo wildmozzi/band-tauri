@@ -1,6 +1,7 @@
 /**
  * markup-styles.tool.ts가 비교하는 마크업 조각. 옛 CSS를 쓰는 컴포넌트 JSX의 className 구조를 옮겨 적었다.
- * data-probe가 붙은 요소의 계산 스타일을 비교한다. 상위 구조는 웹 합주실 화면(components/WebRoom: live-room > live-body)을 따른다.
+ * data-probe가 붙은 요소의 계산 스타일을 비교한다. 상위 구조(live-room > live-body)는 옛 웹 합주실 화면의 것이다 — 그 화면과 규칙은 없어졌고(#272), 지금은 아무 규칙도 걸리지 않는 껍데기다.
+ * 남은 옛 조각(모달·안내 띠)을 새 디자인으로 옮기면 이 조각들도 같이 지운다.
  * 새 디자인으로 옮긴 화면(데스크톱 앱 합주실 등 — CSS Modules)은 대상이 아니다: 미리보기(/dev/room)의 기준 이미지로 본다.
  */
 export interface MarkupFragment {

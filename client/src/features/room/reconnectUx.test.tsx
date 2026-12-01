@@ -77,6 +77,8 @@ import { RoomProvider } from './state/RoomProvider'
 import { DUPLICATE_CONNECTION_CLOSE_REASON } from './state/reconnectPolicy'
 
 const RECONNECTING = '서버 연결이 끊겨 다시 연결하는 중…'
+/** 안내 띠(상태 알림). 방송 카드의 듣는 상태 줄은 항상 있으므로 뺀다 */
+const banners = () => screen.queryAllByRole('status').filter((el) => el.dataset.testid !== 'broadcast-status')
 const GAVE_UP = '서버 연결이 끊겼습니다'
 const REPLACED = '다른 창이나 기기에서 이 합주실에 들어와 여기 연결은 종료됐습니다'
 
@@ -158,7 +160,7 @@ afterEach(() => {
 
 describe('재연결 UX (P1-15b)', () => {
   it('평상시에는 띠가 없다', () => {
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(banners()).toEqual([])
     expect(screen.queryByText(RECONNECTING, { exact: false })).toBeNull()
   })
 
@@ -167,7 +169,7 @@ describe('재연결 UX (P1-15b)', () => {
     act(() => last().fail())
     expect(screen.getByText(RECONNECTING, { exact: false })).toBeTruthy()
     expect(title()).toBeTruthy()
-    expect(document.querySelector('.chat-panel')).not.toBeNull()
+    expect(screen.getByRole('complementary', { name: '채팅' })).toBeTruthy()
     expect(screen.queryByText('서버에 연결 중...')).toBeNull()
     expect(screen.queryByText('시그널링 서버 연결에 실패했습니다.')).toBeNull()
     // 웹 관람(엔진 없음)은 오디오가 계속된다고 하지 않는다
@@ -284,7 +286,7 @@ describe('재연결 UX (P1-15b)', () => {
     expect(joins[0]).toMatchObject({ roomId: 'r2' })
     expect(screen.queryByText('시그널링 서버에 연결 중입니다', { exact: false })).toBeNull()
     expect(title()).toBeTruthy()
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(banners()).toEqual([])
   })
 })
 

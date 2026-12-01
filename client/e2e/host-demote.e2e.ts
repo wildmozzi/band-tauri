@@ -20,7 +20,8 @@ test('방장은 연주자 행에서 확인을 거쳐 관람자로 내린다', as
   await page.goto(`/rooms/${ROCK_ROOM.id}`)
   await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
 
-  const card = page.locator('.performer-item-wrapper').filter({ hasText: remote.nickname })
+  const card = page.getByRole('region', { name: '연주자' }).getByRole('listitem').filter({ hasText: remote.nickname })
+  await card.getByRole('button', { name: `${remote.nickname} 메뉴` }).click()
   await card.getByRole('button', { name: '관람자로 내리기' }).click()
   // 확인 전에는 보내지 않는다
   await expect(card.getByRole('alertdialog')).toContainText(`${remote.nickname}님의 연주를 멈추고 관람자로 내릴까요?`)
@@ -30,7 +31,7 @@ test('방장은 연주자 행에서 확인을 거쳐 관람자로 내린다', as
 
   // 대상이 그새 연주를 멈췄으면 서버가 거절한다 → 방장 패널에 안내, 닫을 수 있다 (#180 L-4)
   mock.signaling.pushToRoom(ROCK_ROOM.id, { type: 'error', code: 'demote-not-performer', message: '연주 중인 참가자만 관람자로 내릴 수 있습니다.' })
-  const notice = page.locator('.host-action-error')
+  const notice = page.getByRole('alert')
   await expect(notice).toContainText('관람자로 내리지 못했습니다')
   await notice.getByRole('button', { name: '안내 닫기' }).click()
   await expect(notice).toHaveCount(0)

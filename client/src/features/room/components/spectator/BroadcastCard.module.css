@@ -1,0 +1,72 @@
+.card {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.status {
+  font-weight: 600;
+}
+
+.hint {
+  margin-left: auto;
+  color: var(--ui-text-sub);
+  overflow-wrap: anywhere;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.volume {
+  flex: 1;
+}
+
+.percent {
+  flex: none;
+  width: 40px;
+  color: var(--ui-text-sub);
+  text-align: right;
+}
+
+.recordIcon {
+  color: var(--ui-bad);
+}
+
+.recording {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.time {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 휴대폰: 여백을 줄이고, 음량 숫자는 뺀다(슬라이더가 좁아지지 않게) */
+@media (max-width: 768px) {
+  .card {
+    gap: 12px;
+  }
+
+  .controls {
+    gap: 10px;
+  }
+
+  .percent {
+    display: none;
+  }
+}

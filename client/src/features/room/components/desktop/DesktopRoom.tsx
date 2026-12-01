@@ -25,7 +25,7 @@ import { AudioStatusBar } from './AudioStatusBar'
 import { BroadcastRecording } from './BroadcastRecording'
 import { EchoRequests, MixerHead, MixerStrips } from './Mixer'
 import { ParticipationControl, ParticipationNotices } from './Participation'
-import { RequestsPopover } from './RequestsPopover'
+import { RequestsPopover } from '../RequestsPopover'
 import { RoomHeader } from './RoomHeader'
 import styles from './DesktopRoom.module.css'
 

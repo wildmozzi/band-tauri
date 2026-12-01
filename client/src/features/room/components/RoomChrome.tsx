@@ -1,65 +1,8 @@
-// 합주실 화면의 머리글, 비밀번호 입장 화면, 악기 변경 요청 말풍선.
-import { Link } from 'react-router-dom'
-import type { InstrumentChangeRequest, JoinError, RtcStatus } from '../state/roomHooks'
+// 합주실에 들어가기 전의 안내 화면: 비밀번호 입력, 정원 초과, 방 종료.
+import type { JoinError } from '../state/roomHooks'
 import { describeJoinError } from '../../rooms'
-import { INSTRUMENT_INFO, RTC_STATUS_TEXT, type DetailRoom } from '../roomDetailModel'
-import type { BubblePositions } from '../hooks/useBubblePositions'
-import { Badge } from '../../../shared/ui/Badge'
 import { Button } from '../../../shared/ui/Button'
 import './RoomChrome.css'
-
-/** 상단 헤더: 제목, 상태 배지, 인원, 방장, 정보/설정/나가기 */
-export function LiveHeader({
-  room,
-  displayStatus,
-  participantCount,
-  hostNickname,
-  isHost,
-  onOpenInfo,
-  onOpenSettings,
-  onLeave,
-}: {
-  room: DetailRoom
-  displayStatus: RtcStatus
-  participantCount: number
-  hostNickname: string | null
-  isHost: boolean
-  onOpenInfo: () => void
-  onOpenSettings: () => void
-  onLeave: () => void
-}) {
-  return (
-    <header className="live-header">
-      <div className="live-header-left">
-        <Link to="/rooms" className="back-link" aria-label="합주실 목록으로">←</Link>
-        <div className="live-title-area">
-          <h1>{room.title}</h1>
-          <div className="live-meta">
-            <Badge kind="live-badge" tone={displayStatus}>
-              {displayStatus === 'live' ? '● LIVE' : RTC_STATUS_TEXT[displayStatus]}
-            </Badge>
-            <Badge kind="genre-badge">{room.genre || '기타'}</Badge>
-            <span className="viewer-count">👁 {participantCount}명</span>
-            <span className="host-info">👑 {hostNickname || '...'}</span>
-          </div>
-        </div>
-      </div>
-      <div className="live-header-right">
-        <button onClick={onOpenInfo} className="header-btn">
-          ℹ️ 정보
-        </button>
-        {isHost && (
-          <button onClick={onOpenSettings} className="header-btn">
-            ⚙️ 방 설정
-          </button>
-        )}
-        <button onClick={onLeave} className="header-btn leave">
-          나가기
-        </button>
-      </div>
-    </header>
-  )
-}
 
 /** 비밀번호 방 입장 (방장은 서버가 묻지 않는다). 정원 초과(room-full)는 안내와 다시 시도·목록 버튼만, 방 종료(room-not-found)는 목록 버튼만 */
 export function RoomPasswordGate({
@@ -131,61 +74,5 @@ export function RoomPasswordGate({
         </div>
       </form>
     </div>
-  )
-}
-
-/** 방장: 악기 변경 요청 말풍선들 (fixed position으로 믹서 위에 표시) */
-export function InstrumentChangeBubbles({
-  requests,
-  positions,
-  onApprove,
-  onReject,
-}: {
-  requests: InstrumentChangeRequest[]
-  positions: BubblePositions
-  onApprove: (oderId: string) => void
-  onReject: (oderId: string) => void
-}) {
-  return (
-    <>
-      {requests.map(request => {
-        const pos = positions[request.oderId]
-        if (!pos) return null
-
-        return (
-          <div
-            key={request.oderId}
-            className="instrument-change-bubble fixed"
-            style={{
-              top: pos.top,
-              left: pos.left
-            }}
-          >
-            <div className="bubble-arrow" />
-            <div className="bubble-content">
-              <span className="bubble-text">
-                🔄 {INSTRUMENT_INFO[request.newInstrument]?.icon} {INSTRUMENT_INFO[request.newInstrument]?.name || request.newInstrument}
-              </span>
-              <div className="bubble-actions">
-                <button
-                  onClick={() => onApprove(request.oderId)}
-                  className="bubble-btn approve"
-                  title="승인"
-                >
-                  ✓
-                </button>
-                <button
-                  onClick={() => onReject(request.oderId)}
-                  className="bubble-btn reject"
-                  title="거절"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-          </div>
-        )
-      })}
-    </>
   )
 }

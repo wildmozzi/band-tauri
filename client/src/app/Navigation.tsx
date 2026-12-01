@@ -16,11 +16,11 @@ export function Navigation({ hidden = false }: { hidden?: boolean }) {
   // 서버가 기록한 사진 URL만 (서버만 쓰는 app_metadata, P2-12)
   const profilePhoto = profilePhotoOf(user)
 
-  // 내비게이션 높이를 CSS 변수로 알린다 — 합주실이 남은 화면 높이에 맞춰 채팅 입력창을 첫 화면에 둔다 (P3-12 ⑨)
+  // 내비게이션 높이를 CSS 변수(--ui-nav-height, 기본값은 tokens.css)로 알린다 — 웹 합주실이 남은 화면 높이에 맞춰 채팅 입력창을 첫 화면에 둔다 (P3-12 ⑨)
   useLayoutEffect(() => {
     const el = navRef.current
     if (!el) return
-    const apply = () => document.documentElement.style.setProperty('--app-nav-height', `${el.offsetHeight}px`)
+    const apply = () => document.documentElement.style.setProperty('--ui-nav-height', `${el.offsetHeight}px`)
     apply()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(apply)

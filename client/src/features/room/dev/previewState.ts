@@ -4,10 +4,16 @@ import type { DetailRoom } from '../roomDetailModel'
 import { initialRoomState, type RoomState } from '../state/roomSessionStore'
 import type { PeerInstrument } from '../state/roomState'
 
-/** performer = 연주 중인 방장(참여 요청이 온 모습), member = 연주 중인 일반 연주자, viewer = 앱에서 관람 중 */
-export type PreviewView = 'performer' | 'member' | 'viewer'
+/**
+ * 데스크톱 앱: performer = 연주 중인 방장(참여 요청이 온 모습), member = 연주 중인 일반 연주자, viewer = 앱에서 관람 중.
+ * 웹 관람: web = 관람자, web-host = 웹으로 들어온 방장(참여 요청이 온 모습)
+ */
+export type PreviewView = 'performer' | 'member' | 'viewer' | 'web' | 'web-host'
 
-export const PREVIEW_VIEWS: readonly PreviewView[] = ['performer', 'member', 'viewer']
+export const PREVIEW_VIEWS: readonly PreviewView[] = ['performer', 'member', 'viewer', 'web', 'web-host']
+
+/** 웹 관람 화면으로 그리는 보기 */
+export const isWebView = (view: PreviewView) => view === 'web' || view === 'web-host'
 
 const ME = 'me'
 
@@ -85,12 +91,14 @@ const CHAT = [
 ] as const
 
 /** 미리보기 상태. 연주자 다섯(나 포함)과 관람자 열둘이 있는 방 */
+const REQUEST = { oderId: 'viewer-2', nickname: '지호', instrument: 'vocal', timestamp: 0 }
+
 export function previewRoomState(view: PreviewView): RoomState {
-  const performing = view !== 'viewer'
-  const isHost = view === 'performer'
+  const performing = view === 'performer' || view === 'member'
+  const isHost = view === 'performer' || view === 'web-host'
   const viewers = Array.from({ length: 12 }, (_, i) => `viewer-${i + 1}`)
   // 방장 화면: 나(도윤) + 넷, 일반 연주자 화면: 나(지호) + 방장 + 셋, 관람 화면: 방장 + 넷
-  const remote = isHost ? OTHERS : view === 'member' ? [HOST, ...OTHERS.slice(0, 3)] : [HOST, ...OTHERS]
+  const remote = view === 'performer' ? OTHERS : view === 'member' ? [HOST, ...OTHERS.slice(0, 3)] : view === 'web-host' ? OTHERS : [HOST, ...OTHERS]
   const roster = Object.fromEntries(remote.map((p) => [p.peerId, p]))
   return initialRoomState({
     connection: {
@@ -102,7 +110,7 @@ export function previewRoomState(view: PreviewView): RoomState {
       joinFeedback: '',
       joinError: null,
       isRoomHost: isHost,
-      nickname: isHost ? '도윤' : '지호',
+      nickname: isHost ? '도윤' : isWebView(view) ? '수아' : '지호',
     },
     roster,
     perform: performing
@@ -122,16 +130,18 @@ export function previewRoomState(view: PreviewView): RoomState {
       ...initialRoomState().requests,
       perform: {
         ...initialRoomState().requests.perform,
-        pendingRequests: isHost ? [{ oderId: 'viewer-2', nickname: '지호', instrument: 'vocal', timestamp: 0 }] : [],
+        pendingRequests: isHost ? [REQUEST] : [],
+        // 웹 방장: 방금 온 요청의 알림(휴대폰 배치에서 화면 위에 뜬다)
+        notice: view === 'web-host' ? REQUEST : null,
       },
     },
     viewer: performing
       ? initialRoomState().viewer
       : {
-          remoteAudioMap: { doyun: new MediaStream() },
+          remoteAudioMap: { [remote[0].peerId]: new MediaStream() },
           status: 'live',
           error: null,
-          networkStats: { doyun: { audioLatency: 38, jitter: 4, packetsLost: 0, packetLossRate: 0, quality: 'good' } },
+          networkStats: { [remote[0].peerId]: { audioLatency: 38, jitter: 4, packetsLost: 0, packetLossRate: 0, quality: 'good' } },
         },
     mixer: {
       mixSettingsMap: {
@@ -141,11 +151,11 @@ export function previewRoomState(view: PreviewView): RoomState {
         harin: { volume: 0.9, pan: 0.2, muted: false },
         yuna: { volume: 0.63, pan: 0.3, muted: false },
       },
-      masterVolume: 0.8,
+      masterVolume: isWebView(view) ? 0.7 : 0.8,
       masterMuted: false,
       masterPan: 0,
     },
-    levels: performing ? initialRoomState().levels : { audioLevels: { doyun: 55 }, masterLevel: 50 },
+    levels: performing ? initialRoomState().levels : { audioLevels: { [remote[0].peerId]: 55 }, masterLevel: 62 },
     local: { ...initialRoomState().local, isMonitoringEnabled: true },
   })
 }

@@ -27,7 +27,7 @@ vi.mock('./Mixer', () => ({
   MixerStrips: () => <div data-testid="strips" />,
   EchoRequests: () => <div data-testid="echo-requests" />,
 }))
-vi.mock('./RequestsPopover', () => ({ RequestsPopover: () => <button>요청 팝업</button> }))
+vi.mock('../RequestsPopover', () => ({ RequestsPopover: () => <button>요청 팝업</button> }))
 vi.mock('./AudioStatusBar', () => ({ AudioStatusBar: () => null }))
 vi.mock('../RoomChat', () => ({ RoomChat: () => null }))
 vi.mock('../ReconnectBanner', () => ({ ReconnectBanner: () => null }))

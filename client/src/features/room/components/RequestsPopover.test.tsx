@@ -12,7 +12,7 @@ const room = vi.hoisted(() => ({
   approveInstrumentChange: vi.fn(),
   rejectInstrumentChange: vi.fn(),
 }))
-vi.mock('../../state/roomHooks', () => ({ useRoomRequests: () => room }))
+vi.mock('../state/roomHooks', () => ({ useRoomRequests: () => room }))
 
 import { RequestsPopover } from './RequestsPopover'
 

@@ -1,26 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import {
   formatDuration,
-  formatPan,
   instrumentInfo,
   instrumentUsage,
-  levelClass,
   performerName,
   recordingExtension,
   recordingFilename,
   recordingFormatLabel,
   recordingTimeLabel,
+  requestsLabel,
 } from './roomDetailModel'
-import { bubblePositionFor } from './hooks/useBubblePositions'
 import { startsWithoutApproval } from './hooks/usePerformControls'
 import { settingsSaveErrorMessage } from './hooks/useRoomSettingsForm'
 
 describe('roomDetailModel', () => {
-  it('levelClass / formatPan 경계값', () => {
-    expect([50, 51, 80, 81].map(levelClass)).toEqual(['', 'mid', 'mid', 'high'])
-    expect(formatPan(-0.5)).toBe('L50')
-    expect(formatPan(0.3)).toBe('R30')
-    expect(formatPan(0)).toBe('C')
+  it('requestsLabel: 요청 종류에 따라 버튼 이름', () => {
+    expect(requestsLabel(2, 0)).toBe('참여 요청 2')
+    expect(requestsLabel(0, 1)).toBe('악기 변경 요청 1')
+    expect(requestsLabel(2, 1)).toBe('요청 3')
+    expect(requestsLabel(0, 0)).toBe('참여 요청 0')
   })
 
   it('녹음 표시: 시간, 형식, 확장자, 파일명', () => {
@@ -47,8 +45,7 @@ describe('roomDetailModel', () => {
     expect(performerName('닉', 'abcdef')).toBe('닉')
   })
 
-  it('훅의 순수 부분: 말풍선 위치, 승인 필요 여부, 저장 실패 문구', () => {
-    expect(bubblePositionFor({ top: 100, height: 40, right: 300 })).toEqual({ top: 120, left: 308 })
+  it('훅의 순수 부분: 승인 필요 여부, 저장 실패 문구', () => {
     expect(startsWithoutApproval(true, false)).toBe(true)
     expect(startsWithoutApproval(false, true)).toBe(true)
     expect(startsWithoutApproval(false, false)).toBe(false)

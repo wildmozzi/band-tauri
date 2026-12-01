@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PeerInstrument } from '../../state/roomHooks'
-import { audioStatus, buildSeats, formatGainDb, formatPanSide, lossLevel, networkQuality, requestsLabel, tailPath } from './mixerModel'
+import { audioStatus, buildSeats, formatGainDb, formatPanSide, lossLevel, networkQuality, tailPath } from './mixerModel'
 
 const performer = (peerId: string, nickname: string): PeerInstrument => ({ peerId, nickname, instrument: 'guitar', isHost: false })
 
@@ -53,13 +53,6 @@ describe('음량·패닝 글자', () => {
     expect(tailPath('C:\\Users\\me\\Music\\Band Recordings')).toBe('…\\Music\\Band Recordings')
     expect(tailPath('/home/me/Music/Band Recordings')).toBe('…/Music/Band Recordings')
     expect(tailPath('D:\\Rec')).toBe('D:\\Rec')
-  })
-
-  it('requestsLabel: 요청 종류에 따라 버튼 이름', () => {
-    expect(requestsLabel(2, 0)).toBe('참여 요청 2')
-    expect(requestsLabel(0, 1)).toBe('악기 변경 요청 1')
-    expect(requestsLabel(2, 1)).toBe('요청 3')
-    expect(requestsLabel(0, 0)).toBe('참여 요청 0')
   })
 })
 

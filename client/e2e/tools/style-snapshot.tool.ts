@@ -116,7 +116,7 @@ const SCREENS: Screen[] = [
     name: 'room-info-modal',
     path: `/rooms/${ROCK_ROOM.id}`,
     setup: mock => mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] }),
-    ready: p => p.locator('.performers-panel').filter({ hasText: REMOTE_PERFORMER.nickname }),
+    ready: p => p.getByRole('region', { name: '연주자' }).filter({ hasText: REMOTE_PERFORMER.nickname }),
     act: async page => {
       await page.getByRole('button', { name: /정보/ }).click()
       await expect(page.getByRole('dialog', { name: '방 정보' })).toBeVisible()
@@ -126,7 +126,7 @@ const SCREENS: Screen[] = [
     name: 'room-detail-spectator',
     path: `/rooms/${ROCK_ROOM.id}`,
     setup: mock => mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] }),
-    ready: p => p.locator('.performers-panel').filter({ hasText: REMOTE_PERFORMER.nickname }),
+    ready: p => p.getByRole('region', { name: '연주자' }).filter({ hasText: REMOTE_PERFORMER.nickname }),
   },
   {
     // 데스크톱 앱(가짜 Tauri)에서 연주 참여한 연주자 화면 — 웹 관람 전용 배치 규칙(.web-room)이 앱에 닿지 않는지 (#244 리뷰 M-2)
@@ -152,7 +152,7 @@ const SCREENS: Screen[] = [
     path: `/rooms/${ROCK_ROOM.id}`,
     login: true,
     setup: mock => mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] }),
-    ready: p => p.locator('.performers-panel').filter({ hasText: REMOTE_PERFORMER.nickname }),
+    ready: p => p.getByRole('region', { name: '연주자' }).filter({ hasText: REMOTE_PERFORMER.nickname }),
   },
   { name: 'settings-audio', path: '/settings/audio', ready: p => p.getByRole('heading', { name: '오디오 설정' }) },
   { name: 'pricing', path: '/pricing', ready: h1('합주의 새로운 경험을 시작하세요') },

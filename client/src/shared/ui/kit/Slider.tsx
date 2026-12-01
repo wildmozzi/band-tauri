@@ -19,6 +19,8 @@ export interface SliderProps {
   /** 읽어 줄 값(예: '−3 dB') */
   valueText?: string
   disabled?: boolean
+  /** 좁은 화면(폭 768px 이하)에서 손잡이를 24px, 잡는 높이를 44px로 키운다(가로) */
+  touch?: boolean
   className?: string
 }
 
@@ -44,6 +46,7 @@ export function Slider({
   tone = 'accent',
   valueText,
   disabled,
+  touch,
   className,
 }: SliderProps) {
   const safe = Number.isNaN(value) ? min : Math.max(min, Math.min(value, max)) // 값을 아직 모를 때(NaN)는 최소
@@ -55,6 +58,7 @@ export function Slider({
         ORIENTATION[orientation],
         orientation === 'horizontal' && CAP[cap],
         TONE[tone],
+        touch && orientation === 'horizontal' && styles.touch,
         className,
       )}
       style={{ '--ui-slider-ratio': ratio } as CSSProperties}

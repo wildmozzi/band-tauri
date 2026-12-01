@@ -13,7 +13,8 @@ import { BOB, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
 import { negotiate, performerOffer, trackViewerCloses, viewerCloses } from './mocks/viewerRtc'
 import { expect, test } from './test'
 
-const liveBadge = (page: Page) => page.locator('.live-badge')
+/** 방송 카드의 듣는 상태(data-status: idle 대기 · connecting 연결 중 · live 듣는 중 · error) */
+const broadcast = (page: Page) => page.getByTestId('broadcast-status')
 
 test.describe('웹 관람: 방송 수신 (WebRTC)', () => {
   test('연주자 offer에 answer해 LIVE가 되고, 연주자가 내려가면 연결을 닫고 대기로 돌아온다', async ({ page, mock }) => {
@@ -21,18 +22,18 @@ test.describe('웹 관람: 방송 수신 (WebRTC)', () => {
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
     await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
-    await expect(liveBadge(page)).toHaveText('대기')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'idle')
 
     await negotiate(page, mock)
-    await expect(liveBadge(page)).toHaveText('● LIVE')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'live')
 
     // 방장이 그 연주자를 내렸다(P2-9) — 다른 참가자는 performer-updated(isPerforming=false)를 받는다
     mock.signaling.pushToRoom(ROCK_ROOM.id, {
       type: 'performer-updated', oderId: REMOTE_PERFORMER.oderId, from: REMOTE_PERFORMER.oderId,
       nickname: REMOTE_PERFORMER.nickname, instrument: undefined, isPerforming: false,
     })
-    await expect(liveBadge(page)).toHaveText('대기')
-    await expect(page.locator('.performers-panel')).not.toContainText(REMOTE_PERFORMER.nickname)
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'idle')
+    await expect(page.getByRole('region', { name: '연주자' })).not.toContainText(REMOTE_PERFORMER.nickname)
     // 관람자가 수신 연결을 닫았다
     await expect.poll(() => viewerCloses(page)).toBe(1)
   })
@@ -40,7 +41,7 @@ test.describe('웹 관람: 방송 수신 (WebRTC)', () => {
   test('연주자가 아닌 참가자의 offer는 받지 않는다(answer 없음)', async ({ page, mock }) => {
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER, { oderId: 'peer-viewer-2', nickname: '다른관람자' }] })
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
-    await expect(liveBadge(page)).toHaveText('대기')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'idle')
     const [viewerId] = mock.signaling.clientIdsIn(ROCK_ROOM.id)
     const offer = await performerOffer(page)
     mock.signaling.pushToRoom(ROCK_ROOM.id, { type: 'offer', from: 'peer-viewer-2', to: viewerId, offer })
@@ -48,26 +49,26 @@ test.describe('웹 관람: 방송 수신 (WebRTC)', () => {
     mock.signaling.pushChat(ROCK_ROOM.id, REMOTE_PERFORMER, 'offer 다음 채팅')
     await expect(page.getByText('offer 다음 채팅')).toBeVisible()
     expect(mock.signaling.messages('answer')).toHaveLength(0)
-    await expect(liveBadge(page)).toHaveText('대기')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'idle')
   })
 
   test('서버가 재시작되면 LIVE를 내리고, 다시 연결돼 새 offer를 받으면 LIVE로 돌아온다', async ({ page, mock }) => {
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
     await negotiate(page, mock)
-    await expect(liveBadge(page)).toHaveText('● LIVE')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'live')
 
     mock.signaling.setDown(true)
     await expect(page.locator('.reconnect-banner')).toBeVisible()
     // 시그널링이 끊기면 LIVE를 내린다(익명도 재개를 기다리며 PC는 유지하지만 표시는 연결 중, P2-18c) — 옛 LIVE가 남지 않는다
-    await expect(liveBadge(page)).not.toHaveText('● LIVE')
+    await expect(broadcast(page)).not.toHaveAttribute('data-status', 'live')
 
     mock.signaling.setDown(false)
     await expect(page.locator('.reconnect-banner')).toHaveCount(0, { timeout: 10_000 })
     await expect.poll(() => mock.signaling.clientIdsIn(ROCK_ROOM.id).length).toBe(1)
     // setDown은 재개를 받아 주지 않는다(새 clientId) → 연주자 앱은 새 관람자(participant-joined)에게 다시 offer한다
     await negotiate(page, mock)
-    await expect(liveBadge(page)).toHaveText('● LIVE')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'live')
   })
 })
 
@@ -80,7 +81,7 @@ test.describe('웹 관람: 로그인 관람자의 세션 재개 (수신 연결 �
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
     await negotiate(page, mock)
-    await expect(liveBadge(page)).toHaveText('● LIVE')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'live')
     const answers = mock.signaling.messages('answer').length
     const [clientId] = mock.signaling.clientIdsIn(ROCK_ROOM.id)
 
@@ -90,14 +91,14 @@ test.describe('웹 관람: 로그인 관람자의 세션 재개 (수신 연결 �
     await expect(page.locator('.reconnect-banner')).toHaveCount(0, { timeout: 10_000 })
     await expect.poll(() => mock.signaling.clientIdsIn(ROCK_ROOM.id)).toEqual([clientId])
     // 재개 뒤 LIVE, 연주자 쪽 연결도 그대로(ICE가 잠깐 흔들릴 수 있어 poll, #192 리뷰 L-3). 새 answer 없음(재협상 없음)
-    await expect(liveBadge(page)).toHaveText('● LIVE')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'live')
     await expect.poll(() => perfState(page)).toBe('connected')
     // 재개 뒤 room-state·채팅까지 처리된 시점에도 관람 PC를 닫지 않았고 새 answer도 없다
     mock.signaling.pushChat(ROCK_ROOM.id, REMOTE_PERFORMER, '재개 뒤 채팅')
     await expect(page.getByText('재개 뒤 채팅')).toBeVisible()
     expect(await viewerCloses(page)).toBe(0)
     expect(mock.signaling.messages('answer')).toHaveLength(answers)
-    await expect(liveBadge(page)).toHaveText('● LIVE')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'live')
   })
 
   test('재개됐지만 그 사이 연주자가 내려갔으면(room-state에 없음) 유지한 연결을 닫는다', async ({ page, mock }) => {
@@ -106,12 +107,12 @@ test.describe('웹 관람: 로그인 관람자의 세션 재개 (수신 연결 �
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
     await negotiate(page, mock)
-    await expect(liveBadge(page)).toHaveText('● LIVE')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'live')
 
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [{ ...REMOTE_PERFORMER, isPerforming: false, instrument: undefined }] })
     mock.signaling.dropForResume(false)
     await expect(page.locator('.reconnect-banner')).toHaveCount(0, { timeout: 10_000 })
-    await expect(liveBadge(page)).toHaveText('대기')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'idle')
     await expect.poll(() => viewerCloses(page)).toBe(1)
   })
 
@@ -125,15 +126,15 @@ test.describe('웹 관람: 로그인 관람자의 세션 재개 (수신 연결 �
     mock.signaling.setDown(true)
     await expect(page.locator('.reconnect-banner')).toBeVisible()
     // 끊긴 동안은 PC를 유지하되(재개될 수도 있으므로) 표시는 '연결 중' (#192 리뷰 L-1)
-    await expect(liveBadge(page)).toHaveText('연결 중')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'connecting')
     expect(await viewerCloses(page)).toBe(0)
     mock.signaling.setDown(false) // setDown은 재개를 받아 주지 않는다 → 새 clientId
     await expect(page.locator('.reconnect-banner')).toHaveCount(0, { timeout: 10_000 })
     await expect.poll(() => mock.signaling.clientIdsIn(ROCK_ROOM.id).length).toBe(1)
     expect(mock.signaling.clientIdsIn(ROCK_ROOM.id)[0]).not.toBe(oldId)
-    await expect(liveBadge(page)).not.toHaveText('● LIVE')
+    await expect(broadcast(page)).not.toHaveAttribute('data-status', 'live')
     await negotiate(page, mock)
-    await expect(liveBadge(page)).toHaveText('● LIVE')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'live')
   })
 })
 
@@ -143,7 +144,7 @@ test.describe('웹 관람: 익명 관람자의 세션 재개 (P2-18c)', () => {
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
     await negotiate(page, mock)
-    await expect(liveBadge(page)).toHaveText('● LIVE')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'live')
     const answers = mock.signaling.messages('answer').length
     const [clientId] = mock.signaling.clientIdsIn(ROCK_ROOM.id)
     const authsBefore = mock.signaling.messages('auth').length
@@ -154,18 +155,18 @@ test.describe('웹 관람: 익명 관람자의 세션 재개 (P2-18c)', () => {
       m.resumeClientId === clientId && typeof m.resumeToken === 'string' && m.resumeRoomId === ROCK_ROOM.id && m.accessToken === undefined)).toBe(true)
     await expect(page.locator('.reconnect-banner')).toHaveCount(0, { timeout: 10_000 })
     await expect.poll(() => mock.signaling.clientIdsIn(ROCK_ROOM.id)).toEqual([clientId])
-    await expect(liveBadge(page)).toHaveText('● LIVE')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'live')
     mock.signaling.pushChat(ROCK_ROOM.id, REMOTE_PERFORMER, '익명 재개 뒤 채팅')
     await expect(page.getByText('익명 재개 뒤 채팅')).toBeVisible()
     expect(await viewerCloses(page)).toBe(0)
     expect(mock.signaling.messages('answer')).toHaveLength(answers)
-    await expect(liveBadge(page)).toHaveText('● LIVE')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'live')
 
     // 토큰은 재개마다 새 것: 두 번째 끊김도 (새 토큰으로) 재개된다
     mock.signaling.dropForResume(false)
     await expect(page.locator('.reconnect-banner')).toHaveCount(0, { timeout: 10_000 })
     await expect.poll(() => mock.signaling.clientIdsIn(ROCK_ROOM.id)).toEqual([clientId])
-    await expect(liveBadge(page)).toHaveText('● LIVE')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'live')
     expect(await viewerCloses(page)).toBe(0)
   })
 })
@@ -177,7 +178,7 @@ test.describe('웹 관람: 로그인 관람자 재개 뒤 입장 거부 (#192 �
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
     await negotiate(page, mock)
-    await expect(liveBadge(page)).toHaveText('● LIVE')
+    await expect(broadcast(page)).toHaveAttribute('data-status', 'live')
 
     mock.signaling.endRoom(ROCK_ROOM.id)
     mock.signaling.dropForResume(false) // 재개는 되지만 이어지는 rejoin join은 room-not-found
@@ -226,7 +227,7 @@ test.describe('웹 관람: 방 조회 일시 실패 (#189 리뷰 H-1)', () => {
     await expect.poll(() => mock.signaling.messages('join').length, { timeout: 10_000 }).toBe(4)
     await expect(page.locator('.reconnect-banner')).toHaveCount(0)
     await expect(title).toBeVisible()
-    await expect(page.locator('.performers-panel')).toContainText(REMOTE_PERFORMER.nickname)
+    await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
     await expect(page.getByRole('alert')).toHaveCount(0)
     expect(mock.signaling.messages('join').slice(1).every(j => j.isRejoin === true)).toBe(true)
   })
@@ -237,7 +238,7 @@ test.describe('웹 관람: 방 조회 일시 실패 (#189 리뷰 H-1)', () => {
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
     await expect(page.getByRole('alert')).toHaveText('합주실 정보를 불러오지 못했습니다. 잠시 후 자동으로 다시 시도합니다.')
     await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible({ timeout: 10_000 })
-    await expect(page.locator('.performers-panel')).toContainText(REMOTE_PERFORMER.nickname)
+    await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
   })
 })
 
@@ -256,7 +257,7 @@ test.describe('웹 관람: 방 조회 실패가 계속될 때 (#189 리뷰 L-6)'
     // DB가 돌아오면 다음 재시도에서 들어온다
     mock.signaling.failNextRoomLookups(0)
     await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible({ timeout: 10_000 })
-    await expect(page.locator('.performers-panel')).toContainText(REMOTE_PERFORMER.nickname)
+    await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
   })
 })
 
@@ -268,8 +269,8 @@ test.describe('웹 관람: 모바일 폭', () => {
       mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
       await page.goto(`/rooms/${ROCK_ROOM.id}`)
       await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
-      await expect(liveBadge(page)).toBeVisible()
-      await expect(page.locator('.performers-panel')).toContainText(REMOTE_PERFORMER.nickname)
+      await expect(broadcast(page)).toBeVisible()
+      await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
       expect(overflow, '가로 넘침(px)').toBeLessThanOrEqual(0)
       // auth 메시지: 로그인이면 토큰, 익명이면 토큰 없이
