@@ -55,14 +55,22 @@ export function ScrollRow({ as: Tag = 'div', current, className, onFocus, onScro
     reveal(current())
     measure()
     if (typeof ResizeObserver === 'undefined') return
-    // 폭이 바뀌면 다시 맞춘다. 포커스가 줄 안에 있으면 그 항목을 지킨다 — 고른 항목으로 되돌리면 방금 들여온 포커스 항목이 다시 가려진다
+    // 폭이 바뀌면 다시 맞춘다. 포커스가 줄 안에 있으면 그 항목을 지킨다 — 고른 항목으로 되돌리면 방금 들여온 포커스 항목이 다시 가려진다.
+    // 일은 다음 프레임에 한다: 관찰 콜백 안에서 화면을 다시 그리게 하면 브라우저가 "ResizeObserver loop" 오류를 낸다(WebKit에서 드물게)
+    let frame = 0
     const observer = new ResizeObserver(() => {
-      const focused = document.activeElement instanceof HTMLElement && row.contains(document.activeElement) ? document.activeElement : null
-      reveal(focused ?? current())
-      measure()
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const focused = document.activeElement instanceof HTMLElement && row.contains(document.activeElement) ? document.activeElement : null
+        reveal(focused ?? current())
+        measure()
+      })
     })
     observer.observe(row)
-    return () => observer.disconnect()
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
   }, [current, measure, reveal])
 
   return (

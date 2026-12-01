@@ -965,6 +965,17 @@ describe('ScrollRow', () => {
   /** jsdom은 배치를 계산하지 않는다 — 줄의 보이는 폭 100, 내용 폭 300, 항목은 60씩 */
   let width = 100
   const observers: Array<() => void> = []
+  /** 예약된 다음 프레임 일 */
+  const frames = new Map<number, () => void>()
+  let frameId = 0
+  /** 폭이 바뀌었다고 알리고 다음 프레임까지 돌린다 */
+  const resize = () =>
+    act(() => {
+      observers.forEach((run) => run())
+      const due = [...frames.values()]
+      frames.clear()
+      due.forEach((run) => run())
+    })
   let disconnected = 0
   beforeEach(() => {
     width = 100
@@ -976,6 +987,12 @@ describe('ScrollRow', () => {
     vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) {
       return Number(this.dataset.index ?? 0) * 60
     })
+    frames.clear()
+    vi.stubGlobal('requestAnimationFrame', (run: () => void) => {
+      frames.set(++frameId, run)
+      return frameId
+    })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => void frames.delete(id))
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -1078,8 +1095,12 @@ describe('ScrollRow', () => {
     )
     expect(observers).toHaveLength(1)
     expect(disconnected).toBe(0)
+    // 폭 변화를 알린 직후 내려가면 예약한 일도 취소한다
+    observers.forEach((run) => run())
+    expect(frames.size).toBe(1)
     unmount()
     expect(disconnected).toBe(1)
+    expect(frames.size).toBe(0)
   })
 
   it('키보드로 포커스가 간 항목을 들여온다 — 맨 앞 항목은 0까지', () => {
@@ -1104,7 +1125,7 @@ describe('ScrollRow', () => {
     )
     expect(row().scrollLeft).toBe(0)
     width = 100
-    act(() => observers.forEach((run) => run()))
+    resize()
     expect(row().scrollLeft).toBe(240 + 28 - 100)
     expect(more()).toEqual([true, true])
   })
@@ -1120,11 +1141,11 @@ describe('ScrollRow', () => {
     fireEvent.keyDown(document.body, { key: 'Tab' })
     act(() => focused.focus())
     expect(row().scrollLeft).toBe(240 + 28 - 150)
-    act(() => observers.forEach((run) => run()))
+    resize()
     expect(row().scrollLeft).toBe(240 + 28 - 150)
     // 포커스가 줄 밖으로 나가면 다시 고른 항목(항목 0)을 들여온다
     act(() => focused.blur())
-    act(() => observers.forEach((run) => run()))
+    resize()
     expect(row().scrollLeft).toBe(0)
   })
 
