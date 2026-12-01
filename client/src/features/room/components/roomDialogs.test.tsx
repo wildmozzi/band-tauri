@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 합주실 대화상자(방 정보·녹음 목록·악기 선택·악기 변경 요청·방 설정)의 내용과 배선 — 역할·이름으로 찾는다
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react'
 import type { RoomSettingsForm } from '../hooks/useRoomSettingsForm'
 import type { DetailRoom } from '../roomDetailModel'
 import type { Recording } from '../state/roomHooks'
@@ -223,6 +223,11 @@ describe('RoomSettingsModal', () => {
     expect(form.handleAddEditCustomTag).not.toHaveBeenCalled()
     fireEvent.click(within(tags).getByRole('button', { name: '추가' }))
     expect(form.handleAddEditCustomTag).toHaveBeenCalledTimes(1)
+    // 입력칸에서 Enter(폼 제출)도 태그를 더하고, 페이지를 다시 열지 않는다(기본 제출을 막는다 — 다시 열리면 세션이 끊긴다)
+    const submit = createEvent.submit(screen.getByRole('textbox', { name: '직접 쓴 태그' }).closest('form')!)
+    fireEvent(screen.getByRole('textbox', { name: '직접 쓴 태그' }).closest('form')!, submit)
+    expect(submit.defaultPrevented).toBe(true)
+    expect(form.handleAddEditCustomTag).toHaveBeenCalledTimes(2)
     expect(within(screen.getByRole('list', { name: '고른 태그' })).getAllByRole('listitem')).toHaveLength(2)
     fireEvent.click(button('우리끼리 태그 빼기'))
     expect(form.handleEditTagToggle).toHaveBeenLastCalledWith('우리끼리')

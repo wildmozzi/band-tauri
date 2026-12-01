@@ -1119,6 +1119,30 @@ describe('Dialog', () => {
     expect(onTop).toHaveBeenCalledTimes(1)
     expect(onOuter).not.toHaveBeenCalled()
   })
+
+  it('포커스가 대화상자 밖(body)에 있어도 맨 위에 열린 것만 Esc·Tab에 반응한다 — 아래 것은 가만히 있다', () => {
+    const onOuter = vi.fn()
+    const onTop = vi.fn()
+    render(
+      <>
+        <Modal className="m" title="아래" onClose={onOuter}>
+          <button type="button">아래 버튼</button>
+        </Modal>
+        <Dialog title="위" onClose={onTop}>
+          <button type="button">위 버튼</button>
+        </Dialog>
+      </>,
+    )
+    // 포커스가 어느 대화상자에도 없다(안쪽 버튼이 사라졌거나 바깥을 눌렀을 때)
+    ;(document.activeElement as HTMLElement).blur()
+    expect(document.activeElement).toBe(document.body)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onTop).toHaveBeenCalledTimes(1)
+    expect(onOuter).not.toHaveBeenCalled()
+    // Tab도 맨 위 대화상자 안으로 들어간다
+    fireEvent.keyDown(document, { key: 'Tab' })
+    expect(screen.getByRole('dialog', { name: '위' }).contains(document.activeElement)).toBe(true)
+  })
 })
 
 describe('TextArea · touch (Select · Checkbox)', () => {
