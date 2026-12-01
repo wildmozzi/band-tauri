@@ -1,0 +1,113 @@
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.description {
+  margin: 4px 0 0;
+  color: var(--ui-text-sub);
+  overflow-wrap: anywhere;
+}
+
+.facts {
+  margin: 0;
+  border-top: 1px solid var(--ui-line);
+}
+
+.fact {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--ui-line);
+}
+
+.factLabel {
+  flex: none;
+  color: var(--ui-text-sub);
+}
+
+.factValue {
+  min-width: 0;
+  margin: 0;
+  font-weight: 500;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.heading {
+  margin: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  font-weight: 500;
+}
+
+.buttons,
+.host {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 방장 버튼은 내용과 줄로 가른다 */
+.host {
+  padding-top: 16px;
+  border-top: 1px solid var(--ui-line);
+}
+
+.hint {
+  margin: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+}
+
+.tags,
+.instruments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tag,
+.instrument {
+  padding: 3px 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+}
+
+.tag {
+  color: var(--ui-text-sub);
+}
+
+.instrument {
+  display: flex;
+  gap: 8px;
+}
+
+.count {
+  color: var(--ui-text-sub);
+}
+
+.full {
+  color: var(--ui-warn);
+}

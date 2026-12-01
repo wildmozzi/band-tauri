@@ -1,0 +1,45 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 64px;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--ui-edge);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.option:hover:not(:disabled) {
+  border-color: var(--ui-accent);
+}
+
+.option:disabled {
+  color: var(--ui-text-faint);
+  cursor: not-allowed;
+}
+
+.name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.note {
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+}
+
+.option:disabled > .note {
+  color: inherit;
+}

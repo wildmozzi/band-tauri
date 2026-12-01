@@ -1,62 +1,41 @@
+import { Dialog, UiButton } from '../../../shared/ui/kit'
 import type { Recording } from '../state/roomHooks'
-import {
-  downloadRecording,
-  formatDuration,
-  recordingFormatLabel,
-  recordingTimeLabel,
-} from '../roomDetailModel'
-import { Modal } from '../../../shared/ui/Modal'
-import './RecordingsModal.css'
+import { downloadRecording, formatDuration, recordingFormatLabel, recordingTimeLabel } from '../roomDetailModel'
+import styles from './RecordingsModal.module.css'
 
-/** 녹음 목록 모달 */
-export function RecordingsModal({
-  recordings,
-  onDelete,
-  onClose,
-}: {
-  recordings: Recording[]
-  onDelete: (id: string) => void
-  onClose: () => void
-}) {
+/** 녹음 목록 대화상자: 이번에 녹음한 파일을 들어 보고, 내려받고, 지운다 */
+export function RecordingsModal({ recordings, onDelete, onClose }: { recordings: Recording[]; onDelete: (id: string) => void; onClose: () => void }) {
   return (
-    <Modal className="recordings-modal" title="🎙️ 녹음 목록" onClose={onClose}>
+    <Dialog title="녹음 목록" onClose={onClose} size="lg">
       {recordings.length === 0 ? (
-        <div className="no-recordings">
-          <p>녹음된 파일이 없습니다</p>
-          <small>녹음 버튼을 눌러 합주를 녹음해보세요</small>
-        </div>
+        <p className={styles.empty}>
+          녹음한 파일이 없습니다. <span className={styles.sub}>녹음 버튼을 눌러 합주를 녹음해 보세요.</span>
+        </p>
       ) : (
-        <div className="recordings-list">
-          {recordings.map(recording => (
-            <div key={recording.id} className="recording-item">
-              <div className="recording-info">
-                <span className="recording-time">🕐 {recordingTimeLabel(recording.timestamp)}</span>
-                <span className="recording-duration">{formatDuration(recording.duration)}</span>
-                <span className="recording-format">{recordingFormatLabel(recording.mimeType)}</span>
-              </div>
-              <div className="recording-controls">
-                <audio controls src={recording.url} className="recording-audio" />
-              </div>
-              <div className="recording-actions">
-                <button
-                  onClick={() => downloadRecording(recording)}
-                  className="download-btn"
-                  title="다운로드"
-                >
-                  ⬇️
-                </button>
-                <button
-                  onClick={() => onDelete(recording.id)}
-                  className="delete-btn"
-                  title="삭제"
-                >
-                  🗑️
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
+        <ul className={styles.list}>
+          {recordings.map((recording) => {
+            const when = recordingTimeLabel(recording.timestamp)
+            return (
+              <li key={recording.id} className={styles.item}>
+                <div className={styles.info}>
+                  <span className={styles.when}>{when}</span>
+                  <span className={styles.sub}>{formatDuration(recording.duration)}</span>
+                  <span className={styles.format}>{recordingFormatLabel(recording.mimeType)}</span>
+                </div>
+                <audio controls src={recording.url} className={styles.audio} aria-label={`${when} 녹음 듣기`} />
+                <div className={styles.actions}>
+                  <UiButton touch size="sm" aria-label={`${when} 녹음 내려받기`} onClick={() => downloadRecording(recording)}>
+                    내려받기
+                  </UiButton>
+                  <UiButton touch size="sm" variant="danger" aria-label={`${when} 녹음 삭제`} onClick={() => onDelete(recording.id)}>
+                    삭제
+                  </UiButton>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
       )}
-    </Modal>
+    </Dialog>
   )
 }
