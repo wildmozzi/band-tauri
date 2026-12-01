@@ -6,7 +6,7 @@ export interface FieldProps {
   label: ReactNode
   /** 컨트롤 아래 도움말. `${id}-hint` id로 그린다 — 컨트롤에 aria-describedby를 같은 값으로 단다 */
   hint?: ReactNode
-  /** 래퍼 클래스 (화면별: 'form-group', 'edit-form-group' …) */
+  /** 래퍼 클래스 */
   className?: string
   children: ReactNode
 }

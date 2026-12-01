@@ -30,6 +30,10 @@ npm run e2e:typecheck
 휴대폰에서 대화상자가 화면 안에 들어오고 누르는 자리가 44px 이상인지·닫기 버튼이 가려지지 않는지, 미니 플레이어 버튼 44px과 화면 아래 알림(`--ui-bottom-notice`) 위로 올라가는지.
 미리보기 `/dev/room?dialog=…`, `?view=mini|mini-performer`를 찍는다.
 
+## 방 만들기·내 합주실·방 설정 (UI 개편 3단계 b)
+`room-forms.e2e.ts`: 기준 이미지(다크·라이트 × PC·휴대폰, 검사에 걸림·실패·빈 목록 등), 휴대폰 배치·44px, 고대비·움직임 줄이기, 실제 화면에서 진짜 누르기(눌렀다 떼기)로
+만들기·검사 포커스·설정·삭제·입장, 지연 조각 받기 실패. 동작 시험은 webkit에서도 돈다. 미리보기 `/dev/shell?screen=create-room`, `&dialog=my-rooms|room-edit`를 찍는다.
+
 ## 데스크톱 앱 합주실 (UI 개편 2단계)
 `desktop-room.e2e.ts`: 새 합주실 화면의 기준 이미지(다크·라이트 960×600, 800×450, 앱에서 관람 중), 창 하나에 들어가는지(페이지 스크롤 없음·낮아지면 페이더가 줄어듦),
 가짜 Tauri로 본 동작(창 전체 사용·참여 요청 팝업·엔진 진단·채팅). 기준 이미지는 엔진·서버 없이 가짜 상태로 그리는 미리보기 `/dev/room?view=performer|member|viewer&theme=dark|light`

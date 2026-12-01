@@ -1,0 +1,23 @@
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 장르 | 인원 — 좁으면 한 칸씩 */
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.half {
+  flex: 1 1 180px;
+}
+
+.capacityHint {
+  flex: 1 1 100%;
+  margin: -6px 0 0; /* 설명하는 칸에 붙인다 */
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+}

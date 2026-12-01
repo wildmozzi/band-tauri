@@ -20,6 +20,10 @@ const OUTSIDE_FEATURES = fs
   .readdirSync(path.join(dirname, 'src'))
   .filter((name) => name !== 'features' && name !== 'app')
   .map((name) => `./src/${name}`)
+// 기능의 두 번째 공개 입구: 지연 묶음끼리만 같이 쓰는 조각. index.ts에 넣으면 첫 화면 JS에 실려 따로 둔다(이유는 그 파일 머리말)
+const LAZY_ENTRIES = {
+  rooms: ['./form/index.ts'],
+}
 // app이 전역 순서를 정해 import하는 기능 CSS(결제 CSS 중 결제 화면 밖에서도 매칭되는 규칙, P3-2 ③-2). 화면별 CSS 정리 때 지운다(문서 9절)
 const APP_GLOBAL_CSS = {
   payment: ['./paymentGlobal.css'],
@@ -33,7 +37,7 @@ const boundaryZones = [
     {
       target: [...OUTSIDE_FEATURES, ...FEATURES.filter((other) => other !== name).map((other) => `./src/features/${other}`)],
       from: `./src/features/${name}`,
-      except: ['./index.ts'],
+      except: ['./index.ts', ...(LAZY_ENTRIES[name] ?? [])],
       message: `다른 곳에서는 features/${name}의 공개 API(index.ts)만 import한다.`,
     },
     {

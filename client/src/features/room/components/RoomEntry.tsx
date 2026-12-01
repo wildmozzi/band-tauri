@@ -1,5 +1,5 @@
 // 합주실에 들어가기 전의 안내 화면: 불러오는 중·연결 중·실패, 비밀번호 입력, 정원 초과, 방 종료.
-import type { FormEvent, ReactNode } from 'react'
+import { useId, type FormEvent, type ReactNode } from 'react'
 import { Notice, Panel, TextInput, UiButton, uiText } from '../../../shared/ui/kit/core'
 import { cx } from '../../../shared/ui/cx'
 import type { JoinError } from '../state/roomHooks'
@@ -38,6 +38,7 @@ export function RoomPasswordGate({
   onRetry: () => void
   onLeave: () => void
 }) {
+  const reasonId = useId()
   const toList = (
     <UiButton touch onClick={onLeave}>
       목록으로
@@ -69,13 +70,15 @@ export function RoomPasswordGate({
   return (
     <EntryCard title={title} note="비밀번호가 있는 합주실입니다">
       <form className={styles.form} onSubmit={onSubmit}>
-        <Notice tone={asking ? 'info' : 'bad'} role={asking ? undefined : 'alert'} className={styles.notice}>
+        <Notice tone={asking ? 'info' : 'bad'} role={asking ? undefined : 'alert'} id={reasonId} className={styles.notice}>
           {describeJoinError(joinError)}
         </Notice>
         <TextInput
           touch
           type="password"
           aria-label="합주실 비밀번호"
+          aria-describedby={reasonId}
+          invalid={joinError.code === 'password-invalid'}
           autoFocus
           autoComplete="off"
           placeholder="합주실 비밀번호"

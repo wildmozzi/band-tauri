@@ -1,13 +1,11 @@
 import type { MouseEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { Icon, StatusDot, Tag, UiButton, uiButtonClass } from '../../../shared/ui/kit/core'
+import { Icon, StatusDot, uiButtonClass } from '../../../shared/ui/kit/core'
 import { cx } from '../../../shared/ui/cx'
 import { roomEntryTarget } from '../roomAccess'
-import { findInstrument, roomStatusLabel, type Room } from '../roomModel'
+import { roomStatusLabel, type Room } from '../roomModel'
+import { RoomExtras } from './RoomExtras'
 import styles from './RoomRow.module.css'
-
-/** 줄에 바로 보이는 태그 수 — 나머지는 "+N"을 눌러 펼친다 */
-const VISIBLE_TAGS = 3
 
 export interface RoomRowProps {
   room: Room
@@ -38,9 +36,6 @@ export function RoomRowHead() {
  */
 export function RoomRow({ room, signedIn, tagsExpanded, onToggleTags }: RoomRowProps) {
   const target = roomEntryTarget(room, signedIn)
-  const tags = tagsExpanded ? room.tags : room.tags.slice(0, VISIBLE_TAGS)
-  const hiddenTags = room.tags.length - VISIBLE_TAGS
-  const slots = room.instrumentSlots.filter((slot) => slot.count > 0)
   const locked = room.status === 'locked'
 
   return (
@@ -53,34 +48,7 @@ export function RoomRow({ room, signedIn, tagsExpanded, onToggleTags }: RoomRowP
           </Link>
         </h3>
         <p className={styles.vibe}>{room.vibe}</p>
-        {(room.tags.length > 0 || slots.length > 0) && (
-          <div className={styles.extras}>
-            {tags.map((tag) => (
-              <Tag key={tag}>{tag}</Tag>
-            ))}
-            {hiddenTags > 0 && (
-              <UiButton
-                size="xs"
-                variant="ghost"
-                className={styles.moreTags}
-                aria-expanded={tagsExpanded}
-                aria-label={tagsExpanded ? '태그 접기' : `태그 ${hiddenTags}개 더 보기`}
-                onClick={(e) => onToggleTags(e, room.id)}
-              >
-                {tagsExpanded ? '접기' : `+${hiddenTags}`}
-              </UiButton>
-            )}
-            {slots.length > 0 && (
-              <ul className={styles.slots} aria-label="악기 자리">
-                {slots.map((slot) => (
-                  <li key={slot.instrument}>
-                    {findInstrument(slot.instrument)?.name ?? slot.instrument} 0/{slot.count}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
+        <RoomExtras tags={room.tags} slots={room.instrumentSlots} tagsExpanded={tagsExpanded} onToggleTags={(e) => onToggleTags(e, room.id)} />
       </div>
 
       <div className={styles.meta}>

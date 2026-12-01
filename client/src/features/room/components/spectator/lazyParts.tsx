@@ -8,7 +8,7 @@
  */
 import type { ReactNode } from 'react'
 import { preloadableModule, type PreloadErrorContext } from '../../../../shared/lib/preloadable'
-import { IconButton, Notice, UiButton } from '../../../../shared/ui/kit/core'
+import { IconButton, LoadFailedNotice } from '../../../../shared/ui/kit/core'
 import { importPerformerMenu, importRecordingsModal, importRequestsPopover, importRoomInfoModal, importRoomSettingsModal } from './lazyImports'
 import styles from './lazyParts.module.css'
 
@@ -22,23 +22,9 @@ const performerMenu = preloadableModule(importPerformerMenu)
 function dialogFailed<P>(message: string, close: (props: P) => () => void) {
   return function DialogFailed({ retry, props }: PreloadErrorContext): ReactNode {
     return (
-      <Notice
-        tone="bad"
-        role="alert"
-        className={styles.floating}
-        actions={
-          <>
-            <UiButton touch size="sm" variant="primary" onClick={retry}>
-              다시 시도
-            </UiButton>
-            <UiButton touch size="sm" onClick={close(props as P)}>
-              닫기
-            </UiButton>
-          </>
-        }
-      >
+      <LoadFailedNotice className={styles.floating} onRetry={retry} onClose={close(props as P)}>
         {message}
-      </Notice>
+      </LoadFailedNotice>
     )
   }
 }

@@ -14,8 +14,8 @@ import '../features/demo-karaoke/karaokeGlobal.css'
 
 /**
  * 지연 로딩 화면 (P3-2 ③-2): 데모(Tone.js·악보)·커뮤니티·프로필은 라우트에 들어갈 때 기능 묶음을 내려받는다.
- * 결제 화면은 features/payment가 지연 컴포넌트로 내보낸다(PremiumProvider 등은 앱 전역이라 즉시 로드).
- * 합주 경로(홈·방 목록·방 만들기·합주실·설정)는 즉시 로드 — 합주 진입을 늦추지 않는다.
+ * 결제 화면은 features/payment가, 방 만들기는 features/rooms가 지연 컴포넌트로 내보낸다(PremiumProvider 등은 앱 전역이라 즉시 로드).
+ * 합주 경로(홈·방 목록·합주실·설정)는 즉시 로드 — 합주 진입을 늦추지 않는다.
  * 그리는 쪽(App)이 <Suspense>로 감싼다.
  */
 function lazyScreen<M, K extends keyof M>(load: () => Promise<M>, name: K) {

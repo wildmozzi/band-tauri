@@ -23,8 +23,6 @@ export const LEGACY_CSS = [
   'src/features/profile/Profile.css',
   'src/features/profile/profileDetails.css',
   'src/features/profile/profileGlobal.css',
-  'src/features/rooms/CreateRoom.css',
-  'src/features/rooms/MyRoomsModal.css',
   'src/features/settings/AudioSettings.css',
   'src/features/settings/AudioSettingsPage.css',
   'src/features/settings/DevServerSettings.css',

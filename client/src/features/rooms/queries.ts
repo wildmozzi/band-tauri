@@ -141,11 +141,13 @@ export function useRoomsQuery() {
   })
 }
 
-export function useMyRoomsQuery(userId: string | undefined, enabled: boolean) {
+/** 내가 만든 방. 보기 시작할 때마다(내 합주실 열기) 받아 둔 값이 새것이어도 서버에서 다시 읽는다 */
+export function useMyRoomsQuery(userId: string | undefined) {
   return useQuery({
     queryKey: roomKeys.mine(userId),
     queryFn: () => roomsApi.listMyRooms(userId!),
-    enabled: enabled && Boolean(userId) && isSupabaseConfigured(),
+    enabled: Boolean(userId) && isSupabaseConfigured(),
+    refetchOnMount: 'always',
   })
 }
 
@@ -172,7 +174,7 @@ export function useUpdateRoomMutation() {
   })
 }
 
-export function patchMyRoomCache(
+function patchMyRoomCache(
   qc: ReturnType<typeof useQueryClient>,
   userId: string | undefined,
   roomId: string,

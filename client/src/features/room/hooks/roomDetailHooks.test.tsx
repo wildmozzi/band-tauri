@@ -292,8 +292,8 @@ describe('useRoomSettingsForm', () => {
 
     act(() => result.current.openRoomSettings())
     act(() => {
-      result.current.setEditTitle('  새 제목 ')
-      result.current.handleSlotCountChange('drums', 0)
+      result.current.fields.set({ title: '  새 제목 ' })
+      result.current.fields.setSlotCount('drums', 0)
       result.current.setEditIsPrivate(true)
       result.current.setEditPasswordMode('set')
       result.current.setEditPassword('secret12')
@@ -353,7 +353,7 @@ describe('useRoomSettingsForm', () => {
     const { result } = renderHook(() => useRoomSettingsForm(room, 'r1', 'h1', true), { wrapper })
 
     act(() => result.current.openRoomSettings())
-    act(() => result.current.setEditTitle('바뀐 제목'))
+    act(() => result.current.fields.set({ title: '바뀐 제목' }))
     await act(() => result.current.handleSaveRoomSettings())
 
     expect(window.alert).toHaveBeenCalledWith('설정 저장에 실패했습니다: denied')

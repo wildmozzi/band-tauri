@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
-import { createRef, StrictMode, useState } from 'react'
+import { createRef, StrictMode, useRef, useState } from 'react'
 import { Modal } from '../index'
 import {
   Avatar,
   Checkbox,
   Dialog,
+  FormField,
+  FormGroup,
   Icon,
   ICON_NAMES,
   IconButton,
+  LoadFailedNotice,
   Meter,
   Notice,
   NumberField,
@@ -19,6 +22,7 @@ import {
   Select,
   Slider,
   StatusDot,
+  Switch,
   TabPanel,
   Tabs,
   Tag,
@@ -26,12 +30,14 @@ import {
   TextInput,
   UiButton,
   uiButtonClass,
+  useFocusInvalid,
   type MeterHandle,
 } from './index'
 import checkboxStyles from './Checkbox.module.css'
 import panelStyles from './Panel.module.css'
 import fieldStyles from './field.module.css'
 import sliderStyles from './Slider.module.css'
+import switchStyles from './Switch.module.css'
 import tagStyles from './Tag.module.css'
 import buttonStyles from './UiButton.module.css'
 
@@ -1442,5 +1448,136 @@ describe('TextArea · touch (Select · Checkbox)', () => {
     expect(screen.getByRole('combobox', { name: '보통 목록' }).classList.contains(fieldStyles.touch)).toBe(false)
     expect(screen.getByRole('checkbox', { name: '큰 체크' }).closest('label')!.classList.contains(checkboxStyles.touch)).toBe(true)
     expect(screen.getByRole('checkbox', { name: '보통 체크' }).closest('label')!.classList.contains(checkboxStyles.touch)).toBe(false)
+  })
+})
+
+describe('FormField · FormGroup', () => {
+  const texts = (el: HTMLElement) => (el.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean).map((id) => document.getElementById(id)?.textContent)
+
+  it('이름이 입력에 이어지고, 도움말·오류가 없으면 설명도 잘못 표시도 없다', () => {
+    render(<FormField label="제목">{(control) => <TextInput {...control} />}</FormField>)
+    const input = screen.getByLabelText('제목')
+    expect(input.tagName).toBe('INPUT')
+    expect(input.hasAttribute('aria-describedby')).toBe(false)
+    expect(input.hasAttribute('aria-invalid')).toBe(false)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('도움말은 설명이 되고, 오류는 설명의 앞에 붙고 바로 읽히며 입력이 잘못됨이 된다', () => {
+    const field = (error: string | null) => (
+      <FormField label="제목" hint="100자까지" error={error}>
+        {(control) => <TextInput {...control} />}
+      </FormField>
+    )
+    const { rerender } = render(field(null))
+    expect(texts(screen.getByLabelText('제목'))).toEqual(['100자까지'])
+    rerender(field('제목을 쓰세요'))
+    expect(texts(screen.getByLabelText('제목'))).toEqual(['제목을 쓰세요', '100자까지'])
+    expect(screen.getByLabelText('제목').getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByRole('alert').textContent).toBe('제목을 쓰세요')
+    rerender(field(null))
+    expect(screen.getByLabelText('제목').hasAttribute('aria-invalid')).toBe(false)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('두 칸의 id가 겹치지 않는다', () => {
+    render(
+      <>
+        <FormField label="하나">{(control) => <TextInput {...control} />}</FormField>
+        <FormField label="둘">{(control) => <TextArea {...control} />}</FormField>
+      </>,
+    )
+    expect(screen.getByLabelText('하나').id).not.toBe(screen.getByLabelText('둘').id)
+  })
+
+  it('FormGroup은 이름·도움말이 있는 묶음이다', () => {
+    const { rerender } = render(<FormGroup label="태그" hint="여럿 고를 수 있습니다"><button>록</button></FormGroup>)
+    expect(texts(screen.getByRole('group', { name: '태그' }))).toEqual(['여럿 고를 수 있습니다'])
+    expect(screen.getByRole('group', { name: '태그' }).contains(screen.getByRole('button', { name: '록' }))).toBe(true)
+    rerender(<FormGroup label="태그">{null}</FormGroup>)
+    expect(screen.getByRole('group', { name: '태그' }).hasAttribute('aria-describedby')).toBe(false)
+  })
+})
+
+describe('Switch', () => {
+  it('이름·설명이 있는 스위치이고, 누르면 바뀐 값을 넘긴다. 설명을 눌러도 바뀌지 않는다', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(<Switch checked={false} onChange={onChange} description="누구나 참여">자유 참여</Switch>)
+    const toggle = screen.getByRole('switch', { name: '자유 참여' }) as HTMLInputElement
+    expect(toggle.checked).toBe(false)
+    expect(document.getElementById(toggle.getAttribute('aria-describedby')!)!.textContent).toBe('누구나 참여')
+    fireEvent.click(screen.getByText('누구나 참여'))
+    expect(onChange).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('자유 참여'))
+    expect(onChange).toHaveBeenLastCalledWith(true)
+    rerender(<Switch checked onChange={onChange}>자유 참여</Switch>)
+    expect(toggle.checked).toBe(true)
+    expect(toggle.hasAttribute('aria-describedby')).toBe(false)
+    fireEvent.click(toggle)
+    expect(onChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it('꺼져 있으면 입력도 꺼지고 감싼 줄에 표시한다', () => {
+    render(<Switch checked onChange={() => {}} disabled touch className="place">공개</Switch>)
+    const toggle = screen.getByRole('switch') as HTMLInputElement
+    expect(toggle.disabled).toBe(true)
+    expect(toggle.closest('label')!.hasAttribute('data-disabled')).toBe(true)
+    expect(toggle.closest('label')!.classList.contains(switchStyles.touch)).toBe(true)
+    expect(toggle.closest('.place')).not.toBeNull()
+  })
+})
+
+describe('useFocusInvalid', () => {
+  const scrollIntoView = vi.fn()
+  function Form({ attempt, invalid }: { attempt: number; invalid: string[] }) {
+    const ref = useRef<HTMLFormElement>(null)
+    useFocusInvalid(ref, attempt)
+    return (
+      <form ref={ref}>
+        {['제목', '비밀번호'].map((name) => (
+          <TextInput key={name} aria-label={name} invalid={invalid.includes(name)} />
+        ))}
+      </form>
+    )
+  }
+  beforeEach(() => {
+    scrollIntoView.mockClear()
+    Element.prototype.scrollIntoView = scrollIntoView
+  })
+
+  it('걸린 제출마다 첫 번째 잘못된 입력으로 포커스를 옮기고 화면 가운데로 올린다', () => {
+    const { rerender } = render(<Form attempt={0} invalid={['제목']} />)
+    expect(document.activeElement).toBe(document.body)
+    rerender(<Form attempt={1} invalid={['제목', '비밀번호']} />)
+    expect(document.activeElement).toBe(screen.getByLabelText('제목'))
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
+    // 쓰는 동안에는 옮기지 않는다
+    rerender(<Form attempt={1} invalid={['비밀번호']} />)
+    expect(document.activeElement).toBe(screen.getByLabelText('제목'))
+    rerender(<Form attempt={2} invalid={['비밀번호']} />)
+    expect(document.activeElement).toBe(screen.getByLabelText('비밀번호'))
+  })
+
+  it('잘못된 입력이 없으면 그대로 둔다', () => {
+    render(<Form attempt={1} invalid={[]} />)
+    expect(document.activeElement).toBe(document.body)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+  })
+})
+
+describe('LoadFailedNotice', () => {
+  it('실패를 바로 알리고 다시 시도·닫기를 잇는다. 닫을 것이 없으면 닫기 버튼도 없다', () => {
+    const onRetry = vi.fn()
+    const onClose = vi.fn()
+    const { rerender } = render(<LoadFailedNotice className="place" onRetry={onRetry} onClose={onClose}>못 받았습니다.</LoadFailedNotice>)
+    expect(screen.getByRole('alert').textContent).toContain('못 받았습니다.')
+    expect(screen.getByRole('alert').classList.contains('place')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(onRetry).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    rerender(<LoadFailedNotice onRetry={onRetry}>못 받았습니다.</LoadFailedNotice>)
+    expect(screen.queryByRole('button', { name: '닫기' })).toBeNull()
   })
 })

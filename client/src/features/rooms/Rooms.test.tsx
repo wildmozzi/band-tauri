@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import type { DbRoom } from './roomModel'
-import { Rooms } from './Rooms'
 
 const dbRoom = (fields: Partial<DbRoom> & Pick<DbRoom, 'id' | 'title'>): DbRoom => ({
   description: null,
@@ -24,42 +23,32 @@ const ROOMS = [
 ]
 const LOCKED = dbRoom({ id: 'room-locked', title: '잠긴 정기 합주', status: 'locked' })
 const TAGGED = dbRoom({ id: 'room-tagged', title: '태그 많은 방', tags: ['초보환영', '경력자', '세션구함', '정기모임', '녹음가능'] })
-const MINE = { id: 'room-mine' }
 
 const state = vi.hoisted(() => ({
   user: null as { id: string } | null,
   rooms: { data: undefined as unknown, isLoading: false, isError: false, error: null as unknown, refetch: vi.fn(async () => {}) },
-  fetchMyRooms: vi.fn(async () => {}),
-  deleteMyRoom: vi.fn(),
-  patchMyRoom: vi.fn(),
-  openEditor: vi.fn(),
-  editingRoom: null as { id: string } | null,
-  editorArgs: [] as unknown[],
+  loads: 0,
 }))
 vi.mock('../auth', () => ({ useAuth: () => ({ user: state.user }) }))
 vi.mock('./queries', () => ({ useRoomsQuery: () => state.rooms }))
-vi.mock('./useMyRooms', () => ({
-  useMyRooms: () => ({ myRooms: [], myRoomsLoading: false, myRoomsError: false, fetchMyRooms: state.fetchMyRooms, deleteMyRoom: state.deleteMyRoom, patchMyRoom: state.patchMyRoom }),
-}))
-vi.mock('./useRoomEditor', () => ({
-  useRoomEditor: (...args: unknown[]) => {
-    state.editorArgs = args
-    return { editingRoom: state.editingRoom, openEditor: state.openEditor }
+// 내 합주실 대화상자는 지연 조각이다(받기 실패는 lazyScreens.test, 안의 동작은 MyRooms.test)
+vi.mock('./lazyImports', () => ({
+  importMyRooms: async () => {
+    state.loads++
+    return {
+      MyRooms: (props: { userId: string | undefined; onClose: () => void; onCreateRoom: () => void }) => (
+        <div role="dialog" aria-label="내가 만든 합주실">
+          {props.userId}
+          <button onClick={props.onClose}>닫기</button>
+          <button onClick={props.onCreateRoom}>대화상자에서 만들기</button>
+        </div>
+      ),
+    }
   },
+  importCreateRoom: () => Promise.reject(new Error('이 시험에서는 받지 않는다')),
 }))
-vi.mock('./MyRoomsModal', () => ({
-  MyRoomsModal: (props: { onClose: () => void; onCreateRoom: () => void; onEnter: (roomId: string) => void; onEdit: (room: unknown) => void; onDelete: (roomId: string) => void; onRetry: () => void }) => (
-    <div role="dialog" aria-label="내가 만든 합주실">
-      <button onClick={props.onClose}>닫기</button>
-      <button onClick={props.onCreateRoom}>대화상자에서 만들기</button>
-      <button onClick={() => props.onEnter('room-mine')}>내 방 입장</button>
-      <button onClick={() => props.onEdit(MINE)}>내 방 설정</button>
-      <button onClick={() => props.onDelete('room-mine')}>내 방 삭제</button>
-      <button onClick={props.onRetry}>내 방 다시 읽기</button>
-    </div>
-  ),
-}))
-vi.mock('./RoomEditModal', () => ({ RoomEditModal: ({ editor }: { editor: { editingRoom: { id: string } } }) => <div role="dialog" aria-label="방 편집">{editor.editingRoom.id}</div> }))
+
+import { Rooms } from './Rooms'
 
 function Where() {
   const { pathname, state: from } = useLocation()
@@ -80,10 +69,6 @@ const genre = (name: string) => within(screen.getByRole('group', { name: '장르
 beforeEach(() => {
   state.user = null
   state.rooms = { data: ROOMS, isLoading: false, isError: false, error: null, refetch: vi.fn(async () => {}) }
-  state.fetchMyRooms.mockClear()
-  state.deleteMyRoom.mockClear()
-  state.openEditor.mockClear()
-  state.editingRoom = null
 })
 afterEach(cleanup)
 
@@ -191,34 +176,6 @@ describe('태그 펼치기', () => {
   })
 })
 
-describe('내 합주실 대화상자의 동작', () => {
-  beforeEach(() => {
-    state.user = { id: 'u1' }
-  })
-
-  it('설정은 그 방의 편집을 열고, 삭제는 그 방을 지우고, 다시 읽기는 내 방 목록을 다시 읽는다', () => {
-    show()
-    fireEvent.click(button('내 합주실'))
-    state.fetchMyRooms.mockClear()
-    fireEvent.click(button('내 방 설정'))
-    expect(state.openEditor).toHaveBeenCalledWith(MINE)
-    fireEvent.click(button('내 방 삭제'))
-    expect(state.deleteMyRoom).toHaveBeenCalledWith('room-mine')
-    fireEvent.click(button('내 방 다시 읽기'))
-    expect(state.fetchMyRooms).toHaveBeenCalledTimes(1)
-  })
-
-  it('편집 중인 방이 있을 때만 편집 대화상자를 그린다 — 편집 훅은 내 사용자와 내 방 목록 고치기에 이어져 있다', () => {
-    const { unmount } = show()
-    expect(screen.queryByRole('dialog', { name: '방 편집' })).toBeNull()
-    expect(state.editorArgs).toEqual(['u1', state.patchMyRoom])
-    unmount()
-    state.editingRoom = MINE
-    show()
-    expect(screen.getByRole('dialog', { name: '방 편집' }).textContent).toBe('room-mine')
-  })
-})
-
 describe('로그인이 필요한 버튼', () => {
   it('로그인 전: 새 합주실 만들기는 로그인 화면으로 가고, 로그인 뒤 만들기 화면으로 돌아오게 한다', () => {
     show()
@@ -226,11 +183,13 @@ describe('로그인이 필요한 버튼', () => {
     expect(where()).toEqual({ pathname: '/auth', state: { from: '/rooms/create' } })
   })
 
-  it('로그인 전: 내 합주실은 로그인 화면으로 가고, 대화상자를 열거나 목록을 읽지 않는다', () => {
+  it('로그인 전: 내 합주실은 로그인 화면으로 가고, 대화상자를 열거나 그 조각을 받지 않는다', () => {
+    const before = state.loads
     show()
     fireEvent.click(button('내 합주실'))
     expect(where()).toEqual({ pathname: '/auth', state: { from: '/rooms' } })
-    expect(state.fetchMyRooms).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(state.loads).toBe(before)
   })
 
   it('로그인 후: 새 합주실 만들기는 만들기 화면으로 간다', () => {
@@ -240,21 +199,18 @@ describe('로그인이 필요한 버튼', () => {
     expect(where()).toEqual({ pathname: '/rooms/create', state: null })
   })
 
-  it('로그인 후: 내 합주실은 목록을 읽고 대화상자를 연다 — 닫기, 대화상자에서 만들기·입장도 이어진다', () => {
+  it('로그인 후: 내 합주실은 내 사용자의 대화상자를 연다 — 닫기, 대화상자에서 만들기도 이어진다', async () => {
     state.user = { id: 'u1' }
     show()
     expect(screen.queryByRole('dialog')).toBeNull()
     fireEvent.click(button('내 합주실'))
-    expect(state.fetchMyRooms).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('dialog', { name: '내가 만든 합주실' })).toBeTruthy()
+    expect((await screen.findByRole('dialog', { name: '내가 만든 합주실' })).textContent).toContain('u1')
     expect(where().pathname).toBe('/rooms')
 
     fireEvent.click(button('닫기'))
     expect(screen.queryByRole('dialog')).toBeNull()
 
     fireEvent.click(button('내 합주실'))
-    fireEvent.click(button('내 방 입장'))
-    expect(where().pathname).toBe('/rooms/room-mine')
     fireEvent.click(button('대화상자에서 만들기'))
     expect(where().pathname).toBe('/rooms/create')
   })
