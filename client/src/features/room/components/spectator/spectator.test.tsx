@@ -62,7 +62,7 @@ vi.mock('../ReconnectBanner', () => ({ ReconnectBanner: () => <div data-testid="
 
 import { BroadcastCard } from './BroadcastCard'
 import { PerformerCards } from './PerformerCards'
-import { SpectatorRoom } from './SpectatorRoom'
+import { REQUEST_NOTICE_MS, SpectatorRoom } from './SpectatorRoom'
 import { broadcastStatus, roomMetaLine } from './spectatorModel'
 
 const ROOM: DetailRoom = {
@@ -103,6 +103,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.clearAllMocks()
 })
 
@@ -354,6 +355,35 @@ describe('SpectatorRoom 배선', () => {
     expect(screen.getByRole('alert').textContent).toContain('관람자로 내리지 못했습니다')
     fireEvent.click(screen.getByRole('button', { name: '안내 닫기' }))
     expect(spies.dismissHostActionError).toHaveBeenCalledTimes(1)
+  })
+
+  it('방장: 요청 알림은 정해진 시간 뒤 스스로 닫히고, 새 요청이 오면 그때부터 다시 센다 (#272 재리뷰 R-1)', () => {
+    vi.useFakeTimers()
+    const request = (oderId: string) => ({ oderId, nickname: '지호', instrument: 'vocal', timestamp: 1 })
+    const notify = (oderId: string) => store.patch('requests', (r) => ({ perform: { ...r.perform, notice: request(oderId) } }))
+    notify('v1')
+    renderRoom(true)
+    act(() => void vi.advanceTimersByTime(REQUEST_NOTICE_MS - 1000))
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
+    // 그 사이 다른 요청이 오면 처음부터 다시 센다
+    act(() => notify('v2'))
+    act(() => void vi.advanceTimersByTime(REQUEST_NOTICE_MS - 1))
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
+    act(() => void vi.advanceTimersByTime(1))
+    expect(spies.dismissRequestNotice).toHaveBeenCalledTimes(1)
+    // 알림이 지워진 뒤에는 더 부르지 않는다
+    act(() => store.patch('requests', (r) => ({ perform: { ...r.perform, notice: null } })))
+    act(() => void vi.advanceTimersByTime(REQUEST_NOTICE_MS * 2))
+    expect(spies.dismissRequestNotice).toHaveBeenCalledTimes(1)
+  })
+
+  it('방장이 아니면 요청 알림을 그리지도, 스스로 닫지도 않는다', () => {
+    vi.useFakeTimers()
+    store.patch('requests', (r) => ({ perform: { ...r.perform, notice: { oderId: 'v1', nickname: '지호', instrument: 'vocal', timestamp: 1 } } }))
+    renderRoom(false)
+    expect(screen.queryByText('지호님이 보컬 연주를 요청했어요')).toBeNull()
+    act(() => void vi.advanceTimersByTime(REQUEST_NOTICE_MS * 2))
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
   })
 
   it('설정 창은 폼이 열림 상태일 때 그린다', async () => {
