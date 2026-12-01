@@ -89,6 +89,17 @@ describe('EngineDiagnostics — 줄 그리기', () => {
     room.isPerforming = true
   })
 
+  it('관람 중에는 연주자 연결 줄을 그리지 않는다(엔진 피어가 없는데 "연결 중"으로 보이지 않게)', () => {
+    room.isPerforming = false
+    render(<EngineDiagnostics peers={[{ peerId: 'bob', name: '밥' }]} isHost={false} />)
+    expect(screen.queryByRole('list', { name: '연주자 연결' })).toBeNull()
+    expect(screen.queryByText(/밥/)).toBeNull()
+    cleanup()
+    room.isPerforming = true
+    render(<EngineDiagnostics peers={[{ peerId: 'bob', name: '밥' }]} isHost={false} />)
+    expect(screen.getByRole('list', { name: '연주자 연결' }).textContent).toBe('밥 연결 중 · 연결 정보 교환 중')
+  })
+
   it('연주자 연결 줄: 상태·RTT·지터·버퍼·손실·경로, 통계 전이면 교환 중, 실패면 안내', () => {
     room.engineStats = stats()
     const ps = { peerId: 'bob', state: 'connected', path: 'lan', rttMs: 12, jitterMs: 0.4, bufferMs: 5, lossPct: 0.25, late: 0, concealed: 0 } as PeerStats

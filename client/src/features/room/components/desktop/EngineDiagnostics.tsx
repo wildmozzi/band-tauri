@@ -38,7 +38,8 @@ export function EngineDiagnostics({ peers, isHost }: { peers: { peerId: string; 
         <p className={styles.empty}>{isPerforming ? '엔진 상태 확인 중' : '연주 중이 아니라 엔진 통계가 없습니다. 진단 자료는 지금도 내보낼 수 있습니다.'}</p>
       )}
 
-      {peers.length > 0 && (
+      {/* 연주자별 연결은 내 엔진이 그 연주자와 잇는 것이라 연주 중에만 뜻이 있다(관람 중에는 방송 믹스 하나만 받는다) */}
+      {isPerforming && peers.length > 0 && (
         <ul className={styles.lines} aria-label="연주자 연결">
           {peers.map(({ peerId, name }) => {
             const ps = peerEngineStats[peerId]
