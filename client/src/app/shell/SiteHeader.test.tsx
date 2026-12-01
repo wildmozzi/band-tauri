@@ -2,7 +2,7 @@
 // 사이트 머리글: 메뉴 목적지, 로그인·계정 영역, 좁은 머리글의 계정 메뉴 여닫기 — 역할·이름으로 찾는다
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { Link, MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { ROUTE_TABLE } from '../routeTable'
 import { isCurrentNav, NAV_LINKS } from './navLinks'
 import { SiteHeader, type SiteHeaderProps } from './SiteHeader'
@@ -22,14 +22,20 @@ const onOpenAudioSettings = vi.fn()
 const onSignOut = vi.fn()
 
 function Where() {
-  return <span data-testid="where">{useLocation().pathname}</span>
+  const navigate = useNavigate()
+  return (
+    <>
+      <span data-testid="where">{useLocation().pathname}</span>
+      <button onClick={() => navigate(-1)}>뒤로</button>
+    </>
+  )
 }
 function show(props: Partial<SiteHeaderProps> = {}, at = '/rooms') {
   onOpenAudioSettings.mockClear()
   onSignOut.mockClear()
   return render(
     <MemoryRouter initialEntries={[at]}>
-      <SiteHeader account={null} plan={<a href="/pricing">무료 플랜</a>} compact={false} onOpenAudioSettings={onOpenAudioSettings} onSignOut={onSignOut} {...props} />
+      <SiteHeader account={null} plan={<Link to="/pricing">무료 플랜</Link>} compact={false} onOpenAudioSettings={onOpenAudioSettings} onSignOut={onSignOut} {...props} />
       <Where />
     </MemoryRouter>,
   )
@@ -138,11 +144,42 @@ describe('좁은 머리글의 계정 메뉴', () => {
     expect(banner().queryByRole('button', { name: '로그아웃' })).toBeNull()
   })
 
-  it('프로필로 가면 닫힌다', () => {
+  it.each(['프로필', '무료 플랜'])('계정 메뉴의 "%s"로 가면 닫히고, 그 화면에 돌아와도 닫혀 있다', (name) => {
     show({ account: ACCOUNT, compact: true })
     fireEvent.click(accountButton())
-    fireEvent.click(accountMenu().getByRole('link', { name: '프로필' }))
-    expect(where()).toBe('/profile')
+    fireEvent.click(accountMenu().getByRole('link', { name }))
+    expect(where()).not.toBe('/rooms')
+    expect(accountButton().getAttribute('aria-expanded')).toBe('false')
+    expect(banner().queryByRole('button', { name: '로그아웃' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '뒤로' }))
+    expect(where()).toBe('/rooms')
+    expect(accountButton().getAttribute('aria-expanded')).toBe('false')
+    expect(banner().queryByRole('button', { name: '로그아웃' })).toBeNull()
+    // 다시 열 수 있다
+    fireEvent.click(accountButton())
+    expect(accountMenu().getByRole('button', { name: '로그아웃' })).toBeTruthy()
+  })
+
+  it('메뉴 안의 항목으로 화면을 옮기면 사라진 항목 대신 계정 메뉴 버튼이 포커스를 받는다', () => {
+    show({ account: ACCOUNT, compact: true })
+    fireEvent.click(accountButton())
+    const profile = accountMenu().getByRole('link', { name: '프로필' })
+    profile.focus()
+    fireEvent.click(profile)
+    expect(document.activeElement).toBe(accountButton())
+  })
+
+  it('Tab으로 머리글 밖에 나가면 닫히고, 머리글 안에서 옮겨 다니는 동안은 열려 있다', () => {
+    show({ account: ACCOUNT, compact: true })
+    fireEvent.click(accountButton())
+    const signOut = accountMenu().getByRole('button', { name: '로그아웃' })
+    fireEvent.blur(signOut, { relatedTarget: accountButton() })
+    expect(accountButton().getAttribute('aria-expanded')).toBe('true')
+    // 창을 바꿔 포커스가 어디로도 가지 않은 경우는 그대로 둔다
+    fireEvent.blur(signOut, { relatedTarget: null })
+    expect(accountButton().getAttribute('aria-expanded')).toBe('true')
+    fireEvent.blur(signOut, { relatedTarget: screen.getByRole('button', { name: '뒤로' }) })
     expect(accountButton().getAttribute('aria-expanded')).toBe('false')
   })
 
@@ -189,10 +226,11 @@ describe('좁은 머리글의 계정 메뉴', () => {
 })
 
 describe('옆으로 미는 메뉴', () => {
-  /** jsdom은 배치를 계산하지 않는다 — 목록의 보이는 폭과 항목의 자리를 정해 준다 */
-  function layout(visibleWidth: number) {
+  /** jsdom은 배치를 계산하지 않는다 — 목록의 보이는 폭(150)과 항목의 자리(60씩)를 정해 준다 */
+  function layout() {
     const spies = [
-      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(visibleWidth),
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(150),
+      vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(360),
       vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(60),
       vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) {
         return MENU.findIndex(([label]) => label === this.textContent) * 60
@@ -201,28 +239,42 @@ describe('옆으로 미는 메뉴', () => {
     return () => spies.forEach((spy) => spy.mockRestore())
   }
 
-  it('지금 화면의 항목이 가려져 있으면 그 항목이 보이게 민다, 보이면 그대로 둔다', () => {
-    const restore = layout(150)
-    // 보이는 폭 150: 처음에는 홈(0~60)·합주실(60~120)만 온전히 보인다
+  it('화면을 옮기면 지금 화면의 항목이 보이게 밀고(가장자리 흐림 28px 안쪽까지), 포커스가 간 항목도 들여온다', () => {
+    const restore = layout()
     show({ compact: true }, '/')
     const list = bar().getByRole('list')
     expect(list.scrollLeft).toBe(0)
-    // 보이는 항목으로 옮기면 밀지 않는다
+    // 흐림에 덮이지 않고 보이는 항목(60~120)으로 옮기면 밀지 않는다
     fireEvent.click(bar().getByRole('link', { name: '합주실' }))
     expect(list.scrollLeft).toBe(0)
-    // 오른쪽으로 가려진 항목(300~360)
+    // 오른쪽으로 가려진 항목(300~360): 오른쪽 끝 + 28이 보이는 폭의 끝에 온다
     fireEvent.click(bar().getByRole('link', { name: '노래방(데모)' }))
-    expect(list.scrollLeft).toBe(300)
-    // 왼쪽으로 가려진 항목(240~300)
-    fireEvent.click(bar().getByRole('link', { name: '커뮤니티' }))
-    expect(list.scrollLeft).toBe(240)
+    expect(list.scrollLeft).toBe(360 + 28 - 150)
+    // 포커스가 왼쪽으로 가려진 항목(120~180)에 가면 왼쪽 끝 − 28까지 민다
+    fireEvent.focus(bar().getByRole('link', { name: '녹음' }))
+    expect(list.scrollLeft).toBe(120 - 28)
     restore()
   })
 })
 
-it('머리글 높이를 --ui-nav-height로 알린다', () => {
+it('머리글 높이를 --ui-nav-height로 알리고, 높이가 바뀌면 다시 알린다', () => {
+  const observed: Array<{ el: Element; run: () => void }> = []
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly run: () => void) {}
+      observe(el: Element) {
+        observed.push({ el, run: this.run })
+      }
+      disconnect() {}
+    },
+  )
   const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(52)
   show()
   expect(document.documentElement.style.getPropertyValue('--ui-nav-height')).toBe('52px')
+  height.mockReturnValue(60)
+  observed.find((o) => o.el === screen.getByRole('banner'))!.run()
+  expect(document.documentElement.style.getPropertyValue('--ui-nav-height')).toBe('60px')
   height.mockRestore()
+  vi.unstubAllGlobals()
 })

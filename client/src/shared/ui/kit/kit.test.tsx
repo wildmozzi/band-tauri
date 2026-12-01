@@ -15,6 +15,7 @@ import {
   NumberField,
   Panel,
   Popover,
+  ScrollRow,
   Select,
   Slider,
   StatusDot,
@@ -957,6 +958,141 @@ describe('uiButtonClass (버튼 모양 링크)', () => {
     const plain = screen.getByRole('link', { name: '기본' })
     expect(plain.classList.contains(buttonStyles.secondary)).toBe(true)
     expect([buttonStyles.sm, buttonStyles.xs, buttonStyles.touch].some((c) => plain.classList.contains(c))).toBe(false)
+  })
+})
+
+describe('ScrollRow', () => {
+  /** jsdom은 배치를 계산하지 않는다 — 줄의 보이는 폭 100, 내용 폭 300, 항목은 60씩 */
+  let width = 100
+  const observers: Array<() => void> = []
+  beforeEach(() => {
+    width = 100
+    observers.length = 0
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width)
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(300)
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(60)
+    vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) {
+      return Number(this.dataset.index ?? 0) * 60
+    })
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly run: () => void) {}
+        observe() {
+          observers.push(this.run)
+        }
+        disconnect() {}
+      },
+    )
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  const items = (pressed: number) =>
+    [0, 1, 2, 3, 4].map((i) => (
+      <button key={i} data-index={i} aria-pressed={i === pressed}>
+        항목 {i}
+      </button>
+    ))
+  const row = () => screen.getByRole('group', { name: '줄' })
+  const scrollTo = (left: number) => {
+    row().scrollLeft = left
+    fireEvent.scroll(row())
+  }
+  const more = () => [row().hasAttribute('data-more-start'), row().hasAttribute('data-more-end')]
+
+  it('가려진 것이 있는 쪽에만 표시를 단다 — 밀면 따라 바뀐다', () => {
+    render(
+      <ScrollRow role="group" aria-label="줄" current="0">
+        {items(0)}
+      </ScrollRow>,
+    )
+    expect(more()).toEqual([false, true])
+    scrollTo(80)
+    expect(more()).toEqual([true, true])
+    scrollTo(200)
+    expect(more()).toEqual([true, false])
+  })
+
+  it('폭이 넉넉하면 표시가 없다', () => {
+    width = 300
+    render(
+      <ScrollRow role="group" aria-label="줄">
+        {items(0)}
+      </ScrollRow>,
+    )
+    expect(more()).toEqual([false, false])
+  })
+
+  it('고른 항목이 바뀌면 흐림(28px) 안쪽까지 들여온다 — 오른쪽·왼쪽, 보이는 항목은 그대로', () => {
+    const { rerender } = render(
+      <ScrollRow role="group" aria-label="줄" current="0">
+        {items(0)}
+      </ScrollRow>,
+    )
+    expect(row().scrollLeft).toBe(0)
+    // 항목 3(180~240): 오른쪽 끝 + 28이 보이는 폭 끝에
+    rerender(
+      <ScrollRow role="group" aria-label="줄" current="3">
+        {items(3)}
+      </ScrollRow>,
+    )
+    expect(row().scrollLeft).toBe(240 + 28 - 100)
+    expect(more()).toEqual([true, true])
+    // 항목 1(60~120): 왼쪽 끝 − 28까지
+    rerender(
+      <ScrollRow role="group" aria-label="줄" current="1">
+        {items(1)}
+      </ScrollRow>,
+    )
+    expect(row().scrollLeft).toBe(60 - 28)
+  })
+
+  it('포커스가 간 항목을 들여온다 — 맨 앞 항목은 0까지', () => {
+    render(
+      <ScrollRow role="group" aria-label="줄" current="0">
+        {items(0)}
+      </ScrollRow>,
+    )
+    fireEvent.focus(screen.getByRole('button', { name: '항목 4' }))
+    expect(row().scrollLeft).toBe(300 + 28 - 100)
+    fireEvent.focus(screen.getByRole('button', { name: '항목 0' }))
+    expect(row().scrollLeft).toBe(0)
+  })
+
+  it('줄의 폭이 바뀌면(화면 회전) 고른 항목을 다시 들여오고 표시를 다시 잰다', () => {
+    width = 300
+    render(
+      <ScrollRow role="group" aria-label="줄" current="3">
+        {items(3)}
+      </ScrollRow>,
+    )
+    expect(row().scrollLeft).toBe(0)
+    width = 100
+    act(() => observers.forEach((run) => run()))
+    expect(row().scrollLeft).toBe(240 + 28 - 100)
+    expect(more()).toEqual([true, true])
+  })
+
+  it('as로 목록(ul)을 그리고, 쓰는 쪽의 onScroll·onFocus·클래스도 그대로 불린다', () => {
+    const onScroll = vi.fn()
+    const onFocus = vi.fn()
+    render(
+      <ScrollRow as="ul" className="mine" aria-label="목록" onScroll={onScroll} onFocus={onFocus}>
+        <li>
+          <a href="/x">링크</a>
+        </li>
+      </ScrollRow>,
+    )
+    const list = screen.getByRole('list', { name: '목록' })
+    expect(list.tagName).toBe('UL')
+    expect(list.classList.contains('mine')).toBe(true)
+    fireEvent.scroll(list)
+    fireEvent.focus(screen.getByRole('link', { name: '링크' }))
+    expect(onScroll).toHaveBeenCalledTimes(1)
+    expect(onFocus).toHaveBeenCalledTimes(1)
   })
 })
 

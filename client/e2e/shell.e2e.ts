@@ -95,6 +95,24 @@ test.describe('미리보기', () => {
     await expect(jazz.getByText('세션구함', { exact: true })).toHaveCount(0)
   })
 
+  test('휴대폰: 태그 "+N"은 보이는 크기보다 넓은 44px 자리로 눌린다 — 조금 빗나가도 방에 들어가지 않는다 (#275 리뷰 M-3)', async ({ page }) => {
+    await page.setViewportSize(PHONE)
+    await open(page, 'screen=rooms&user=guest')
+    const row = roomRows(page).filter({ hasText: '재즈 스탠더드 연습' })
+    const more = row.getByRole('button', { name: '태그 2개 더 보기' })
+    const box = (await more.boundingBox())!
+    const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    // 가운데에서 위·아래·왼쪽·오른쪽으로 21px 떨어진 자리(44px 상자의 가장자리 안쪽)가 모두 이 버튼이다
+    for (const [dx, dy] of [[0, 0], [0, -21], [0, 21], [-21, 0], [21, 0]]) {
+      const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('aria-label') ?? null, [center.x + dx, center.y + dy])
+      expect(hit, `(${dx}, ${dy})`).toBe('태그 2개 더 보기')
+    }
+    // 버튼 위쪽 가장자리 밖 8px을 눌러도 태그가 펼쳐지고 방으로 가지 않는다
+    await page.mouse.click(center.x, box.y - 8)
+    await expect(row.getByText('세션구함', { exact: true })).toBeVisible()
+    await expect(page).toHaveURL(/\/dev\/shell\?/)
+  })
+
   test('로그인한 사용자: 머리글에 계정 항목, 홈에 내 플랜 상태', async ({ page }) => {
     await page.setViewportSize(PC)
     await open(page, 'screen=home&user=member')

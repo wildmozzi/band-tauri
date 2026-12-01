@@ -10,7 +10,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 import { ALICE, BOB, BOB_COMMENT, GUITAR_POST, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
-import { accountMenuButton, genreButton, menuLinks, roomRow, roomRows, siteHeader } from './screens'
+import { accountMenuButton, genreButton, mainNav, menuLinks, roomRow, roomRows, siteHeader } from './screens'
 import { expect, test } from './test'
 
 /** 1×1 PNG (글 작성 이미지 미리보기) */
@@ -162,9 +162,8 @@ test.describe('좁은 화면: 관람 화면', () => {
       expect(box.height, '채팅 칸 높이').toBeLessThanOrEqual(vp.height * 0.75)
       const scroll = await log.evaluate(el => ({ content: el.scrollHeight, shown: el.clientHeight, top: el.scrollTop }))
       expect(scroll.content, '글 영역은 안쪽에서 스크롤된다').toBeGreaterThan(scroll.shown)
-      // 입력창을 화면에 들이면 새 글도 같이 보인다. 화면 가운데로 들인다 — 머리글이 한 줄이 된 뒤로 입력창이 처음부터 화면 끝에 거의 다 보여,
-      // scrollIntoViewIfNeeded는 정수 px만큼만 움직여 소수점 아래(0.2px)가 화면 밖에 남는다
-      await chat.getByRole('textbox', { name: '메시지' }).evaluate(el => el.scrollIntoView({ block: 'center' }))
+      // 입력창을 화면에 들이면 새 글도 같이 보인다
+      await chat.getByRole('textbox', { name: '메시지' }).scrollIntoViewIfNeeded()
       await expect(chat.getByRole('textbox', { name: '메시지' })).toBeInViewport({ ratio: 1 })
       await expect(chat.getByRole('button', { name: '전송' })).toBeInViewport({ ratio: 1 })
       await expect(newest).toBeInViewport({ ratio: 1 })
@@ -192,6 +191,28 @@ test.describe('좁은 화면: 관람 화면', () => {
       await expectTouchTargets(dialog.getByRole('button', { name: '닫기' }), '모달 닫기')
     })
   })
+
+  // 사이트 머리글이 한 줄(52px)이 된 뒤로 휴대폰에서도 채팅 칸의 아래 끝(입력창·로그인 안내)이 스크롤 없이 보인다 (#275 리뷰 L-2).
+  // 방장은 머리글 버튼이 두 줄이 되고 방 소개가 길면 내용이 늘어나므로, 관람자와 한 줄짜리 방 소개(ROCK_ROOM)를 기준으로 본다
+  for (const who of ['비로그인 관람자', '로그인한 관람자'] as const) {
+    test(`휴대폰 첫 화면: ${who}의 채팅 칸 아래 끝이 스크롤 없이 화면 안에 있다`, async ({ page, mock }) => {
+      if (who === '로그인한 관람자') await mock.loginAs(BOB)
+      mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
+      await page.setViewportSize({ width: 390, height: 780 })
+      await page.goto(`/rooms/${ROCK_ROOM.id}`)
+      await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
+      const chat = page.getByRole('complementary', { name: '채팅' })
+      const entry = who === '로그인한 관람자' ? chat.getByRole('textbox', { name: '메시지' }) : chat.getByRole('link', { name: '로그인' })
+      await eachViewport(page, [{ width: 390, height: 780 }, { width: 360, height: 780 }, { width: 390, height: 844 }], async vp => {
+        // 연결 중 안내 줄이 사라진 뒤의 배치를 본다. 아래로 4px 이상 남는다(소수점 아래로 걸치는 값이 아니다)
+        await expect.poll(async () => (await entry.boundingBox())!.y + (await entry.boundingBox())!.height, { message: '입력 자리의 아래 끝' }).toBeLessThanOrEqual(vp.height - 4)
+        expect(await page.evaluate(() => window.scrollY), '스크롤하지 않았다').toBe(0)
+        await expect(entry).toBeInViewport({ ratio: 1 })
+        const header = (await siteHeader(page).boundingBox())!
+        expect(header.y, '머리글이 화면 맨 위에 있다').toBe(0)
+      })
+    })
+  }
 
   test('태블릿 가로(1024px)에서도 채팅이 보인다', async ({ page, mock }) => {
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
@@ -511,5 +532,94 @@ test.describe('좁은 화면: 방장 관람자로 내리기 44px (P3-24 후속)'
       await expectTouchTargets(card.getByRole('alertdialog').getByRole('button'), '내리기 확인')
       expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
     })
+  })
+})
+
+test.describe('좁은 화면: 옆으로 미는 줄과 계정 메뉴 (#275 리뷰 M-1·M-2)', () => {
+  /** 줄의 [왼쪽, 오른쪽]에 가려진 것이 있다는 표시 */
+  const edges = (row: Locator) => row.evaluate(el => [el.hasAttribute('data-more-start'), el.hasAttribute('data-more-end')])
+  /** 항목이 줄의 보이는 폭 안에 온전히 들어와 있는가 */
+  async function expectInside(item: Locator, row: Locator, what: string) {
+    const [i, r] = [(await item.boundingBox())!, (await row.boundingBox())!]
+    expect(i.x, `${what} 왼쪽`).toBeGreaterThanOrEqual(r.x - 0.5)
+    expect(i.x + i.width, `${what} 오른쪽`).toBeLessThanOrEqual(r.x + r.width + 0.5)
+  }
+
+  test('주 메뉴: 가려진 쪽 가장자리를 흐려 더 있음을 알리고, 포커스가 간 항목과 화면을 돌린 뒤의 지금 항목을 들여온다', async ({ page }) => {
+    await page.setViewportSize(PHONES[1])
+    await page.goto('/rooms')
+    await expect(roomRows(page).first()).toBeVisible()
+    const row = mainNav(page).getByRole('list')
+    const link = (name: string) => menuLinks(page).filter({ hasText: name })
+    // 글자 폭에 따라 우연히 잘려 보이는 것에 기대지 않는다 — 가려진 항목이 있으면 그쪽 끝이 흐려진다
+    for (const width of [360, 390, 412, 480, 600, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      // 320px은 지금 화면(합주실) 항목을 들이느라 조금 밀려 왼쪽에도 가려진 것이 생긴다 — 그때는 왼쪽도 흐려진다
+      await expect.poll(() => edges(row), { message: `${width}px 가장자리 표시` }).toEqual([width === 320, true])
+      await expectInside(link('합주실'), row, `${width}px 지금 화면 항목`)
+      const mask = await row.evaluate(el => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage)
+      expect(mask, `${width}px 흐림`).toContain('linear-gradient')
+    }
+
+    // 일부만 보이던 항목에 포커스가 가면 줄 안으로 들어온다(글자와 포커스 선이 잘리지 않는다)
+    await page.setViewportSize(PHONES[1])
+    await link('Mix Lab').focus()
+    await expectInside(link('Mix Lab'), row, 'Mix Lab')
+    await expect.poll(() => edges(row)).toEqual([true, true])
+    await link('노래방(데모)').focus()
+    await expectInside(link('노래방(데모)'), row, '노래방(데모)')
+    await expect.poll(() => edges(row)).toEqual([true, false])
+    await link('홈').focus()
+    await expectInside(link('홈'), row, '홈')
+    await expect.poll(() => edges(row)).toEqual([false, true])
+
+    // 가로로 들었다가 세로로 돌려도(둘 다 좁은 머리글) 지금 화면의 항목이 보이는 곳에 있다
+    await page.setViewportSize({ width: 844, height: 390 })
+    await link('커뮤니티').click()
+    await expect(page).toHaveURL(/\/community$/)
+    await expect(page.getByRole('link', { name: GUITAR_POST.title }).first()).toBeVisible()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect.poll(async () => {
+      const [i, r] = [(await link('커뮤니티').boundingBox())!, (await row.boundingBox())!]
+      return i.x >= r.x - 0.5 && i.x + i.width <= r.x + r.width + 0.5
+    }, { message: '돌린 뒤 지금 화면 항목이 줄 안에 있다' }).toBe(true)
+    expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
+  })
+
+  test('장르 고르기: 가려진 쪽 가장자리를 흐리고, 고른 장르는 보이는 곳에 있다', async ({ page }) => {
+    await page.setViewportSize(PHONES[1])
+    await page.goto('/rooms')
+    await expect(roomRows(page).first()).toBeVisible()
+    const row = page.getByRole('group', { name: '장르' })
+    await expect.poll(() => edges(row)).toEqual([false, true])
+    await genreButton(page, '기타').click()
+    await expectInside(genreButton(page, '기타'), row, '기타')
+    await expect.poll(() => edges(row)).toEqual([true, false])
+    await genreButton(page, '클래식').focus()
+    await expectInside(genreButton(page, '클래식'), row, '클래식')
+    await expect.poll(() => edges(row)).toEqual([true, true])
+    // 넓은 화면은 여러 줄로 감싸므로 가려진 것이 없다
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await expect.poll(() => edges(row)).toEqual([false, false])
+  })
+
+  test('계정 메뉴: 메뉴의 링크로 다른 화면에 갔다가 뒤로 돌아와도 닫혀 있다', async ({ page, mock }) => {
+    await mock.loginAs(ALICE)
+    await page.setViewportSize(PHONES[0])
+    await page.goto('/rooms')
+    await expect(roomRows(page).first()).toBeVisible()
+    const header = siteHeader(page)
+    await accountMenuButton(page).click()
+    await header.getByRole('link', { name: '무료 플랜' }).click()
+    await expect(page).toHaveURL(/\/pricing$/)
+    await expect(page.getByRole('heading', { level: 1, name: '합주의 새로운 경험을 시작하세요' })).toBeVisible()
+    await expect(header.getByRole('button', { name: '로그아웃' })).toHaveCount(0)
+    await page.goBack()
+    await expect(page).toHaveURL(/\/rooms$/)
+    await expect(roomRows(page).first()).toBeVisible()
+    await expect(accountMenuButton(page)).toHaveAttribute('aria-expanded', 'false')
+    await expect(header.getByRole('button', { name: '로그아웃' })).toHaveCount(0)
+    // 목록을 가리지 않는다 — 첫 줄을 바로 누를 수 있다
+    await expect(roomRows(page).first().getByRole('link')).toBeInViewport()
   })
 })

@@ -22,28 +22,44 @@ const ROOMS = [
   dbRoom({ id: 'room-jazz', title: '재즈 스탠다드 세션', genre: '재즈' }),
   dbRoom({ id: 'room-private', title: '비공개 팝 합주', genre: '팝', is_private: true }),
 ]
+const LOCKED = dbRoom({ id: 'room-locked', title: '잠긴 정기 합주', status: 'locked' })
+const TAGGED = dbRoom({ id: 'room-tagged', title: '태그 많은 방', tags: ['초보환영', '경력자', '세션구함', '정기모임', '녹음가능'] })
+const MINE = { id: 'room-mine' }
 
 const state = vi.hoisted(() => ({
   user: null as { id: string } | null,
   rooms: { data: undefined as unknown, isLoading: false, isError: false, error: null as unknown, refetch: vi.fn(async () => {}) },
   fetchMyRooms: vi.fn(async () => {}),
+  deleteMyRoom: vi.fn(),
+  patchMyRoom: vi.fn(),
+  openEditor: vi.fn(),
+  editingRoom: null as { id: string } | null,
+  editorArgs: [] as unknown[],
 }))
 vi.mock('../auth', () => ({ useAuth: () => ({ user: state.user }) }))
 vi.mock('./queries', () => ({ useRoomsQuery: () => state.rooms }))
 vi.mock('./useMyRooms', () => ({
-  useMyRooms: (userId: string | undefined) => ({ myRooms: [], myRoomsLoading: false, myRoomsError: false, fetchMyRooms: state.fetchMyRooms, deleteMyRoom: vi.fn(), patchMyRoom: vi.fn(), userId }),
+  useMyRooms: () => ({ myRooms: [], myRoomsLoading: false, myRoomsError: false, fetchMyRooms: state.fetchMyRooms, deleteMyRoom: state.deleteMyRoom, patchMyRoom: state.patchMyRoom }),
 }))
-vi.mock('./useRoomEditor', () => ({ useRoomEditor: () => ({ editingRoom: null, openEditor: vi.fn() }) }))
+vi.mock('./useRoomEditor', () => ({
+  useRoomEditor: (...args: unknown[]) => {
+    state.editorArgs = args
+    return { editingRoom: state.editingRoom, openEditor: state.openEditor }
+  },
+}))
 vi.mock('./MyRoomsModal', () => ({
-  MyRoomsModal: ({ onClose, onCreateRoom, onEnter }: { onClose: () => void; onCreateRoom: () => void; onEnter: (roomId: string) => void }) => (
+  MyRoomsModal: (props: { onClose: () => void; onCreateRoom: () => void; onEnter: (roomId: string) => void; onEdit: (room: unknown) => void; onDelete: (roomId: string) => void; onRetry: () => void }) => (
     <div role="dialog" aria-label="내가 만든 합주실">
-      <button onClick={onClose}>닫기</button>
-      <button onClick={onCreateRoom}>대화상자에서 만들기</button>
-      <button onClick={() => onEnter('room-mine')}>내 방 입장</button>
+      <button onClick={props.onClose}>닫기</button>
+      <button onClick={props.onCreateRoom}>대화상자에서 만들기</button>
+      <button onClick={() => props.onEnter('room-mine')}>내 방 입장</button>
+      <button onClick={() => props.onEdit(MINE)}>내 방 설정</button>
+      <button onClick={() => props.onDelete('room-mine')}>내 방 삭제</button>
+      <button onClick={props.onRetry}>내 방 다시 읽기</button>
     </div>
   ),
 }))
-vi.mock('./RoomEditModal', () => ({ RoomEditModal: () => null }))
+vi.mock('./RoomEditModal', () => ({ RoomEditModal: ({ editor }: { editor: { editingRoom: { id: string } } }) => <div role="dialog" aria-label="방 편집">{editor.editingRoom.id}</div> }))
 
 function Where() {
   const { pathname, state: from } = useLocation()
@@ -65,6 +81,9 @@ beforeEach(() => {
   state.user = null
   state.rooms = { data: ROOMS, isLoading: false, isError: false, error: null, refetch: vi.fn(async () => {}) }
   state.fetchMyRooms.mockClear()
+  state.deleteMyRoom.mockClear()
+  state.openEditor.mockClear()
+  state.editingRoom = null
 })
 afterEach(cleanup)
 
@@ -132,6 +151,71 @@ describe('들어가기', () => {
     fireEvent.change(screen.getByRole('textbox', { name: '방 코드 또는 초대 링크' }), { target: { value: 'aaaaaaaa-0000-4000-8000-000000000004' } })
     fireEvent.click(button('입장'))
     expect(where().pathname).toBe('/rooms/aaaaaaaa-0000-4000-8000-000000000004')
+  })
+})
+
+describe('로그인 상태가 목록에 닿는다', () => {
+  beforeEach(() => {
+    state.rooms.data = [...ROOMS, LOCKED]
+  })
+
+  it('로그인 전: 잠긴 방은 로그인 화면으로 가며 돌아올 방을 넘기고, 로그인 안내가 보인다', () => {
+    show()
+    expect(screen.getByRole('link', { name: '로그인' }).getAttribute('href')).toBe('/auth')
+    fireEvent.click(screen.getByRole('link', { name: '잠긴 정기 합주' }))
+    expect(where()).toEqual({ pathname: '/auth', state: { from: '/rooms/room-locked' } })
+  })
+
+  it('로그인 후: 잠긴 방도 그 방으로 가고, 로그인 안내가 없다', () => {
+    state.user = { id: 'u1' }
+    show()
+    expect(screen.queryByRole('link', { name: '로그인' })).toBeNull()
+    fireEvent.click(screen.getByRole('link', { name: '잠긴 정기 합주' }))
+    expect(where()).toEqual({ pathname: '/rooms/room-locked', state: null })
+  })
+})
+
+describe('태그 펼치기', () => {
+  it('"+N"을 누르면 그 방의 숨은 태그가 보이고 방으로 들어가지 않는다, 다른 곳을 누르면 접힌다', () => {
+    state.rooms.data = [...ROOMS, TAGGED]
+    show()
+    expect(screen.queryByText('녹음가능')).toBeNull()
+    fireEvent.click(button('태그 2개 더 보기'))
+    expect(screen.getByText('정기모임')).toBeTruthy()
+    expect(screen.getByText('녹음가능')).toBeTruthy()
+    expect(button('태그 접기').getAttribute('aria-expanded')).toBe('true')
+    expect(where().pathname).toBe('/rooms')
+    fireEvent.click(document.body)
+    expect(screen.queryByText('녹음가능')).toBeNull()
+    expect(button('태그 2개 더 보기').getAttribute('aria-expanded')).toBe('false')
+  })
+})
+
+describe('내 합주실 대화상자의 동작', () => {
+  beforeEach(() => {
+    state.user = { id: 'u1' }
+  })
+
+  it('설정은 그 방의 편집을 열고, 삭제는 그 방을 지우고, 다시 읽기는 내 방 목록을 다시 읽는다', () => {
+    show()
+    fireEvent.click(button('내 합주실'))
+    state.fetchMyRooms.mockClear()
+    fireEvent.click(button('내 방 설정'))
+    expect(state.openEditor).toHaveBeenCalledWith(MINE)
+    fireEvent.click(button('내 방 삭제'))
+    expect(state.deleteMyRoom).toHaveBeenCalledWith('room-mine')
+    fireEvent.click(button('내 방 다시 읽기'))
+    expect(state.fetchMyRooms).toHaveBeenCalledTimes(1)
+  })
+
+  it('편집 중인 방이 있을 때만 편집 대화상자를 그린다 — 편집 훅은 내 사용자와 내 방 목록 고치기에 이어져 있다', () => {
+    const { unmount } = show()
+    expect(screen.queryByRole('dialog', { name: '방 편집' })).toBeNull()
+    expect(state.editorArgs).toEqual(['u1', state.patchMyRoom])
+    unmount()
+    state.editingRoom = MINE
+    show()
+    expect(screen.getByRole('dialog', { name: '방 편집' }).textContent).toBe('room-mine')
   })
 })
 

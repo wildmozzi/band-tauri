@@ -1,6 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { Avatar, IconButton, UiButton, uiButtonClass, uiFocusRing, uiText } from '../../shared/ui/kit/core'
+import { Avatar, IconButton, ScrollRow, UiButton, uiButtonClass, uiFocusRing, uiText } from '../../shared/ui/kit/core'
 import { cx } from '../../shared/ui/cx'
 import { SERVICE_NAME } from '../../shared/lib/brand'
 import { isCurrentNav, NAV_LINKS } from './navLinks'
@@ -40,43 +40,49 @@ function useReportHeight(ref: { readonly current: HTMLElement | null }) {
 /**
  * 사이트 머리글(웹·데스크톱 앱 공통) 한 줄: 서비스 이름 · 주 메뉴 · 오디오 설정 · 로그인 또는 계정.
  * 그리기만 한다 — 로그인 상태·오디오 설정 창·좁은 폭 판정은 Navigation이 넘긴다.
- * 폭이 좁아도 한 줄(52px)이다: 주 메뉴는 그 자리에서 옆으로 밀고(CSS), 계정 항목은 계정 메뉴 버튼 아래에 펼친다(compact).
+ * 폭이 좁아도 한 줄(52px)이다: 주 메뉴는 그 자리에서 옆으로 밀고(kit ScrollRow), 계정 항목은 계정 메뉴 버튼 아래에 펼친다(compact).
  */
 export function SiteHeader({ account, plan, compact, onOpenAudioSettings, onSignOut }: SiteHeaderProps) {
   const { pathname } = useLocation()
   const headerRef = useRef<HTMLElement | null>(null)
-  const linksRef = useRef<HTMLUListElement | null>(null)
   const accountButtonRef = useRef<HTMLButtonElement | null>(null)
   const menuId = useId()
-  // 계정 메뉴는 연 화면에서만 열려 있다 — 다른 화면으로 가면 닫힌다
-  const [menuPath, setMenuPath] = useState<string | null>(null)
-  const menuOpen = compact && account != null && menuPath === pathname
-  const closeMenu = () => setMenuPath(null)
+  const [menuWanted, setMenuWanted] = useState(false)
+  const menuOpen = menuWanted && compact && account != null
+  const closeMenu = () => setMenuWanted(false)
+  // 화면을 옮기면 계정 메뉴를 닫는다 — 그 화면에 돌아와도 닫혀 있다
+  const [seenPath, setSeenPath] = useState(pathname)
+  if (seenPath !== pathname) {
+    setSeenPath(pathname)
+    setMenuWanted(false)
+  }
   useReportHeight(headerRef)
-
-  // 옆으로 미는 메뉴에서 지금 화면의 항목이 가려져 있으면 보이는 곳으로 민다(가로로만 — 페이지는 움직이지 않는다)
-  useEffect(() => {
-    const list = linksRef.current
-    const current = list?.querySelector<HTMLElement>('[aria-current="page"]')
-    if (!list || !current) return
-    const hidden = current.offsetLeft < list.scrollLeft || current.offsetLeft + current.offsetWidth > list.scrollLeft + list.clientWidth
-    if (hidden) list.scrollLeft = current.offsetLeft
-  }, [pathname, compact])
 
   // 계정 메뉴 밖을 누르면 닫는다
   useEffect(() => {
     if (!menuOpen) return
     const onPointerDown = (e: PointerEvent) => {
-      if (!headerRef.current?.contains(e.target as Node)) setMenuPath(null)
+      if (!headerRef.current?.contains(e.target as Node)) setMenuWanted(false)
     }
     document.addEventListener('pointerdown', onPointerDown)
     return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [menuOpen])
+
+  // 메뉴 안의 항목을 눌러 닫히면(화면 이동·로그아웃) 포커스가 있던 항목이 사라진다 — 메뉴를 연 버튼으로 돌려놓는다
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (wasOpen.current && !menuOpen && document.activeElement === document.body) accountButtonRef.current?.focus()
+    wasOpen.current = menuOpen
   }, [menuOpen])
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'Escape' || !menuOpen) return
     closeMenu()
     accountButtonRef.current?.focus()
+  }
+  // Tab으로 머리글 밖에 나가면 닫는다(포커스가 어디로도 가지 않는 경우 — 창 전환 — 는 그대로 둔다)
+  const onBlur = (e: FocusEvent) => {
+    if (menuOpen && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) closeMenu()
   }
 
   const signOut = (
@@ -86,7 +92,7 @@ export function SiteHeader({ account, plan, compact, onOpenAudioSettings, onSign
   )
 
   return (
-    <header ref={headerRef} className={cx(uiText, styles.header)} data-testid="app-header" onKeyDown={onKeyDown}>
+    <header ref={headerRef} className={cx(uiText, styles.header)} data-testid="app-header" onKeyDown={onKeyDown} onBlur={onBlur}>
       <nav aria-label="주요 메뉴" className={styles.bar}>
         <Link to="/" className={cx(uiFocusRing, styles.brand)}>
           <span className={styles.mark} aria-hidden="true">
@@ -97,7 +103,7 @@ export function SiteHeader({ account, plan, compact, onOpenAudioSettings, onSign
           <span className={styles.name}>{SERVICE_NAME}</span>
           <small className={styles.edition}>Web</small>
         </Link>
-        <ul ref={linksRef} className={styles.links}>
+        <ScrollRow as="ul" current={pathname} className={styles.links}>
           {NAV_LINKS.map((item) => (
             <li key={item.to}>
               <Link to={item.to} aria-current={isCurrentNav(pathname, item.to) ? 'page' : undefined} className={cx(uiFocusRing, styles.link)}>
@@ -105,7 +111,7 @@ export function SiteHeader({ account, plan, compact, onOpenAudioSettings, onSign
               </Link>
             </li>
           ))}
-        </ul>
+        </ScrollRow>
         <div className={styles.actions}>
           <IconButton touch icon="settings" aria-label="오디오 설정" onClick={onOpenAudioSettings} />
           {!account ? (
@@ -120,7 +126,7 @@ export function SiteHeader({ account, plan, compact, onOpenAudioSettings, onSign
               aria-label="계정 메뉴"
               aria-expanded={menuOpen}
               aria-controls={menuOpen ? menuId : undefined}
-              onClick={() => setMenuPath(menuOpen ? null : pathname)}
+              onClick={() => setMenuWanted(!menuOpen)}
             />
           ) : (
             <>
@@ -139,7 +145,7 @@ export function SiteHeader({ account, plan, compact, onOpenAudioSettings, onSign
       {menuOpen && (
         <div id={menuId} className={styles.accountMenu}>
           <p className={styles.menuEmail}>{account.email}</p>
-          <Link to="/profile" className={cx(uiFocusRing, styles.menuProfile)} onClick={closeMenu}>
+          <Link to="/profile" className={cx(uiFocusRing, styles.menuProfile)}>
             <Avatar size="sm" name={account.email} src={account.photoUrl} />
             프로필
           </Link>

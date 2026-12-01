@@ -4,9 +4,13 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
-import { OPEN_AUDIO_SETTINGS_EVENT, OPEN_LATENCY_MEASURE_EVENT } from '../../native/audioSettingsEvents'
+import { LATENCY_MEASURE_SECTION_ID, OPEN_AUDIO_SETTINGS_EVENT, OPEN_LATENCY_MEASURE_EVENT } from '../../native/audioSettingsEvents'
+import { loadUiFonts } from '../../shared/ui/kit/loadUiFonts'
 import { AppFrame } from './AppFrame'
 import { Navigation } from './Navigation'
+import { COMPACT_HEADER_QUERY } from './useCompactHeader'
+
+vi.mock('../../shared/ui/kit/loadUiFonts', () => ({ loadUiFonts: vi.fn(async () => {}) }))
 
 const auth = vi.hoisted(() => ({
   user: null as { id: string; email: string; app_metadata: Record<string, unknown> } | null,
@@ -20,6 +24,7 @@ vi.mock('../../features/settings', () => ({
   AudioSettings: ({ onClose }: { onClose: () => void }) => (
     <div role="dialog" aria-label="오디오 설정">
       <button onClick={onClose}>닫기</button>
+      <section id="latency-measure">지연 측정</section>
     </div>
   ),
 }))
@@ -92,7 +97,98 @@ describe('Navigation', () => {
   })
 })
 
+describe('Navigation: 합주실이 보내는 이벤트', () => {
+  it('지연 측정 열기는 창을 열고 지연 측정 절로 스크롤한다', async () => {
+    expect(LATENCY_MEASURE_SECTION_ID).toBe('latency-measure')
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    show()
+    act(() => void window.dispatchEvent(new Event(OPEN_LATENCY_MEASURE_EVENT)))
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' }))
+    expect(scrollIntoView.mock.contexts[0]).toBe(document.getElementById(LATENCY_MEASURE_SECTION_ID))
+  })
+
+  it('오디오 설정 열기는 창만 열고 스크롤하지 않는다', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    show()
+    act(() => void window.dispatchEvent(new Event(OPEN_AUDIO_SETTINGS_EVENT)))
+    expect(await screen.findByRole('dialog', { name: '오디오 설정' })).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it('화면에서 내려가면 두 이벤트를 더 듣지 않는다', () => {
+    const add = vi.spyOn(window, 'addEventListener')
+    const remove = vi.spyOn(window, 'removeEventListener')
+    const { unmount } = show()
+    const added = add.mock.calls.filter(([type]) => type === OPEN_LATENCY_MEASURE_EVENT || type === OPEN_AUDIO_SETTINGS_EVENT)
+    expect(added.map(([type]) => type).sort()).toEqual([OPEN_AUDIO_SETTINGS_EVENT, OPEN_LATENCY_MEASURE_EVENT].sort())
+    unmount()
+    for (const [type, listener] of added) expect(remove).toHaveBeenCalledWith(type, listener)
+    add.mockRestore()
+    remove.mockRestore()
+  })
+})
+
+describe('Navigation: 좁은 머리글 판정', () => {
+  /** 가짜 matchMedia: 폭 900px 이하인지와 그 변화를 알린다 */
+  function stubMedia(matches: boolean) {
+    const listeners = new Set<() => void>()
+    const list = {
+      matches,
+      addEventListener: (_: string, listener: () => void) => void listeners.add(listener),
+      removeEventListener: (_: string, listener: () => void) => void listeners.delete(listener),
+    }
+    const matchMedia = vi.fn(() => list)
+    vi.stubGlobal('matchMedia', matchMedia)
+    return {
+      matchMedia,
+      listeners,
+      set(next: boolean) {
+        list.matches = next
+        act(() => listeners.forEach((listener) => listener()))
+      },
+    }
+  }
+  beforeEach(() => {
+    auth.user = { id: 'u1', email: 'alice@example.com', app_metadata: {} }
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('폭 900px 이하이면 계정 항목을 계정 메뉴 버튼으로 접고, 넓어지면 줄에 놓는다', () => {
+    const media = stubMedia(true)
+    show()
+    expect(COMPACT_HEADER_QUERY).toBe('(max-width: 900px)')
+    expect(media.matchMedia).toHaveBeenCalledWith(COMPACT_HEADER_QUERY)
+    const banner = within(screen.getByRole('banner'))
+    expect(banner.getByRole('button', { name: '계정 메뉴' })).toBeTruthy()
+    expect(banner.queryByRole('button', { name: '로그아웃' })).toBeNull()
+
+    media.set(false)
+    expect(banner.queryByRole('button', { name: '계정 메뉴' })).toBeNull()
+    expect(banner.getByRole('button', { name: '로그아웃' })).toBeTruthy()
+
+    media.set(true)
+    expect(banner.getByRole('button', { name: '계정 메뉴' })).toBeTruthy()
+  })
+
+  it('화면에서 내려가면 폭 변화를 더 듣지 않는다', () => {
+    const media = stubMedia(false)
+    const { unmount } = show()
+    expect(media.listeners.size).toBe(1)
+    unmount()
+    expect(media.listeners.size).toBe(0)
+  })
+})
+
 describe('AppFrame', () => {
+  it('뜰 때 새 부품 글꼴을 받기 시작한다', () => {
+    vi.mocked(loadUiFonts).mockClear()
+    render(<AppFrame header={null}>화면</AppFrame>)
+    expect(loadUiFonts).toHaveBeenCalledTimes(1)
+  })
+
   it('머리글 · 본문(main) · 바닥글 순서로 놓는다', () => {
     render(<AppFrame header={<header>머리글</header>}>화면</AppFrame>)
     expect(screen.getByRole('main').textContent).toBe('화면')

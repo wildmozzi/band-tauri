@@ -11,6 +11,7 @@ import {
   NumberField,
   Panel,
   Popover,
+  ScrollRow,
   Select,
   Slider,
   StatusDot,
@@ -45,6 +46,7 @@ const SWATCHES = [
   'bg', 'panel', 'raised', 'line', 'edge', 'edge-strong', 'text', 'text-sub', 'text-faint', 'primary', 'primary-ink', 'accent', 'accent-ink',
   'sel-bg', 'sel-ink', 'ok', 'warn', 'bad', 'bad-ink', 'track', 'cap', 'cap-edge', 'hover', 'active',
 ]
+const GENRES = ['전체', '록', '재즈', '블루스', '클래식', '팝', '힙합', '일렉트로닉', '포크']
 const STRIPS = [
   { name: '도윤', db: '0 dB', value: 0.78, level: 0.64 },
   { name: '서연', db: '−3 dB', value: 0.68, level: 0.48 },
@@ -64,6 +66,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 export function UiPreview() {
   const [theme, setTheme] = useState<Theme>('dark')
   const [muted, setMuted] = useState(true)
+  const [genre, setGenre] = useState('재즈')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [note, setNote] = useState('매주 금요일 10시, 셔플 위주로 편하게 연주해요.')
   const [monitor, setMonitor] = useState<Monitor>('monitor')
@@ -170,6 +173,18 @@ export function UiPreview() {
               </li>
             ))}
           </ul>
+        </Section>
+
+        <Section title="옆으로 미는 줄">
+          <div className={styles.narrow}>
+            <ScrollRow role="group" aria-label="장르" current={genre}>
+              {GENRES.map((g) => (
+                <UiButton key={g} size="sm" variant="ghost" pressed={genre === g} onClick={() => setGenre(g)}>
+                  {g}
+                </UiButton>
+              ))}
+            </ScrollRow>
+          </div>
         </Section>
 
         <Section title="탭">

@@ -1,4 +1,4 @@
-/** 사이트 머리글의 주 메뉴. 경로는 routeTable.ts에 있는 것만 적는다(navLinks.test가 대조한다) */
+/** 사이트 머리글의 주 메뉴. 경로는 routeTable.ts에 있는 것만 적는다(SiteHeader.test가 대조한다) */
 export const NAV_LINKS = [
   { to: '/', label: '홈' },
   { to: '/rooms', label: '합주실' },

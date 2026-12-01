@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
+import tagStyles from '../../shared/ui/kit/Tag.module.css'
 import { PlanStatus } from './PlanStatus'
 import { PremiumContext, PLAN_LIMITS, type PremiumContextType, type UserPlan } from './usePremium'
 
@@ -34,6 +35,15 @@ describe('PlanStatus', () => {
     expect(screen.getAllByRole('link')).toHaveLength(1)
     fireEvent.click(screen.getByRole('link', { name }))
     expect(where()).toBe('/pricing')
+  })
+
+  it.each([
+    ['free', false],
+    ['standard', true],
+    ['pro', true],
+  ] as const)('유료 요금제만 강조색 이름표다 (%s)', (plan, accent) => {
+    show(plan, true)
+    expect(screen.getByRole('link').firstElementChild!.classList.contains(tagStyles.accent)).toBe(accent)
   })
 
   it('카드는 요금제 이름과 한도 셋을 적고, 업그레이드 링크는 요금제 화면으로 간다', () => {

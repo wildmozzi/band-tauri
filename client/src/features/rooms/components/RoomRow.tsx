@@ -33,8 +33,8 @@ export function RoomRowHead() {
 
 /**
  * 합주실 목록의 한 줄. 줄 어디를 눌러도 방으로 들어간다 — 방 이름 링크 하나가 줄 전체를 덮고(키보드·화면 낭독기에는 링크 하나),
- * 끝의 '입장'은 그 링크를 눈에 보이게 한 표시일 뿐이다. 값 앞의 이름(장르·상태·인원·참여)은 넓은 화면에서는 목록 머리줄이 대신 보여 주고
- * 화면 낭독기에만 읽힌다.
+ * 끝의 '입장'은 그 링크를 눈에 보이게 한 표시일 뿐이다. 값 앞의 이름(장르·상태·인원·참여)은 화면 낭독기에만 읽힌다 — 눈에는 넓은 화면은
+ * 목록 머리줄이, 좁은 화면은 값 뒤의 단위('명', '참여')가 무엇인지 알린다.
  */
 export function RoomRow({ room, signedIn, tagsExpanded, onToggleTags }: RoomRowProps) {
   const target = roomEntryTarget(room, signedIn)
@@ -102,12 +102,18 @@ export function RoomRow({ room, signedIn, tagsExpanded, onToggleTags }: RoomRowP
         <span className={styles.cell}>
           <span className={styles.cellLabel}>인원</span>
           <span>
-            {room.musicians}/{room.capacity}
+            <span>
+              {room.musicians}/{room.capacity}
+            </span>
+            <span className={styles.unit}>명</span>
           </span>
         </span>
         <span className={styles.cell}>
           <span className={styles.cellLabel}>참여</span>
-          <span>{room.freeJoin ? '자유' : '승인'}</span>
+          <span>
+            <span>{room.freeJoin ? '자유' : '승인'}</span>
+            <span className={styles.unit}> 참여</span>
+          </span>
         </span>
       </div>
 

@@ -1,6 +1,6 @@
 /*
  * 합주실 목록의 머리줄과 한 줄. 넓은 화면: 방(이름·소개·태그) | 장르 | 상태 | 인원 | 참여 | 입장 — 머리줄과 줄이 같은 칸(.columns)을 쓴다.
- * 좁은 화면(폭 768px 이하): 머리줄 없이, 방 내용 아래에 값들을 한 줄로 늘어놓고 입장 표시를 오른쪽에 둔다.
+ * 좁은 화면(폭 768px 이하): 머리줄 없이, 방 내용 아래에 값들을 이름 없이 한 줄로 늘어놓고(단위로 뜻을 알린다) 입장 표시를 오른쪽에 둔다.
  */
 .columns {
   display: grid;
@@ -127,7 +127,7 @@
   white-space: nowrap;
 }
 
-/* 화면 낭독기에만 읽힌다(넓은 화면은 목록 머리줄이 보여 준다) */
+/* 값의 이름 — 화면 낭독기에만 읽힌다(눈에는 넓은 화면은 목록 머리줄이, 좁은 화면은 단위가 알린다) */
 .cellLabel {
   position: absolute;
   overflow: hidden;
@@ -135,6 +135,11 @@
   width: 1px;
   height: 1px;
   white-space: nowrap;
+}
+
+/* 좁은 화면에서만 보이는 단위('명', '참여') */
+.unit {
+  display: none;
 }
 
 .locked {
@@ -176,13 +181,15 @@
     min-width: 0;
   }
 
-  .cellLabel {
-    position: static;
-    overflow: visible;
-    clip-path: none;
-    width: auto;
-    height: auto;
-    color: var(--ui-text-faint);
+  .unit {
+    display: inline;
+  }
+
+  /* 보이는 크기(28×20px)는 두고 누르는 자리만 44px로 넓힌다(버튼 테두리 안쪽 기준이라 13·9px) — 둘레가 방으로 들어가는 링크라 빗나가면 방에 들어간다 */
+  .moreTags::after {
+    position: absolute;
+    inset: -13px -9px;
+    content: '';
   }
 }
 

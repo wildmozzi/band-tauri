@@ -141,11 +141,29 @@ describe('목록의 줄', () => {
   it('받은 순서대로 방 이름·소개·장르·상태·인원·참여 방식을 적는다', () => {
     show()
     expect(list().getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['금요일 밤 록 잼', '재즈 스탠다드 세션', '정기 합주'])
-    const values = (title: string) => ['장르', '상태', '인원', '참여'].map((label) => row(title).getByText(label, { exact: true }).nextElementSibling?.textContent)
+    const values = (title: string) => ['장르', '상태', '인원', '참여'].map((label) => row(title).getAllByText(label, { exact: true })[0].nextElementSibling?.textContent)
     expect(row('금요일 밤 록 잼').getByText('하드록 커버 위주로 놀아요')).toBeTruthy()
-    expect(values('금요일 밤 록 잼')).toEqual(['록', '입장 가능', '2/6', '자유'])
-    expect(values('재즈 스탠다드 세션')).toEqual(['재즈', '녹음 중', '1/4', '승인'])
-    expect(values('정기 합주')).toEqual(['록', '잠김', '2/6', '승인'])
+    expect(values('금요일 밤 록 잼')).toEqual(['록', '입장 가능', '2/6명', '자유 참여'])
+    expect(values('재즈 스탠다드 세션')).toEqual(['재즈', '녹음 중', '1/4명', '승인 참여'])
+    expect(values('정기 합주')).toEqual(['록', '잠김', '2/6명', '승인 참여'])
+  })
+
+  it('상태는 색만이 아니라 모양으로도 가른다: 입장 가능은 초록 점, 녹음 중은 빨간 점, 잠김은 점 대신 자물쇠', () => {
+    show()
+    const status = (title: string) => row(title).getByText('상태', { exact: true }).nextElementSibling!
+    expect(status('금요일 밤 록 잼').querySelector('[data-status]')?.getAttribute('data-status')).toBe('ok')
+    expect(status('재즈 스탠다드 세션').querySelector('[data-status]')?.getAttribute('data-status')).toBe('bad')
+    expect(status('정기 합주').querySelector('[data-status]')).toBeNull()
+    expect(status('정기 합주').querySelector('svg')).toBeTruthy()
+  })
+
+  it('끝의 입장 표시는 장식이다(화면 낭독기에 읽히지 않는다) — 잠긴 방은 "초대 필요"', () => {
+    show()
+    const marker = (title: string) => row(title).getByText(/^(입장|초대 필요)$/)
+    expect(marker('금요일 밤 록 잼').textContent).toBe('입장')
+    expect(marker('재즈 스탠다드 세션').textContent).toBe('입장')
+    expect(marker('정기 합주').textContent).toBe('초대 필요')
+    for (const title of ['금요일 밤 록 잼', '정기 합주']) expect(marker(title).getAttribute('aria-hidden')).toBe('true')
   })
 
   it('비밀번호 방만 자물쇠 표시가 방 이름 링크에 붙는다', () => {

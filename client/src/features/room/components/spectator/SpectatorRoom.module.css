@@ -135,7 +135,7 @@
 @media (max-width: 768px), (max-height: 540px) {
   .layout {
     flex-direction: column;
-    gap: 14px;
+    gap: 10px;
     height: auto;
     min-height: calc(100vh - var(--ui-nav-height));
     padding: 14px 16px 16px;
@@ -143,7 +143,7 @@
 
   .main {
     flex: none;
-    gap: 14px;
+    gap: 10px;
     overflow-y: visible;
   }
 
