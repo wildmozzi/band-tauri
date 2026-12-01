@@ -16,11 +16,6 @@
   transition: all 0.2s;
 }
 
-.mixer-channel.me {
-  background: var(--violet-500-a08);
-  border-color: var(--violet-500-a30);
-}
-
 .mixer-channel.muted {
   opacity: 0.5;
 }
@@ -61,14 +56,6 @@
   background: var(--red-400-a20);
 }
 
-.channel-info {
-  display: flex;
-  gap: 12px;
-  margin-bottom: 12px;
-  font-size: 0.75rem;
-  color: var(--text-muted);
-}
-
 /* 믹서 채널 레이턴시 표시 */
 .channel-latency {
   display: flex;
@@ -96,14 +83,6 @@
 .channel-latency .latency-text small {
   color: var(--text-muted);
   font-size: 0.65rem;
-}
-
-.channel-error {
-  padding: 8px;
-  background: var(--red-400-a10);
-  border-radius: var(--radius-sm);
-  font-size: 0.8rem;
-  color: var(--error);
 }
 
 .channel-controls {
@@ -143,13 +122,4 @@
   font-size: 0.8rem;
   font-weight: 500;
 }
-.engine-peer-stats .peer-relay-hint { color: var(--orange-400); }
 
-.engine-peer-stats {
-  font-size: 0.72rem;
-}
-
-/* 진단 줄 경고(P1-12b): 스레드 우선순위 등록 실패 등 */
-.mixer-channel .diag-warn {
-  color: var(--warning);
-}

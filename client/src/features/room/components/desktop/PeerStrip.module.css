@@ -1,0 +1,15 @@
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.warn {
+  color: var(--ui-warn);
+  font-weight: 600;
+}
+
+.bad {
+  color: var(--ui-bad);
+  font-weight: 600;
+}

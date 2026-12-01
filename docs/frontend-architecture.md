@@ -41,7 +41,7 @@
 
 왜 이 방향인가:
 - **native는 기능 아래에 있다.** 엔진 브릿지는 "합주실" 화면이 없어도 성립해야 하고(측정 도구·설정 화면·테스트에서도 쓴다), 엔진 계약이 바뀔 때 고칠 곳이 한 폴더로 모인다. 그래서 native는 React 없이 테스트 가능한 컨트롤러(클래스·순수 함수)를 중심에 두고, React 연결은 얇은 훅 하나(`useNativeSession`)로 끝낸다.
-- **데스크톱 전용 엔진 런타임은 지연 묶음(웹 관람 묶음 분리).** 연주 세션 본체(`performSession`·상태기계 `sessionLogic`)와 관람 방송(`mixBridge`)은 `native/nativeRuntime` 묶음에만 있고, `native/runtimeLoader`가 데스크톱 앱에서만 동적 import한다. 데스크톱 앱은 `main.tsx`에서 이 묶음을 받은 뒤 첫 그리기를 해 합주실이 처음부터 진짜 세션을 갖는다(연주 시작 경로·타이밍 불변). 웹은 받지 않고 시작한 적 없는 세션과 똑같이 동작하는 `idleSession`을 쓴다(같은지 `idleSession.test.ts`가 비교). 데스크톱에서 불러오기에 실패하면 엔진 없는 세션으로 시작하되 연주 시작 때 다시 불러와 성공하면 진짜 세션·방송으로 넘어간다(`DeferredPerformSession`), 다시 실패하면 앱 재시작 안내. 그래서 이 네 모듈은 그 묶음 밖에서 **값으로 정적 import하지 않는다**(`import type`은 괜찮다, `nativeSplit.test.ts`가 검사). 하위 의존까지 첫 화면 JS에 없는지와 첫 화면 JS gzip 상한은 e2e `bundle-budget.e2e.ts`가 빌드 산출물로 검사한다. 연주 중(데스크톱)에만 그리는 화면 조각(내 채널·공유 메트로놈·엔진 녹음·진단 줄 `features/room/components/performerUi`, 피어 에코 측정 `EchoMeasure`)도 같은 방식이다: `shared/lib/preloadable`로 JS만 지연 묶음에 두고 데스크톱 앱은 `main.tsx`에서 받아 둔 뒤 그린다(폴백 없이 바로 그림). 그 CSS는 cascade 순서를 지키려고 첫 묶음 예전 자리에서 그대로 import한다. 웹·데스크톱이 같이 쓰는 신호 해석·문구는 `performSignals`, 방송 담당 선정은 `broadcastLogic`에 둔다. `performSignals`는 웹 첫 묶음에 통째로 실리므로(다른 묶음이 쓰는 export는 지워지지 않는다) **웹에서도 필요한 것만** 둔다: 데스크톱 연주 중에만 나오는 문구(키 충돌, 장치 분실·드라이버 리셋 재시작 결과)는 `native/performMessages`(`performSession`만 import — nativeRuntime 묶음), 설정 화면 테스트 모니터의 리셋 문구·대기·반복 상한은 `native/testMonitorReset`(`AudioSettingsContext`가 리셋 요청을 볼 때 동적 import)에 둔다. 루프백 보정값 저장소 `native/loopbackOffsetStore`도 데스크톱 전용이라 지연 묶음만 값으로 import한다 — 첫 화면 코드(`Navigation`)가 쓰는 이벤트 이름은 `native/audioSettingsEvents`에 있고 `AudioSettingsContext`는 동적 import한다(상수 두 개 때문에 모듈 전체가 웹 첫 묶음에 실려 있었다). 앱 업데이트 본체 `native/updater`(+ `@tauri-apps/plugin-updater`)도 데스크톱 전용이라 지연 묶음(배너 `UpdateNotice`·설정 화면)만 값으로 import한다 — 앱 루트는 `features/settings/UpdateNoticeGate`가 데스크톱에서만 배너를 동적 import하고(불러오기 실패면 null), 합주실의 방 참여 여부(연주 중 설치 보류)는 첫 화면용 `native/updaterGate`가 들고 있다가 본체가 로드될 때 넘긴다. 합주실 믹서의 진단 내보내기 `DiagnosticsExport`는 `EchoMeasure`처럼 preloadable(웹은 공개 API에서 먼저 null). 모두 #263·#266, `nativeSplit.test.ts`·e2e `bundle-budget`이 검사한다.
+- **데스크톱 전용 엔진 런타임은 지연 묶음(웹 관람 묶음 분리).** 연주 세션 본체(`performSession`·상태기계 `sessionLogic`)와 관람 방송(`mixBridge`)은 `native/nativeRuntime` 묶음에만 있고, `native/runtimeLoader`가 데스크톱 앱에서만 동적 import한다. 데스크톱 앱은 `main.tsx`에서 이 묶음을 받은 뒤 첫 그리기를 해 합주실이 처음부터 진짜 세션을 갖는다(연주 시작 경로·타이밍 불변). 웹은 받지 않고 시작한 적 없는 세션과 똑같이 동작하는 `idleSession`을 쓴다(같은지 `idleSession.test.ts`가 비교). 데스크톱에서 불러오기에 실패하면 엔진 없는 세션으로 시작하되 연주 시작 때 다시 불러와 성공하면 진짜 세션·방송으로 넘어간다(`DeferredPerformSession`), 다시 실패하면 앱 재시작 안내. 그래서 이 네 모듈은 그 묶음 밖에서 **값으로 정적 import하지 않는다**(`import type`은 괜찮다, `nativeSplit.test.ts`가 검사). 하위 의존까지 첫 화면 JS에 없는지와 첫 화면 JS gzip 상한은 e2e `bundle-budget.e2e.ts`가 빌드 산출물로 검사한다. 데스크톱 앱 합주실 화면(`features/room/components/desktop/DesktopRoom` — `desktopRoomLoader`)과 연주 중에만 그리는 조각(내 채널·공유 메트로놈·엔진 녹음·엔진 진단 `desktop/performerUi` — `performerUiLoader`, 에코 측정 `EchoMeasure`)도 같은 방식이다: `shared/lib/preloadable`로 지연 묶음에 두고 데스크톱 앱은 `main.tsx`에서 받아 둔 뒤 그린다(폴백 없이 바로 그림). 화면과 연주자 조각은 따로 받는다 — 조각 묶음을 못 받아도 화면은 돌고 그 자리에만 "다시 시도"가 뜬다. 스타일은 CSS Modules라 지연 CSS로 같이 가고(옛 CSS처럼 묶음 순서에 기대지 않는다), 데스크톱 앱만 쓰는 순수 함수(엔진·피어 진단 글 `desktop/engineText`·`engineDiagLines`, 믹서 표시 `mixerModel`)도 `desktop/`에 둔다 — 웹과 같이 쓰는 모듈(`roomDetailModel`)에 두면 웹 첫 묶음에 실린다. 지연 화면을 정적으로 import하는 곳이 하나라도 생기면(예: 미리보기) 그 코드가 첫 화면과 함께 쓰는 묶음으로 올라가므로 항상 로더로 받는다. 웹·데스크톱이 같이 쓰는 신호 해석·문구는 `performSignals`, 방송 담당 선정은 `broadcastLogic`에 둔다. `performSignals`는 웹 첫 묶음에 통째로 실리므로(다른 묶음이 쓰는 export는 지워지지 않는다) **웹에서도 필요한 것만** 둔다: 데스크톱 연주 중에만 나오는 문구(키 충돌, 장치 분실·드라이버 리셋 재시작 결과)는 `native/performMessages`(`performSession`만 import — nativeRuntime 묶음), 설정 화면 테스트 모니터의 리셋 문구·대기·반복 상한은 `native/testMonitorReset`(`AudioSettingsContext`가 리셋 요청을 볼 때 동적 import)에 둔다. 루프백 보정값 저장소 `native/loopbackOffsetStore`도 데스크톱 전용이라 지연 묶음만 값으로 import한다 — 첫 화면 코드(`Navigation`)가 쓰는 이벤트 이름은 `native/audioSettingsEvents`에 있고 `AudioSettingsContext`는 동적 import한다(상수 두 개 때문에 모듈 전체가 웹 첫 묶음에 실려 있었다). 앱 업데이트 본체 `native/updater`(+ `@tauri-apps/plugin-updater`)도 데스크톱 전용이라 지연 묶음(배너 `UpdateNotice`·설정 화면)만 값으로 import한다 — 앱 루트는 `features/settings/UpdateNoticeGate`가 데스크톱에서만 배너를 동적 import하고(불러오기 실패면 null), 합주실의 방 참여 여부(연주 중 설치 보류)는 첫 화면용 `native/updaterGate`가 들고 있다가 본체가 로드될 때 넘긴다. 합주실 엔진 진단의 진단 내보내기 버튼 `DiagnosticsExportButton`은 `EchoMeasure`처럼 preloadable(설정 화면의 절 `DiagnosticsExport`는 설정 지연 묶음이 직접 import). 모두 #263·#266, `nativeSplit.test.ts`·e2e `bundle-budget`이 검사한다.
 - **shared는 맨 아래.** shared가 기능을 알면 "공용"이 아니다. 기능 하나만 쓰는 코드는 shared로 올리지 않는다(쓰는 곳이 둘이 된 뒤에 올린다).
 - **기능끼리는 공개 API(`index.ts`)로만.** 내부 파일 이름·구조를 바꿔도 다른 기능이 깨지지 않는다. 기능 간 의존은 **비순환**이어야 한다(순환이면 둘 중 하나의 책임이 잘못 나뉜 것).
 
@@ -53,10 +53,12 @@ client/src/
 ├─ app/                     App.tsx, routes.tsx, routeTable.ts, pageTitle.ts, queryClient.ts,
 │                           Navigation.tsx(앱 셸), NotFound.tsx, App.css·index.css(전역 스타일), dev/(부품 미리보기 — 개발·e2e 빌드만)
 ├─ features/
-│  ├─ room/                 합주실 안(라이브 세션): 상세 화면·연주자/믹서/채팅 패널·미니 플레이어
+│  ├─ room/                 합주실 안(라이브 세션): 입구(RoomDetail — 방 정보·입장·화면 고르기)·데스크톱 앱 화면·웹 관람 화면·채팅·미니 플레이어
 │  │  ├─ state/             RoomSessionStore·signalReducer·RoomProvider(디스패처)·선택자 훅(roomHooks)·미디어 훅(시그널링·관람 수신·웹 믹서·녹음)
-│  │  ├─ components/        화면 조각(패널·모달)
-│  │  └─ hooks/             화면 전용 훅(입장/퇴장·방장 동작·설정 폼 등)
+│  │  ├─ components/        화면 조각(웹 관람 화면 WebRoom과 그 패널, 모달, 안내 띠, 채팅 RoomChat)
+│  │  │  └─ desktop/        데스크톱 앱 합주실 화면(아래 "데스크톱 앱 합주실 화면") — 지연 묶음
+│  │  ├─ hooks/             화면 전용 훅(입장/퇴장·방장 동작·설정 폼·메트로놈 조작·엔진 녹음 등)
+│  │  └─ dev/               합주실 미리보기(/dev/room — 개발·e2e 빌드만)
 │  ├─ rooms/                방 카탈로그: 목록·만들기·내 방 관리, 방 모델·서버 상태(조회/수정/삭제), 입장 규칙(비밀번호·코드·초대 링크)
 │  ├─ auth/                 로그인 세션(AuthProvider·useAuth·useRequireAuth)·로그인 화면, 사용자 프로필 데이터(profiles 테이블 query·프로필 사진 URL `profilePhotoOf`)
 │  ├─ settings/             오디오 장치 설정(AudioSettingsProvider)·지연/에코 측정·진단 내보내기·개발 서버 대상·앱 업데이트 알림·설정 화면
@@ -71,7 +73,7 @@ client/src/
 └─ shared/
    ├─ ui/                   Button·Card·Badge·Field·Modal·cx, 디자인 토큰(tokens.css), DesktopDownloadButton
    │  └─ kit/               새 디자인 부품(UI 개편, 5절)
-   ├─ lib/                  supabaseClient, apiUrl·authHeaders, brand, devServerTarget, theme(테마 전환), webrtcAudio, database.types
+   ├─ lib/                  supabaseClient, apiUrl·authHeaders, brand, devServerTarget, theme(테마 전환), appChrome(앱 틀 숨김 요청), preloadable, webrtcAudio, database.types
    └─ test/                 테스트 도우미(queryWrapper, supabaseMock) — 테스트에서만 import
 ```
 
@@ -137,7 +139,7 @@ client/src/
 - **시그널링**: 한 WS 연결(`useSignaling`)이 모든 방 메시지를 받는다. 디스패처는 엔진 세션(`session.handleSignal`)에 먼저 주고, 거기서 처리하지 않은 메시지를 순수 함수 `reduceRoomSignal`이 채팅 → 참여·악기 변경 요청 → 입장 오류 → 참가자/WebRTC 순으로 처리한다. 핸들러는 ref로 넘겨 WS 재연결 없이 최신 클로저를 쓴다.
 - **엔진 세션**(앱 연주자): `PerformSession`이 엔진 시작·descriptor 교환·피어 추가/제거·릴레이 토큰·재연결을 소유한다. 연주자끼리는 WebRTC를 쓰지 않는다.
 - **관람 방송**: 연주자 중 한 명(`selectBroadcaster`)의 앱이 엔진 믹스를 관람자에게 WebRTC로 보낸다. 관람자(웹·앱)는 offer에 answer만 한다(`useViewerAudio`).
-- **녹음**: 연주 중이면 엔진 믹스(`MixSource` lease), 관람 중이면 웹 믹서 출력. 엔진 파일 녹음(멀티트랙)은 `NativeRecordingControl`이 엔진 커맨드로 직접.
+- **녹음**: 연주 중이면 엔진 믹스(`MixSource` lease), 관람 중이면 웹 믹서 출력. 엔진 파일 녹음(멀티트랙)은 `hooks/useEngineRecording`(화면 `desktop/EngineRecording`)이 엔진 커맨드로 직접.
 
 ### 방 상태: React 밖 스토어 + 선택 구독 (P3-2 ②)
 
@@ -164,6 +166,7 @@ client/src/
 | `useRoomRequests` | 연주 참여·악기 변경 요청 + 승인/거절/요청/취소 | 요청 |
 | `useRoomRecording` | 브라우저 녹음 상태·목록·시간 + 시작/정지/삭제 | 녹음 상태, 녹음 중 1초 |
 | `useMiniPlayer` | 미니 플레이어 모드 + 진입/복귀/종료 | 화면 이동 |
+| `useRoomLevel(peerId, paint)` | 그 연주자(null이면 전체 출력)의 레벨이 바뀔 때마다 `paint`를 부른다 — 구독만 하고 React 상태를 거치지 않는다(kit `Meter`의 `ref.set`에 잇는다) | 다시 그리지 않는다 |
 | `useReconnectBanner` | 재연결 안내 띠 종류(`none`·`reconnecting`·`gave-up`·`replaced`, 순수 선택자 `selectReconnectBanner`)와 엔진 오디오 유지 여부 + 다시 입장 | 방 안에서 끊김·복구·포기 |
 
 `useRoom()`(전부 한 객체)은 없앤다 — 다시 생기면 전체 리렌더가 돌아온다.
@@ -180,8 +183,27 @@ client/src/
   - 테마: `shared/lib/theme`(`ThemeController`)가 첫 그리기 전에 `<html data-theme>`를 정한다. 화면을 다 옮길 때까지 `THEME_ROLLOUT_COMPLETE=false`라 항상 다크. 다른 `--ui-*`에서 파생되는 토큰은 다크·라이트 두 블록에 다시 적는다.
   - 자주 바뀌는 레벨은 `Meter`의 `ref.set()`으로 그린다(리렌더 없음). 세로 `Slider`는 Chromium 119+·Firefox 120+·Safari 17.4+라 데스크톱 앱 믹서에만 쓴다.
   - 글꼴(IBM Plex Sans KR)은 자체 호스팅이다 — 선언은 지연 CSS 묶음(`loadUiFonts`), 파일은 쓰인 글자 조각만 받는다(`vite/uiFonts.ts`). 외부 글꼴 요청 금지(CSP).
-  - 모양 확인은 개발 서버의 `/dev/ui`(`app/dev/UiPreview`, e2e 빌드에도 있고 운영 빌드에는 없다). 부품을 바꾸면 여기에 상태를 더하고 `e2e/ui-preview` 기준 이미지를 갱신한다.
+  - 모양 확인은 개발 서버의 `/dev/ui`(`app/dev/UiPreview`, e2e 빌드에도 있고 운영 빌드에는 없다). 부품을 바꾸면 여기에 상태를 더하고 `e2e/ui-preview` 기준 이미지를 갱신한다. 옮긴 화면은 엔진·서버 없이 가짜 상태로 그리는 미리보기를 둔다 — 데스크톱 앱 합주실은 `/dev/room?view=performer|member|viewer&theme=dark|light`(`features/room/dev/RoomPreview`, 기준 이미지 `e2e/desktop-room`).
 - **CSS는 그 화면 옆에(옛 화면).** 디자인 토큰(`shared/ui/tokens.css`)과 전역 스타일(`app/App.css`, `app/index.css`)만 밖에 둔다. 지금 앱은 모든 화면을 즉시 import하므로 CSS가 한 번들로 합쳐지고, **파일 사이 우선순위는 import 순서(모듈 방문 순서)를 따른다.** 같은 선택자를 두 파일에서 정의하지 말 것(③ 후속 정리 대상).
+
+### 데스크톱 앱 합주실 화면 (`features/room/components/desktop`, UI 개편 2단계)
+
+창 하나에 다 들어가는 화면이다(설계 크기 960×600, 창 최소 800×600). 창 전체를 쓰므로 앱 내비게이션·바닥글은 숨긴다(`shared/lib/appChrome` — 화면이 요청하고 `app/App`이 구독한다. 다른 화면으로는 머리글의 "합주실 목록으로"로 나가고 세션은 미니 플레이어로 이어진다).
+
+```
+RoomHeader      방 이름 · "연주자 n/6, 관람 m명" · (방장) RequestsPopover · 방 정보 · 방 설정 · 오디오 설정 · 나가기
+├ 왼쪽 188px    MetronomeSection(연주 중) · EngineRecording(연주 중) / BroadcastRecording(관람 중)
+├ 가운데        MixerHead(믹서 이름 + ParticipationControl) · 안내 줄(ParticipationNotices·EchoRequests)
+│               · MixerStrips(MyStrip · PeerStrip×n · 빈자리 · [관람 중: BroadcastStrip] · MasterStrip) · 방 소개 · AudioStatusBar("자세히" → EngineDiagnostics)
+└ 오른쪽 240px  RoomChat
+```
+
+- **모양과 동작을 나눈다.** 컴포넌트는 `state/roomHooks`의 선택 구독 훅으로 읽고 그리기만 한다. 조작 흐름·지역 상태는 `hooks/`(연주 참여 `usePerformControls`, 메트로놈 `useMetronomeControls`, 엔진 녹음 `useEngineRecording`, 거절 사유 `useRejectPicker`), 표시용 계산은 순수 함수(`mixerModel`·`engineText`·`engineDiagLines`·`earLatency`)에 둔다.
+- **채널 스트립은 틀 하나**(`ChannelStrip`: 아바타·이름·보조 글·페이더·음량·패닝·버튼·맨 아래 줄)에 종류별 내용만 끼운다. 줄마다 높이가 정해져 있어 내용이 빠져도 옆 스트립과 맞고, 남는 높이는 페이더 줄만 갖는다. 나중에 탭(관객 PA)은 `MixerHead`의 제목 자리에, 사진·레벨은 스트립의 아바타·페이더 자리에 들어간다.
+- **높이 배분은 가운데 칸의 grid 한 줄**(`DesktopRoom.module.css`): 믹서 `minmax(258px, 428px)`, 방 소개 `minmax(0, 1fr)`. 창이 낮아지면 방 소개가 먼저 사라지고 그다음 페이더가 줄어든다. 높이 420px·폭 780px 아래에서만 페이지가 스크롤된다(`e2e/desktop-room`이 검사).
+- **레벨 막대는 다시 그리지 않는다**: `LevelMeter`가 `useRoomLevel`로 스토어를 직접 구독해 `Meter.set()`을 부른다.
+- **연주 중에만 그리는 조각**(MyStrip·MetronomeSection·EngineRecording·EngineDiagnostics)은 `performerUi` 묶음, 나머지는 `DesktopRoom` 묶음이다(1절).
+- 아직 옛 디자인인 것: 모달(방 정보·방 설정·악기·녹음 목록·에코 측정), 안내 띠(재연결·장치), 입장 전 화면(불러오는 중·비밀번호) — 2단계의 뒤 PR에서 옮긴다.
 
 ### 스타일 규칙 (새 화면·옮긴 화면)
 
@@ -201,7 +223,7 @@ client/src/
 
 **제외 목록(`client/stylelint.legacy.js`) = 아직 안 옮긴 화면**
 - 옛 CSS를 파일 이름 하나씩 적은 목록이고 검사하지 않는다. 목록에 없는 CSS는 모두 검사하고, 목록에 있는데 파일이 없으면 lint가 실패한다. 줄이기만 한다: 도입 때의 목록(`stylelint.legacy-baseline.json`, 고치지 않는다)에 없는 이름을 더하면 실패한다.
-- 화면을 옮길 때: ① 새 화면을 kit + `*.module.css`로 만든다 → ② 옛 CSS 파일(과 import)을 지운다. 다른 화면이 아직 쓰는 규칙이 있으면 그 화면 것만 지운다 → ③ 지운 파일을 목록에서 뺀다. 첫 운영 화면을 옮기는 PR은 `e2e/build-safety`의 "새 부품을 쓰는 운영 화면이 없다" 검사도 지운다.
+- 화면을 옮길 때: ① 새 화면을 kit + `*.module.css`로 만든다 → ② 옛 CSS 파일(과 import)을 지운다. 다른 화면이 아직 쓰는 규칙이 있으면 그 화면 것만 지운다 → ③ 지운 파일을 목록에서 뺀다.
 
 **전역 CSS에 남겨도 되는 것** — 새 전역 CSS 파일은 만들 수 없다(`*.module.css`가 아니고 목록에도 없으면 실패).
 - `shared/ui/tokens.css`: 토큰 정의(1~3층 옛 토큰은 화면을 다 옮긴 뒤 지운다).

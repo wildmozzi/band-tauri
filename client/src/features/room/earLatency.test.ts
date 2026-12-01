@@ -5,7 +5,7 @@ import {
   earLatencyLevel,
   earLatencyTitleLines,
   estimateEarLatencyMs,
-  formatEarLatency,
+  earLatencyValueText,
   REMOTE_INPUT_SATURATED_MS,
 } from './earLatency'
 
@@ -36,14 +36,14 @@ describe('estimateEarLatencyMs (P2-8)', () => {
     expect(est.remoteFrameMs).toBeNull()
     // playoutMs에 출력 장치 버퍼가 이미 들어 있어 devicePeriodMs를 다시 더하지 않는다
     expect(est.outputMs).toBeNull()
-    expect(formatEarLatency(est)).toBe('귀까지 ≈ 17 ms')
+    expect(earLatencyValueText(est)).toBe('≈ 17 ms')
   })
 
   it('RTT null이면 추정 불가 → "—"', () => {
     const est = estimateEarLatencyMs(peer({ rttMs: null, playoutMs: 12 }), null)
     expect(est.totalMs).toBeNull()
     expect(earLatencyLevel(est.totalMs)).toBeNull()
-    expect(formatEarLatency(est)).toBe('귀까지 —')
+    expect(earLatencyValueText(est)).toBe('—')
     expect(earLatencyTitleLines(est)[0]).toContain('RTT 없음')
   })
 
@@ -51,7 +51,7 @@ describe('estimateEarLatencyMs (P2-8)', () => {
     const est = estimateEarLatencyMs(peer({ rttMs: 10, playoutMs: 0 }), { devicePeriodMs: 3 })
     expect(est.playing).toBe(false)
     expect(est.totalMs).toBeNull()
-    expect(formatEarLatency(est)).toBe('귀까지 —')
+    expect(earLatencyValueText(est)).toBe('—')
     expect(earLatencyTitleLines(est)[0]).toContain('재생 전')
   })
 
@@ -79,7 +79,7 @@ describe('estimateEarLatencyMs (P2-8)', () => {
     expect(est.remoteInputMs).toBeCloseTo(input)
     expect(est.totalMs).toBeCloseTo(total, 2)
     expect(est.approx).toBe(false)
-    expect(formatEarLatency(est)).toBe(`귀까지 ${Math.round(total)} ms`)
+    expect(earLatencyValueText(est)).toBe(`${Math.round(total)} ms`)
     const lines = earLatencyTitleLines(est)
     expect(lines[0]).not.toContain('≈')
     expect(lines.join('\n')).toContain(`상대 입력 버퍼: ${input.toFixed(1)}ms`)
@@ -93,7 +93,7 @@ describe('estimateEarLatencyMs (P2-8)', () => {
     const est = estimateEarLatencyMs(peer({ rttMs: 10, playoutMs: 12, ...over }), null)
     expect(est.totalMs).toBeCloseTo(total)
     expect(est.approx).toBe(true)
-    expect(formatEarLatency(est)).toBe(`귀까지 ≈ ${Math.round(total)} ms`)
+    expect(earLatencyValueText(est)).toBe(`≈ ${Math.round(total)} ms`)
     expect(earLatencyTitleLines(est).join('\n')).toContain('모름(생략)')
   })
 
@@ -111,7 +111,7 @@ describe('estimateEarLatencyMs (P2-8)', () => {
     expect(est.remoteInputSaturated).toBe(true)
     expect(est.approx).toBe(true)
     expect(est.totalMs).toBeCloseTo(5 + 65.535 + 5 + 12)
-    expect(formatEarLatency(est)).toBe('귀까지 ≈ 88 ms')
+    expect(earLatencyValueText(est)).toBe('≈ 88 ms')
     expect(earLatencyTitleLines(est).join('\n')).toContain('65.5ms 이상(보고 상한)')
     // f32를 거친 값(65.53500366)도 포화로 본다
     expect(estimateEarLatencyMs(peer({ playoutMs: 12, remoteFrameMs: 5, remoteInputBufferMs: Math.fround(65.535) }), null).remoteInputSaturated).toBe(true)

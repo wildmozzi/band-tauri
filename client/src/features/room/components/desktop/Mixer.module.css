@@ -1,0 +1,36 @@
+.head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--ui-line);
+  white-space: nowrap;
+}
+
+/* 지금은 믹서가 하나라 고른 탭 모양의 제목만 둔다 */
+.title {
+  margin: 0;
+  padding: 4px 10px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-sel-bg);
+  color: var(--ui-sel-ink);
+  font-size: var(--ui-fs-md);
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-text-sub);
+  text-overflow: ellipsis;
+}
+
+/* 높이는 화면 배치(DesktopRoom)가 정한다 — 줄어들면 스트립 안의 페이더가 줄어든다 */
+.strips {
+  display: flex;
+  min-height: 0;
+  border-bottom: 1px solid var(--ui-line);
+}

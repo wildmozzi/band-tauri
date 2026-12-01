@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { DiagnosticsExport } from './DiagnosticsExport'
+import { DiagnosticsExportButton } from './DiagnosticsExportButton'
 import { diagStatusText } from '../../native/diagFormat'
 
 describe('DiagnosticsExport', () => {
@@ -21,8 +22,8 @@ describe('DiagnosticsExport', () => {
   })
 
   it('취소와 에러를 구분한다', async () => {
-    render(<DiagnosticsExport available compact exportFn={() => Promise.resolve(null)} />)
-    fireEvent.click(screen.getByRole('button'))
+    render(<DiagnosticsExportButton exportFn={() => Promise.resolve(null)} />)
+    fireEvent.click(screen.getByRole('button', { name: '진단 내보내기' }))
     expect((await screen.findByRole('status')).textContent).toBe('저장을 취소했습니다.')
     cleanup()
     render(<DiagnosticsExport available exportFn={() => Promise.reject('진단 파일 저장 실패: 권한')} />)

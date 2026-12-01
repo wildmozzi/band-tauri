@@ -1,0 +1,30 @@
+/* 낮은 창에서도 화면 밖으로 나가지 않게 안쪽으로 스크롤한다(메뉴는 머리글·믹서 머리줄 아래 스트립 맨 위에서 열린다) */
+.menu {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  overflow-y: auto;
+  max-height: calc(100vh - 160px);
+}
+
+.hint,
+.details {
+  margin: 0;
+  font-size: var(--ui-fs-sm);
+  line-height: 1.5;
+}
+
+.hint {
+  color: var(--ui-warn);
+}
+
+/* 엔진 통계 줄(줄바꿈으로 나뉜 글) */
+.details {
+  color: var(--ui-text-sub);
+  white-space: pre-line;
+}
+
+.confirm {
+  align-self: stretch;
+}

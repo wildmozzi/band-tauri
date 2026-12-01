@@ -6,7 +6,6 @@
 .panel {
   position: absolute;
   z-index: 20;
-  top: calc(100% + 6px);
   width: max-content;
   min-width: 180px;
   max-width: min(320px, calc(100vw - 32px));
@@ -20,6 +19,14 @@
   line-height: 1.4;
   text-align: left;
   white-space: normal;
+}
+
+.below {
+  top: calc(100% + 6px);
+}
+
+.above {
+  bottom: calc(100% + 6px);
 }
 
 .start {

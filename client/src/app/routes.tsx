@@ -1,10 +1,10 @@
 import { lazy, type ComponentType, type ReactElement } from 'react'
 import type { RouteObject } from 'react-router-dom'
-import { ROUTE_TABLE, UI_PREVIEW_ROUTE, type RouteId } from './routeTable'
+import { ROOM_PREVIEW_ROUTE, ROUTE_TABLE, UI_PREVIEW_ROUTE, type RouteId } from './routeTable'
 import { Home } from '../features/home'
 import { Auth } from '../features/auth'
 import { Rooms, CreateRoom } from '../features/rooms'
-import { RoomDetail } from '../features/room'
+import { RoomDetail, loadRoomPreview } from '../features/room'
 import { AudioSettingsPage } from '../features/settings'
 import { Pricing, Payment, PaymentSuccess, PaymentFail } from '../features/payment'
 import { NotFound } from './NotFound'
@@ -31,6 +31,7 @@ const EditPost = lazyScreen(() => import('../features/community'), 'EditPost')
 const Profile = lazyScreen(() => import('../features/profile'), 'Profile')
 // 개발·e2e 빌드에서만. 조건을 여기 직접 쓴다 — 다른 모듈의 상수(routeTable에서 가져온 조건)를 거치면 접히지 않아 운영 빌드에 묶음이 남는다
 const UiPreview = import.meta.env.DEV || import.meta.env.VITE_UI_PREVIEW === 'true' ? lazyScreen(() => import('./dev/UiPreview'), 'UiPreview') : null
+const RoomPreview = import.meta.env.DEV || import.meta.env.VITE_UI_PREVIEW === 'true' ? lazyScreen(loadRoomPreview, 'RoomPreview') : null
 
 /** 라우트 id → 화면. 경로·제목은 routeTable.ts에만 적는다 (id가 빠지거나 남으면 타입 오류) */
 const ELEMENTS = {
@@ -58,4 +59,5 @@ const ELEMENTS = {
 export const APP_ROUTES: RouteObject[] = [
   ...ROUTE_TABLE.map(r => ({ path: r.path, element: ELEMENTS[r.id] })),
   ...(UiPreview ? [{ path: UI_PREVIEW_ROUTE.path, element: <UiPreview /> }] : []),
+  ...(RoomPreview ? [{ path: ROOM_PREVIEW_ROUTE.path, element: <RoomPreview /> }] : []),
 ]

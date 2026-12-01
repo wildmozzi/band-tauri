@@ -17,13 +17,15 @@ import { expect, test } from './test'
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 
-/** 연주자 전용 UI(performerUi·EchoMeasure 지연 묶음)의 고유 문자열 — 첫 화면 JS에 없어야 한다(CSS는 첫 묶음에 그대로 둔다) */
+/** 데스크톱 앱 합주실 화면(DesktopRoom)과 연주자 전용 UI(performerUi·EchoMeasure 지연 묶음)의 고유 문자열 — 첫 화면 JS에 없어야 한다 */
 const PERFORMER_UI_MARKERS: [chunk: RegExp, marker: string][] = [
-  [/^performerUi-.*\.js$/, 'metronome-panel'],
-  [/^performerUi-.*\.js$/, 'recording-folder'],
-  [/^performerUi-.*\.js$/, 'engine-local-stats'],
-  [/^EchoMeasure-.*\.js$/, 'echo-measure-btn'],
-  // 내 채널 진단 줄 문구(engineDiagFormat — 송신 큐·릴레이, #250): EngineDiagLines와 함께 지연 묶음에만
+  [/^DesktopRoom-.*\.js$/, '메트로놈과 녹음'],
+  [/^DesktopRoom-.*\.js$/, '내 귀에만 들리는 소리'],
+  [/^performerUi-.*\.js$/, '공유 메트로놈'],
+  [/^performerUi-.*\.js$/, '저장 폴더 확인 중'],
+  [/^performerUi-.*\.js$/, '마이크 끄기'],
+  [/^EchoMeasure-.*\.js$/, '에코 측정을 요청했습니다'],
+  // 엔진 진단 줄 문구(engineDiagFormat — 송신 큐·릴레이, #250): engineDiagLines와 함께 지연 묶음에만
   [/^performerUi-.*\.js$/, '송신 큐 p99'],
   [/^performerUi-.*\.js$/, '토큰 만료'],
   // 설정 화면 테스트 모니터의 드라이버 리셋 문구(testMonitorReset — AudioSettingsContext가 동적 import, #263 리뷰 M-1)
@@ -69,7 +71,7 @@ test('supabase-js의 storage·functions는 어느 JS 묶음에도 없다', () =>
   for (const marker of SUPABASE_EXCLUDED_MARKERS) expect(all.includes(marker), `${marker}가 번들에 실림`).toBe(false)
 })
 
-test('연주자 전용 UI는 첫 화면 JS에 없고 지연 묶음에만 있다', () => {
+test('데스크톱 앱 합주실 화면과 연주자 전용 UI는 첫 화면 JS에 없고 지연 묶음에만 있다', () => {
   const firstLoad = firstLoadScripts().map(read).join('\n')
   const assets = readdirSync(dist + 'assets')
   for (const [chunk, marker] of PERFORMER_UI_MARKERS) {

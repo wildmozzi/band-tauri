@@ -140,11 +140,6 @@
   transition: all 0.2s;
 }
 
-.performer-item.me {
-  background: var(--violet-500-a10);
-  border: 1px solid var(--violet-500-a30);
-}
-
 .performer-item.active {
   background: var(--green-400-a10);
   border: 1px solid var(--green-400-a30);
@@ -215,41 +210,6 @@
     transform: translateY(-50%) scale(1);
   }
 }
-
-.monitoring-volume-slider {
-  width: 60px;
-  height: 4px;
-  -webkit-appearance: none;
-  appearance: none;
-  background: var(--white-a20);
-  border-radius: 2px;
-  cursor: pointer;
-}
-
-.monitoring-volume-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 12px;
-  height: 12px;
-  border-radius: var(--radius-round);
-  background: var(--accent);
-  cursor: pointer;
-  transition: transform 0.2s;
-}
-
-.monitoring-volume-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.2);
-}
-
-.monitoring-volume-slider::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
-  border-radius: var(--radius-round);
-  background: var(--accent);
-  border: none;
-  cursor: pointer;
-}
-
 .performer-item audio {
   display: none;
 }
@@ -263,17 +223,6 @@
   font-weight: 600;
   cursor: pointer;
   transition: all 0.2s;
-}
-
-.toggle-btn.viewer {
-  background: var(--white-a10);
-  color: var(--text-muted);
-  border: 1px solid var(--border);
-}
-
-.toggle-btn.viewer:hover {
-  background: var(--white-a15);
-  color: var(--white);
 }
 
 .cancel-request-btn {
@@ -606,41 +555,6 @@
   background: rgba(96, 165, 250, 0.15);
   color: var(--blue-400);
   white-space: nowrap;
-}
-
-.peer-state-badge {
-  display: inline-block;
-  margin-top: 2px;
-  padding: 1px 6px;
-  border-radius: var(--radius-md);
-  font-size: 0.7rem;
-  white-space: nowrap;
-  background: var(--gray-400-a15);
-  color: var(--gray-400);
-}
-.peer-state-badge.connected { background: var(--green-400-a15); color: var(--green-400); }
-.peer-state-badge.connecting { background: var(--yellow-400-a15); color: var(--yellow-400); }
-.peer-state-badge.reconnecting { background: rgba(251, 146, 60, 0.15); color: var(--orange-400); }
-.peer-state-badge.failed { background: var(--red-400-a15); color: var(--red-400); }
-
-.peer-failed-hint {
-  display: block;
-  margin-top: 2px;
-  font-size: 0.7rem;
-  color: var(--red-400);
-}
-
-/* 릴레이 경유(서버 경유 — 지연 증가) 안내 */
-.performer-info .peer-relay-hint {
-  display: block;
-  margin-top: 2px;
-  font-size: 0.7rem;
-  color: var(--orange-400);
-}
-
-.level-meter.mini {
-  margin-top: 4px;
-  max-width: 120px;
 }
 
 .download-link.disabled {

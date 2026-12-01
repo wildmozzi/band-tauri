@@ -22,7 +22,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       size={size}
       title={rest['aria-label']}
       className={cx(styles.iconOnly, className)}
-      icon={<Icon name={icon} size={size === 'sm' ? 16 : 20} />}
+      icon={<Icon name={icon} size={size === 'md' ? 20 : 16} />}
       {...rest}
     />
   )

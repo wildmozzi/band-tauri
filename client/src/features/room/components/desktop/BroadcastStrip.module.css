@@ -1,0 +1,10 @@
+.icon {
+  margin-top: 2px;
+  color: var(--ui-text-sub);
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

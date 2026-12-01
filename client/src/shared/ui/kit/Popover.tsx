@@ -39,19 +39,22 @@ export interface PopoverProps {
   trigger: (props: PopoverTriggerProps) => ReactNode
   /** 버튼의 어느 쪽 끝에 맞출지 */
   align?: 'start' | 'end'
+  /** 버튼 아래(기본)·위 어느 쪽에 띄울지. 화면 아래쪽에 있는 버튼은 top */
+  side?: 'bottom' | 'top'
   children: ReactNode
   className?: string
 }
 
 const ALIGN = { start: styles.start, end: styles.end } satisfies Record<NonNullable<PopoverProps['align']>, string>
+const SIDE = { bottom: styles.below, top: styles.above } satisfies Record<NonNullable<PopoverProps['side']>, string>
 
 /**
- * 버튼 아래에 뜨는 작은 대화상자(뒤 화면을 막지 않음).
+ * 버튼 아래(또는 위)에 뜨는 작은 대화상자(뒤 화면을 막지 않음).
  * 열리면 팝업으로 포커스가 가고, Esc·바깥 누르기·Tab으로 나가기·버튼 다시 누르기로 닫힌다.
  * 닫힐 때 포커스가 팝업 안에 있었거나 갈 곳을 잃었으면(안쪽 버튼이 꺼지거나 사라짐) 버튼으로 돌아간다.
  * 가로로 화면 끝을 넘으면 안쪽으로 민다. overflow를 자르는 조상 안에서는 잘리므로 그 밖에 둔다.
  */
-export function Popover({ open, onOpenChange, label, trigger, align = 'start', children, className }: PopoverProps) {
+export function Popover({ open, onOpenChange, label, trigger, align = 'start', side = 'bottom', children, className }: PopoverProps) {
   const id = useId()
   const rootRef = useRef<HTMLSpanElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -86,6 +89,7 @@ export function Popover({ open, onOpenChange, label, trigger, align = 'start', c
           id={id}
           label={label}
           align={align}
+          side={side}
           className={className}
           rootRef={rootRef}
           triggerRef={triggerRef}
@@ -102,6 +106,7 @@ interface PopoverPanelProps {
   id: string
   label: string
   align: 'start' | 'end'
+  side: 'bottom' | 'top'
   className?: string
   rootRef: RefObject<HTMLElement>
   triggerRef: RefObject<HTMLButtonElement>
@@ -109,7 +114,7 @@ interface PopoverPanelProps {
   children: ReactNode
 }
 
-function PopoverPanel({ id, label, align, className, rootRef, triggerRef, onClose, children }: PopoverPanelProps) {
+function PopoverPanel({ id, label, align, side, className, rootRef, triggerRef, onClose, children }: PopoverPanelProps) {
   const ref = useRef<HTMLDivElement>(null)
   const onCloseRef = useRef(onClose)
   useEffect(() => {
@@ -192,7 +197,7 @@ function PopoverPanel({ id, label, align, className, rootRef, triggerRef, onClos
       role="dialog"
       aria-label={label}
       tabIndex={-1}
-      className={cx(base.text, styles.panel, ALIGN[align], className)}
+      className={cx(base.text, styles.panel, ALIGN[align], SIDE[side], className)}
     >
       {children}
     </div>

@@ -10,7 +10,6 @@
  */
 import type { Locator, Page } from '@playwright/test'
 import { ALICE, BOB, BOB_COMMENT, GUITAR_POST, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
-import { installFakeTauri } from './mocks/tauri'
 import { expect, test } from './test'
 
 /** 1×1 PNG (글 작성 이미지 미리보기) */
@@ -317,36 +316,5 @@ test.describe('좁은 화면: 방장 관람자로 내리기 44px (P3-24 후속)'
     await eachViewport(page, NARROW, () => expectTouchTargets(card.locator('.performer-demote-btn'), '관람자로 내리기'))
     await card.getByRole('button', { name: '관람자로 내리기' }).click()
     await eachViewport(page, NARROW, () => expectTouchTargets(card.locator('.performer-demote-confirm button'), '내리기 확인'))
-  })
-})
-
-test.describe('데스크톱 앱(연주자) 화면은 그대로 (#244 리뷰 M-2)', () => {
-  // 앱 창 최소 폭이 800이라 769~1024px 규칙만 앱에 닿는다. 웹 관람의 3칸(채팅 표시)은 앱 연주자 믹서를 좁히면 안 된다
-  test('800·900·1024px에서 연주자 | 믹서 2칸, 채팅 숨김 — develop과 같은 배치', async ({ page, mock, browserName }) => {
-    test.skip(browserName !== 'chromium', '데스크톱 앱 화면은 WebView2(Chromium)로만 그린다')
-    await installFakeTauri(page, {
-      engine_start: { ssrc: 1234, key: 'e2e-key', candidates: [{ kind: 'lan', addr: '192.168.0.10:50000' }] },
-      engine_stats: { running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [] },
-    })
-    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [{ ...REMOTE_PERFORMER, isHost: false }] })
-    await mock.loginAs(BOB)
-    await page.setViewportSize({ width: 1024, height: 768 })
-    await page.goto(`/rooms/${ROCK_ROOM.id}`)
-    await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
-    await page.getByRole('button', { name: /연주 참여하기/ }).click()
-    await page.locator('.instrument-select-modal .instrument-option:not(.disabled)').first().click()
-    await expect.poll(() => mock.signaling.messages('start-performing').length).toBe(1)
-    await expect(page.locator('.live-room')).not.toHaveClass(/web-room/)
-    for (const width of [800, 900, 1024]) {
-      await test.step(`${width}px`, async () => {
-        await page.setViewportSize({ width, height: 700 })
-        await expect(page.locator('.chat-panel')).toBeHidden()
-        const cols = await page.locator('.live-body').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)
-        expect(cols, '칸 수').toBe(2)
-        // 믹서 = 창 폭 − 연주자 칸 200 − 칸 사이 1px (develop: 800→599, 900→699, 1024→823)
-        const mixer = (await page.locator('.live-body > .mixer-panel').boundingBox())!
-        expect(Math.round(mixer.width)).toBe(width - 201)
-      })
-    }
   })
 })

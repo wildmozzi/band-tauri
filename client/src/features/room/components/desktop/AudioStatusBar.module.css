@@ -1,0 +1,33 @@
+.bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 14px;
+  height: 34px;
+  padding: 0 8px 0 16px;
+  border-top: 1px solid var(--ui-line);
+  color: var(--ui-text-sub);
+  white-space: nowrap;
+}
+
+.summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.item,
+.warn {
+  flex: none;
+}
+
+.warn {
+  color: var(--ui-warn);
+  font-weight: 600;
+}
+
+.details {
+  display: flex;
+  flex: none;
+  margin-left: auto;
+}

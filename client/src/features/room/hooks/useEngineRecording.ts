@@ -10,16 +10,7 @@ import {
   engineErrorMessage,
 } from '../../../native/engineApi'
 import type { RecordFormat, RecordStats } from '../../../native/engineApi'
-import {
-  buildRecordOptions,
-  isRecordFormat,
-  RECORD_FORMATS,
-  recordStatusLine,
-  recordSummaryLine,
-  recordWarning,
-  trackNameMap,
-} from '../../../native/recordLogic'
-import './NativeRecordingControl.css'
+import { buildRecordOptions, isRecordFormat, recordStatusLine, recordSummaryLine, recordWarning, trackNameMap } from '../../../native/recordLogic'
 
 const FORMAT_KEY = 'band.recordFormat'
 
@@ -32,18 +23,18 @@ function loadFormat(): RecordFormat {
   }
 }
 
+export interface RecordingPeer {
+  /** engine peerId = oderId */
+  peerId: string
+  /** 트랙 이름으로 쓸 표시 이름 */
+  name: string
+}
+
 /**
- * 합주 녹음(P2-4, 데스크톱 앱 연주자). 엔진이 트랙별 WAV/FLAC(내 입력, 연주자별, 선택: 믹스)을 저장 폴더에 쓴다.
+ * 합주 녹음(P2-4, 데스크톱 앱 연주자) 조작 상태. 엔진이 트랙별 WAV/FLAC(내 입력, 연주자별, 선택: 믹스)을 저장 폴더에 쓴다.
  * 상태(시간·용량·트랙 수·버림)는 엔진 통계(`EngineStats.recording`)에서 읽는다. 메트로놈 클릭은 녹음되지 않는다.
  */
-export function NativeRecordingControl({
-  peers,
-  roomTitle,
-}: {
-  /** 원격 연주자(engine peerId = oderId → 표시 이름) */
-  peers: { peerId: string; name: string }[]
-  roomTitle?: string | null
-}) {
+export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | null | undefined) {
   const { isPerforming } = useRoomPerform()
   // 녹음 통계만 구독: 녹음하지 않을 때(null)는 통계 틱에 다시 그리지 않는다
   const polled = useRoomEngineStats(pickRecordStats)
@@ -56,7 +47,7 @@ export function NativeRecordingControl({
   const recording = rec != null
   const [folder, setFolder] = useState<string | null>(null)
   const [includeMix, setIncludeMix] = useState(false)
-  const [format, setFormat] = useState<RecordFormat>(loadFormat)
+  const [format, setFormatState] = useState<RecordFormat>(loadFormat)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -70,9 +61,8 @@ export function NativeRecordingControl({
     engineRecordFolder().then(setFolder).catch(() => setFolder(null))
   }, [])
 
-  useEffect(() => {
-    if (live) setStarted(null)
-  }, [live])
+  // 통계 폴링이 녹음을 보이기 시작하면 시작 응답은 더 필요 없다
+  if (live && started) setStarted(null)
 
   // 녹음 중에 들어오거나 연주를 시작한 사람도 닉네임 트랙이 되게 이름을 엔진에 더한다(PR #49 M1)
   const namesKey = JSON.stringify(Object.entries(trackNameMap(peers)).sort())
@@ -152,63 +142,35 @@ export function NativeRecordingControl({
     }
   }
 
-  const warning = rec ? recordWarning(rec) : null
+  const setFormat = (next: RecordFormat) => {
+    setFormatState(next)
+    try {
+      localStorage.setItem(FORMAT_KEY, next)
+    } catch {
+      // 저장 못 해도 이번 선택은 쓴다
+    }
+  }
 
-  return (
-    <div className="recording-section native-recording" aria-label="합주 녹음">
-      <div className="recording-control">
-        <button
-          onClick={() => void (recording ? stop() : start())}
-          className={`recording-btn ${recording ? 'recording' : ''}`}
-          disabled={busy || (!recording && !isPerforming)}
-          title={recording ? '녹음 정지(파일 저장)' : isPerforming ? '트랙별 녹음 시작' : '엔진이 켜진 뒤에 녹음할 수 있습니다'}
-        >
-          {recording ? '⏹️' : '⏺️'}
-          <span>{recording ? '녹음 정지' : '멀티트랙 녹음'}</span>
-        </button>
-        {rec && <span className="recording-time">🔴 {recordStatusLine(rec)}</span>}
-        <label className="recording-option" title="내가 듣는 믹스(볼륨·패닝 반영)도 한 파일로 저장합니다">
-          <input type="checkbox" checked={includeMix} disabled={recording || busy} onChange={(e) => setIncludeMix(e.target.checked)} />
-          믹스도 저장
-        </label>
-        <select
-          className="recording-format"
-          aria-label="녹음 파일 형식"
-          value={rec?.format ?? format}
-          disabled={recording || busy}
-          title={RECORD_FORMATS.find((f) => f.value === (rec?.format ?? format))?.title}
-          onChange={(e) => {
-            if (!isRecordFormat(e.target.value)) return
-            setFormat(e.target.value)
-            try {
-              localStorage.setItem(FORMAT_KEY, e.target.value)
-            } catch {
-              // 저장 못 해도 이번 선택은 쓴다
-            }
-          }}
-        >
-          {RECORD_FORMATS.map((f) => (
-            <option key={f.value} value={f.value} title={f.title}>
-              {f.label}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="recording-folder">
-        <span className="recording-folder-path" title={rec?.folder ?? folder ?? ''}>
-          📁 {rec?.folder ?? folder ?? '저장 폴더 확인 중…'}
-        </span>
-        <button className="recordings-list-btn" onClick={() => void pickFolder()} disabled={recording || busy}>
-          폴더 변경
-        </button>
-      </div>
-      {warning && <p className="recording-warning" role="alert">{warning}</p>}
-      {error && <p className="recording-warning" role="alert">{error}</p>}
-      {folderWarning && <p className="recording-warning" role="alert">{folderWarning}</p>}
-      {notice && !recording && <p className="recording-notice">{notice}</p>}
-      <p className="recording-hint">
-        내 입력과 연주자별 소리를 따로 WAV·FLAC으로 저장합니다(같은 타임라인, 메트로놈 클릭 제외). 끊김(은닉·버림) 구간은 세션 폴더의 markers.json에 남습니다.
-      </p>
-    </div>
-  )
+  return {
+    recording,
+    /** 녹음 중이면 "1:05 · 37.0 MB · 3트랙" */
+    statusLine: rec ? recordStatusLine(rec) : null,
+    /** 시작할 수 있는가(엔진이 켜져 있어야 한다). 정지는 언제나 */
+    canToggle: !busy && (recording || isPerforming),
+    engineOff: !isPerforming,
+    toggle: () => void (recording ? stop() : start()),
+    /** 녹음 중·처리 중에는 옵션을 바꿀 수 없다 */
+    optionsLocked: recording || busy,
+    includeMix,
+    setIncludeMix,
+    format: rec?.format ?? format,
+    setFormat,
+    /** 녹음 중이면 세션 폴더, 아니면 저장 폴더(확인 전이면 null) */
+    folder: rec?.folder ?? folder,
+    pickFolder: () => void pickFolder(),
+    /** 버림·쓰기 실패, 시작/정지 실패, 폴더 경고 — 있는 것만 */
+    warnings: [rec ? recordWarning(rec) : null, error, folderWarning].filter((w): w is string => w !== null),
+    /** 정지 뒤 안내("저장됨 · …" / "녹음이 끝났습니다(엔진 정지) · …") */
+    notice: recording ? null : notice,
+  }
 }

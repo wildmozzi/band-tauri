@@ -111,10 +111,10 @@ export function earLatencyLevel(totalMs: number | null): EarLatencyLevel | null 
   return 'poor'
 }
 
-/** 카드 표시: "귀까지 ≈ 18 ms" / "귀까지 18 ms" / "귀까지 —" */
-export function formatEarLatency(est: EarLatencyEstimate): string {
-  if (est.totalMs === null) return '귀까지 —'
-  return `귀까지 ${est.approx ? '≈ ' : ''}${Math.round(est.totalMs)} ms`
+/** 채널 스트립 표시: "≈ 18 ms" / "18 ms" / "—" */
+export function earLatencyValueText(est: EarLatencyEstimate): string {
+  if (est.totalMs === null) return '—'
+  return `${est.approx ? '≈ ' : ''}${Math.round(est.totalMs)} ms`
 }
 
 const ms1 = (v: number) => `${v.toFixed(1)}ms`

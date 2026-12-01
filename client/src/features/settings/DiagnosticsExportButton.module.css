@@ -1,0 +1,17 @@
+.export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.status {
+  min-width: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.status[data-kind='error'] {
+  color: var(--ui-bad);
+}

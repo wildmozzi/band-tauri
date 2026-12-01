@@ -1,0 +1,8 @@
+.select {
+  max-width: 100%;
+  cursor: pointer;
+}
+
+.select:disabled {
+  cursor: not-allowed;
+}

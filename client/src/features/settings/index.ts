@@ -1,8 +1,6 @@
 // features/settings 공개 API — 오디오 설정·측정·진단·앱 업데이트. 다른 기능·app은 이 파일로만 import한다(docs/frontend-architecture.md).
-import { createElement, lazy } from 'react'
-import { isNativeApp } from '../../native/engineApi'
+import { lazy } from 'react'
 import { preloadableModule } from '../../shared/lib/preloadable'
-import type { DiagnosticsExportProps } from './DiagnosticsExport'
 
 /**
  * 오디오 설정 화면(모달·설정 페이지)은 지연 로딩한다(perf/d-web-load): 첫 화면(웹 관람·홈·방 목록)에는 필요 없고, 장치 목록·지연 측정·
@@ -17,25 +15,23 @@ import './DiagnosticsExport.css'
 import './LatencyMeasure.css'
 
 /**
- * 피어 에코 측정(연주자 채널 메뉴)은 연주 중(데스크톱 앱)에만 그린다 — 웹 첫 묶음에서 빼고, 데스크톱 앱은 첫 그리기 전에
- * preloadSettingsPerformerUi()로 받아 둔다(main.tsx가 features/room의 preloadPerformerUi와 같이 부른다).
+ * 피어 에코 측정(합주실 연주자 채널: 요청에 답하는 안내 줄 EchoConsent, 채널 메뉴의 측정 대화상자 EchoMeasureDialog)은 데스크톱 앱
+ * 합주실에서만 그린다 — 웹 첫 묶음에서 빼고, 데스크톱 앱은 첫 그리기 전에 preloadSettingsPerformerUi()로 받아 둔다
+ * (main.tsx가 features/room의 preloadPerformerUi와 같이 부른다).
  */
 const echoMeasure = preloadableModule(() => import('./EchoMeasure'))
-export const EchoMeasure = echoMeasure.component('EchoMeasure')
+export const EchoConsent = echoMeasure.component('EchoConsent')
+export const EchoMeasureDialog = echoMeasure.component('EchoMeasureDialog')
 
 /**
- * 진단 내보내기 버튼(합주실 믹서 헤더)도 데스크톱 앱에서만 보인다 — 같은 방식으로 웹 첫 묶음에서 뺀다. 웹에서는 지연 묶음을 받지
- * 않도록 여기서 먼저 걸러 null을 그린다(DiagnosticsExport 자체도 웹이면 null). `available`을 주면 그 값을 따른다(시험에서 강제 표시 등).
- * 설정 화면(AudioSettings)은 직접 import한다.
+ * 진단 내보내기 버튼(합주실 엔진 진단)도 데스크톱 앱 합주실에서만 그린다 — 같은 방식으로 웹 첫 묶음에서 뺀다.
+ * 설정 화면(AudioSettings)은 절(DiagnosticsExport)을 직접 import한다.
  */
-const diagnosticsExport = preloadableModule(() => import('./DiagnosticsExport'))
-const LazyDiagnosticsExport = diagnosticsExport.component('DiagnosticsExport')
-export function DiagnosticsExport(props: DiagnosticsExportProps) {
-  return (props.available ?? isNativeApp()) ? createElement(LazyDiagnosticsExport, props) : null
-}
+const diagnosticsExportButton = preloadableModule(() => import('./DiagnosticsExportButton'))
+export const DiagnosticsExportButton = diagnosticsExportButton.component('DiagnosticsExportButton')
 
 export async function preloadSettingsPerformerUi(): Promise<void> {
-  await Promise.all([echoMeasure.preload(), diagnosticsExport.preload()])
+  await Promise.all([echoMeasure.preload(), diagnosticsExportButton.preload()])
 }
 // 앱 업데이트 배너: 웹에서는 받지 않고 데스크톱에서만 지연 로드(UpdateNoticeGate)
 export { UpdateNotice } from './UpdateNoticeGate'

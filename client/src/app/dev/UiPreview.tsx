@@ -6,9 +6,11 @@ import {
   ICON_NAMES,
   IconButton,
   Meter,
+  Notice,
   NumberField,
   Panel,
   Popover,
+  Select,
   Slider,
   StatusDot,
   TabPanel,
@@ -29,8 +31,12 @@ const PHOTO =
   encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="#7a8"/><circle cx="20" cy="16" r="7" fill="#fff"/><path d="M6 40a14 14 0 0 1 28 0" fill="#fff"/></svg>',
   )
-const VARIANTS = ['primary', 'secondary', 'ghost', 'danger'] as const
-const SIZES = ['md', 'sm'] as const
+const VARIANTS = ['primary', 'secondary', 'ghost', 'accent', 'danger'] as const
+const SIZES = ['md', 'sm', 'xs'] as const
+const FORMATS = [
+  { value: 'wav24', label: 'WAV 24비트' },
+  { value: 'flac', label: 'FLAC' },
+] as const
 const SWATCHES = [
   'bg', 'panel', 'raised', 'line', 'edge', 'edge-strong', 'text', 'text-sub', 'text-faint', 'primary', 'primary-ink', 'accent', 'accent-ink',
   'sel-bg', 'sel-ink', 'ok', 'warn', 'bad', 'bad-ink', 'track', 'cap', 'cap-edge', 'hover', 'active',
@@ -63,6 +69,8 @@ export function UiPreview() {
   const [clickInRec, setClickInRec] = useState(false)
   const [requestOpen, setRequestOpen] = useState(false)
   const [edgeOpen, setEdgeOpen] = useState(false)
+  const [aboveOpen, setAboveOpen] = useState(false)
+  const [format, setFormat] = useState<(typeof FORMATS)[number]['value']>('wav24')
   const [busy, setBusy] = useState(false)
   const [removed, setRemoved] = useState(false)
   const meterRef = useRef<MeterHandle>(null)
@@ -134,6 +142,7 @@ export function UiPreview() {
             <IconButton icon="close" aria-label="닫기" size="sm" />
             <IconButton icon="mic" aria-label="마이크" pressed />
             <IconButton icon="more" aria-label="더보기" disabled />
+            <IconButton icon="more" aria-label="채널 메뉴" size="xs" />
           </div>
         </Section>
 
@@ -252,6 +261,11 @@ export function UiPreview() {
             </Checkbox>
             <NumberField label="꺼진 숫자" value={4} onChange={() => {}} min={1} max={8} disabled />
           </div>
+          <div className={styles.row}>
+            <Select label="녹음 파일 형식" value={format} onChange={setFormat} options={FORMATS} />
+            <Select label="박자" size="sm" value="4" onChange={() => {}} options={[{ value: '4', label: '4/4' }]} />
+            <Select label="꺼진 선택" size="sm" value="flac" onChange={() => {}} options={FORMATS} disabled />
+          </div>
           <TextInput aria-label="채팅" placeholder="메시지 입력" />
           <TextInput aria-label="방 제목" defaultValue="금요일 밤 블루스 잼" />
           <TextInput aria-label="잘못된 값" defaultValue="잘못된 값" invalid />
@@ -274,6 +288,16 @@ export function UiPreview() {
             <StatusDot status="bad">끊김</StatusDot>
             <StatusDot status="ok" label="연결됨" />
           </div>
+        </Section>
+
+        <Section title="안내 줄">
+          <Notice>이 방은 방장 승인이 필요합니다</Notice>
+          <Notice tone="warn" actions={<UiButton size="sm">허용</UiButton>}>
+            서연님이 에코 측정을 요청했습니다
+          </Notice>
+          <Notice tone="bad" actions={<UiButton size="sm">안내 닫기</UiButton>}>
+            관람자로 내리지 못했습니다. 이미 연주를 멈춘 참가자입니다.
+          </Notice>
         </Section>
 
         <Section title="팝업">
@@ -316,6 +340,10 @@ export function UiPreview() {
                 </UiButton>
                 {!removed && <UiButton onClick={() => setRemoved(true)}>누르면 사라짐</UiButton>}
               </div>
+            </Popover>
+            {/* 화면 아래쪽에 있는 버튼: 위로 띄운다 */}
+            <Popover open={aboveOpen} onOpenChange={setAboveOpen} label="위 팝업" side="top" trigger={(p) => <UiButton {...p}>위 팝업</UiButton>}>
+              <div className={styles.sub}>버튼 위에 뜹니다</div>
             </Popover>
           </div>
         </Section>

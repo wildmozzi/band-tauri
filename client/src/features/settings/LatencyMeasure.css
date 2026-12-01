@@ -129,42 +129,7 @@
   margin-top: 10px;
 }
 
-/* 방 화면: 피어 행의 에코 측정 */
-.echo-measure-btn {
-  padding: 4px 6px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: var(--white-a06);
-  cursor: pointer;
-}
-
-.echo-measure-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
-}
-
-.echo-consent,
-.echo-active {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-  padding: 6px 8px;
-  border-radius: var(--radius-md);
-  font-size: 0.8rem;
-  background: var(--violet-500-a15);
-}
-
-.echo-consent button,
-.echo-active button {
-  padding: 3px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--white-a08);
-  color: inherit;
-  cursor: pointer;
-}
-
+/* 합주실: 연주자 채널의 에코 측정 대화상자 */
 .echo-modal-backdrop {
   position: fixed;
   inset: 0;

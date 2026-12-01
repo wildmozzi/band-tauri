@@ -28,6 +28,9 @@ export const ICON_PATHS = {
   search: <><circle cx="9" cy="9" r="5.5" /><path d="m13 13 4 4" /></>,
   plus: <path d="M10 4v12M4 10h12" />,
   back: <path d="m12.5 4-6 6 6 6" />,
+  crown: <path d="M3.5 15.5h13l1-8.5-4.2 3L10 4.5 6.7 10 2.5 7z" />,
+  folder: <path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3.6l1.8 2H16a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5z" />,
+  swap: <path d="M4 7h11.5M12.5 4l3 3-3 3M16 13H4.5M7.5 10l-3 3 3 3" />,
   broadcast: <><circle cx="10" cy="8" r="1.6" /><path d="M10 9.6V17M6.6 11.4a4.8 4.8 0 0 1 0-6.8M13.4 4.6a4.8 4.8 0 0 1 0 6.8M4.2 13.8a8.2 8.2 0 0 1 0-11.6M15.8 2.2a8.2 8.2 0 0 1 0 11.6" /></>,
 } satisfies Record<string, ReactElement>
 

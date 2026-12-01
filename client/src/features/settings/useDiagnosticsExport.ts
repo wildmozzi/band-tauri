@@ -1,0 +1,20 @@
+import { useState } from 'react'
+import { engineErrorMessage } from '../../native/engineApi'
+import { diagStatusText, type DiagExportStatus } from '../../native/diagFormat'
+
+export const DIAG_EXPORT_TITLE = '끊김·지연 원인 분석용 자료(엔진 통계·설정·로그)를 zip으로 저장합니다'
+
+/** 진단 내보내기 실행과 결과 문구 — 설정 화면의 절과 합주실의 작은 버튼이 같이 쓴다 */
+export function useDiagnosticsExport(exportFn: () => Promise<string | null>) {
+  const [status, setStatus] = useState<DiagExportStatus>({ kind: 'idle' })
+  const run = async () => {
+    setStatus({ kind: 'busy' })
+    try {
+      const path = await exportFn()
+      setStatus(path ? { kind: 'saved', path } : { kind: 'cancelled' })
+    } catch (err) {
+      setStatus({ kind: 'error', message: engineErrorMessage(err) })
+    }
+  }
+  return { kind: status.kind, busy: status.kind === 'busy', text: diagStatusText(status), run: () => void run() }
+}
