@@ -55,7 +55,7 @@ test('내려진 연주자는 엔진을 멈추고 관람 화면으로 돌아가 �
 
   mock.signaling.pushToRoom(ROCK_ROOM.id, { type: 'demoted-to-viewer' })
 
-  await expect(page.locator('.perform-error')).toHaveText(/^방장이 나를 관람자로 전환했습니다. 다시 연주하려면 "연주 참여하기"를 누르세요/)
+  await expect(page.getByRole('alert')).toHaveText(/^방장이 나를 관람자로 전환했습니다. 다시 연주하려면 "연주 참여하기"를 누르세요/)
   await expect(page.getByRole('button', { name: /연주 참여하기/ })).toBeVisible()
   expect(await tauriCalls(page)).toContain('engine_stop')
   // 서버가 이미 처리했으므로 앱은 native-leave·stop-performing을 보내지 않는다
@@ -79,7 +79,7 @@ test('내리기 알림이 유실된 채 세션을 재개하면 room-state.isPerf
   // 반쯤 열린 소켓으로 보낸 demoted-to-viewer는 닿지 않았다 → 재개해 보니 서버는 이미 연주자가 아니라고 한다
   mock.signaling.dropForResume(false)
 
-  await expect(page.locator('.perform-error')).toHaveText(/연결이 끊긴 사이 연주자 자리가 해제되었습니다/, { timeout: 15_000 })
+  await expect(page.getByRole('alert')).toHaveText(/연결이 끊긴 사이 연주자 자리가 해제되었습니다/, { timeout: 15_000 })
   await expect(page.getByRole('button', { name: /연주 참여하기/ })).toBeVisible()
   expect(await tauriCalls(page)).toContain('engine_stop')
   expect(mock.signaling.messages('auth').some(m => typeof m.resumeClientId === 'string')).toBe(true)
@@ -105,5 +105,5 @@ test('재개 뒤에도 서버가 연주 중이라고 하면 엔진을 그대로 
   // 재개 뒤 엔진 유지: descriptor를 다시 알린다
   await expect.poll(() => mock.signaling.messages('native-descriptor').length, { timeout: 15_000 }).toBeGreaterThan(1)
   expect(await tauriCalls(page)).not.toContain('engine_stop')
-  await expect(page.locator('.perform-error')).toHaveCount(0)
+  await expect(page.getByRole('alert')).toHaveCount(0)
 })

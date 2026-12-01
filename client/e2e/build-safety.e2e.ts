@@ -51,7 +51,7 @@ test('운영 빌드에는 개발 서버 설정(개발 실행 전용)이 빠져 �
   expect(js.includes('개발 서버 주소')).toBe(false)
 })
 
-test('운영 설정으로 빌드하면 부품 미리보기·새 부품 CSS·글꼴이 없다', () => {
+test('운영 설정으로 빌드하면 미리보기 화면(부품·합주실)이 없다', () => {
   test.setTimeout(120_000)
   const out = test.info().outputPath('prod-build')
   const client = fileURLToPath(new URL('..', import.meta.url))
@@ -67,17 +67,17 @@ test('운영 설정으로 빌드하면 부품 미리보기·새 부품 CSS·글�
     const text = files.filter(f => /\.(js|css)$/.test(f)).map(f => readFileSync(`${out}/assets/${f}`, 'utf8')).join('\n')
     expect(text.includes('온라인 합주실'), '양성 대조: 앱 문구가 있어야 함').toBe(true)
     expect(text.includes('--ui-bg'), '양성 대조: 새 토큰은 있어야 함').toBe(true)
-    expect(bundleJs().includes('UI 부품 미리보기'), '양성 대조: e2e 빌드에는 있어야 함').toBe(true)
-    for (const marker of ['UI 부품 미리보기', '/dev/ui', 'ui-preview']) expect(text.includes(marker), marker).toBe(false)
-    expect(files.filter(f => f.startsWith('UiPreview'))).toEqual([])
-    // 아직 새 부품을 쓰는 운영 화면이 없다 — 첫 화면을 옮기는 PR에서 여기부터 끝까지 지운다
-    expect(files.filter(f => /\.woff2?$|^uiFontFaces/.test(f))).toEqual([])
-    // 클래스 이름은 빌드가 정하므로 부품 CSS만 쓰는 토큰 참조로 찾는다(토큰 정의 자체는 첫 화면 CSS에 있다)
-    const e2eCss = bundle('.css')
-    for (const marker of ['var(--ui-font)', 'var(--ui-control-md)', '@font-face']) {
-      expect(e2eCss.includes(marker), `양성 대조: e2e 빌드에는 ${marker}가 있어야 함`).toBe(true)
+    // 가짜 상태로 그리는 합주실 미리보기(features/room의 RoomPreview)도 개발 서버·e2e 빌드에만 있다
+    const PREVIEW_MARKERS = ['UI 부품 미리보기', '/dev/ui', 'ui-preview', '합주실 미리보기', '/dev/room', 'room-preview', 'preview-room']
+    const e2eJs = bundleJs()
+    for (const marker of PREVIEW_MARKERS) {
+      expect(e2eJs.includes(marker), `양성 대조: e2e 빌드에는 ${marker}가 있어야 함`).toBe(true)
       expect(text.includes(marker), marker).toBe(false)
     }
+    expect(files.filter(f => /^(UiPreview|RoomPreview)/.test(f))).toEqual([])
+    // 새 부품을 쓰는 운영 화면(데스크톱 앱 합주실)이 있으므로 부품 CSS와 글꼴은 운영 빌드에도 실린다
+    expect(files.filter(f => /^DesktopRoom-.*\.js$/.test(f))).toHaveLength(1)
+    expect(files.some(f => f.endsWith('.woff2'))).toBe(true)
   } finally {
     rmSync(out, { recursive: true, force: true })
   }

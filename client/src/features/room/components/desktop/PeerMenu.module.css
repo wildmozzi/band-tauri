@@ -1,0 +1,27 @@
+.menu {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.hint,
+.details {
+  margin: 0;
+  font-size: var(--ui-fs-sm);
+  line-height: 1.5;
+}
+
+.hint {
+  color: var(--ui-warn);
+}
+
+/* 엔진 통계 줄(줄바꿈으로 나뉜 글) */
+.details {
+  color: var(--ui-text-sub);
+  white-space: pre-line;
+}
+
+.confirm {
+  align-self: stretch;
+}

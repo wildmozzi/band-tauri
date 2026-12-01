@@ -1,6 +1,7 @@
 /**
- * markup-styles.tool.ts가 비교하는 마크업 조각. 컴포넌트 JSX의 className 구조를 옮겨 적었다(데스크톱 전용 화면 위주).
- * data-probe가 붙은 요소의 계산 스타일을 비교한다. 상위 구조는 RoomDetail.tsx의 연주 화면(live-room > live-body)을 따른다.
+ * markup-styles.tool.ts가 비교하는 마크업 조각. 옛 CSS를 쓰는 컴포넌트 JSX의 className 구조를 옮겨 적었다.
+ * data-probe가 붙은 요소의 계산 스타일을 비교한다. 상위 구조는 웹 합주실 화면(components/WebRoom: live-room > live-body)을 따른다.
+ * 새 디자인으로 옮긴 화면(데스크톱 앱 합주실 등 — CSS Modules)은 대상이 아니다: 미리보기(/dev/room)의 기준 이미지로 본다.
  */
 export interface MarkupFragment {
   name: string
@@ -23,20 +24,6 @@ const room = (inner: string) =>
 
 export const MARKUP_FRAGMENTS: readonly MarkupFragment[] = [
   {
-    name: '참여 토글 — 연주 시작 버튼',
-    html: room(`<aside class="performers-panel"><div class="participation-toggle"><button class="toggle-btn performer" data-probe="performer">연주</button><button class="toggle-btn viewer" data-probe="viewer">관람</button></div></aside>`),
-  },
-  {
-    name: '참여 토글 — 연주 시작 버튼 hover',
-    html: room(`<aside class="performers-panel"><div class="participation-toggle"><button class="toggle-btn performer" data-probe="performer">연주</button></div></aside>`),
-    hover: '.toggle-btn.performer',
-  },
-  {
-    name: '참여 토글 — 비활성 연주 버튼 hover',
-    html: room(`<aside class="performers-panel"><div class="participation-toggle"><button class="toggle-btn performer" disabled data-probe="performer">연주</button></div></aside>`),
-    hover: '.toggle-btn.performer',
-  },
-  {
     name: '믹서 마스터 레벨',
     html: room(`<section class="mixer-panel"><div class="mixer-master"><div class="master-header"><button class="master-mute-btn" data-probe="mute">🔊</button></div>
       <div class="master-control-row"><label data-probe="mlabel">볼륨</label><input type="range" data-probe="mrange"><span data-probe="mspan">100</span></div>
@@ -47,11 +34,7 @@ export const MARKUP_FRAGMENTS: readonly MarkupFragment[] = [
     html: room(`<section class="mixer-panel"><div class="mixer-channels"><div class="mixer-channel"><div class="channel-header"><span class="channel-name" data-probe="name">기타</span></div>
       <div class="control-row"><label data-probe="label">볼륨</label><input type="range" data-probe="range"><span data-probe="span">80</span></div>
       <div class="channel-level" data-probe="clevel"><div class="level-meter" data-probe="meter"><div class="level-bar" data-probe="bar"><div class="level-fill high" data-probe="fill"></div></div></div></div>
-      <span class="latency-text engine-peer-stats" data-probe="stats">12ms<span class="peer-relay-hint" data-probe="hint"> (릴레이)</span></span></div></div></section>`),
-  },
-  {
-    name: '내 연주자 항목 미니 미터',
-    html: room(`<aside class="performers-panel"><div class="performer-item active"><div class="performer-info"><span class="performer-name" data-probe="name">나</span><span class="peer-relay-hint" data-probe="hint">릴레이</span></div><div class="level-meter mini" data-probe="meter"><div class="level-bar" data-probe="bar"><div class="level-fill" data-probe="fill"></div></div></div></div></aside>`),
+      <span class="latency-text" data-probe="stats">12ms</span></div></div></section>`),
   },
   {
     name: '헤더 메타 줄',
@@ -60,9 +43,5 @@ export const MARKUP_FRAGMENTS: readonly MarkupFragment[] = [
   {
     name: '빈 녹음 목록·오류 상태',
     html: room(`<div class="recordings-list"><div class="no-recordings"><p data-probe="p">없음</p><small data-probe="small">안내</small></div></div><div class="error-state"><h3 data-probe="h3">오류</h3><p data-probe="ep">설명</p><button data-probe="eb">다시</button></div>`),
-  },
-  {
-    name: '메트로놈 패널',
-    html: room(`<section class="metronome-panel"><div class="metronome-field"><label>BPM</label><input type="number" data-probe="input"></div><span class="metronome-status" data-probe="status">정지</span></section>`),
   },
 ]

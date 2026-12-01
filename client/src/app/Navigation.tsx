@@ -7,7 +7,8 @@ import { PlanStatus } from '../features/payment'
 import { SERVICE_NAME } from '../shared/lib/brand'
 import './Navigation.css'
 
-export function Navigation() {
+/** hidden: 내비게이션 줄은 그리지 않고 오디오 설정 모달과 그 여는 이벤트만 남긴다(창 전체를 쓰는 화면, shared/lib/appChrome) */
+export function Navigation({ hidden = false }: { hidden?: boolean }) {
   const { user, signOut } = useAuth()
   const navigate = useNavigate()
   const [showAudioSettings, setShowAudioSettings] = useState(false)
@@ -25,7 +26,7 @@ export function Navigation() {
     const observer = new ResizeObserver(apply)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [])
+  }, [hidden])
 
   // 메트로놈 패널의 "지연 측정 열기"(P2-3c): 합주실을 떠나지 않게 오디오 설정 모달을 열고 지연 측정 절로 스크롤한다
   useEffect(() => {
@@ -68,58 +69,60 @@ export function Navigation() {
         </Suspense>
       )}
 
-      <nav className="top-nav" ref={navRef}>
-        <div className="brand">
-        <Link to="/">
-          <span>{SERVICE_NAME}</span>
-          <small>Web</small>
-        </Link>
-      </div>
-      <div className="nav-links">
-        <Link to="/">홈</Link>
-        <Link to="/rooms">합주실</Link>
-        <Link to="/recording">녹음</Link>
-        <Link to="/mix">Mix Lab</Link>
-        <Link to="/community">커뮤니티</Link>
-        <Link to="/karaoke">노래방(데모)</Link>
-      </div>
-      <div className="nav-actions">
-        <button
-          onClick={() => setShowAudioSettings(true)}
-          className="nav-settings"
-          title="오디오 설정"
-          aria-label="오디오 설정"
-        >
-          🎛️
-        </button>
-        {user ? (
-          <div className="user-menu">
-            <PlanStatus compact />
-            <Link to="/profile" className="profile-icon-link" aria-label="프로필">
-              {profilePhoto ? (
-                <img
-                  src={profilePhoto}
-                  alt="Profile"
-                  className="nav-profile-photo"
-                />
-              ) : (
-                <div className="nav-profile-default">
-                  <span>👤</span>
-                </div>
-              )}
-            </Link>
-            <span className="user-email">{user.email}</span>
-            <button onClick={handleSignOut} className="nav-cta">
-              로그아웃
-            </button>
-          </div>
-        ) : (
-          <Link to="/auth" className="nav-cta">
-            로그인
+      {!hidden && (
+        <nav className="top-nav" ref={navRef}>
+          <div className="brand">
+          <Link to="/">
+            <span>{SERVICE_NAME}</span>
+            <small>Web</small>
           </Link>
-        )}
         </div>
-      </nav>
+        <div className="nav-links">
+          <Link to="/">홈</Link>
+          <Link to="/rooms">합주실</Link>
+          <Link to="/recording">녹음</Link>
+          <Link to="/mix">Mix Lab</Link>
+          <Link to="/community">커뮤니티</Link>
+          <Link to="/karaoke">노래방(데모)</Link>
+        </div>
+        <div className="nav-actions">
+          <button
+            onClick={() => setShowAudioSettings(true)}
+            className="nav-settings"
+            title="오디오 설정"
+            aria-label="오디오 설정"
+          >
+            🎛️
+          </button>
+          {user ? (
+            <div className="user-menu">
+              <PlanStatus compact />
+              <Link to="/profile" className="profile-icon-link" aria-label="프로필">
+                {profilePhoto ? (
+                  <img
+                    src={profilePhoto}
+                    alt="Profile"
+                    className="nav-profile-photo"
+                  />
+                ) : (
+                  <div className="nav-profile-default">
+                    <span>👤</span>
+                  </div>
+                )}
+              </Link>
+              <span className="user-email">{user.email}</span>
+              <button onClick={handleSignOut} className="nav-cta">
+                로그아웃
+              </button>
+            </div>
+          ) : (
+            <Link to="/auth" className="nav-cta">
+              로그인
+            </Link>
+          )}
+          </div>
+        </nav>
+      )}
     </>
   )
 }

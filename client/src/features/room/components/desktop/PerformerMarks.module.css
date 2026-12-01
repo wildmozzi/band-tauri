@@ -1,0 +1,10 @@
+.marks {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.mark {
+  display: inline-flex;
+  color: var(--ui-text-sub);
+}

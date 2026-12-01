@@ -1,0 +1,73 @@
+/* 폭·테두리는 놓는 화면이 className으로 정한다 */
+.chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--ui-panel);
+}
+
+/* 글이 적으면 아래에 붙는다(안쪽 margin-top: auto — justify-content: flex-end는 넘칠 때 위쪽을 스크롤할 수 없다) */
+.log {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.message,
+.empty {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.message:first-child,
+.empty {
+  margin-top: auto;
+}
+
+.empty {
+  color: var(--ui-text-faint);
+}
+
+.who {
+  display: block;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+}
+
+.message[data-own] > .who {
+  color: var(--ui-sel-ink);
+}
+
+.text {
+  overflow-wrap: anywhere;
+}
+
+.compose {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 10px;
+  border-top: 1px solid var(--ui-line);
+}
+
+.loginHint {
+  flex: 1;
+  min-width: 0;
+  color: var(--ui-text-sub);
+}
+
+.loginLink {
+  flex: none;
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-sel-ink);
+  font-weight: 500;
+  text-decoration: underline;
+}

@@ -1,0 +1,121 @@
+/*
+ * 창 하나에 다 들어가는 화면(설계 크기 960×600, 창 최소 800×600).
+ * 창이 이보다 작아 정말 들어가지 않을 때만(높이 420px·폭 780px 아래) 페이지가 스크롤된다.
+ */
+.room {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-width: 780px;
+  height: 100vh;
+  min-height: 420px;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  line-height: 1.4;
+}
+
+@supports (height: 100dvh) {
+  .room {
+    height: 100dvh;
+  }
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* 왼쪽: 메트로놈은 위, 녹음은 아래에 붙인다. 낮은 창에서 다 들어가지 않으면 이 칸만 스크롤한다 */
+.side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 188px;
+  min-height: 0;
+  padding: 12px 14px;
+  overflow-y: auto;
+  border-right: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+}
+
+.sideHint {
+  margin: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.5;
+}
+
+/*
+ * 가운데: 머리줄 · 안내 줄 · 믹서 · 방 소개 · 상태 줄.
+ * 남는 높이는 믹서가 먼저 갖고(428px까지) 그 뒤가 방 소개다. 창이 낮아지면 방 소개가 먼저 사라지고 믹서(페이더)가 258px까지 줄어든다.
+ */
+.center {
+  display: grid;
+  flex: 1;
+  grid-template-rows: auto auto minmax(258px, 428px) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 줄 높이가 0까지 줄 수 있어 여백은 안쪽 상자가 갖는다 */
+.intro {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.introBody {
+  padding: 10px 16px;
+  line-height: 1.5;
+}
+
+.introMeta,
+.introText {
+  margin: 0;
+}
+
+.introMeta {
+  color: var(--ui-text-sub);
+}
+
+.introText {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.chat {
+  flex: none;
+  width: 240px;
+  border-left: 1px solid var(--ui-line);
+}
+
+.toast {
+  position: fixed;
+  z-index: 1200;
+  bottom: 48px;
+  left: 50%;
+  margin: 0;
+  padding: 8px 14px;
+  border: 1px solid var(--ui-edge);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-raised);
+  box-shadow: var(--ui-shadow);
+  transform: translateX(-50%);
+}
+
+/* 좁은 창(최소 800px): 믹서 스트립이 좁아지지 않게 옆 칸을 줄인다 */
+@media (max-width: 900px) {
+  .side {
+    width: 168px;
+    padding: 12px 10px;
+  }
+
+  .chat {
+    width: 200px;
+  }
+}

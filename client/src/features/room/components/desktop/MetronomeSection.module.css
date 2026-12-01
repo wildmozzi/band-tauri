@@ -1,0 +1,88 @@
+.metronome {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tempo {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+}
+
+.bpm {
+  font-size: 40px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.unit {
+  color: var(--ui-text-sub);
+}
+
+.beats {
+  display: flex;
+  gap: 4px;
+}
+
+.beat {
+  flex: 1;
+  min-width: 0;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--ui-track);
+}
+
+.downbeat {
+  background: var(--ui-accent);
+}
+
+.settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.hint {
+  margin: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.45;
+}
+
+.warn {
+  color: var(--ui-warn);
+}
+
+.click {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 6px;
+}
+
+.clickLabel {
+  color: var(--ui-text-sub);
+}
+
+/* 글 안에 놓이는 버튼: 줄 높이를 밀지 않게 여백을 뺀다 */
+.link {
+  margin: 0 -4px;
+  text-decoration: underline;
+}
+
+@media (forced-colors: active) {
+  .beat {
+    border: 1px solid CanvasText;
+  }
+
+  .downbeat {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}

@@ -45,6 +45,16 @@ const stats: EngineStats = {
   running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [],
 }
 
+/**
+ * 데스크톱 앱 합주실에서 홈으로 나간다(세션 유지). 창 전체를 쓰는 화면이라 내비게이션이 없다 —
+ * 머리글의 '합주실 목록으로'로 목록에 나온 뒤(여기서 미니 플레이어가 된다) 홈으로 간다
+ */
+async function goHomeFromDesktopRoom(page: Page) {
+  await page.getByRole('button', { name: '합주실 목록으로' }).click()
+  await expect(page).toHaveURL(/\/rooms$/)
+  await goHome(page)
+}
+
 /** 데스크톱 앱 흉내로 들어가 연주를 시작한다 */
 async function enterAndPerform(page: Page, mock: MockBackend) {
   await installFakeTauri(page, {
@@ -384,7 +394,7 @@ test.describe('미니 플레이어: 소리 상태', () => {
 
   test('연주 중: 왕복해도 엔진을 멈추거나 다시 시작하지 않고, 음소거·모니터가 엔진과 합주실 화면에 그대로 간다', async ({ page, mock }) => {
     await enterAndPerform(page, mock)
-    await goHome(page)
+    await goHomeFromDesktopRoom(page)
     await expect(mini(page)).toContainText('LIVE')
 
     await miniButton(page, '모니터링 켜기').click()
@@ -394,9 +404,9 @@ test.describe('미니 플레이어: 소리 상태', () => {
     await expect.poll(async () => JSON.stringify((await tauriCallArgs(page, 'engine_set_master_gain')).at(-1))).toContain(':0}')
 
     await returnByClick(page)
-    await expect(page.getByTitle('모니터링 끄기 (내 소리 안 들림)')).toBeVisible()
-    await expect(page.getByTitle('음소거 해제', { exact: true }).first()).toBeVisible()
-    await goHome(page)
+    await expect(page.getByRole('group', { name: '내 채널' }).getByRole('button', { name: '모니터링', pressed: true })).toBeVisible()
+    await expect(page.getByRole('group', { name: '전체 채널' }).getByRole('button', { name: '음소거', pressed: true })).toBeVisible()
+    await goHomeFromDesktopRoom(page)
     await expect(miniButton(page, '모니터링 끄기')).toBeVisible()
 
     const calls = await tauriCalls(page)
@@ -424,7 +434,7 @@ test.describe('미니 플레이어: 소리 상태', () => {
 test.describe('미니 플레이어: 세션이 흔들릴 때', () => {
   test('방장이 관람자로 내리면 연주 상태가 풀리고 이유를 알린다', async ({ page, mock }) => {
     await enterAndPerform(page, mock)
-    await goHome(page)
+    await goHomeFromDesktopRoom(page)
     await expect(miniButton(page, '모니터링 켜기')).toBeVisible()
     mock.signaling.pushToRoom(ROCK_ROOM.id, { type: 'demoted-to-viewer' })
     await expect(miniButton(page, '모니터링 켜기')).toHaveCount(0)
@@ -559,7 +569,7 @@ test.describe('미니 플레이어: 방 조회가 잠깐 실패할 때 (#268 H-1
 test.describe('미니 플레이어: 로그아웃 (사용자 결정 2026-12-01)', () => {
   test('연주 중 로그아웃하면 방을 떠나고 엔진을 멈추고, 익명 새 연결로 바뀐다', async ({ page, mock }) => {
     await enterAndPerform(page, mock)
-    await goHome(page)
+    await goHomeFromDesktopRoom(page)
     await expect(mini(page)).toContainText('LIVE')
     const authsBefore = mock.signaling.messages('auth').length
     await page.getByRole('button', { name: '로그아웃', exact: true }).click()
@@ -619,7 +629,7 @@ test.describe('미니 플레이어: 다른 UI와 겹침', () => {
 
   test('좁은 화면에서 가로로 넘치지 않고 버튼이 모두 화면 안이다 (재연결 중 포함)', async ({ page, mock }) => {
     await enterAndPerform(page, mock)
-    await goHome(page)
+    await goHomeFromDesktopRoom(page)
     const check = async () => {
       for (const width of [390, 360, 320]) {
         await page.setViewportSize({ width, height: 700 })

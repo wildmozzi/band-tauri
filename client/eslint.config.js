@@ -75,10 +75,7 @@ const REACT_COMPILER_LEGACY_FILES = {
     'src/features/demo-karaoke/MusicRoom.tsx',
     'src/features/payment/PaymentSuccess.tsx',
     'src/features/profile/useProfileForm.ts',
-    'src/features/room/components/MetronomePanel.tsx',
-    'src/features/room/components/NativeRecordingControl.tsx',
     'src/features/settings/AudioSettingsContext.tsx',
-    'src/features/settings/EchoMeasure.tsx',
     'src/features/settings/hooks/useLivePeerStats.ts',
   ],
   // 렌더 중 ref.current 읽기·쓰기("최신 값 ref" 패턴). useEffectEvent·effect 안 갱신으로 옮기는 수정이 필요

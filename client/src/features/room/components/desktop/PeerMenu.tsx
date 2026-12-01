@@ -1,0 +1,95 @@
+import { useState } from 'react'
+import { IconButton, Notice, Popover, UiButton } from '../../../../shared/ui/kit'
+import styles from './PeerMenu.module.css'
+
+/**
+ * 연주자 채널의 메뉴(스트립 오른쪽 위): 연결 자세히(입→귀 추정식·RTT·경로·손실), 에코 측정, (방장) 관람자로 내리기.
+ * 내리기는 실수로 누르지 않게 같은 팝업에서 한 번 더 확인한다.
+ */
+export function PeerMenu({
+  name,
+  details,
+  pathHint,
+  onMeasureEcho,
+  echoReady,
+  onDemote,
+}: {
+  name: string
+  /** 연결 자세히(여러 줄). 통계가 아직 없으면 null */
+  details: string | null
+  /** 연결 실패·서버 경유 안내 */
+  pathHint: string | null
+  /** 에코 측정 대화상자를 연다(내가 연주 중일 때만) */
+  onMeasureEcho?: () => void
+  /** 연결된 뒤에만 잴 수 있다 */
+  echoReady: boolean
+  /** 방장 화면에서만 */
+  onDemote?: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const change = (next: boolean) => {
+    setOpen(next)
+    setConfirming(false)
+  }
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={change}
+      label={`${name} 메뉴`}
+      align="end"
+      trigger={(p) => <IconButton {...p} size="xs" icon="more" aria-label={`${name} 메뉴`} />}
+    >
+      <div className={styles.menu}>
+        {pathHint && <p className={styles.hint}>{pathHint}</p>}
+        {details && <p className={styles.details}>{details}</p>}
+        {onMeasureEcho && (
+          <UiButton
+            size="sm"
+            disabled={!echoReady}
+            title={echoReady ? '에코 측정(네트워크 포함 왕복 지연)' : '연결된 뒤에 잴 수 있습니다'}
+            onClick={() => {
+              change(false)
+              onMeasureEcho()
+            }}
+          >
+            에코 측정
+          </UiButton>
+        )}
+        {onDemote &&
+          (confirming ? (
+            <Notice
+              tone="warn"
+              role="alertdialog"
+              aria-label="관람자로 내리기 확인"
+              className={styles.confirm}
+              actions={
+                <>
+                  <UiButton
+                    size="sm"
+                    variant="danger"
+                    onClick={() => {
+                      change(false)
+                      onDemote()
+                    }}
+                  >
+                    내리기
+                  </UiButton>
+                  <UiButton size="sm" onClick={() => setConfirming(false)}>
+                    취소
+                  </UiButton>
+                </>
+              }
+            >
+              {name}님의 연주를 멈추고 관람자로 내릴까요?
+            </Notice>
+          ) : (
+            <UiButton size="sm" onClick={() => setConfirming(true)}>
+              관람자로 내리기
+            </UiButton>
+          ))}
+      </div>
+    </Popover>
+  )
+}

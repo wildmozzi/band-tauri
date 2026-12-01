@@ -1,0 +1,238 @@
+/**
+ * 데스크톱 앱 합주실 화면(UI 개편 2단계, B8 배치: 왼쪽 메트로놈·녹음 / 가운데 세로 믹서 / 오른쪽 채팅).
+ * - 모양: 미리보기(/dev/room — 엔진·서버 없이 가짜 상태로 그린다)를 기준 이미지와 비교한다. 다크·라이트 960×600(설계 크기),
+ *   낮고 좁은 800×450, 앱에서 관람 중인 화면
+ * - 배치: 창 하나에 들어간다(페이지 스크롤 없음), 창이 낮아지면 페이더가 줄어든다, 정말 안 들어갈 때만 스크롤
+ * - 동작(가짜 Tauri + 가짜 시그널링): 창 전체를 쓴다(내비게이션 없음), 방장의 참여 요청 팝업, 상태 줄·엔진 진단, 관람 중 채팅
+ * 실제 엔진·오디오·Tauri 창은 여기서 보지 못한다 — docs/HUMAN-CHECKS.md [사람]
+ */
+import type { Page } from '@playwright/test'
+import type { DeviceInfo, EngineStats, PeerStats } from '../src/native/engineApi'
+import { ALICE, BOB, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
+import type { MockBackend } from './mocks'
+import { installFakeTauri } from './mocks/tauri'
+import { expect, test } from './test'
+
+const SHOT = { maxDiffPixelRatio: 0.001 } as const
+const remote = { ...REMOTE_PERFORMER, isHost: false }
+
+const peerStats: PeerStats = {
+  peerId: remote.oderId, state: 'connected', path: 'lan', rttMs: 12, jitterMs: 0.4, bufferMs: 5, targetMs: 5,
+  concealPct: 0, corrTimePct: 0, maxCorrCents: 0, lossPct: 0, late: 0, concealed: 0, level: 0, playoutMs: 9,
+}
+const stats: EngineStats = {
+  running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [peerStats],
+}
+const devices: DeviceInfo[] = [
+  { id: 'wasapi::내장 마이크', name: '내장 마이크', driver: 'wasapiShared', isInput: true, isDefault: true, channels: 2, sampleRates: [48000] },
+  { id: 'wasapi::스피커', name: '스피커', driver: 'wasapiShared', isInput: false, isDefault: true, channels: 2, sampleRates: [48000] },
+]
+const ENGINE = {
+  engine_start: { ssrc: 1234, key: 'e2e-key', candidates: [{ kind: 'lan' as const, addr: '192.168.0.10:50000' }] },
+  engine_stats: stats,
+  engine_supported_drivers: ['wasapiExclusive' as const, 'wasapiShared' as const],
+  engine_list_devices: devices,
+}
+
+const mixer = (page: Page) => page.getByRole('group', { name: '믹서' })
+
+/** 미리보기 화면을 열고 다 그려질 때까지(지연 조각·글꼴) 기다린다 */
+async function openPreview(page: Page, query: string) {
+  await page.goto(`/dev/room?${query}`)
+  await expect(mixer(page)).toBeVisible()
+  await expect(page.getByRole('button', { name: /녹음/ }).last()).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  await page.waitForLoadState('networkidle')
+}
+
+/** 데스크톱 앱 흉내로 방에 들어간다 */
+async function enterRoom(page: Page, mock: MockBackend, user = BOB) {
+  await mock.loginAs(user)
+  await page.goto(`/rooms/${ROCK_ROOM.id}`)
+  await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
+}
+
+/** 자유참여 방: 악기를 고르면 바로 엔진을 시작한다 */
+async function startPerforming(page: Page, mock: MockBackend) {
+  await page.getByRole('button', { name: '연주 참여하기' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: /기타/ }).first().click()
+  await expect.poll(() => mock.signaling.messages('start-performing').length).toBe(1)
+}
+
+test.describe('모양 (미리보기)', () => {
+  test.beforeEach(async ({ mock }) => {
+    await mock.loginAs(BOB) // 채팅 입력창이 보이게
+  })
+
+  const SHOTS = [
+    { name: 'desktop-room-dark', query: 'view=performer&theme=dark', width: 960, height: 600 },
+    { name: 'desktop-room-light', query: 'view=performer&theme=light', width: 960, height: 600 },
+    { name: 'desktop-room-dark-800x450', query: 'view=performer&theme=dark', width: 800, height: 450 },
+    { name: 'desktop-room-viewer-light', query: 'view=viewer&theme=light', width: 960, height: 600 },
+  ]
+  for (const shot of SHOTS) {
+    test(`${shot.name} (${shot.width}×${shot.height})`, async ({ page }) => {
+      await page.setViewportSize({ width: shot.width, height: shot.height })
+      await openPreview(page, shot.query)
+      await expect(page).toHaveScreenshot(`${shot.name}.png`, SHOT)
+    })
+  }
+})
+
+test.describe('배치 (미리보기)', () => {
+  const pageOverflow = (page: Page) =>
+    page.evaluate(() => {
+      const el = document.documentElement
+      return { x: el.scrollWidth - el.clientWidth, y: el.scrollHeight - el.clientHeight }
+    })
+  const faderHeight = async (page: Page) => (await page.getByRole('slider', { name: '서연 음량' }).boundingBox())!.height
+
+  test('창 하나에 다 들어간다 — 960×600부터 800×450까지 페이지 스크롤이 없고 세 칸이 모두 보인다', async ({ page, mock }) => {
+    await mock.loginAs(BOB)
+    await page.setViewportSize({ width: 960, height: 600 })
+    await openPreview(page, 'view=performer')
+    for (const [width, height] of [[960, 600], [1280, 800], [960, 450], [800, 600], [800, 450]]) {
+      await test.step(`${width}×${height}`, async () => {
+        await page.setViewportSize({ width, height })
+        expect(await pageOverflow(page)).toEqual({ x: 0, y: 0 })
+        // 머리글 끝, 왼쪽 칸 맨 아래, 믹서 맨 아래, 상태 줄, 채팅 입력창
+        for (const target of [
+          page.getByRole('button', { name: '나가기' }),
+          page.getByRole('button', { name: '멀티트랙 녹음' }),
+          page.getByRole('group', { name: '전체 채널' }).getByRole('button', { name: '음소거' }),
+          page.getByRole('button', { name: '자세히' }),
+          page.getByRole('textbox', { name: '메시지' }),
+        ]) {
+          await expect(target).toBeInViewport({ ratio: 1 })
+        }
+      })
+    }
+  })
+
+  test('창이 낮아지면 페이더가 줄어들고, 정말 안 들어가는 크기에서만 페이지가 스크롤된다', async ({ page }) => {
+    await page.setViewportSize({ width: 960, height: 600 })
+    await openPreview(page, 'view=performer')
+    const tall = await faderHeight(page)
+    await page.setViewportSize({ width: 960, height: 450 })
+    const short = await faderHeight(page)
+    expect(short).toBeLessThan(tall)
+    expect(short).toBeGreaterThanOrEqual(48) // 잡을 수 있는 길이는 남는다
+    // 방 소개는 믹서보다 먼저 자리를 내준다
+    await expect(page.getByRole('region', { name: '방 소개' })).toHaveCSS('height', '0px')
+
+    await page.setViewportSize({ width: 700, height: 380 })
+    const overflow = await pageOverflow(page)
+    expect(overflow.x).toBeGreaterThan(0)
+    expect(overflow.y).toBeGreaterThan(0)
+  })
+
+  test('앱에서 관람 중이면 연주자는 이름만 보이고, 합주 방송·전체 채널로 소리를 조절한다', async ({ page }) => {
+    await page.setViewportSize({ width: 960, height: 600 })
+    await openPreview(page, 'view=viewer')
+    await expect(page.getByRole('group', { name: '서연 채널' }).getByRole('slider')).toHaveCount(0)
+    await expect(page.getByRole('group', { name: '합주 방송 채널' }).getByRole('slider', { name: '방송 음량' })).toBeVisible()
+    await expect(page.getByRole('group', { name: '전체 채널' }).getByRole('slider', { name: '전체 패닝' })).toBeVisible()
+    await expect(page.getByRole('region', { name: '공유 메트로놈' })).toHaveCount(0)
+    await expect(page.getByRole('status').filter({ hasText: '합주 방송 수신 중' })).toBeVisible()
+    await expect(page.getByText('이 방은 방장 승인이 필요합니다')).toBeVisible()
+  })
+})
+
+test.describe('동작 (가짜 Tauri)', () => {
+  test('창 전체를 쓴다 — 내비게이션·바닥글이 없고 오디오 설정은 머리글에서 열며, 목록으로 나가면 미니 플레이어와 함께 다시 보인다', async ({ page, mock }) => {
+    await installFakeTauri(page, ENGINE)
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [remote] })
+    await enterRoom(page, mock)
+    await expect(page.getByRole('navigation')).toHaveCount(0)
+    await expect(page.getByRole('contentinfo')).toHaveCount(0)
+    await expect(page.getByText('연주자 1/6, 관람 1명')).toBeVisible()
+
+    await page.getByRole('button', { name: '오디오 설정' }).click()
+    await expect(page.getByRole('button', { name: '테스트 시작' })).toBeVisible()
+    await page.getByRole('button', { name: '완료' }).click()
+
+    await page.getByRole('button', { name: '합주실 목록으로' }).click()
+    await expect(page).toHaveURL(/\/rooms$/)
+    await expect(page.getByRole('navigation')).toBeVisible()
+    await expect(page.getByRole('region', { name: '미니 플레이어' })).toBeVisible()
+    expect(mock.signaling.messages('leave')).toHaveLength(0)
+  })
+
+  test('방장: 참여 요청이 오면 머리글에 버튼이 뜨고, 팝업에서 받거나 사유를 골라 거절한다', async ({ page, mock }) => {
+    await installFakeTauri(page, {})
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [{ oderId: 'viewer-1', nickname: '지호' }, { oderId: 'viewer-2', nickname: '수아' }] })
+    await enterRoom(page, mock, ALICE) // ROCK_ROOM의 방장
+    const requests = page.getByRole('button', { name: /참여 요청/ })
+    await expect(requests).toHaveCount(0)
+
+    mock.signaling.pushToRoom(ROCK_ROOM.id, { type: 'perform-request-received', request: { oderId: 'viewer-1', nickname: '지호', instrument: 'guitar', timestamp: 1 } })
+    mock.signaling.pushToRoom(ROCK_ROOM.id, { type: 'perform-request-received', request: { oderId: 'viewer-2', nickname: '수아', instrument: 'drums', timestamp: 2 } })
+    await expect(requests).toHaveText('참여 요청 2')
+    await expect(page.getByRole('status').filter({ hasText: '수아님이 드럼 연주를 요청했습니다' })).toHaveCount(1)
+
+    await requests.click()
+    const popup = page.getByRole('dialog', { name: '참여 요청' })
+    await expect(popup).toContainText('지호')
+    await expect(popup).toContainText('연주에 참여하고 싶어 해요')
+    await popup.getByRole('button', { name: '받기' }).first().click()
+    await expect.poll(() => mock.signaling.messages('approve-perform')).toEqual([{ type: 'approve-perform', targetId: 'viewer-1' }])
+    await expect(requests).toHaveText('참여 요청 1')
+
+    // 거절은 사유를 고른 뒤에 보낸다
+    await popup.getByRole('button', { name: '거절' }).click()
+    expect(mock.signaling.messages('reject-perform')).toHaveLength(0)
+    await popup.getByRole('button', { name: '해당 악기 자리가 찼습니다' }).click()
+    await expect.poll(() => mock.signaling.messages('reject-perform')).toEqual([{ type: 'reject-perform', targetId: 'viewer-2', reason: '해당 악기 자리가 찼습니다' }])
+    await expect(popup).toContainText('대기 중인 요청이 없습니다')
+    await page.keyboard.press('Escape')
+    await expect(requests).toHaveCount(0)
+  })
+
+  test('연주 중: 내 채널·상대 채널·메트로놈·녹음이 보이고, 상태 줄의 "자세히"가 엔진 진단을 연다', async ({ page, mock }) => {
+    await installFakeTauri(page, ENGINE)
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [remote] })
+    await enterRoom(page, mock)
+    // 관람 중에는 연주자 조작이 없다
+    await expect(page.getByRole('group', { name: `${remote.nickname} 채널` }).getByRole('slider')).toHaveCount(0)
+    await startPerforming(page, mock)
+
+    await expect(page.getByText('연주자 2/6, 관람 0명')).toBeVisible()
+    await expect(page.getByRole('group', { name: '내 채널' }).getByRole('button', { name: '모니터링' })).toBeVisible()
+    await expect(page.getByRole('group', { name: `${remote.nickname} 채널` }).getByRole('slider', { name: `${remote.nickname} 음량` })).toBeVisible()
+    await expect(mixer(page).getByText('빈자리')).toHaveCount(4)
+    await expect(page.getByRole('region', { name: '공유 메트로놈' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '멀티트랙 녹음' })).toBeEnabled()
+
+    await expect(page.getByRole('status').filter({ hasText: '오디오 정상' })).toBeVisible()
+    await expect(page.getByText('처리 8.0 ms')).toBeVisible()
+    await page.getByRole('button', { name: '자세히' }).click()
+    const diag = page.getByRole('dialog', { name: '엔진 진단' })
+    await expect(diag).toContainText('48kHz · 버퍼 128')
+    await expect(diag).toContainText(`${remote.nickname} 연결됨 · RTT 12ms`)
+    await expect(diag.getByRole('button', { name: '진단 내보내기' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(diag).toHaveCount(0)
+
+    // 음소거는 엔진의 그 연주자에게 간다
+    const strip = page.getByRole('group', { name: `${remote.nickname} 채널` })
+    await strip.getByRole('button', { name: '음소거' }).click()
+    await expect(strip.getByRole('button', { name: '음소거', pressed: true })).toBeVisible()
+    await expect(strip.getByRole('slider', { name: `${remote.nickname} 음량` })).toBeDisabled()
+  })
+
+  test('앱에서 관람 중에도 채팅을 주고받는다', async ({ page, mock }) => {
+    await installFakeTauri(page, {})
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [remote] })
+    await enterRoom(page, mock)
+    const chat = page.getByRole('complementary', { name: '채팅' })
+    await expect(chat).toContainText('채팅을 시작해보세요!')
+    await expect(chat.getByRole('button', { name: '전송' })).toBeDisabled()
+    await chat.getByRole('textbox', { name: '메시지' }).fill('안녕하세요')
+    await chat.getByRole('textbox', { name: '메시지' }).press('Enter')
+    await expect.poll(() => mock.signaling.messages('chat').map(m => m.message)).toEqual(['안녕하세요'])
+    await expect(chat.getByRole('textbox', { name: '메시지' })).toHaveValue('')
+    mock.signaling.pushChat(ROCK_ROOM.id, remote, '어서 오세요!')
+    await expect(chat.getByRole('log')).toContainText('안녕하세요')
+    await expect(chat.getByRole('log')).toContainText('어서 오세요!')
+  })
+})

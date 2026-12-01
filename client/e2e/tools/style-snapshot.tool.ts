@@ -139,11 +139,12 @@ const SCREENS: Screen[] = [
         engine_stats: { running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [] },
       }),
     setup: mock => mock.signaling.setRoom(ROCK_ROOM.id, { participants: [{ ...REMOTE_PERFORMER, isHost: false }] }),
-    ready: p => p.locator('.performers-panel').filter({ hasText: REMOTE_PERFORMER.nickname }),
+    ready: p => p.getByRole('group', { name: `${REMOTE_PERFORMER.nickname} 채널` }),
     act: async page => {
       await page.getByRole('button', { name: /연주 참여하기/ }).click()
       await page.locator('.instrument-select-modal .instrument-option:not(.disabled)').first().click()
       await expect(page.locator('.instrument-select-modal')).toHaveCount(0)
+      await expect(page.getByRole('group', { name: '내 채널' })).toBeVisible()
     },
   },
   {
