@@ -190,7 +190,7 @@ client/src/
   - 자주 바뀌는 레벨은 `Meter`의 `ref.set()`으로 그린다(리렌더 없음). 세로 `Slider`는 Chromium 119+·Firefox 120+·Safari 17.4+라 데스크톱 앱 믹서에만 쓴다.
   - 글꼴(IBM Plex Sans KR)은 자체 호스팅이다 — 선언은 지연 CSS 묶음(`loadUiFonts`), 파일은 쓰인 글자 조각만 받는다(`vite/uiFonts.ts`). 외부 글꼴 요청 금지(CSP).
   - 모양 확인은 개발 서버의 `/dev/ui`(`app/dev/UiPreview`, e2e 빌드에도 있고 운영 빌드에는 없다). 부품을 바꾸면 여기에 상태를 더하고 `e2e/ui-preview` 기준 이미지를 갱신한다. 옮긴 화면은 엔진·서버 없이 가짜 상태로 그리는 미리보기를 둔다 — 데스크톱 앱 합주실은 `/dev/room?view=performer|member|viewer&theme=dark|light`(`features/room/dev/RoomPreview`, 기준 이미지 `e2e/desktop-room`), 웹 관람 화면은 `/dev/room?view=web|web-host&theme=dark|light`(창을 1200×700·390×780으로, 기준 이미지 `e2e/spectator-room`), 앱 틀·홈·합주실 목록은 `/dev/shell`(아래 "앱 틀").
-  - 폼: 입력 하나는 `FormField`(이름·도움말·오류 — 받은 속성을 입력에 펼치면 `aria-describedby`·`aria-invalid`가 이어지고 오류는 `role="alert"`로 읽힌다), 조작 여럿은 `FormGroup`(`role="group"`), 켜고 끄는 설정은 `Switch`. 제출이 검사에 걸리면 `useFocusInvalid`로 첫 잘못된 입력에 포커스를 옮긴다(`<form noValidate>`). 오류는 제출한 뒤부터 지금 값으로 계산한다 — 고치면 사라진다. 지연 조각을 받지 못한 자리의 안내는 `LoadFailedNotice`(core).
+  - 폼: 입력 하나는 `FormField`(이름·도움말·오류 — 받은 속성을 입력에 펼치면 `aria-describedby`·`aria-invalid`가 이어지고 오류는 `role="alert"`로 읽힌다), 조작 여럿은 `FormGroup`(`role="group"`), 켜고 끄는 설정은 `Switch`. 제출이 검사에 걸리면 `useFocusInvalid`로 첫 잘못된 입력에 포커스를 옮긴다(`<form noValidate>`). 오류는 제출로 걸린 칸에만, 지금 값으로 계산해 보인다 — 고치면 사라지고, 아직 걸리지 않은 칸은 조용하다. 스크롤되는 대화상자 안의 여러 줄 입력은 `TextArea grow`(내용만큼 자람 — `field-sizing`이 없는 브라우저는 고정 높이). 지연 조각을 받지 못한 자리의 안내는 `LoadFailedNotice`(core).
   - 화면을 옮기는 것은 링크다: `<a>`·라우터 `<Link>`에 `uiButtonClass()`(버튼과 같은 모양)를 건다 — 버튼(`UiButton`)에 `navigate`를 달지 않는다. 짧은 꼬리표(태그·분류·요금제 이름)는 `Tag`. 폭이 모자라면 옆으로 미는 한 줄(메뉴·고르기 버튼)은 `ScrollRow` — 스크롤바 대신 가려진 쪽 가장자리를 흐리고, 키보드로 포커스가 간 항목과 고른 항목(`current`가 바뀔 때·폭이 바뀔 때)을 보이는 곳으로 민다. 마우스·터치로 누를 때는 밀지 않는다(누르는 사이에 줄이 움직이면 누름이 사라진다 — 키보드 입력인지는 `kit/inputModality`가 가린다).
 - **CSS는 그 화면 옆에(옛 화면).** 디자인 토큰(`shared/ui/tokens.css`)과 전역 스타일(`app/App.css`, `app/index.css`)만 밖에 둔다. 지금 앱은 모든 화면을 즉시 import하므로 CSS가 한 번들로 합쳐지고, **파일 사이 우선순위는 import 순서(모듈 방문 순서)를 따른다.** 같은 선택자를 두 파일에서 정의하지 말 것(③ 후속 정리 대상).
 
@@ -272,7 +272,7 @@ room ───(지연)→ RoomSettingsModal  합주실 안의 방 설정(useRoom
 
 - **입력 하나에 구현 하나**: 세 폼이 같이 고치는 값(제목·설명·장르·인원·태그·악기 구성·참여 방식)의 상태는 `useRoomFields`, 모양은 `form/RoomFields`다. 폼마다 다른 것(검사 시점·저장·비밀번호 방식)만 각자의 훅에 둔다.
 - **두 번째 공개 입구 `form/index.ts`**: `rooms/index.ts`는 첫 화면 묶음이라 폼을 거기서 내보내면 첫 화면 JS에 실린다. 그래서 지연 묶음끼리만 쓰는 입구를 따로 두고 `eslint.config.js`의 `LAZY_ENTRIES`로만 허용한다(첫 화면 묶음 코드에서 import하지 않는다 — `e2e/bundle-budget`이 고유 문자열로 검사).
-- **지연 묶음**(`lazyScreens`): 로그인한 사용자가 목록에 있으면 2초 뒤 미리 받는다. 받지 못하면 그 자리에 안내와 다시 시도(앱은 그대로). Playwright WebKit은 받지 못한 모듈을 기억해 다시 시도가 듣지 않는다(모든 지연 조각이 같다 — 실기기 Safari는 확인 전).
+- **지연 묶음**(`lazyScreens`): 로그인한 사용자가 목록에 있으면 2초 뒤 미리 받는다. 받는 동안 0.3초가 넘으면 조용한 안내, 받지 못하면 그 자리에 안내와 다시 시도(앱은 그대로). Playwright WebKit은 받지 못한 모듈을 기억해 다시 시도가 듣지 않는다(모든 지연 조각이 같다 — 실기기 Safari는 확인 전).
 - **내 합주실**은 열 때마다 서버에서 다시 읽는다(`refetchOnMount: 'always'`). 닫으면 구독이 끝난다.
 - **저장하는 동안 닫아도** 저장은 이어진다. 열려 있으면 실패를 대화상자 안에, 닫혔으면 알림창으로 알린다.
 - 기준 이미지·배치·동작: `e2e/room-forms`(PC 1200×700·휴대폰 390×780, 다크·라이트).

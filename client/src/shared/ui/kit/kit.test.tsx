@@ -39,6 +39,7 @@ import fieldStyles from './field.module.css'
 import sliderStyles from './Slider.module.css'
 import switchStyles from './Switch.module.css'
 import tagStyles from './Tag.module.css'
+import textInputStyles from './TextInput.module.css'
 import buttonStyles from './UiButton.module.css'
 
 afterEach(cleanup)
@@ -1562,6 +1563,19 @@ describe('useFocusInvalid', () => {
     render(<Form attempt={1} invalid={[]} />)
     expect(document.activeElement).toBe(document.body)
     expect(scrollIntoView).not.toHaveBeenCalled()
+  })
+})
+
+describe('TextArea grow', () => {
+  it('내용만큼 자라는 모양을 켜고 rows를 가장 낮은 높이로 넘긴다. 켜지 않으면 그대로다', () => {
+    const { rerender } = render(<TextArea aria-label="설명" rows={3} grow />)
+    const area = screen.getByRole('textbox', { name: '설명' }) as HTMLTextAreaElement
+    expect(area.classList.contains(textInputStyles.grow)).toBe(true)
+    expect(area.style.getPropertyValue('--ui-area-rows')).toBe('3')
+    expect(area.rows).toBe(3)
+    rerender(<TextArea aria-label="설명" rows={3} />)
+    expect(area.classList.contains(textInputStyles.grow)).toBe(false)
+    expect(area.style.getPropertyValue('--ui-area-rows')).toBe('')
   })
 })
 

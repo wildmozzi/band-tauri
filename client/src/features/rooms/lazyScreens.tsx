@@ -4,7 +4,8 @@
  * 로그인한 사용자가 목록 화면에 있으면 미리 받아 둔다(preloadRoomScreens) — 누르면 바로 열리고, 그 뒤의 배포·끊김에도 열린다.
  */
 import { preloadableModule } from '../../shared/lib/preloadable'
-import { LoadFailedNotice } from '../../shared/ui/kit/core'
+import { LoadFailedNotice, Notice, uiText } from '../../shared/ui/kit/core'
+import { cx } from '../../shared/ui/cx'
 import { importCreateRoom, importMyRooms } from './lazyImports'
 import type { MyRoomsProps } from './MyRooms'
 import styles from './lazyScreens.module.css'
@@ -13,6 +14,11 @@ const createRoom = preloadableModule(importCreateRoom)
 const myRooms = preloadableModule(importMyRooms)
 
 export const CreateRoom = createRoom.component('CreateRoom', {
+  fallback: (
+    <p className={cx(uiText, styles.pageLoading)} role="status">
+      불러오는 중...
+    </p>
+  ),
   renderError: ({ retry }) => (
     <LoadFailedNotice className={styles.page} onRetry={retry}>
       방 만들기 화면을 불러오지 못했습니다.
@@ -21,6 +27,11 @@ export const CreateRoom = createRoom.component('CreateRoom', {
 })
 
 export const MyRooms = myRooms.component('MyRooms', {
+  fallback: (
+    <Notice role="status" className={cx(styles.floating, styles.delayed)}>
+      내 합주실을 불러오는 중...
+    </Notice>
+  ),
   renderError: ({ retry, props }) => (
     <LoadFailedNotice className={styles.floating} onRetry={retry} onClose={(props as MyRoomsProps).onClose}>
       내 합주실을 불러오지 못했습니다.

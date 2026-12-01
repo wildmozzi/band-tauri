@@ -16,7 +16,7 @@ vi.mock('../../shared/lib/supabaseClient', () => ({
 }))
 
 import { MyRooms } from './MyRooms'
-import { roomKeys } from './queries'
+import { roomKeys, roomsApi } from './queries'
 
 const room = (fields: Partial<DbRoom> & Pick<DbRoom, 'id' | 'title'>): DbRoom => ({
   description: null, host_id: 'u1', max_participants: 8, current_participants: 2, status: 'open', genre: '록', tags: [],
@@ -291,22 +291,40 @@ describe('방 설정', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '합주실 설정' })).toBeNull())
   })
 
-  it('저장하는 동안 닫고 다른 방의 설정을 열어도, 끝난 저장이 새 대화상자를 닫지 않는다. 실패는 알린다', async () => {
+  it('저장하는 동안 닫고 다른 방의 설정을 열어도, 끝난 저장이 새 대화상자를 닫지 않는다. 실패는 알림창으로 알린다', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    const save = vi.spyOn(roomsApi, 'updateRoom')
     show()
-    for (const result of [{ data: null }, { error: { message: 'denied' } }]) {
-      write = () => result
+    for (const fails of [false, true]) {
+      let finish!: () => void
+      save.mockReturnValueOnce(new Promise((resolve, reject) => (finish = () => (fails ? reject(new Error('denied')) : resolve()))))
       const form = await openEditor('금요일 잼')
       fireEvent.click(form.getByRole('button', { name: '저장' }))
+      await waitFor(() => expect(save).toHaveBeenCalledTimes(fails ? 2 : 1))
       fireEvent.click(form.getByRole('button', { name: '닫기' }))
-      const other = await openEditor('비밀 연습실')
-      await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+      await openEditor('비밀 연습실')
+      // 새 대화상자가 열린 뒤에 앞의 저장이 끝난다
+      await act(async () => finish())
+      await waitFor(() => expect(query.client.isMutating()).toBe(0))
+      const other = within(editor())
       expect((other.getByRole('textbox', { name: '방 제목 (필수)' }) as HTMLInputElement).value).toBe('비밀 연습실')
       expect(other.queryByRole('alert')).toBeNull()
       fireEvent.click(other.getByRole('button', { name: '취소' }))
     }
     expect(alert.mock.calls).toEqual([['방 설정 저장에 실패했습니다.']])
+  })
+
+  it('기본 선택지에 없는 정원(3명)도 그 값으로 보이고 저장된다', async () => {
+    rows = [{ ...JAM, max_participants: 3 }]
+    show()
+    const form = await openEditor('금요일 잼')
+    const capacity = form.getByRole('combobox', { name: '최대 인원 (관람 포함)' }) as HTMLSelectElement
+    expect(capacity.value).toBe('3')
+    expect(within(capacity).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual(['2', '3', '4', '6', '8', '10', '12', '16', '20'])
+    fireEvent.click(form.getByRole('button', { name: '저장' }))
+    await waitFor(() => expect(callsOf('update')).toHaveLength(1))
+    expect(argsOf(callsOf('update')[0], 'update')[0][0]).toMatchObject({ max_participants: 3 })
   })
 
   it('취소·닫기는 저장하지 않고 닫으며, 다시 열면 저장된 값으로 시작한다', async () => {

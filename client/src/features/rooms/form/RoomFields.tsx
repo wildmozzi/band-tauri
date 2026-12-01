@@ -43,6 +43,7 @@ export function RoomFields({ fields, titleError, children, rootRef }: RoomFields
         {(control) => (
           <TextArea
             touch
+            grow
             {...control}
             value={values.description}
             onChange={(e) => set({ description: e.target.value })}

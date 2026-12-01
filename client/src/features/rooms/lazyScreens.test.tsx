@@ -101,3 +101,20 @@ describe('받기 실패', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })
+
+describe('받는 동안', () => {
+  it('내 합주실은 목록 위에, 방 만들기는 화면 자리에 받는 중임을 알리고, 다 받으면 사라진다', async () => {
+    h.fail = false
+    showRooms()
+    fireEvent.click(button('내 합주실'))
+    expect(screen.getByText('내 합주실을 불러오는 중...').closest('[role="status"]')).not.toBeNull()
+    expect(await screen.findByRole('dialog', { name: '내가 만든 합주실' })).toBeTruthy()
+    expect(screen.queryByText('내 합주실을 불러오는 중...')).toBeNull()
+    cleanup()
+
+    render(<CreateRoom />)
+    expect(screen.getByRole('status').textContent).toBe('불러오는 중...')
+    expect(await screen.findByRole('heading', { name: '새 합주실 만들기' })).toBeTruthy()
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+})

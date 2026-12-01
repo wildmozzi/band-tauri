@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { isSupabaseConfigured } from '../../../shared/lib/supabaseClient'
 import { buildRoomUpdate, NEW_ROOM_FIELDS, patchRoomDetailCache, roomEditFieldsOf, setRoomPassword, useRoomFields, useUpdateRoomMutation, validateRoomPasswordInput, validateRoomTitle } from '../../rooms'
@@ -22,10 +22,13 @@ export function useRoomSettingsForm(room: DetailRoom | null, roomId: string | un
   const [editPasswordMode, setEditPasswordMode] = useState<PasswordMode>('keep')
   const [editPassword, setEditPassword] = useState('')
   const [settingsSaving, setSettingsSaving] = useState(false)
+  /** 연 횟수 — 저장하는 동안 닫고 다시 열었으면 끝난 저장이 새로 연 대화상자를 닫지 않는다 */
+  const openings = useRef(0)
 
   // 방 설정 모달 열기
   const openRoomSettings = () => {
     if (!room) return
+    openings.current += 1
     fields.reset(roomEditFieldsOf(room))
     setEditIsPrivate(room.is_private === true)
     setEditPasswordMode('keep')
@@ -53,6 +56,7 @@ export function useRoomSettingsForm(room: DetailRoom | null, roomId: string | un
     }
 
     setSettingsSaving(true)
+    const opening = openings.current
 
     try {
       const update = buildRoomUpdate(fields.values)
@@ -70,7 +74,7 @@ export function useRoomSettingsForm(room: DetailRoom | null, roomId: string | un
       // 화면(상세 캐시) 갱신
       patchRoomDetailCache(qc, roomId, { ...update, ...privacy, has_password: hasPassword })
 
-      setShowRoomSettings(false)
+      if (openings.current === opening) setShowRoomSettings(false)
     } catch (err) {
       console.error('Failed to update room settings:', err)
       alert(settingsSaveErrorMessage(err))

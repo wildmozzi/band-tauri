@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { createRoom as requestCreateRoom } from './roomApi'
-import { buildCreateRoomInput, validateCreateRoom } from './createRoomForm'
+import { buildCreateRoomInput, validateCreateRoom, type CreateRoomProblem } from './createRoomForm'
 import { NEW_ROOM_FIELDS } from './roomModel'
 import { useRoomFields } from './useRoomFields'
 
@@ -14,8 +14,8 @@ export function useCreateRoomForm(createRoom: typeof requestCreateRoom = request
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  /** 입력 검사에 걸린 제출 횟수 */
-  const [invalidAttempts, setInvalidAttempts] = useState(0)
+  /** 마지막으로 검사에 걸린 제출: 걸린 칸과 걸린 횟수 */
+  const [rejected, setRejected] = useState<{ field: CreateRoomProblem['field'] | null; attempts: number }>({ field: null, attempts: 0 })
 
   const input = { ...fields.values, isPrivate, usePassword, password }
   const problem = validateCreateRoom(input)
@@ -23,7 +23,7 @@ export function useCreateRoomForm(createRoom: typeof requestCreateRoom = request
   const submit = async () => {
     setError(null)
     if (problem) {
-      setInvalidAttempts((n) => n + 1)
+      setRejected(({ attempts }) => ({ field: problem.field, attempts: attempts + 1 }))
       return
     }
     setLoading(true)
@@ -48,9 +48,10 @@ export function useCreateRoomForm(createRoom: typeof requestCreateRoom = request
     loading,
     /** 서버가 거부했거나 연결에 실패한 이유 */
     error,
-    invalidAttempts,
-    /** 제출했는데 검사에 걸린 입력(고치면 사라진다). 제출 전에는 없다 */
-    problem: invalidAttempts > 0 ? problem : null,
+    /** 입력 검사에 걸린 제출 횟수 */
+    invalidAttempts: rejected.attempts,
+    /** 제출했는데 검사에 걸린 칸의 문제(고치면 사라진다). 아직 제출로 걸리지 않은 칸은 알리지 않는다 */
+    problem: problem?.field === rejected.field ? problem : null,
     submit,
     cancel: () => navigate('/rooms'),
   }

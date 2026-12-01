@@ -169,6 +169,23 @@ test.describe('배치 (미리보기)', () => {
     })
   }
 
+  test('방 설정: 긴 설명도 칸 안에서 스크롤되지 않는다(대화상자만 스크롤된다)', async ({ page }) => {
+    await page.setViewportSize(PHONE)
+    await openPreview(page, 'screen=rooms&user=member&dialog=room-edit', editor(page))
+    test.skip(!(await page.evaluate(() => CSS.supports('field-sizing', 'content'))), '이 브라우저는 field-sizing이 없다(칸 높이가 고정된다)')
+    const area = editor(page).getByRole('textbox', { name: '설명' })
+    const innerScroll = () => area.evaluate((el) => el.scrollHeight - el.clientHeight)
+    const height = async () => (await area.boundingBox())!.height
+    expect(await innerScroll()).toBeLessThanOrEqual(0)
+    await area.fill('긴 설명 '.repeat(100))
+    expect(await innerScroll()).toBeLessThanOrEqual(0)
+    const grown = await height()
+    // 비우면 세 줄 높이까지만 줄어든다
+    await area.fill('')
+    expect(await height()).toBeLessThan(grown)
+    expect(await height()).toBeGreaterThanOrEqual(3 * 16 * 1.4)
+  })
+
   test('내 합주실: 휴대폰에서 태그 "+N"의 누르는 자리가 44px이고, 펼쳐도 옆 버튼이 눌린다', async ({ page }) => {
     await page.setViewportSize(PHONE)
     await openPreview(page, 'screen=rooms&user=member&dialog=my-rooms', myRooms(page))

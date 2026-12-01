@@ -25,7 +25,7 @@ export function InstrumentsField({ fields }: { fields: RoomFieldsState }) {
               <UiButton touch size="sm" aria-label={`${name} 자리 늘리기`} disabled={count >= MAX_SLOT_COUNT} onClick={() => fields.setSlotCount(instrument, count + 1)}>
                 +
               </UiButton>
-              <UiButton touch size="sm" variant="ghost" aria-label={`${name} 빼기`} onClick={() => fields.removeInstrument(instrument)}>
+              <UiButton touch size="sm" aria-label={`${name} 빼기`} onClick={() => fields.removeInstrument(instrument)}>
                 빼기
               </UiButton>
             </li>

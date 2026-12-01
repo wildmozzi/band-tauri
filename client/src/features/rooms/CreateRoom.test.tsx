@@ -229,6 +229,19 @@ describe('입력 검사', () => {
     expect(document.activeElement).toBe(title())
   })
 
+  it('제출로 걸리지 않은 칸은 미리 알리지 않는다 — 제목에 걸린 뒤 제목을 고치고 비밀번호를 켜도 조용하고, 다시 제출하면 알린다', () => {
+    show()
+    submit()
+    type(title(), '잼')
+    fireEvent.click(toggle('비밀번호 사용'))
+    type(password(), '12')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(password().hasAttribute('aria-invalid')).toBe(false)
+    submit()
+    expect(screen.getByRole('alert').textContent).toBe('비밀번호는 6자 이상이어야 합니다.')
+    expect(document.activeElement).toBe(password())
+  })
+
   it('브라우저의 검사 말풍선이 제출을 가로채지 않는다', () => {
     show()
     expect(title().form!.noValidate).toBe(true)
