@@ -16,7 +16,7 @@ const myRooms = preloadableModule(importMyRooms)
 
 export const CreateRoom = createRoom.component('CreateRoom', {
   fallback: (
-    <p className={cx(uiText, styles.pageLoading)} role="status">
+    <p className={cx(uiText, styles.pageLoading, styles.delayed)} role="status">
       불러오는 중...
     </p>
   ),
