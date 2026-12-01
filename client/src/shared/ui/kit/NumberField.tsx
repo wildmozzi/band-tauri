@@ -18,22 +18,45 @@ export interface NumberFieldProps {
 /**
  * 작은 정수 입력. 고치는 동안에는 쓴 글자를 그대로 두고(빈칸·범위 밖도 잠시 허용) 범위 안일 때만 알린다.
  * 나가거나 Enter를 누르면 범위로 맞춘다 — 빈칸이면 마지막 값으로 돌아간다.
+ * 이미 알린 값은 나갈 때 다시 알리지 않고, 고치는 동안 밖에서 값이 바뀌면(서버 보정·다른 사람) 그 값을 따른다 — 나가기만 해도
+ * 남의 변경을 덮는 일이 없게.
  */
 export function NumberField({ label, value, onChange, min, max, unit, disabled, className }: NumberFieldProps) {
   const [draft, setDraft] = useState<string | null>(null)
+  /** 이번에 고치면서 알린 값들. 늦게 돌아온 내 값과 밖에서 바뀐 값을 가른다 */
+  const [notified, setNotified] = useState<readonly number[]>([])
+  const [seen, setSeen] = useState(value)
 
+  const isValid = (text: string) => {
+    const n = Number(text)
+    return text !== '' && Number.isInteger(n) && n >= min && n <= max
+  }
+
+  if (value !== seen) {
+    setSeen(value)
+    if (!notified.includes(value)) {
+      setNotified([])
+      // 빈칸·범위 밖처럼 아직 쓰는 중인 글자는 남긴다
+      if (draft !== null && isValid(draft)) setDraft(null)
+    }
+  }
+
+  const last = notified.length > 0 ? notified[notified.length - 1] : value
   const change = (text: string) => {
     setDraft(text)
     const n = Number(text)
-    if (text !== '' && Number.isInteger(n) && n >= min && n <= max && n !== value) onChange(n)
+    if (!isValid(text) || n === last) return
+    setNotified([...notified, n])
+    onChange(n)
   }
   const commit = () => {
     if (draft === null) return
     setDraft(null)
+    setNotified([])
     const n = Math.round(Number(draft))
     if (draft === '' || !Number.isFinite(n)) return
     const next = Math.min(Math.max(n, min), max)
-    if (next !== value) onChange(next)
+    if (next !== last) onChange(next)
   }
 
   return (

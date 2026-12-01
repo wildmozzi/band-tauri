@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
-import { createRef, useState } from 'react'
+import { createRef, StrictMode, useState } from 'react'
 import { Modal } from '../index'
 import {
   Avatar,
@@ -63,6 +63,21 @@ describe('UiButton · IconButton', () => {
     const btn = screen.getByRole('button', { name: '오디오 설정' })
     expect(btn.title).toBe('오디오 설정')
     expect(btn.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('IconButton은 onClick·disabled·pressed·나머지 속성·ref를 넘긴다', () => {
+    const onClick = vi.fn()
+    const ref = createRef<HTMLButtonElement>()
+    const { rerender } = render(<IconButton ref={ref} icon="mic" aria-label="마이크" pressed onClick={onClick} data-x="1" />)
+    const btn = screen.getByRole<HTMLButtonElement>('button', { name: '마이크', pressed: true })
+    expect(ref.current).toBe(btn)
+    expect(btn.dataset.x).toBe('1')
+    fireEvent.click(btn)
+    expect(onClick).toHaveBeenCalledTimes(1)
+    rerender(<IconButton icon="mic" aria-label="마이크" disabled onClick={onClick} />)
+    expect(btn.disabled).toBe(true)
+    fireEvent.click(btn)
+    expect(onClick).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -133,7 +148,9 @@ describe('Tabs', () => {
       ['Home', 'A'],
     ]
     for (const [key, expected] of steps) {
-      fireEvent.keyDown(document.activeElement!, { key })
+      const down = createEvent.keyDown(document.activeElement!, { key })
+      fireEvent(document.activeElement!, down)
+      expect(down.defaultPrevented, `${key}: 스크롤하지 않게`).toBe(true)
       expect(document.activeElement, key).toBe(tab(expected))
       expect(tab(expected).getAttribute('aria-selected')).toBe('true')
     }
@@ -148,6 +165,23 @@ describe('Tabs', () => {
     const down = createEvent.keyDown(tab('C'), { key: 'ArrowDown' })
     fireEvent(tab('C'), down)
     expect(down.defaultPrevented).toBe(false)
+  })
+
+  it('꺼진 탭은 눌러도 고르지 않는다', () => {
+    const onChange = vi.fn()
+    render(<Harness disabled="b" onChange={onChange} />)
+    expect((tab('B') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(tab('B'))
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it.each(['altKey', 'ctrlKey', 'metaKey', 'shiftKey'])('%s를 누른 화살표는 브라우저에 맡긴다', (modifier) => {
+    render(<Harness />)
+    tab('A').focus()
+    const down = createEvent.keyDown(tab('A'), { key: 'ArrowRight', [modifier]: true })
+    fireEvent(tab('A'), down)
+    expect(down.defaultPrevented).toBe(false)
+    expect(tab('A').getAttribute('aria-selected')).toBe('true')
   })
 
   it('고른 탭을 다시 눌러도 알리지 않는다', () => {
@@ -274,6 +308,20 @@ describe('Slider', () => {
     expect(ratio(<Slider label="a" value={5} onChange={() => {}} />)).toBe('1')
     expect(ratio(<Slider label="a" value={-5} onChange={() => {}} />)).toBe('0')
     expect(ratio(<Slider label="a" value={1} min={1} max={1} onChange={() => {}} />)).toBe('0')
+    expect(ratio(<Slider label="a" value={Infinity} onChange={() => {}} />)).toBe('1')
+  })
+
+  it('값을 모를 때(NaN)는 최소로 그린다', () => {
+    const { container } = render(<Slider label="a" value={NaN} min={-60} max={6} onChange={() => {}} />)
+    expect((container.firstElementChild as HTMLElement).style.getPropertyValue('--ui-slider-ratio')).toBe('0')
+    expect(screen.getByRole<HTMLInputElement>('slider').value).toBe('-60')
+  })
+
+  it('disabled를 넘긴다', () => {
+    const { rerender } = render(<Slider label="a" value={0} onChange={() => {}} disabled />)
+    expect(screen.getByRole<HTMLInputElement>('slider').disabled).toBe(true)
+    rerender(<Slider label="a" value={0} onChange={() => {}} />)
+    expect(screen.getByRole<HTMLInputElement>('slider').disabled).toBe(false)
   })
 })
 
@@ -325,6 +373,70 @@ describe('NumberField', () => {
     expect(onChange).toHaveBeenLastCalledWith(4)
   })
 
+  it('disabled를 넘긴다', () => {
+    render(<NumberField label="꺼짐" value={1} min={1} max={8} onChange={() => {}} disabled />)
+    expect(screen.getByRole<HTMLInputElement>('spinbutton', { name: '꺼짐' }).disabled).toBe(true)
+  })
+
+  describe('고치는 동안 밖에서 값이 바뀔 때', () => {
+    const onChange = vi.fn()
+    beforeEach(() => onChange.mockReset())
+    const field = (value: number) => <NumberField label="n" value={value} min={2} max={16} onChange={onChange} />
+    const start = (value: number) => {
+      const { rerender } = render(field(value))
+      const input = screen.getByRole<HTMLInputElement>('spinbutton')
+      return { input, type: (v: string) => fireEvent.change(input, { target: { value: v } }), external: (v: number) => rerender(field(v)) }
+    }
+
+    it('알린 뒤 되돌아오면 그 값을 보이고, 나가도 다시 알리지 않는다', () => {
+      const { input, type, external } = start(4)
+      type('7')
+      external(7) // 부모가 받아들임
+      external(4) // 서버가 거절
+      expect(input.value).toBe('4')
+      fireEvent.blur(input)
+      expect(onChange.mock.calls).toEqual([[7]])
+      expect(input.value).toBe('4')
+    })
+
+    it('부모가 끝내 받아들이지 않아도 나갈 때 같은 값을 다시 알리지 않고 원래 값으로 돌아간다', () => {
+      const { input, type } = start(4)
+      type('7')
+      fireEvent.blur(input)
+      expect(onChange.mock.calls).toEqual([[7]])
+      expect(input.value).toBe('4')
+    })
+
+    it('늦게 돌아온 내 값은 쓰던 글자를 지우지 않는다', () => {
+      const { input, type, external } = start(4)
+      type('2')
+      type('12')
+      external(2)
+      expect(input.value).toBe('12')
+      external(12)
+      fireEvent.blur(input)
+      expect(onChange.mock.calls).toEqual([[2], [12]])
+    })
+
+    it('아직 쓰는 중(빈칸·범위 밖)이면 글자를 남기고, 빈칸으로 나가면 바뀐 값을 보인다', () => {
+      const { input, type, external } = start(4)
+      type('')
+      external(9)
+      expect(input.value).toBe('')
+      fireEvent.blur(input)
+      expect(input.value).toBe('9')
+      expect(onChange).not.toHaveBeenCalled()
+    })
+
+    it('밖에서 바뀐 뒤 예전에 알린 값을 다시 써도 알린다', () => {
+      const { type, external } = start(4)
+      type('7')
+      external(5)
+      type('7')
+      expect(onChange.mock.calls).toEqual([[7], [7]])
+    })
+  })
+
   it('Enter로도 확정한다', () => {
     const { onChange, input, type } = setup()
     type('0')
@@ -345,6 +457,45 @@ describe('Checkbox · TextInput', () => {
     expect(screen.getByRole('checkbox', { name: '카운트인' })).toBeTruthy()
     fireEvent.click(screen.getByText('카운트인'))
     expect(onChange).toHaveBeenCalledWith(true)
+  })
+
+  it('Checkbox는 꺼지면 눌러도 바뀌지 않는다', () => {
+    const onChange = vi.fn()
+    render(
+      <Checkbox checked={false} onChange={onChange} disabled>
+        카운트인
+      </Checkbox>,
+    )
+    expect(screen.getByRole<HTMLInputElement>('checkbox').disabled).toBe(true)
+    fireEvent.click(screen.getByText('카운트인'))
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('TextInput은 값·입력 이벤트·disabled·설명 연결 등 나머지 속성을 모두 넘긴다', () => {
+    const onChange = vi.fn()
+    const onKeyDown = vi.fn()
+    render(
+      <TextInput
+        type="search"
+        aria-label="검색"
+        aria-describedby="why"
+        id="q"
+        name="q"
+        maxLength={5}
+        value="가"
+        onChange={onChange}
+        onKeyDown={onKeyDown}
+        disabled
+        className="mine"
+      />,
+    )
+    const input = screen.getByRole<HTMLInputElement>('searchbox', { name: '검색' })
+    expect([input.id, input.name, input.maxLength, input.value, input.disabled]).toEqual(['q', 'q', 5, '가', true])
+    expect(input.getAttribute('aria-describedby')).toBe('why')
+    expect(input.className).toBe('ui-input ui-textinput mine')
+    fireEvent.change(input, { target: { value: '나' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect([onChange.mock.calls.length, onKeyDown.mock.calls.length]).toEqual([1, 1])
   })
 
   it('TextInput은 ref·속성을 넘기고 invalid를 aria-invalid로', () => {
@@ -472,6 +623,267 @@ describe('Popover', () => {
     act(() => screen.getByRole('button', { name: '바깥 버튼' }).focus())
     expect(dialog()).toBeNull()
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '바깥 버튼' }))
+  })
+
+  it('여는 버튼의 mousedown은 열린 동안만 막는다(포커스를 팝업에 둔다)', () => {
+    render(<Harness />)
+    const press = (el: Element) => {
+      const e = createEvent.mouseDown(el)
+      fireEvent(el, e)
+      return e.defaultPrevented
+    }
+    expect(press(trigger())).toBe(false)
+    open()
+    expect(press(trigger())).toBe(true)
+    expect(press(screen.getByRole('button', { name: '받기' }))).toBe(false)
+  })
+
+  describe('안쪽 버튼이 꺼지거나 사라져 포커스가 body로 빠졌을 때', () => {
+    const lose = () => {
+      open()
+      screen.getByRole('button', { name: '받기' }).focus()
+      act(() => (document.activeElement as HTMLElement).blur())
+      expect(document.activeElement).toBe(document.body)
+    }
+
+    it('Esc로 닫히고 버튼으로 돌아간다(조합 중 Esc는 제외)', () => {
+      render(<Harness />)
+      lose()
+      fireEvent.keyDown(document.body, { key: 'Escape', isComposing: true })
+      expect(dialog()).not.toBeNull()
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      expect(dialog()).toBeNull()
+      expect(document.activeElement).toBe(trigger())
+    })
+
+    it('밖에서 닫아도 버튼으로 돌아간다', () => {
+      const view = (isOpen: boolean) => (
+        <Popover open={isOpen} onOpenChange={() => {}} label="참여 요청" trigger={(p) => <UiButton {...p}>요청 1</UiButton>}>
+          <button>받기</button>
+        </Popover>
+      )
+      const { rerender } = render(view(true))
+      act(() => (document.activeElement as HTMLElement).blur())
+      rerender(view(false))
+      expect(document.activeElement).toBe(trigger())
+    })
+
+    it('바깥 모달보다 먼저 팝업만 닫고, 팝업 위에 뜬 모달이 있으면 모달 것이다', () => {
+      const onOuter = vi.fn()
+      const { rerender } = render(
+        <Modal className="m" title="바깥" onClose={onOuter}>
+          <Harness />
+        </Modal>,
+      )
+      lose()
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      expect(dialog()).toBeNull()
+      expect(onOuter).not.toHaveBeenCalled()
+      fireEvent.keyDown(document.body, { key: 'Escape' }) // 닫힌 뒤에는 모달 것
+      expect(onOuter).toHaveBeenCalledTimes(1)
+
+      const onTop = vi.fn()
+      rerender(
+        <>
+          <Harness />
+          <div />
+        </>,
+      )
+      open()
+      rerender(
+        <>
+          <Harness />
+          <Modal className="m" title="위" onClose={onTop}>
+            x
+          </Modal>
+        </>,
+      )
+      // 모달이 포커스를 가져가며 팝업은 이미 닫혔다(포커스가 나감)
+      expect(dialog()).toBeNull()
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      expect(onTop).toHaveBeenCalledTimes(1)
+    })
+
+    it('팝업이 열린 채 위에 모달이 있으면 Esc를 가로채지 않는다', () => {
+      const onClose = vi.fn()
+      const onOpenChange = vi.fn()
+      const view = (modal: boolean) => (
+        <>
+          <Popover open onOpenChange={onOpenChange} label="참여 요청" trigger={(p) => <UiButton {...p}>요청 1</UiButton>}>
+            x
+          </Popover>
+          {modal && (
+            <Modal className="m" title="위" onClose={onClose}>
+              y
+            </Modal>
+          )}
+        </>
+      )
+      const { rerender } = render(view(false))
+      rerender(view(true))
+      onOpenChange.mockReset()
+      act(() => (document.activeElement as HTMLElement).blur())
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      expect(onOpenChange).not.toHaveBeenCalled()
+      expect(onClose).toHaveBeenCalledTimes(1)
+    })
+
+    it('나중에 열린 팝업이 닫히면 먼저 열린 것이 Esc를 받는다', () => {
+      const first = vi.fn()
+      const view = (second: boolean) => (
+        <>
+          <Popover open onOpenChange={first} label="하나" trigger={(p) => <UiButton {...p}>1</UiButton>}>
+            x
+          </Popover>
+          <Popover open={second} onOpenChange={() => {}} label="둘" trigger={(p) => <UiButton {...p}>2</UiButton>}>
+            y
+          </Popover>
+        </>
+      )
+      const { rerender } = render(view(true))
+      rerender(view(false))
+      act(() => (document.activeElement as HTMLElement).blur())
+      first.mockReset()
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      expect(first.mock.calls).toEqual([[false]])
+    })
+
+    it('팝업이 둘이면 나중에 열린 것만 닫는다', () => {
+      const first = vi.fn()
+      const second = vi.fn()
+      render(
+        <>
+          <Popover open onOpenChange={first} label="하나" trigger={(p) => <UiButton {...p}>1</UiButton>}>
+            x
+          </Popover>
+          <Popover open onOpenChange={second} label="둘" trigger={(p) => <UiButton {...p}>2</UiButton>}>
+            y
+          </Popover>
+        </>,
+      )
+      act(() => (document.activeElement as HTMLElement).blur())
+      first.mockReset()
+      second.mockReset()
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      expect([first.mock.calls.length, second.mock.calls]).toEqual([0, [[false]]])
+    })
+  })
+
+  it('포커스가 다른 조작 요소에 있을 때의 Esc는 건드리지 않는다', () => {
+    const onOpenChange = vi.fn()
+    render(
+      <>
+        <Popover open onOpenChange={onOpenChange} label="p" trigger={(p) => <UiButton {...p}>t</UiButton>}>
+          x
+        </Popover>
+        <button>밖</button>
+      </>,
+    )
+    act(() => screen.getByRole('button', { name: '밖' }).focus())
+    onOpenChange.mockReset()
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(onOpenChange).not.toHaveBeenCalled()
+  })
+
+  it('포커스가 다른 조작 요소에 있으면 닫혀도 빼앗지 않는다', () => {
+    const view = (isOpen: boolean) => (
+      <>
+        <Popover open={isOpen} onOpenChange={() => {}} label="p" trigger={(p) => <UiButton {...p}>t</UiButton>}>
+          x
+        </Popover>
+        <button>밖</button>
+      </>
+    )
+    const { rerender } = render(view(true))
+    const outside = screen.getByRole('button', { name: '밖' })
+    act(() => outside.focus())
+    // React가 커밋 뒤 포커스를 되살려 결과만으로는 모른다 — 버튼에 포커스를 준 적이 있는지 본다
+    const steal = vi.spyOn(screen.getByRole('button', { name: 't' }), 'focus')
+    rerender(view(false))
+    expect(document.activeElement).toBe(outside)
+    expect(steal).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['StrictMode', StrictMode],
+    ['일반', ({ children }: { children: React.ReactNode }) => <>{children}</>],
+  ] as const)('안쪽 autoFocus를 지킨다 (%s)', (_, Wrapper) => {
+    const view = (isOpen: boolean) => (
+      <Wrapper>
+        <Popover open={isOpen} onOpenChange={() => {}} label="p" trigger={(p) => <UiButton {...p}>t</UiButton>}>
+          <TextInput aria-label="이름" autoFocus />
+        </Popover>
+      </Wrapper>
+    )
+    const { rerender } = render(view(false))
+    rerender(view(true))
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: '이름' }))
+  })
+
+  it('바깥이 이벤트 전파를 막아도 누르면 닫힌다', () => {
+    render(
+      <>
+        <Harness />
+        <div ref={(el) => el?.addEventListener('pointerdown', (e) => e.stopPropagation())}>
+          막는 곳
+        </div>
+      </>,
+    )
+    open()
+    fireEvent.pointerDown(screen.getByText('막는 곳'))
+    expect(dialog()).toBeNull()
+  })
+
+  it('닫히거나 사라지면 document·window 리스너를 모두 푼다', () => {
+    const targets = [document, window]
+    const spies = targets.map((t) => ({ add: vi.spyOn(t, 'addEventListener'), remove: vi.spyOn(t, 'removeEventListener') }))
+    /** 달려 있는 리스너 수(같은 종류·함수·옵션으로 푼 것만 뺀다) */
+    const live = (i: number, type: string) =>
+      spies[i].add.mock.calls.filter(
+        (add) => add[0] === type && !spies[i].remove.mock.calls.some((r) => r[0] === type && r[1] === add[1] && r[2] === add[2]),
+      ).length
+    const counts = () => [live(0, 'pointerdown'), live(0, 'keydown'), live(1, 'resize')]
+    try {
+      const view = (isOpen: boolean) => (
+        <Popover open={isOpen} onOpenChange={() => {}} label="p" trigger={(p) => <UiButton {...p}>t</UiButton>}>
+          x
+        </Popover>
+      )
+      const { rerender, unmount } = render(view(false))
+      expect(counts()).toEqual([0, 0, 0])
+      rerender(view(true))
+      expect(counts()).toEqual([1, 1, 1])
+      rerender(view(false))
+      expect(counts()).toEqual([0, 0, 0])
+      rerender(view(true))
+      unmount()
+      expect(counts()).toEqual([0, 0, 0])
+    } finally {
+      spies.forEach(({ add, remove }) => {
+        add.mockRestore()
+        remove.mockRestore()
+      })
+    }
+  })
+
+  it('가로로 화면 밖이면 안쪽으로 밀고, 창이 넓어지면 되돌린다', () => {
+    let rect = { left: 900, right: 1120 }
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => rect as DOMRect)
+    const width = vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1024)
+    try {
+      render(<Harness />)
+      open()
+      expect(dialog()!.style.transform).toBe('translateX(-104px)')
+      width.mockReturnValue(1280)
+      fireEvent(window, new Event('resize'))
+      expect(dialog()!.style.transform).toBe('')
+      rect = { left: -50, right: 170 }
+      fireEvent(window, new Event('resize'))
+      expect(dialog()!.style.transform).toBe('translateX(58px)')
+    } finally {
+      spy.mockRestore()
+      width.mockRestore()
+    }
   })
 
   it('모달 안에서는 Esc가 팝업만 닫는다', () => {

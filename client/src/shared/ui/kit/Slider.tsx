@@ -40,7 +40,8 @@ export function Slider({
   disabled,
   className,
 }: SliderProps) {
-  const ratio = max > min ? Math.min(Math.max((value - min) / (max - min), 0), 1) : 0
+  const safe = Number.isNaN(value) ? min : Math.max(min, Math.min(value, max)) // 값을 아직 모를 때(NaN)는 최소
+  const ratio = max > min ? (safe - min) / (max - min) : 0
   return (
     <span
       className={cx(
@@ -61,7 +62,7 @@ export function Slider({
         min={min}
         max={max}
         step={step}
-        value={value}
+        value={safe}
         disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
       />

@@ -295,6 +295,7 @@
   --ui-raised: #1d1f23;
   --ui-line: #272a2f;
   --ui-edge: #3a3e45;
+  --ui-edge-strong: #6b6f78; /* 조작하는 것(입력칸·버튼·체크박스·슬라이더)의 테두리 — 세 면과 3:1 이상 */
 
   /* 글자 (--ui-text-faint는 bg·panel·raised 위에서만 AA — track 위에 쓰지 않는다) */
   --ui-text: #e7e8eb;
@@ -346,6 +347,7 @@
   --ui-raised: #ffffff; /* 패널과 같은 색 — 테두리·그림자로 구분 */
   --ui-line: #e3e3ec;
   --ui-edge: #c3c4d2;
+  --ui-edge-strong: #85879a;
 
   --ui-text: #1b1c22;
   --ui-text-sub: #545766;
@@ -361,7 +363,7 @@
   --ui-sel-ink: #4436b5;
   --ui-focus: var(--ui-accent);
 
-  --ui-ok: #2fb57a; /* 흰 면과 2.6:1 — 막대·점에만 쓰고 글자에 쓰지 않는다 */
+  --ui-ok: #269161; /* 세 면·track과 3:1 이상이지만 4.5 미만 — 막대·점에만 쓰고 글자에 쓰지 않는다 */
   --ui-warn: #96610c;
   --ui-bad: #c2333a;
   --ui-bad-ink: #ffffff;

@@ -41,13 +41,22 @@ for (const width of [360, 390, 960, 1280]) {
     await page.setViewportSize({ width, height: 800 })
     for (const theme of THEMES) {
       await open(page, theme)
-      await page.getByRole('button', { name: '참여 요청 1' }).click()
-      await expect(page.getByRole('dialog', { name: '참여 요청' })).toBeVisible()
-      const { scroll, client } = await page.evaluate(() => ({
-        scroll: document.documentElement.scrollWidth,
-        client: document.documentElement.clientWidth,
-      }))
-      expect(scroll).toBeLessThanOrEqual(client)
+      // 왼쪽 끝과 오른쪽 끝(기본 정렬이면 화면을 넘는 자리) 팝업
+      for (const [button, name] of [['참여 요청 1', '참여 요청'], ['끝 팝업', '끝 팝업']]) {
+        await page.getByRole('button', { name: button, exact: true }).click()
+        const dialog = page.getByRole('dialog', { name })
+        await expect(dialog).toBeVisible()
+        const { scroll, client } = await page.evaluate(() => ({
+          scroll: document.documentElement.scrollWidth,
+          client: document.documentElement.clientWidth,
+        }))
+        expect(scroll, name).toBeLessThanOrEqual(client)
+        const box = (await dialog.boundingBox())!
+        expect(box.x, name).toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width, name).toBeLessThanOrEqual(client)
+        await page.keyboard.press('Escape')
+        await expect(dialog).toBeHidden()
+      }
     }
   })
 }
@@ -140,6 +149,86 @@ test('팝업: 키보드로 열고 Esc로 닫으면 버튼으로, 빈 곳을 눌�
   await page.getByRole('heading', { name: '팝업' }).click()
   await expect(dialog).toBeHidden()
   await expect(trigger).toBeFocused()
+})
+
+for (const ancestor of ['포커스되는 조상 안', '조상 없음'] as const) {
+  test(`팝업: 여는 버튼을 다시 누르면 닫히고 버튼으로 돌아온다 (${ancestor}, #267 M-1)`, async ({ page }) => {
+    await open(page)
+    if (ancestor === '조상 없음') await page.locator('.ui-preview__popover').evaluate((el) => el.removeAttribute('tabindex'))
+    const trigger = page.getByRole('button', { name: '참여 요청 1' })
+    const dialog = page.getByRole('dialog', { name: '참여 요청' })
+    for (let i = 0; i < 2; i++) {
+      await trigger.click()
+      await expect(dialog).toBeVisible()
+      await expect(dialog).toBeFocused()
+      await trigger.click()
+      await expect(dialog).toBeHidden()
+      await expect(trigger).toBeFocused()
+    }
+  })
+}
+
+for (const button of ['누르면 꺼짐', '누르면 사라짐']) {
+  test(`팝업: 안의 버튼이 "${button}"이어도 Esc로 닫히고 버튼으로 돌아온다 (#267 M-2)`, async ({ page }) => {
+    await open(page)
+    const trigger = page.getByRole('button', { name: '끝 팝업' })
+    const dialog = page.getByRole('dialog', { name: '끝 팝업' })
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+    await expect(dialog).toBeFocused()
+    await dialog.getByRole('button', { name: button }).focus()
+    await page.keyboard.press('Enter')
+    await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('BODY')
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(trigger).toBeFocused()
+  })
+}
+
+test('꺼진 부품은 마우스·키보드로 조작되지 않는다', async ({ page }) => {
+  await open(page)
+  const slider = page.getByRole('slider', { name: '꺼진 슬라이더' })
+  const fader = page.getByRole('slider', { name: '꺼진 페이더' })
+  const box = page.getByRole('checkbox', { name: '켜진 채 꺼짐' })
+  const number = page.getByRole('spinbutton', { name: '꺼진 숫자' })
+  const input = page.getByRole('textbox', { name: '꺼진 입력' })
+  for (const control of [slider, fader, box, number, input]) {
+    await expect(control).toBeDisabled()
+    await control.scrollIntoViewIfNeeded()
+    const before = await control.inputValue()
+    const rect = (await control.boundingBox())!
+    await page.mouse.click(rect.x + rect.width / 2, rect.y + 3)
+    await page.keyboard.press('ArrowUp')
+    expect(await control.inputValue()).toBe(before)
+    await expect(control).not.toBeFocused()
+  }
+  await expect(box).toBeChecked()
+})
+
+test('고대비(forced-colors): 체크·탭·토글·막대·상태 점이 구분된다 (#267 M-4)', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'forced-colors 흉내는 chromium만')
+  await open(page)
+  await page.emulateMedia({ forcedColors: 'active' })
+  const css = (selector: string, prop: string) =>
+    preview(page).locator(selector).first().evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop)
+
+  await expect(page.getByRole('checkbox', { name: '카운트인' }).locator('~ span svg')).toHaveCSS('visibility', 'visible')
+  await expect(page.getByRole('checkbox', { name: '녹음 중에도 클릭' }).locator('~ span svg')).toHaveCSS('visibility', 'hidden')
+  expect(await css('.ui-tab[aria-selected="true"]', 'background-color')).not.toBe(await css('.ui-tab[aria-selected="false"]', 'background-color'))
+  expect(await css('.ui-btn[aria-pressed="true"]', 'background-color')).not.toBe(await css('.ui-btn[aria-pressed="false"]', 'background-color'))
+  expect(await css('.ui-meter__fill', 'background-color')).not.toBe(await css('.ui-meter__bar', 'background-color'))
+  expect(await css('.ui-meter__bar', 'border-top-style')).toBe('solid')
+  expect(await css('.ui-slider--horizontal .ui-slider__fill', 'background-color')).not.toBe(
+    await css('.ui-slider--horizontal .ui-slider__track', 'background-color'),
+  )
+  const shapes = await Promise.all(
+    ['.ui-status__dot--ok', '.ui-status__dot--warn', '.ui-status__dot--bad'].map(async (s) =>
+      [await css(s, 'background-color'), await css(s, 'border-top-left-radius')].join(' '),
+    ),
+  )
+  expect(new Set(shapes).size).toBe(3)
+  const surface = await css('.ui-panel', 'background-color')
+  expect(shapes[0].startsWith(surface)).toBe(false)
 })
 
 test('사용자 강조색: data-accent=custom과 --ui-accent만 주면 선택 배경·글자가 따라온다', async ({ page }) => {

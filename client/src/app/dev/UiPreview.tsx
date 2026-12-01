@@ -30,7 +30,7 @@ const PHOTO =
 const VARIANTS = ['primary', 'secondary', 'ghost', 'danger'] as const
 const SIZES = ['md', 'sm'] as const
 const SWATCHES = [
-  'bg', 'panel', 'raised', 'line', 'edge', 'text', 'text-sub', 'text-faint', 'primary', 'primary-ink', 'accent', 'accent-ink',
+  'bg', 'panel', 'raised', 'line', 'edge', 'edge-strong', 'text', 'text-sub', 'text-faint', 'primary', 'primary-ink', 'accent', 'accent-ink',
   'sel-bg', 'sel-ink', 'ok', 'warn', 'bad', 'bad-ink', 'track', 'cap', 'cap-edge', 'hover', 'active',
 ]
 const STRIPS = [
@@ -60,6 +60,9 @@ export function UiPreview() {
   const [countIn, setCountIn] = useState(true)
   const [clickInRec, setClickInRec] = useState(false)
   const [requestOpen, setRequestOpen] = useState(false)
+  const [edgeOpen, setEdgeOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [removed, setRemoved] = useState(false)
   const meterRef = useRef<MeterHandle>(null)
 
   return (
@@ -272,7 +275,8 @@ export function UiPreview() {
         </Section>
 
         <Section title="팝업">
-          <div className="ui-preview__popover">
+          {/* 포커스되는 조상(모달 본문 등) 안에서도 여는 버튼으로 닫혀야 한다(Safari) */}
+          <div className="ui-preview__popover" tabIndex={-1}>
             <Popover
               open={requestOpen}
               onOpenChange={setRequestOpen}
@@ -290,6 +294,25 @@ export function UiPreview() {
                   받기
                 </UiButton>
                 <UiButton onClick={() => setRequestOpen(false)}>거절</UiButton>
+              </div>
+            </Popover>
+            {/* 오른쪽 끝 + 기본 정렬: 화면 안으로 밀려야 한다. 안의 버튼은 누르면 꺼지거나 사라진다(포커스가 갈 곳을 잃음) */}
+            <Popover
+              open={edgeOpen}
+              onOpenChange={(next) => {
+                setEdgeOpen(next)
+                setBusy(false)
+                setRemoved(false)
+              }}
+              label="끝 팝업"
+              trigger={(p) => <UiButton {...p}>끝 팝업</UiButton>}
+            >
+              <div className="ui-preview__sub">화면 끝을 넘지 않게 안쪽으로 밀립니다</div>
+              <div className="ui-preview__row">
+                <UiButton disabled={busy} onClick={() => setBusy(true)}>
+                  누르면 꺼짐
+                </UiButton>
+                {!removed && <UiButton onClick={() => setRemoved(true)}>누르면 사라짐</UiButton>}
               </div>
             </Popover>
           </div>

@@ -1,5 +1,24 @@
-import { useEffect, useId, useLayoutEffect, useRef, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  type FocusEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { cx } from '../cx'
+
+/** 열린 팝업 스택 — 포커스가 body로 빠진 때의 Esc는 가장 나중에 열린 것만 처리한다 */
+const openStack: symbol[] = []
+
+/** 화면 끝과 팝업 사이에 남기는 틈(px) */
+const EDGE_GAP = 8
+
+/** 포커스를 잃은 상태(아무것도 포커스되지 않음) */
+const focusLost = () => document.activeElement === null || document.activeElement === document.body
 
 export interface PopoverTriggerProps {
   ref: RefObject<HTMLButtonElement>
@@ -25,7 +44,8 @@ export interface PopoverProps {
 /**
  * 버튼 아래에 뜨는 작은 대화상자(뒤 화면을 막지 않음).
  * 열리면 팝업으로 포커스가 가고, Esc·바깥 누르기·Tab으로 나가기·버튼 다시 누르기로 닫힌다.
- * 닫힐 때 포커스가 팝업 안에 있었으면 버튼으로 돌아간다.
+ * 닫힐 때 포커스가 팝업 안에 있었거나 갈 곳을 잃었으면(안쪽 버튼이 꺼지거나 사라짐) 버튼으로 돌아간다.
+ * 가로로 화면 끝을 넘으면 안쪽으로 민다. overflow를 자르는 조상 안에서는 잘리므로 그 밖에 둔다.
  */
 export function Popover({ open, onOpenChange, label, trigger, align = 'start', children, className }: PopoverProps) {
   const id = useId()
@@ -42,8 +62,14 @@ export function Popover({ open, onOpenChange, label, trigger, align = 'start', c
     if (open && to && !rootRef.current?.contains(to)) onOpenChange(false)
   }
 
+  // 열린 채 여는 버튼을 누를 때 포커스를 팝업에 둔다. Safari는 버튼을 눌러도 버튼이 아니라 포커스 가능한 조상에 포커스를 줘서,
+  // 그대로 두면 onBlur가 먼저 닫고 이어지는 click이 다시 연다
+  const onMouseDown = (e: MouseEvent) => {
+    if (open && triggerRef.current?.contains(e.target as Node)) e.preventDefault()
+  }
+
   return (
-    <span ref={rootRef} className="ui-popover" onKeyDown={onKeyDown} onBlur={onBlur}>
+    <span ref={rootRef} className="ui-popover" onKeyDown={onKeyDown} onBlur={onBlur} onMouseDown={onMouseDown}>
       {trigger({
         ref: triggerRef,
         onClick: () => onOpenChange(!open),
@@ -86,27 +112,73 @@ function PopoverPanel({ id, label, align, className, rootRef, triggerRef, onClos
     onCloseRef.current = onClose
   }, [onClose])
 
+  const lastInnerFocusRef = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
     const el = ref.current
     const triggerEl = triggerRef.current
-    // 안쪽 요소가 autoFocus로 이미 포커스를 가져갔으면 그대로 둔다
-    if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true })
+    if (!el) return
+    if (!el.contains(document.activeElement)) {
+      // 안쪽 요소가 autoFocus로 이미 포커스를 가져갔으면 그대로 둔다. StrictMode(개발)는 effect를 한 번 더 돌려
+      // 아래 cleanup이 포커스를 버튼으로 옮긴 뒤 다시 들어오므로, 그때 안에 있던 요소로 되돌린다
+      const inner = lastInnerFocusRef.current
+      ;(inner && el.contains(inner) ? inner : el).focus({ preventScroll: true })
+    }
     return () => {
-      if (!el?.contains(document.activeElement)) return
+      const active = document.activeElement
+      const inside = el.contains(active)
+      lastInnerFocusRef.current = inside ? (active as HTMLElement) : null
+      if (!inside && !focusLost()) return // 다른 조작 요소로 간 포커스는 빼앗지 않는다
       triggerEl?.focus({ preventScroll: true })
       // 바깥의 빈 곳을 누르면 이어지는 mousedown이 포커스를 body로 옮긴다 — 다른 조작 요소로 간 게 아니면 되돌린다
       setTimeout(() => {
-        if (document.activeElement === document.body && triggerEl?.isConnected) triggerEl.focus({ preventScroll: true })
+        if (focusLost()) triggerEl?.focus({ preventScroll: true })
       })
     }
   }, [triggerRef])
 
+  // 가로로 화면 밖이면 안쪽으로 민다(열 때·창 크기·내용 크기가 바뀔 때)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const keepInView = () => {
+      el.style.transform = ''
+      const { left, right } = el.getBoundingClientRect()
+      const max = document.documentElement.clientWidth - EDGE_GAP
+      const shift = Math.max(Math.min(0, max - right), EDGE_GAP - left)
+      if (shift !== 0) el.style.transform = `translateX(${shift}px)`
+    }
+    keepInView()
+    window.addEventListener('resize', keepInView)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(keepInView)
+    observer?.observe(el)
+    return () => {
+      window.removeEventListener('resize', keepInView)
+      observer?.disconnect()
+    }
+  }, [align])
+
   useEffect(() => {
+    const me = Symbol('popover')
+    openStack.push(me)
     const onPointerDown = (e: PointerEvent) => {
       if (!rootRef.current?.contains(e.target as Node)) onCloseRef.current()
     }
+    // 안쪽 버튼이 꺼지거나 사라져 포커스가 body로 빠지면 root의 keydown이 못 듣는다. 바깥 모달보다 먼저 듣게 capture로
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || !focusLost() || openStack[openStack.length - 1] !== me) return
+      // 팝업 위에 열린 모달이 있으면 Esc는 그 모달 것
+      const modals = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'))
+      if (modals.some((m) => !m.contains(rootRef.current))) return
+      e.stopImmediatePropagation()
+      onCloseRef.current()
+    }
     document.addEventListener('pointerdown', onPointerDown, true)
-    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      openStack.splice(openStack.indexOf(me), 1)
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown, true)
+    }
   }, [rootRef])
 
   return (

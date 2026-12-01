@@ -28,6 +28,7 @@ export function Tabs<Id extends string>({ idBase, label, items, value, onChange,
   const entry = (items.find((t) => t.id === value && !t.disabled) ?? items.find((t) => !t.disabled))?.id
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return // Alt+←/→(브라우저 이동) 등은 그대로
     const enabled = items.filter((t) => !t.disabled)
     const focused = (e.target as HTMLElement).closest('[role="tab"]')?.id
     const i = enabled.findIndex((t) => tabId(idBase, t.id) === focused)

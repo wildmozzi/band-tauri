@@ -48,6 +48,7 @@ export class ThemeController {
   private readonly listeners = new Set<() => void>()
   private readonly media: ReturnType<NonNullable<ThemeEnv['matchMedia']>> | null
   private started = false
+  private stopped = false
 
   constructor(private readonly env: ThemeEnv) {
     this.rolloutComplete = env.rolloutComplete ?? THEME_ROLLOUT_COMPLETE
@@ -57,6 +58,11 @@ export class ThemeController {
 
   /** 지금 테마를 적용하고 시스템 설정·다른 탭의 변경을 따라간다. 첫 그리기 전에 동기로 부른다 */
   start(): void {
+    // 멈춘 동안 놓친 시스템·저장값 변경을 다시 읽는다
+    if (this.stopped) {
+      this.stopped = false
+      this.update(this.load(this.snapshot.preference))
+    }
     this.apply()
     if (this.started) return
     this.started = true
@@ -65,6 +71,7 @@ export class ThemeController {
   }
 
   stop(): void {
+    this.stopped = this.started
     this.started = false
     this.media?.removeEventListener('change', this.onSystemChange)
     this.env.events?.removeEventListener('storage', this.onStorage)
@@ -89,11 +96,11 @@ export class ThemeController {
     this.update(preference)
   }
 
-  private load(): ThemePreference {
+  private load(fallback: ThemePreference = DEFAULT_THEME_PREFERENCE): ThemePreference {
     try {
       return parseThemePreference(this.env.storage().getItem(THEME_STORAGE_KEY))
     } catch {
-      return DEFAULT_THEME_PREFERENCE
+      return fallback
     }
   }
 
@@ -123,13 +130,19 @@ export class ThemeController {
 
 let appTheme: ThemeController | null = null
 
-/** 앱 전역 테마 컨트롤러(브라우저 환경). 처음 부를 때 만든다 */
-export function getThemeController(): ThemeController {
-  appTheme ??= new ThemeController({
+/** 브라우저 환경에 이은 컨트롤러(스위치 값은 시험에서만 준다) */
+export function createBrowserThemeController(rolloutComplete?: boolean): ThemeController {
+  return new ThemeController({
     root: document.documentElement,
     storage: () => window.localStorage,
     matchMedia: typeof window.matchMedia === 'function' ? (q) => window.matchMedia(q) : undefined,
     events: window,
+    rolloutComplete,
   })
+}
+
+/** 앱 전역 테마 컨트롤러. 처음 부를 때 만든다 */
+export function getThemeController(): ThemeController {
+  appTheme ??= createBrowserThemeController()
   return appTheme
 }

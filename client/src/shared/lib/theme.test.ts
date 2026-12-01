@@ -1,6 +1,9 @@
-import { describe, expect, it, vi } from 'vitest'
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  createBrowserThemeController,
   DEFAULT_THEME_PREFERENCE,
+  getThemeController,
   parseThemePreference,
   resolveTheme,
   THEME_ROLLOUT_COMPLETE,
@@ -153,6 +156,30 @@ describe('ThemeController (적용 완료)', () => {
     expect([mediaListeners.size, storageListeners.size]).toEqual([0, 0])
   })
 
+  it('멈춘 동안 놓친 시스템·저장값 변경을 다시 시작할 때 읽는다', () => {
+    const { theme, attrs, data, setSystemLight } = fakeEnv({ rollout: true })
+    theme.start()
+    theme.stop()
+    setSystemLight(true)
+    expect(attrs).toEqual(['dark'])
+    theme.start()
+    expect(theme.getSnapshot()).toEqual({ preference: 'system', resolved: 'light' })
+    theme.stop()
+    data.set(THEME_STORAGE_KEY, 'dark')
+    theme.start()
+    expect(theme.getSnapshot()).toEqual({ preference: 'dark', resolved: 'dark' })
+    expect(attrs[attrs.length - 1]).toBe('dark')
+  })
+
+  it('저장소가 막혀 있으면 다시 시작해도 고른 값을 지킨다', () => {
+    const { theme } = fakeEnv({ brokenStorage: true, rollout: true })
+    theme.start()
+    theme.setPreference('light')
+    theme.stop()
+    theme.start()
+    expect(theme.getSnapshot().preference).toBe('light')
+  })
+
   it('matchMedia가 없으면 system은 다크', () => {
     const theme = new ThemeController({
       root: { setAttribute: () => {} },
@@ -174,5 +201,71 @@ describe('ThemeController (적용 전)', () => {
     expect(new Set(attrs)).toEqual(new Set(['dark']))
     expect(data.get(THEME_STORAGE_KEY)).toBe('light')
     expect(theme.getSnapshot()).toEqual({ preference: 'light', resolved: 'dark' })
+  })
+})
+
+describe('브라우저 조립', () => {
+  let systemListeners: Set<() => void>
+  let systemLight: boolean
+  beforeEach(() => {
+    systemListeners = new Set()
+    systemLight = false
+    localStorage.clear()
+    document.documentElement.removeAttribute('data-theme')
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      get matches() {
+        return query === '(prefers-color-scheme: light)' && systemLight
+      },
+      addEventListener: (_: string, fn: () => void) => systemListeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => systemListeners.delete(fn),
+    }))
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+  const applied = () => document.documentElement.getAttribute('data-theme')
+
+  it('html 속성·localStorage·시스템 설정·다른 탭(storage 이벤트)이 모두 이어져 있다', () => {
+    const theme = createBrowserThemeController(true)
+    theme.start()
+    expect(applied()).toBe('dark')
+    systemLight = true
+    systemListeners.forEach((fn) => fn())
+    expect(applied()).toBe('light')
+
+    theme.setPreference('dark')
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
+    expect(applied()).toBe('dark')
+
+    localStorage.setItem(THEME_STORAGE_KEY, 'light')
+    window.dispatchEvent(new StorageEvent('storage', { key: THEME_STORAGE_KEY }))
+    expect(applied()).toBe('light')
+
+    theme.stop()
+    expect(systemListeners.size).toBe(0)
+    localStorage.setItem(THEME_STORAGE_KEY, 'dark')
+    window.dispatchEvent(new StorageEvent('storage', { key: THEME_STORAGE_KEY }))
+    expect(applied()).toBe('light')
+  })
+
+  it('matchMedia가 없는 환경에서도 시작한다', () => {
+    vi.stubGlobal('matchMedia', undefined)
+    const theme = createBrowserThemeController(true)
+    theme.start()
+    expect(applied()).toBe('dark')
+    theme.stop()
+  })
+
+  it('앱 전역 컨트롤러는 하나이고 지금 스위치(꺼짐)를 따른다', () => {
+    localStorage.setItem(THEME_STORAGE_KEY, 'light')
+    systemLight = true
+    const theme = getThemeController()
+    expect(getThemeController()).toBe(theme)
+    theme.start()
+    expect(theme.getSnapshot()).toEqual({ preference: 'light', resolved: 'dark' })
+    expect(applied()).toBe('dark')
+    expect(systemListeners.size).toBe(1)
+    theme.stop()
   })
 })
