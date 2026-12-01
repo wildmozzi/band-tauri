@@ -377,6 +377,53 @@ describe('SpectatorRoom 배선', () => {
     expect(spies.dismissRequestNotice).toHaveBeenCalledTimes(1)
   })
 
+  it('방장: 마우스나 포커스가 알림에 있는 동안은 닫히지 않고, 떠나면 처음부터 다시 센다 (#273 리뷰 L-1)', () => {
+    vi.useFakeTimers()
+    store.patch('requests', (r) => ({ perform: { ...r.perform, notice: { oderId: 'v1', nickname: '지호', instrument: 'vocal', timestamp: 1 } } }))
+    renderRoom(true)
+    const notice = screen.getByTestId('request-notice')
+    const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms))
+    pass(REQUEST_NOTICE_MS - 1)
+    fireEvent.mouseEnter(notice)
+    pass(REQUEST_NOTICE_MS * 3)
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
+    fireEvent.mouseLeave(notice)
+    pass(REQUEST_NOTICE_MS - 1)
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
+
+    // 키보드 포커스: 알림 안의 버튼 사이를 옮기는 동안에도 잡혀 있다
+    const view = screen.getByRole('button', { name: '요청 보기' })
+    const close = screen.getByRole('button', { name: '알림 닫기' })
+    fireEvent.focus(view)
+    pass(REQUEST_NOTICE_MS * 2)
+    fireEvent.blur(view, { relatedTarget: close })
+    fireEvent.focus(close)
+    pass(REQUEST_NOTICE_MS * 2)
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
+    // 포커스가 알림 밖으로 나가면 그때부터 센다
+    fireEvent.blur(close, { relatedTarget: screen.getByRole('button', { name: '나가기' }) })
+    pass(REQUEST_NOTICE_MS - 1)
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
+    pass(1)
+    expect(spies.dismissRequestNotice).toHaveBeenCalledTimes(1)
+  })
+
+  it('방장: 대화상자가 열려 알림이 가려져 있는 동안은 닫히지 않고, 대화상자를 닫으면 그때부터 센다 (#273 리뷰 L-1)', async () => {
+    store.patch('requests', (r) => ({ perform: { ...r.perform, notice: { oderId: 'v1', nickname: '지호', instrument: 'vocal', timestamp: 1 } } }))
+    renderRoom(true)
+    fireEvent.click(screen.getByRole('button', { name: '방 정보' }))
+    const info = await screen.findByRole('dialog', { name: '방 정보' })
+    vi.useFakeTimers()
+    const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms))
+    pass(REQUEST_NOTICE_MS * 3)
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
+    fireEvent.click(within(info).getByRole('button', { name: '닫기' }))
+    pass(REQUEST_NOTICE_MS - 1)
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
+    pass(1)
+    expect(spies.dismissRequestNotice).toHaveBeenCalledTimes(1)
+  })
+
   it('방장이 아니면 요청 알림을 그리지도, 스스로 닫지도 않는다', () => {
     vi.useFakeTimers()
     store.patch('requests', (r) => ({ perform: { ...r.perform, notice: { oderId: 'v1', nickname: '지호', instrument: 'vocal', timestamp: 1 } } }))
