@@ -276,3 +276,133 @@
   --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: monospace;
 }
+
+/*
+ * ===== 4. 새 디자인 토큰 (UI 개편 1단계, --ui-*) =====
+ * 새 부품(shared/ui/kit)과 옮긴 화면만 쓴다. 위 1~3층(옛 화면용)과 섞어 쓰지 않는다 — 옛 토큰은 화면을 다 옮긴 뒤 지운다.
+ * - 다크가 기본(:root), 라이트는 data-theme='light'. 선택자에 :root를 붙이지 않아 안쪽 컨테이너에도 걸 수 있다(미리보기 화면).
+ * - 다른 --ui-*에서 파생되는 값은 두 테마 블록에 똑같이 다시 적는다: var()는 선언한 요소에서 풀려서, 한쪽에만 적으면
+ *   안쪽 컨테이너의 테마를 따라가지 못한다.
+ * - 값과 글자 대비(AA)는 tokens.test.ts가 검사한다.
+ */
+:root,
+[data-theme='dark'] {
+  --ui-color-scheme: dark; /* 네이티브 입력 부품용. 전역 color-scheme은 옛 화면에 영향을 주므로 걸지 않는다 */
+
+  /* 면 */
+  --ui-bg: #0e0f11;
+  --ui-panel: #151619;
+  --ui-raised: #1d1f23;
+  --ui-line: #272a2f;
+  --ui-edge: #3a3e45;
+
+  /* 글자 (--ui-text-faint는 bg·panel·raised 위에서만 AA — track 위에 쓰지 않는다) */
+  --ui-text: #e7e8eb;
+  --ui-text-sub: #a3a6ad;
+  --ui-text-faint: #868a92;
+
+  /* 주 버튼 */
+  --ui-primary: #f0a43a;
+  --ui-primary-ink: #1a1204;
+  --ui-primary-hover: #f5b559;
+
+  /* 강조(슬라이더 채움·선택·포커스) */
+  --ui-accent: #f0a43a;
+  --ui-accent-ink: #1a1204; /* 강조색을 채운 면 위의 표시(체크 등) */
+  --ui-sel-bg: #2b2416;
+  --ui-sel-ink: #f2c47e;
+  --ui-focus: var(--ui-accent);
+
+  /* 상태 */
+  --ui-ok: #3fcf8e;
+  --ui-warn: #f0c04a;
+  --ui-bad: #ff7378;
+  --ui-bad-ink: #2a0608; /* --ui-bad를 채운 면 위의 글자 */
+  --ui-bad-hover: #ff8b8f;
+
+  /* 슬라이더·미터 */
+  --ui-track: #2a2d33;
+  --ui-cap: #d5d7db;
+  --ui-cap-edge: #0e0f11;
+
+  /* 덧칠·그림자 */
+  --ui-hover: rgba(255, 255, 255, 0.06);
+  --ui-active: rgba(255, 255, 255, 0.1);
+  --ui-overlay: rgba(0, 0, 0, 0.6);
+  --ui-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+
+  /* 사용자 강조색 파생 비율(아래 data-accent='custom') */
+  --ui-sel-base: var(--ui-bg);
+  --ui-sel-mix: 13%;
+  --ui-sel-ink-base: #ffffff;
+  --ui-sel-ink-mix: 66%;
+}
+
+[data-theme='light'] {
+  --ui-color-scheme: light;
+
+  --ui-bg: #f6f6fa;
+  --ui-panel: #ffffff;
+  --ui-raised: #ffffff; /* 패널과 같은 색 — 테두리·그림자로 구분 */
+  --ui-line: #e3e3ec;
+  --ui-edge: #c3c4d2;
+
+  --ui-text: #1b1c22;
+  --ui-text-sub: #545766;
+  --ui-text-faint: #686b7b;
+
+  --ui-primary: #1b1c22;
+  --ui-primary-ink: #ffffff;
+  --ui-primary-hover: #35363f;
+
+  --ui-accent: #6c5ce0;
+  --ui-accent-ink: #ffffff;
+  --ui-sel-bg: #e7e3ff;
+  --ui-sel-ink: #4436b5;
+  --ui-focus: var(--ui-accent);
+
+  --ui-ok: #2fb57a; /* 흰 면과 2.6:1 — 막대·점에만 쓰고 글자에 쓰지 않는다 */
+  --ui-warn: #96610c;
+  --ui-bad: #c2333a;
+  --ui-bad-ink: #ffffff;
+  --ui-bad-hover: #a9282f;
+
+  --ui-track: #e4e4ee;
+  --ui-cap: #ffffff;
+  --ui-cap-edge: #8b8da0;
+
+  --ui-hover: rgba(27, 28, 34, 0.05);
+  --ui-active: rgba(27, 28, 34, 0.09);
+  --ui-overlay: rgba(27, 28, 34, 0.4);
+  --ui-shadow: 0 8px 24px rgba(40, 40, 80, 0.16);
+
+  --ui-sel-base: #ffffff;
+  --ui-sel-mix: 16%;
+  --ui-sel-ink-base: #000000;
+  --ui-sel-ink-mix: 63%;
+}
+
+/*
+ * 사용자 강조색(나중 기능)의 자리: 테마를 건 요소에 data-accent='custom'과 인라인 --ui-accent를 주면 선택 배경·글자가 따라온다.
+ * 기본 테마는 위의 확정 값을 그대로 쓴다. color-mix가 없는 브라우저(빌드 하한 safari14·chrome87)는 기본 선택 색에 머문다.
+ * 강조색 위 글자(--ui-accent-ink·--ui-primary-ink)와 주 버튼 색은 밝기에 따라 갈리므로 그 기능이 JS로 정해 같이 넣는다.
+ */
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  [data-accent='custom'] {
+    --ui-sel-bg: color-mix(in srgb, var(--ui-accent) var(--ui-sel-mix), var(--ui-sel-base));
+    --ui-sel-ink: color-mix(in srgb, var(--ui-accent) var(--ui-sel-ink-mix), var(--ui-sel-ink-base));
+  }
+}
+
+/* 테마와 무관한 크기 */
+:root {
+  --ui-font: 'IBM Plex Sans KR', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --ui-fs-sm: 12px;
+  --ui-fs-md: 13px;
+  --ui-radius-sm: 4px;
+  --ui-radius-md: 6px;
+  --ui-radius-lg: 10px;
+  /* 조작 부품 높이. 휴대폰 화면은 자기 컨테이너에서 44px 등으로 덮어쓴다 */
+  --ui-control-sm: 24px;
+  --ui-control-md: 32px;
+}

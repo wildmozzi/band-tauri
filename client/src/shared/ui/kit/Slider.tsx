@@ -1,0 +1,74 @@
+import type { CSSProperties } from 'react'
+import { cx } from '../cx'
+
+export interface SliderProps {
+  /** 이름(aria-label) */
+  label: string
+  value: number
+  onChange: (value: number) => void
+  min?: number
+  max?: number
+  step?: number
+  orientation?: 'horizontal' | 'vertical'
+  /** round = 둥근 손잡이(웹 관람), bar = 막대 손잡이(앱). 세로는 항상 페이더 손잡이 */
+  cap?: 'round' | 'bar'
+  /** 채움 색. 세로 페이더는 채움이 없다 */
+  tone?: 'accent' | 'neutral'
+  /** 읽어 줄 값(예: '−3 dB') */
+  valueText?: string
+  disabled?: boolean
+  className?: string
+}
+
+/**
+ * 네이티브 range 위에 트랙·채움·손잡이를 직접 그린다(브라우저마다 다른 range 모양을 없애고 키보드·터치·읽기는 네이티브 그대로).
+ * 투명한 input이 전체를 덮고, 네이티브 손잡이 크기를 그림과 같게 맞춰 잡는 위치가 어긋나지 않는다.
+ * 세로는 표준 방식(writing-mode: vertical-lr + direction: rtl — 위가 큰 값): Chromium 119+(WebView2 포함)·Firefox 120+·Safari 17.4+.
+ * 더 낮은 브라우저에서는 세로로 끌 수 없으므로 세로는 데스크톱 앱 믹서에만 쓰고 웹 관람은 가로를 쓴다.
+ */
+export function Slider({
+  label,
+  value,
+  onChange,
+  min = 0,
+  max = 1,
+  step = 0.01,
+  orientation = 'horizontal',
+  cap = 'round',
+  tone = 'accent',
+  valueText,
+  disabled,
+  className,
+}: SliderProps) {
+  const ratio = max > min ? Math.min(Math.max((value - min) / (max - min), 0), 1) : 0
+  return (
+    <span
+      className={cx(
+        'ui-slider',
+        `ui-slider--${orientation}`,
+        orientation === 'horizontal' ? `ui-slider--${cap}` : undefined,
+        `ui-slider--${tone}`,
+        className,
+      )}
+      style={{ '--ui-slider-ratio': ratio } as CSSProperties}
+    >
+      <input
+        type="range"
+        className="ui-slider__input"
+        aria-label={label}
+        aria-valuetext={valueText}
+        aria-orientation={orientation}
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+      <span className="ui-slider__track" aria-hidden="true">
+        <span className="ui-slider__fill" />
+      </span>
+      <span className="ui-slider__cap" aria-hidden="true" />
+    </span>
+  )
+}

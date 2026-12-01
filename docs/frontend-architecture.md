@@ -51,7 +51,7 @@
 client/src/
 ├─ main.tsx                 진입점(index.html이 가리킴). 전역 CSS 순서: tokens → (앱) → index
 ├─ app/                     App.tsx, routes.tsx, routeTable.ts, pageTitle.ts, queryClient.ts,
-│                           Navigation.tsx(앱 셸), NotFound.tsx, App.css·index.css(전역 스타일)
+│                           Navigation.tsx(앱 셸), NotFound.tsx, App.css·index.css(전역 스타일), dev/(부품 미리보기 — 개발·e2e 빌드만)
 ├─ features/
 │  ├─ room/                 합주실 안(라이브 세션): 상세 화면·연주자/믹서/채팅 패널·미니 플레이어
 │  │  ├─ state/             RoomSessionStore·signalReducer·RoomProvider(디스패처)·선택자 훅(roomHooks)·미디어 훅(시그널링·관람 수신·웹 믹서·녹음)
@@ -70,7 +70,8 @@ client/src/
 ├─ native/                  엔진 브릿지(위 1절)
 └─ shared/
    ├─ ui/                   Button·Card·Badge·Field·Modal·cx, 디자인 토큰(tokens.css), DesktopDownloadButton
-   ├─ lib/                  supabaseClient, apiUrl·authHeaders, brand, devServerTarget, webrtcAudio, database.types
+   │  └─ kit/               새 디자인 부품(UI 개편, 5절)
+   ├─ lib/                  supabaseClient, apiUrl·authHeaders, brand, devServerTarget, theme(테마 전환), webrtcAudio, database.types
    └─ test/                 테스트 도우미(queryWrapper, supabaseMock) — 테스트에서만 import
 ```
 
@@ -174,6 +175,12 @@ client/src/
 - **공개 API는 `index.ts` 하나.** 다른 기능·app이 쓰는 것만 다시 내보낸다(화면 컴포넌트, Provider, 훅, 다른 기능이 쓰는 타입·순수 함수). 내부 전용은 내보내지 않는다.
 - **평평하게 시작한다.** 파일이 15~20개를 넘으면 `components/`·`hooks/`·`state/`로 나눈다(지금은 `room`만). 한 곳에서만 쓰는 래퍼·팩토리·추상 계층을 만들지 않는다.
 - **서버 호출은 기능 안에.** HTTP/Supabase 호출 모듈(`roomApi`, `communityApi`, `paymentApi` …)과 그 query 훅(`queries.ts`)은 그 기능 폴더에 둔다. 모든 기능이 쓰는 클라이언트(`supabaseClient`, `apiUrl`, `authHeaders`)만 shared. 클라이언트는 Supabase의 auth·postgrest·realtime만 쓴다 — storage·functions는 빌드에서 빈 구현으로 바꿔 첫 묶음에서 뺐다(`client/vite/supabaseSlim.ts`; 쓰면 바로 오류, 파일 업로드는 서버 서명 URL). 쓰게 되면 그 경로만 원래 패키지를 동적 import하고 별칭을 정리한다.
+- **새 디자인(UI 개편, 진행 중).** 새 화면·옮긴 화면은 `shared/ui/kit`(새 부품, 클래스 `ui-`)과 `--ui-*` 토큰(`tokens.css` 4층)만 쓰고, 옛 부품(`shared/ui`)·옛 토큰과 한 화면에서 섞지 않는다. 규칙:
+  - kit은 `shared/ui/kit`에서 import한다(옛 `shared/ui/index.ts`에 넣으면 아직 안 쓰는 첫 화면 묶음에 CSS가 실린다). 부품 CSS는 `--ui-*`만 쓰고 전역 `button` 규칙은 명시도로 이긴다 — 토큰 값·글자 대비(AA)·이 규칙은 `tokens.test.ts`가, 실제 화면에 새지 않는지는 `e2e/ui-preview`가 검사한다.
+  - 테마: `shared/lib/theme`(`ThemeController`)가 첫 그리기 전에 `<html data-theme>`를 정한다. 화면을 다 옮길 때까지 `THEME_ROLLOUT_COMPLETE=false`라 항상 다크. 다른 `--ui-*`에서 파생되는 토큰은 다크·라이트 두 블록에 다시 적는다.
+  - 자주 바뀌는 레벨은 `Meter`의 `ref.set()`으로 그린다(리렌더 없음). 세로 `Slider`는 Chromium 119+·Firefox 120+·Safari 17.4+라 데스크톱 앱 믹서에만 쓴다.
+  - 글꼴(IBM Plex Sans KR)은 자체 호스팅이다 — 선언은 지연 CSS 묶음(`loadUiFonts`), 파일은 쓰인 글자 조각만 받는다(`vite/uiFonts.ts`). 외부 글꼴 요청 금지(CSP).
+  - 모양 확인은 개발 서버의 `/dev/ui`(`app/dev/UiPreview`, e2e 빌드에도 있고 운영 빌드에는 없다). 부품을 바꾸면 여기에 상태를 더하고 `e2e/ui-preview` 기준 이미지를 갱신한다.
 - **CSS는 그 화면 옆에.** 디자인 토큰(`shared/ui/tokens.css`)과 전역 스타일(`app/App.css`, `app/index.css`)만 밖에 둔다. 지금 앱은 모든 화면을 즉시 import하므로 CSS가 한 번들로 합쳐지고, **파일 사이 우선순위는 import 순서(모듈 방문 순서)를 따른다.** 같은 선택자를 두 파일에서 정의하지 말 것(③ 후속 정리 대상).
 
 ## 6. 경계 규칙과 강제

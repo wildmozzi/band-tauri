@@ -2,6 +2,7 @@
  * 안전장치: 테스트 대상 빌드가 가짜 엔드포인트로 구워졌는지 확인한다.
  * 개발자 .env(운영 Supabase 등)가 섞여 들어가면 여기서 바로 실패한다(네트워크 guard와 이중 방어).
  */
+import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { E2E_VITE_ENV } from './env'
@@ -47,4 +48,22 @@ test('운영 빌드에는 개발 서버 설정(개발 실행 전용)이 빠져 �
   // import.meta.env.DEV로 감싼 /settings/audio·🎛️ 모달의 개발 서버 칸(P1-12b·P1-12d)
   expect(js.includes('개발 실행 전용')).toBe(false)
   expect(js.includes('개발 서버 주소')).toBe(false)
+})
+
+test('운영 설정으로 빌드하면 부품 미리보기(/dev/ui)가 없다', () => {
+  test.setTimeout(120_000)
+  const out = test.info().outputPath('prod-build')
+  const client = fileURLToPath(new URL('..', import.meta.url))
+  // 셸의 VITE_* 값(e2e 설정이 넣은 것 포함)을 빼고 앱 설정(vite.config.ts)으로 빌드한다
+  const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'production' }
+  for (const key of Object.keys(env)) if (key.startsWith('VITE_')) delete env[key]
+  execFileSync(process.execPath, ['../node_modules/vite/bin/vite.js', 'build', '--outDir', out, '--logLevel', 'error'], { cwd: client, env })
+
+  const files = readdirSync(out + '/assets')
+  const text = files.filter(f => /\.(js|css)$/.test(f)).map(f => readFileSync(`${out}/assets/${f}`, 'utf8')).join('\n')
+  expect(text.includes('온라인 합주실'), '양성 대조: 앱 문구가 있어야 함').toBe(true)
+  expect(bundleJs().includes('UI 부품 미리보기'), '양성 대조: e2e 빌드에는 있어야 함').toBe(true)
+  expect(text.includes('UI 부품 미리보기')).toBe(false)
+  expect(text.includes('/dev/ui')).toBe(false)
+  expect(files.filter(f => f.startsWith('UiPreview'))).toEqual([])
 })

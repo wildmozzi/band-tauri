@@ -147,3 +147,17 @@ test('데스크톱 전용 엔진 런타임은 첫 화면 JS에 없고 nativeRunt
     expect(firstLoad.includes(marker), `${marker}가 첫 화면 JS에 실림`).toBe(false)
   }
 })
+
+/** 자체 호스팅 글꼴(UI 개편 1단계, vite/uiFonts.ts): 선언은 지연 CSS 묶음에만, 조각은 woff2 파일로만 */
+test('글꼴 선언은 첫 화면 CSS에 없고, 산출물은 woff2 조각뿐이다', () => {
+  const firstCss = [...read('index.html').matchAll(/<link[^>]+href="\/([^"]+\.css)"/g)].map(m => read(m[1])).join('\n')
+  expect(firstCss.includes('--ui-bg'), '양성 대조: 토큰이 첫 화면 CSS에 있어야 함').toBe(true)
+  expect(firstCss.includes('@font-face')).toBe(false)
+  const assets = readdirSync(dist + 'assets')
+  const faces = assets.filter(f => /^uiFontFaces-.*\.css$/.test(f))
+  expect(faces).toHaveLength(1)
+  const css = read('assets/' + faces[0])
+  expect(css.includes('data:'), '작은 조각이 base64로 실림').toBe(false)
+  expect(assets.filter(f => f.endsWith('.woff2')).length).toBeGreaterThan(200)
+  expect(assets.filter(f => f.endsWith('.woff'))).toEqual([])
+})

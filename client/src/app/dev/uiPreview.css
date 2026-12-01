@@ -1,0 +1,122 @@
+/* 부품 미리보기 화면(개발·e2e 전용) 배치 */
+.ui-preview {
+  min-height: 100vh;
+  padding: 24px 20px;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  font-family: var(--ui-font);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.ui-preview h1,
+.ui-preview h2,
+.ui-preview p {
+  margin: 0;
+}
+
+.ui-preview h1 {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.ui-preview h2 {
+  color: var(--ui-text-sub);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.ui-preview__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.ui-preview__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+  gap: 16px;
+}
+
+.ui-preview__section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ui-preview__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ui-preview__grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.ui-preview__sub {
+  color: var(--ui-text-sub);
+}
+
+.ui-preview__faint {
+  color: var(--ui-text-faint);
+}
+
+.ui-preview__swatches,
+.ui-preview__icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+  list-style: none;
+}
+
+.ui-preview__swatches li,
+.ui-preview__icons li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ui-preview__swatches span {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--ui-edge);
+  border-radius: 3px;
+}
+
+.ui-preview__strips {
+  display: flex;
+  height: 260px;
+}
+
+.ui-preview__strip {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 3px;
+  border-right: 1px solid var(--ui-line);
+}
+
+.ui-preview__fader {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  min-height: 0;
+}
+
+.ui-preview__popover {
+  min-height: 170px;
+}

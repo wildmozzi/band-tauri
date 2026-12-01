@@ -35,4 +35,14 @@ export const ROUTE_TABLE = [
   { id: 'notFound', path: '*', title: NOT_FOUND_TITLE },
 ] as const satisfies readonly RouteMeta[]
 
+/**
+ * 부품 미리보기(개발·검수용, dev/UiPreview). 개발 서버와 e2e 빌드(VITE_UI_PREVIEW, e2e/env.ts)에만 등록한다 —
+ * 운영 빌드에 없는지는 e2e/build-safety가 검사한다.
+ */
+const UI_PREVIEW_ENABLED = import.meta.env.DEV || import.meta.env.VITE_UI_PREVIEW === 'true'
+export const UI_PREVIEW_ROUTE = { id: 'uiPreview', path: '/dev/ui', title: 'UI 부품 미리보기' } as const satisfies RouteMeta
+
+/** 이 빌드에 등록되는 라우트 전부(탭 제목도 이 목록으로 매칭한다) */
+export const REGISTERED_ROUTES: readonly RouteMeta[] = UI_PREVIEW_ENABLED ? [...ROUTE_TABLE, UI_PREVIEW_ROUTE] : ROUTE_TABLE
+
 export type RouteId = (typeof ROUTE_TABLE)[number]['id']

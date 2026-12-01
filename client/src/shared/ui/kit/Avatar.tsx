@@ -1,0 +1,32 @@
+import { useState } from 'react'
+import { cx } from '../cx'
+
+export interface AvatarProps {
+  name: string
+  /** 사진 주소. 없거나 불러오지 못하면 이름 첫 글자 */
+  src?: string | null
+  /** sm 24 · md 32 · lg 40 px */
+  size?: 'sm' | 'md' | 'lg'
+  /** 옆에 이름 글자가 없을 때의 이름. 없으면 장식으로 본다 */
+  label?: string
+  className?: string
+}
+
+export function Avatar({ name, src, size = 'md', label, className }: AvatarProps) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const photo = src && src !== failedSrc ? src : null
+  return (
+    <span
+      className={cx('ui-avatar', `ui-avatar--${size}`, className)}
+      role={label ? 'img' : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+    >
+      {photo ? (
+        <img className="ui-avatar__photo" src={photo} alt="" draggable={false} onError={() => setFailedSrc(photo)} />
+      ) : (
+        (Array.from(name.trim())[0] ?? '?').toUpperCase()
+      )}
+    </span>
+  )
+}

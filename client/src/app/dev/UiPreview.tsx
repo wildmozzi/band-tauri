@@ -1,0 +1,300 @@
+import { useRef, useState, type ReactNode } from 'react'
+import {
+  Avatar,
+  Checkbox,
+  Icon,
+  ICON_NAMES,
+  IconButton,
+  Meter,
+  NumberField,
+  Panel,
+  Popover,
+  Slider,
+  StatusDot,
+  TabPanel,
+  Tabs,
+  TextInput,
+  UiButton,
+  type MeterHandle,
+} from '../../shared/ui/kit'
+import './uiPreview.css'
+
+type Theme = 'dark' | 'light'
+type Monitor = 'monitor' | 'pa'
+
+const PHOTO =
+  'data:image/svg+xml,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="#7a8"/><circle cx="20" cy="16" r="7" fill="#fff"/><path d="M6 40a14 14 0 0 1 28 0" fill="#fff"/></svg>',
+  )
+const VARIANTS = ['primary', 'secondary', 'ghost', 'danger'] as const
+const SIZES = ['md', 'sm'] as const
+const SWATCHES = [
+  'bg', 'panel', 'raised', 'line', 'edge', 'text', 'text-sub', 'text-faint', 'primary', 'primary-ink', 'accent', 'accent-ink',
+  'sel-bg', 'sel-ink', 'ok', 'warn', 'bad', 'bad-ink', 'track', 'cap', 'cap-edge', 'hover', 'active',
+]
+const STRIPS = [
+  { name: '도윤', db: '0 dB', value: 0.78, level: 0.64 },
+  { name: '서연', db: '−3 dB', value: 0.68, level: 0.48 },
+  { name: '민재', db: '−8 dB', value: 0.54, level: 0.72 },
+]
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Panel as="section" className="ui-preview__section">
+      <h2>{title}</h2>
+      {children}
+    </Panel>
+  )
+}
+
+/** 개발·검수용 부품 미리보기 (/dev/ui — 개발 서버와 e2e 빌드에만 있다). 테마는 안쪽 컨테이너에 직접 건다 */
+export function UiPreview() {
+  const [theme, setTheme] = useState<Theme>('dark')
+  const [muted, setMuted] = useState(true)
+  const [monitor, setMonitor] = useState<Monitor>('monitor')
+  const [volume, setVolume] = useState(0.7)
+  const [click, setClick] = useState(0.8)
+  const [faders, setFaders] = useState(STRIPS.map((s) => s.value))
+  const [bars, setBars] = useState(1)
+  const [countIn, setCountIn] = useState(true)
+  const [clickInRec, setClickInRec] = useState(false)
+  const [requestOpen, setRequestOpen] = useState(false)
+  const meterRef = useRef<MeterHandle>(null)
+
+  return (
+    <div className="ui-preview" data-theme={theme} data-testid="ui-preview">
+      <header className="ui-preview__head">
+        <h1>UI 부품 미리보기</h1>
+        <Tabs
+          idBase="preview-theme"
+          label="미리보기 테마"
+          items={[
+            { id: 'dark', label: '다크' },
+            { id: 'light', label: '라이트' },
+          ]}
+          value={theme}
+          onChange={setTheme}
+        />
+      </header>
+
+      <TabPanel idBase="preview-theme" tab={theme} className="ui-preview__grid">
+        <Section title="색">
+          <ul className="ui-preview__swatches">
+            {SWATCHES.map((s) => (
+              <li key={s}>
+                <span style={{ background: `var(--ui-${s})` }} />
+                {s}
+              </li>
+            ))}
+          </ul>
+          <p>본문 글자 가나다 ABC 0123456789</p>
+          <p className="ui-preview__sub">보조 글자, 연주자 5/6, 관람 12명</p>
+          <p className="ui-preview__faint">흐린 글자, 메시지 입력</p>
+        </Section>
+
+        <Section title="버튼">
+          {SIZES.map((size) => (
+            <div key={size} className="ui-preview__row">
+              {VARIANTS.map((v) => (
+                <UiButton key={v} variant={v} size={size}>
+                  {v} {size}
+                </UiButton>
+              ))}
+            </div>
+          ))}
+          <div className="ui-preview__row">
+            {VARIANTS.map((v) => (
+              <UiButton key={v} variant={v} disabled>
+                {v} 꺼짐
+              </UiButton>
+            ))}
+          </div>
+          <div className="ui-preview__row">
+            <UiButton variant="primary" icon={<Icon name="metronome" />}>
+              메트로놈 시작
+            </UiButton>
+            <UiButton icon={<StatusDot status="bad" label="녹음 전" />}>녹음 시작</UiButton>
+            <UiButton size="sm" pressed={muted} onClick={() => setMuted(!muted)} icon={<Icon name={muted ? 'mute' : 'volume'} />}>
+              음소거
+            </UiButton>
+            <UiButton size="sm" pressed={!muted} onClick={() => setMuted(!muted)}>
+              모니터링
+            </UiButton>
+          </div>
+          <div className="ui-preview__row">
+            <IconButton icon="settings" aria-label="오디오 설정" />
+            <IconButton icon="leave" aria-label="나가기" variant="secondary" />
+            <IconButton icon="send" aria-label="보내기" variant="primary" />
+            <IconButton icon="close" aria-label="닫기" size="sm" />
+            <IconButton icon="mic" aria-label="마이크" pressed />
+            <IconButton icon="more" aria-label="더보기" disabled />
+          </div>
+        </Section>
+
+        <Section title="아이콘 16 / 20">
+          <ul className="ui-preview__icons">
+            {ICON_NAMES.map((n) => (
+              <li key={n}>
+                <Icon name={n} />
+                <Icon name={n} size={20} />
+                <span>{n}</span>
+              </li>
+            ))}
+          </ul>
+        </Section>
+
+        <Section title="탭">
+          <Tabs
+            idBase="preview-monitor"
+            label="듣는 소리"
+            items={[
+              { id: 'monitor', label: '내 모니터' },
+              { id: 'pa', label: '관객 PA' },
+            ]}
+            value={monitor}
+            onChange={setMonitor}
+          />
+          <TabPanel idBase="preview-monitor" tab={monitor} focusable>
+            <p className="ui-preview__sub">{monitor === 'monitor' ? '내 귀에만 들리는 소리' : '관람자에게 들리는 소리'}</p>
+          </TabPanel>
+        </Section>
+
+        <Section title="아바타">
+          <div className="ui-preview__row">
+            {(['sm', 'md', 'lg'] as const).map((size) => (
+              <Avatar key={size} name="도윤" size={size} />
+            ))}
+            {(['sm', 'md', 'lg'] as const).map((size) => (
+              <Avatar key={size} name="사진" src={PHOTO} size={size} />
+            ))}
+            <Avatar name="error" src="data:image/png;base64,AAAA" label="error (사진 실패)" />
+            <Avatar name=" " label="이름 없음" />
+          </div>
+        </Section>
+
+        <Section title="레벨 막대">
+          <Meter label="방송 소리" value={0.62} right={0.55} stereo />
+          <div className="ui-preview__row">
+            <div style={{ width: 120, '--ui-meter-size': '4px' } as React.CSSProperties}>
+              <Meter ref={meterRef} label="연주자 레벨" value={0.3} />
+            </div>
+            <UiButton size="sm" onClick={() => meterRef.current?.set(0.9)}>
+              ref로 90%
+            </UiButton>
+          </div>
+          <div className="ui-preview__row" style={{ height: 80 }}>
+            {[0, 0.25, 0.5, 0.75, 1].map((v) => (
+              <Meter key={v} orientation="vertical" value={v} />
+            ))}
+            <Meter orientation="vertical" value={0.8} right={0.6} stereo />
+          </div>
+        </Section>
+
+        <Section title="슬라이더">
+          <div className="ui-preview__row">
+            <span className="ui-preview__grow">
+              <Slider label="방송 음량" value={volume} onChange={setVolume} valueText={`${Math.round(volume * 100)}%`} />
+            </span>
+            <span className="ui-num" data-testid="volume">
+              {Math.round(volume * 100)}%
+            </span>
+          </div>
+          <Slider label="클릭 크기" cap="bar" tone="neutral" value={click} onChange={setClick} />
+          <Slider label="꺼진 슬라이더" value={0.4} onChange={() => {}} disabled />
+          <div className="ui-preview__strips">
+            {STRIPS.map((s, i) => (
+              <div key={s.name} className="ui-preview__strip">
+                <Avatar name={s.name} size="sm" />
+                <strong>{s.name}</strong>
+                <div className="ui-preview__fader">
+                  <Meter orientation="vertical" value={s.level} />
+                  <Slider
+                    label={`${s.name} 음량`}
+                    orientation="vertical"
+                    value={faders[i]}
+                    onChange={(v) => setFaders((f) => f.map((x, j) => (j === i ? v : x)))}
+                  />
+                </div>
+                <span className="ui-num">{s.db}</span>
+                <UiButton size="sm">음소거</UiButton>
+              </div>
+            ))}
+            <div className="ui-preview__strip">
+              <Avatar name="?" size="sm" />
+              <strong>꺼짐</strong>
+              <div className="ui-preview__fader">
+                <Meter orientation="vertical" />
+                <Slider label="꺼진 페이더" orientation="vertical" value={0.5} onChange={() => {}} disabled />
+              </div>
+            </div>
+          </div>
+        </Section>
+
+        <Section title="입력">
+          <div className="ui-preview__row">
+            <Checkbox checked={countIn} onChange={setCountIn}>
+              카운트인
+            </Checkbox>
+            <NumberField label="카운트인 마디 수" value={bars} onChange={setBars} min={1} max={8} unit="마디" />
+          </div>
+          <div className="ui-preview__row">
+            <Checkbox checked={clickInRec} onChange={setClickInRec}>
+              녹음 중에도 클릭
+            </Checkbox>
+            <Checkbox checked onChange={() => {}} disabled>
+              켜진 채 꺼짐
+            </Checkbox>
+            <NumberField label="꺼진 숫자" value={4} onChange={() => {}} min={1} max={8} disabled />
+          </div>
+          <TextInput aria-label="채팅" placeholder="메시지 입력" />
+          <TextInput aria-label="방 제목" defaultValue="금요일 밤 블루스 잼" />
+          <TextInput aria-label="잘못된 값" defaultValue="잘못된 값" invalid />
+          <TextInput aria-label="꺼진 입력" defaultValue="꺼진 입력" disabled />
+        </Section>
+
+        <Section title="면·상태 점">
+          <div className="ui-preview__row">
+            <Panel padding="sm">panel</Panel>
+            <Panel padding="sm" tone="raised">
+              raised
+            </Panel>
+            <Panel padding="sm" tone="bg" shape="square">
+              bg square
+            </Panel>
+          </div>
+          <div className="ui-preview__row">
+            <StatusDot status="ok">오디오 정상</StatusDot>
+            <StatusDot status="warn">지연 큼</StatusDot>
+            <StatusDot status="bad">끊김</StatusDot>
+            <StatusDot status="ok" label="연결됨" />
+          </div>
+        </Section>
+
+        <Section title="팝업">
+          <div className="ui-preview__popover">
+            <Popover
+              open={requestOpen}
+              onOpenChange={setRequestOpen}
+              label="참여 요청"
+              trigger={(p) => (
+                <UiButton {...p}>참여 요청 1</UiButton>
+              )}
+            >
+              <div>
+                <strong>지호</strong> <span className="ui-preview__sub">보컬</span>
+              </div>
+              <div className="ui-preview__sub">연주에 참여하고 싶어 해요</div>
+              <div className="ui-preview__row">
+                <UiButton variant="primary" onClick={() => setRequestOpen(false)}>
+                  받기
+                </UiButton>
+                <UiButton onClick={() => setRequestOpen(false)}>거절</UiButton>
+              </div>
+            </Popover>
+          </div>
+        </Section>
+      </TabPanel>
+    </div>
+  )
+}
