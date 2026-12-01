@@ -21,6 +21,11 @@ npm run e2e:typecheck
 ## 좁은 화면 (P3-24)
 `mobile-layout.e2e.ts`: 390×844·360×800·768×1024·1024×768에서 가로 넘침(scrollWidth ≤ clientWidth), 관람 핵심 버튼 터치 대상 44px(768px 이하), 모달이 화면 안, 1024px 채팅 표시를 본다.
 
+## 데스크톱 앱 합주실 (UI 개편 2단계)
+`desktop-room.e2e.ts`: 새 합주실 화면의 기준 이미지(다크·라이트 960×600, 800×450, 앱에서 관람 중), 창 하나에 들어가는지(페이지 스크롤 없음·낮아지면 페이더가 줄어듦),
+가짜 Tauri로 본 동작(창 전체 사용·참여 요청 팝업·엔진 진단·채팅). 기준 이미지는 엔진·서버 없이 가짜 상태로 그리는 미리보기 `/dev/room?view=performer|member|viewer&theme=dark|light`
+(`src/features/room/dev`, e2e 빌드와 개발 서버에만 있다)를 찍는다. 눈으로 볼 때도 같은 주소를 연다.
+
 ## 격리 방식
 - `vite.config.ts`: 앱을 `env.ts`의 가짜 주소(`*.e2e.test`)로 따로 빌드한다. `envDir`를 빈 폴더로 돌려 개발자 `client/.env`를 읽지 않는다.
 - `mocks/`: 브라우저 안에서 요청을 가로챈다(Playwright `context.route` / `routeWebSocket`).

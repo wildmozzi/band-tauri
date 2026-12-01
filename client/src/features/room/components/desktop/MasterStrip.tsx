@@ -16,7 +16,7 @@ export function MasterStrip({ withPan }: { withPan: boolean }) {
       tone="raised"
       name="전체"
       sub="내 귀"
-      fader={<StripFader peerId={null} name="전체" volume={masterVolume} onVolume={setMasterVolume} />}
+      fader={<StripFader peerId={null} meterLabel="전체 출력 레벨" faderLabel="전체 음량" volume={masterVolume} onVolume={setMasterVolume} />}
       value={masterMuted ? '음소거' : formatGainDb(masterVolume)}
       pan={withPan && <StripPan name="전체" pan={masterPan} onPan={setMasterPan} />}
       action={

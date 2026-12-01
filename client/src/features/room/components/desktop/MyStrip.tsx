@@ -28,7 +28,8 @@ export function MyStrip({ info }: { info: PeerInstrument }) {
       fader={
         <StripFader
           peerId={clientId}
-          name="모니터링"
+          meterLabel="내 입력 레벨"
+          faderLabel="모니터링 음량"
           volume={monitorGain}
           onVolume={(gain) => setMonitor(true, gain)}
           disabled={!isMonitoringEnabled}

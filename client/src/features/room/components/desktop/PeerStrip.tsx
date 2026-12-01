@@ -81,7 +81,18 @@ export function PeerStrip({
         }
         name={name}
         sub={instrumentInfo(info.instrument).name}
-        fader={mixable && <StripFader peerId={peerId} name={name} volume={mix.volume} onVolume={(v) => setMixVolume(peerId, v)} disabled={mix.muted} />}
+        fader={
+          mixable && (
+            <StripFader
+              peerId={peerId}
+              meterLabel={`${name} 레벨`}
+              faderLabel={`${name} 음량`}
+              volume={mix.volume}
+              onVolume={(v) => setMixVolume(peerId, v)}
+              disabled={mix.muted}
+            />
+          )
+        }
         value={mixable && formatGainDb(mix.volume)}
         pan={mixable && <StripPan name={name} pan={mix.pan} onPan={(p) => setMixPan(peerId, p)} disabled={mix.muted} />}
         action={

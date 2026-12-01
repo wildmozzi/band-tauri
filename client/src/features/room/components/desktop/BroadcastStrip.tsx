@@ -27,7 +27,16 @@ export function BroadcastStrip({
       avatar={<Icon name="broadcast" size={20} className={styles.icon} />}
       name="방송"
       sub={broadcasterName ?? '합주 믹스'}
-      fader={<StripFader peerId={senderId} name="방송" volume={mix.volume} onVolume={(v) => setMixVolume(senderId, v)} disabled={mix.muted} />}
+      fader={
+        <StripFader
+          peerId={senderId}
+          meterLabel="방송 레벨"
+          faderLabel="방송 음량"
+          volume={mix.volume}
+          onVolume={(v) => setMixVolume(senderId, v)}
+          disabled={mix.muted}
+        />
+      }
       value={formatGainDb(mix.volume)}
       pan={<StripPan name="방송" pan={mix.pan} onPan={(p) => setMixPan(senderId, p)} disabled={mix.muted} />}
       action={

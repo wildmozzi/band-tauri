@@ -7,22 +7,25 @@ import styles from './StripParts.module.css'
 /** 채널 스트립의 레벨 막대 + 세로 페이더. peerId는 레벨을 읽을 연주자(null이면 전체 출력) */
 export function StripFader({
   peerId,
-  name,
+  meterLabel,
+  faderLabel,
   volume,
   onVolume,
   disabled,
 }: {
   peerId: string | null
-  /** 이름("서연", "전체") — 레벨·음량 슬라이더의 이름에 쓴다 */
-  name: string
+  /** 레벨 막대의 이름("서연 레벨") */
+  meterLabel: string
+  /** 페이더의 이름("서연 음량") */
+  faderLabel: string
   volume: number
   onVolume: (volume: number) => void
   disabled?: boolean
 }) {
   return (
     <>
-      <LevelMeter peerId={peerId} label={`${name} 레벨`} />
-      <Slider label={`${name} 음량`} orientation="vertical" value={volume} onChange={onVolume} valueText={formatGainDb(volume)} disabled={disabled} />
+      <LevelMeter peerId={peerId} label={meterLabel} />
+      <Slider label={faderLabel} orientation="vertical" value={volume} onChange={onVolume} valueText={formatGainDb(volume)} disabled={disabled} />
     </>
   )
 }

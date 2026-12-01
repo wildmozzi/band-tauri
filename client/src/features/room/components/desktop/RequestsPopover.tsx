@@ -21,7 +21,6 @@ export function RequestsPopover() {
   const change = (next: boolean) => {
     setOpen(next)
     if (next) dismissRequestNotice()
-    else picker.cancelReject()
   }
 
   return (
