@@ -238,7 +238,8 @@ describe('RoomProvider', () => {
   it('엔진 시작 중에는 연주자 수에 나를 세지 않는다 (합주실 화면과 같다, #268 결함 13)', () => {
     act(() => joinRoom('r1'))
     act(() => actions.enterMiniPlayerMode())
-    const count = () => document.querySelector('[aria-label="미니 플레이어"]')!.textContent!.match(/🎸 (\d+)/)![1]
+    // 미니 플레이어의 연주자 수(마이크 아이콘 옆 숫자)
+    const count = () => document.querySelector('[aria-label="미니 플레이어"] [title^="연주자 "]')!.textContent!
     act(() => h.session.set({ phase: 'starting', instrument: 'drums' }))
     expect(count()).toBe('0')
     act(() => h.session.set({ phase: 'running', instrument: 'drums' }))
