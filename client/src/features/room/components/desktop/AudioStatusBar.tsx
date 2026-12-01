@@ -14,7 +14,7 @@ const pickStatus = (stats: EngineStats | null) => ({
 })
 
 /**
- * 믹서 아래 한 줄 상태: "오디오 정상 · 처리 2.1 ms" + "자세히"(연주 중: 엔진 진단).
+ * 믹서 아래 한 줄 상태: "오디오 정상 · 처리 2.1 ms" + "자세히"(엔진 진단과 진단 내보내기 — 연주 중이 아니어도 열린다).
  * 관람 중이면 합주 방송 수신 상태를 보인다.
  */
 export function AudioStatusBar({
@@ -53,24 +53,23 @@ export function AudioStatusBar({
           xrun {xruns}
         </span>
       )}
-      {isPerformer && (
-        <span className={styles.details}>
-          <Popover
-            open={open}
-            onOpenChange={setOpen}
-            label="엔진 진단"
-            side="top"
-            align="end"
-            trigger={(p) => (
-              <UiButton {...p} size="sm" variant="ghost">
-                자세히
-              </UiButton>
-            )}
-          >
-            <EngineDiagnostics peers={peers} isHost={isHost} />
-          </Popover>
-        </span>
-      )}
+      {/* 연주 중이 아니어도 연다 — 엔진을 시작하지 못했거나 연주가 풀린 직후에 진단 내보내기가 가장 필요하다 */}
+      <span className={styles.details}>
+        <Popover
+          open={open}
+          onOpenChange={setOpen}
+          label="엔진 진단"
+          side="top"
+          align="end"
+          trigger={(p) => (
+            <UiButton {...p} size="sm" variant="ghost">
+              자세히
+            </UiButton>
+          )}
+        >
+          <EngineDiagnostics peers={peers} isHost={isHost} />
+        </Popover>
+      </span>
     </footer>
   )
 }

@@ -131,10 +131,60 @@ test.describe('배치 (미리보기)', () => {
     await openPreview(page, 'view=viewer')
     await expect(page.getByRole('group', { name: '서연 채널' }).getByRole('slider')).toHaveCount(0)
     await expect(page.getByRole('group', { name: '합주 방송 채널' }).getByRole('slider', { name: '방송 음량' })).toBeVisible()
-    await expect(page.getByRole('group', { name: '전체 채널' }).getByRole('slider', { name: '전체 패닝' })).toBeVisible()
+    // 패닝은 방송 채널에만(전체 채널에는 연주 중·관람 중 모두 없다)
+    await expect(page.getByRole('group', { name: '합주 방송 채널' }).getByRole('slider', { name: '방송 패닝' })).toBeVisible()
+    await expect(page.getByRole('group', { name: '전체 채널' }).getByRole('slider', { name: /패닝/ })).toHaveCount(0)
     await expect(page.getByRole('region', { name: '공유 메트로놈' })).toHaveCount(0)
     await expect(page.getByRole('status').filter({ hasText: '합주 방송 수신 중' })).toBeVisible()
     await expect(page.getByText('이 방은 방장 승인이 필요합니다')).toBeVisible()
+    // 안내 줄이 자리를 차지해도 방 소개는 반쯤 잘린 줄 없이 들어가는 문단만 보인다
+    const intro = page.getByRole('region', { name: '방 소개' })
+    await expect(intro.getByText('블루스, 방장 도윤')).toBeInViewport({ ratio: 1 })
+    const clipped = await intro.evaluate((el) => {
+      const box = el.getBoundingClientRect()
+      return Array.from(el.querySelectorAll('p')).filter((p) => {
+        const r = p.getBoundingClientRect()
+        const visible = r.left < box.right && r.top < box.bottom
+        return visible && r.bottom > box.bottom + 0.5
+      }).length
+    })
+    expect(clipped).toBe(0)
+  })
+
+  test('연주 중이 아니어도 상태 줄의 "자세히"에서 진단 내보내기에 닿는다', async ({ page }) => {
+    await page.setViewportSize({ width: 960, height: 600 })
+    await openPreview(page, 'view=viewer')
+    await page.getByRole('button', { name: '자세히' }).click()
+    const diag = page.getByRole('dialog', { name: '엔진 진단' })
+    await expect(diag).toContainText('연주 중이 아니라 엔진 통계가 없습니다')
+    await expect(diag.getByRole('button', { name: '진단 내보내기' })).toBeInViewport({ ratio: 1 })
+  })
+
+  test('채널 메뉴는 800×450에서도 화면 안에 들어오고 페이지를 스크롤시키지 않는다 — 내리기 확인까지', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 450 })
+    await openPreview(page, 'view=performer')
+    await page.getByRole('button', { name: '하린 메뉴' }).click()
+    const menu = page.getByRole('dialog', { name: '하린 메뉴' })
+    await menu.getByRole('button', { name: '관람자로 내리기' }).click()
+    const confirm = menu.getByRole('alertdialog', { name: '관람자로 내리기 확인' })
+    await confirm.getByRole('button', { name: '취소' }).scrollIntoViewIfNeeded()
+    await expect(confirm.getByRole('button', { name: '내리기', exact: true })).toBeInViewport({ ratio: 1 })
+    await expect(confirm.getByRole('button', { name: '취소' })).toBeInViewport({ ratio: 1 })
+    const box = (await menu.boundingBox())!
+    expect(box.y + box.height).toBeLessThanOrEqual(450)
+    expect(await pageOverflow(page)).toEqual({ x: 0, y: 0 })
+  })
+
+  test('가장 좁은 스트립(800px, 관람 중 8칸)에서도 방장·방송 표시가 스트립 안에 있고 메뉴 버튼과 겹치지 않는다', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 600 })
+    await openPreview(page, 'view=viewer')
+    const strip = page.getByRole('group', { name: '도윤 채널' })
+    const frame = (await strip.boundingBox())!
+    for (const name of ['방장', '관람자에게 믹스를 송출하는 연주자']) {
+      const mark = (await strip.getByRole('img', { name }).boundingBox())!
+      expect(mark.x, name).toBeGreaterThanOrEqual(frame.x)
+      expect(mark.x + mark.width, name).toBeLessThanOrEqual(frame.x + frame.width)
+    }
   })
 })
 
@@ -184,8 +234,12 @@ test.describe('동작 (가짜 Tauri)', () => {
     await popup.getByRole('button', { name: '해당 악기 자리가 찼습니다' }).click()
     await expect.poll(() => mock.signaling.messages('reject-perform')).toEqual([{ type: 'reject-perform', targetId: 'viewer-2', reason: '해당 악기 자리가 찼습니다' }])
     await expect(popup).toContainText('대기 중인 요청이 없습니다')
+    // 닫으면 포커스가 여는 버튼에 남고(버튼이 바로 사라지지 않는다), 다른 곳으로 옮기면 빈 버튼은 사라진다
     await page.keyboard.press('Escape')
+    await expect(requests).toBeFocused()
+    await page.keyboard.press('Tab')
     await expect(requests).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '방 정보' })).toBeFocused()
   })
 
   test('연주 중: 내 채널·상대 채널·메트로놈·녹음이 보이고, 상태 줄의 "자세히"가 엔진 진단을 연다', async ({ page, mock }) => {
@@ -226,6 +280,8 @@ test.describe('동작 (가짜 Tauri)', () => {
     await enterRoom(page, mock)
     const chat = page.getByRole('complementary', { name: '채팅' })
     await expect(chat).toContainText('채팅을 시작해보세요!')
+    // 앱에서 관람 중이면 내 닉네임은 여기서만 보인다
+    await expect(chat.getByRole('textbox', { name: '메시지' })).toHaveAttribute('placeholder', `${BOB.nickname}(으)로 메시지 입력`)
     await expect(chat.getByRole('button', { name: '전송' })).toBeDisabled()
     await chat.getByRole('textbox', { name: '메시지' }).fill('안녕하세요')
     await chat.getByRole('textbox', { name: '메시지' }).press('Enter')

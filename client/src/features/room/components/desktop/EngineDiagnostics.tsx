@@ -10,12 +10,12 @@ import { PEER_STATE_LABEL, formatMs, peerStatsTitle } from './engineText'
 import styles from './EngineDiagnostics.module.css'
 
 /**
- * 화면 아래 상태 줄의 "자세히"에 뜨는 엔진 진단(연주 중). 실장비 테스트에서 개발자 도구 없이 읽는다(TEST-SESSION 3.2·3.5·4.2):
- * 엔진·네트워크 줄, 메트로놈 동기 줄, 연주자별 연결 줄, 진단 내보내기(P2-5).
+ * 화면 아래 상태 줄의 "자세히"에 뜨는 엔진 진단. 실장비 테스트에서 개발자 도구 없이 읽는다(TEST-SESSION 3.2·3.5·4.2):
+ * 엔진·네트워크 줄, 메트로놈 동기 줄, 연주자별 연결 줄(이상은 연주 중에만 값이 있다), 진단 내보내기(P2-5 — 연주 중이 아니어도 된다).
  */
 export function EngineDiagnostics({ peers, isHost }: { peers: { peerId: string; name: string }[]; isHost: boolean }) {
   const { engineStats, peerEngineStats, firstAudio } = useRoomTelemetry('engineStats', 'peerEngineStats', 'firstAudio')
-  const { relayError } = useRoomPerform()
+  const { isPerforming, relayError } = useRoomPerform()
   // 메트로놈 동기 진단(TEST-SESSION 3.5절 5번): 동기 여부·시계 RTT·기울기, 늦은·뺀·옮긴 클릭
   const metronome = metronomeSyncView(useRoomEngineStats(pickMetronomeDiag), isHost)
 
@@ -35,7 +35,7 @@ export function EngineDiagnostics({ peers, isHost }: { peers: { peerId: string; 
           )}
         </ul>
       ) : (
-        <p className={styles.empty}>엔진 상태 확인 중</p>
+        <p className={styles.empty}>{isPerforming ? '엔진 상태 확인 중' : '연주 중이 아니라 엔진 통계가 없습니다. 진단 자료는 지금도 내보낼 수 있습니다.'}</p>
       )}
 
       {peers.length > 0 && (

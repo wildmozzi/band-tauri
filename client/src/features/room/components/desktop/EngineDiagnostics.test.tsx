@@ -8,6 +8,7 @@ const room = vi.hoisted(() => ({
   peerEngineStats: {} as Record<string, PeerStats>,
   firstAudio: null,
   relayError: null as string | null,
+  isPerforming: true,
 }))
 vi.mock('../../state/roomHooks', () => ({
   useRoomTelemetry: () => room,
@@ -15,7 +16,7 @@ vi.mock('../../state/roomHooks', () => ({
   useRoomEngineStats: (pick: (s: unknown) => unknown) => pick(room.engineStats),
 }))
 // 진단 내보내기 버튼은 이 테스트 대상이 아니다
-vi.mock('../../../settings', () => ({ DiagnosticsExportButton: () => null }))
+vi.mock('../../../settings', () => ({ DiagnosticsExportButton: () => <button>진단 내보내기</button> }))
 
 import { EngineDiagnostics } from './EngineDiagnostics'
 import { engineDiagLines } from './engineDiagLines'
@@ -78,6 +79,14 @@ describe('EngineDiagnostics — 줄 그리기', () => {
     room.engineStats = null
     render(<EngineDiagnostics peers={[]} isHost={false} />)
     expect(screen.getByText('엔진 상태 확인 중')).toBeTruthy()
+  })
+
+  it('연주 중이 아니어도 진단 내보내기는 있다(엔진 통계 대신 안내)', () => {
+    room.isPerforming = false
+    render(<EngineDiagnostics peers={[]} isHost={false} />)
+    expect(screen.getByText(/연주 중이 아니라 엔진 통계가 없습니다/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: '진단 내보내기' })).toBeTruthy()
+    room.isPerforming = true
   })
 
   it('연주자 연결 줄: 상태·RTT·지터·버퍼·손실·경로, 통계 전이면 교환 중, 실패면 안내', () => {

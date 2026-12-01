@@ -61,7 +61,7 @@ export function MixerStrips({ isHost }: { isHost: boolean }) {
         Object.keys(remoteAudioMap).map((senderId) => (
           <BroadcastStrip key={senderId} senderId={senderId} broadcasterName={broadcasterName} network={peerNetworkStats[senderId]} />
         ))}
-      <MasterStrip withPan={!isPerforming} />
+      <MasterStrip />
     </div>
   )
 }

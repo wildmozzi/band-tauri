@@ -52,3 +52,52 @@ describe('MetronomeSection 출력 지연 보정 표시 (P2-3c)', () => {
     expect(screen.queryByTestId('metronome-latency')).toBeNull()
   })
 })
+
+describe('MetronomeSection 조작 권한', () => {
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+    room.isPerforming = true
+    room.metronome = null
+  })
+
+  it('방장만 시작·빠르기·박자를 조작한다 — 다른 연주자에게는 안내와 내 클릭 크기만', () => {
+    room.engineStats = null
+    render(<MetronomeSection isHost={false} />)
+    expect(screen.queryByRole('button', { name: /메트로놈 (시작|정지)/ })).toBeNull()
+    expect(screen.queryByRole('spinbutton', { name: '빠르기(BPM)' })).toBeNull()
+    expect(screen.queryByRole('combobox', { name: '박자' })).toBeNull()
+    expect(screen.getByText('방장이 메트로놈을 켜면 여기서 들립니다.')).toBeTruthy()
+    expect(screen.getByRole('slider', { name: '클릭 크기' })).toBeTruthy()
+    cleanup()
+    render(<MetronomeSection isHost />)
+    expect(screen.getByRole('spinbutton', { name: '빠르기(BPM)' })).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: '박자' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '메트로놈 시작' }))
+    expect(room.setHostMetronome).toHaveBeenCalledWith(true, 120, 4)
+  })
+
+  it('엔진이 꺼져 있으면 방장도 시작할 수 없다', () => {
+    room.engineStats = null
+    room.isPerforming = false
+    render(<MetronomeSection isHost />)
+    const start = screen.getByRole('button', { name: '메트로놈 시작' }) as HTMLButtonElement
+    expect(start.disabled).toBe(true)
+    expect(start.title).toBe('엔진이 켜진 뒤에 조작할 수 있습니다')
+    fireEvent.click(start)
+    expect(room.setHostMetronome).not.toHaveBeenCalled()
+  })
+
+  it('켜져 있으면 정지를 보내고, 내 클릭 크기·끄기는 나만 바꾼다', () => {
+    room.engineStats = null
+    room.metronome = { running: true, bpm: 92, beatsPerBar: 3, leaderId: null } as never
+    render(<MetronomeSection isHost />)
+    expect(screen.getByText('BPM, 3/4')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '메트로놈 정지' }))
+    expect(room.setHostMetronome).toHaveBeenCalledWith(false, 92, 3)
+    fireEvent.change(screen.getByRole('slider', { name: '클릭 크기' }), { target: { value: '0.3' } })
+    expect(room.setMetronomeVolume).toHaveBeenLastCalledWith(0.3, false)
+    fireEvent.click(screen.getByRole('button', { name: '클릭 소리 끄기 (나만)' }))
+    expect(room.setMetronomeVolume).toHaveBeenLastCalledWith(0.7, true)
+  })
+})

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FocusEvent, type FormEvent } from 'react'
 import { Icon, Popover, TextInput, UiButton } from '../../../../shared/ui/kit'
 import { useRejectPicker } from '../../hooks/useRejectPicker'
 import { REJECT_REASON_PRESETS } from '../../state/performRequestState'
@@ -16,11 +16,19 @@ export function RequestsPopover() {
     useRoomRequests()
   const picker = useRejectPicker(rejectRequest)
   const [open, setOpen] = useState(false)
+  // 팝업을 닫으면 포커스가 여는 버튼으로 돌아온다. 요청이 다 처리돼도 포커스가 버튼을 떠날 때까지는 버튼을 남긴다(사라지면 포커스를 잃는다)
+  const [held, setHeld] = useState(false)
   const total = pendingRequests.length + pendingInstrumentChanges.length
 
   const change = (next: boolean) => {
     setOpen(next)
-    if (next) dismissRequestNotice()
+    if (next) {
+      setHeld(true)
+      dismissRequestNotice()
+    }
+  }
+  const release = (e: FocusEvent) => {
+    if (!e.currentTarget.contains(e.relatedTarget)) setHeld(false)
   }
 
   return (
@@ -29,42 +37,44 @@ export function RequestsPopover() {
       <span className={styles.announce} role="status">
         {requestNotice && `${requestNotice.nickname}님이 ${instrumentInfo(requestNotice.instrument).name} 연주를 요청했습니다`}
       </span>
-      {(total > 0 || open) && (
-        <Popover
-          open={open}
-          onOpenChange={change}
-          label="참여 요청"
-          align="end"
-          className={styles.panel}
-          trigger={(p) => (
-            <UiButton {...p} size="sm" variant="accent" icon={<Icon name="userPlus" />}>
-              {requestsLabel(pendingRequests.length, pendingInstrumentChanges.length)}
-            </UiButton>
-          )}
-        >
-          {total === 0 && <p className={styles.sub}>대기 중인 요청이 없습니다</p>}
-          {pendingRequests.map((request) => (
-            <PerformRequestItem
-              key={request.oderId}
-              request={request}
-              rejecting={picker.rejectingId === request.oderId}
-              reason={picker.rejectReason}
-              onReasonChange={picker.setRejectReason}
-              onApprove={() => approveRequest(request.oderId)}
-              onStartReject={() => picker.startReject(request.oderId)}
-              onCancelReject={picker.cancelReject}
-              onReject={(reason) => picker.confirmReject(request.oderId, reason)}
-            />
-          ))}
-          {pendingInstrumentChanges.map((request) => (
-            <InstrumentChangeItem
-              key={request.oderId}
-              request={request}
-              onApprove={() => approveInstrumentChange(request.oderId)}
-              onReject={() => rejectInstrumentChange(request.oderId)}
-            />
-          ))}
-        </Popover>
+      {(total > 0 || open || held) && (
+        <span onBlur={release}>
+          <Popover
+            open={open}
+            onOpenChange={change}
+            label="참여 요청"
+            align="end"
+            className={styles.panel}
+            trigger={(p) => (
+              <UiButton {...p} size="sm" variant="accent" icon={<Icon name="userPlus" />}>
+                {requestsLabel(pendingRequests.length, pendingInstrumentChanges.length)}
+              </UiButton>
+            )}
+          >
+            {total === 0 && <p className={styles.sub}>대기 중인 요청이 없습니다</p>}
+            {pendingRequests.map((request) => (
+              <PerformRequestItem
+                key={request.oderId}
+                request={request}
+                rejecting={picker.rejectingId === request.oderId}
+                reason={picker.rejectReason}
+                onReasonChange={picker.setRejectReason}
+                onApprove={() => approveRequest(request.oderId)}
+                onStartReject={() => picker.startReject(request.oderId)}
+                onCancelReject={picker.cancelReject}
+                onReject={(reason) => picker.confirmReject(request.oderId, reason)}
+              />
+            ))}
+            {pendingInstrumentChanges.map((request) => (
+              <InstrumentChangeItem
+                key={request.oderId}
+                request={request}
+                onApprove={() => approveInstrumentChange(request.oderId)}
+                onReject={() => rejectInstrumentChange(request.oderId)}
+              />
+            ))}
+          </Popover>
+        </span>
       )}
     </>
   )

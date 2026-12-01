@@ -12,7 +12,7 @@ import styles from './RoomChat.module.css'
  * 세션 복원 중(loading)에는 입력창을 그대로 둔다(로그인 사용자가 새로고침할 때 안내가 깜박이지 않게 — 서버가 최종 판정)
  */
 export function RoomChat({ draft, onDraftChange, className }: { draft: string; onDraftChange: (text: string) => void; className?: string }) {
-  const { clientId } = useRoomConnection()
+  const { clientId, nickname } = useRoomConnection()
   const { chatMessages, chatLoginRequired, sendChatMessage } = useRoomChat()
   const { user, loading } = useAuth()
   const loginRequired = (!loading && !user) || chatLoginRequired
@@ -55,7 +55,14 @@ export function RoomChat({ draft, onDraftChange, className }: { draft: string; o
         </p>
       ) : (
         <form className={styles.compose} onSubmit={send}>
-          <TextInput aria-label="메시지" placeholder="메시지 입력" value={draft} onChange={(e) => onDraftChange(e.target.value)} autoComplete="off" />
+          <TextInput
+            aria-label="메시지"
+            placeholder={nickname ? `${nickname}(으)로 메시지 입력` : '메시지 입력'}
+            title={nickname ? `${nickname}(으)로 보냅니다` : undefined}
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
+            autoComplete="off"
+          />
           <IconButton type="submit" icon="send" aria-label="전송" variant="secondary" disabled={!draft.trim()} />
         </form>
       )}
