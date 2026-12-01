@@ -3,17 +3,20 @@ import type { EngineStats, PeerStats } from '../../../native/engineApi'
 import type { DetailRoom } from '../roomDetailModel'
 import { initialRoomState, type RoomState } from '../state/roomSessionStore'
 import type { PeerInstrument } from '../state/roomState'
+import type { Recording } from '../state/roomHooks'
 
 /**
  * 데스크톱 앱: performer = 연주 중인 방장(참여 요청이 온 모습), member = 연주 중인 일반 연주자, viewer = 앱에서 관람 중.
  * 웹 관람: web = 관람자, web-host = 웹으로 들어온 방장(참여 요청이 온 모습)
+ * 미니 플레이어: mini = 웹에서 관람하다 다른 화면으로 나간 모습, mini-performer = 앱에서 연주하다 나갔고 서버에 다시 연결하는 중인 모습
  */
-export type PreviewView = 'performer' | 'member' | 'viewer' | 'web' | 'web-host'
+export type PreviewView = 'performer' | 'member' | 'viewer' | 'web' | 'web-host' | 'mini' | 'mini-performer'
 
-export const PREVIEW_VIEWS: readonly PreviewView[] = ['performer', 'member', 'viewer', 'web', 'web-host']
+export const PREVIEW_VIEWS: readonly PreviewView[] = ['performer', 'member', 'viewer', 'web', 'web-host', 'mini', 'mini-performer']
 
 /** 웹 관람 화면으로 그리는 보기 */
 export const isWebView = (view: PreviewView) => view === 'web' || view === 'web-host'
+export const isMiniView = (view: PreviewView) => view === 'mini' || view === 'mini-performer'
 
 const ME = 'me'
 
@@ -93,7 +96,9 @@ const CHAT = [
 /** 미리보기 상태. 연주자 다섯(나 포함)과 관람자 열둘이 있는 방 */
 const REQUEST = { oderId: 'viewer-2', nickname: '지호', instrument: 'vocal', timestamp: 0 }
 
-export function previewRoomState(view: PreviewView): RoomState {
+export function previewRoomState(shown: PreviewView): RoomState {
+  // 미니 플레이어는 방 화면의 상태 그대로(관람 / 연주)에 "다른 화면으로 나가 있음"만 더한 것이다
+  const view = shown === 'mini' ? 'web' : shown === 'mini-performer' ? 'performer' : shown
   const performing = view === 'performer' || view === 'member'
   const isHost = view === 'performer' || view === 'web-host'
   const viewers = Array.from({ length: 12 }, (_, i) => `viewer-${i + 1}`)
@@ -102,7 +107,7 @@ export function previewRoomState(view: PreviewView): RoomState {
   const roster = Object.fromEntries(remote.map((p) => [p.peerId, p]))
   return initialRoomState({
     connection: {
-      signalStatus: 'connected',
+      signalStatus: shown === 'mini-performer' ? 'connecting' : 'connected',
       clientId: ME,
       peers: [...Object.keys(roster), ...viewers.slice(performing ? 0 : 1)],
       currentRoomId: PREVIEW_ROOM.id,
@@ -157,5 +162,12 @@ export function previewRoomState(view: PreviewView): RoomState {
     },
     levels: performing ? initialRoomState().levels : { audioLevels: { [remote[0].peerId]: 55 }, masterLevel: 62 },
     local: { ...initialRoomState().local, isMonitoringEnabled: true },
+    miniPlayer: { active: isMiniView(shown) },
   })
 }
+
+/** 녹음 목록 미리보기. 시각은 보는 곳의 시간대와 상관없이 같은 글자(21:30, 21:42)가 나오게 현지 시각으로 만든다 */
+export const PREVIEW_RECORDINGS: Recording[] = [
+  { id: 'rec-1', blob: new Blob(), url: '', timestamp: new Date(2026, 0, 2, 21, 30).getTime(), duration: 185, mimeType: 'audio/webm' },
+  { id: 'rec-2', blob: new Blob(), url: '', timestamp: new Date(2026, 0, 2, 21, 42).getTime(), duration: 64, mimeType: 'audio/mp4' },
+]

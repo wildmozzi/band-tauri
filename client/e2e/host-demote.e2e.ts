@@ -49,7 +49,7 @@ test('내려진 연주자는 엔진을 멈추고 관람 화면으로 돌아가 �
 
   // 자유참여 방: 악기 선택 → 바로 엔진 시작
   await page.getByRole('button', { name: /연주 참여하기/ }).click()
-  await page.locator('.instrument-select-modal .instrument-option:not(.disabled)').first().click()
+  await page.getByRole('dialog', { name: '악기 선택' }).getByRole('button', { name: / 자리$/ }).first().click()
   await expect.poll(() => mock.signaling.messages('start-performing').length).toBe(1)
   // 방장이 아니면 내리기 버튼이 없다
   await expect(page.getByRole('button', { name: '관람자로 내리기' })).toHaveCount(0)
@@ -74,7 +74,7 @@ test('내리기 알림이 유실된 채 세션을 재개하면 room-state.isPerf
   await page.goto(`/rooms/${ROCK_ROOM.id}`)
   await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
   await page.getByRole('button', { name: /연주 참여하기/ }).click()
-  await page.locator('.instrument-select-modal .instrument-option:not(.disabled)').first().click()
+  await page.getByRole('dialog', { name: '악기 선택' }).getByRole('button', { name: / 자리$/ }).first().click()
   await expect.poll(() => mock.signaling.messages('start-performing').length).toBe(1)
 
   // 반쯤 열린 소켓으로 보낸 demoted-to-viewer는 닿지 않았다 → 재개해 보니 서버는 이미 연주자가 아니라고 한다
@@ -97,7 +97,7 @@ test('재개 뒤에도 서버가 연주 중이라고 하면 엔진을 그대로 
   await page.goto(`/rooms/${ROCK_ROOM.id}`)
   await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
   await page.getByRole('button', { name: /연주 참여하기/ }).click()
-  await page.locator('.instrument-select-modal .instrument-option:not(.disabled)').first().click()
+  await page.getByRole('dialog', { name: '악기 선택' }).getByRole('button', { name: / 자리$/ }).first().click()
   await expect.poll(() => mock.signaling.messages('start-performing').length).toBe(1)
 
   const authsBefore = mock.signaling.messages('auth').length

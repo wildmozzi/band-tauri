@@ -181,7 +181,7 @@ client/src/
 - **서버 호출은 기능 안에.** HTTP/Supabase 호출 모듈(`roomApi`, `communityApi`, `paymentApi` …)과 그 query 훅(`queries.ts`)은 그 기능 폴더에 둔다. 모든 기능이 쓰는 클라이언트(`supabaseClient`, `apiUrl`, `authHeaders`)만 shared. 클라이언트는 Supabase의 auth·postgrest·realtime만 쓴다 — storage·functions는 빌드에서 빈 구현으로 바꿔 첫 묶음에서 뺐다(`client/vite/supabaseSlim.ts`; 쓰면 바로 오류, 파일 업로드는 서버 서명 URL). 쓰게 되면 그 경로만 원래 패키지를 동적 import하고 별칭을 정리한다.
 - **새 디자인(UI 개편, 진행 중).** 새 화면·옮긴 화면은 `shared/ui/kit`(새 부품)과 `--ui-*` 토큰(`tokens.css` 4층)만 쓰고, 옛 부품(`shared/ui`)·옛 토큰과 한 화면에서 섞지 않는다. 규칙:
   - kit은 `shared/ui/kit`에서 import한다(옛 `shared/ui/index.ts`에 넣으면 아직 안 쓰는 첫 화면 묶음에 CSS가 실린다). **웹 첫 화면 묶음에 실리는 코드(웹 관람 화면과 그 조각)는 `shared/ui/kit/core`에서 import한다** — 전체 입구를 거치면 첫 화면이 쓰지 않는 부품(Popover·Tabs·NumberField·Select·Checkbox)까지 첫 화면 JS에 실린다(`e2e/bundle-budget` 185 kB). `core`는 글꼴을 스스로 받지 않으므로 그 화면이 뜰 때 `loadUiFonts()`를 부른다.
-  - 손가락으로 누르는 화면(웹 관람)은 부품의 `touch`를 켠다(UiButton·IconButton·TextInput·가로 Slider): 폭 768px 이하에서 누르는 자리가 44px(`--ui-control-touch`)이 된다. CSS 쓰는 법은 아래 "스타일 규칙". 전역 `button` 규칙은 명시도로 이긴다 — 토큰 값·글자 대비(AA)는 `tokens.test.ts`가, 실제 화면에 새지 않는지는 `e2e/ui-preview`가 검사한다.
+  - 손가락으로 누르는 화면(웹 관람·합주실 대화상자)은 부품의 `touch`를 켠다(UiButton·IconButton·TextInput·TextArea·Select·Checkbox·가로 Slider): 폭 768px 이하에서 누르는 자리가 44px(`--ui-control-touch`)이 된다. 새 부품: `Dialog`(모달 대화상자), `TextArea`(여러 줄 입력) — 둘 다 전체 입구(`shared/ui/kit`)에만 있다. CSS 쓰는 법은 아래 "스타일 규칙". 전역 `button` 규칙은 명시도로 이긴다 — 토큰 값·글자 대비(AA)는 `tokens.test.ts`가, 실제 화면에 새지 않는지는 `e2e/ui-preview`가 검사한다.
   - 테마: `shared/lib/theme`(`ThemeController`)가 첫 그리기 전에 `<html data-theme>`를 정한다. 화면을 다 옮길 때까지 `THEME_ROLLOUT_COMPLETE=false`라 항상 다크. 다른 `--ui-*`에서 파생되는 토큰은 다크·라이트 두 블록에 다시 적는다.
   - 자주 바뀌는 레벨은 `Meter`의 `ref.set()`으로 그린다(리렌더 없음). 세로 `Slider`는 Chromium 119+·Firefox 120+·Safari 17.4+라 데스크톱 앱 믹서에만 쓴다.
   - 글꼴(IBM Plex Sans KR)은 자체 호스팅이다 — 선언은 지연 CSS 묶음(`loadUiFonts`), 파일은 쓰인 글자 조각만 받는다(`vite/uiFonts.ts`). 외부 글꼴 요청 금지(CSP).
@@ -205,7 +205,8 @@ RoomHeader      방 이름 · "연주자 n/6, 관람 m명" · (방장) RequestsP
 - **높이 배분은 가운데 칸의 grid 한 줄**(`DesktopRoom.module.css`): 믹서 `minmax(258px, 428px)`, 방 소개 `minmax(0, 1fr)`. 창이 낮아지면 방 소개가 먼저 사라지고 그다음 페이더가 줄어든다. 높이 420px·폭 780px 아래에서만 페이지가 스크롤된다(`e2e/desktop-room`이 검사).
 - **레벨 막대는 다시 그리지 않는다**: `LevelMeter`가 `useRoomLevel`로 스토어를 직접 구독해 `Meter.set()`을 부른다.
 - **연주 중에만 그리는 조각**(MyStrip·MetronomeSection·EngineRecording·EngineDiagnostics)은 `performerUi` 묶음, 나머지는 `DesktopRoom` 묶음이다(1절).
-- 아직 옛 디자인인 것: 모달(방 정보·방 설정·악기·녹음 목록·에코 측정), 안내 띠(재연결·장치), 입장 전 화면(불러오는 중·비밀번호) — 2단계의 뒤 PR에서 옮긴다.
+- 아직 옛 디자인인 것: 에코 측정 대화상자·오디오 설정(features/settings). 합주실의 대화상자·안내 띠·입장 전 화면·미니 플레이어는 새 디자인이다(아래 "합주실 둘레").
+- **업데이트 알림**(화면 아래 가운데, `settings/UpdateNotice`)이 떠 있으면 그 높이(`--ui-bottom-notice`)만큼 화면 아래를 비운다 — 상태 줄과 믹서가 가리지 않는다.
 
 ### 웹 관람 화면 (`features/room/components/spectator`, UI 개편 2단계 B)
 
@@ -219,6 +220,17 @@ RoomHeader      방 이름 · "연주자 n/6, 관람 m명" · (방장) RequestsP
 - **옛 모양 대화상자**(RoomInfoModal·RoomSettingsModal·RecordingsModal)는 새 화면의 글꼴·글자색을 물려받지 않게 화면 루트 바깥에 그린다(다음 단계에서 새 모양으로 옮긴다).
 - **방장의 새 참여 요청 알림**: 쌓는 배치에서는 머리글(요청 버튼)이 스크롤돼 안 보일 수 있어 화면 위에 고정 알림(`요청 보기`·`알림 닫기`)을 띄운다. 두 칸 배치는 머리글이 늘 보여 띄우지 않는다(CSS). 화면 낭독기 알림은 `RequestsPopover`가 한다.
 - 시안에 있지만 아직 없는 기능(카운트인, 연주자별 레벨 막대·사진)은 넣지 않았다 — `PerformerCard`의 `photoUrl`이 사진 자리다.
+
+### 합주실 둘레: 대화상자·안내 띠·입장 전 화면·미니 플레이어 (UI 개편 2단계 C)
+
+`features/room` 아래에는 옛 CSS가 없다(모두 CSS Modules + `--ui-*`). 합주실 옛 CSS에 있던 규칙 가운데 다른 화면(녹음 데모·오디오 설정·프로필·결제·방 목록·공용 모달)에 걸리던 전역 규칙은 글자 그대로 `app/App.css`(맨 아래 묶음)·`shared/ui/modal.css`·`shared/ui/ui.css`·`rooms/MyRoomsModal.css`로 옮겼다 — 그 화면을 옮길 때 같이 지운다.
+
+- **대화상자**(`components/RoomInfoModal`·`RoomSettingsModal`·`RecordingsModal`·`InstrumentModals`)는 kit `Dialog`를 쓴다: 머리글(제목·닫기), 스크롤되는 본문, 늘 보이는 버튼 줄. 포커스·Esc·Tab 동작은 `shared/ui/useModalFocus`(옛 `Modal`과 같은 훅, 같은 스택 — 둘이 겹쳐도 맨 위 것만 반응). 층은 옛 모달과 같은 1000(미니 플레이어 990 < 대화상자 1000 < 업데이트 알림 1100). 화면 위에 떠 있는 다른 것(웹 방장의 요청 알림)은 대화상자보다 아래에 둔다.
+- **안내 띠**(`ReconnectBanner`·`DeviceNoticeBanner`·`AudioFallbackBanner`)는 kit `Notice` 한 줄이다. 종류는 `data-testid`·`data-kind`·`data-tone`으로 드러난다(e2e가 본다).
+- **입장 전 화면**(`components/RoomEntry`): `EntryState`(불러오는 중·연결 중·실패)와 `RoomPasswordGate`(비밀번호·정원 초과·방 종료). 웹 첫 화면 묶음이라 `kit/core`만 쓴다.
+- **미니 플레이어**(`components/FloatingMiniPlayer`): 화면 오른쪽 아래(휴대폰은 아래에 가로로), 버튼은 좁은 화면에서 44px. 빈 곳 누르기·"합주실로 돌아가기"(마우스를 올리거나 포커스가 오면 보임)로 돌아간다. 웹 첫 화면 묶음이라 `kit/core`만 쓰고, 처음 보일 때 글꼴을 받는다.
+- **화면 아래에 뜨는 알림과 겹치지 않기**: `settings/UpdateNotice`가 떠 있는 동안 차지한 높이(배너 높이 + 아래 여백 24 + 간격 8)를 `<html>`의 `--ui-bottom-notice`에 적는다. 미니 플레이어는 `bottom: max(24px, var(--ui-bottom-notice))`로 그 위에 놓이고, 데스크톱 앱 합주실은 그만큼 `padding-bottom`을 준다. 화면 아래에 새로 띄우는 것은 이 값을 읽는다.
+- **미리보기**: `/dev/room?dialog=info|settings|recordings|instrument|instrument-change`(고른 `view` 위에 그 대화상자), `?view=mini|mini-performer`(미니 플레이어만). 기준 이미지 `e2e/room-dialogs`.
 
 ### 스타일 규칙 (새 화면·옮긴 화면)
 

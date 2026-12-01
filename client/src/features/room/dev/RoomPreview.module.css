@@ -1,0 +1,5 @@
+/* 미니 플레이어 미리보기의 빈 바탕 */
+.stage {
+  min-height: 70vh;
+  background: var(--ui-bg);
+}

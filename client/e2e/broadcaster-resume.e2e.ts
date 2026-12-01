@@ -87,7 +87,7 @@ async function startBroadcasting(page: Page, mock: MockBackend) {
   await page.goto(`/rooms/${ROCK_ROOM.id}`)
   await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
   await page.getByRole('button', { name: /연주 참여하기/ }).click()
-  await page.locator('.instrument-select-modal .instrument-option:not(.disabled)').first().click()
+  await page.getByRole('dialog', { name: '악기 선택' }).getByRole('button', { name: / 자리$/ }).first().click()
   await expect.poll(() => mock.signaling.messages('start-performing').length).toBe(1)
   // 유일한 연주자 = 방송 담당 → 관람자에게 offer
   await answerOffer(page, mock, 1)
@@ -100,7 +100,7 @@ test.describe('방송 담당 연주자의 시그널링 재개', () => {
 
     mock.signaling.dropForResume(true)
     await expect.poll(() => mock.signaling.messages('auth').some(m => m.resumeClientId === clientId)).toBe(true)
-    await expect(page.locator('.reconnect-banner')).toHaveCount(0, { timeout: 10_000 })
+    await expect(page.getByTestId('reconnect-banner')).toHaveCount(0, { timeout: 10_000 })
     expect(mock.signaling.clientIdsIn(ROCK_ROOM.id)).toEqual([clientId])
     // 재개 뒤 room-state·채팅까지 처리된 시점: 관람자 연결 그대로, 앱이 닫은 PC 0, 새 offer 없음
     mock.signaling.pushChat(ROCK_ROOM.id, VIEWER, '재개 뒤 채팅')
@@ -115,11 +115,11 @@ test.describe('방송 담당 연주자의 시그널링 재개', () => {
     const [oldId] = mock.signaling.clientIdsIn(ROCK_ROOM.id)
 
     mock.signaling.setDown(true)
-    await expect(page.locator('.reconnect-banner')).toBeVisible()
+    await expect(page.getByTestId('reconnect-banner')).toBeVisible()
     // 끊긴 동안은 방송 유지(재개될 수도 있으므로)
     expect(await appCloses(page)).toBe(0)
     mock.signaling.setDown(false) // setDown은 재개를 받아 주지 않는다 → 새 clientId
-    await expect(page.locator('.reconnect-banner')).toHaveCount(0, { timeout: 10_000 })
+    await expect(page.getByTestId('reconnect-banner')).toHaveCount(0, { timeout: 10_000 })
     await expect.poll(() => mock.signaling.clientIdsIn(ROCK_ROOM.id).length).toBe(1)
     expect(mock.signaling.clientIdsIn(ROCK_ROOM.id)[0]).not.toBe(oldId)
     await expect.poll(() => appCloses(page)).toBeGreaterThanOrEqual(1)

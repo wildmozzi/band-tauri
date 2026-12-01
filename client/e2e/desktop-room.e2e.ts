@@ -109,6 +109,29 @@ test.describe('배치 (미리보기)', () => {
     }
   })
 
+  test('업데이트 알림이 떠 있으면 그 높이만큼 아래를 비운다 — 상태 줄과 믹서가 알림에 가리지 않고 페이지도 스크롤되지 않는다 (#270 리뷰 L-6)', async ({ page, mock }) => {
+    await mock.loginAs(BOB)
+    await page.setViewportSize({ width: 960, height: 600 })
+    await openPreview(page, 'view=performer')
+    const bottomOf = async (target: ReturnType<typeof mixer>) => {
+      const box = (await target.boundingBox())!
+      return box.y + box.height
+    }
+    const status = page.getByRole('button', { name: '자세히' })
+    expect(await bottomOf(status)).toBeGreaterThan(600 - 40)
+    // 업데이트 알림(settings/UpdateNotice)이 뜨면 이 값을 적는다: 알림 높이 + 아래 여백 + 간격
+    await page.evaluate(() => document.documentElement.style.setProperty('--ui-bottom-notice', '84px'))
+    for (const [width, height] of [[960, 600], [800, 600]]) {
+      await page.setViewportSize({ width, height })
+      expect(await bottomOf(status), `상태 줄 아래 ${width}×${height}`).toBeLessThanOrEqual(height - 84)
+      expect(await bottomOf(page.getByRole('textbox', { name: '메시지' })), '채팅 입력창 아래').toBeLessThanOrEqual(height - 84)
+      expect(await bottomOf(mixer(page)), '믹서 아래').toBeLessThanOrEqual(height - 84)
+      expect(await pageOverflow(page)).toEqual({ x: 0, y: 0 })
+    }
+    await page.evaluate(() => document.documentElement.style.removeProperty('--ui-bottom-notice'))
+    expect(await bottomOf(status)).toBeGreaterThan(600 - 40)
+  })
+
   test('창이 낮아지면 페이더가 줄어들고, 정말 안 들어가는 크기에서만 페이지가 스크롤된다', async ({ page }) => {
     await page.setViewportSize({ width: 960, height: 600 })
     await openPreview(page, 'view=performer')

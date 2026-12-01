@@ -1,8 +1,8 @@
 /**
  * markup-styles.tool.ts가 비교하는 마크업 조각. 옛 CSS를 쓰는 컴포넌트 JSX의 className 구조를 옮겨 적었다.
- * data-probe가 붙은 요소의 계산 스타일을 비교한다. 상위 구조(live-room > live-body)는 옛 웹 합주실 화면의 것이다 — 그 화면과 규칙은 없어졌고(#272), 지금은 아무 규칙도 걸리지 않는 껍데기다.
- * 남은 옛 조각(모달·안내 띠)을 새 디자인으로 옮기면 이 조각들도 같이 지운다.
- * 새 디자인으로 옮긴 화면(데스크톱 앱 합주실 등 — CSS Modules)은 대상이 아니다: 미리보기(/dev/room)의 기준 이미지로 본다.
+ * data-probe가 붙은 요소의 계산 스타일을 비교한다.
+ * 합주실은 모두 새 디자인(CSS Modules)으로 옮겨 대상이 아니다 — 미리보기(/dev/room)의 기준 이미지로 본다. 여기 남은 것은
+ * 합주실 옛 CSS에서 app/App.css로 옮긴, 다른 화면(녹음 데모·오디오 설정)이 쓰는 전역 규칙이다.
  */
 export interface MarkupFragment {
   name: string
@@ -20,29 +20,15 @@ export const STYLE_PROPS = [
   'font-size', 'font-weight', 'line-height', 'white-space', 'flex-grow', 'flex-shrink', 'flex-basis', 'gap', 'text-align', 'cursor', 'z-index',
 ] as const
 
-const room = (inner: string) =>
-  `<div class="app"><main class="app-content"><div class="live-room"><div class="live-body">${inner}</div></div></main></div>`
+const page = (inner: string) => `<div class="app"><main class="app-content">${inner}</main></div>`
 
 export const MARKUP_FRAGMENTS: readonly MarkupFragment[] = [
   {
-    name: '믹서 마스터 레벨',
-    html: room(`<section class="mixer-panel"><div class="mixer-master"><div class="master-header"><button class="master-mute-btn" data-probe="mute">🔊</button></div>
-      <div class="master-control-row"><label data-probe="mlabel">볼륨</label><input type="range" data-probe="mrange"><span data-probe="mspan">100</span></div>
-      <div class="level-meter master-level" data-probe="meter"><div class="level-bar" data-probe="bar"><div class="level-fill" data-probe="fill"></div></div></div></div></section>`),
+    name: '레벨 막대(녹음 데모·오디오 설정)',
+    html: page(`<div class="level-meter" data-probe="meter"><div class="level-bar" data-probe="bar"><div class="level-fill high" data-probe="fill"></div></div></div>`),
   },
   {
-    name: '믹서 채널 레벨·조절 줄',
-    html: room(`<section class="mixer-panel"><div class="mixer-channels"><div class="mixer-channel"><div class="channel-header"><span class="channel-name" data-probe="name">기타</span></div>
-      <div class="control-row"><label data-probe="label">볼륨</label><input type="range" data-probe="range"><span data-probe="span">80</span></div>
-      <div class="channel-level" data-probe="clevel"><div class="level-meter" data-probe="meter"><div class="level-bar" data-probe="bar"><div class="level-fill high" data-probe="fill"></div></div></div></div>
-      <span class="latency-text" data-probe="stats">12ms</span></div></div></section>`),
-  },
-  {
-    name: '헤더 메타 줄',
-    html: room(`<header class="live-header"><div class="live-title-area"><h1>방</h1><div class="live-meta"><span class="ui-badge live-badge" data-probe="badge">● LIVE</span><span class="viewer-count" data-probe="viewers">👁 3명</span><span class="host-info" data-probe="host">👑 a</span></div></div><div class="live-header-right"><button class="header-btn" data-probe="hbtn">정보</button></div></header>`),
-  },
-  {
-    name: '빈 녹음 목록·오류 상태',
-    html: room(`<div class="recordings-list"><div class="no-recordings"><p data-probe="p">없음</p><small data-probe="small">안내</small></div></div><div class="error-state"><h3 data-probe="h3">오류</h3><p data-probe="ep">설명</p><button data-probe="eb">다시</button></div>`),
+    name: '오류 상태',
+    html: page(`<div class="error-state"><h3 data-probe="h3">오류</h3><p data-probe="ep">설명</p><button data-probe="eb">다시</button></div>`),
   },
 ]

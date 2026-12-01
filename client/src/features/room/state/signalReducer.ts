@@ -78,7 +78,7 @@ export interface SignalResult {
 
 export const MAX_BUSY_RETRIES = 5
 
-/** 관람자로 내려졌을 때 안내 (P2-9). 연주 오류 자리(ParticipationToggle)에 보인다 */
+/** 관람자로 내려졌을 때 안내 (P2-9). 연주 오류 자리(데스크톱 앱 합주실의 Participation)에 보인다 */
 export const DEMOTED_MESSAGE = '방장이 나를 관람자로 전환했습니다. 다시 연주하려면 "연주 참여하기"를 누르세요(승인제 방은 방장 승인이 필요합니다).'
 
 /** 재개 뒤 서버 기준으로 내가 연주자가 아닐 때 (내리기 알림 유실 등, #180 리뷰 M-1) */

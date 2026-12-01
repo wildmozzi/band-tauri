@@ -1,12 +1,16 @@
-import { useMemo } from 'react'
+import { lazy, Suspense, useEffect, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 // 화면은 앱과 같은 지연 묶음에서 받는다 — 여기서 정적으로 import하면 화면 코드가 웹 첫 화면과 함께 쓰는 묶음으로 올라간다(e2e/bundle-budget)
 import { DesktopRoom } from '../components/desktop/desktopRoomLoader'
+import { FloatingMiniPlayer } from '../components/FloatingMiniPlayer'
+import { RecordingsModal, RoomInfoModal, RoomSettingsModal } from '../components/spectator/lazyParts'
 import { SpectatorRoom } from '../components/spectator/SpectatorRoom'
-import { DEFAULT_MIX } from '../roomDetailModel'
-import { RoomRuntimeContext, type RoomActions, type RoomRuntime } from '../state/roomHooks'
+import { useRoomSettingsForm } from '../hooks/useRoomSettingsForm'
+import { DEFAULT_MIX, instrumentUsage } from '../roomDetailModel'
+import { RoomRuntimeContext, useRoomPerform, type RoomActions, type RoomRuntime } from '../state/roomHooks'
 import { RoomSessionStore } from '../state/roomSessionStore'
-import { PREVIEW_ROOM, PREVIEW_VIEWS, isWebView, previewRoomState, type PreviewView } from './previewState'
+import { PREVIEW_RECORDINGS, PREVIEW_ROOM, PREVIEW_VIEWS, isMiniView, isWebView, previewRoomState, type PreviewView } from './previewState'
+import styles from './RoomPreview.module.css'
 
 /**
  * 조작하면 화면이 따라 바뀌는 명령만 가짜 스토어에 잇는다(믹서·모니터링·마이크·클릭 크기·채팅).
@@ -33,17 +37,65 @@ function previewActions(store: RoomSessionStore): RoomActions {
 }
 
 const THEMES = ['dark', 'light'] as const
+const DIALOGS = ['info', 'settings', 'recordings', 'instrument', 'instrument-change'] as const
+type PreviewDialog = (typeof DIALOGS)[number]
+
+// 악기 대화상자는 앱에서는 합주실 화면 묶음에 들어 있다 — 여기서 정적으로 import하면 그 묶음이 갈라지므로 따로 받는다
+const InstrumentSelectModal = lazy(() => import('../components/InstrumentModals').then((m) => ({ default: m.InstrumentSelectModal })))
+const InstrumentChangeModal = lazy(() => import('../components/InstrumentModals').then((m) => ({ default: m.InstrumentChangeModal })))
+
+/** 방 화면 위에 대화상자 하나를 열어 둔 모습(닫기·저장 등은 아무 일도 하지 않는다) */
+function DialogPreview({ dialog, isHost }: { dialog: PreviewDialog; isHost: boolean }) {
+  const { peerInstruments } = useRoomPerform()
+  const form = useRoomSettingsForm(PREVIEW_ROOM, PREVIEW_ROOM.id, undefined, isHost)
+  const usage = (instrumentId: string) => instrumentUsage(peerInstruments, instrumentId)
+  // 방 설정은 여는 순간 지금 방의 값으로 채워진다 — 미리보기도 한 번 열어 채운다
+  const { openRoomSettings } = form
+  useEffect(() => {
+    if (dialog === 'settings') openRoomSettings()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 처음 한 번만(openRoomSettings는 그릴 때마다 새 함수다)
+  }, [dialog])
+  const nothing = () => {}
+  switch (dialog) {
+    case 'info':
+      return (
+        <RoomInfoModal
+          room={PREVIEW_ROOM}
+          hostNickname="도윤"
+          participantCount={17}
+          isHost={isHost}
+          getInstrumentUsage={usage}
+          onCopy={async () => {}}
+          onSyncParticipants={nothing}
+          onDeleteRoom={nothing}
+          onClose={nothing}
+        />
+      )
+    case 'settings':
+      return <RoomSettingsModal room={PREVIEW_ROOM} form={form} />
+    case 'recordings':
+      return <RecordingsModal recordings={PREVIEW_RECORDINGS} onDelete={nothing} onClose={nothing} />
+    case 'instrument':
+      return <InstrumentSelectModal slots={PREVIEW_ROOM.instrument_slots} getInstrumentUsage={usage} onSelect={nothing} onClose={nothing} />
+    case 'instrument-change':
+      return <InstrumentChangeModal slots={PREVIEW_ROOM.instrument_slots} myInstrument="vocal" getInstrumentUsage={usage} onRequest={nothing} onClose={nothing} />
+  }
+}
 
 /**
  * 합주실 미리보기(/dev/room — 개발 서버와 e2e 빌드에만 있다). 엔진·서버 없이 가짜 상태로 화면을 그린다.
  * 데스크톱 앱 화면: ?view=performer(기본: 연주 중인 방장, 참여 요청이 온 모습) | member(연주 중인 일반 연주자) | viewer(앱에서 관람 중)
  * 웹 관람 화면: ?view=web(관람자) | web-host(웹으로 들어온 방장, 참여 요청이 온 모습) — 창을 1200×700(PC)·390×780(휴대폰)으로 본다
+ * 미니 플레이어: ?view=mini(웹에서 관람하다 나간 모습) | mini-performer(앱에서 연주하다 나갔고 재연결 중) — 빈 바탕 위에 미니 플레이어만 그린다
+ * 대화상자: ?dialog=info | settings | recordings | instrument | instrument-change — 고른 화면 위에 그 대화상자를 열어 둔다
  * ?theme=dark(기본) | light — 테마는 이 화면의 바깥 컨테이너에만 건다(웹 화면 위아래의 사이트 내비게이션·바닥글은 옛 모양 그대로다).
  */
 export function RoomPreview() {
   const [params] = useSearchParams()
   const view = PREVIEW_VIEWS.find((v) => v === params.get('view')) ?? ('performer' satisfies PreviewView)
   const theme = THEMES.find((t) => t === params.get('theme')) ?? 'dark'
+  const dialog = DIALOGS.find((x) => x === params.get('dialog'))
+  const isHost = view === 'performer' || view === 'web-host'
   const runtime = useMemo<RoomRuntime>(() => {
     const store = new RoomSessionStore(previewRoomState(view))
     return { store, actions: previewActions(store) }
@@ -52,10 +104,19 @@ export function RoomPreview() {
   return (
     <div data-theme={theme} data-testid="room-preview">
       <RoomRuntimeContext.Provider value={runtime}>
-        {isWebView(view) ? (
-          <SpectatorRoom room={PREVIEW_ROOM} hostNickname="도윤" isHost={view === 'web-host'} onLeave={() => {}} />
+        {isMiniView(view) ? (
+          <div className={styles.stage}>
+            <FloatingMiniPlayer />
+          </div>
+        ) : isWebView(view) ? (
+          <SpectatorRoom room={PREVIEW_ROOM} hostNickname="도윤" isHost={isHost} onLeave={() => {}} />
         ) : (
-          <DesktopRoom room={PREVIEW_ROOM} hostNickname="도윤" isHost={view === 'performer'} onLeave={() => {}} />
+          <DesktopRoom room={PREVIEW_ROOM} hostNickname="도윤" isHost={isHost} onLeave={() => {}} />
+        )}
+        {dialog && (
+          <Suspense fallback={null}>
+            <DialogPreview dialog={dialog} isHost={isHost} />
+          </Suspense>
         )}
       </RoomRuntimeContext.Provider>
     </div>
