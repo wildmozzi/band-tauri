@@ -157,6 +157,11 @@ test.describe('미니 플레이어 배치 (미리보기)', () => {
         await expect(buttons).toHaveCount(3)
         await expectTouchTargets(buttons, '미니 플레이어 버튼')
         for (const button of await buttons.all()) await expect(button).toBeInViewport({ ratio: 1 })
+        // 버튼 줄이 아래로 내려가 왼쪽이 비지 않는다: 버튼은 상태 글과 같은 줄에서 시작한다(#273 리뷰 L-7 — 390px에서 2px 모자라 내려갔다)
+        const status = (await mini(page).getByRole('status').boundingBox())!
+        const first = (await buttons.first().boundingBox())!
+        expect(first.y, '버튼 위쪽').toBeLessThanOrEqual(status.y)
+        expect(first.x, '버튼은 상태 글 오른쪽').toBeGreaterThanOrEqual(status.x + status.width)
         expect(await mini(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
         expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
       })

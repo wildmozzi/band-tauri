@@ -88,26 +88,29 @@ export function FloatingMiniPlayer() {
   return (
     // 이름 있는 영역. 빈 곳 클릭은 마우스용 지름길이고, 키보드·스크린리더는 아래 "합주실로 돌아가기" 버튼을 쓴다
     <section className={cx(uiText, styles.mini)} aria-label="미니 플레이어" onClick={handleReturnToRoom}>
-      <div className={styles.status}>
-        <span data-status={rtcStatus} title={rtcStatus === 'error' ? (rtcError ?? undefined) : undefined}>
-          <StatusDot status={RTC_DOT[rtcStatus]}>{RTC_STATUS_TEXT[rtcStatus]}</StatusDot>
-        </span>
-        {signal && (
-          <span className={styles.signal} role={signal.role} title={signal.title} data-kind={signal.kind}>
-            <StatusDot status={signal.kind === 'reconnecting' ? 'warn' : 'bad'}>{signal.label}</StatusDot>
+      {/* 상태와 인원은 한 덩이다 — 좁으면 이 안에서 줄을 바꾸고, 버튼은 늘 오른쪽 한 줄에 있다 */}
+      <div className={styles.info}>
+        <div className={styles.status}>
+          <span data-status={rtcStatus} title={rtcStatus === 'error' ? (rtcError ?? undefined) : undefined}>
+            <StatusDot status={RTC_DOT[rtcStatus]}>{RTC_STATUS_TEXT[rtcStatus]}</StatusDot>
           </span>
-        )}
-      </div>
+          {signal && (
+            <span className={styles.signal} role={signal.role} title={signal.title} data-kind={signal.kind}>
+              <StatusDot status={signal.kind === 'reconnecting' ? 'warn' : 'bad'}>{signal.label}</StatusDot>
+            </span>
+          )}
+        </div>
 
-      <div className={styles.counts}>
-        <span className={styles.count} title={`연주자 ${performerCount}명`}>
-          <Icon name="mic" label="연주자" />
-          {performerCount}
-        </span>
-        <span className={styles.count} title={`방에 있는 사람 ${peers.length + 1}명`}>
-          <Icon name="users" label="방에 있는 사람" />
-          {peers.length + 1}
-        </span>
+        <div className={styles.counts}>
+          <span className={styles.count} title={`연주자 ${performerCount}명`}>
+            <Icon name="mic" label="연주자" />
+            {performerCount}
+          </span>
+          <span className={styles.count} title={`방에 있는 사람 ${peers.length + 1}명`}>
+            <Icon name="users" label="방에 있는 사람" />
+            {peers.length + 1}
+          </span>
+        </div>
       </div>
 
       <div className={styles.controls}>
