@@ -1,0 +1,39 @@
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--ui-line);
+  background: var(--ui-raised);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  line-height: 1.4;
+}
+
+.icon {
+  margin-top: 1px;
+  color: var(--ui-text-sub);
+}
+
+.warn > .icon {
+  color: var(--ui-warn);
+}
+
+.bad > .icon {
+  color: var(--ui-bad);
+}
+
+.body {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}

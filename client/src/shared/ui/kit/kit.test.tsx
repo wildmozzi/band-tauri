@@ -10,9 +10,11 @@ import {
   ICON_NAMES,
   IconButton,
   Meter,
+  Notice,
   NumberField,
   Panel,
   Popover,
+  Select,
   Slider,
   StatusDot,
   TabPanel,
@@ -902,5 +904,78 @@ describe('Popover', () => {
     fireEvent.keyDown(dialog()!, { key: 'Escape' })
     expect(dialog()).toBeNull()
     expect(onClose).not.toHaveBeenCalled()
+  })
+})
+
+describe('UiButton 크기·강조', () => {
+  it('xs 크기와 accent 모양을 고른다, IconButton은 md만 큰 아이콘', () => {
+    render(
+      <>
+        <UiButton size="xs" variant="accent">
+          음소거
+        </UiButton>
+        <IconButton size="xs" icon="more" aria-label="메뉴" />
+        <IconButton icon="settings" aria-label="설정" />
+      </>,
+    )
+    const small = screen.getByRole('button', { name: '음소거' })
+    expect(small.classList.contains(buttonStyles.xs)).toBe(true)
+    expect(small.classList.contains(buttonStyles.accent)).toBe(true)
+    expect(screen.getByRole('button', { name: '메뉴' }).querySelector('svg')!.getAttribute('width')).toBe('16')
+    expect(screen.getByRole('button', { name: '설정' }).querySelector('svg')!.getAttribute('width')).toBe('20')
+  })
+})
+
+describe('Select', () => {
+  const OPTIONS = [
+    { value: 'wav24', label: 'WAV 24비트', title: '바로 열립니다' },
+    { value: 'flac', label: 'FLAC', title: '무손실 압축' },
+  ] as const
+
+  it('네이티브 select — 이름·값·목록, 고른 값의 설명이 도움말이고 목록의 값으로 알린다', () => {
+    const onChange = vi.fn()
+    render(<Select label="파일 형식" value="wav24" onChange={onChange} options={OPTIONS} />)
+    const select = screen.getByRole('combobox', { name: '파일 형식' }) as HTMLSelectElement
+    expect(select.value).toBe('wav24')
+    expect(select.title).toBe('바로 열립니다')
+    expect(Array.from(select.options).map((o) => o.text)).toEqual(['WAV 24비트', 'FLAC'])
+    fireEvent.change(select, { target: { value: 'flac' } })
+    expect(onChange).toHaveBeenCalledWith('flac')
+  })
+
+  it('disabled를 넘긴다', () => {
+    render(<Select label="파일 형식" value="flac" onChange={() => {}} options={OPTIONS} disabled />)
+    expect((screen.getByRole('combobox', { name: '파일 형식' }) as HTMLSelectElement).disabled).toBe(true)
+  })
+})
+
+describe('Notice', () => {
+  it('글과 버튼을 그리고 역할·이름·나머지 속성을 넘긴다. 역할을 안 주면 읽어 주는 영역이 아니다', () => {
+    const onClose = vi.fn()
+    render(
+      <>
+        <Notice tone="bad" role="alert" data-testid="failed" actions={<button onClick={onClose}>닫기</button>}>
+          연결하지 못했습니다
+        </Notice>
+        <Notice role="alertdialog" aria-label="확인">
+          내릴까요?
+        </Notice>
+        <Notice data-testid="plain">승인이 필요합니다</Notice>
+      </>,
+    )
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toBe('연결하지 못했습니다닫기')
+    expect(alert.dataset.tone).toBe('bad')
+    expect(alert.dataset.testid).toBe('failed')
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('alertdialog', { name: '확인' }).textContent).toBe('내릴까요?')
+    expect(screen.getByTestId('plain').getAttribute('role')).toBeNull()
+    expect(screen.getByTestId('plain').dataset.tone).toBe('info')
+  })
+
+  it('아이콘은 장식이다(뜻은 글이 준다)', () => {
+    render(<Notice tone="warn">주의</Notice>)
+    expect(screen.queryByRole('img')).toBeNull()
   })
 })

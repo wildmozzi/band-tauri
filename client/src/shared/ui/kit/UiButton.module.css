@@ -21,6 +21,13 @@
   font-size: var(--ui-fs-sm);
 }
 
+.xs {
+  min-height: 20px;
+  padding: 0 6px;
+  gap: 4px;
+  font-size: var(--ui-fs-sm);
+}
+
 .primary {
   background: var(--ui-primary);
   color: var(--ui-primary-ink);
@@ -51,6 +58,15 @@
   background: var(--ui-active);
 }
 
+.accent {
+  background: var(--ui-sel-bg);
+  color: var(--ui-sel-ink);
+}
+
+.accent:hover:not(:disabled) {
+  border-color: var(--ui-sel-ink);
+}
+
 .danger {
   background: var(--ui-bad);
   color: var(--ui-bad-ink);
@@ -67,4 +83,8 @@
 
 .iconOnly.sm {
   width: var(--ui-control-sm);
+}
+
+.iconOnly.xs {
+  width: 20px;
 }

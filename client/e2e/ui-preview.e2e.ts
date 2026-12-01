@@ -151,6 +151,18 @@ test('팝업: 키보드로 열고 Esc로 닫으면 버튼으로, 빈 곳을 눌�
   await expect(trigger).toBeFocused()
 })
 
+test('팝업: side=top이면 버튼 위에 뜬다(화면 아래쪽의 버튼)', async ({ page }) => {
+  await open(page)
+  const trigger = page.getByRole('button', { name: '위 팝업' })
+  await trigger.click()
+  const dialog = page.getByRole('dialog', { name: '위 팝업' })
+  await expect(dialog).toBeVisible()
+  const [button, popup] = [(await trigger.boundingBox())!, (await dialog.boundingBox())!]
+  expect(popup.y + popup.height).toBeLessThanOrEqual(button.y)
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+})
+
 for (const ancestor of ['포커스되는 조상 안', '조상 없음'] as const) {
   test(`팝업: 여는 버튼을 다시 누르면 닫히고 버튼으로 돌아온다 (${ancestor}, #267 M-1)`, async ({ page }) => {
     await open(page)
