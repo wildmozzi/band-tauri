@@ -15,15 +15,15 @@ export interface CheckboxProps {
 
 export function Checkbox({ checked, onChange, children, disabled, className }: CheckboxProps) {
   return (
-    <label className={cx(base.text, styles.checkbox, disabled && styles.disabled, className)}>
+    <label className={cx(base.text, base.disableable, styles.checkbox, className)} data-disabled={disabled || undefined}>
       <input
         type="checkbox"
-        className={styles.input}
+        className={cx(base.nativeInput, styles.input)}
         checked={checked}
         disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
       />
-      <span className={styles.box} aria-hidden="true">
+      <span className={cx(base.focusTarget, styles.box)} aria-hidden="true">
         <Icon name="check" className={styles.check} />
       </span>
       <span>{children}</span>

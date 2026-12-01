@@ -20,7 +20,7 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
       ref={ref}
       type={type}
       aria-invalid={invalid || undefined}
-      className={cx(base.text, base.focusRingInset, field.field, field.md, styles.input, className)}
+      className={cx(base.text, base.focusRingInset, base.disableable, field.field, field.md, styles.input, className)}
       {...rest}
     />
   )

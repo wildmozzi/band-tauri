@@ -19,6 +19,8 @@ export interface MeterProps {
   className?: string
 }
 
+const ORIENTATION = { horizontal: styles.horizontal, vertical: styles.vertical } satisfies Record<NonNullable<MeterProps['orientation']>, string>
+
 const clamp01 = (n: number) => (n > 0 ? Math.min(n, 1) : 0) // NaN·음수는 0
 
 /** 레벨 막대. 채움을 transform으로 옮겨 값이 바뀌어도 레이아웃을 다시 계산하지 않는다 */
@@ -34,7 +36,7 @@ export const Meter = forwardRef<MeterHandle, MeterProps>(function Meter(
   return (
     <div
       ref={rootRef}
-      className={cx(styles.meter, styles[orientation], className)}
+      className={cx(styles.meter, ORIENTATION[orientation], className)}
       data-orientation={orientation}
       role={label ? 'meter' : undefined}
       aria-label={label}

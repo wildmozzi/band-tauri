@@ -34,15 +34,3 @@
 .field[aria-invalid='true'] {
   border-color: var(--ui-bad);
 }
-
-.field:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-@media (forced-colors: active) {
-  .field:disabled {
-    color: GrayText;
-    opacity: 1;
-  }
-}

@@ -4,26 +4,14 @@
   justify-content: center;
   gap: 7px;
   min-height: var(--ui-control-md);
-  margin: 0;
   padding: 0 14px;
   border: 1px solid transparent;
-  border-radius: var(--ui-radius-sm);
   background: transparent;
   color: var(--ui-text);
   font-size: var(--ui-fs-md);
   font-weight: 500;
-  line-height: 1.4;
   text-align: center;
-  white-space: nowrap;
-  cursor: pointer;
-  opacity: 1;
-  transform: none;
   box-shadow: none;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
-}
-
-.button:hover {
-  transform: none;
 }
 
 .sm {
@@ -72,22 +60,6 @@
   background: var(--ui-bad-hover);
 }
 
-/* 눌린 토글·팝업을 연 버튼 — 어느 종류든 같은 선택 모양 */
-.button[aria-pressed='true'],
-.button[aria-pressed='true']:hover:not(:disabled),
-.button[aria-expanded='true'],
-.button[aria-expanded='true']:hover:not(:disabled) {
-  border-color: transparent;
-  background: var(--ui-sel-bg);
-  color: var(--ui-sel-ink);
-  font-weight: 500;
-}
-
-.button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .iconOnly {
   width: var(--ui-control-md);
   padding: 0;
@@ -95,27 +67,4 @@
 
 .iconOnly.sm {
   width: var(--ui-control-sm);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .button {
-    transition: none;
-  }
-}
-
-@media (forced-colors: active) {
-  .button[aria-pressed='true'],
-  .button[aria-pressed='true']:hover:not(:disabled),
-  .button[aria-expanded='true'],
-  .button[aria-expanded='true']:hover:not(:disabled) {
-    forced-color-adjust: none;
-    border-color: Highlight;
-    background: Highlight;
-    color: HighlightText;
-  }
-
-  .button:disabled {
-    color: GrayText;
-    opacity: 1;
-  }
 }

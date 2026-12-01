@@ -9,24 +9,12 @@
   cursor: pointer;
 }
 
-.disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .input {
-  position: absolute;
   top: calc(50% - 7px);
   left: 0;
   width: 14px;
   height: 14px;
-  margin: 0;
-  opacity: 0;
   cursor: inherit;
-}
-
-.input:disabled {
-  opacity: 0;
 }
 
 .box {
@@ -47,7 +35,7 @@
   height: 12px;
 }
 
-.checkbox:hover > :enabled ~ .box {
+.checkbox:hover:not([data-disabled]) > .box {
   border-color: var(--ui-text-faint);
 }
 
@@ -61,17 +49,7 @@
   visibility: visible;
 }
 
-.input:focus-visible ~ .box {
-  outline: 2px solid var(--ui-focus);
-  outline-offset: 2px;
-}
-
 @media (forced-colors: active) {
-  .disabled {
-    color: GrayText;
-    opacity: 1;
-  }
-
   .input:checked ~ .box {
     forced-color-adjust: none;
     border-color: Highlight;
@@ -79,7 +57,7 @@
     color: HighlightText;
   }
 
-  .disabled .input:checked ~ .box {
+  .input:disabled:checked ~ .box {
     border-color: GrayText;
     background: Canvas;
     color: GrayText;

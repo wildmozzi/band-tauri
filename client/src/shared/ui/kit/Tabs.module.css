@@ -8,59 +8,15 @@
 .tab {
   flex: none;
   min-height: 26px;
-  margin: 0;
   padding: 0 10px;
   border: 0;
-  border-radius: var(--ui-radius-sm);
   background: transparent;
   color: var(--ui-text-sub);
   font-size: var(--ui-fs-md);
   font-weight: 500;
-  line-height: 1.4;
-  white-space: nowrap;
-  cursor: pointer;
-  opacity: 1;
-  transform: none;
-  transition: background-color 0.12s ease;
-}
-
-.tab:hover {
-  transform: none;
 }
 
 .tab:hover:not(:disabled) {
   background: var(--ui-hover);
   color: var(--ui-text);
-}
-
-.tab[aria-selected='true'],
-.tab[aria-selected='true']:hover:not(:disabled) {
-  background: var(--ui-sel-bg);
-  color: var(--ui-sel-ink);
-}
-
-.tab:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tab {
-    transition: none;
-  }
-}
-
-@media (forced-colors: active) {
-  .tab[aria-selected='true'],
-  .tab[aria-selected='true']:hover:not(:disabled) {
-    forced-color-adjust: none;
-    border-color: Highlight;
-    background: Highlight;
-    color: HighlightText;
-  }
-
-  .tab:disabled {
-    color: GrayText;
-    opacity: 1;
-  }
 }

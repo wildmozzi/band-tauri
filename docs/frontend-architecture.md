@@ -188,10 +188,10 @@ client/src/
 도구: CSS Modules(Vite 내장) + Stylelint(`client/stylelint.config.js`, `npm run lint`에 포함 — 따로는 `npm run lint:css`). Tailwind·런타임 UI 라이브러리는 쓰지 않는다. 규칙과 이유는 설정 파일의 주석에 있고, 문서와 다르면 설정이 맞다.
 
 **CSS Modules가 표준**
-- 컴포넌트 옆에 `<컴포넌트>.module.css`, 클래스는 camelCase(`styles.sectionTitle`). TSX에서 `cx()`로 잇는다. `styles.오타`는 타입 검사에 안 걸리므로 `app/cssModules.test.ts`가 TSX와 CSS를 대조한다(없는 클래스·안 쓰는 클래스 실패). 변수로 고를 때(`styles[variant]`) 후보 이름은 같은 TSX에 문자열로 있어야 한다.
-- 태그·`*`·id 선택자, `:global`은 쓰지 않는다 — 안에 든 kit 부품에 새거나 범위를 벗어난다. 모든 요소에 클래스를 준다.
+- 컴포넌트 옆에 `<컴포넌트>.module.css`, 클래스는 camelCase(`styles.sectionTitle`). TSX에서 `cx()`로 잇는다. `styles.오타`는 타입 검사에 안 걸리므로 `app/cssModules.test.ts`가 TSX와 CSS를 대조한다(없는 클래스·안 쓰는 클래스 실패). 모듈은 `styles.name`으로만 쓴다 — 변형은 `const SIZE = { sm: styles.sm, md: undefined } satisfies Record<…>` 표로 고르고(값이 늘면 타입 오류), `styles[변수]`·구조 분해·이름 바꿔 담기는 시험이 실패한다.
+- 선택자의 모든 조각은 클래스로 시작한다. 태그·`*`·id, 클래스 없는 `[role='button']`·`:disabled`·`:root`(`.a :disabled`처럼 자손이어도)와 `:global`은 쓰지 않는다 — 전역이나 안에 든 kit 부품에 샌다. 모듈의 at-rule은 `@media`·`@supports`·`@keyframes`만(`@import`·`@value`·`@font-face` 금지).
 - **우선순위를 파일 순서에 기대지 않는다.** 한 요소에 여러 모듈의 클래스를 이으면 같은 속성을 두 모듈에 적지 않는다(겹치면 클래스를 나누거나 한 파일 안의 변형으로). kit 부품에 넘기는 `className`은 배치(여백·폭·flex)만 정하고 부품이 정한 속성은 변형(props)으로 바꾼다.
-- 다른 파일의 `composes`는 쓰지 않는다: Vite는 가져온 CSS를 쓰는 파일마다 복사해 넣어, 뒤에 나온 사본이 앞 부품의 규칙을 덮는다. 여러 부품이 같이 쓰는 조각은 `kit/base.module.css`(글꼴+같은 폭 숫자 `text`, 포커스 링 `focusRing`·`focusRingInset`)·`kit/field.module.css`(입력칸)에 두고 TSX에서 잇는다. 화면 맨 바깥에는 `uiText`(kit)를 건다.
+- 다른 파일의 `composes`는 쓰지 않는다: Vite는 가져온 CSS를 쓰는 파일마다 복사해 넣어, 뒤에 나온 사본이 앞 부품의 규칙을 덮는다. 여러 부품이 같이 쓰는 조각은 `kit/base.module.css`(글꼴+같은 폭 숫자 `text`, 포커스 선 `focusRing`·`focusRingInset`·`focusTarget`, 꺼짐 `disableable`·`dimTarget`, 누르는 것과 선택 모양 `pressable`, 투명 입력 `nativeInput` — 고대비 모드까지)·`kit/field.module.css`(입력칸)에 두고 TSX에서 잇는다. 화면 맨 바깥에는 `uiText`(kit)를 건다.
 - 시험·e2e는 클래스로 찾지 않는다(이름은 빌드가 정한다). 역할·이름(aria), `data-testid`, 장식 조각은 `data-part`/`data-status`.
 - 모듈 클래스의 명시도(0,1,0)가 전역 태그 규칙(`button`)을 이긴다. 상태는 클래스+의사 클래스(0,2,0) 이상으로 적어 `button:hover`·`input:disabled`(0,1,1)를 이긴다.
 
@@ -200,7 +200,7 @@ client/src/
 - 정의 안 된 변수는 실패한다. 컴포넌트가 인라인으로 주는 값은 같은 파일에 기본값을 정의해 두고(`--ui-slider-ratio: 0`), 쓰는 쪽이 주는 선택 값은 대체 값을 적는다(`var(--ui-meter-size, 8px)`).
 
 **제외 목록(`client/stylelint.legacy.js`) = 아직 안 옮긴 화면**
-- 옛 CSS를 파일 이름 하나씩 적은 목록이고 검사하지 않는다. 목록에 없는 CSS는 모두 검사하고, 목록에 있는데 파일이 없으면 lint가 실패한다. **새 파일을 더하지 않는다.**
+- 옛 CSS를 파일 이름 하나씩 적은 목록이고 검사하지 않는다. 목록에 없는 CSS는 모두 검사하고, 목록에 있는데 파일이 없으면 lint가 실패한다. 줄이기만 한다: 도입 때의 목록(`stylelint.legacy-baseline.json`, 고치지 않는다)에 없는 이름을 더하면 실패한다.
 - 화면을 옮길 때: ① 새 화면을 kit + `*.module.css`로 만든다 → ② 옛 CSS 파일(과 import)을 지운다. 다른 화면이 아직 쓰는 규칙이 있으면 그 화면 것만 지운다 → ③ 지운 파일을 목록에서 뺀다. 첫 운영 화면을 옮기는 PR은 `e2e/build-safety`의 "새 부품을 쓰는 운영 화면이 없다" 검사도 지운다.
 
 **전역 CSS에 남겨도 되는 것** — 새 전역 CSS 파일은 만들 수 없다(`*.module.css`가 아니고 목록에도 없으면 실패).

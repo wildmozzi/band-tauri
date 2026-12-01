@@ -12,6 +12,14 @@ export interface UiButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   pressed?: boolean
 }
 
+const VARIANT = {
+  primary: styles.primary,
+  secondary: styles.secondary,
+  ghost: styles.ghost,
+  danger: styles.danger,
+} satisfies Record<NonNullable<UiButtonProps['variant']>, string>
+const SIZE = { sm: styles.sm, md: undefined } satisfies Record<NonNullable<UiButtonProps['size']>, string | undefined>
+
 /** 새 공용 버튼. type 기본값은 'button' — 폼 제출 버튼은 type="submit"을 명시한다 */
 export const UiButton = forwardRef<HTMLButtonElement, UiButtonProps>(function UiButton(
   { variant = 'secondary', size = 'md', icon, pressed, type = 'button', className, children, ...rest },
@@ -22,7 +30,7 @@ export const UiButton = forwardRef<HTMLButtonElement, UiButtonProps>(function Ui
       ref={ref}
       type={type}
       aria-pressed={pressed}
-      className={cx(base.text, base.focusRing, styles.button, styles[variant], size === 'sm' && styles.sm, className)}
+      className={cx(base.text, base.focusRing, base.disableable, base.pressable, styles.button, VARIANT[variant], SIZE[size], className)}
       {...rest}
     >
       {icon}

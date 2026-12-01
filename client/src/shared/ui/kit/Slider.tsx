@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react'
 import { cx } from '../cx'
+import base from './base.module.css'
 import styles from './Slider.module.css'
 
 export interface SliderProps {
@@ -20,6 +21,10 @@ export interface SliderProps {
   disabled?: boolean
   className?: string
 }
+
+const ORIENTATION = { horizontal: styles.horizontal, vertical: styles.vertical } satisfies Record<NonNullable<SliderProps['orientation']>, string>
+const CAP = { round: undefined, bar: styles.barCap } satisfies Record<NonNullable<SliderProps['cap']>, string | undefined>
+const TONE = { accent: undefined, neutral: styles.neutral } satisfies Record<NonNullable<SliderProps['tone']>, string | undefined>
 
 /**
  * 네이티브 range 위에 트랙·채움·손잡이를 직접 그린다(브라우저마다 다른 range 모양을 없애고 키보드·터치·읽기는 네이티브 그대로).
@@ -47,16 +52,16 @@ export function Slider({
     <span
       className={cx(
         styles.slider,
-        styles[orientation],
-        orientation === 'horizontal' && cap === 'bar' && styles.barCap,
-        tone === 'neutral' && styles.neutral,
+        ORIENTATION[orientation],
+        orientation === 'horizontal' && CAP[cap],
+        TONE[tone],
         className,
       )}
       style={{ '--ui-slider-ratio': ratio } as CSSProperties}
     >
       <input
         type="range"
-        className={styles.input}
+        className={cx(base.nativeInput, styles.input)}
         aria-label={label}
         aria-valuetext={valueText}
         aria-orientation={orientation}
@@ -67,10 +72,10 @@ export function Slider({
         disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
       />
-      <span className={styles.track} data-part="track" aria-hidden="true">
+      <span className={cx(base.dimTarget, styles.track)} data-part="track" aria-hidden="true">
         <span className={styles.fill} data-part="fill" />
       </span>
-      <span className={styles.cap} data-part="cap" aria-hidden="true" />
+      <span className={cx(base.focusTarget, base.dimTarget, styles.cap)} data-part="cap" aria-hidden="true" />
     </span>
   )
 }

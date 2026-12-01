@@ -43,6 +43,8 @@ export interface PopoverProps {
   className?: string
 }
 
+const ALIGN = { start: styles.start, end: styles.end } satisfies Record<NonNullable<PopoverProps['align']>, string>
+
 /**
  * 버튼 아래에 뜨는 작은 대화상자(뒤 화면을 막지 않음).
  * 열리면 팝업으로 포커스가 가고, Esc·바깥 누르기·Tab으로 나가기·버튼 다시 누르기로 닫힌다.
@@ -190,7 +192,7 @@ function PopoverPanel({ id, label, align, className, rootRef, triggerRef, onClos
       role="dialog"
       aria-label={label}
       tabIndex={-1}
-      className={cx(base.text, styles.panel, styles[align], className)}
+      className={cx(base.text, styles.panel, ALIGN[align], className)}
     >
       {children}
     </div>

@@ -12,13 +12,15 @@ export interface PanelProps extends HTMLAttributes<HTMLElement> {
   shape?: 'rounded' | 'square'
 }
 
-const PADDING = { none: undefined, sm: styles.padSm, md: styles.padMd }
+const TONE = { panel: undefined, raised: styles.raised, bg: styles.bg } satisfies Record<NonNullable<PanelProps['tone']>, string | undefined>
+const PADDING = { none: undefined, sm: styles.padSm, md: styles.padMd } satisfies Record<NonNullable<PanelProps['padding']>, string | undefined>
+const SHAPE = { rounded: styles.rounded, square: undefined } satisfies Record<NonNullable<PanelProps['shape']>, string | undefined>
 
 /** 배경·테두리가 있는 면 */
 export function Panel({ as: Tag = 'div', tone = 'panel', padding = 'md', shape = 'rounded', className, ...rest }: PanelProps) {
   return (
     <Tag
-      className={cx(base.text, styles.panel, tone !== 'panel' && styles[tone], PADDING[padding], shape === 'rounded' && styles.rounded, className)}
+      className={cx(base.text, styles.panel, TONE[tone], PADDING[padding], SHAPE[shape], className)}
       {...rest}
     />
   )

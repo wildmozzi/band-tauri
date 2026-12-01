@@ -14,12 +14,14 @@ export interface AvatarProps {
   className?: string
 }
 
+const SIZE = { sm: styles.sm, md: undefined, lg: styles.lg } satisfies Record<NonNullable<AvatarProps['size']>, string | undefined>
+
 export function Avatar({ name, src, size = 'md', label, className }: AvatarProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const photo = src && src !== failedSrc ? src : null
   return (
     <span
-      className={cx(base.text, styles.avatar, size !== 'md' && styles[size], className)}
+      className={cx(base.text, styles.avatar, SIZE[size], className)}
       role={label ? 'img' : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}

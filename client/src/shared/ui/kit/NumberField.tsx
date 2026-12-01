@@ -66,7 +66,7 @@ export function NumberField({ label, value, onChange, min, max, unit, disabled, 
     <span className={cx(base.text, styles.number, className)}>
       <input
         type="number"
-        className={cx(base.text, base.focusRingInset, field.field, field.sm, styles.input)}
+        className={cx(base.text, base.focusRingInset, base.disableable, field.field, field.sm, styles.input)}
         aria-label={label}
         inputMode="numeric"
         min={min}

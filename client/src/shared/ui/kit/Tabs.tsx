@@ -20,8 +20,8 @@ export interface TabsProps<Id extends string> {
   className?: string
 }
 
-const tabId = (base: string, id: string) => `${base}-tab-${id}`
-const panelId = (base: string, id: string) => `${base}-panel-${id}`
+const tabId = (prefix: string, id: string) => `${prefix}-tab-${id}`
+const panelId = (prefix: string, id: string) => `${prefix}-panel-${id}`
 
 /** 탭 묶음. Tab 키로는 고른 탭 하나만 들르고, ←/→·Home/End로 옮기면 바로 고른다 */
 export function Tabs<Id extends string>({ idBase, label, items, value, onChange, className }: TabsProps<Id>) {
@@ -61,7 +61,7 @@ export function Tabs<Id extends string>({ idBase, label, items, value, onChange,
           aria-controls={t.id === value ? panelId(idBase, t.id) : undefined}
           tabIndex={t.id === entry ? 0 : -1}
           disabled={t.disabled}
-          className={cx(base.text, base.focusRing, styles.tab)}
+          className={cx(base.text, base.focusRing, base.disableable, base.pressable, styles.tab)}
           onClick={() => {
             if (t.id !== value) onChange(t.id)
           }}
