@@ -66,10 +66,12 @@
   color: var(--ui-text-sub);
 }
 
+/* 버튼이 한 줄에 안 들어가면(좁은 휴대폰의 방장: 요청·방 정보·방 설정·나가기) 칸 폭 안에서 줄을 바꾼다 */
 .actions {
   display: flex;
   flex: none;
   flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 4px;
 }

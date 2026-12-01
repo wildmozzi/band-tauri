@@ -216,6 +216,13 @@ test.describe('좁은 화면: 웹 방장의 참여 요청 (#272 리뷰 M-2·M-3�
     const toast = page.getByText('지호님이 기타 연주를 요청했어요')
     await expect(toast).toBeHidden()
 
+    // 방장 머리글의 버튼 넷(요청·방 정보·방 설정·나가기)은 좁은 폭에서 줄을 바꾼다 — 넘치지 않는다(글꼴에 따라 360px에서 1px 넘쳤다)
+    for (const width of [360, 320]) {
+      await page.setViewportSize({ width, height: 640 })
+      expect(await horizontalOverflow(page), `가로 넘침(px) ${width}`).toBeLessThanOrEqual(0)
+      await expect(page.getByRole('button', { name: '나가기' })).toBeInViewport({ ratio: 1 })
+    }
+
     // 휴대폰: 채팅까지 내려가 머리글이 화면 밖이어도 알림이 보인다
     await page.setViewportSize({ width: 360, height: 640 })
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
