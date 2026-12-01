@@ -112,7 +112,11 @@ export function RoomRow({ room, signedIn, tagsExpanded, onToggleTags }: RoomRowP
           <span className={styles.cellLabel}>참여</span>
           <span>
             <span>{room.freeJoin ? '자유' : '승인'}</span>
-            <span className={styles.unit}> 참여</span>
+            {/* 값의 이름("참여")을 화면 낭독기가 이미 읽는다 — 눈에만 보이는 단위다 */}
+            <span className={styles.unit} aria-hidden="true">
+              {' '}
+              참여
+            </span>
           </span>
         </span>
       </div>

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { Avatar, IconButton, ScrollRow, UiButton, uiButtonClass, uiFocusRing, uiText } from '../../shared/ui/kit/core'
 import { cx } from '../../shared/ui/cx'
@@ -68,11 +68,13 @@ export function SiteHeader({ account, plan, compact, onOpenAudioSettings, onSign
     return () => document.removeEventListener('pointerdown', onPointerDown)
   }, [menuOpen])
 
-  // 메뉴 안의 항목을 눌러 닫히면(화면 이동·로그아웃) 포커스가 있던 항목이 사라진다 — 메뉴를 연 버튼으로 돌려놓는다
-  const wasOpen = useRef(false)
+  // 메뉴 안의 항목을 골라 닫히면 포커스가 있던 항목이 사라진다 — 그때만 메뉴를 연 버튼으로 돌려놓는다.
+  // Tab으로 나가 닫힌 것은 포커스가 이미 다음 자리에 가 있으므로 건드리지 않는다
+  const returnFocus = useRef(false)
   useEffect(() => {
-    if (wasOpen.current && !menuOpen && document.activeElement === document.body) accountButtonRef.current?.focus()
-    wasOpen.current = menuOpen
+    if (menuOpen || !returnFocus.current) return
+    returnFocus.current = false
+    accountButtonRef.current?.focus()
   }, [menuOpen])
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -83,6 +85,12 @@ export function SiteHeader({ account, plan, compact, onOpenAudioSettings, onSign
   // Tab으로 머리글 밖에 나가면 닫는다(포커스가 어디로도 가지 않는 경우 — 창 전환 — 는 그대로 둔다)
   const onBlur = (e: FocusEvent) => {
     if (menuOpen && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) closeMenu()
+  }
+  // 메뉴 안의 링크·버튼을 고르면 닫는다 — 지금 화면으로 가는 링크(프로필 화면에서 프로필)는 경로가 바뀌지 않아도 닫힌다
+  const onMenuClick = (e: MouseEvent) => {
+    if (!(e.target as Element).closest('a, button')) return
+    returnFocus.current = true
+    closeMenu()
   }
 
   const signOut = (
@@ -143,7 +151,7 @@ export function SiteHeader({ account, plan, compact, onOpenAudioSettings, onSign
         </div>
       </nav>
       {menuOpen && (
-        <div id={menuId} className={styles.accountMenu}>
+        <div id={menuId} className={styles.accountMenu} onClick={onMenuClick}>
           <p className={styles.menuEmail}>{account.email}</p>
           <Link to="/profile" className={cx(uiFocusRing, styles.menuProfile)}>
             <Avatar size="sm" name={account.email} src={account.photoUrl} />

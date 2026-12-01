@@ -965,9 +965,11 @@ describe('ScrollRow', () => {
   /** jsdom은 배치를 계산하지 않는다 — 줄의 보이는 폭 100, 내용 폭 300, 항목은 60씩 */
   let width = 100
   const observers: Array<() => void> = []
+  let disconnected = 0
   beforeEach(() => {
     width = 100
     observers.length = 0
+    disconnected = 0
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width)
     vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(300)
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(60)
@@ -981,7 +983,9 @@ describe('ScrollRow', () => {
         observe() {
           observers.push(this.run)
         }
-        disconnect() {}
+        disconnect() {
+          disconnected++
+        }
       },
     )
   })
@@ -1050,12 +1054,41 @@ describe('ScrollRow', () => {
     expect(row().scrollLeft).toBe(60 - 28)
   })
 
-  it('포커스가 간 항목을 들여온다 — 맨 앞 항목은 0까지', () => {
+  it('마우스·터치로 누르며 옮겨 간 포커스에는 밀지 않는다 — 누르는 사이에 줄이 움직이면 누름이 사라진다', () => {
     render(
       <ScrollRow role="group" aria-label="줄" current="0">
         {items(0)}
       </ScrollRow>,
     )
+    const partly = screen.getByRole('button', { name: '항목 1' }) // 60~120, 보이는 폭 100
+    fireEvent.pointerDown(partly)
+    fireEvent.focus(partly)
+    expect(row().scrollLeft).toBe(0)
+    // 그 뒤 키보드로 옮긴 포커스는 다시 들여온다
+    fireEvent.keyDown(partly, { key: 'Tab' })
+    fireEvent.focus(screen.getByRole('button', { name: '항목 2' }))
+    expect(row().scrollLeft).toBe(180 + 28 - 100)
+  })
+
+  it('화면에서 내려가면 폭 변화를 더 보지 않는다', () => {
+    const { unmount } = render(
+      <ScrollRow role="group" aria-label="줄" current="0">
+        {items(0)}
+      </ScrollRow>,
+    )
+    expect(observers).toHaveLength(1)
+    expect(disconnected).toBe(0)
+    unmount()
+    expect(disconnected).toBe(1)
+  })
+
+  it('키보드로 포커스가 간 항목을 들여온다 — 맨 앞 항목은 0까지', () => {
+    render(
+      <ScrollRow role="group" aria-label="줄" current="0">
+        {items(0)}
+      </ScrollRow>,
+    )
+    fireEvent.keyDown(document.body, { key: 'Tab' })
     fireEvent.focus(screen.getByRole('button', { name: '항목 4' }))
     expect(row().scrollLeft).toBe(300 + 28 - 100)
     fireEvent.focus(screen.getByRole('button', { name: '항목 0' }))

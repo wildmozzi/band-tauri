@@ -562,7 +562,10 @@ test.describe('좁은 화면: 옆으로 미는 줄과 계정 메뉴 (#275 리뷰
     }
 
     // 일부만 보이던 항목에 포커스가 가면 줄 안으로 들어온다(글자와 포커스 선이 잘리지 않는다)
+    // 키보드로 옮겨 온 포커스만 들여온다(마우스·터치로 누를 때는 밀지 않는다 — 아래 "일부만 보이는 항목 누르기").
+    // WebKit은 Tab이 링크에 가지 않는 것이 기본이라, 키를 누른 뒤 포커스를 옮겨 키보드 입력임을 알린다
     await page.setViewportSize(PHONES[1])
+    await page.keyboard.press('Shift')
     await link('Mix Lab').focus()
     await expectInside(link('Mix Lab'), row, 'Mix Lab')
     await expect.poll(() => edges(row)).toEqual([true, true])
@@ -595,6 +598,7 @@ test.describe('좁은 화면: 옆으로 미는 줄과 계정 메뉴 (#275 리뷰
     await genreButton(page, '기타').click()
     await expectInside(genreButton(page, '기타'), row, '기타')
     await expect.poll(() => edges(row)).toEqual([true, false])
+    await page.keyboard.press('Shift')
     await genreButton(page, '클래식').focus()
     await expectInside(genreButton(page, '클래식'), row, '클래식')
     await expect.poll(() => edges(row)).toEqual([true, true])
@@ -621,5 +625,96 @@ test.describe('좁은 화면: 옆으로 미는 줄과 계정 메뉴 (#275 리뷰
     await expect(header.getByRole('button', { name: '로그아웃' })).toHaveCount(0)
     // 목록을 가리지 않는다 — 첫 줄을 바로 누를 수 있다
     await expect(roomRows(page).first().getByRole('link')).toBeInViewport()
+  })
+})
+
+test.describe('좁은 화면: 일부만 보이는 항목 누르기 (#275 재리뷰 H-1)', () => {
+  /** 줄의 오른쪽 끝에 걸쳐 일부만 보이는 항목과, 그 보이는 부분 안의 한 점 */
+  async function partlyVisible(row: Locator, items: Locator) {
+    const r = (await row.boundingBox())!
+    for (const item of await items.all()) {
+      const b = (await item.boundingBox())!
+      const shown = r.x + r.width - b.x
+      if (shown >= 12 && b.x + b.width > r.x + r.width + 4) return { item, name: (await item.textContent())!.trim(), x: b.x + Math.min(10, shown / 2), y: b.y + b.height / 2 }
+    }
+    throw new Error('일부만 보이는 항목이 없다 — 폭을 다시 고른다')
+  }
+  /** locator.click은 누르기 전에 항목을 화면에 들여오므로 쓰지 않는다 — 지금 자리에서 그대로 누른다 */
+  async function press(page: Page, at: { x: number; y: number }, touch: boolean) {
+    if (touch) return page.touchscreen.tap(at.x, at.y)
+    await page.mouse.move(at.x, at.y)
+    await page.mouse.down()
+    await page.mouse.up()
+  }
+  const inputs = (hasTouch: boolean | undefined) => (hasTouch ? [false, true] : [false])
+
+  test('주 메뉴: 일부만 보이는 항목을 그 자리에서 누르면 그 화면으로 간다(누르는 사이에 줄이 밀려 누름이 사라지지 않는다)', async ({ page, hasTouch }) => {
+    for (const touch of inputs(hasTouch)) {
+      // 이 폭(로그인 전)에서는 커뮤니티가 줄 끝에 걸친다
+      await page.setViewportSize({ width: 460, height: 800 })
+      await page.goto('/rooms')
+      await expect(roomRows(page).first()).toBeVisible()
+      const target = await partlyVisible(mainNav(page).getByRole('list'), menuLinks(page))
+      expect(target.name).toBe('커뮤니티')
+      await press(page, target, touch)
+      await expect(page, touch ? '터치' : '마우스').toHaveURL(/\/community$/)
+      await expect(page.getByRole('link', { name: GUITAR_POST.title }).first()).toBeVisible()
+      // 옮겨 간 뒤에는 지금 화면의 항목이 줄 안에 온전히 들어와 있다
+      await expect(target.item).toHaveAttribute('aria-current', 'page')
+      await expect(target.item).toBeInViewport({ ratio: 1 })
+    }
+  })
+
+  test('장르: 일부만 보이는 장르를 그 자리에서 누르면 그 장르가 골라진다', async ({ page, hasTouch }) => {
+    for (const touch of inputs(hasTouch)) {
+      await page.setViewportSize(PHONES[0])
+      await page.goto('/rooms')
+      await expect(roomRows(page)).toHaveCount(3)
+      const row = page.getByRole('group', { name: '장르' })
+      const target = await partlyVisible(row, row.getByRole('button'))
+      await press(page, target, touch)
+      await expect(target.item, `${touch ? '터치' : '마우스'}: ${target.name}`).toHaveAttribute('aria-pressed', 'true')
+      await expect(genreButton(page, '전체')).toHaveAttribute('aria-pressed', 'false')
+      await expect(target.item).toBeInViewport({ ratio: 1 })
+    }
+  })
+})
+
+test.describe('좁은 화면: 계정 메뉴의 포커스 (#275 재리뷰 M-5·L-9)', () => {
+  test('Tab으로 계정 메뉴를 지나가면 메뉴가 닫히고 포커스는 다음 자리로 간다 — 계정 메뉴 버튼으로 되돌아오지 않는다', async ({ page, mock }) => {
+    await mock.loginAs(ALICE)
+    await page.setViewportSize(PHONES[0])
+    await page.goto('/rooms')
+    await expect(roomRows(page).first()).toBeVisible()
+    const header = siteHeader(page)
+    await accountMenuButton(page).click()
+    const signOut = header.getByRole('button', { name: '로그아웃' })
+    await signOut.focus()
+    await page.keyboard.press('Tab')
+    await expect(signOut).toHaveCount(0)
+    await expect(accountMenuButton(page)).toHaveAttribute('aria-expanded', 'false')
+    // 머리글 다음의 첫 조작 요소(목록 화면의 '내 합주실')에 가 있다
+    await expect(page.getByRole('button', { name: '내 합주실' })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: '새 합주실 만들기' })).toBeFocused()
+  })
+
+  test('Esc로 닫으면 계정 메뉴 버튼으로 돌아오고, 프로필 화면에서 프로필을 골라도 닫힌다', async ({ page, mock }) => {
+    await mock.loginAs(ALICE)
+    await page.setViewportSize(PHONES[0])
+    await page.goto('/profile')
+    await expect(page.getByRole('heading', { name: '프로필 설정' })).toBeVisible()
+    const header = siteHeader(page)
+    await accountMenuButton(page).click()
+    await header.getByRole('button', { name: '로그아웃' }).focus()
+    await page.keyboard.press('Escape')
+    await expect(accountMenuButton(page)).toHaveAttribute('aria-expanded', 'false')
+    await expect(accountMenuButton(page)).toBeFocused()
+
+    await accountMenuButton(page).click()
+    await header.getByRole('link', { name: '프로필' }).click()
+    await expect(page).toHaveURL(/\/profile$/)
+    await expect(accountMenuButton(page)).toHaveAttribute('aria-expanded', 'false')
+    await expect(header.getByRole('button', { name: '로그아웃' })).toHaveCount(0)
   })
 })

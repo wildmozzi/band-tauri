@@ -136,10 +136,27 @@ describe('좁은 머리글의 계정 메뉴', () => {
       ['무료 플랜', '/pricing'],
     ])
     expect(accountMenu().getByRole('link', { name: '프로필' })).toBeTruthy()
+    // 다시 누르면 닫힌다
+    fireEvent.click(accountButton())
+    expect(accountButton().getAttribute('aria-expanded')).toBe('false')
+    expect(banner().queryByRole('button', { name: '로그아웃' })).toBeNull()
+  })
+
+  it('로그아웃을 고르면 로그아웃을 부르고 메뉴를 닫는다', () => {
+    show({ account: ACCOUNT, compact: true })
+    fireEvent.click(accountButton())
     fireEvent.click(accountMenu().getByRole('button', { name: '로그아웃' }))
     expect(onSignOut).toHaveBeenCalledTimes(1)
+    expect(accountButton().getAttribute('aria-expanded')).toBe('false')
+  })
 
+  it('지금 화면으로 가는 항목(프로필 화면에서 프로필)을 골라도 닫힌다, 메뉴의 빈 곳을 누르면 그대로다', () => {
+    show({ account: ACCOUNT, compact: true }, '/profile')
     fireEvent.click(accountButton())
+    fireEvent.click(accountMenu().getByText('doyun@example.com'))
+    expect(accountButton().getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(accountMenu().getByRole('link', { name: '프로필' }))
+    expect(where()).toBe('/profile')
     expect(accountButton().getAttribute('aria-expanded')).toBe('false')
     expect(banner().queryByRole('button', { name: '로그아웃' })).toBeNull()
   })
@@ -179,8 +196,12 @@ describe('좁은 머리글의 계정 메뉴', () => {
     // 창을 바꿔 포커스가 어디로도 가지 않은 경우는 그대로 둔다
     fireEvent.blur(signOut, { relatedTarget: null })
     expect(accountButton().getAttribute('aria-expanded')).toBe('true')
-    fireEvent.blur(signOut, { relatedTarget: screen.getByRole('button', { name: '뒤로' }) })
+    // Tab으로 나간 포커스는 그 자리에 둔다 — 계정 메뉴 버튼으로 되돌리지 않는다
+    const outside = screen.getByRole('button', { name: '뒤로' })
+    outside.focus()
+    fireEvent.blur(signOut, { relatedTarget: outside })
     expect(accountButton().getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(outside)
   })
 
   it('메뉴로 다른 화면에 가면 닫힌다', () => {
@@ -250,7 +271,8 @@ describe('옆으로 미는 메뉴', () => {
     // 오른쪽으로 가려진 항목(300~360): 오른쪽 끝 + 28이 보이는 폭의 끝에 온다
     fireEvent.click(bar().getByRole('link', { name: '노래방(데모)' }))
     expect(list.scrollLeft).toBe(360 + 28 - 150)
-    // 포커스가 왼쪽으로 가려진 항목(120~180)에 가면 왼쪽 끝 − 28까지 민다
+    // 키보드로 포커스가 왼쪽으로 가려진 항목(120~180)에 가면 왼쪽 끝 − 28까지 민다
+    fireEvent.keyDown(document.body, { key: 'Tab' })
     fireEvent.focus(bar().getByRole('link', { name: '녹음' }))
     expect(list.scrollLeft).toBe(120 - 28)
     restore()

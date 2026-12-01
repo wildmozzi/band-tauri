@@ -148,6 +148,13 @@ describe('목록의 줄', () => {
     expect(values('정기 합주')).toEqual(['록', '잠김', '2/6명', '승인 참여'])
   })
 
+  it('참여 방식은 화면 낭독기에 "참여 승인"으로 한 번만 읽힌다 — 눈에만 보이는 단위는 숨긴다', () => {
+    show()
+    const value = row('재즈 스탠다드 세션').getAllByText('참여', { exact: true })[0].nextElementSibling!
+    const read = Array.from(value.querySelectorAll('span')).filter((span) => span.closest('[aria-hidden="true"]') === null)
+    expect(read.map((span) => span.textContent)).toEqual(['승인'])
+  })
+
   it('상태는 색만이 아니라 모양으로도 가른다: 입장 가능은 초록 점, 녹음 중은 빨간 점, 잠김은 점 대신 자물쇠', () => {
     show()
     const status = (title: string) => row(title).getByText('상태', { exact: true }).nextElementSibling!

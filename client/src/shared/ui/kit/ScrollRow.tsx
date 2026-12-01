@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type FocusEvent, type HTMLAttributes } from 'react'
 import { cx } from '../cx'
+import { lastInputWasKeyboard, watchInputModality } from './inputModality'
 import styles from './ScrollRow.module.css'
 
 export interface ScrollRowProps extends HTMLAttributes<HTMLElement> {
@@ -18,7 +19,9 @@ const CURRENT = "[aria-current='page'], [aria-pressed='true']"
 
 /**
  * 폭이 모자라면 옆으로 미는 한 줄(메뉴·고르기 버튼). 스크롤바 대신 가려진 쪽 가장자리를 흐려 더 있음을 알리고,
- * 포커스가 간 항목과 지금 고른 항목은 보이는 곳으로 민다 — 가로로만 움직이고 페이지는 움직이지 않는다.
+ * 키보드로 포커스가 간 항목과 지금 고른 항목은 보이는 곳으로 민다 — 가로로만 움직이고 페이지는 움직이지 않는다.
+ * 마우스·터치로 누른 항목은 그때 밀지 않는다: 누르는 사이(mousedown과 mouseup 사이)에 줄이 움직이면 누름이 사라진다.
+ * 누른 결과로 고른 항목이 바뀌면(current) 그때 들여온다.
  * 폭이 넉넉하면 여느 줄과 같다. className은 배치(간격·줄바꿈)만 정한다.
  */
 export function ScrollRow({ as: Tag = 'div', current, className, onFocus, onScroll, ...rest }: ScrollRowProps) {
@@ -45,6 +48,7 @@ export function ScrollRow({ as: Tag = 'div', current, className, onFocus, onScro
   }, [])
 
   useLayoutEffect(() => {
+    watchInputModality()
     const row = ref.current
     if (!row) return
     const settle = () => {
@@ -69,7 +73,7 @@ export function ScrollRow({ as: Tag = 'div', current, className, onFocus, onScro
         onScroll?.(e)
       }}
       onFocus={(e: FocusEvent<HTMLElement>) => {
-        reveal(e.target)
+        if (lastInputWasKeyboard()) reveal(e.target)
         onFocus?.(e)
       }}
       {...rest}
