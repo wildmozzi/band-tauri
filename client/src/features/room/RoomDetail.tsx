@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { useRoomConnection } from './state/roomHooks'
@@ -6,10 +6,10 @@ import { isNativeApp } from '../../native/engineApi'
 import { reconnectBannerKind } from './state/reconnectBanner'
 import { useRoomDetailData } from './hooks/useRoomDetailData'
 import { useRoomPresence } from './hooks/useRoomPresence'
-import { RoomPasswordGate } from './components/RoomChrome'
+import { loadUiFonts, UiButton } from '../../shared/ui/kit/core'
+import { EntryState, RoomPasswordGate } from './components/RoomEntry'
 import { DesktopRoom } from './components/desktop/desktopRoomLoader'
 import { SpectatorRoom } from './components/spectator/SpectatorRoom'
-import './RoomDetail.css'
 
 /**
  * 합주실 화면의 입구: 방 정보를 불러오고 입장시킨 뒤(불러오는 중·연결 중·비밀번호·정원 초과 안내 포함) 화면을 고른다.
@@ -25,6 +25,9 @@ export function RoomDetail() {
 
   const { room, loading, hostNickname, loadError, notFound, retry } = useRoomDetailData(roomId)
   useRoomPresence(roomId, room, notFound)
+
+  // 입장 전 안내도 새 부품으로 그린다 — 글꼴은 이 화면이 뜰 때 받기 시작한다(kit/core는 스스로 받지 않는다)
+  useEffect(() => void loadUiFonts(), [])
 
   // 비밀번호 입장
   const [passwordInput, setPasswordInput] = useState('')
@@ -48,17 +51,27 @@ export function RoomDetail() {
   }
 
   if (loading) {
-    return <div className="loading-state">합주실 정보를 불러오는 중...</div>
+    return <EntryState busy>합주실 정보를 불러오는 중…</EntryState>
   }
 
   if (!room) {
     if (!loadError) return null
     return (
-      <div className="error-state" role="alert">
-        <p>합주실 정보를 불러오지 못했습니다. 인터넷 연결을 확인하고 다시 시도해주세요.</p>
-        <button type="button" onClick={retry}>다시 시도</button>
-        <button type="button" onClick={() => navigate('/rooms')}>목록으로</button>
-      </div>
+      <EntryState
+        alert
+        actions={
+          <>
+            <UiButton touch onClick={() => navigate('/rooms')}>
+              목록으로
+            </UiButton>
+            <UiButton touch variant="primary" onClick={retry}>
+              다시 시도
+            </UiButton>
+          </>
+        }
+      >
+        합주실 정보를 불러오지 못했습니다. 인터넷 연결을 확인하고 다시 시도해주세요.
+      </EntryState>
     )
   }
 
@@ -67,30 +80,37 @@ export function RoomDetail() {
   const inRoomDisconnect = reconnectBannerKind({ signalStatus, currentRoomId }) !== 'none'
 
   if (signalStatus === 'connecting' && !inRoomDisconnect) {
-    return (
-      <div className="loading-state">
-        <div className="connecting-spinner" />
-        서버에 연결 중...
-      </div>
-    )
+    return <EntryState busy>서버에 연결 중...</EntryState>
   }
 
   if (signalStatus === 'error' && !inRoomDisconnect) {
     return (
-      <div className="error-state">
-        <p>시그널링 서버 연결에 실패했습니다.</p>
-        <button onClick={() => window.location.reload()}>다시 시도</button>
-      </div>
+      <EntryState
+        alert
+        actions={
+          <UiButton touch variant="primary" onClick={() => window.location.reload()}>
+            다시 시도
+          </UiButton>
+        }
+      >
+        시그널링 서버 연결에 실패했습니다.
+      </EntryState>
     )
   }
 
   // 재연결 포기 상태로 방 밖에 있음 (방 안이면 띠의 "다시 입장"이 새로고침 없이 처리한다)
   if (signalStatus === 'gave-up' && !inRoomDisconnect) {
     return (
-      <div className="error-state" role="alert">
-        <p>연결이 끊겼습니다. 다시 입장해 주세요.</p>
-        <button onClick={() => window.location.reload()}>다시 입장</button>
-      </div>
+      <EntryState
+        alert
+        actions={
+          <UiButton touch variant="primary" onClick={() => window.location.reload()}>
+            다시 입장
+          </UiButton>
+        }
+      >
+        연결이 끊겼습니다. 다시 입장해 주세요.
+      </EntryState>
     )
   }
 
