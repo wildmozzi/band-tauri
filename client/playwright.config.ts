@@ -56,6 +56,7 @@ export default defineConfig({
         '**/rooms.e2e.ts',
         '**/room-entry.e2e.ts',
         '**/reconnect.e2e.ts',
+        '**/mini-player.e2e.ts',
         '**/community.e2e.ts',
         '**/home-auth.e2e.ts',
         '**/web-polish.e2e.ts',

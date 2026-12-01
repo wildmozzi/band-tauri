@@ -5,7 +5,7 @@
  */
 import type { Page } from '@playwright/test'
 import type { EngineStats } from '../src/native/engineApi'
-import { ALICE, BOB, JAZZ_ROOM, POP_ROOM, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
+import { ALICE, BOB, JAZZ_ROOM, POP_ROOM, PRIVATE_ROOM, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
 import type { MockBackend } from './mocks'
 import { installFakeTauri, tauriCallArgs, tauriCalls } from './mocks/tauri'
 import { negotiate, trackViewerCloses, viewerCloses } from './mocks/viewerRtc'
@@ -57,6 +57,90 @@ async function enterAndPerform(page: Page, mock: MockBackend) {
   await page.getByRole('dialog').getByRole('button', { name: /기타/ }).first().click()
   await expect.poll(() => mock.signaling.messages('start-performing').length).toBe(1)
 }
+
+/**
+ * 합주실 화면과 미니 플레이어가 함께 있던 순간을 센다: DOM이 바뀔 때마다, 그리고 그릴 때마다(requestAnimationFrame).
+ * 합주실 화면은 나가기 버튼으로 안다. 마지막 상태만 보면 한 프레임 겹침을 놓친다 (사용자 신고: "합주실을 보는데 미니 플레이어가 보일 때가 있다")
+ */
+async function watchOverlap(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __e2eOverlap: string[] }
+    w.__e2eOverlap = []
+    const check = (when: string) => {
+      const miniShown = document.querySelector('[aria-label="미니 플레이어"]') !== null
+      const roomShown = Array.from(document.querySelectorAll('main header button')).some(b => b.textContent?.trim() === '나가기')
+      if (miniShown && roomShown) w.__e2eOverlap.push(`${when} ${location.pathname}`)
+    }
+    new MutationObserver(() => check('mutation')).observe(document, { childList: true, subtree: true })
+    const frame = () => {
+      check('frame')
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+}
+const overlaps = (page: Page) => page.evaluate(() => (window as unknown as { __e2eOverlap: string[] }).__e2eOverlap)
+
+test.describe('미니 플레이어: 합주실 화면과 겹치지 않는다', () => {
+  test('본체 클릭·목록 카드·뒤로 가기·다른 방·재연결 중 복귀 어디서도 한 순간도 겹치지 않는다', async ({ page, mock }) => {
+    await watchOverlap(page)
+    mock.signaling.setRoom(POP_ROOM.id, { participants: [] })
+    await enterRoom(page, mock)
+    await goHome(page)
+    await returnByClick(page)
+    await expect(roomTitle(page)).toBeVisible()
+    expect(await overlaps(page), '본체 클릭').toEqual([])
+
+    await navLink(page, '합주실').click()
+    await expect(mini(page)).toBeVisible()
+    await roomCard(page, ROCK_ROOM.title).click()
+    await expect(roomTitle(page)).toBeVisible()
+    expect(await overlaps(page), '목록 카드').toEqual([])
+
+    await page.goBack()
+    await expect(mini(page)).toBeVisible()
+    await page.goForward()
+    await expect(roomTitle(page)).toBeVisible()
+    expect(await overlaps(page), '앞으로 가기').toEqual([])
+
+    await goHome(page)
+    mock.signaling.setDown(true)
+    await expect(mini(page).getByRole('status')).toBeVisible()
+    await returnByClick(page)
+    await expect(roomTitle(page)).toBeVisible()
+    mock.signaling.setDown(false)
+    await expect(page.getByText(/다시 연결하는 중/)).toHaveCount(0, { timeout: 10_000 })
+    expect(await overlaps(page), '재연결 중 복귀').toEqual([])
+
+    await navLink(page, '합주실').click()
+    await roomCard(page, POP_ROOM.title).click()
+    await expect(roomTitle(page, POP_ROOM.title)).toBeVisible()
+    await expect.poll(() => mock.signaling.clientIdsIn(POP_ROOM.id).length).toBe(1)
+    // 캐시된 방으로 바로 되돌아가기 (같은 합주실 화면에서 방만 바뀜)
+    await navLink(page, '합주실').click()
+    await roomCard(page, ROCK_ROOM.title).click()
+    await expect(roomTitle(page)).toBeVisible()
+    await page.evaluate(() => { history.go(-2) })
+    await expect(roomTitle(page, POP_ROOM.title)).toBeVisible()
+    await expect(mini(page)).toHaveCount(0)
+    expect(await overlaps(page), '방 A→B→A').toEqual([])
+  })
+
+  test('앱에서 관람하다 로그인하고 돌아와도 겹치지 않는다 (인증 처리 중 복귀)', async ({ page, mock }) => {
+    await installFakeTauri(page, {})
+    await watchOverlap(page)
+    await enterRoom(page, mock)
+    await page.getByRole('button', { name: /연주 참여하기/ }).click() // 비로그인이면 로그인 화면으로 (돌아올 방 기억)
+    await expect(mini(page)).toBeVisible()
+    await page.locator('input[type="email"]').fill(BOB.email)
+    await page.locator('input[type="password"]').first().fill(BOB.password)
+    await page.keyboard.press('Enter')
+    await expect(roomTitle(page)).toBeVisible()
+    await expect(mini(page)).toHaveCount(0)
+    expect(await overlaps(page)).toEqual([])
+    expect(leaves(mock)).toHaveLength(0)
+  })
+})
 
 test.describe('미니 플레이어: 왕복', () => {
   test('합주실 안에서는 없고, 다른 화면으로 나가면 보인다 — 방을 떠나지 않고, 누르면 다시 입장하지 않고 돌아온다', async ({ page, mock }) => {
@@ -344,7 +428,7 @@ test.describe('미니 플레이어: 세션이 흔들릴 때', () => {
     await expect(miniButton(page, '모니터링 켜기')).toBeVisible()
     mock.signaling.pushToRoom(ROCK_ROOM.id, { type: 'demoted-to-viewer' })
     await expect(miniButton(page, '모니터링 켜기')).toHaveCount(0)
-    expect(await tauriCalls(page)).toContain('engine_stop')
+    await expect.poll(() => tauriCalls(page)).toContain('engine_stop')
     await expect(mini(page)).toContainText('에러')
     await expect(mini(page).getByTitle(/방장이 나를 관람자로 전환했습니다/)).toBeVisible()
 
@@ -443,6 +527,78 @@ test.describe('미니 플레이어: 세션이 흔들릴 때', () => {
     await expect(mini(page)).toHaveCount(0)
     await goHome(page)
     expect(leaves(mock)).toHaveLength(1)
+  })
+})
+
+test.describe('미니 플레이어: 방 조회가 잠깐 실패할 때 (#268 H-1)', () => {
+  test('비공개 방에서 돌아올 때 get_room이 503이어도 세션이 끊기지 않는다 (일반 조회는 RLS로 0행)', async ({ page, mock, consoleErrors }) => {
+    consoleErrors.allow(/Failed to load resource|Failed to fetch room/)
+    await mock.loginAs(BOB) // 방장이 아님
+    mock.signaling.setRoom(PRIVATE_ROOM.id, { participants: [REMOTE_PERFORMER] })
+    await page.goto(`/rooms/${PRIVATE_ROOM.id}`)
+    await expect(page.getByText(REMOTE_PERFORMER.nickname).first()).toBeVisible()
+    await goHome(page)
+
+    let failed = 0
+    await page.route(/\/rest\/v1\/rpc\/get_room/, route => {
+      failed++
+      return route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: '{"message":"unavailable"}' })
+    })
+    await page.route(/\/rest\/v1\/rooms\?.*id=eq\./, route =>
+      route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: '[]' }))
+    await returnByClick(page)
+    await expect.poll(() => failed).toBeGreaterThan(0)
+    await expect(roomTitle(page, PRIVATE_ROOM.title)).toBeVisible()
+    await goHome(page)
+    await expect(mini(page)).toBeVisible()
+    expect(leaves(mock)).toHaveLength(0)
+    expect(mock.signaling.clientIdsIn(PRIVATE_ROOM.id)).toHaveLength(1)
+  })
+})
+
+test.describe('미니 플레이어: 로그아웃 (사용자 결정 2026-12-01)', () => {
+  test('연주 중 로그아웃하면 방을 떠나고 엔진을 멈추고, 익명 새 연결로 바뀐다', async ({ page, mock }) => {
+    await enterAndPerform(page, mock)
+    await goHome(page)
+    await expect(mini(page)).toContainText('LIVE')
+    const authsBefore = mock.signaling.messages('auth').length
+    await page.getByRole('button', { name: '로그아웃', exact: true }).click()
+    await expect(page.getByRole('navigation').getByRole('link', { name: '로그인', exact: true })).toBeVisible()
+    await expect(mini(page)).toHaveCount(0)
+    await expect.poll(() => leaves(mock).length).toBe(1)
+    await expect.poll(async () => (await tauriCalls(page)).filter(c => c === 'engine_stop').length).toBe(1)
+    await expect.poll(() => mock.signaling.messages('auth').length).toBe(authsBefore + 1)
+    const auth = mock.signaling.messages('auth').at(-1)!
+    expect(auth.accessToken).toBeNull()
+    expect(auth.resumeClientId).toBeUndefined()
+    expect(mock.signaling.clientIdsIn(ROCK_ROOM.id)).toHaveLength(0)
+  })
+
+  test('합주실 화면에서 로그아웃하면 홈으로 나가고 방에 다시 들어가지 않는다', async ({ page, mock }) => {
+    await mock.loginAs(BOB)
+    await enterRoom(page, mock)
+    await page.getByRole('button', { name: '로그아웃', exact: true }).click()
+    await expect(page).toHaveURL(HOME)
+    await expect(page.getByRole('heading', { level: 1, name: '온라인 합주실' })).toBeVisible()
+    await expect(mini(page)).toHaveCount(0)
+    expect(leaves(mock)).toHaveLength(1)
+    expect(joins(mock)).toHaveLength(1)
+  })
+})
+
+test.describe('미니 플레이어: 음소거는 다음 방으로 이어지지 않는다 (사용자 결정 2026-12-01)', () => {
+  test('마스터 음소거한 채 나가서 다른 방에 들어가면 풀려 있고 볼륨은 그대로', async ({ page, mock }) => {
+    mock.signaling.setRoom(POP_ROOM.id, { participants: [REMOTE_PERFORMER] })
+    await enterRoom(page, mock)
+    await page.getByRole('slider', { name: '마스터 볼륨' }).fill('0.4')
+    await navLink(page, '합주실').click()
+    await miniButton(page, '음소거').click()
+    await miniButton(page, '합주실 나가기').click()
+    await roomCard(page, POP_ROOM.title).click()
+    await expect(roomTitle(page, POP_ROOM.title)).toBeVisible()
+    await expect(page.getByTitle('음소거', { exact: true }).first()).toBeVisible()
+    await expect(page.getByTitle('음소거 해제', { exact: true })).toHaveCount(0)
+    await expect(page.getByRole('slider', { name: '마스터 볼륨' })).toHaveValue('0.4')
   })
 })
 

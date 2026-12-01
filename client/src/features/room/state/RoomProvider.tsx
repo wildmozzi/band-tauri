@@ -146,11 +146,13 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   const buildJoinMessageRef = useRef(buildJoinMessage)
   buildJoinMessageRef.current = buildJoinMessage
 
+  const actionsRef = useRef<RoomActions | null>(null)
   const { send, clientIdRef, isOpen, restart: restartSignaling, hasAnonResume } = useSignaling({
     onReady: (id, resumed) => onReadyRef.current(id, resumed),
     onMessage: (p) => onMessageRef.current(p),
     onClosed: () => onClosedRef.current(),
     onGaveUp: () => onGaveUpRef.current(),
+    onIdentityLost: () => actionsRef.current?.leaveRoom(),
     isInRoom: () => store.getSnapshot().connection.currentRoomId !== null,
     getJoinMessage: () => buildJoinMessageRef.current(false),
     getRoomId: () => store.getSnapshot().connection.currentRoomId,
@@ -376,6 +378,10 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         rejoiningRef.current = false
         // 새 입장 = 새 세션: 폴백 알림을 다시 띄운다
         shownFallbackNoticesRef.current.clear()
+        // 음소거(마스터·내 입력)는 앞 방에서 이어지지 않는다(사용자 결정 2026-12-01). 볼륨·모니터·클릭 설정은 그대로.
+        // 미니 플레이어 복귀·재연결·"다시 입장"은 여기를 지나지 않아 유지된다
+        store.patch('mixer', { masterMuted: false })
+        if (d().session.getState().inputMuted) d().session.setInputMuted(false)
         // 이 연결에서 직접 join을 보낸다 (ready 전이면 큐에 넣었다가 보낸다)
         joinOnReadyRef.current = 'none'
         clearBusyRetry()
@@ -544,6 +550,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       clearMiniPlayerMode: () => store.patch('miniPlayer', { active: false }),
     }
   })
+
+  actionsRef.current = actions
 
   // --- 시그널링 이벤트 ---
   onReadyRef.current = (id, resumed) => {

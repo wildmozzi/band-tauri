@@ -235,6 +235,39 @@ describe('RoomProvider', () => {
     expect(actions.returnToRoom()).toBeNull()
   })
 
+  it('엔진 시작 중에는 연주자 수에 나를 세지 않는다 (합주실 화면과 같다, #268 결함 13)', () => {
+    act(() => joinRoom('r1'))
+    act(() => actions.enterMiniPlayerMode())
+    const count = () => document.querySelector('[aria-label="미니 플레이어"]')!.textContent!.match(/🎸 (\d+)/)![1]
+    act(() => h.session.set({ phase: 'starting', instrument: 'drums' }))
+    expect(count()).toBe('0')
+    act(() => h.session.set({ phase: 'running', instrument: 'drums' }))
+    expect(Number(count())).toBeGreaterThan(0)
+  })
+
+  it('음소거(마스터·내 입력)는 다음 방으로 이어지지 않고, 같은 세션의 미니 플레이어 왕복에는 유지된다. 볼륨은 그대로', () => {
+    const setInputMuted = vi.fn()
+    ;(h.session as unknown as { setInputMuted: typeof setInputMuted }).setInputMuted = setInputMuted
+    act(() => joinRoom('r1'))
+    act(() => {
+      actions.setMasterVolume(0.4)
+      actions.toggleMasterMute()
+      h.session.set({ inputMuted: true })
+    })
+    act(() => actions.enterMiniPlayerMode())
+    act(() => { actions.returnToRoom() })
+    act(() => actions.clearMiniPlayerMode())
+    expect(store.getSnapshot().mixer.masterMuted).toBe(true)
+    expect(store.getSnapshot().perform.inputMuted).toBe(true)
+    expect(setInputMuted).not.toHaveBeenCalled()
+
+    act(() => leaveRoom())
+    act(() => joinRoom('r2'))
+    expect(store.getSnapshot().mixer).toMatchObject({ masterMuted: false, masterVolume: 0.4 })
+    expect(setInputMuted.mock.calls).toEqual([[false]])
+    act(() => h.session.set({ inputMuted: false }))
+  })
+
   it('나간 뒤 늦게 온 room-state는 참가자·입장 완료 상태를 남기지 않는다', () => {
     act(() => joinRoom('r1'))
     act(() => leaveRoom())

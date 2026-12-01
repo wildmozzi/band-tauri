@@ -28,7 +28,12 @@ const h = vi.hoisted(() => {
     dispose: () => {},
   }
   /** 설정하면 getSession이 이 Promise가 풀릴 때까지 기다린다 (토큰 대기 중 닫힘 재현) */
-  const auth = { tokenGate: null as Promise<void> | null, anonymous: false }
+  const auth = {
+    tokenGate: null as Promise<void> | null,
+    anonymous: false,
+    /** 구독 중인 인증 이벤트 콜백 */
+    listeners: new Set<(event: string, session: unknown) => void>(),
+  }
   return { session, auth }
 })
 
@@ -56,7 +61,10 @@ vi.mock('../../../shared/lib/supabaseClient', () => ({
         if (h.auth.tokenGate) await h.auth.tokenGate
         return { data: { session: h.auth.anonymous ? null : { access_token: 'tok' } } }
       },
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+      onAuthStateChange: (cb: (event: string, session: unknown) => void) => {
+        h.auth.listeners.add(cb)
+        return { data: { subscription: { unsubscribe: () => h.auth.listeners.delete(cb) } } }
+      },
     },
   },
 }))
@@ -461,6 +469,84 @@ async function nextSocket() {
   return last()
 }
 const joinsSince = (n: number) => allSent().slice(n).filter((m) => m.type === 'join')
+
+describe('로그아웃·계정 전환 (PR #268)', () => {
+  const emit = (event: string, userId: string | null) =>
+    act(async () => h.auth.listeners.forEach((cb) => cb(event, userId ? { access_token: `tok-${userId}`, user: { id: userId } } : null)))
+  afterEach(() => { h.auth.anonymous = false })
+
+  it('로그아웃하면 leave를 보내고 엔진을 멈추고 연결을 버린 뒤, 재개 없이 익명으로 새로 연결한다', async () => {
+    const stop = vi.spyOn(h.session, 'stop')
+    await emit('INITIAL_SESSION', 'u1')
+    const ws = await enterRoom()
+    stop.mockClear()
+    const n = FakeWebSocket.instances.length
+    h.auth.anonymous = true
+    await emit('SIGNED_OUT', null)
+
+    expect(ws.sent.filter((m) => m.type === 'leave')).toHaveLength(1)
+    expect(ws.closedWith).toBe(1000)
+    expect(stop).toHaveBeenCalledWith({ notify: false })
+    expect(store.getSnapshot().connection).toMatchObject({ currentRoomId: null, roomJoined: false, clientId: null })
+    expect(FakeWebSocket.instances.length).toBe(n + 1)
+    const auth = await accept(last())
+    expect(auth).toEqual({ type: 'auth', accessToken: null })
+    expect(last().sent.some((m) => m.type === 'join')).toBe(false)
+    stop.mockRestore()
+  })
+
+  it('계정이 바뀌면 새 토큰을 옛 연결에 보내지 않고 새 연결로 인증한다', async () => {
+    await emit('INITIAL_SESSION', 'u1')
+    const ws = await enterRoom()
+    const authsBefore = ws.sent.filter((m) => m.type === 'auth').length
+    await emit('SIGNED_IN', 'u2')
+    expect(ws.sent.filter((m) => m.type === 'auth')).toHaveLength(authsBefore)
+    expect(ws.closedWith).toBe(1000)
+    expect((await accept(last())).resumeClientId).toBeUndefined()
+  })
+
+  it('같은 사용자의 토큰 갱신·익명의 로그인은 연결을 버리지 않는다', async () => {
+    await emit('INITIAL_SESSION', null)
+    const ws = await enterRoom()
+    const n = FakeWebSocket.instances.length
+    await emit('SIGNED_IN', 'u1')
+    await emit('TOKEN_REFRESHED', 'u1')
+    expect(FakeWebSocket.instances.length).toBe(n)
+    expect(ws.closedWith).toBeNull()
+    expect(store.getSnapshot().connection.currentRoomId).toBe('r1')
+  })
+
+  it('재연결 대기 중 로그아웃하면 옛 clientId로 재개하지 않는다', async () => {
+    await emit('INITIAL_SESSION', 'u1')
+    const ws = await enterRoom()
+    act(() => ws.fail())
+    h.auth.anonymous = true
+    await emit('SIGNED_OUT', null)
+    expect(await accept(last())).toEqual({ type: 'auth', accessToken: null })
+    expect(store.getSnapshot().connection.currentRoomId).toBeNull()
+    const n = FakeWebSocket.instances.length
+    await advance(10_000)
+    expect(FakeWebSocket.instances.length).toBe(n) // 남은 재연결 타이머 없음
+  })
+
+  it('재개 응답을 기다리는 중 로그아웃하면 그 연결에 leave를 보내고 닫는다', async () => {
+    await emit('INITIAL_SESSION', 'u1')
+    const ws = await enterRoom()
+    act(() => ws.fail())
+    await advance(1000)
+    const retry = last()
+    await act(async () => {
+      retry.open()
+      retry.recv({ type: 'welcome', clientId: 'tmp' })
+    })
+    await flush()
+    expect(retry.sent.map((m) => m.type)).toEqual(['auth'])
+    h.auth.anonymous = true
+    await emit('SIGNED_OUT', null)
+    expect(retry.sent.map((m) => m.type)).toEqual(['auth', 'leave'])
+    expect(retry.closedWith).toBe(1000)
+  })
+})
 
 describe('다른 창·기기에 밀려남 (P1-15b 리뷰 M-1)', () => {
   async function replaced() {

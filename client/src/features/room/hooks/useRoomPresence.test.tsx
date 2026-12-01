@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 // 합주실 화면의 입장·이탈 수명주기와 미니 플레이어 켜고 끄기 (StrictMode 이중 실행 포함)
-import { StrictMode } from 'react'
-import { act, cleanup, renderHook } from '@testing-library/react'
+import { StrictMode, useLayoutEffect } from 'react'
+import { act, cleanup, render, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DetailRoom } from '../roomDetailModel'
 
 const auth = vi.hoisted(() => ({ value: { user: null as { id: string } | null, loading: false } }))
+const navigate = vi.hoisted(() => vi.fn())
+vi.mock('react-router-dom', () => ({ useNavigate: () => navigate }))
 vi.mock('../../auth', () => ({ useAuth: () => auth.value }))
 vi.mock('../../rooms', () => ({ recallRoomPassword: () => null }))
 
@@ -52,6 +54,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  navigate.mockClear()
 })
 
 describe.each([['일반', false], ['StrictMode', true]] as const)('useRoomPresence (%s)', (_name, strict) => {
@@ -69,6 +72,51 @@ describe.each([['일반', false], ['StrictMode', true]] as const)('useRoomPresen
     auth.value = { user: null, loading: true }
     mount(strict)
     expect(s.mini).toBe(false)
+  })
+
+  it('화면을 그리기 전에 끈다 (겹쳐 보이는 프레임이 없다)', () => {
+    let atPaint: boolean | null = null
+    function Screen() {
+      useRoomPresence('r1', room('r1'))
+      return null
+    }
+    /** 부모의 layout effect: 자식 layout effect 뒤, 그리기 전 */
+    function Probe() {
+      useLayoutEffect(() => { atPaint = s.mini })
+      return <Screen />
+    }
+    render(strict ? <StrictMode><Probe /></StrictMode> : <Probe />)
+    expect(atPaint).toBe(false)
+    expect(s.mini).toBe(false)
+  })
+
+  it('인증 확인 중에 다른 방을 열어도 듣던 방을 바로 떠나고 끈다 (입장은 확인 뒤)', () => {
+    auth.value = { user: null, loading: true }
+    const { rerender } = mount(strict, 'r2')
+    expect(s.mini).toBe(false)
+    expect(s.calls).toEqual(['leave r1'])
+    auth.value = { user: null, loading: false }
+    act(() => rerender({ id: 'r2', notFound: false }))
+    expect(s.calls[1]).toBe('join r2')
+    expect(s.mini).toBe(false)
+  })
+
+  it('같은 화면에서 방 A→B→A로 바뀌어도 끝에 켜져 있지 않다', () => {
+    const { rerender } = mount(strict)
+    for (const id of ['r2', 'r1', 'r2', 'r1']) act(() => rerender({ id, notFound: false }))
+    expect(s.currentRoomId).toBe('r1')
+    expect(s.mini).toBe(false)
+  })
+
+  it('로그아웃·계정 전환이면 합주실 화면을 떠난다. 로그인(익명 → 사용자)은 그대로', () => {
+    const { rerender } = mount(strict)
+    auth.value = { user: { id: 'u1' }, loading: false }
+    act(() => rerender({ id: 'r1', notFound: false }))
+    expect(navigate).not.toHaveBeenCalled()
+    auth.value = { user: null, loading: false }
+    act(() => rerender({ id: 'r1', notFound: false }))
+    expect(navigate).toHaveBeenCalledTimes(1)
+    expect(navigate).toHaveBeenCalledWith('/', { replace: true })
   })
 
   it('방이 없어졌으면 한 번 떠나고 미니 플레이어를 남기지 않는다', () => {
