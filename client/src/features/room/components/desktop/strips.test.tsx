@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { RoomRuntimeContext, type RoomActions } from '../../state/roomHooks'
 import { RoomSessionStore, initialRoomState } from '../../state/roomSessionStore'
 import { BroadcastRecording } from './BroadcastRecording'
-import { LevelMeter } from './LevelMeter'
+import { LevelMeter } from '../LevelMeter'
 import { MasterStrip } from './MasterStrip'
 import { MyStrip } from './MyStrip'
 

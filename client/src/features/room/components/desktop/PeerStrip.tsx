@@ -8,7 +8,7 @@ import { earLatencyLevel, earLatencyTitleLines, earLatencyValueText, estimateEar
 import { DEFAULT_MIX, instrumentInfo, performerName } from '../../roomDetailModel'
 import { ChannelStrip } from './ChannelStrip'
 import { PEER_STATE_LABEL, peerStatsTitle } from './engineText'
-import { PeerMenu } from './PeerMenu'
+import { PerformerMenu } from '../PerformerMenu'
 import { PerformerMarks } from './PerformerMarks'
 import { StripFader, StripPan, StripToggle } from './StripParts'
 import { formatGainDb, lossLevel } from './mixerModel'
@@ -69,7 +69,7 @@ export function PeerStrip({
         }
         corner={
           (mixable || onDemote) && (
-            <PeerMenu
+            <PerformerMenu
               name={name}
               details={details}
               pathHint={pathHint}

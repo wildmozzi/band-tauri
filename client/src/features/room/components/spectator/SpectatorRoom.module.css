@@ -1,0 +1,167 @@
+/*
+ * 웹 관람 화면. PC: 내비게이션 아래 남은 화면 높이에 맞춘 두 칸(왼쪽 내용, 오른쪽 채팅 360px) — 채팅 입력창이 스크롤 없이 보인다.
+ * 휴대폰(폭 768px 이하): 세로로 쌓고 채팅이 남은 높이를 채운다(내용이 길면 페이지가 스크롤된다).
+ * --ui-nav-height는 앱 내비게이션(app/Navigation)이 실제 높이로 채운다.
+ */
+.room {
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.layout {
+  display: flex;
+  gap: 24px;
+  box-sizing: border-box;
+  max-width: 1040px;
+  height: calc(100vh - var(--ui-nav-height));
+  min-height: 480px;
+  margin: 0 auto;
+  padding: 24px 20px;
+}
+
+@supports (height: 100dvh) {
+  .layout {
+    height: calc(100dvh - var(--ui-nav-height));
+  }
+}
+
+/* 왼쪽 내용이 화면보다 길면 이 칸만 스크롤한다(채팅은 제자리) */
+.main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.header {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.heading {
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  margin: 4px 0 0;
+  color: var(--ui-text-sub);
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.notice {
+  flex: none;
+}
+
+.app,
+.intro {
+  flex: none;
+  margin: 0;
+  color: var(--ui-text-sub);
+}
+
+.appLink {
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-sel-ink);
+  font-weight: 500;
+  text-decoration: underline;
+}
+
+/* 방 소개는 맨 아래에 붙는다 */
+.intro {
+  margin-top: auto;
+  overflow-wrap: anywhere;
+}
+
+.chat {
+  flex: none;
+  width: 360px;
+  overflow: hidden;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-lg);
+}
+
+.toast {
+  position: fixed;
+  z-index: 1200;
+  bottom: 48px;
+  left: 50%;
+  margin: 0;
+  padding: 8px 14px;
+  border: 1px solid var(--ui-edge);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-raised);
+  box-shadow: var(--ui-shadow);
+  transform: translateX(-50%);
+}
+
+/* 태블릿 가로·좁은 창: 채팅 칸을 줄인다 */
+@media (max-width: 1024px) {
+  .chat {
+    width: 300px;
+  }
+}
+
+@media (max-width: 768px) {
+  .layout {
+    flex-direction: column;
+    gap: 14px;
+    height: auto;
+    min-height: calc(100vh - var(--ui-nav-height));
+    padding: 14px 16px 16px;
+  }
+
+  .main {
+    flex: none;
+    gap: 14px;
+    overflow-y: visible;
+  }
+
+  .title {
+    font-size: 18px;
+  }
+
+  .meta {
+    font-size: 13px;
+  }
+
+  .appLink {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--ui-control-touch);
+  }
+
+  .intro {
+    margin-top: 0;
+  }
+
+  .chat {
+    flex: 1;
+    width: auto;
+    min-height: 300px;
+  }
+}

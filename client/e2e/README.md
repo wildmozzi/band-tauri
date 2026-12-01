@@ -21,6 +21,10 @@ npm run e2e:typecheck
 ## 좁은 화면 (P3-24)
 `mobile-layout.e2e.ts`: 390×844·360×800·768×1024·1024×768에서 가로 넘침(scrollWidth ≤ clientWidth), 관람 핵심 버튼 터치 대상 44px(768px 이하), 모달이 화면 안, 1024px 채팅 표시를 본다.
 
+## 웹 관람 화면 (UI 개편 2단계 B)
+`spectator-room.e2e.ts`: 새 웹 관람 화면의 기준 이미지(PC 1200×700 다크·라이트, 휴대폰 390×780 다크·라이트, 1024×600)와 배치(PC는 채팅이 오른쪽 칸에서 화면 아래까지,
+휴대폰은 방송 카드 → 연주자 한 줄 → 채팅). 미리보기 `/dev/room?view=web|web-host&theme=dark|light`를 찍는다. 실제 방 동작은 `web-viewer`·`room-entry`·`host-demote`·`mobile-layout`·`mini-player`가 본다.
+
 ## 데스크톱 앱 합주실 (UI 개편 2단계)
 `desktop-room.e2e.ts`: 새 합주실 화면의 기준 이미지(다크·라이트 960×600, 800×450, 앱에서 관람 중), 창 하나에 들어가는지(페이지 스크롤 없음·낮아지면 페이더가 줄어듦),
 가짜 Tauri로 본 동작(창 전체 사용·참여 요청 팝업·엔진 진단·채팅). 기준 이미지는 엔진·서버 없이 가짜 상태로 그리는 미리보기 `/dev/room?view=performer|member|viewer&theme=dark|light`

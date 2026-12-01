@@ -1,0 +1,112 @@
+.performers {
+  flex: none;
+  min-width: 0;
+}
+
+.count {
+  margin: 0 0 8px;
+  color: var(--ui-text-sub);
+  font-size: inherit;
+  font-weight: 400;
+  line-height: inherit;
+}
+
+.empty {
+  margin: 0;
+  color: var(--ui-text-faint);
+}
+
+.list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  background: var(--ui-panel);
+}
+
+.who {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.nameText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mark {
+  flex: none;
+  color: var(--ui-text-sub);
+}
+
+.instrument {
+  overflow: hidden;
+  color: var(--ui-text-sub);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu {
+  display: flex;
+  flex: none;
+}
+
+/* 휴대폰: 한 줄에 나란히(카드 테두리 없이 아바타 아래 이름·악기). 여섯 명까지 한 줄에 들어간다 */
+@media (max-width: 768px) {
+  .list {
+    display: flex;
+    gap: 6px;
+  }
+
+  .card {
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: 3px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: center;
+  }
+
+  .who {
+    flex: none;
+    align-items: center;
+    max-width: 100%;
+  }
+
+  .name {
+    max-width: 100%;
+    font-size: 13px;
+  }
+
+  .instrument {
+    max-width: 100%;
+    font-size: 12px;
+  }
+}

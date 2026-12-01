@@ -75,13 +75,6 @@ export function audioStatus(input: {
   return { status: 'warn', text: rtcError ?? '합주 방송에 연결하는 중' }
 }
 
-/** 방장 머리글의 요청 버튼 이름: 참여 요청만 있으면 "참여 요청 n", 악기 변경만 있으면 "악기 변경 요청 n", 둘 다면 "요청 n" */
-export function requestsLabel(performRequests: number, instrumentChanges: number): string {
-  if (instrumentChanges === 0) return `참여 요청 ${performRequests}`
-  if (performRequests === 0) return `악기 변경 요청 ${instrumentChanges}`
-  return `요청 ${performRequests + instrumentChanges}`
-}
-
 /** 관람 수신 회선 품질 → 표시(양호하면 점 없이 지연만, 보통·불량이면 점) */
 export function networkQuality(quality: PeerNetworkStats['quality']): { status: 'warn' | 'bad' | null; label: string } {
   switch (quality) {

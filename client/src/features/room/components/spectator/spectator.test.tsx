@@ -1,0 +1,270 @@
+// @vitest-environment jsdom
+// 웹 관람 화면 배선: 진짜 스토어·선택자 훅으로 그리고 명령만 가짜. 대화상자·방장 도구는 누를 때 받는 조각이라 findBy로 기다린다
+import { act } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { RoomRuntimeContext, type RoomActions } from '../../state/roomHooks'
+import { RoomSessionStore, initialRoomState } from '../../state/roomSessionStore'
+import type { DetailRoom } from '../../roomDetailModel'
+
+const hooks = vi.hoisted(() => ({ openRoomSettings: vi.fn(), showRoomSettings: false }))
+vi.mock('../../../auth', () => ({ useAuth: () => ({ user: { id: 'user-1' }, loading: false }) }))
+vi.mock('../../hooks/useRoomSettingsForm', () => ({
+  useRoomSettingsForm: () => ({ showRoomSettings: hooks.showRoomSettings, openRoomSettings: hooks.openRoomSettings }),
+}))
+vi.mock('../../hooks/useRoomHostActions', () => ({ useRoomHostActions: () => ({ handleSyncParticipants: vi.fn(), handleDeleteRoom: vi.fn() }) }))
+vi.mock('../../../../shared/lib/brand', async (original) => ({ ...(await original<object>()), DESKTOP_DOWNLOAD_URL: 'https://download.test/app' }))
+vi.mock('../RoomInfoModal', () => ({ RoomInfoModal: ({ participantCount }: { participantCount: number }) => <div role="dialog" aria-label="방 정보">{participantCount}명</div> }))
+vi.mock('../RoomSettingsModal', () => ({ RoomSettingsModal: () => <div role="dialog" aria-label="합주실 설정" /> }))
+vi.mock('../RecordingsModal', () => ({ RecordingsModal: ({ recordings }: { recordings: unknown[] }) => <div role="dialog" aria-label="녹음 목록">{recordings.length}개</div> }))
+vi.mock('../ReconnectBanner', () => ({ ReconnectBanner: () => <div data-testid="reconnect-banner" /> }))
+
+import { BroadcastCard } from './BroadcastCard'
+import { PerformerCards } from './PerformerCards'
+import { SpectatorRoom } from './SpectatorRoom'
+import { broadcastStatus, roomMetaLine } from './spectatorModel'
+
+const ROOM: DetailRoom = {
+  id: 'room-1', title: '금요일 잼', description: '셔플 위주로 편하게 연주해요.', host_id: 'host-1', max_participants: 8, current_participants: 4,
+  status: 'open', genre: '블루스', tags: [], free_join: true, instrument_slots: [{ instrument: 'guitar', count: 2 }],
+}
+
+const spies = {
+  setMasterVolume: vi.fn(), toggleMasterMute: vi.fn(), startRecording: vi.fn(), stopRecording: vi.fn(), deleteRecording: vi.fn(),
+  demotePerformer: vi.fn(), dismissHostActionError: vi.fn(), resumeAllAudioContexts: vi.fn(), sendChatMessage: vi.fn(),
+  dismissRequestNotice: vi.fn(), approveRequest: vi.fn(),
+}
+const nothing = () => {}
+const actions = new Proxy(spies as Record<string, () => void>, { get: (target, key: string) => target[key] ?? nothing }) as unknown as RoomActions
+let store: RoomSessionStore
+
+const inRoom = (ui: React.ReactElement) =>
+  render(
+    <MemoryRouter>
+      <RoomRuntimeContext.Provider value={{ store, actions }}>{ui}</RoomRuntimeContext.Provider>
+    </MemoryRouter>,
+  )
+const renderRoom = (isHost = false) => inRoom(<SpectatorRoom room={ROOM} hostNickname="도윤" isHost={isHost} onLeave={onLeave} />)
+const onLeave = vi.fn()
+
+beforeEach(() => {
+  hooks.showRoomSettings = false
+  // 방장 도윤과 서연이 연주하고, 나와 다른 관람자 둘이 본다
+  store = new RoomSessionStore(initialRoomState())
+  store.patch('connection', { clientId: 'me', nickname: '수아', peers: ['doyun', 'seoyeon', 'v1', 'v2'] })
+  store.update({
+    roster: {
+      doyun: { peerId: 'doyun', nickname: '도윤', instrument: 'guitar', isHost: true },
+      seoyeon: { peerId: 'seoyeon', nickname: '서연', instrument: 'bass', isHost: false },
+    },
+  })
+})
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+})
+
+describe('spectatorModel', () => {
+  const live = { rtcStatus: 'live' as const, rtcError: null, hasAnyPerformer: true, network: undefined }
+  const net = (quality: 'good' | 'fair' | 'poor', audioLatency: number | null = 38) => ({ audioLatency, jitter: 3, packetsLost: 0, packetLossRate: 0, quality })
+
+  it('broadcastStatus: 연주자가 없으면 수신 상태와 상관없이 대기', () => {
+    expect(broadcastStatus({ ...live, hasAnyPerformer: false })).toEqual({ state: 'idle', dot: null, text: '연주가 시작되면 소리가 들려요', hint: null })
+  })
+
+  it('broadcastStatus: 듣는 중 — 지연을 알면 숫자로, 회선이 나쁘면 점 색과 설명', () => {
+    expect(broadcastStatus(live)).toEqual({ state: 'live', dot: 'ok', text: '합주를 듣고 있어요', hint: '연주보다 조금 늦게 들려요' })
+    expect(broadcastStatus({ ...live, network: net('good') }).hint).toBe('약 38ms 늦게 들려요')
+    expect(broadcastStatus({ ...live, network: net('fair') })).toMatchObject({ dot: 'warn', hint: '연결이 고르지 않아요 · 약 38ms 늦게 들려요' })
+    expect(broadcastStatus({ ...live, network: net('poor', null) })).toMatchObject({ dot: 'bad', hint: '연결이 불안정해요 · 연주보다 조금 늦게 들려요' })
+  })
+
+  it('broadcastStatus: 연결 중·기다리는 중·받지 못함', () => {
+    expect(broadcastStatus({ ...live, rtcStatus: 'connecting' })).toMatchObject({ state: 'connecting', dot: 'warn', text: '합주 방송에 연결하는 중…' })
+    expect(broadcastStatus({ ...live, rtcStatus: 'idle' })).toMatchObject({ state: 'idle', dot: 'warn', hint: '방송 담당 연주자의 믹스를 기다리고 있어요' })
+    expect(broadcastStatus({ ...live, rtcStatus: 'error', rtcError: '연결 실패' })).toEqual({ state: 'error', dot: 'bad', text: '합주 방송을 받지 못했어요', hint: '연결 실패' })
+  })
+
+  it('roomMetaLine', () => {
+    expect(roomMetaLine('블루스', '도윤', 12)).toBe('블루스, 방장 도윤, 관람 12명')
+    expect(roomMetaLine(null, null, 0)).toBe('기타, 방장 …, 관람 0명')
+  })
+})
+
+describe('BroadcastCard', () => {
+  const card = () => inRoom(<BroadcastCard hasAnyPerformer onOpenRecordings={onOpenRecordings} />)
+  const onOpenRecordings = vi.fn()
+  const status = () => screen.getByTestId('broadcast-status')
+
+  it('듣는 상태를 글과 data-status로 보인다 — 방송 스트림의 회선 통계를 쓴다', () => {
+    card()
+    expect(status().dataset.status).toBe('idle')
+    act(() => {
+      store.patch('viewer', { status: 'live', remoteAudioMap: { doyun: {} as MediaStream }, networkStats: { doyun: { audioLatency: 42, jitter: 2, packetsLost: 0, packetLossRate: 0, quality: 'good' } } })
+      store.patch('connection', { signalStatus: 'connected', currentRoomId: 'room-1' })
+    })
+    expect(status().dataset.status).toBe('live')
+    expect(status().textContent).toBe('합주를 듣고 있어요')
+    expect(screen.getByText('약 42ms 늦게 들려요')).toBeTruthy()
+  })
+
+  it('음소거는 전체 음소거를 뒤집고, 음량은 전체 음량을 보낸다(미니 플레이어와 같은 값)', () => {
+    store.patch('mixer', { masterVolume: 0.4 })
+    card()
+    const mute = screen.getByRole('button', { name: '음소거' })
+    const volume = screen.getByRole('slider', { name: '음량' }) as HTMLInputElement
+    expect(mute.getAttribute('aria-pressed')).toBe('false')
+    expect(volume.value).toBe('0.4')
+    expect(screen.getByText('40%')).toBeTruthy()
+    fireEvent.click(mute)
+    expect(spies.toggleMasterMute).toHaveBeenCalledTimes(1)
+    fireEvent.change(volume, { target: { value: '0.9' } })
+    expect(spies.setMasterVolume).toHaveBeenCalledWith(0.9)
+    act(() => store.patch('mixer', { masterMuted: true }))
+    expect(mute.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText('꺼짐')).toBeTruthy()
+  })
+
+  it('녹음 전에는 시작, 녹음 중에는 중지를 부르고 시간을 보인다. 녹음한 것이 있으면 목록을 연다', () => {
+    card()
+    expect(screen.queryByRole('button', { name: /녹음 목록/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '녹음' }))
+    expect(spies.startRecording).toHaveBeenCalledTimes(1)
+    expect(spies.stopRecording).not.toHaveBeenCalled()
+    act(() => store.patch('recording', { isRecording: true, recordingDuration: 65 }))
+    expect(screen.getByText('1:05')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '녹음 중지' }))
+    expect(spies.stopRecording).toHaveBeenCalledTimes(1)
+    expect(spies.startRecording).toHaveBeenCalledTimes(1)
+    act(() => store.patch('recording', { isRecording: false, recordings: [{ id: 'r1' }] as never }))
+    fireEvent.click(screen.getByRole('button', { name: '녹음 목록 (1)' }))
+    expect(onOpenRecordings).toHaveBeenCalledTimes(1)
+  })
+
+  it('레벨 막대는 전체 출력 레벨을 리렌더 없이 그린다', () => {
+    store.patch('levels', { masterLevel: 30 })
+    card()
+    const meter = screen.getByRole('meter', { name: '방송 소리 레벨' })
+    expect(meter.getAttribute('aria-valuenow')).toBe('30')
+    store.patch('levels', { masterLevel: 75 })
+    expect(meter.getAttribute('aria-valuenow')).toBe('75')
+  })
+})
+
+describe('PerformerCards', () => {
+  const cards = (isHost: boolean) => inRoom(<PerformerCards isHost={isHost} />)
+
+  it('연주자 수와 카드(이름·악기), 방장·방송 담당 표시', () => {
+    cards(false)
+    expect(screen.getByRole('heading', { name: '연주자 2명' })).toBeTruthy()
+    const [doyun, seoyeon] = screen.getAllByRole('listitem')
+    expect(doyun.textContent).toContain('도윤')
+    expect(doyun.textContent).toContain('기타')
+    expect(within(doyun).getByRole('img', { name: '방장' })).toBeTruthy()
+    // 방송 담당은 방장 연주자(selectBroadcaster)
+    expect(within(doyun).getByRole('img', { name: '관람자에게 믹스를 송출하는 연주자' })).toBeTruthy()
+    expect(within(seoyeon).queryByRole('img')).toBeNull()
+    expect(seoyeon.textContent).toContain('베이스')
+  })
+
+  it('연주자가 없으면 안내만', () => {
+    store.update({ roster: {} })
+    cards(true)
+    expect(screen.getByRole('heading', { name: '연주자 0명' })).toBeTruthy()
+    expect(screen.getByText('아직 연주자가 없어요. 연주가 시작되면 여기에 보여요.')).toBeTruthy()
+    expect(screen.queryByRole('list')).toBeNull()
+  })
+
+  it('방장이 아니면 내리기 메뉴가 없다', async () => {
+    cards(false)
+    await Promise.resolve()
+    expect(screen.queryByRole('button', { name: /메뉴$/ })).toBeNull()
+  })
+
+  it('방장은 다른 연주자만 확인을 거쳐 내린다(방장 자신의 카드에는 메뉴가 없다)', async () => {
+    cards(true)
+    fireEvent.click(await screen.findByRole('button', { name: '서연 메뉴' }))
+    expect(screen.queryByRole('button', { name: '도윤 메뉴' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '관람자로 내리기' }))
+    expect(spies.demotePerformer).not.toHaveBeenCalled()
+    expect(screen.getByRole('alertdialog', { name: '관람자로 내리기 확인' }).textContent).toContain('서연님의 연주를 멈추고 관람자로 내릴까요?')
+    fireEvent.click(screen.getByRole('button', { name: '내리기' }))
+    expect(spies.demotePerformer).toHaveBeenCalledWith('seoyeon')
+  })
+})
+
+describe('SpectatorRoom 배선', () => {
+  it('제목과 "장르, 방장, 관람 n명"(연주자를 뺀 사람 수), 방 소개, 앱 받기 링크, 재연결 띠 자리', () => {
+    renderRoom()
+    expect(screen.getByRole('heading', { level: 1, name: '금요일 잼' })).toBeTruthy()
+    // 방에 5명(나 + 4) 중 연주자 2명
+    expect(screen.getByText('블루스, 방장 도윤, 관람 3명')).toBeTruthy()
+    expect(screen.getByText('셔플 위주로 편하게 연주해요.')).toBeTruthy()
+    expect(screen.getByRole('link', { name: '앱 받아서 연주하기' }).getAttribute('href')).toBe('https://download.test/app')
+    expect(screen.getByTestId('reconnect-banner')).toBeTruthy()
+    expect(screen.getByRole('region', { name: '합주 방송' })).toBeTruthy()
+    expect(screen.getByRole('complementary', { name: '채팅' })).toBeTruthy()
+  })
+
+  it('나가기는 onLeave, 방 정보는 대화상자를 연다(참여자 수는 나 포함)', async () => {
+    renderRoom()
+    fireEvent.click(screen.getByRole('button', { name: '나가기' }))
+    expect(onLeave).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '방 정보' }))
+    expect((await screen.findByRole('dialog', { name: '방 정보' })).textContent).toBe('5명')
+  })
+
+  it('녹음 목록 버튼이 녹음 목록 대화상자를 연다', async () => {
+    store.patch('recording', { recordings: [{ id: 'r1' }, { id: 'r2' }] as never })
+    renderRoom()
+    fireEvent.click(screen.getByRole('button', { name: '녹음 목록 (2)' }))
+    expect((await screen.findByRole('dialog', { name: '녹음 목록' })).textContent).toBe('2개')
+  })
+
+  it('방장이 아니면 방 설정·요청 버튼·내리기 거절 안내가 없다', async () => {
+    store.patch('requests', (r) => ({ hostActionError: '관람자로 내리지 못했습니다', perform: { ...r.perform, pendingRequests: [{ oderId: 'v1', nickname: '지호', instrument: 'vocal', timestamp: 1 }] } }))
+    renderRoom(false)
+    await Promise.resolve()
+    expect(screen.queryByRole('button', { name: '방 설정' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /참여 요청/ })).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('방장: 방 설정이 설정 창을 열고, 참여 요청 버튼이 뜨며, 내리기 거절 안내를 닫을 수 있다', async () => {
+    store.patch('requests', (r) => ({ hostActionError: '관람자로 내리지 못했습니다', perform: { ...r.perform, pendingRequests: [{ oderId: 'v1', nickname: '지호', instrument: 'vocal', timestamp: 1 }] } }))
+    renderRoom(true)
+    fireEvent.click(screen.getByRole('button', { name: '방 설정' }))
+    expect(hooks.openRoomSettings).toHaveBeenCalledTimes(1)
+    fireEvent.click(await screen.findByRole('button', { name: '참여 요청 1' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: '참여 요청' })).getByRole('button', { name: '받기' }))
+    expect(spies.approveRequest).toHaveBeenCalledWith('v1')
+    expect(screen.getByRole('alert').textContent).toContain('관람자로 내리지 못했습니다')
+    fireEvent.click(screen.getByRole('button', { name: '안내 닫기' }))
+    expect(spies.dismissHostActionError).toHaveBeenCalledTimes(1)
+  })
+
+  it('설정 창은 폼이 열림 상태일 때 그린다', async () => {
+    hooks.showRoomSettings = true
+    renderRoom(true)
+    expect(await screen.findByRole('dialog', { name: '합주실 설정' })).toBeTruthy()
+  })
+
+  it('화면 어디든 누르면 막혀 있던 소리 재생을 푼다', () => {
+    renderRoom()
+    expect(spies.resumeAllAudioContexts).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('heading', { level: 1, name: '금요일 잼' }))
+    expect(spies.resumeAllAudioContexts).toHaveBeenCalledTimes(1)
+  })
+
+  it('채팅: 보내면 명령이 나가고 입력칸이 비워진다', () => {
+    renderRoom()
+    const input = screen.getByRole('textbox', { name: '메시지' }) as HTMLInputElement
+    expect(input.placeholder).toBe('수아(으)로 메시지 입력')
+    fireEvent.change(input, { target: { value: '안녕하세요' } })
+    fireEvent.click(screen.getByRole('button', { name: '전송' }))
+    expect(spies.sendChatMessage).toHaveBeenCalledWith('안녕하세요')
+    expect(input.value).toBe('')
+  })
+})

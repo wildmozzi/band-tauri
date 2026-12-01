@@ -45,6 +45,9 @@ async function expectTouchTargets(locator: Locator, what: string) {
   expect(small, `${what}: 44px 미만 터치 대상`).toEqual([])
 }
 
+/** 방 머리글의 버튼(방 정보·방 설정·나가기) */
+const headerButtons = (page: Page) => page.getByRole('button', { name: /^(방 정보|방 설정|나가기)$/ })
+
 async function eachViewport(page: Page, viewports: { width: number; height: number }[], check: (vp: { width: number; height: number }) => Promise<void>) {
   for (const vp of viewports) {
     await test.step(`${vp.width}×${vp.height}`, async () => {
@@ -80,18 +83,21 @@ test.describe('좁은 화면: 가로 넘침 없음', () => {
 })
 
 test.describe('좁은 화면: 관람 화면', () => {
-  test('익명 관람자: 넘침 없음, 헤더·믹서·채팅 로그인 안내가 터치 대상 44px 이상', async ({ page, mock }) => {
+  test('익명 관람자: 넘침 없음, 머리글·방송 카드·앱 받기·채팅 로그인 안내가 터치 대상 44px 이상', async ({ page, mock }) => {
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
     await page.setViewportSize(PHONES[0])
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
-    await expect(page.locator('.performers-panel')).toContainText(REMOTE_PERFORMER.nickname)
+    await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
     await eachViewport(page, NARROW, async () => {
       expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
-      await expect(page.locator('.live-badge')).toBeInViewport()
+      await expect(page.getByTestId('broadcast-status')).toBeInViewport()
       await expectTouchTargets(page.locator('.top-nav .nav-links a, .top-nav .nav-cta, .top-nav .nav-settings'), '내비게이션')
-      await expectTouchTargets(page.locator('.live-header .back-link, .live-header .header-btn'), '방 헤더')
-      await expectTouchTargets(page.locator('.mixer-master .master-mute-btn'), '마스터 음소거')
-      await expectTouchTargets(page.locator('.chat-panel .chat-login-link'), '채팅 로그인')
+      await expectTouchTargets(headerButtons(page), '방 머리글')
+      await expectTouchTargets(page.getByRole('region', { name: '합주 방송' }).getByRole('button'), '방송 카드(음소거·녹음)')
+      const volume = (await page.getByRole('slider', { name: '음량' }).boundingBox())!
+      expect(volume.height, '음량 슬라이더 높이').toBeGreaterThanOrEqual(44)
+      await expectTouchTargets(page.getByRole('link', { name: '앱 받아서 연주하기' }), '앱 받기')
+      await expectTouchTargets(page.getByRole('complementary', { name: '채팅' }).getByRole('link', { name: '로그인' }), '채팅 로그인')
     })
   })
 
@@ -100,13 +106,14 @@ test.describe('좁은 화면: 관람 화면', () => {
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
     await page.setViewportSize(PHONES[0])
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
-    await expect(page.locator('.performers-panel')).toContainText(REMOTE_PERFORMER.nickname)
-    await expect(page.locator('.live-header .header-btn')).toHaveCount(3)
+    await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
+    await expect(headerButtons(page)).toHaveCount(3)
     await eachViewport(page, NARROW, async () => {
       expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
-      for (const btn of await page.locator('.live-header .header-btn').all()) await expect(btn).toBeInViewport({ ratio: 1 })
-      await expectTouchTargets(page.locator('.live-header .header-btn'), '방 헤더')
-      await expectTouchTargets(page.locator('.chat-panel .chat-input, .chat-panel .chat-send-btn'), '채팅 입력')
+      for (const btn of await headerButtons(page).all()) await expect(btn).toBeInViewport({ ratio: 1 })
+      await expectTouchTargets(headerButtons(page), '방 머리글')
+      await expectTouchTargets(page.getByRole('complementary', { name: '채팅' }).getByRole('textbox', { name: '메시지' }), '채팅 입력')
+      await expectTouchTargets(page.getByRole('complementary', { name: '채팅' }).getByRole('button', { name: '전송' }), '채팅 전송')
     })
   })
 
@@ -124,13 +131,13 @@ test.describe('좁은 화면: 관람 화면', () => {
     await page.setViewportSize(PHONES[0])
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
     await expect(page.getByRole('heading', { level: 1, name: longTitle })).toBeVisible()
-    await expect(page.locator('.performers-panel')).toContainText('Bassist_With')
+    await expect(page.getByRole('region', { name: '연주자' })).toContainText('Bassist_With')
     await eachViewport(page, NARROW, async vp => {
       expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
       // 채팅은 세로로 아래에 있다 — 가로로 화면 안인지만 본다
-      const send = (await page.locator('.chat-panel .chat-send-btn').boundingBox())!
+      const send = (await page.getByRole('complementary', { name: '채팅' }).getByRole('button', { name: '전송' }).boundingBox())!
       expect(send.x + send.width, '전송 버튼 오른쪽').toBeLessThanOrEqual(vp.width)
-      for (const btn of await page.locator('.live-header .header-btn').all()) await expect(btn).toBeInViewport({ ratio: 1 })
+      for (const btn of await headerButtons(page).all()) await expect(btn).toBeInViewport({ ratio: 1 })
     })
   })
 
@@ -138,8 +145,8 @@ test.describe('좁은 화면: 관람 화면', () => {
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
     await page.setViewportSize(PHONES[1])
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
-    await expect(page.locator('.performers-panel')).toContainText(REMOTE_PERFORMER.nickname)
-    await page.getByRole('button', { name: /정보/ }).click()
+    await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
+    await page.getByRole('button', { name: '방 정보' }).click()
     const dialog = page.getByRole('dialog', { name: '방 정보' })
     await expect(dialog).toBeVisible()
     await eachViewport(page, PHONES, async vp => {
@@ -156,9 +163,9 @@ test.describe('좁은 화면: 관람 화면', () => {
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
     await page.setViewportSize({ width: 1024, height: 768 })
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
-    await expect(page.locator('.performers-panel')).toContainText(REMOTE_PERFORMER.nickname)
-    await expect(page.locator('.chat-panel')).toBeVisible()
-    await expect(page.locator('.chat-panel .chat-login-link')).toBeInViewport()
+    await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
+    await expect(page.getByRole('complementary', { name: '채팅' })).toBeVisible()
+    await expect(page.getByRole('complementary', { name: '채팅' }).getByRole('link', { name: '로그인' })).toBeInViewport()
     expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
   })
 })
@@ -311,10 +318,16 @@ test.describe('좁은 화면: 방장 관람자로 내리기 44px (P3-24 후속)'
     await mock.loginAs(ALICE) // ROCK_ROOM의 방장
     await page.setViewportSize(PHONES[0])
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
-    const card = page.locator('.performer-item-wrapper').filter({ hasText: REMOTE_PERFORMER.nickname })
-    await expect(card.getByRole('button', { name: '관람자로 내리기' })).toBeVisible()
-    await eachViewport(page, NARROW, () => expectTouchTargets(card.locator('.performer-demote-btn'), '관람자로 내리기'))
+    const card = page.getByRole('region', { name: '연주자' }).getByRole('listitem').filter({ hasText: REMOTE_PERFORMER.nickname })
+    const menu = card.getByRole('button', { name: `${REMOTE_PERFORMER.nickname} 메뉴` })
+    await expect(menu).toBeVisible()
+    await eachViewport(page, NARROW, () => expectTouchTargets(menu, '연주자 메뉴'))
+    await menu.click()
+    await eachViewport(page, NARROW, () => expectTouchTargets(card.getByRole('button', { name: '관람자로 내리기' }), '관람자로 내리기'))
     await card.getByRole('button', { name: '관람자로 내리기' }).click()
-    await eachViewport(page, NARROW, () => expectTouchTargets(card.locator('.performer-demote-confirm button'), '내리기 확인'))
+    await eachViewport(page, NARROW, async () => {
+      await expectTouchTargets(card.getByRole('alertdialog').getByRole('button'), '내리기 확인')
+      expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
+    })
   })
 })

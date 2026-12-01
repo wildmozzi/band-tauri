@@ -360,7 +360,7 @@ test.describe('미니 플레이어: 소리 상태', () => {
     await trackViewerCloses(page)
     await enterRoom(page, mock)
     await negotiate(page, mock)
-    await expect(page.getByText('● LIVE').first()).toBeVisible()
+    await expect(page.getByTestId('broadcast-status')).toHaveAttribute('data-status', 'live')
 
     await goHome(page)
     await expect(mini(page)).toContainText('LIVE')
@@ -377,16 +377,16 @@ test.describe('미니 플레이어: 소리 상태', () => {
 
   test('음소거는 합주실 마스터와 같은 상태다 (양방향), 볼륨 값은 그대로', async ({ page, mock }) => {
     await enterRoom(page, mock)
-    await page.getByRole('slider', { name: '마스터 볼륨' }).fill('0.4')
+    await page.getByRole('slider', { name: '음량' }).fill('0.4')
     await goHome(page)
     await miniButton(page, '음소거').click()
     await expect(miniButton(page, '음소거 해제')).toBeVisible()
     await expect(page).toHaveURL(HOME) // 버튼은 돌아가기를 일으키지 않는다
 
     await returnByClick(page)
-    const masterUnmute = page.getByTitle('음소거 해제', { exact: true })
+    const masterUnmute = page.getByRole('region', { name: '합주 방송' }).getByRole('button', { name: '음소거', pressed: true })
     await expect(masterUnmute).toBeVisible()
-    await expect(page.getByRole('slider', { name: '마스터 볼륨' })).toHaveValue('0.4')
+    await expect(page.getByRole('slider', { name: '음량' })).toHaveValue('0.4')
     await masterUnmute.click()
     await goHome(page)
     await expect(miniButton(page, '음소거')).toBeVisible()
@@ -600,15 +600,14 @@ test.describe('미니 플레이어: 음소거는 다음 방으로 이어지지 �
   test('마스터 음소거한 채 나가서 다른 방에 들어가면 풀려 있고 볼륨은 그대로', async ({ page, mock }) => {
     mock.signaling.setRoom(POP_ROOM.id, { participants: [REMOTE_PERFORMER] })
     await enterRoom(page, mock)
-    await page.getByRole('slider', { name: '마스터 볼륨' }).fill('0.4')
+    await page.getByRole('slider', { name: '음량' }).fill('0.4')
     await navLink(page, '합주실').click()
     await miniButton(page, '음소거').click()
     await miniButton(page, '합주실 나가기').click()
     await roomCard(page, POP_ROOM.title).click()
     await expect(roomTitle(page, POP_ROOM.title)).toBeVisible()
-    await expect(page.getByTitle('음소거', { exact: true }).first()).toBeVisible()
-    await expect(page.getByTitle('음소거 해제', { exact: true })).toHaveCount(0)
-    await expect(page.getByRole('slider', { name: '마스터 볼륨' })).toHaveValue('0.4')
+    await expect(page.getByRole('region', { name: '합주 방송' }).getByRole('button', { name: '음소거', pressed: false })).toBeVisible()
+    await expect(page.getByRole('slider', { name: '음량' })).toHaveValue('0.4')
   })
 })
 

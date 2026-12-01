@@ -24,29 +24,10 @@ export const RTC_STATUS_TEXT: Record<string, string> = {
   error: '에러',
 }
 
-// 네트워크 품질 아이콘 (관람 방송 채널)
-export const QUALITY_ICONS: Record<string, { icon: string; color: string; label: string }> = {
-  excellent: { icon: '🟢', color: 'var(--success)', label: '최상' },
-  good: { icon: '🟢', color: 'var(--success)', label: '양호' },
-  fair: { icon: '🟡', color: 'var(--warning)', label: '보통' },
-  poor: { icon: '🔴', color: 'var(--error)', label: '불량' },
-  unknown: { icon: '⚪', color: 'var(--gray-400)', label: '측정 중' },
-}
-
 export const PUBLIC_WEB_URL: string | undefined = import.meta.env.VITE_PUBLIC_WEB_URL || undefined
 
 /** 믹서 설정이 아직 없는 채널의 기본값 */
 export const DEFAULT_MIX = { volume: 1, pan: 0, muted: false }
-
-/** 패닝 표시: L50 / R30 / C */
-export function formatPan(pan: number): string {
-  return pan < 0 ? `L${Math.round(Math.abs(pan) * 100)}` : pan > 0 ? `R${Math.round(pan * 100)}` : 'C'
-}
-
-/** 레벨 미터 색 단계 클래스 */
-export function levelClass(level: number): string {
-  return level > 80 ? 'high' : level > 50 ? 'mid' : ''
-}
 
 /** 녹음 시간 m:ss */
 export function formatDuration(seconds: number): string {
@@ -104,4 +85,11 @@ export function instrumentUsage(peerInstruments: Record<string, { instrument: st
 /** 연주자 이름 (닉네임 없으면 "연주자 abcd") */
 export function performerName(nickname: string | null | undefined, peerId: string): string {
   return nickname || `연주자 ${peerId.slice(0, 4)}`
+}
+
+/** 방장 머리글의 요청 버튼 이름: 참여 요청만 있으면 "참여 요청 n", 악기 변경만 있으면 "악기 변경 요청 n", 둘 다면 "요청 n" */
+export function requestsLabel(performRequests: number, instrumentChanges: number): string {
+  if (instrumentChanges === 0) return `참여 요청 ${performRequests}`
+  if (performRequests === 0) return `악기 변경 요청 ${instrumentChanges}`
+  return `요청 ${performRequests + instrumentChanges}`
 }

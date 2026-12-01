@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Slider, UiButton } from '../../../../shared/ui/kit'
-import { LevelMeter } from './LevelMeter'
+import { LevelMeter } from '../LevelMeter'
 import { formatGainDb, formatPanSide } from './mixerModel'
 import styles from './StripParts.module.css'
 

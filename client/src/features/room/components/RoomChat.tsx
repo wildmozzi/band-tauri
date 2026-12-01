@@ -1,6 +1,6 @@
 import { useEffect, useRef, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { IconButton, TextInput, uiFocusRing } from '../../../shared/ui/kit'
+import { IconButton, TextInput, uiFocusRing } from '../../../shared/ui/kit/core'
 import { cx } from '../../../shared/ui/cx'
 import { useAuth } from '../../auth'
 import { useRoomConnection, useRoomChat } from '../state/roomHooks'
@@ -11,7 +11,18 @@ import styles from './RoomChat.module.css'
  * 로그인하지 않은 관람자는 읽기만 한다(P2-14c — 서버가 익명 채팅을 chat-login-required로 거절): 입력창 대신 로그인 안내.
  * 세션 복원 중(loading)에는 입력창을 그대로 둔다(로그인 사용자가 새로고침할 때 안내가 깜박이지 않게 — 서버가 최종 판정)
  */
-export function RoomChat({ draft, onDraftChange, className }: { draft: string; onDraftChange: (text: string) => void; className?: string }) {
+export function RoomChat({
+  draft,
+  onDraftChange,
+  touch,
+  className,
+}: {
+  draft: string
+  onDraftChange: (text: string) => void
+  /** 좁은 화면에서 입력칸·보내기·로그인 링크를 44px로 키운다(웹) */
+  touch?: boolean
+  className?: string
+}) {
   const { clientId, nickname } = useRoomConnection()
   const { chatMessages, chatLoginRequired, sendChatMessage } = useRoomChat()
   const { user, loading } = useAuth()
@@ -49,7 +60,7 @@ export function RoomChat({ draft, onDraftChange, className }: { draft: string; o
       {loginRequired ? (
         <p className={styles.compose} role="note">
           <span className={styles.loginHint}>로그인하면 채팅할 수 있어요</span>
-          <Link to="/auth" className={cx(uiFocusRing, styles.loginLink)}>
+          <Link to="/auth" className={cx(uiFocusRing, styles.loginLink, touch && styles.touchLink)}>
             로그인
           </Link>
         </p>
@@ -62,8 +73,9 @@ export function RoomChat({ draft, onDraftChange, className }: { draft: string; o
             value={draft}
             onChange={(e) => onDraftChange(e.target.value)}
             autoComplete="off"
+            touch={touch}
           />
-          <IconButton type="submit" icon="send" aria-label="전송" variant="secondary" disabled={!draft.trim()} />
+          <IconButton type="submit" icon="send" aria-label="전송" variant="secondary" disabled={!draft.trim()} touch={touch} />
         </form>
       )}
     </aside>

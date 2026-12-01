@@ -134,21 +134,21 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 1366, height: 600
     await page.setViewportSize(viewport)
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
     await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
-    const chat = page.locator('.chat-panel')
-    await expect(chat.getByPlaceholder('메시지 입력...')).toBeInViewport({ ratio: 1 })
+    const chat = page.getByRole('complementary', { name: '채팅' })
+    await expect(chat.getByRole('textbox', { name: '메시지' })).toBeInViewport({ ratio: 1 })
     await expect(chat.getByRole('button', { name: '전송' })).toBeInViewport({ ratio: 1 })
     expect(await page.evaluate(() => window.scrollY)).toBe(0)
   })
 }
 
-// 769~1024px는 예전에 채팅 칸을 숨긴 2열이었다 — 태블릿 관람자가 채팅을 볼 수도 쓸 수도 없어 3열로 바꿨다 (P3-24)
-test('합주실: 769~1024px 3열(연주자|믹서|채팅) 배치도 화면 안에 맞고 채팅 입력이 보인다 (⑨, P3-24)', async ({ page }) => {
+// 769~1024px에서도 채팅 칸이 옆에 보인다 — 예전(채팅을 숨긴 2열)에는 태블릿 관람자가 채팅을 볼 수도 쓸 수도 없었다 (P3-24)
+test('합주실: 769~1024px에서도 내용 | 채팅 두 칸이 화면 안에 맞고 채팅 입력 자리가 보인다 (⑨, P3-24)', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 700 })
   await page.goto(`/rooms/${ROCK_ROOM.id}`)
   await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
-  await expect(page.locator('.chat-panel .chat-login-link')).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole('complementary', { name: '채팅' }).getByRole('link', { name: '로그인' })).toBeInViewport({ ratio: 1 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
-  const overflow = await page.evaluate(() => document.querySelector('.live-room')!.getBoundingClientRect().bottom - window.innerHeight)
+  const overflow = await page.getByRole('complementary', { name: '채팅' }).evaluate((el) => el.getBoundingClientRect().bottom - window.innerHeight)
   expect(overflow).toBeLessThanOrEqual(1)
 })
 
