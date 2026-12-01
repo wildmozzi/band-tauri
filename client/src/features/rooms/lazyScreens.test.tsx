@@ -7,6 +7,8 @@ import { MemoryRouter } from 'react-router-dom'
 
 const h = vi.hoisted(() => ({ fail: true, user: { id: 'u1' } as { id: string } | null, loads: { myRooms: 0, createRoom: 0 } }))
 const chunkError = () => new Error('Failed to fetch dynamically imported module')
+const reloadApp = vi.hoisted(() => vi.fn())
+vi.mock('../../native/reloadApp', () => ({ reloadApp }))
 vi.mock('../auth', () => ({ useAuth: () => ({ user: h.user }) }))
 vi.mock('./queries', () => ({ useRoomsQuery: () => ({ data: [], isLoading: false, isError: false, error: null, refetch: async () => {} }) }))
 vi.mock('./lazyImports', () => ({
@@ -47,6 +49,7 @@ afterEach(() => {
   cleanup()
   vi.useRealTimers()
   vi.restoreAllMocks()
+  reloadApp.mockClear()
 })
 
 describe('미리 받기', () => {
@@ -99,6 +102,21 @@ describe('받기 실패', () => {
     fireEvent.click(button('다시 시도'))
     expect(await screen.findByRole('heading', { name: '새 합주실 만들기' })).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('거듭 실패', () => {
+  it.each([
+    ['내 합주실', () => { showRooms(); fireEvent.click(button('내 합주실')) }],
+    ['방 만들기', () => { render(<CreateRoom />) }],
+  ])('%s: 처음에는 다시 시도만, 또 실패하면 새로고침도 준다', async (_name, open) => {
+    open()
+    await screen.findByRole('alert')
+    expect(screen.queryByRole('button', { name: '새로고침' })).toBeNull()
+    fireEvent.click(button('다시 시도'))
+    fireEvent.click(await screen.findByRole('button', { name: '새로고침' }))
+    expect(reloadApp).toHaveBeenCalledTimes(1)
+    expect(button('다시 시도')).toBeTruthy()
   })
 })
 

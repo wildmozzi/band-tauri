@@ -21,6 +21,11 @@ export function setUpdaterInRoom(next: boolean): void {
   sink?.(next)
 }
 
+/** 합주실에 들어가 있는가(미니 플레이어 포함) */
+export function isInRoom(): boolean {
+  return inRoom
+}
+
 /** 업데이트 본체가 로드될 때 한 번 부른다 — 지금까지의 값을 즉시 넘기고 이후 변경을 받는다. */
 export function bindUpdaterInRoom(fn: (inRoom: boolean) => void): void {
   sink = fn

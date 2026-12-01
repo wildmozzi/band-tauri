@@ -6,6 +6,7 @@ import fs from 'fs'
 import { fileURLToPath } from 'url'
 import { bandServerProxy } from './vite/bandServerProxy'
 import { SUPABASE_SLIM_ALIAS, supabaseSlimModules } from './vite/supabaseSlim'
+import { LAZY_CHUNK_BUILD, recoverLazyCss } from './vite/lazyChunks'
 import { BROWSER_TARGET } from './vite/browserTargets'
 import { uiFonts } from './vite/uiFonts'
 
@@ -19,7 +20,7 @@ const hasLocalCert = fs.existsSync(keyPath) && fs.existsSync(certPath)
 
 // 개발 실행에서 VITE_*_URL=auto면 앱이 이 개발 서버의 /__band_server/... 로 서버에 붙는다(P1-12b, vite/bandServerProxy)
 const serverDir = fileURLToPath(new URL('../server', import.meta.url))
-const plugins: PluginOption[] = [react(), bandServerProxy(serverDir), uiFonts(), supabaseSlimModules()]
+const plugins: PluginOption[] = [react(), bandServerProxy(serverDir), uiFonts(), supabaseSlimModules(), recoverLazyCss()]
 if (!hasLocalCert) plugins.push(basicSsl())
 
 // https://vitejs.dev/config/
@@ -28,7 +29,7 @@ export default defineConfig({
   // supabase-js의 storage·functions를 빈 구현으로(첫 묶음 축소, vite/supabaseSlim.ts). 테스트(vitest)도 같은 별칭
   resolve: { alias: SUPABASE_SLIM_ALIAS },
   // 브라우저 지원 하한(vite 5 기본값과 같게, vite/browserTargets.ts). CSS도 같은 하한으로 변환
-  build: { target: BROWSER_TARGET, cssTarget: BROWSER_TARGET },
+  build: { target: BROWSER_TARGET, cssTarget: BROWSER_TARGET, ...LAZY_CHUNK_BUILD },
   // vitest는 node_modules를 변환 없이 불러와 위 별칭이 supabase-js 안쪽 import에 안 걸린다 — supabase-js만 변환해 번들과 같게
   test: { server: { deps: { inline: ['@supabase/supabase-js'] } } },
   server: {

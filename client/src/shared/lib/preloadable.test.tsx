@@ -72,6 +72,44 @@ describe('preloadableModule — 받기 실패·다시 시도 (#221 리뷰 M-1)',
     error.mockRestore()
   })
 
+  it('거듭 실패하면 안내에 repeated로 알린다(조용한 미리 받기도 센다). 한 번 받으면 처음부터 센다', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let fail = true
+    const load = vi.fn(async () => {
+      if (fail) throw new Error('청크 없음')
+      return { Hello }
+    })
+    const m = preloadableModule(load)
+    const Comp = m.component('Hello', { renderError: ({ retry, repeated }) => <button onClick={retry}>{repeated ? '거듭' : '처음'}</button> })
+    const first = render(<Comp name="A" />)
+    fireEvent.click(await screen.findByText('처음'))
+    expect(await screen.findByText('거듭')).toBeTruthy()
+    first.unmount()
+
+    // 새로 열어도 이어서 센다
+    const second = render(<Comp name="B" />)
+    fireEvent.click(await screen.findByText('거듭'))
+    await screen.findByText('거듭')
+    expect(load).toHaveBeenCalledTimes(4)
+    fail = false
+    fireEvent.click(screen.getByText('거듭'))
+    expect(await screen.findByText('안녕 B')).toBeTruthy()
+    second.unmount()
+    error.mockRestore()
+  })
+
+  it('조용한 미리 받기가 실패한 뒤 그릴 때 또 실패하면 처음부터 repeated다', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const m = preloadableModule<{ Hello: typeof Hello }>(async () => {
+      throw new Error('청크 없음')
+    })
+    await m.preload().catch(() => {})
+    const Comp = m.component('Hello', { renderError: ({ repeated }) => <p>{repeated ? '거듭' : '처음'}</p> })
+    render(<Comp name="A" />)
+    expect(await screen.findByText('거듭')).toBeTruthy()
+    error.mockRestore()
+  })
+
   it('지연으로 그린 인스턴스는 받은 뒤 부모가 다시 그려도 리마운트되지 않는다(지역 상태 유지, 리뷰 L-1)', async () => {
     let mounts = 0
     function Counter() {

@@ -387,7 +387,7 @@ test.describe('지연 조각 받기 실패 (실제 화면)', () => {
     await mock.loginAs(ALICE)
   })
 
-  test('내 합주실: 목록은 그대로이고 안내에서 다시 시도하면 열린다(webkit은 닫기까지)', async ({ page, browserName }) => {
+  test('내 합주실: 목록은 그대로이고 안내에서 다시 시도하면 열린다', async ({ page }) => {
     let block = true
     await page.route(/\/assets\/MyRooms-[^/]+\.js$/, (route) => (block ? route.abort() : route.continue()))
     await page.setViewportSize(PHONE)
@@ -399,14 +399,6 @@ test.describe('지연 조각 받기 실패 (실제 화면)', () => {
     block = false
     const retry = page.getByRole('alert').getByRole('button', { name: '다시 시도' })
     await retry.click()
-    if (browserName === 'webkit') {
-      // Playwright WebKit은 받지 못한 모듈을 기억해 같은 주소를 다시 받지 않는다(실기기 Safari는 확인 전) — 안내와 화면이 그대로이고 닫을 수 있는지만 본다
-      await expect(retry).toBeVisible()
-      await expect(roomRow(page, ROCK_ROOM.title)).toBeVisible()
-      await page.getByRole('alert').getByRole('button', { name: '닫기' }).click()
-      await expect(page.getByRole('alert')).toHaveCount(0)
-      return
-    }
     await expect(myRooms(page).getByRole('heading', { level: 3, name: ROCK_ROOM.title })).toBeVisible()
   })
 
