@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
+import { roomKeys } from '../../rooms'
 // 화면은 앱과 같은 지연 묶음에서 받는다 — 여기서 정적으로 import하면 화면 코드가 웹 첫 화면과 함께 쓰는 묶음으로 올라간다(e2e/bundle-budget)
 import { DesktopRoom } from '../components/desktop/desktopRoomLoader'
 import { FloatingMiniPlayer } from '../components/FloatingMiniPlayer'
@@ -96,10 +98,13 @@ export function RoomPreview() {
   const theme = THEMES.find((t) => t === params.get('theme')) ?? 'dark'
   const dialog = DIALOGS.find((x) => x === params.get('dialog'))
   const isHost = view === 'performer' || view === 'web-host'
+  const qc = useQueryClient()
   const runtime = useMemo<RoomRuntime>(() => {
+    // 미니 플레이어의 방 이름은 방 상세 캐시에서 온다
+    qc.setQueryData(roomKeys.detail(PREVIEW_ROOM.id), PREVIEW_ROOM)
     const store = new RoomSessionStore(previewRoomState(view))
     return { store, actions: previewActions(store) }
-  }, [view])
+  }, [view, qc])
 
   return (
     <div data-theme={theme} data-testid="room-preview">

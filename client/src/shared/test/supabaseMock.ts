@@ -7,7 +7,7 @@ export type Call = { table: string; chain: [string, unknown[]][] }
 export function createSupabaseMock() {
   const results = new Map<string, MockResult | ((call: Call) => MockResult)>()
   const calls: Call[] = []
-  const channelHandlers: (() => void)[] = []
+  const channelHandlers: ((payload: { new: object }) => void)[] = []
 
   function builder(table: string) {
     const call: Call = { table, chain: [] }
@@ -29,7 +29,7 @@ export function createSupabaseMock() {
   }
 
   const channel = {
-    on: vi.fn((_e: string, _f: unknown, cb: () => void) => {
+    on: vi.fn((_e: string, _f: unknown, cb: (payload: { new: object }) => void) => {
       channelHandlers.push(cb)
       return channel
     }),
@@ -57,9 +57,9 @@ export function createSupabaseMock() {
     setResult(table: string, r: MockResult | ((call: Call) => MockResult)) {
       results.set(table, r)
     },
-    /** 실시간 변경 이벤트 발생 */
-    emitChange() {
-      channelHandlers.forEach(cb => cb())
+    /** 실시간 변경 이벤트 발생. changed는 바뀐 뒤의 행(삭제면 빈 객체) */
+    emitChange(changed: object = {}) {
+      channelHandlers.forEach(cb => cb({ new: changed }))
     },
     reset() {
       results.clear()

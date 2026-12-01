@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { argsOf, createSupabaseMock } from '../../shared/test/supabaseMock'
 import { createQueryWrapper } from '../../shared/test/queryWrapper'
-import type { DbRoom } from './roomModel'
+import type { DbRoom, DetailRoom } from './roomModel'
 
 const sb = vi.hoisted(() => ({ mock: null as ReturnType<typeof createSupabaseMock> | null }))
 vi.mock('../../shared/lib/supabaseClient', async () => {
@@ -12,8 +12,9 @@ vi.mock('../../shared/lib/supabaseClient', async () => {
   return { supabase: sb.mock.client, isSupabaseConfigured: () => true }
 })
 
+import { useRoomEditor } from './useRoomEditor'
 import { useMyRooms } from './useMyRooms'
-import { roomKeys, useDeleteRoomMutation, useMyRoomsQuery, useRoomsQuery, useUpdateRoomMutation } from './queries'
+import { roomKeys, roomsApi, useDeleteRoomMutation, useMyRoomsQuery, useRoomsQuery, useRoomTitle, useUpdateRoomMutation } from './queries'
 
 const room = (id: string, over: Partial<DbRoom> = {}): DbRoom => ({
   id, title: id, description: null, host_id: 'u1', max_participants: 4, current_participants: 0,
@@ -23,6 +24,81 @@ const room = (id: string, over: Partial<DbRoom> = {}): DbRoom => ({
 afterEach(() => {
   sb.mock!.reset()
   vi.clearAllMocks()
+})
+
+describe('방 이름 (useRoomTitle — 미니 플레이어)', () => {
+  const detail = (id: string, title: string): DetailRoom => ({ ...room(id, { title }), genre: null, tags: [], free_join: true, instrument_slots: [] } as DetailRoom)
+
+  it('방 화면이 받아 둔 이름을 다시 조회하지 않고 쓴다. 방 id가 없으면 null이고 조회하지 않는다', async () => {
+    const { wrapper, client } = createQueryWrapper()
+    client.setQueryData(roomKeys.detail('r1'), detail('r1', '금요일 밤 잼'))
+    const { result, rerender } = renderHook(({ id }: { id?: string }) => useRoomTitle(id), { wrapper, initialProps: { id: undefined as string | undefined } })
+    expect(result.current).toBeNull()
+    rerender({ id: 'r1' })
+    expect(result.current).toBe('금요일 밤 잼')
+    expect(client.isFetching()).toBe(0)
+  })
+
+  it('목록의 실시간 알림: 지금 방의 새 이름은 알림에 실린 값으로 따라가고, 어느 방이 바뀌어도 상세를 다시 읽지 않는다', async () => {
+    sb.mock!.setResult('rooms', { data: [] })
+    const { wrapper, client } = createQueryWrapper()
+    client.setQueryData(roomKeys.detail('r1'), detail('r1', '옛 이름'))
+    const read = vi.spyOn(roomsApi, 'getRoomDetail').mockImplementation(async (id) => detail(id, '서버 이름'))
+    try {
+      const { result } = renderHook(() => { useRoomsQuery(); return useRoomTitle('r1') }, { wrapper })
+      await waitFor(() => expect(client.isFetching()).toBe(0))
+
+      const lists = () => sb.mock!.calls.filter(c => c.table === 'rooms').length
+      const before = lists()
+      for (let i = 0; i < 5; i++) await act(async () => sb.mock!.emitChange(room('other', { title: '다른 방', current_participants: i })))
+      await waitFor(() => expect(lists()).toBeGreaterThan(before)) // 양성 대조: 목록은 다시 읽는다
+      expect(result.current).toBe('옛 이름')
+
+      await act(async () => sb.mock!.emitChange(room('r1', { title: '새 이름' })))
+      await waitFor(() => expect(result.current).toBe('새 이름'))
+      await act(async () => sb.mock!.emitChange()) // 삭제 알림(행 없음)
+      expect(result.current).toBe('새 이름')
+      await waitFor(() => expect(client.isFetching()).toBe(0))
+      expect(read).not.toHaveBeenCalled()
+      // 다음에 새로 볼 때 다시 읽게 stale 표시는 남는다
+      expect(client.getQueryState(roomKeys.detail('r1'))?.isInvalidated).toBe(true)
+    } finally {
+      read.mockRestore()
+    }
+  })
+
+  it('조회 수: 받아 둔 값이 새것이면 계속 보고 있어도 0건, 30초 넘었으면 보기 시작할 때 1건', async () => {
+    vi.useFakeTimers()
+    const read = vi.spyOn(roomsApi, 'getRoomDetail').mockImplementation(async (id) => detail(id, '서버 이름'))
+    try {
+      const { wrapper, client } = createQueryWrapper()
+      client.setQueryData(roomKeys.detail('r1'), detail('r1', '옛 이름'))
+      const first = renderHook(() => useRoomTitle('r1'), { wrapper })
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000) })
+      expect(read).toHaveBeenCalledTimes(0)
+      expect(first.result.current).toBe('옛 이름')
+      first.unmount()
+      const second = renderHook(() => useRoomTitle('r1'), { wrapper })
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000) })
+      expect(read).toHaveBeenCalledTimes(1)
+      expect(second.result.current).toBe('서버 이름')
+    } finally {
+      read.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('내 합주실 설정에서 이름을 바꾸면 저장 뒤 바로 따라간다', async () => {
+    sb.mock!.setResult('rooms', { data: null })
+    const { wrapper, client } = createQueryWrapper()
+    client.setQueryData(roomKeys.detail('r1'), detail('r1', '옛 이름'))
+    const { result } = renderHook(() => ({ editor: useRoomEditor('u1', () => {}), title: useRoomTitle('r1') }), { wrapper })
+    act(() => result.current.editor.openEditor(room('r1', { title: '옛 이름' })))
+    act(() => result.current.editor.setEditTitle('새 이름'))
+    expect(result.current.title).toBe('옛 이름')
+    await act(() => result.current.editor.handleSave())
+    await waitFor(() => expect(result.current.title).toBe('새 이름'))
+  })
 })
 
 describe('rooms queries', () => {

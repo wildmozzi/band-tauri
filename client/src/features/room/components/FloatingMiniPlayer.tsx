@@ -1,9 +1,9 @@
-import { useEffect, type MouseEvent } from 'react'
+import { useEffect, useId, type MouseEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Icon, IconButton, loadUiFonts, StatusDot, uiFocusRing, uiText } from '../../../shared/ui/kit/core'
 import { cx } from '../../../shared/ui/cx'
 import { useRoomConnection, useRoomPerform, useRoomMixer, useMiniPlayer, useReconnectBanner, type ReconnectBannerKind, type RtcStatus } from '../state/roomHooks'
-import { describeJoinError, type JoinError } from '../../rooms'
+import { describeJoinError, useRoomTitle, type JoinError } from '../../rooms'
 import { RTC_STATUS_TEXT } from '../roomDetailModel'
 import styles from './FloatingMiniPlayer.module.css'
 
@@ -37,7 +37,7 @@ function joinErrorSignal(e: JoinError): MiniSignal {
 }
 
 /**
- * 미니 플레이어: 합주실에서 다른 화면으로 나가 있는 동안 화면 오른쪽 아래에 떠서 세션이 이어지고 있음을 보이고(수신 상태·인원),
+ * 미니 플레이어: 합주실에서 다른 화면으로 나가 있는 동안 화면 오른쪽 아래에 떠서 어느 방의 세션이 이어지고 있는지 보이고(방 이름·수신 상태·인원),
  * 음소거·모니터(연주 중)·나가기를 할 수 있다. 빈 곳을 누르거나 "합주실로 돌아가기"로 돌아간다.
  * 휴대폰(폭 480px 이하)에서는 화면 아래에 가로로 꽉 차고 버튼이 44px이다. 업데이트 알림이 떠 있으면 그 위로 올라간다(--ui-bottom-notice).
  */
@@ -50,6 +50,9 @@ export function FloatingMiniPlayer() {
   // 시그널링 재연결 중·포기·밀려남 (P1-15b). 클릭하면 합주실로 돌아가 띠에서 자세한 안내와 "다시 입장"을 본다
   const { kind: signalBanner } = useReconnectBanner()
   const shown = isMiniPlayerMode && !!currentRoomId
+  // 세션 저장소가 아니라 방 화면과 같은 방 상세 캐시에서 읽는다(방 화면이 받아 둔 값, 이름 변경이 그대로 온다)
+  const roomTitle = useRoomTitle(shown ? currentRoomId : undefined)
+  const titleId = useId()
   // 새 부품 글꼴은 처음 보일 때 받기 시작한다(kit/core는 스스로 받지 않는다)
   useEffect(() => {
     if (shown) void loadUiFonts()
@@ -88,28 +91,36 @@ export function FloatingMiniPlayer() {
   return (
     // 이름 있는 영역. 빈 곳 클릭은 마우스용 지름길이고, 키보드·스크린리더는 아래 "합주실로 돌아가기" 버튼을 쓴다
     <section className={cx(uiText, styles.mini)} aria-label="미니 플레이어" onClick={handleReturnToRoom}>
-      {/* 상태와 인원은 한 덩이다 — 좁으면 이 안에서 줄을 바꾸고, 버튼은 늘 오른쪽 한 줄에 있다 */}
+      {/* 방 이름·상태·인원은 한 덩이다 — 좁으면 이 안에서 줄을 바꾸고, 버튼은 늘 오른쪽 한 줄에 있다 */}
       <div className={styles.info}>
-        <div className={styles.status}>
-          <span data-status={rtcStatus} title={rtcStatus === 'error' ? (rtcError ?? undefined) : undefined}>
-            <StatusDot status={RTC_DOT[rtcStatus]}>{RTC_STATUS_TEXT[rtcStatus]}</StatusDot>
-          </span>
-          {signal && (
-            <span className={styles.signal} role={signal.role} title={signal.title} data-kind={signal.kind}>
-              <StatusDot status={signal.kind === 'reconnecting' ? 'warn' : 'bad'}>{signal.label}</StatusDot>
+        {/* 길면 화면에서만 말줄임한다 — 글 자체와 도움말은 전체 이름이다 */}
+        {roomTitle && (
+          <div id={titleId} className={styles.title} title={roomTitle}>
+            {roomTitle}
+          </div>
+        )}
+        <div className={styles.line}>
+          <div className={styles.status}>
+            <span data-status={rtcStatus} title={rtcStatus === 'error' ? (rtcError ?? undefined) : undefined}>
+              <StatusDot status={RTC_DOT[rtcStatus]}>{RTC_STATUS_TEXT[rtcStatus]}</StatusDot>
             </span>
-          )}
-        </div>
+            {signal && (
+              <span className={styles.signal} role={signal.role} title={signal.title} data-kind={signal.kind}>
+                <StatusDot status={signal.kind === 'reconnecting' ? 'warn' : 'bad'}>{signal.label}</StatusDot>
+              </span>
+            )}
+          </div>
 
-        <div className={styles.counts}>
-          <span className={styles.count} title={`연주자 ${performerCount}명`}>
-            <Icon name="mic" label="연주자" />
-            {performerCount}
-          </span>
-          <span className={styles.count} title={`방에 있는 사람 ${peers.length + 1}명`}>
-            <Icon name="users" label="방에 있는 사람" />
-            {peers.length + 1}
-          </span>
+          <div className={styles.counts}>
+            <span className={styles.count} title={`연주자 ${performerCount}명`}>
+              <Icon name="mic" label="연주자" />
+              {performerCount}
+            </span>
+            <span className={styles.count} title={`방에 있는 사람 ${peers.length + 1}명`}>
+              <Icon name="users" label="방에 있는 사람" />
+              {peers.length + 1}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -130,7 +141,7 @@ export function FloatingMiniPlayer() {
       </div>
 
       {/* 돌아가기: 마우스를 올리거나 포커스가 오면 보인다 (클릭은 바깥 영역으로 올라가 한 번만 처리된다) */}
-      <button type="button" className={cx(uiFocusRing, styles.hint)}>
+      <button type="button" className={cx(uiFocusRing, styles.hint)} aria-describedby={roomTitle ? titleId : undefined}>
         합주실로 돌아가기
       </button>
     </section>
