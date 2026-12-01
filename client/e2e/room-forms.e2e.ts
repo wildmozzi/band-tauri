@@ -107,8 +107,9 @@ test.describe('모양 (미리보기)', () => {
       if (create === 'fails') await expect(page.getByRole('alert')).toBeVisible()
       await expect(page.getByRole('button', { name, exact: true })).toBeVisible()
       await settle(page)
-      const form = page.locator('form')
-      await expect(form).toHaveScreenshot(`create-room-${create}-dark-pc.png`, SHOT)
+      // 버튼 줄이 보이는 자리(화면 맨 아래)로 찍는다
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+      await expect(page).toHaveScreenshot(`create-room-${create}-dark-pc.png`, SHOT)
     }
   })
 
