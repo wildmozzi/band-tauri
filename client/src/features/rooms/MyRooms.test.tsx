@@ -315,6 +315,44 @@ describe('방 설정', () => {
     expect(alert.mock.calls).toEqual([['방 설정 저장에 실패했습니다.']])
   })
 
+  it('저장하는 동안에는 그 방의 설정을 다시 열 수 없고(다른 방은 열린다), 끝나면 저장한 값으로 열린다', async () => {
+    let finish!: () => void
+    vi.spyOn(roomsApi, 'updateRoom').mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+    show()
+    const form = await openEditor('금요일 잼')
+    fireEvent.change(form.getByRole('textbox', { name: '방 제목 (필수)' }), { target: { value: '토요일 잼' } })
+    fireEvent.click(form.getByRole('button', { name: '저장' }))
+    fireEvent.click(form.getByRole('button', { name: '닫기' }))
+    expect((rowButton('금요일 잼', '저장 중...') as HTMLButtonElement).disabled).toBe(true)
+    expect((rowButton('비밀 연습실', '설정') as HTMLButtonElement).disabled).toBe(false)
+    await act(async () => finish())
+    await waitFor(() => expect(titles()).toContain('토요일 잼'))
+    await waitFor(() => expect((rowButton('토요일 잼', '설정') as HTMLButtonElement).disabled).toBe(false))
+    const again = await openEditor('토요일 잼')
+    expect((again.getByRole('textbox', { name: '방 제목 (필수)' }) as HTMLInputElement).value).toBe('토요일 잼')
+  })
+
+  it('저장하는 동안 내 합주실을 닫았다 다시 열어도 저장 전 목록으로 덮이지 않는다', async () => {
+    let finish!: () => void
+    vi.spyOn(roomsApi, 'updateRoom').mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+    const first = show()
+    const form = await openEditor('금요일 잼')
+    fireEvent.change(form.getByRole('textbox', { name: '방 제목 (필수)' }), { target: { value: '토요일 잼' } })
+    fireEvent.click(form.getByRole('button', { name: '저장' }))
+    first.unmount()
+
+    // 다시 열어 시작한 조회는 저장 전 목록을 들고 늦게 온다
+    let late!: (rooms: DbRoom[]) => void
+    const list = vi.spyOn(roomsApi, 'listMyRooms').mockReturnValueOnce(new Promise((resolve) => (late = resolve)))
+    show()
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1))
+    list.mockResolvedValue([{ ...JAM, title: '토요일 잼' }, SECRET])
+    await act(async () => finish())
+    await act(async () => late([JAM, SECRET]))
+    await waitFor(() => expect(titles()).toEqual(['토요일 잼', '비밀 연습실']))
+    expect(list).toHaveBeenCalledTimes(2)
+  })
+
   it('기본 선택지에 없는 정원(3명)도 그 값으로 보이고 저장된다', async () => {
     rows = [{ ...JAM, max_participants: 3 }]
     show()

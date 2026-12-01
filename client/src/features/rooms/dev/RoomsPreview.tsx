@@ -51,7 +51,7 @@ export function CreateRoomPreview({ fails }: { fails: boolean }) {
 /** 내 합주실 대화상자. 설정·삭제·닫기는 아무 일도 하지 않는다 */
 export function MyRoomsPreview({ list }: { list: PreviewList }) {
   const state = list === 'loading' || list === 'error' ? ({ status: list } as const) : ({ status: 'ready', rooms: list === 'empty' ? [] : PREVIEW_MY_ROOMS } as const)
-  return <MyRoomsDialog list={state} onRetry={nothing} onClose={nothing} onCreateRoom={nothing} onEdit={nothing} onDelete={nothing} />
+  return <MyRoomsDialog list={state} savingRoomIds={[]} onRetry={nothing} onClose={nothing} onCreateRoom={nothing} onEdit={nothing} onDelete={nothing} />
 }
 
 /** 내 합주실에서 여는 방 설정. 입력과 검사는 실제 그대로이고 저장은 하지 않는다(사용자가 없다) */

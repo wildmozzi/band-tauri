@@ -29,10 +29,13 @@ export function useRoomSettingsForm(room: DetailRoom | null, roomId: string | un
   const openRoomSettings = () => {
     if (!room) return
     openings.current += 1
-    fields.reset(roomEditFieldsOf(room))
-    setEditIsPrivate(room.is_private === true)
-    setEditPasswordMode('keep')
-    setEditPassword('')
+    // 저장하는 동안 다시 열면 저장하고 있는 값 그대로 이어서 연다 — 저장 전 값으로 채우면 다음 저장이 방금 저장을 되돌린다
+    if (!settingsSaving) {
+      fields.reset(roomEditFieldsOf(room))
+      setEditIsPrivate(room.is_private === true)
+      setEditPasswordMode('keep')
+      setEditPassword('')
+    }
     setShowRoomSettings(true)
   }
 

@@ -9,6 +9,8 @@ import styles from './MyRoomsDialog.module.css'
 
 export interface MyRoomsDialogProps {
   list: MyRoomsState
+  /** 설정을 저장하고 있는 방 — 끝날 때까지 다시 열 수 없다 */
+  savingRoomIds: readonly string[]
   /** 목록 불러오기 다시 시도 */
   onRetry: () => void
   onClose: () => void
@@ -18,7 +20,7 @@ export interface MyRoomsDialogProps {
 }
 
 /** "내가 만든 합주실" 대화상자의 모양: 방마다 입장·설정·삭제(불러오는 중·실패·빈 목록 포함). 그리기만 한다 — 데이터는 MyRooms가 넘긴다 */
-export function MyRoomsDialog({ list, onRetry, onClose, onCreateRoom, onEdit, onDelete }: MyRoomsDialogProps) {
+export function MyRoomsDialog({ list, savingRoomIds, onRetry, onClose, onCreateRoom, onEdit, onDelete }: MyRoomsDialogProps) {
   const { expandedTags, toggleTagsExpanded } = useExpandedTags()
 
   return (
@@ -85,8 +87,8 @@ export function MyRoomsDialog({ list, onRetry, onClose, onCreateRoom, onEdit, on
                 <Link to={`/rooms/${room.id}`} className={uiButtonClass({ touch: true }, styles.action)} onClick={onClose}>
                   입장
                 </Link>
-                <UiButton touch variant="ghost" className={styles.action} onClick={() => onEdit(room)}>
-                  설정
+                <UiButton touch variant="ghost" className={styles.action} disabled={savingRoomIds.includes(room.id)} onClick={() => onEdit(room)}>
+                  {savingRoomIds.includes(room.id) ? '저장 중...' : '설정'}
                 </UiButton>
                 <UiButton touch variant="ghost" className={styles.action} onClick={() => onDelete(room.id)}>
                   삭제

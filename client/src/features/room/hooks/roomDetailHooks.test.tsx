@@ -351,6 +351,8 @@ describe('useRoomSettingsForm', () => {
 
     act(() => result.current.openRoomSettings())
     act(() => {
+      result.current.fields.set({ title: '새 제목' })
+      result.current.setEditIsPrivate(true)
       result.current.setEditPasswordMode('set')
       result.current.setEditPassword('secret12')
     })
@@ -358,12 +360,17 @@ describe('useRoomSettingsForm', () => {
     await act(async () => { saving = result.current.handleSaveRoomSettings() })
     act(() => result.current.closeRoomSettings())
     act(() => result.current.openRoomSettings())
+    const reopened = () => ({ title: result.current.fields.values.title, isPrivate: result.current.editIsPrivate, mode: result.current.editPasswordMode, password: result.current.editPassword })
+    const savedValues = { title: '새 제목', isPrivate: true, mode: 'set', password: 'secret12' }
+    // 저장 전 값으로 되돌아가지 않는다(다음 저장이 방금 저장을 되돌리지 않게)
+    expect(reopened()).toEqual(savedValues)
     await act(async () => {
       finish()
       await saving
     })
     expect(result.current.showRoomSettings).toBe(true)
     expect(result.current.settingsSaving).toBe(false)
+    expect(reopened()).toEqual(savedValues)
   })
 
   it('잘못된 비밀번호면 저장하지 않고 알린다', async () => {
