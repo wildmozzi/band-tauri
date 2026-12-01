@@ -21,8 +21,11 @@ const mini = (page: Page) => page.getByRole('region', { name: '미니 플레이�
 async function openPreview(page: Page, query: string, ready: Locator) {
   await page.goto(`/dev/room?${query}`)
   await expect(ready).toBeVisible()
+  // 방 설정은 열린 직후에 지금 방의 값으로 채워진다 — 채워진 글자의 글꼴 조각까지 받은 뒤에 찍는다(CI에서 한 번 흔들렸다)
+  if (query.includes('dialog=settings')) await expect(page.getByLabel('방 제목 (필수)')).not.toHaveValue('')
   await page.evaluate(() => document.fonts.ready)
   await page.waitForLoadState('networkidle')
+  await page.evaluate(() => document.fonts.ready)
 }
 
 /** 보이는 요소 모두가 44×44 이상인지 */
