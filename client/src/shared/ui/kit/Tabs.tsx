@@ -1,5 +1,7 @@
 import { useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { cx } from '../cx'
+import base from './base.module.css'
+import styles from './Tabs.module.css'
 
 export interface TabItem<Id extends string = string> {
   id: Id
@@ -48,7 +50,7 @@ export function Tabs<Id extends string>({ idBase, label, items, value, onChange,
   }
 
   return (
-    <div ref={listRef} role="tablist" aria-label={label} className={cx('ui-tabs', className)} onKeyDown={onKeyDown}>
+    <div ref={listRef} role="tablist" aria-label={label} className={cx(styles.list, className)} onKeyDown={onKeyDown}>
       {items.map((t) => (
         <button
           key={t.id}
@@ -59,7 +61,7 @@ export function Tabs<Id extends string>({ idBase, label, items, value, onChange,
           aria-controls={t.id === value ? panelId(idBase, t.id) : undefined}
           tabIndex={t.id === entry ? 0 : -1}
           disabled={t.disabled}
-          className="ui-tab"
+          className={cx(base.text, base.focusRing, styles.tab)}
           onClick={() => {
             if (t.id !== value) onChange(t.id)
           }}
@@ -88,7 +90,7 @@ export function TabPanel({ idBase, tab, focusable = false, children, className }
       id={panelId(idBase, tab)}
       aria-labelledby={tabId(idBase, tab)}
       tabIndex={focusable ? 0 : undefined}
-      className={cx('ui-tabpanel', className)}
+      className={cx(base.text, base.focusRing, className)}
     >
       {children}
     </div>

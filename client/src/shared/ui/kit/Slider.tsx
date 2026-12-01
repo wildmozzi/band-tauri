@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react'
 import { cx } from '../cx'
+import styles from './Slider.module.css'
 
 export interface SliderProps {
   /** 이름(aria-label) */
@@ -45,17 +46,17 @@ export function Slider({
   return (
     <span
       className={cx(
-        'ui-slider',
-        `ui-slider--${orientation}`,
-        orientation === 'horizontal' ? `ui-slider--${cap}` : undefined,
-        `ui-slider--${tone}`,
+        styles.slider,
+        styles[orientation],
+        orientation === 'horizontal' && cap === 'bar' && styles.barCap,
+        tone === 'neutral' && styles.neutral,
         className,
       )}
       style={{ '--ui-slider-ratio': ratio } as CSSProperties}
     >
       <input
         type="range"
-        className="ui-slider__input"
+        className={styles.input}
         aria-label={label}
         aria-valuetext={valueText}
         aria-orientation={orientation}
@@ -66,10 +67,10 @@ export function Slider({
         disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
       />
-      <span className="ui-slider__track" aria-hidden="true">
-        <span className="ui-slider__fill" />
+      <span className={styles.track} data-part="track" aria-hidden="true">
+        <span className={styles.fill} data-part="fill" />
       </span>
-      <span className="ui-slider__cap" aria-hidden="true" />
+      <span className={styles.cap} data-part="cap" aria-hidden="true" />
     </span>
   )
 }

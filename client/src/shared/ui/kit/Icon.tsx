@@ -1,5 +1,6 @@
 import { cx } from '../cx'
 import { ICON_PATHS, type IconName } from './iconPaths'
+import styles from './Icon.module.css'
 
 export interface IconProps {
   name: IconName
@@ -13,7 +14,7 @@ export interface IconProps {
 export function Icon({ name, size = 16, label, className }: IconProps) {
   return (
     <svg
-      className={cx('ui-icon', className)}
+      className={cx(styles.icon, className)}
       width={size}
       height={size}
       viewBox="0 0 20 20"

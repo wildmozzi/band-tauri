@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 import { cx } from '../cx'
+import base from './base.module.css'
+import styles from './StatusDot.module.css'
 
 interface Base {
   status: 'ok' | 'warn' | 'bad'
@@ -10,8 +12,8 @@ export type StatusDotProps = Base & ({ children: ReactNode; label?: undefined } 
 
 export function StatusDot({ status, children, label, className }: StatusDotProps) {
   return (
-    <span className={cx('ui-status', className)} role={label ? 'img' : undefined} aria-label={label}>
-      <span className={cx('ui-status__dot', `ui-status__dot--${status}`)} aria-hidden="true" />
+    <span className={cx(base.text, styles.status, className)} role={label ? 'img' : undefined} aria-label={label}>
+      <span className={cx(styles.dot, status !== 'ok' && styles[status])} data-status={status} aria-hidden="true" />
       {children}
     </span>
   )

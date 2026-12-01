@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
 import { cx } from '../cx'
 import { Icon } from './Icon'
+import base from './base.module.css'
+import styles from './Checkbox.module.css'
 
 export interface CheckboxProps {
   checked: boolean
@@ -13,16 +15,16 @@ export interface CheckboxProps {
 
 export function Checkbox({ checked, onChange, children, disabled, className }: CheckboxProps) {
   return (
-    <label className={cx('ui-checkbox', disabled && 'ui-checkbox--disabled', className)}>
+    <label className={cx(base.text, styles.checkbox, disabled && styles.disabled, className)}>
       <input
         type="checkbox"
-        className="ui-checkbox__input"
+        className={styles.input}
         checked={checked}
         disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
       />
-      <span className="ui-checkbox__box" aria-hidden="true">
-        <Icon name="check" />
+      <span className={styles.box} aria-hidden="true">
+        <Icon name="check" className={styles.check} />
       </span>
       <span>{children}</span>
     </label>

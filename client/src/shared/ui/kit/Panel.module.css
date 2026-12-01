@@ -1,0 +1,27 @@
+.panel {
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+}
+
+.raised {
+  border-color: var(--ui-edge);
+  background: var(--ui-raised);
+}
+
+.bg {
+  background: var(--ui-bg);
+}
+
+.rounded {
+  border-radius: var(--ui-radius-lg);
+}
+
+.padSm {
+  padding: 10px 12px;
+}
+
+.padMd {
+  padding: 18px 20px;
+}

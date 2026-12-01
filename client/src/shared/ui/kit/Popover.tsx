@@ -10,6 +10,8 @@ import {
   type RefObject,
 } from 'react'
 import { cx } from '../cx'
+import base from './base.module.css'
+import styles from './Popover.module.css'
 
 /** 열린 팝업 스택 — 포커스가 body로 빠진 때의 Esc는 가장 나중에 열린 것만 처리한다 */
 const openStack: symbol[] = []
@@ -69,7 +71,7 @@ export function Popover({ open, onOpenChange, label, trigger, align = 'start', c
   }
 
   return (
-    <span ref={rootRef} className="ui-popover" onKeyDown={onKeyDown} onBlur={onBlur} onMouseDown={onMouseDown}>
+    <span ref={rootRef} className={styles.popover} onKeyDown={onKeyDown} onBlur={onBlur} onMouseDown={onMouseDown}>
       {trigger({
         ref: triggerRef,
         onClick: () => onOpenChange(!open),
@@ -188,7 +190,7 @@ function PopoverPanel({ id, label, align, className, rootRef, triggerRef, onClos
       role="dialog"
       aria-label={label}
       tabIndex={-1}
-      className={cx('ui-popover__panel', `ui-popover__panel--${align}`, className)}
+      className={cx(base.text, styles.panel, styles[align], className)}
     >
       {children}
     </div>

@@ -1,0 +1,190 @@
+/* 손잡이 크기(--ui-cap-w × --ui-cap-h)는 그림과 네이티브 손잡이가 같이 쓴다 */
+.slider {
+  --ui-slider-ratio: 0; /* 값의 위치(0~1) — 컴포넌트가 인라인으로 준다 */
+  --ui-cap-w: 18px;
+  --ui-cap-h: 18px;
+
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.horizontal {
+  width: 100%;
+  height: max(24px, var(--ui-cap-h));
+}
+
+.barCap {
+  --ui-cap-w: 6px;
+  --ui-cap-h: 14px;
+}
+
+.vertical {
+  --ui-cap-w: 20px;
+  --ui-cap-h: 12px;
+
+  width: 24px;
+  height: 100%;
+  min-height: 48px;
+}
+
+.input {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  opacity: 0;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.horizontal > .input {
+  touch-action: pan-y;
+}
+
+.vertical > .input {
+  writing-mode: vertical-lr;
+  direction: rtl; /* 위가 큰 값 */
+  touch-action: pan-x;
+}
+
+.input:disabled {
+  opacity: 0;
+  cursor: not-allowed;
+}
+
+.input::-webkit-slider-runnable-track {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+
+/* 투명 input 안의 보이지 않는 네이티브 손잡이 — 이동 범위가 그린 손잡이와 같게 크기만 맞춘다 */
+.input::-webkit-slider-thumb {
+  width: var(--ui-cap-w);
+  height: 100%;
+  border: 0;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.input::-moz-range-thumb {
+  width: var(--ui-cap-w);
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+
+.vertical > .input::-webkit-slider-thumb {
+  width: 100%;
+  height: var(--ui-cap-h);
+}
+
+.vertical > .input::-moz-range-thumb {
+  width: 100%;
+  height: var(--ui-cap-h);
+}
+
+.track {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  overflow: hidden;
+  width: 100%;
+  height: 6px;
+  margin-top: -3px;
+  border: 1px solid var(--ui-edge-strong); /* 안은 track 그대로 — 채움과의 대비를 지킨다 */
+  border-radius: 3px;
+  background: var(--ui-track);
+}
+
+.fill {
+  display: block;
+  width: calc(var(--ui-cap-w) / 2 + var(--ui-slider-ratio) * (100% - var(--ui-cap-w)));
+  height: 100%;
+  background: var(--ui-accent);
+}
+
+.neutral .fill {
+  background: var(--ui-text-faint);
+}
+
+.cap {
+  position: absolute;
+  top: calc(50% - var(--ui-cap-h) / 2);
+  left: calc(var(--ui-slider-ratio) * (100% - var(--ui-cap-w)));
+  width: var(--ui-cap-w);
+  height: var(--ui-cap-h);
+  border: 1px solid var(--ui-cap-edge);
+  border-radius: 50%;
+  background: var(--ui-cap);
+}
+
+.barCap > .cap {
+  border-radius: 2px;
+}
+
+.vertical > .track {
+  top: 0;
+  left: calc(50% - 1px);
+  width: 2px;
+  height: 100%;
+  margin-top: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--ui-edge-strong);
+}
+
+.vertical > .track > .fill {
+  display: none;
+}
+
+.vertical > .cap {
+  top: calc((1 - var(--ui-slider-ratio)) * (100% - var(--ui-cap-h)));
+  left: calc(50% - var(--ui-cap-w) / 2);
+  border-radius: 3px;
+}
+
+.input:focus-visible ~ .cap {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
+.input:disabled ~ .track,
+.input:disabled ~ .cap {
+  opacity: 0.45;
+}
+
+@media (forced-colors: active) {
+  .track {
+    border: 1px solid CanvasText;
+  }
+
+  .fill {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+
+  .neutral .fill {
+    background: Highlight;
+  }
+
+  .vertical > .track {
+    forced-color-adjust: none;
+    border: 0;
+    background: CanvasText;
+  }
+
+  .cap {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+    background: Canvas;
+  }
+}

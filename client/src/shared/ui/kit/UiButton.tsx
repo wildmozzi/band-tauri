@@ -1,5 +1,7 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { cx } from '../cx'
+import base from './base.module.css'
+import styles from './UiButton.module.css'
 
 export interface UiButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger'
@@ -20,7 +22,7 @@ export const UiButton = forwardRef<HTMLButtonElement, UiButtonProps>(function Ui
       ref={ref}
       type={type}
       aria-pressed={pressed}
-      className={cx('ui-btn', `ui-btn--${variant}`, `ui-btn--${size}`, className)}
+      className={cx(base.text, base.focusRing, styles.button, styles[variant], size === 'sm' && styles.sm, className)}
       {...rest}
     >
       {icon}

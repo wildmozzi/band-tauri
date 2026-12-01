@@ -175,13 +175,37 @@ client/src/
 - **공개 API는 `index.ts` 하나.** 다른 기능·app이 쓰는 것만 다시 내보낸다(화면 컴포넌트, Provider, 훅, 다른 기능이 쓰는 타입·순수 함수). 내부 전용은 내보내지 않는다.
 - **평평하게 시작한다.** 파일이 15~20개를 넘으면 `components/`·`hooks/`·`state/`로 나눈다(지금은 `room`만). 한 곳에서만 쓰는 래퍼·팩토리·추상 계층을 만들지 않는다.
 - **서버 호출은 기능 안에.** HTTP/Supabase 호출 모듈(`roomApi`, `communityApi`, `paymentApi` …)과 그 query 훅(`queries.ts`)은 그 기능 폴더에 둔다. 모든 기능이 쓰는 클라이언트(`supabaseClient`, `apiUrl`, `authHeaders`)만 shared. 클라이언트는 Supabase의 auth·postgrest·realtime만 쓴다 — storage·functions는 빌드에서 빈 구현으로 바꿔 첫 묶음에서 뺐다(`client/vite/supabaseSlim.ts`; 쓰면 바로 오류, 파일 업로드는 서버 서명 URL). 쓰게 되면 그 경로만 원래 패키지를 동적 import하고 별칭을 정리한다.
-- **새 디자인(UI 개편, 진행 중).** 새 화면·옮긴 화면은 `shared/ui/kit`(새 부품, 클래스 `ui-`)과 `--ui-*` 토큰(`tokens.css` 4층)만 쓰고, 옛 부품(`shared/ui`)·옛 토큰과 한 화면에서 섞지 않는다. 규칙:
-  - kit은 `shared/ui/kit`에서 import한다(옛 `shared/ui/index.ts`에 넣으면 아직 안 쓰는 첫 화면 묶음에 CSS가 실린다). 부품 CSS는 `--ui-*`만 쓰고 전역 `button` 규칙은 명시도로 이긴다 — 토큰 값·글자 대비(AA)·이 규칙은 `tokens.test.ts`가, 실제 화면에 새지 않는지는 `e2e/ui-preview`가 검사한다.
+- **새 디자인(UI 개편, 진행 중).** 새 화면·옮긴 화면은 `shared/ui/kit`(새 부품)과 `--ui-*` 토큰(`tokens.css` 4층)만 쓰고, 옛 부품(`shared/ui`)·옛 토큰과 한 화면에서 섞지 않는다. 규칙:
+  - kit은 `shared/ui/kit`에서 import한다(옛 `shared/ui/index.ts`에 넣으면 아직 안 쓰는 첫 화면 묶음에 CSS가 실린다). CSS 쓰는 법은 아래 "스타일 규칙". 전역 `button` 규칙은 명시도로 이긴다 — 토큰 값·글자 대비(AA)는 `tokens.test.ts`가, 실제 화면에 새지 않는지는 `e2e/ui-preview`가 검사한다.
   - 테마: `shared/lib/theme`(`ThemeController`)가 첫 그리기 전에 `<html data-theme>`를 정한다. 화면을 다 옮길 때까지 `THEME_ROLLOUT_COMPLETE=false`라 항상 다크. 다른 `--ui-*`에서 파생되는 토큰은 다크·라이트 두 블록에 다시 적는다.
   - 자주 바뀌는 레벨은 `Meter`의 `ref.set()`으로 그린다(리렌더 없음). 세로 `Slider`는 Chromium 119+·Firefox 120+·Safari 17.4+라 데스크톱 앱 믹서에만 쓴다.
   - 글꼴(IBM Plex Sans KR)은 자체 호스팅이다 — 선언은 지연 CSS 묶음(`loadUiFonts`), 파일은 쓰인 글자 조각만 받는다(`vite/uiFonts.ts`). 외부 글꼴 요청 금지(CSP).
   - 모양 확인은 개발 서버의 `/dev/ui`(`app/dev/UiPreview`, e2e 빌드에도 있고 운영 빌드에는 없다). 부품을 바꾸면 여기에 상태를 더하고 `e2e/ui-preview` 기준 이미지를 갱신한다.
-- **CSS는 그 화면 옆에.** 디자인 토큰(`shared/ui/tokens.css`)과 전역 스타일(`app/App.css`, `app/index.css`)만 밖에 둔다. 지금 앱은 모든 화면을 즉시 import하므로 CSS가 한 번들로 합쳐지고, **파일 사이 우선순위는 import 순서(모듈 방문 순서)를 따른다.** 같은 선택자를 두 파일에서 정의하지 말 것(③ 후속 정리 대상).
+- **CSS는 그 화면 옆에(옛 화면).** 디자인 토큰(`shared/ui/tokens.css`)과 전역 스타일(`app/App.css`, `app/index.css`)만 밖에 둔다. 지금 앱은 모든 화면을 즉시 import하므로 CSS가 한 번들로 합쳐지고, **파일 사이 우선순위는 import 순서(모듈 방문 순서)를 따른다.** 같은 선택자를 두 파일에서 정의하지 말 것(③ 후속 정리 대상).
+
+### 스타일 규칙 (새 화면·옮긴 화면)
+
+도구: CSS Modules(Vite 내장) + Stylelint(`client/stylelint.config.js`, `npm run lint`에 포함 — 따로는 `npm run lint:css`). Tailwind·런타임 UI 라이브러리는 쓰지 않는다. 규칙과 이유는 설정 파일의 주석에 있고, 문서와 다르면 설정이 맞다.
+
+**CSS Modules가 표준**
+- 컴포넌트 옆에 `<컴포넌트>.module.css`, 클래스는 camelCase(`styles.sectionTitle`). TSX에서 `cx()`로 잇는다. `styles.오타`는 타입 검사에 안 걸리므로 `app/cssModules.test.ts`가 TSX와 CSS를 대조한다(없는 클래스·안 쓰는 클래스 실패). 변수로 고를 때(`styles[variant]`) 후보 이름은 같은 TSX에 문자열로 있어야 한다.
+- 태그·`*`·id 선택자, `:global`은 쓰지 않는다 — 안에 든 kit 부품에 새거나 범위를 벗어난다. 모든 요소에 클래스를 준다.
+- **우선순위를 파일 순서에 기대지 않는다.** 한 요소에 여러 모듈의 클래스를 이으면 같은 속성을 두 모듈에 적지 않는다(겹치면 클래스를 나누거나 한 파일 안의 변형으로). kit 부품에 넘기는 `className`은 배치(여백·폭·flex)만 정하고 부품이 정한 속성은 변형(props)으로 바꾼다.
+- 다른 파일의 `composes`는 쓰지 않는다: Vite는 가져온 CSS를 쓰는 파일마다 복사해 넣어, 뒤에 나온 사본이 앞 부품의 규칙을 덮는다. 여러 부품이 같이 쓰는 조각은 `kit/base.module.css`(글꼴+같은 폭 숫자 `text`, 포커스 링 `focusRing`·`focusRingInset`)·`kit/field.module.css`(입력칸)에 두고 TSX에서 잇는다. 화면 맨 바깥에는 `uiText`(kit)를 건다.
+- 시험·e2e는 클래스로 찾지 않는다(이름은 빌드가 정한다). 역할·이름(aria), `data-testid`, 장식 조각은 `data-part`/`data-status`.
+- 모듈 클래스의 명시도(0,1,0)가 전역 태그 규칙(`button`)을 이긴다. 상태는 클래스+의사 클래스(0,2,0) 이상으로 적어 `button:hover`·`input:disabled`(0,1,1)를 이긴다.
+
+**토큰**
+- 색은 `--ui-*`만. 색 리터럴은 `tokens.css`에만 적는다(`forced-colors` 안의 시스템 색은 괜찮다). 옛 팔레트·의미 토큰(`--white-a10`, `--accent` …)은 다크 전용이라 금지.
+- 정의 안 된 변수는 실패한다. 컴포넌트가 인라인으로 주는 값은 같은 파일에 기본값을 정의해 두고(`--ui-slider-ratio: 0`), 쓰는 쪽이 주는 선택 값은 대체 값을 적는다(`var(--ui-meter-size, 8px)`).
+
+**제외 목록(`client/stylelint.legacy.js`) = 아직 안 옮긴 화면**
+- 옛 CSS를 파일 이름 하나씩 적은 목록이고 검사하지 않는다. 목록에 없는 CSS는 모두 검사하고, 목록에 있는데 파일이 없으면 lint가 실패한다. **새 파일을 더하지 않는다.**
+- 화면을 옮길 때: ① 새 화면을 kit + `*.module.css`로 만든다 → ② 옛 CSS 파일(과 import)을 지운다. 다른 화면이 아직 쓰는 규칙이 있으면 그 화면 것만 지운다 → ③ 지운 파일을 목록에서 뺀다. 첫 운영 화면을 옮기는 PR은 `e2e/build-safety`의 "새 부품을 쓰는 운영 화면이 없다" 검사도 지운다.
+
+**전역 CSS에 남겨도 되는 것** — 새 전역 CSS 파일은 만들 수 없다(`*.module.css`가 아니고 목록에도 없으면 실패).
+- `shared/ui/tokens.css`: 토큰 정의(1~3층 옛 토큰은 화면을 다 옮긴 뒤 지운다).
+- `app/index.css`: `box-sizing`, `body` 기본, 키보드 포커스 기본(`:where()`, 명시도 0)처럼 모든 화면의 바탕. 나머지(전역 `button` 모양·플랜·광고 배너 등)와 `App.css`·`Navigation.css`는 옮기면서 없앤다.
 
 ## 6. 경계 규칙과 강제
 

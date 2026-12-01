@@ -585,7 +585,7 @@ jobs:
       - run: npm test
         timeout-minutes: 8
         working-directory: client
-      - name: Lint
+      - name: Lint (ESLint + Stylelint)
         timeout-minutes: 5
         run: npm run lint
         working-directory: client

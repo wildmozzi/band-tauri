@@ -1,0 +1,87 @@
+.checkbox {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: var(--ui-control-sm);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  cursor: pointer;
+}
+
+.disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.input {
+  position: absolute;
+  top: calc(50% - 7px);
+  left: 0;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.input:disabled {
+  opacity: 0;
+}
+
+.box {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--ui-edge-strong);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.box > .check {
+  visibility: hidden; /* 색으로 숨기면 고대비 모드에서 보인다 */
+  width: 12px;
+  height: 12px;
+}
+
+.checkbox:hover > :enabled ~ .box {
+  border-color: var(--ui-text-faint);
+}
+
+.input:checked ~ .box {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: var(--ui-accent-ink);
+}
+
+.input:checked ~ .box > .check {
+  visibility: visible;
+}
+
+.input:focus-visible ~ .box {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .disabled {
+    color: GrayText;
+    opacity: 1;
+  }
+
+  .input:checked ~ .box {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .disabled .input:checked ~ .box {
+    border-color: GrayText;
+    background: Canvas;
+    color: GrayText;
+  }
+}

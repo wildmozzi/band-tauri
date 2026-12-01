@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { cx } from '../cx'
+import base from './base.module.css'
+import styles from './Avatar.module.css'
 
 export interface AvatarProps {
   name: string
@@ -17,13 +19,13 @@ export function Avatar({ name, src, size = 'md', label, className }: AvatarProps
   const photo = src && src !== failedSrc ? src : null
   return (
     <span
-      className={cx('ui-avatar', `ui-avatar--${size}`, className)}
+      className={cx(base.text, styles.avatar, size !== 'md' && styles[size], className)}
       role={label ? 'img' : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
     >
       {photo ? (
-        <img className="ui-avatar__photo" src={photo} alt="" draggable={false} onError={() => setFailedSrc(photo)} />
+        <img className={styles.photo} src={photo} alt="" draggable={false} onError={() => setFailedSrc(photo)} />
       ) : (
         (Array.from(name.trim())[0] ?? '?').toUpperCase()
       )}

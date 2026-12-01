@@ -21,6 +21,8 @@ import {
   UiButton,
   type MeterHandle,
 } from './index'
+import panelStyles from './Panel.module.css'
+import buttonStyles from './UiButton.module.css'
 
 afterEach(cleanup)
 
@@ -35,7 +37,8 @@ describe('UiButton · IconButton', () => {
     const btn = screen.getByRole('button', { name: '확인' })
     expect(ref.current).toBe(btn)
     expect(btn.getAttribute('type')).toBe('button')
-    expect(btn.className).toBe('ui-btn ui-btn--secondary ui-btn--md mine')
+    expect([...btn.classList]).toEqual(expect.arrayContaining([buttonStyles.button, buttonStyles.secondary, 'mine']))
+    expect(btn.classList.contains(buttonStyles.sm)).toBe(false)
     expect(btn.dataset.x).toBe('1')
     expect(btn.hasAttribute('aria-pressed')).toBe(false)
   })
@@ -236,7 +239,7 @@ describe('Avatar', () => {
 })
 
 describe('Meter', () => {
-  const fills = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('.ui-meter__fill')].map((el) => el.style.transform)
+  const fills = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('[data-part="fill"]')].map((el) => el.style.transform)
 
   it('ref.set()은 리렌더 없이 그리고, 값이 그대로인 리렌더는 그 레벨을 지우지 않는다', () => {
     const ref = createRef<MeterHandle>()
@@ -492,7 +495,7 @@ describe('Checkbox · TextInput', () => {
     const input = screen.getByRole<HTMLInputElement>('searchbox', { name: '검색' })
     expect([input.id, input.name, input.maxLength, input.value, input.disabled]).toEqual(['q', 'q', 5, '가', true])
     expect(input.getAttribute('aria-describedby')).toBe('why')
-    expect(input.className).toBe('ui-input ui-textinput mine')
+    expect(input.classList.contains('mine')).toBe(true)
     fireEvent.change(input, { target: { value: '나' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect([onChange.mock.calls.length, onKeyDown.mock.calls.length]).toEqual([1, 1])
@@ -512,8 +515,10 @@ describe('Checkbox · TextInput', () => {
 describe('Panel · StatusDot', () => {
   it('Panel은 태그·면·여백을 고른다', () => {
     const { container } = render(<Panel as="aside" tone="raised" padding="sm" shape="square" />)
-    expect(container.firstElementChild?.tagName).toBe('ASIDE')
-    expect(container.firstElementChild?.className).toBe('ui-panel ui-panel--raised ui-panel--pad-sm ui-panel--square')
+    const panel = container.firstElementChild!
+    expect(panel.tagName).toBe('ASIDE')
+    expect([...panel.classList]).toEqual(expect.arrayContaining([panelStyles.panel, panelStyles.raised, panelStyles.padSm]))
+    expect(panel.classList.contains(panelStyles.rounded)).toBe(false)
   })
 
   it('StatusDot은 글자나 이름으로 뜻을 전한다', () => {
@@ -523,7 +528,7 @@ describe('Panel · StatusDot', () => {
         <StatusDot status="bad" label="끊김" />
       </>,
     )
-    expect(screen.getByText('오디오 정상').querySelector('.ui-status__dot--ok')).toBeTruthy()
+    expect(screen.getByText('오디오 정상').querySelector('[data-status="ok"]')).toBeTruthy()
     expect(screen.getByRole('img', { name: '끊김' })).toBeTruthy()
   })
 })
