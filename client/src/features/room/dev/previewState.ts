@@ -91,6 +91,8 @@ const CHAT = [
 ] as const
 
 /** 미리보기 상태. 연주자 다섯(나 포함)과 관람자 열둘이 있는 방 */
+const REQUEST = { oderId: 'viewer-2', nickname: '지호', instrument: 'vocal', timestamp: 0 }
+
 export function previewRoomState(view: PreviewView): RoomState {
   const performing = view === 'performer' || view === 'member'
   const isHost = view === 'performer' || view === 'web-host'
@@ -128,7 +130,9 @@ export function previewRoomState(view: PreviewView): RoomState {
       ...initialRoomState().requests,
       perform: {
         ...initialRoomState().requests.perform,
-        pendingRequests: isHost ? [{ oderId: 'viewer-2', nickname: '지호', instrument: 'vocal', timestamp: 0 }] : [],
+        pendingRequests: isHost ? [REQUEST] : [],
+        // 웹 방장: 방금 온 요청의 알림(휴대폰 배치에서 화면 위에 뜬다)
+        notice: view === 'web-host' ? REQUEST : null,
       },
     },
     viewer: performing

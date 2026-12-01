@@ -55,6 +55,7 @@ export function RequestsPopover({ touch }: { /** 좁은 화면에서 누르는 �
               <PerformRequestItem
                 key={request.oderId}
                 request={request}
+                touch={touch}
                 rejecting={picker.rejectingId === request.oderId}
                 reason={picker.rejectReason}
                 onReasonChange={picker.setRejectReason}
@@ -68,6 +69,7 @@ export function RequestsPopover({ touch }: { /** 좁은 화면에서 누르는 �
               <InstrumentChangeItem
                 key={request.oderId}
                 request={request}
+                touch={touch}
                 onApprove={() => approveInstrumentChange(request.oderId)}
                 onReject={() => rejectInstrumentChange(request.oderId)}
               />

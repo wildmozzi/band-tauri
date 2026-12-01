@@ -3,10 +3,11 @@
  * - 모양: 미리보기(/dev/room?view=web|web-host — 서버 없이 가짜 상태로 그린다)를 기준 이미지와 비교한다.
  *   PC 1200×700 다크·라이트, 휴대폰 390×780 다크·라이트, 낮고 좁은 1024×600
  * - 배치: PC는 채팅이 오른쪽 칸에서 화면 아래까지, 휴대폰은 연주자가 한 줄이고 채팅이 그 아래 화면 폭 전체
+ * - 지연 조각(대화상자·방장 도구)을 받지 못해도 방 화면이 그대로 돌고 다시 시도로 회복한다(#272 리뷰 H-1)
  * 실제 방 입장·수신·채팅·방장 동작은 web-viewer / room-entry / host-demote / mobile-layout / mini-player가 본다.
  */
 import type { Page } from '@playwright/test'
-import { BOB } from './fixtures'
+import { ALICE, BOB, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
 import { expect, test } from './test'
 
 const SHOT = { maxDiffPixelRatio: 0.001 } as const
@@ -28,11 +29,11 @@ async function openPreview(page: Page, query: string) {
   await page.waitForLoadState('networkidle')
 }
 
-test.beforeEach(async ({ mock }) => {
-  await mock.loginAs(BOB) // 채팅 입력창이 보이게
-})
-
 test.describe('모양 (미리보기)', () => {
+  test.beforeEach(async ({ mock }) => {
+    await mock.loginAs(BOB) // 채팅 입력창이 보이게
+  })
+
   const SHOTS = [
     { name: 'web-room-dark', query: 'view=web&theme=dark', ...PC },
     { name: 'web-room-host-light', query: 'view=web-host&theme=light', ...PC },
@@ -51,6 +52,10 @@ test.describe('모양 (미리보기)', () => {
 })
 
 test.describe('배치 (미리보기)', () => {
+  test.beforeEach(async ({ mock }) => {
+    await mock.loginAs(BOB)
+  })
+
   test('PC: 채팅은 오른쪽 칸(약 360px)에서 화면 아래까지, 입력창이 스크롤 없이 보인다', async ({ page }) => {
     await page.setViewportSize(PC)
     await openPreview(page, 'view=web')
@@ -97,5 +102,66 @@ test.describe('배치 (미리보기)', () => {
         expect(new Set(tops).size).toBe(1)
       })
     }
+  })
+})
+
+test.describe('지연 조각을 받지 못할 때 (#272 리뷰 H-1)', () => {
+  // 받기 실패를 일부러 일으킨다 — 그 실패 로그는 예상된 것이다
+  const EXPECTED = /불러오기 실패|Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|net::ERR_FAILED|Failed to load resource|The above error occurred/
+  const remote = { ...REMOTE_PERFORMER, isHost: false }
+
+  test('방 정보 조각이 없어도 방에 그대로 있고(쓰던 채팅 글 유지), 안내의 다시 시도로 대화상자가 열린다', async ({ page, mock, consoleErrors }) => {
+    consoleErrors.allow(EXPECTED)
+    let block = true
+    await page.route(/\/assets\/RoomInfoModal-[^/]+\.js$/, (route) => (block ? route.abort() : route.continue()))
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [remote] })
+    await mock.loginAs(BOB) // 채팅 입력창이 보이게
+    await page.goto(`/rooms/${ROCK_ROOM.id}`)
+    await expect(performers(page)).toContainText(remote.nickname)
+    const draft = chat(page).getByRole('textbox', { name: '메시지' })
+    await draft.fill('쓰던 글')
+
+    await page.getByRole('button', { name: '방 정보' }).click()
+    const alert = page.getByRole('alert').filter({ hasText: '방 정보를 불러오지 못했습니다' })
+    await expect(alert).toBeVisible()
+    // 방 화면·세션은 그대로다
+    await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
+    await expect(page.locator('nav').first()).toBeVisible()
+    await expect(broadcast(page)).toBeVisible()
+    await expect(draft).toHaveValue('쓰던 글')
+    expect(mock.signaling.messages('leave')).toHaveLength(0)
+    expect(mock.signaling.messages('join')).toHaveLength(1)
+
+    block = false
+    await alert.getByRole('button', { name: '다시 시도' }).click()
+    await expect(page.getByRole('dialog', { name: '방 정보' })).toBeVisible()
+    await expect(alert).toHaveCount(0)
+    await expect(draft).toHaveValue('쓰던 글')
+    expect(mock.signaling.messages('join')).toHaveLength(1)
+  })
+
+  test('방장 도구 조각이 없어도 방장 화면이 뜨고, 그 자리의 다시 시도로 요청 버튼과 연주자 메뉴가 돌아온다', async ({ page, mock, consoleErrors }) => {
+    consoleErrors.allow(EXPECTED)
+    let block = true
+    await page.route(/\/assets\/(RequestsPopover|PerformerMenu)-[^/]+\.js$/, (route) => (block ? route.abort() : route.continue()))
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [remote, { oderId: 'viewer-1', nickname: '지호' }] })
+    await mock.loginAs(ALICE) // ROCK_ROOM의 방장
+    await page.goto(`/rooms/${ROCK_ROOM.id}`)
+    await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
+    await expect(performers(page)).toContainText(remote.nickname)
+    await expect(page.getByRole('button', { name: '방 설정' })).toBeVisible()
+    const retryRequests = page.getByRole('button', { name: '참여 요청을 불러오지 못했습니다. 다시 시도' })
+    const retryMenu = page.getByRole('button', { name: `${remote.nickname} 메뉴를 불러오지 못했습니다. 다시 시도` })
+    await expect(retryRequests).toBeVisible()
+    await expect(retryMenu).toBeVisible()
+    expect(mock.signaling.messages('leave')).toHaveLength(0)
+
+    block = false
+    mock.signaling.pushToRoom(ROCK_ROOM.id, { type: 'perform-request-received', request: { oderId: 'viewer-1', nickname: '지호', instrument: 'guitar', timestamp: 1 } })
+    await retryRequests.click()
+    await expect(page.getByRole('button', { name: '참여 요청 1' })).toBeVisible()
+    await retryMenu.click()
+    await expect(page.getByRole('button', { name: `${remote.nickname} 메뉴`, exact: true })).toBeVisible()
+    expect(mock.signaling.messages('join')).toHaveLength(1)
   })
 })

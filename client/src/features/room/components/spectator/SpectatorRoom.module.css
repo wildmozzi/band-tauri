@@ -1,6 +1,7 @@
 /*
  * 웹 관람 화면. PC: 내비게이션 아래 남은 화면 높이에 맞춘 두 칸(왼쪽 내용, 오른쪽 채팅 360px) — 채팅 입력창이 스크롤 없이 보인다.
- * 휴대폰(폭 768px 이하): 세로로 쌓고 채팅이 남은 높이를 채운다(내용이 길면 페이지가 스크롤된다).
+ * 휴대폰(폭 768px 이하)과 낮은 창(높이 540px 이하 — 가로로 든 휴대폰): 세로로 쌓고 페이지가 스크롤된다. 채팅은 남은 높이를 쓰되
+ * 화면 높이의 70%를 넘지 않고(글이 많으면 칸 안에서 스크롤 — 새 글과 입력창이 한 화면에 보인다) 300px보다 작아지지 않는다.
  * --ui-nav-height는 앱 내비게이션(app/Navigation)이 실제 높이로 채운다.
  */
 .room {
@@ -91,10 +92,13 @@
   text-decoration: underline;
 }
 
-/* 방 소개는 맨 아래에 붙는다 */
 .intro {
-  margin-top: auto;
   overflow-wrap: anywhere;
+}
+
+/* 방장: 새 참여 요청 알림. 쌓는 배치에서는 머리글(요청 버튼)이 스크롤돼 안 보일 수 있어 화면 위에 띄운다 — 두 칸 배치는 머리글이 늘 보인다 */
+.requestToast {
+  display: none;
 }
 
 .chat {
@@ -126,7 +130,7 @@
   }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 768px), (max-height: 540px) {
   .layout {
     flex-direction: column;
     gap: 14px;
@@ -155,13 +159,24 @@
     min-height: var(--ui-control-touch);
   }
 
-  .intro {
-    margin-top: 0;
-  }
-
   .chat {
-    flex: 1;
+    flex: 1 1 300px;
     width: auto;
     min-height: 300px;
+    max-height: max(300px, 70vh);
+    max-height: max(300px, 70dvh);
   }
+
+  .requestToast {
+    position: fixed;
+    z-index: 1200;
+    top: 12px;
+    right: 12px;
+    left: 12px;
+    display: block;
+    max-width: 440px;
+    margin: 0 auto;
+    box-shadow: var(--ui-shadow);
+  }
+
 }

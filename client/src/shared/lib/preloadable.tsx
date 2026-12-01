@@ -10,6 +10,7 @@
  * lazy를 새로 만들어 preload()를 다시 부른다(preload도 실패를 기억하지 않는다).
  * 한 인스턴스는 처음 정한 그리기 방식(받아 둔 컴포넌트 / 지연)을 끝까지 쓴다 — 도중에 바꾸면 하위 트리가 리마운트돼
  * 녹음·측정 같은 지역 상태가 초기화된다(#221 리뷰 L-1).
+ * 안내의 모양은 쓰는 쪽이 바꿀 수 있다(renderError — 자리가 좁거나 새 디자인 화면일 때). 경계와 다시 시도 방식은 같다.
  */
 import { Component, lazy, Suspense, useState, type ComponentType, type ErrorInfo, type ReactElement, type ReactNode } from 'react'
 
@@ -17,8 +18,14 @@ type AnyComponent = ComponentType<object>
 
 export const PRELOAD_FAILED_MESSAGE = '이 화면을 불러오지 못했습니다. 다시 시도하고, 계속되면 앱을 다시 시작해주세요.'
 
+/** 받기 실패 안내를 직접 그릴 때 받는 값: 다시 시도와, 그 조각에 넘기려던 props(닫기 같은 동작을 꺼내 쓴다) */
+export interface PreloadErrorContext {
+  retry: () => void
+  props: object
+}
+
 /** 지연 조각 하나의 받기 실패를 그 자리에서 잡는 경계 */
-class LoadBoundary extends Component<{ name: string; onRetry: () => void; children: ReactNode }, { failed: boolean }> {
+class LoadBoundary extends Component<{ name: string; onRetry: () => void; fallback?: () => ReactNode; children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
 
   static getDerivedStateFromError(): { failed: boolean } {
@@ -31,6 +38,7 @@ class LoadBoundary extends Component<{ name: string; onRetry: () => void; childr
 
   render(): ReactNode {
     if (!this.state.failed) return this.props.children
+    if (this.props.fallback) return this.props.fallback()
     return (
       <div className="preload-error" role="alert" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: '0.85rem' }}>
         <span>{PRELOAD_FAILED_MESSAGE}</span>
@@ -59,7 +67,7 @@ export function preloadableModule<M extends Record<string, unknown>>(load: () =>
   }
 
   /** 모듈의 name 컴포넌트를 그리는 컴포넌트. 받아 두었으면 바로, 아니면 지연 로드(실패하면 그 자리에 안내 + 다시 시도) */
-  function component<K extends keyof M & string>(name: K): M[K] {
+  function component<K extends keyof M & string>(name: K, options?: { renderError?: (ctx: PreloadErrorContext) => ReactNode }): M[K] {
     const makeLazy = () => lazy(() => preload().then((m) => ({ default: m[name] as AnyComponent })))
 
     function Preloadable(props: object): ReactElement {
@@ -74,7 +82,7 @@ export function preloadableModule<M extends Record<string, unknown>>(load: () =>
       // 다시 시도: 거절을 기억한 lazy를 버리고 새로 만든다(경계도 key로 새로)
       const retry = () => setAttempt({ key: key + 1, Lazy: makeLazy() })
       return (
-        <LoadBoundary key={key} name={name} onRetry={retry}>
+        <LoadBoundary key={key} name={name} onRetry={retry} fallback={options?.renderError && (() => options.renderError!({ retry, props }))}>
           <Suspense fallback={null}>
             <Lazy {...props} />
           </Suspense>

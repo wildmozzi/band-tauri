@@ -212,11 +212,12 @@ RoomHeader      방 이름 · "연주자 n/6, 관람 m명" · (방장) RequestsP
 웹(브라우저)은 관람 전용이라 `RoomDetail`이 `isNativeApp()`이 아니면 이 화면을 그린다. 사이트 머리글·바닥글은 옛 내비게이션을 그대로 쓴다.
 
 - **조각**: `SpectatorRoom`(배치·머리글·대화상자 여닫기) → `BroadcastCard`(듣는 상태·레벨·음소거·음량·녹음) · `PerformerCards`(연주자 카드, 방장에게는 내리기 메뉴) · `RoomChat`. 글과 상태 판정은 `spectatorModel`(순수 함수).
-- **배치**(`SpectatorRoom.module.css`): 폭 769px 이상은 내비게이션 아래 남은 높이(`100dvh - var(--ui-nav-height)`, Navigation이 실제 높이로 채운다)에 맞춘 두 칸 — 왼쪽 내용(길면 그 칸만 스크롤), 오른쪽 채팅 360px(1024px 이하 300px). 768px 이하는 세로로 쌓고 연주자는 한 줄, 채팅이 남은 높이(최소 300px)를 쓴다.
+- **배치**(`SpectatorRoom.module.css`): 폭 769px 이상은 내비게이션 아래 남은 높이(`100dvh - var(--ui-nav-height)`, Navigation이 실제 높이로 채운다)에 맞춘 두 칸 — 왼쪽 내용(길면 그 칸만 스크롤), 오른쪽 채팅 360px(1024px 이하 300px). 폭 768px 이하와 높이 540px 이하(가로로 든 휴대폰)는 세로로 쌓고 페이지가 스크롤된다: 채팅 칸은 남은 높이를 쓰되 300px~화면 높이의 70% 안에 묶여 글이 많아도 칸 안에서 스크롤된다(새 글과 입력창이 한 화면). 연주자 한 줄은 폭 768px 이하에서만.
 - **소리 조절은 전체 음량·음소거 하나**(`useRoomMixer`의 master — 미니 플레이어와 같은 값). 방송은 방송 담당 연주자의 믹스 하나라 연주자별 조절이 없다.
 - **듣는 상태**는 `data-testid="broadcast-status"`의 `data-status`(idle·connecting·live·error)로도 드러난다(e2e가 본다).
-- **첫 화면 묶음**: 이 화면은 웹 첫 화면 JS에 실린다. 누를 때만 필요한 것(방 정보·방 설정·녹음 목록 대화상자)과 방장만 쓰는 것(참여 요청 팝업, 연주자 메뉴)은 `spectator/lazyParts`로 쓸 때 받는다. 데스크톱 앱 화면 코드(`components/desktop`)를 여기서 import하지 않는다(`e2e/native-split`).
+- **첫 화면 묶음**: 이 화면은 웹 첫 화면 JS에 실린다. 누를 때만 필요한 것(방 정보·방 설정·녹음 목록 대화상자)과 방장만 쓰는 것(참여 요청 팝업, 연주자 메뉴)은 `spectator/lazyParts`로 쓸 때 받는다(대화상자는 입장 2초 뒤 미리 받는다). **받기 실패는 그 조각에서 끝난다**: `shared/lib/preloadable`의 경계가 잡고 `renderError`로 정한 안내(대화상자는 화면 아래 "불러오지 못했습니다 · 다시 시도 · 닫기", 방장 도구는 그 자리의 다시 시도 버튼)를 보인다 — 방 화면과 세션은 그대로다. `React.lazy`를 경계 없이 쓰지 않는다(조각 하나가 앱 전체를 내린다). `import()`는 `lazyImports.ts`에 모아 시험이 실패를 일으킬 수 있게 했다. 데스크톱 앱 화면 코드(`components/desktop`)를 여기서 import하지 않는다(`e2e/native-split`).
 - **옛 모양 대화상자**(RoomInfoModal·RoomSettingsModal·RecordingsModal)는 새 화면의 글꼴·글자색을 물려받지 않게 화면 루트 바깥에 그린다(다음 단계에서 새 모양으로 옮긴다).
+- **방장의 새 참여 요청 알림**: 쌓는 배치에서는 머리글(요청 버튼)이 스크롤돼 안 보일 수 있어 화면 위에 고정 알림(`요청 보기`·`알림 닫기`)을 띄운다. 두 칸 배치는 머리글이 늘 보여 띄우지 않는다(CSS). 화면 낭독기 알림은 `RequestsPopover`가 한다.
 - 시안에 있지만 아직 없는 기능(카운트인, 연주자별 레벨 막대·사진)은 넣지 않았다 — `PerformerCard`의 `photoUrl`이 사진 자리다.
 
 ### 스타일 규칙 (새 화면·옮긴 화면)

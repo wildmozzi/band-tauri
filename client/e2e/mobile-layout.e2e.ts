@@ -141,6 +141,36 @@ test.describe('좁은 화면: 관람 화면', () => {
     })
   })
 
+  test('채팅이 많이 쌓여도(40개) 채팅 칸은 정해진 높이 안에서 스크롤되고, 새 글과 입력창이 함께 보인다 (#272 리뷰 H-2)', async ({ page, mock }) => {
+    await mock.loginAs(BOB)
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
+    await page.setViewportSize({ width: 390, height: 780 })
+    await page.goto(`/rooms/${ROCK_ROOM.id}`)
+    await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
+    for (let i = 1; i <= 40; i++) mock.signaling.pushChat(ROCK_ROOM.id, REMOTE_PERFORMER, `메시지 ${i}번`)
+    const chat = page.getByRole('complementary', { name: '채팅' })
+    const log = chat.getByRole('log')
+    const newest = log.getByText('메시지 40번', { exact: true })
+    await expect(newest).toBeAttached()
+    await eachViewport(page, [{ width: 390, height: 780 }, { width: 360, height: 640 }, { width: 768, height: 1024 }], async vp => {
+      // 칸은 글 수와 상관없이 화면보다 작다 — 글은 칸 안에서 스크롤되고 맨 아래(새 글)에 가 있다
+      const box = (await chat.boundingBox())!
+      expect(box.height, '채팅 칸 높이').toBeGreaterThanOrEqual(300)
+      expect(box.height, '채팅 칸 높이').toBeLessThanOrEqual(vp.height * 0.75)
+      const scroll = await log.evaluate(el => ({ content: el.scrollHeight, shown: el.clientHeight, top: el.scrollTop }))
+      expect(scroll.content, '글 영역은 안쪽에서 스크롤된다').toBeGreaterThan(scroll.shown)
+      // 입력창을 화면에 들이면 새 글도 같이 보인다
+      await chat.getByRole('textbox', { name: '메시지' }).scrollIntoViewIfNeeded()
+      await expect(chat.getByRole('textbox', { name: '메시지' })).toBeInViewport({ ratio: 1 })
+      await expect(chat.getByRole('button', { name: '전송' })).toBeInViewport({ ratio: 1 })
+      await expect(newest).toBeInViewport({ ratio: 1 })
+    })
+    // 새 글이 오면 맨 아래로 따라간다
+    mock.signaling.pushChat(ROCK_ROOM.id, REMOTE_PERFORMER, '방금 온 글')
+    await expect(log.getByText('방금 온 글', { exact: true })).toBeInViewport({ ratio: 1 })
+    await expect(chat.getByRole('textbox', { name: '메시지' })).toBeInViewport({ ratio: 1 })
+  })
+
   test('방 정보 모달이 화면 안에 들어오고 닫기 버튼이 44px 이상', async ({ page, mock }) => {
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
     await page.setViewportSize(PHONES[1])
@@ -167,6 +197,77 @@ test.describe('좁은 화면: 관람 화면', () => {
     await expect(page.getByRole('complementary', { name: '채팅' })).toBeVisible()
     await expect(page.getByRole('complementary', { name: '채팅' }).getByRole('link', { name: '로그인' })).toBeInViewport()
     expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
+  })
+})
+
+test.describe('좁은 화면: 웹 방장의 참여 요청 (#272 리뷰 M-2·M-3·L-5)', () => {
+  const request = (oderId: string, nickname: string, instrument: string, timestamp: number) => ({ type: 'perform-request-received' as const, request: { oderId, nickname, instrument, timestamp } })
+
+  test('채팅을 보느라 머리글이 안 보여도 새 요청 알림이 화면에 뜨고, 팝업의 받기·거절·거절 사유가 44px 이상이다', async ({ page, mock }) => {
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER, { oderId: 'viewer-1', nickname: '지호' }, { oderId: 'viewer-2', nickname: '수아' }] })
+    await mock.loginAs(ALICE) // ROCK_ROOM의 방장
+    // 넓은 화면(두 칸)은 머리글의 요청 버튼이 늘 보여 따로 알림을 띄우지 않는다
+    await page.setViewportSize({ width: 1200, height: 700 })
+    await page.goto(`/rooms/${ROCK_ROOM.id}`)
+    await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
+    mock.signaling.pushToRoom(ROCK_ROOM.id, request('viewer-1', '지호', 'guitar', 1))
+    const requests = page.getByRole('button', { name: /참여 요청/ })
+    await expect(requests).toHaveText('참여 요청 1')
+    const toast = page.getByText('지호님이 기타 연주를 요청했어요')
+    await expect(toast).toBeHidden()
+
+    // 휴대폰: 채팅까지 내려가 머리글이 화면 밖이어도 알림이 보인다
+    await page.setViewportSize({ width: 360, height: 640 })
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await expect(page.getByRole('complementary', { name: '채팅' }).getByRole('textbox', { name: '메시지' })).toBeInViewport()
+    await expect(requests).not.toBeInViewport()
+    await expect(toast).toBeInViewport({ ratio: 1 })
+    await eachViewport(page, PHONES, async () => {
+      await expectTouchTargets(page.getByRole('button', { name: /^(요청 보기|알림 닫기)$/ }), '요청 알림')
+      expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
+    })
+    // "요청 보기"는 요청 버튼이 있는 머리글로 올라가고 알림을 닫는다
+    await page.setViewportSize(PHONES[0])
+    await page.getByRole('button', { name: '요청 보기' }).click()
+    await expect(requests).toBeInViewport({ ratio: 1 })
+    await expect(toast).toHaveCount(0)
+
+    await requests.click()
+    const popup = page.getByRole('dialog', { name: '참여 요청' })
+    await expect(popup).toContainText('지호')
+    await eachViewport(page, PHONES, async vp => {
+      await expectTouchTargets(popup.getByRole('button'), '요청 팝업(받기·거절)')
+      const box = (await popup.boundingBox())!
+      expect(box.x, '팝업 왼쪽').toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width, '팝업 오른쪽').toBeLessThanOrEqual(vp.width)
+    })
+    // 거절은 사유를 고른 뒤에 보낸다 — 사유 버튼·입력칸도 손가락 크기
+    await popup.getByRole('button', { name: '거절' }).click()
+    await eachViewport(page, PHONES, async () => {
+      await expectTouchTargets(popup.getByRole('button'), '거절 사유 버튼')
+      await expectTouchTargets(popup.getByRole('textbox', { name: '거절 사유' }), '거절 사유 입력칸')
+    })
+    expect(mock.signaling.messages('reject-perform')).toHaveLength(0)
+    await popup.getByRole('button', { name: '해당 악기 자리가 찼습니다' }).click()
+    await expect.poll(() => mock.signaling.messages('reject-perform')).toEqual([{ type: 'reject-perform', targetId: 'viewer-1', reason: '해당 악기 자리가 찼습니다' }])
+
+    // 팝업이 열려 있는 동안 온 요청은 받기로
+    mock.signaling.pushToRoom(ROCK_ROOM.id, request('viewer-2', '수아', 'drums', 2))
+    await expect(popup).toContainText('수아')
+    await popup.getByRole('button', { name: '받기' }).click()
+    await expect.poll(() => mock.signaling.messages('approve-perform')).toEqual([{ type: 'approve-perform', targetId: 'viewer-2' }])
+  })
+
+  test('알림 닫기는 알림만 지우고 요청은 남긴다', async ({ page, mock }) => {
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER, { oderId: 'viewer-1', nickname: '지호' }] })
+    await mock.loginAs(ALICE)
+    await page.setViewportSize(PHONES[0])
+    await page.goto(`/rooms/${ROCK_ROOM.id}`)
+    await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
+    mock.signaling.pushToRoom(ROCK_ROOM.id, request('viewer-1', '지호', 'guitar', 1))
+    await page.getByRole('button', { name: '알림 닫기' }).click()
+    await expect(page.getByText('지호님이 기타 연주를 요청했어요')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /참여 요청/ })).toHaveText('참여 요청 1')
   })
 })
 

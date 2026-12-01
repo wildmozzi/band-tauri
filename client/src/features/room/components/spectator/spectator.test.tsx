@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// 웹 관람 화면 배선: 진짜 스토어·선택자 훅으로 그리고 명령만 가짜. 대화상자·방장 도구는 누를 때 받는 조각이라 findBy로 기다린다
+// 웹 관람 화면 배선: 진짜 스토어·선택자 훅으로 그리고 명령만 가짜. 대화상자·방장 도구는 쓸 때 받는 조각이라 처음에는 findBy로 기다린다.
+// "없다"를 보는 시험은 그 조각을 먼저 받아 둔 뒤에 본다(받기 전이라 없는 것과 구별 — #272 리뷰 M-4)
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
@@ -8,16 +9,55 @@ import { RoomRuntimeContext, type RoomActions } from '../../state/roomHooks'
 import { RoomSessionStore, initialRoomState } from '../../state/roomSessionStore'
 import type { DetailRoom } from '../../roomDetailModel'
 
-const hooks = vi.hoisted(() => ({ openRoomSettings: vi.fn(), showRoomSettings: false }))
-vi.mock('../../../auth', () => ({ useAuth: () => ({ user: { id: 'user-1' }, loading: false }) }))
+const hooks = vi.hoisted(() => ({
+  openRoomSettings: vi.fn(),
+  showRoomSettings: false,
+  handleSyncParticipants: vi.fn(),
+  handleDeleteRoom: vi.fn(),
+  copyText: vi.fn(),
+  auth: { user: { id: 'user-1' } as { id: string } | null, loading: false },
+}))
+vi.mock('../../../auth', () => ({ useAuth: () => hooks.auth }))
+vi.mock('../../hooks/useCopyNotice', () => ({ useCopyNotice: () => ({ copyNotice: null, copyText: hooks.copyText }) }))
 vi.mock('../../hooks/useRoomSettingsForm', () => ({
   useRoomSettingsForm: () => ({ showRoomSettings: hooks.showRoomSettings, openRoomSettings: hooks.openRoomSettings }),
 }))
-vi.mock('../../hooks/useRoomHostActions', () => ({ useRoomHostActions: () => ({ handleSyncParticipants: vi.fn(), handleDeleteRoom: vi.fn() }) }))
+vi.mock('../../hooks/useRoomHostActions', () => ({
+  useRoomHostActions: () => ({ handleSyncParticipants: hooks.handleSyncParticipants, handleDeleteRoom: hooks.handleDeleteRoom }),
+}))
 vi.mock('../../../../shared/lib/brand', async (original) => ({ ...(await original<object>()), DESKTOP_DOWNLOAD_URL: 'https://download.test/app' }))
-vi.mock('../RoomInfoModal', () => ({ RoomInfoModal: ({ participantCount }: { participantCount: number }) => <div role="dialog" aria-label="방 정보">{participantCount}명</div> }))
+// 가짜 대화상자: 받은 props를 글과 버튼으로 드러낸다(배선을 본다)
+vi.mock('../RoomInfoModal', () => ({
+  RoomInfoModal: (p: {
+    participantCount: number
+    isHost: boolean
+    getInstrumentUsage: (id: string) => number
+    onCopy: (text: string, label: string) => void
+    onSyncParticipants: () => void
+    onDeleteRoom: () => void
+    onClose: () => void
+  }) => (
+    <div role="dialog" aria-label="방 정보">
+      <span>{p.participantCount}명</span>
+      <span>{p.isHost ? '방장 화면' : '관람자 화면'}</span>
+      <span>기타 {p.getInstrumentUsage('guitar')}명</span>
+      <button onClick={() => p.onCopy('ABC123', '방 코드')}>코드 복사</button>
+      <button onClick={p.onSyncParticipants}>인원 맞추기</button>
+      <button onClick={p.onDeleteRoom}>방 삭제</button>
+      <button onClick={p.onClose}>닫기</button>
+    </div>
+  ),
+}))
 vi.mock('../RoomSettingsModal', () => ({ RoomSettingsModal: () => <div role="dialog" aria-label="합주실 설정" /> }))
-vi.mock('../RecordingsModal', () => ({ RecordingsModal: ({ recordings }: { recordings: unknown[] }) => <div role="dialog" aria-label="녹음 목록">{recordings.length}개</div> }))
+vi.mock('../RecordingsModal', () => ({
+  RecordingsModal: (p: { recordings: { id: string }[]; onDelete: (id: string) => void; onClose: () => void }) => (
+    <div role="dialog" aria-label="녹음 목록">
+      <span>{p.recordings.length}개</span>
+      <button onClick={() => p.onDelete(p.recordings[0].id)}>첫 녹음 삭제</button>
+      <button onClick={p.onClose}>닫기</button>
+    </div>
+  ),
+}))
 vi.mock('../ReconnectBanner', () => ({ ReconnectBanner: () => <div data-testid="reconnect-banner" /> }))
 
 import { BroadcastCard } from './BroadcastCard'
@@ -50,6 +90,7 @@ const onLeave = vi.fn()
 
 beforeEach(() => {
   hooks.showRoomSettings = false
+  hooks.auth = { user: { id: 'user-1' }, loading: false }
   // 방장 도윤과 서연이 연주하고, 나와 다른 관람자 둘이 본다
   store = new RoomSessionStore(initialRoomState())
   store.patch('connection', { clientId: 'me', nickname: '수아', peers: ['doyun', 'seoyeon', 'v1', 'v2'] })
@@ -177,9 +218,17 @@ describe('PerformerCards', () => {
   })
 
   it('방장이 아니면 내리기 메뉴가 없다', async () => {
+    // 메뉴 조각을 먼저 받아 둔다(방장 화면) — 그 뒤로는 그릴 메뉴가 있으면 바로 그려진다
+    cards(true)
+    await screen.findByRole('button', { name: '서연 메뉴' })
+    cleanup()
     cards(false)
-    await Promise.resolve()
-    expect(screen.queryByRole('button', { name: /메뉴$/ })).toBeNull()
+    expect(screen.getAllByRole('listitem')).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: /메뉴/ })).toBeNull()
+    // 받아 둔 뒤라 방장 화면은 기다리지 않고 메뉴를 그린다(위 "없다"가 받기 전이라 없는 것이 아님을 보인다)
+    cleanup()
+    cards(true)
+    expect(screen.getByRole('button', { name: '서연 메뉴' })).toBeTruthy()
   })
 
   it('방장은 다른 연주자만 확인을 거쳐 내린다(방장 자신의 카드에는 메뉴가 없다)', async () => {
@@ -213,23 +262,85 @@ describe('SpectatorRoom 배선', () => {
     expect(onLeave).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('dialog')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '방 정보' }))
-    expect((await screen.findByRole('dialog', { name: '방 정보' })).textContent).toBe('5명')
+    const info = await screen.findByRole('dialog', { name: '방 정보' })
+    expect(within(info).getByText('5명')).toBeTruthy()
+  })
+
+  it('방 정보 대화상자 배선: 방장 여부·악기별 인원·복사·인원 맞추기·방 삭제·닫기', async () => {
+    renderRoom(true)
+    fireEvent.click(screen.getByRole('button', { name: '방 정보' }))
+    const info = await screen.findByRole('dialog', { name: '방 정보' })
+    expect(within(info).getByText('방장 화면')).toBeTruthy()
+    // 기타는 도윤 한 명(서연은 베이스)
+    expect(within(info).getByText('기타 1명')).toBeTruthy()
+    fireEvent.click(within(info).getByRole('button', { name: '코드 복사' }))
+    expect(hooks.copyText).toHaveBeenCalledWith('ABC123', '방 코드')
+    fireEvent.click(within(info).getByRole('button', { name: '인원 맞추기' }))
+    expect(hooks.handleSyncParticipants).toHaveBeenCalledTimes(1)
+    expect(hooks.handleDeleteRoom).not.toHaveBeenCalled()
+    fireEvent.click(within(info).getByRole('button', { name: '방 삭제' }))
+    expect(hooks.handleDeleteRoom).toHaveBeenCalledTimes(1)
+    fireEvent.click(within(info).getByRole('button', { name: '닫기' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    cleanup()
+    renderRoom(false)
+    fireEvent.click(screen.getByRole('button', { name: '방 정보' }))
+    expect(within(screen.getByRole('dialog', { name: '방 정보' })).getByText('관람자 화면')).toBeTruthy()
+  })
+
+  it('방송 카드는 연주자가 있을 때만 듣는 상태를 보인다(연주자가 없으면 수신 중이어도 대기)', () => {
+    act(() => store.patch('viewer', { status: 'live', remoteAudioMap: { doyun: {} as MediaStream } }))
+    renderRoom()
+    expect(screen.getByTestId('broadcast-status').dataset.status).toBe('live')
+    act(() => store.update({ roster: {} }))
+    expect(screen.getByTestId('broadcast-status').dataset.status).toBe('idle')
+    expect(screen.getByTestId('broadcast-status').textContent).toBe('연주가 시작되면 소리가 들려요')
+  })
+
+  it('방장: 새 참여 요청 알림 — 요청 보기는 머리글로 올라가며 알림을 닫고, 알림 닫기는 닫기만 한다', async () => {
+    const scrollIntoView = vi.fn()
+    Element.prototype.scrollIntoView = scrollIntoView
+    const request = { oderId: 'v1', nickname: '지호', instrument: 'vocal', timestamp: 1 }
+    store.patch('requests', (r) => ({ perform: { ...r.perform, pendingRequests: [request], notice: request } }))
+    renderRoom(true)
+    expect(screen.getByText('지호님이 보컬 연주를 요청했어요')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '알림 닫기' }))
+    expect(spies.dismissRequestNotice).toHaveBeenCalledTimes(1)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '요청 보기' }))
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole('banner'))
+    expect(spies.dismissRequestNotice).toHaveBeenCalledTimes(2)
+    // 알림이 지워지면(스토어) 사라진다
+    act(() => store.patch('requests', (r) => ({ perform: { ...r.perform, notice: null } })))
+    expect(screen.queryByText('지호님이 보컬 연주를 요청했어요')).toBeNull()
   })
 
   it('녹음 목록 버튼이 녹음 목록 대화상자를 연다', async () => {
     store.patch('recording', { recordings: [{ id: 'r1' }, { id: 'r2' }] as never })
     renderRoom()
     fireEvent.click(screen.getByRole('button', { name: '녹음 목록 (2)' }))
-    expect((await screen.findByRole('dialog', { name: '녹음 목록' })).textContent).toBe('2개')
+    const list = await screen.findByRole('dialog', { name: '녹음 목록' })
+    expect(within(list).getByText('2개')).toBeTruthy()
+    fireEvent.click(within(list).getByRole('button', { name: '첫 녹음 삭제' }))
+    expect(spies.deleteRecording).toHaveBeenCalledWith('r1')
+    fireEvent.click(within(list).getByRole('button', { name: '닫기' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('방장이 아니면 방 설정·요청 버튼·내리기 거절 안내가 없다', async () => {
     store.patch('requests', (r) => ({ hostActionError: '관람자로 내리지 못했습니다', perform: { ...r.perform, pendingRequests: [{ oderId: 'v1', nickname: '지호', instrument: 'vocal', timestamp: 1 }] } }))
+    // 요청 팝업 조각을 먼저 받아 둔다(방장 화면)
+    renderRoom(true)
+    await screen.findByRole('button', { name: '참여 요청 1' })
+    cleanup()
     renderRoom(false)
-    await Promise.resolve()
     expect(screen.queryByRole('button', { name: '방 설정' })).toBeNull()
     expect(screen.queryByRole('button', { name: /참여 요청/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /메뉴/ })).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText('지호님이 보컬 연주를 요청했어요')).toBeNull()
   })
 
   it('방장: 방 설정이 설정 창을 열고, 참여 요청 버튼이 뜨며, 내리기 거절 안내를 닫을 수 있다', async () => {
@@ -266,5 +377,33 @@ describe('SpectatorRoom 배선', () => {
     fireEvent.click(screen.getByRole('button', { name: '전송' }))
     expect(spies.sendChatMessage).toHaveBeenCalledWith('안녕하세요')
     expect(input.value).toBe('')
+  })
+
+  describe('채팅 입력창 대신 로그인 안내를 보이는 조건 (P2-14c)', () => {
+    const composer = () => screen.queryByRole('textbox', { name: '메시지' })
+    const prompt = () => within(screen.getByRole('complementary', { name: '채팅' })).queryByRole('note')
+
+    it('로그인하지 않았으면 안내와 로그인 링크', () => {
+      hooks.auth = { user: null, loading: false }
+      renderRoom()
+      expect(composer()).toBeNull()
+      expect(prompt()!.textContent).toContain('로그인하면 채팅할 수 있어요')
+      expect(screen.getByRole('link', { name: '로그인' }).getAttribute('href')).toBe('/auth')
+    })
+
+    it('세션 복원 중에는 입력창을 그대로 둔다(안내가 깜박이지 않게)', () => {
+      hooks.auth = { user: null, loading: true }
+      renderRoom()
+      expect(composer()).toBeTruthy()
+      expect(prompt()).toBeNull()
+    })
+
+    it('로그인했어도 서버가 익명 채팅으로 거절했으면 안내', () => {
+      renderRoom()
+      expect(composer()).toBeTruthy()
+      act(() => store.patch('local', { chatLoginRequired: true }))
+      expect(composer()).toBeNull()
+      expect(prompt()).toBeTruthy()
+    })
   })
 })

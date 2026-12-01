@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { loadUiFonts, Notice, UiButton, uiFocusRing, uiText } from '../../../../shared/ui/kit/core'
 import { cx } from '../../../../shared/ui/cx'
 import { DESKTOP_DOWNLOAD_URL } from '../../../../shared/lib/brand'
@@ -7,16 +7,18 @@ import { useCopyNotice } from '../../hooks/useCopyNotice'
 import { useRoomHostActions } from '../../hooks/useRoomHostActions'
 import { useRoomSettingsForm } from '../../hooks/useRoomSettingsForm'
 import { useRoomConnection, useRoomMixer, useRoomPerform, useRoomRecordings, useRoomRequests } from '../../state/roomHooks'
-import { instrumentUsage, type DetailRoom } from '../../roomDetailModel'
+import { instrumentInfo, instrumentUsage, type DetailRoom } from '../../roomDetailModel'
 import { ReconnectBanner } from '../ReconnectBanner'
 import { RoomChat } from '../RoomChat'
 import { BroadcastCard } from './BroadcastCard'
-import { RecordingsModal, RequestsPopover, RoomInfoModal, RoomSettingsModal } from './lazyParts'
+import { preloadDialogs, RecordingsModal, RequestsPopover, RoomInfoModal, RoomSettingsModal } from './lazyParts'
 import { PerformerCards } from './PerformerCards'
 import { roomMetaLine } from './spectatorModel'
 import styles from './SpectatorRoom.module.css'
 
 type Dialog = 'info' | 'recordings'
+/** 첫 화면 그리기·방송 연결과 겹치지 않게 조금 뒤에 받는다 */
+const DIALOG_PRELOAD_DELAY_MS = 2000
 
 /**
  * 웹 관람 화면(연주는 데스크톱 앱에서만 한다). PC는 왼쪽에 방 제목·방송 카드·연주자·방 소개, 오른쪽에 채팅.
@@ -41,7 +43,7 @@ export function SpectatorRoom({
   const { peers, leaveRoom } = useRoomConnection()
   const { peerInstruments } = useRoomPerform()
   const { resumeAllAudioContexts } = useRoomMixer()
-  const { hostActionError, dismissHostActionError } = useRoomRequests()
+  const { hostActionError, dismissHostActionError, requestNotice, dismissRequestNotice } = useRoomRequests()
   const { recordings, deleteRecording } = useRoomRecordings()
   const settings = useRoomSettingsForm(room, room.id, user?.id, isHost)
   const { handleSyncParticipants, handleDeleteRoom } = useRoomHostActions({ roomId: room.id, userId: user?.id, isHost, peerCount: peers.length, leaveRoom })
@@ -50,7 +52,18 @@ export function SpectatorRoom({
   const [chatDraft, setChatDraft] = useState('')
   // 새 부품 글꼴은 이 화면이 뜰 때 받기 시작한다(kit/core는 첫 화면 묶음이라 스스로 받지 않는다)
   useEffect(() => void loadUiFonts(), [])
+  // 대화상자 조각은 방에 들어온 뒤 한가할 때 미리 받는다(누르면 바로 열리게)
+  useEffect(() => {
+    const timer = setTimeout(() => preloadDialogs(isHost), DIALOG_PRELOAD_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [isHost])
   const closeDialog = () => setDialog(null)
+  const headerRef = useRef<HTMLElement | null>(null)
+  // 알림의 "요청 보기": 요청 버튼이 있는 머리글로 올라간다
+  const showRequests = () => {
+    headerRef.current?.scrollIntoView({ block: 'start' })
+    dismissRequestNotice()
+  }
 
   const performerCount = Object.keys(peerInstruments).length
   // 방에 있는 사람(나 포함) 가운데 연주자가 아닌 사람
@@ -65,17 +78,13 @@ export function SpectatorRoom({
 
         <div className={styles.layout}>
           <div className={styles.main}>
-            <header className={styles.header}>
+            <header ref={headerRef} className={styles.header}>
               <div className={styles.heading}>
                 <h1 className={styles.title}>{room.title}</h1>
                 <p className={styles.meta}>{roomMetaLine(room.genre, hostNickname, viewerCount)}</p>
               </div>
               <div className={styles.actions}>
-                {isHost && (
-                  <Suspense fallback={null}>
-                    <RequestsPopover touch />
-                  </Suspense>
-                )}
+                {isHost && <RequestsPopover touch />}
                 <UiButton touch size="sm" variant="ghost" onClick={() => setDialog('info')}>
                   방 정보
                 </UiButton>
@@ -126,6 +135,26 @@ export function SpectatorRoom({
           <RoomChat className={styles.chat} draft={chatDraft} onDraftChange={setChatDraft} touch />
         </div>
 
+        {/* 방장: 새 참여 요청이 왔다는 눈에 보이는 알림(쌓는 배치에서만 — CSS). 화면 낭독기 알림은 RequestsPopover가 한다 */}
+        {isHost && requestNotice && (
+          <div className={styles.requestToast}>
+            <Notice
+              actions={
+                <>
+                  <UiButton touch size="sm" variant="primary" onClick={showRequests}>
+                    요청 보기
+                  </UiButton>
+                  <UiButton touch size="sm" onClick={dismissRequestNotice}>
+                    알림 닫기
+                  </UiButton>
+                </>
+              }
+            >
+              {requestNotice.nickname}님이 {instrumentInfo(requestNotice.instrument).name} 연주를 요청했어요
+            </Notice>
+          </div>
+        )}
+
         {copyNotice && (
           <p className={styles.toast} role="status">
             {copyNotice}
@@ -133,24 +162,22 @@ export function SpectatorRoom({
         )}
       </div>
 
-      {/* 대화상자는 여는 순간 받는다(lazyParts). 아직 옛 모양이라 새 화면의 글꼴·글자색을 물려받지 않게 화면 바깥에 그린다 */}
-        <Suspense fallback={null}>
-          {dialog === 'info' && (
-            <RoomInfoModal
-              room={room}
-              hostNickname={hostNickname}
-              participantCount={peers.length + 1}
-              isHost={isHost}
-              getInstrumentUsage={(instrumentId) => instrumentUsage(peerInstruments, instrumentId)}
-              onCopy={copyText}
-              onSyncParticipants={handleSyncParticipants}
-              onDeleteRoom={handleDeleteRoom}
-              onClose={closeDialog}
-            />
-          )}
-          {settings.showRoomSettings && <RoomSettingsModal room={room} form={settings} />}
-          {dialog === 'recordings' && <RecordingsModal recordings={recordings} onDelete={deleteRecording} onClose={closeDialog} />}
-        </Suspense>
+      {/* 대화상자는 쓸 때 받는 조각이다(lazyParts). 아직 옛 모양이라 새 화면의 글꼴·글자색을 물려받지 않게 화면 바깥에 그린다 */}
+      {dialog === 'info' && (
+        <RoomInfoModal
+          room={room}
+          hostNickname={hostNickname}
+          participantCount={peers.length + 1}
+          isHost={isHost}
+          getInstrumentUsage={(instrumentId) => instrumentUsage(peerInstruments, instrumentId)}
+          onCopy={copyText}
+          onSyncParticipants={handleSyncParticipants}
+          onDeleteRoom={handleDeleteRoom}
+          onClose={closeDialog}
+        />
+      )}
+      {settings.showRoomSettings && <RoomSettingsModal room={room} form={settings} />}
+      {dialog === 'recordings' && <RecordingsModal recordings={recordings} onDelete={deleteRecording} onClose={closeDialog} />}
     </>
   )
 }

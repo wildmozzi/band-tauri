@@ -1,4 +1,3 @@
-import { Suspense } from 'react'
 import { Avatar, Icon } from '../../../../shared/ui/kit/core'
 import { useRoomPerform, useRoomRequests, type PeerInstrument } from '../../state/roomHooks'
 import { instrumentInfo, performerName } from '../../roomDetailModel'
@@ -63,9 +62,7 @@ function PerformerCard({
       </div>
       {onDemote && (
         <span className={styles.menu}>
-          <Suspense fallback={null}>
-            <PerformerMenu name={name} onDemote={onDemote} touch />
-          </Suspense>
+          <PerformerMenu name={name} onDemote={onDemote} touch />
         </span>
       )}
     </li>
