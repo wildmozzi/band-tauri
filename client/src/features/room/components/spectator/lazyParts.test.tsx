@@ -7,7 +7,7 @@ import { RoomRuntimeContext, type RoomActions } from '../../state/roomHooks'
 import { RoomSessionStore, initialRoomState } from '../../state/roomSessionStore'
 import type { DetailRoom } from '../../roomDetailModel'
 
-const h = vi.hoisted(() => ({ fail: true, loads: { info: 0, menu: 0, requests: 0 } }))
+const h = vi.hoisted(() => ({ fail: true, loads: { info: 0, menu: 0, requests: 0, settings: 0, recordings: 0 } }))
 const chunkError = () => new Error('Failed to fetch dynamically imported module')
 vi.mock('../../../auth', () => ({ useAuth: () => ({ user: { id: 'user-1' }, loading: false }) }))
 vi.mock('../../hooks/useRoomSettingsForm', () => ({ useRoomSettingsForm: () => ({ showRoomSettings: false, openRoomSettings: vi.fn() }) }))
@@ -29,8 +29,16 @@ vi.mock('./lazyImports', () => ({
     if (h.fail) throw chunkError()
     return { PerformerMenu: ({ name }: { name: string }) => <button type="button">{name} 메뉴</button> }
   },
-  importRoomSettingsModal: async () => ({ RoomSettingsModal: () => null }),
-  importRecordingsModal: async () => ({ RecordingsModal: () => null }),
+  importRoomSettingsModal: async () => {
+    h.loads.settings++
+    if (h.fail) throw chunkError()
+    return { RoomSettingsModal: () => null }
+  },
+  importRecordingsModal: async () => {
+    h.loads.recordings++
+    if (h.fail) throw chunkError()
+    return { RecordingsModal: () => null }
+  },
 }))
 
 import { SpectatorRoom } from './SpectatorRoom'
@@ -70,6 +78,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 

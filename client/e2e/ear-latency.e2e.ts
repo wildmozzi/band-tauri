@@ -52,7 +52,7 @@ test('연주 중이면 상대 연주자 채널에 입→귀 추정 지연이 보
 
   // 자유참여 방: 악기 선택 → 바로 엔진 시작
   await page.getByRole('button', { name: /연주 참여하기/ }).click()
-  await page.locator('.instrument-select-modal .instrument-option:not(.disabled)').first().click()
+  await page.getByRole('dialog', { name: '악기 선택' }).getByRole('button', { name: / 자리$/ }).first().click()
 
   const strip = page.getByRole('group', { name: `${remote.nickname} 채널` })
   const ear = strip.getByTestId('ear-latency')

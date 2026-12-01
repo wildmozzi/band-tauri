@@ -1,0 +1,95 @@
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.group {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.label {
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  font-weight: 500;
+}
+
+/* 장르 | 인원 — 좁으면 한 칸씩 */
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.row > .group {
+  flex: 1 1 180px;
+}
+
+.hint {
+  margin: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+}
+
+/* 인원 설명은 바로 위 줄(장르·인원)에 붙인다 */
+.row + .hint {
+  margin-top: -10px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.picked {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+}
+
+.inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.slots {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.slot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.slotName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slotCount {
+  min-width: 24px;
+  font-weight: 600;
+  text-align: center;
+}

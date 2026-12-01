@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from 'react'
 import {
   Avatar,
   Checkbox,
+  Dialog,
   Icon,
   ICON_NAMES,
   IconButton,
@@ -15,6 +16,7 @@ import {
   StatusDot,
   TabPanel,
   Tabs,
+  TextArea,
   TextInput,
   UiButton,
   uiText,
@@ -60,6 +62,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 export function UiPreview() {
   const [theme, setTheme] = useState<Theme>('dark')
   const [muted, setMuted] = useState(true)
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [note, setNote] = useState('매주 금요일 10시, 셔플 위주로 편하게 연주해요.')
   const [monitor, setMonitor] = useState<Monitor>('monitor')
   const [volume, setVolume] = useState(0.7)
   const [click, setClick] = useState(0.8)
@@ -298,6 +302,28 @@ export function UiPreview() {
           <Notice tone="bad" actions={<UiButton size="sm">안내 닫기</UiButton>}>
             관람자로 내리지 못했습니다. 이미 연주를 멈춘 참가자입니다.
           </Notice>
+        </Section>
+
+        <Section title="대화상자·여러 줄 입력">
+          <TextArea aria-label="방 소개" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+          <UiButton onClick={() => setDialogOpen(true)}>대화상자 열기</UiButton>
+          {dialogOpen && (
+            <Dialog
+              title="합주실 설정"
+              description="방장만 바꿀 수 있습니다"
+              onClose={() => setDialogOpen(false)}
+              footer={
+                <>
+                  <UiButton onClick={() => setDialogOpen(false)}>취소</UiButton>
+                  <UiButton variant="primary" onClick={() => setDialogOpen(false)}>
+                    저장
+                  </UiButton>
+                </>
+              }
+            >
+              <TextInput aria-label="방 제목" defaultValue="금요일 밤 블루스 잼" />
+            </Dialog>
+          )}
         </Section>
 
         <Section title="팝업">

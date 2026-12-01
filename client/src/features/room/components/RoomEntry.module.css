@@ -1,0 +1,90 @@
+/* 입장 전 안내: 내비게이션 아래 화면 가운데(데스크톱 앱은 창 가운데) */
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  box-sizing: border-box;
+  min-height: 400px;
+  padding: 24px 16px;
+  background: var(--ui-bg);
+  color: var(--ui-text-sub);
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.message {
+  max-width: 420px;
+  margin: 0;
+}
+
+.spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid var(--ui-line);
+  border-top-color: var(--ui-accent);
+  border-radius: 50%;
+  animation: entry-spin 1s linear infinite;
+}
+
+@keyframes entry-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 움직임을 줄이면 멈춘 고리로 둔다(글이 상태를 알린다) */
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 380px;
+  color: var(--ui-text);
+  text-align: left;
+}
+
+.title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.note {
+  margin: -8px 0 0;
+  color: var(--ui-text-sub);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 카드 안의 안내는 줄이 아니라 상자다 */
+.notice {
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-md);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.state > .actions {
+  justify-content: center;
+}

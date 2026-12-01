@@ -25,6 +25,11 @@ npm run e2e:typecheck
 `spectator-room.e2e.ts`: 새 웹 관람 화면의 기준 이미지(PC 1200×700 다크·라이트, 휴대폰 390×780 다크·라이트, 1024×600)와 배치(PC는 채팅이 오른쪽 칸에서 화면 아래까지,
 휴대폰은 방송 카드 → 연주자 한 줄 → 채팅). 미리보기 `/dev/room?view=web|web-host&theme=dark|light`를 찍는다. 실제 방 동작은 `web-viewer`·`room-entry`·`host-demote`·`mobile-layout`·`mini-player`가 본다.
 
+## 합주실 대화상자·미니 플레이어 (UI 개편 2단계 C)
+`room-dialogs.e2e.ts`: 방 정보·방 설정·녹음 목록·악기 선택·악기 변경 요청 대화상자와 미니 플레이어, 비밀번호 입장 카드의 기준 이미지(PC 다크, 휴대폰 라이트 등 14장),
+휴대폰에서 대화상자가 화면 안에 들어오고 누르는 자리가 44px 이상인지·닫기 버튼이 가려지지 않는지, 미니 플레이어 버튼 44px과 화면 아래 알림(`--ui-bottom-notice`) 위로 올라가는지.
+미리보기 `/dev/room?dialog=…`, `?view=mini|mini-performer`를 찍는다.
+
 ## 데스크톱 앱 합주실 (UI 개편 2단계)
 `desktop-room.e2e.ts`: 새 합주실 화면의 기준 이미지(다크·라이트 960×600, 800×450, 앱에서 관람 중), 창 하나에 들어가는지(페이지 스크롤 없음·낮아지면 페이더가 줄어듦),
 가짜 Tauri로 본 동작(창 전체 사용·참여 요청 팝업·엔진 진단·채팅). 기준 이미지는 엔진·서버 없이 가짜 상태로 그리는 미리보기 `/dev/room?view=performer|member|viewer&theme=dark|light`

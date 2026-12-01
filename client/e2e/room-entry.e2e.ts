@@ -10,8 +10,8 @@ test.describe('비밀번호 방 입장', () => {
     await page.goto('/rooms')
     await page.locator('.room-card').filter({ hasText: JAZZ_ROOM.title }).click()
 
-    const gate = page.locator('.room-password-card')
-    await expect(gate.getByRole('heading', { name: `🔒 ${JAZZ_ROOM.title}` })).toBeVisible()
+    const gate = page.getByRole('region', { name: '합주실 입장' })
+    await expect(gate.getByRole('heading', { name: JAZZ_ROOM.title })).toBeVisible()
     await expect(gate).toContainText('비밀번호가 걸린 합주실입니다. 비밀번호를 입력하세요.')
     await expect(gate.getByRole('button', { name: '입장' })).toBeDisabled()
 
@@ -33,7 +33,7 @@ test.describe('비밀번호 방 입장', () => {
   // 잠금은 비밀번호 검증 전에 판정하므로 6번째에 맞는 비밀번호를 넣어도 막힌다.
   test('실패 제한: 남은 시도 0회 다음 시도에서 잠기고, 맞는 비밀번호도 막힌다', async ({ page }) => {
     await page.goto(`/rooms/${JAZZ_ROOM.id}`)
-    const gate = page.locator('.room-password-card')
+    const gate = page.getByRole('region', { name: '합주실 입장' })
     const input = gate.getByPlaceholder('합주실 비밀번호')
 
     for (const remaining of [4, 3, 2, 1, 0]) {
@@ -60,7 +60,7 @@ test.describe('비밀번호 방 입장', () => {
     await page.goto(`/rooms/${JAZZ_ROOM.id}`)
     await expect(page.getByRole('heading', { level: 1, name: JAZZ_ROOM.title })).toBeVisible()
     await expect(page.getByRole('button', { name: '방 설정' })).toBeVisible()
-    await expect(page.locator('.room-password-card')).toHaveCount(0)
+    await expect(page.getByRole('region', { name: '합주실 입장' })).toHaveCount(0)
   })
 
   test('방장이 방을 삭제하면 목록으로 가고, 지운 방을 다시 조회하지 않는다', async ({ page, mock }) => {
@@ -73,7 +73,7 @@ test.describe('비밀번호 방 입장', () => {
 
     page.once('dialog', dialog => void dialog.accept())
     await page.getByRole('button', { name: '방 정보' }).click()
-    await page.getByRole('button', { name: '🗑️ 합주실 삭제' }).click()
+    await page.getByRole('button', { name: '합주실 삭제' }).click()
     await expect(page).toHaveURL(/\/rooms$/)
     expect(db.table('rooms').some(r => r.id === JAZZ_ROOM.id)).toBe(false)
     await page.waitForTimeout(300)
@@ -88,16 +88,16 @@ test.describe('정원 초과 (P3-12b)', () => {
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: others })
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
 
-    const card = page.locator('.room-password-card')
+    const card = page.getByRole('region', { name: '합주실 입장' })
     await expect(card.getByRole('alert')).toHaveText(`합주실 정원(관람 포함 ${ROCK_ROOM.max_participants}명)이 가득 찼습니다. 잠시 후 다시 시도하세요.`)
     await expect(card.getByPlaceholder('합주실 비밀번호')).toHaveCount(0)
     await expect(page.getByRole('complementary', { name: '채팅' })).toHaveCount(0)
 
     // 다시 시도: 아직 차 있으면 같은 안내가 다시 뜬다
     await card.getByRole('button', { name: '다시 시도' }).click()
-    await expect(page.locator('.room-password-card').getByRole('alert')).toContainText('가득 찼습니다')
+    await expect(page.getByRole('region', { name: '합주실 입장' }).getByRole('alert')).toContainText('가득 찼습니다')
 
-    await page.locator('.room-password-card').getByRole('button', { name: '목록으로' }).click()
+    await page.getByRole('region', { name: '합주실 입장' }).getByRole('button', { name: '목록으로' }).click()
     await expect(page).toHaveURL(/\/rooms$/)
   })
 })

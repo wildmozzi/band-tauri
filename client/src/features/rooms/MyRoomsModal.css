@@ -282,3 +282,13 @@
     flex: 1;
   }
 }
+
+/* 방 수정 모달의 비밀번호 입력칸 — 합주실 옛 CSS(RoomDetail.css)에서 옮김 */
+.edit-form-group input[type='password'] {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--black-a20);
+  color: inherit;
+  font-size: 0.95rem;
+}

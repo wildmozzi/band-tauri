@@ -169,9 +169,10 @@
     max-height: max(300px, 70dvh);
   }
 
+  /* 대화상자(1000)보다 아래 — 열려 있는 대화상자의 제목·닫기 버튼을 덮지 않는다 */
   .requestToast {
     position: fixed;
-    z-index: 1200;
+    z-index: 900;
     top: 12px;
     right: 12px;
     left: 12px;

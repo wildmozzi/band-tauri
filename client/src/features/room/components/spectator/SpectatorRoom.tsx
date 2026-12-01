@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type FocusEvent } from 'react'
 import { loadUiFonts, Notice, UiButton, uiFocusRing, uiText } from '../../../../shared/ui/kit/core'
 import { cx } from '../../../../shared/ui/cx'
 import { DESKTOP_DOWNLOAD_URL } from '../../../../shared/lib/brand'
@@ -17,8 +17,10 @@ import { roomMetaLine } from './spectatorModel'
 import styles from './SpectatorRoom.module.css'
 
 type Dialog = 'info' | 'recordings'
+/** 방장의 새 참여 요청 알림(쌓는 배치에서 화면 위에 뜬다)을 보여 주는 시간. 요청 자체는 머리글의 요청 버튼에 남는다 */
+export const REQUEST_NOTICE_MS = 6000
 /** 첫 화면 그리기·방송 연결과 겹치지 않게 조금 뒤에 받는다 */
-const DIALOG_PRELOAD_DELAY_MS = 2000
+export const DIALOG_PRELOAD_DELAY_MS = 2000
 
 /**
  * 웹 관람 화면(연주는 데스크톱 앱에서만 한다). PC는 왼쪽에 방 제목·방송 카드·연주자·방 소개, 오른쪽에 채팅.
@@ -58,6 +60,20 @@ export function SpectatorRoom({
     return () => clearTimeout(timer)
   }, [isHost])
   const closeDialog = () => setDialog(null)
+  // 알림은 화면 위쪽 한 줄을 덮으므로 오래 두지 않는다(#272 재리뷰 R-1): 새 요청이 올 때마다 다시 센다.
+  // 마우스나 포커스가 알림에 있는 동안(읽거나 누르려는 중), 대화상자에 가려 보이지 않는 동안은 세지 않고 — 끝나면 처음부터 다시 센다(#273 리뷰 L-1)
+  const [noticeHeld, setNoticeHeld] = useState(false)
+  const dialogOpen = dialog !== null || settings.showRoomSettings
+  const noticeShown = isHost && !!requestNotice
+  if (!noticeShown && noticeHeld) setNoticeHeld(false) // 알림이 사라지면 잡고 있던 것도 풀린다(다음 알림은 새로 센다)
+  useEffect(() => {
+    if (!isHost || !requestNotice || noticeHeld || dialogOpen) return
+    const timer = setTimeout(dismissRequestNotice, REQUEST_NOTICE_MS)
+    return () => clearTimeout(timer)
+  }, [isHost, requestNotice, noticeHeld, dialogOpen, dismissRequestNotice])
+  const releaseNotice = (e: FocusEvent) => {
+    if (!e.currentTarget.contains(e.relatedTarget)) setNoticeHeld(false)
+  }
   const headerRef = useRef<HTMLElement | null>(null)
   // 알림의 "요청 보기": 요청 버튼이 있는 머리글로 올라간다
   const showRequests = () => {
@@ -137,7 +153,14 @@ export function SpectatorRoom({
 
         {/* 방장: 새 참여 요청이 왔다는 눈에 보이는 알림(쌓는 배치에서만 — CSS). 화면 낭독기 알림은 RequestsPopover가 한다 */}
         {isHost && requestNotice && (
-          <div className={styles.requestToast}>
+          <div
+            className={styles.requestToast}
+            data-testid="request-notice"
+            onMouseEnter={() => setNoticeHeld(true)}
+            onMouseLeave={() => setNoticeHeld(false)}
+            onFocus={() => setNoticeHeld(true)}
+            onBlur={releaseNotice}
+          >
             <Notice
               actions={
                 <>

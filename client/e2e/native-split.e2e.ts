@@ -42,7 +42,7 @@ test('데스크톱 앱: 엔진 런타임·합주실 화면·연주자 전용 UI�
   expect([...performerUi].sort()).toEqual(['DesktopRoom', 'DiagnosticsExportButton', 'EchoMeasure', 'performerUi'])
 
   await page.getByRole('button', { name: /연주 참여하기/ }).click()
-  await page.locator('.instrument-select-modal .instrument-option:not(.disabled)').first().click()
+  await page.getByRole('dialog', { name: '악기 선택' }).getByRole('button', { name: / 자리$/ }).first().click()
   await expect.poll(() => mock.signaling.messages('start-performing').length).toBe(1)
   expect((await tauriCalls(page)).filter(c => c === 'engine_start')).toHaveLength(1)
   await expect(page.getByRole('button', { name: /관람자로 전환/ })).toBeVisible()
@@ -68,7 +68,7 @@ test('데스크톱 앱: 연주자 UI 묶음을 못 받아도 앱은 돌고, 그 
   await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
 
   await page.getByRole('button', { name: /연주 참여하기/ }).click()
-  await page.locator('.instrument-select-modal .instrument-option:not(.disabled)').first().click()
+  await page.getByRole('dialog', { name: '악기 선택' }).getByRole('button', { name: / 자리$/ }).first().click()
   await expect.poll(() => mock.signaling.messages('start-performing').length).toBe(1)
   // 앱은 살아 있다(연주자 화면·관람자 전환 버튼), 못 받은 조각 자리에만 안내
   await expect(page.getByRole('button', { name: /관람자로 전환/ })).toBeVisible()

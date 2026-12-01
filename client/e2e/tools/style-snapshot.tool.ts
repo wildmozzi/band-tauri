@@ -96,11 +96,11 @@ const SCREENS: Screen[] = [
     name: 'room-password',
     path: `/rooms/${JAZZ_ROOM.id}`,
     setup: mock => mock.signaling.setRoom(JAZZ_ROOM.id, { password: JAZZ_ROOM_PASSWORD, maxAttempts: 5 }),
-    ready: p => p.locator('.room-password-card'),
+    ready: p => p.getByRole('region', { name: '합주실 입장' }),
     act: async page => {
       await page.getByPlaceholder('합주실 비밀번호').fill('wrong-pass')
-      await page.locator('.room-password-card').getByRole('button', { name: '입장' }).click()
-      await expect(page.locator('.room-password-card')).toContainText('남은 시도 4회')
+      await page.getByRole('region', { name: '합주실 입장' }).getByRole('button', { name: '입장' }).click()
+      await expect(page.getByRole('region', { name: '합주실 입장' })).toContainText('남은 시도 4회')
     },
   },
   {
@@ -110,7 +110,7 @@ const SCREENS: Screen[] = [
       mock.signaling.setRoom(ROCK_ROOM.id, {
         participants: Array.from({ length: ROCK_ROOM.max_participants }, (_, i) => ({ oderId: `full-${i}`, nickname: `관람${i}` })),
       }),
-    ready: p => p.locator('.room-password-card').getByRole('alert'),
+    ready: p => p.getByRole('region', { name: '합주실 입장' }).getByRole('alert'),
   },
   {
     name: 'room-info-modal',
@@ -142,8 +142,8 @@ const SCREENS: Screen[] = [
     ready: p => p.getByRole('group', { name: `${REMOTE_PERFORMER.nickname} 채널` }),
     act: async page => {
       await page.getByRole('button', { name: /연주 참여하기/ }).click()
-      await page.locator('.instrument-select-modal .instrument-option:not(.disabled)').first().click()
-      await expect(page.locator('.instrument-select-modal')).toHaveCount(0)
+      await page.getByRole('dialog', { name: '악기 선택' }).getByRole('button', { name: / 자리$/ }).first().click()
+      await expect(page.getByRole('dialog', { name: '악기 선택' })).toHaveCount(0)
       await expect(page.getByRole('group', { name: '내 채널' })).toBeVisible()
     },
   },

@@ -62,7 +62,7 @@ vi.mock('../ReconnectBanner', () => ({ ReconnectBanner: () => <div data-testid="
 
 import { BroadcastCard } from './BroadcastCard'
 import { PerformerCards } from './PerformerCards'
-import { SpectatorRoom } from './SpectatorRoom'
+import { REQUEST_NOTICE_MS, SpectatorRoom } from './SpectatorRoom'
 import { broadcastStatus, roomMetaLine } from './spectatorModel'
 
 const ROOM: DetailRoom = {
@@ -103,6 +103,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.clearAllMocks()
 })
 
@@ -354,6 +355,82 @@ describe('SpectatorRoom 배선', () => {
     expect(screen.getByRole('alert').textContent).toContain('관람자로 내리지 못했습니다')
     fireEvent.click(screen.getByRole('button', { name: '안내 닫기' }))
     expect(spies.dismissHostActionError).toHaveBeenCalledTimes(1)
+  })
+
+  it('방장: 요청 알림은 정해진 시간 뒤 스스로 닫히고, 새 요청이 오면 그때부터 다시 센다 (#272 재리뷰 R-1)', () => {
+    vi.useFakeTimers()
+    const request = (oderId: string) => ({ oderId, nickname: '지호', instrument: 'vocal', timestamp: 1 })
+    const notify = (oderId: string) => store.patch('requests', (r) => ({ perform: { ...r.perform, notice: request(oderId) } }))
+    notify('v1')
+    renderRoom(true)
+    act(() => void vi.advanceTimersByTime(REQUEST_NOTICE_MS - 1000))
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
+    // 그 사이 다른 요청이 오면 처음부터 다시 센다
+    act(() => notify('v2'))
+    act(() => void vi.advanceTimersByTime(REQUEST_NOTICE_MS - 1))
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
+    act(() => void vi.advanceTimersByTime(1))
+    expect(spies.dismissRequestNotice).toHaveBeenCalledTimes(1)
+    // 알림이 지워진 뒤에는 더 부르지 않는다
+    act(() => store.patch('requests', (r) => ({ perform: { ...r.perform, notice: null } })))
+    act(() => void vi.advanceTimersByTime(REQUEST_NOTICE_MS * 2))
+    expect(spies.dismissRequestNotice).toHaveBeenCalledTimes(1)
+  })
+
+  it('방장: 마우스나 포커스가 알림에 있는 동안은 닫히지 않고, 떠나면 처음부터 다시 센다 (#273 리뷰 L-1)', () => {
+    vi.useFakeTimers()
+    store.patch('requests', (r) => ({ perform: { ...r.perform, notice: { oderId: 'v1', nickname: '지호', instrument: 'vocal', timestamp: 1 } } }))
+    renderRoom(true)
+    const notice = screen.getByTestId('request-notice')
+    const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms))
+    pass(REQUEST_NOTICE_MS - 1)
+    fireEvent.mouseEnter(notice)
+    pass(REQUEST_NOTICE_MS * 3)
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
+    fireEvent.mouseLeave(notice)
+    pass(REQUEST_NOTICE_MS - 1)
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
+
+    // 키보드 포커스: 알림 안의 버튼 사이를 옮기는 동안에도 잡혀 있다
+    const view = screen.getByRole('button', { name: '요청 보기' })
+    const close = screen.getByRole('button', { name: '알림 닫기' })
+    fireEvent.focus(view)
+    pass(REQUEST_NOTICE_MS * 2)
+    fireEvent.blur(view, { relatedTarget: close })
+    fireEvent.focus(close)
+    pass(REQUEST_NOTICE_MS * 2)
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
+    // 포커스가 알림 밖으로 나가면 그때부터 센다
+    fireEvent.blur(close, { relatedTarget: screen.getByRole('button', { name: '나가기' }) })
+    pass(REQUEST_NOTICE_MS - 1)
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
+    pass(1)
+    expect(spies.dismissRequestNotice).toHaveBeenCalledTimes(1)
+  })
+
+  it('방장: 대화상자가 열려 알림이 가려져 있는 동안은 닫히지 않고, 대화상자를 닫으면 그때부터 센다 (#273 리뷰 L-1)', async () => {
+    store.patch('requests', (r) => ({ perform: { ...r.perform, notice: { oderId: 'v1', nickname: '지호', instrument: 'vocal', timestamp: 1 } } }))
+    renderRoom(true)
+    fireEvent.click(screen.getByRole('button', { name: '방 정보' }))
+    const info = await screen.findByRole('dialog', { name: '방 정보' })
+    vi.useFakeTimers()
+    const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms))
+    pass(REQUEST_NOTICE_MS * 3)
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
+    fireEvent.click(within(info).getByRole('button', { name: '닫기' }))
+    pass(REQUEST_NOTICE_MS - 1)
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
+    pass(1)
+    expect(spies.dismissRequestNotice).toHaveBeenCalledTimes(1)
+  })
+
+  it('방장이 아니면 요청 알림을 그리지도, 스스로 닫지도 않는다', () => {
+    vi.useFakeTimers()
+    store.patch('requests', (r) => ({ perform: { ...r.perform, notice: { oderId: 'v1', nickname: '지호', instrument: 'vocal', timestamp: 1 } } }))
+    renderRoom(false)
+    expect(screen.queryByText('지호님이 보컬 연주를 요청했어요')).toBeNull()
+    act(() => void vi.advanceTimersByTime(REQUEST_NOTICE_MS * 2))
+    expect(spies.dismissRequestNotice).not.toHaveBeenCalled()
   })
 
   it('설정 창은 폼이 열림 상태일 때 그린다', async () => {

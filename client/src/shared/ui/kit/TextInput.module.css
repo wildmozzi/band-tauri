@@ -1,3 +1,12 @@
 .input {
   width: 100%;
 }
+
+/* 여러 줄(TextArea): 위아래 여백을 주고 세로로만 늘린다 */
+.area {
+  display: block;
+  box-sizing: border-box;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  resize: vertical;
+}

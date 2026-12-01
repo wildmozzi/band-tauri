@@ -1,11 +1,13 @@
 /*
  * 창 하나에 다 들어가는 화면(설계 크기 960×600, 창 최소 800×600).
  * 창이 이보다 작아 정말 들어가지 않을 때만(높이 420px·폭 780px 아래) 페이지가 스크롤된다.
+ * 업데이트 알림(화면 아래 가운데에 뜬다)이 있으면 그 높이(--ui-bottom-notice)만큼 아래를 비운다 — 상태 줄과 믹서 아래쪽이 가리지 않는다.
  */
 .room {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
+  padding-bottom: var(--ui-bottom-notice, 0px);
   min-width: 780px;
   height: 100vh;
   min-height: 420px;
