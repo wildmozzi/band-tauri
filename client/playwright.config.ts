@@ -60,6 +60,7 @@ export default defineConfig({
         '**/home-auth.e2e.ts',
         '**/web-polish.e2e.ts',
         '**/ui-modal.e2e.ts',
+        '**/ui-preview.e2e.ts',
       ],
     },
     // iPhone 흉내(WebKit + isMobile·hasTouch·viewport meta 적용): 좁은 화면 검사만 (#244 리뷰 L-3). 실기기 대체 아님

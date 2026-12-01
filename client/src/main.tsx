@@ -6,7 +6,11 @@ import { preloadPerformerUi } from './features/room'
 import { preloadSettingsPerformerUi } from './features/settings'
 import { isNativeApp } from './native/engineApi'
 import { preloadNativeRuntime } from './native/runtimeLoader'
+import { getThemeController } from './shared/lib/theme'
 import './app/index.css'
+
+// 첫 그리기 전에 동기로 테마를 적용한다(깜박임 방지). 화면을 다 옮기기 전까지는 항상 다크(THEME_ROLLOUT_COMPLETE)
+getThemeController().start()
 
 function render() {
   ReactDOM.createRoot(document.getElementById('root')!).render(

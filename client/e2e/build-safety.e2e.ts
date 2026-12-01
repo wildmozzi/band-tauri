@@ -2,7 +2,8 @@
  * 안전장치: 테스트 대상 빌드가 가짜 엔드포인트로 구워졌는지 확인한다.
  * 개발자 .env(운영 Supabase 등)가 섞여 들어가면 여기서 바로 실패한다(네트워크 guard와 이중 방어).
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { readdirSync, readFileSync, rmSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { E2E_VITE_ENV } from './env'
 import { expect, test } from './test'
@@ -47,4 +48,31 @@ test('운영 빌드에는 개발 서버 설정(개발 실행 전용)이 빠져 �
   // import.meta.env.DEV로 감싼 /settings/audio·🎛️ 모달의 개발 서버 칸(P1-12b·P1-12d)
   expect(js.includes('개발 실행 전용')).toBe(false)
   expect(js.includes('개발 서버 주소')).toBe(false)
+})
+
+test('운영 설정으로 빌드하면 부품 미리보기·새 부품 CSS·글꼴이 없다', () => {
+  test.setTimeout(120_000)
+  const out = test.info().outputPath('prod-build')
+  const client = fileURLToPath(new URL('..', import.meta.url))
+  // 셸의 VITE_* 값(e2e 설정이 넣은 것 포함)을 빼고, client/.env*도 읽지 않게 envDir를 빈 폴더로 돌려 앱 설정(vite.config.ts)으로 빌드한다
+  const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'production' }
+  for (const key of Object.keys(env)) if (key.startsWith('VITE_')) delete env[key]
+  const inline = { envDir: fileURLToPath(new URL('./no-env', import.meta.url)), logLevel: 'error', build: { outDir: out, emptyOutDir: true } }
+  const script = `import { build } from 'vite'; await build(${JSON.stringify(inline)})`
+  try {
+    execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: client, env })
+
+    const files = readdirSync(out + '/assets')
+    const text = files.filter(f => /\.(js|css)$/.test(f)).map(f => readFileSync(`${out}/assets/${f}`, 'utf8')).join('\n')
+    expect(text.includes('온라인 합주실'), '양성 대조: 앱 문구가 있어야 함').toBe(true)
+    expect(text.includes('--ui-bg'), '양성 대조: 새 토큰은 있어야 함').toBe(true)
+    expect(bundleJs().includes('UI 부품 미리보기'), '양성 대조: e2e 빌드에는 있어야 함').toBe(true)
+    for (const marker of ['UI 부품 미리보기', '/dev/ui', 'ui-preview']) expect(text.includes(marker), marker).toBe(false)
+    expect(files.filter(f => f.startsWith('UiPreview'))).toEqual([])
+    // 아직 새 부품을 쓰는 운영 화면이 없다 — 첫 화면을 옮기는 PR에서 아래 두 줄을 지운다
+    expect(files.filter(f => /\.woff2?$|^uiFontFaces/.test(f))).toEqual([])
+    for (const marker of ['ui-btn', 'ui-popover__panel', '@font-face']) expect(text.includes(marker), marker).toBe(false)
+  } finally {
+    rmSync(out, { recursive: true, force: true })
+  }
 })

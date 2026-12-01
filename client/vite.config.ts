@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url'
 import { bandServerProxy } from './vite/bandServerProxy'
 import { SUPABASE_SLIM_ALIAS } from './vite/supabaseSlim'
 import { BROWSER_TARGET } from './vite/browserTargets'
+import { uiFonts } from './vite/uiFonts'
 
 // 개발 서버 HTTPS
 // - client/certs/{key,cert}.pem 이 있으면 그 인증서를 사용 (mkcert 권장, README 참고)
@@ -18,7 +19,7 @@ const hasLocalCert = fs.existsSync(keyPath) && fs.existsSync(certPath)
 
 // 개발 실행에서 VITE_*_URL=auto면 앱이 이 개발 서버의 /__band_server/... 로 서버에 붙는다(P1-12b, vite/bandServerProxy)
 const serverDir = fileURLToPath(new URL('../server', import.meta.url))
-const plugins: PluginOption[] = [react(), bandServerProxy(serverDir)]
+const plugins: PluginOption[] = [react(), bandServerProxy(serverDir), uiFonts()]
 if (!hasLocalCert) plugins.push(basicSsl())
 
 // https://vitejs.dev/config/

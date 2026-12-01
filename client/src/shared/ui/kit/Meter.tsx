@@ -1,0 +1,71 @@
+import { forwardRef, useImperativeHandle, useLayoutEffect, useRef } from 'react'
+import { cx } from '../cx'
+
+export interface MeterHandle {
+  /** 레벨(0~1)을 리렌더 없이 바로 그린다. 스테레오면 두 번째 값이 오른쪽(없으면 왼쪽과 같다) */
+  set: (level: number, right?: number) => void
+}
+
+export interface MeterProps {
+  /** 처음 값·드물게 바뀌는 값. 자주 바뀌면 ref.set()을 쓴다 — 이 값이 그대로인 리렌더는 set()한 레벨을 건드리지 않는다 */
+  value?: number
+  /** 스테레오 두 번째 줄의 값(없으면 value) */
+  right?: number
+  stereo?: boolean
+  orientation?: 'horizontal' | 'vertical'
+  /** 이름을 주면 role=meter로 읽힌다. 없으면 장식 */
+  label?: string
+  className?: string
+}
+
+const clamp01 = (n: number) => (n > 0 ? Math.min(n, 1) : 0) // NaN·음수는 0
+
+/** 레벨 막대. 채움을 transform으로 옮겨 값이 바뀌어도 레이아웃을 다시 계산하지 않는다 */
+export const Meter = forwardRef<MeterHandle, MeterProps>(function Meter(
+  { value = 0, right, stereo = false, orientation = 'horizontal', label, className },
+  ref,
+) {
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  useImperativeHandle(ref, () => ({ set: (l, r) => paint(rootRef.current, l, r) }), [])
+  useLayoutEffect(() => paint(rootRef.current, value, right), [value, right, stereo, orientation, label])
+
+  return (
+    <div
+      ref={rootRef}
+      className={cx('ui-meter', `ui-meter--${orientation}`, className)}
+      role={label ? 'meter' : undefined}
+      aria-label={label}
+      aria-valuemin={label ? 0 : undefined}
+      aria-valuemax={label ? 100 : undefined}
+      aria-hidden={label ? undefined : true}
+    >
+      <span className="ui-meter__bar">
+        <span className="ui-meter__fill" />
+      </span>
+      {stereo && (
+        <span className="ui-meter__bar">
+          <span className="ui-meter__fill" />
+        </span>
+      )}
+    </div>
+  )
+})
+
+function paint(root: HTMLElement | null, left: number, right: number = left) {
+  if (!root) return
+  const levels = [clamp01(left), clamp01(right)]
+  const vertical = root.classList.contains('ui-meter--vertical')
+  let peak = 0
+  for (let i = 0; i < root.children.length; i++) {
+    const level = levels[i]
+    peak = Math.max(peak, level)
+    const off = ((1 - level) * 100).toFixed(2)
+    const fill = root.children[i].firstElementChild as HTMLElement
+    fill.style.transform = vertical ? `translateY(${off}%)` : `translateX(-${off}%)`
+  }
+  if (root.getAttribute('role') === 'meter') {
+    const now = String(Math.round(peak * 100))
+    if (root.getAttribute('aria-valuenow') !== now) root.setAttribute('aria-valuenow', now)
+  }
+}
