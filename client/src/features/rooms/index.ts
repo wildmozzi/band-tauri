@@ -8,6 +8,7 @@ export {
   RoomNotFoundError,
   useDeleteRoomMutation,
   useRoomDetailQuery,
+  useRoomTitle,
   useSyncParticipantsMutation,
   useUpdateRoomMutation,
 } from './queries'

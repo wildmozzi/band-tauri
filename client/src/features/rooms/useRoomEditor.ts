@@ -1,6 +1,7 @@
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { isSupabaseConfigured } from '../../shared/lib/supabaseClient'
-import { useUpdateRoomMutation } from './queries'
+import { patchRoomDetailCache, useUpdateRoomMutation } from './queries'
 import {
   DEFAULT_EDIT_SLOTS,
   buildRoomUpdate,
@@ -25,6 +26,7 @@ export function useRoomEditor(userId: string | undefined, onSaved: (roomId: stri
   const [editCustomTag, setEditCustomTag] = useState('')
   const [editInstrumentSlots, setEditInstrumentSlots] = useState<InstrumentSlot[]>([])
   const [editSaving, setEditSaving] = useState(false)
+  const qc = useQueryClient()
   const updateRoom = useUpdateRoomMutation()
 
   const openEditor = (room: MyRoom) => {
@@ -89,6 +91,8 @@ export function useRoomEditor(userId: string | undefined, onSaved: (roomId: stri
 
       await updateRoom.mutateAsync({ roomId: editingRoom.id, userId, update })
 
+      // 그 방에 들어가 있는 채(미니 플레이어)로 고쳤으면 방 이름이 바로 바뀐다
+      patchRoomDetailCache(qc, editingRoom.id, update)
       onSaved(editingRoom.id, update)
       setEditingRoom(null)
     } catch (err) {

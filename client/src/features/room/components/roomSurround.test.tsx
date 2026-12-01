@@ -2,11 +2,12 @@
 // 합주실 둘레의 조각: 미니 플레이어, 안내 띠(재연결·장치·기본 장치 폴백), 입장 전 안내(비밀번호·정원·종료) — 역할·이름으로 찾는다
 import { act, type ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { OPEN_AUDIO_SETTINGS_EVENT } from '../../../native/audioSettingsEvents'
 import { DEVICE_RECOVERING_MESSAGE } from '../../../native/performSignals'
-import type { JoinError } from '../../rooms'
+import { patchRoomDetailCache, roomKeys, type DetailRoom, type JoinError } from '../../rooms'
+import { createQueryWrapper } from '../../../shared/test/queryWrapper'
 import { RoomRuntimeContext, type RoomActions } from '../state/roomHooks'
 import { RoomSessionStore, initialRoomState } from '../state/roomSessionStore'
 import { AudioFallbackBanner } from './AudioFallbackBanner'
@@ -21,6 +22,7 @@ const spies = {
 const nothing = () => {}
 const actions = new Proxy(spies as Record<string, () => void>, { get: (target, key: string) => target[key] ?? nothing }) as unknown as RoomActions
 let store: RoomSessionStore
+let query: ReturnType<typeof createQueryWrapper>
 
 function Where() {
   return <span data-testid="where">{useLocation().pathname}</span>
@@ -31,12 +33,14 @@ const inRoom = (ui: ReactElement) =>
       <RoomRuntimeContext.Provider value={{ store, actions }}>{ui}</RoomRuntimeContext.Provider>
       <Where />
     </MemoryRouter>,
+    { wrapper: query.wrapper },
   )
 const where = () => screen.getByTestId('where').textContent
 const button = (name: string) => screen.getByRole('button', { name })
 
 beforeEach(() => {
   // 방에 들어와 있고(나 + 연주자 둘 + 관람자 하나) 다른 화면으로 나가 있다
+  query = createQueryWrapper()
   store = new RoomSessionStore(initialRoomState())
   store.patch('connection', { signalStatus: 'connected', clientId: 'me', currentRoomId: 'room-1', roomJoined: true, peers: ['doyun', 'seoyeon', 'v1'] })
   store.update({
@@ -75,6 +79,48 @@ describe('FloatingMiniPlayer', () => {
     expect(count('방에 있는 사람 4명')).toBe('4')
     act(() => store.patch('viewer', { status: 'live' }))
     expect(mini()!.textContent).toContain('LIVE')
+  })
+
+  describe('방 이름', () => {
+    const room = (id: string, title: string): DetailRoom => ({
+      id, title, description: null, host_id: 'doyun', max_participants: 8, current_participants: 4,
+      status: 'open', genre: null, tags: [], free_join: true, instrument_slots: [],
+    })
+    const know = (id: string, title: string) => query.client.setQueryData(roomKeys.detail(id), room(id, title))
+
+    it('지금 들어가 있는 방의 이름을 보이고, 방장이 이름을 바꾸면 따라 바뀐다', async () => {
+      know('room-1', '금요일 밤 잼')
+      know('room-2', '다른 방')
+      inRoom(<FloatingMiniPlayer />)
+      expect(within(mini()!).getByText('금요일 밤 잼')).toBeTruthy()
+      expect(within(mini()!).queryByText('다른 방')).toBeNull()
+      act(() => patchRoomDetailCache(query.client, 'room-1', { title: '토요일 낮 잼' }))
+      expect(await within(mini()!).findByText('토요일 낮 잼')).toBeTruthy()
+      expect(within(mini()!).queryByText('금요일 밤 잼')).toBeNull()
+    })
+
+    it('다른 방으로 옮기면 그 방의 이름이다', () => {
+      know('room-1', '금요일 밤 잼')
+      know('room-2', '다른 방')
+      inRoom(<FloatingMiniPlayer />)
+      act(() => store.patch('connection', { currentRoomId: 'room-2' }))
+      expect(within(mini()!).getByText('다른 방')).toBeTruthy()
+      expect(within(mini()!).queryByText('금요일 밤 잼')).toBeNull()
+    })
+
+    it('긴 이름은 화면에서 잘려도 전체 이름을 도움말로 달고, "합주실로 돌아가기"의 설명이 전체 이름이다', () => {
+      const long = '아주 긴 합주실 이름 '.repeat(8).trim()
+      know('room-1', long)
+      inRoom(<FloatingMiniPlayer />)
+      expect(screen.getByTitle(long).textContent).toBe(long)
+      expect(document.getElementById(button('합주실로 돌아가기').getAttribute('aria-describedby')!)!.textContent).toBe(long)
+    })
+
+    it('이름을 아직 모르면 이름 없이 그린다 (빈 자리·끊긴 설명 없음)', () => {
+      inRoom(<FloatingMiniPlayer />)
+      expect(mini()!.textContent).toContain('대기')
+      expect(button('합주실로 돌아가기').getAttribute('aria-describedby')).toBeNull()
+    })
   })
 
   it('수신 오류는 이유를 도움말로 단다', () => {

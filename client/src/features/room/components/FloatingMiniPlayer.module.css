@@ -28,6 +28,18 @@
 }
 
 .info {
+  min-width: 0;
+}
+
+.title {
+  overflow: hidden;
+  max-width: 240px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.line {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -108,7 +120,7 @@
   opacity: 1;
 }
 
-/* 휴대폰: 화면 아래에 가로로 채운다. 버튼 셋은 늘 오른쪽 한 줄에 있고, 재연결 표시까지 한 줄에 안 들어가면 왼쪽 덩이(상태·인원)가
+/* 휴대폰: 화면 아래에 가로로 채운다. 버튼 셋은 늘 오른쪽 한 줄에 있고, 재연결 표시까지 한 줄에 안 들어가면 왼쪽 덩이(방 이름·상태·인원)가
    그 안에서 줄을 바꾼다 — 버튼 줄이 통째로 아래로 내려가 왼쪽이 비는 일이 없다 */
 @media (max-width: 480px) {
   .mini {
@@ -122,6 +134,13 @@
 
   .info {
     flex: 1;
+  }
+
+  .title {
+    max-width: none;
+  }
+
+  .line {
     flex-wrap: wrap;
     gap: 2px 10px;
   }

@@ -7,8 +7,9 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import { build, type Rollup } from 'vite'
+import { build, type Plugin, type Rollup, type UserConfig } from 'vite'
 import { describe, expect, it, vi } from 'vitest'
+import appConfig from '../vite.config'
 import * as ethereumStub from './supabase-stubs/auth-ethereum'
 import * as webauthnStub from './supabase-stubs/auth-webauthn'
 import * as functionsStub from './supabase-stubs/functions-js'
@@ -50,6 +51,11 @@ function namesTakenFrom(pkg: string): string[] {
 }
 
 describe('패키지 안쪽 모듈 바꾸기 (supabaseSlimModules)', () => {
+  it('앱 빌드 설정에 걸려 있다 (e2e 빌드 쪽은 e2e/bundle-budget이 산출물로 본다)', () => {
+    const plugins = (appConfig as UserConfig).plugins!.flat() as Plugin[]
+    expect(plugins.map((p) => p.name)).toContain(supabaseSlimModules().name)
+  })
+
   it('바꾸는 자리마다 그 모듈을 실제로 가져오는 파일이 설치돼 있다 (옮겨지거나 이름이 바뀌면 조용히 다시 실린다)', () => {
     const files = [...jsFiles(authModuleDir), ...jsFiles(postgrestCjsDir)]
     for (const m of SUPABASE_SLIM_MODULES) {
@@ -94,7 +100,7 @@ describe('패키지 안쪽 모듈 바꾸기 (supabaseSlimModules)', () => {
     expect(code).not.toContain('Browser does not support WebAuthn')
     expect(code).not.toContain('__esDecorate')
     const { createClient } = (await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)) as typeof import('@supabase/supabase-js')
-    const fetch = vi.fn(async (_url: unknown, _init?: unknown) => new Response(JSON.stringify([{ id: 'r1' }]), { status: 200, headers: { 'content-type': 'application/json' } }))
+    const fetch = vi.fn<(url: unknown) => Promise<Response>>(async () => new Response(JSON.stringify([{ id: 'r1' }]), { status: 200, headers: { 'content-type': 'application/json' } }))
     const client = createClient('http://127.0.0.1:54321', 'anon-placeholder', {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
       global: { fetch: fetch as unknown as typeof globalThis.fetch },

@@ -74,8 +74,7 @@ test('supabase-js의 storage·functions·패스키·지갑 로그인은 어느 J
 })
 
 test('tslib은 첫 화면 JS에 쓰는 도우미만 실린다 (postgrest-js의 require가 전체를 끌어오지 않는다)', () => {
-  const firstLoad = firstLoadScripts().map(read).join('
-')
+  const firstLoad = firstLoadScripts().map(read).join('\n')
   expect(firstLoad.includes('PostgrestError'), '양성 대조: postgrest가 첫 화면 JS에 있어야 함').toBe(true)
   for (const helper of ['__esDecorate', '__makeTemplateObject', '__disposeResources']) expect(firstLoad.includes(helper), `tslib ${helper}가 첫 화면 JS에 실림`).toBe(false)
 })

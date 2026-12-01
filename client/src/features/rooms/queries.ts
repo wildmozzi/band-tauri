@@ -12,7 +12,7 @@
  *     비활성 쿼리(닫힌 모달, 떠난 상세)는 stale 표시만 하므로 요청은 늘지 않는다
  *   내 방 모달 열기 → 열 때마다 서버에서 다시 읽는다(첫 열기 포함)
  *   내 방 삭제   → 내 방 캐시에서 제거 + 목록 무효화
- *   내 방 수정   → 내 방 캐시에 패치 적용 + 목록 무효화
+ *   내 방 수정   → 내 방 캐시에 패치 적용 + 목록 무효화. 내 합주실 설정(useRoomEditor)은 상세 캐시도 갱신(미니 플레이어의 방 이름)
  *   방 상세 설정 저장(RoomDetail) → 위 '내 방 수정' + 비밀번호(서버 API)까지 성공한 뒤 patchRoomDetailCache로 상세 갱신
  *   참여자 수 새로고침 → 서버가 기록한 current_participants를 다시 읽어 상세 캐시 갱신 + 목록 무효화
  *                     (참여자 수는 서버(WebSocket 접속 수)만 쓴다. 클라이언트 UPDATE는 DB가 무시한다 — 011)
@@ -188,18 +188,29 @@ export class RoomNotFoundError extends Error {
   roomId: string
 }
 
+const roomDetailOptions = (roomId: string | undefined) => ({
+  queryKey: roomKeys.detail(roomId),
+  queryFn: () => roomsApi.getRoomDetail(roomId!),
+  enabled: Boolean(roomId) && isSupabaseConfigured(),
+  retry: false,
+})
+
+const selectTitle = (room: DetailRoom) => room.title
+
 /**
  * 방 상세. 실패는 재시도하지 않는다(없는 방 → 화면이 목록으로 이동).
  * 마운트할 때마다 다시 확인한다(미니 플레이어에서 돌아온 사이 삭제·수정된 방 반영 — 기존 동작). 캐시는 그동안 바로 보여준다
  */
 export function useRoomDetailQuery(roomId: string | undefined) {
-  return useQuery({
-    queryKey: roomKeys.detail(roomId),
-    queryFn: () => roomsApi.getRoomDetail(roomId!),
-    enabled: Boolean(roomId) && isSupabaseConfigured(),
-    retry: false,
-    refetchOnMount: 'always',
-  })
+  return useQuery({ ...roomDetailOptions(roomId), refetchOnMount: 'always' })
+}
+
+/**
+ * 방 이름만(미니 플레이어). 방 상세와 같은 캐시라 방 화면이 받아 둔 이름을 그대로 쓰고, 이름이 바뀌면(설정 저장의 캐시 패치,
+ * 목록의 실시간 무효화) 따라 바뀐다. 떠나는 순간 30초 넘은 값이면 한 번 다시 읽는다. roomId가 없으면 조회하지 않는다. 모르면 null
+ */
+export function useRoomTitle(roomId: string | undefined): string | null {
+  return useQuery({ ...roomDetailOptions(roomId), select: selectTitle }).data ?? null
 }
 
 export function patchRoomDetailCache(qc: QueryClient, roomId: string, patch: Partial<DetailRoom>) {

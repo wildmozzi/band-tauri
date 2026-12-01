@@ -78,6 +78,7 @@ vi.mock('./useSignaling', async (importOriginal) => {
   }
 })
 
+import { createQueryWrapper } from '../../../shared/test/queryWrapper'
 import { FloatingMiniPlayer } from '../components/FloatingMiniPlayer'
 import { pickMetronomeSync, pickRecordStats } from './engineStatsPicks'
 import { ReconnectBanner } from '../components/ReconnectBanner'
@@ -189,6 +190,7 @@ beforeEach(() => {
         <ConnectionProbe />
       </RoomProvider>
     </MemoryRouter>,
+    { wrapper: createQueryWrapper().wrapper },
   )
 })
 afterEach(() => cleanup())

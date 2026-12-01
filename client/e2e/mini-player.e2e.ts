@@ -611,6 +611,103 @@ test.describe('미니 플레이어: 음소거는 다음 방으로 이어지지 �
   })
 })
 
+test.describe('미니 플레이어: 방 이름', () => {
+  const LONG = '아주 길어서 한 줄에 다 들어가지 않는 합주실 이름 — 매주 금요일 밤 열 시 하드록 커버와 즉흥 연주를 함께하는 방'
+  const rename = (mock: MockBackend, title: string) => {
+    const row = mock.supabase.db.table('rooms').find(r => r.id === ROCK_ROOM.id)!
+    row.title = title
+    return row
+  }
+
+  test('나가 있는 동안 어느 방인지 보이고, 다른 방으로 옮기면 그 방 이름이다', async ({ page, mock }) => {
+    await enterRoom(page, mock)
+    await goHome(page)
+    await expect(mini(page).getByText(ROCK_ROOM.title, { exact: true })).toBeVisible()
+    await expect(miniButton(page, '합주실로 돌아가기')).toHaveAccessibleDescription(ROCK_ROOM.title)
+    await navLink(page, '합주실').click()
+    await roomCard(page, POP_ROOM.title).click()
+    await expect(roomTitle(page, POP_ROOM.title)).toBeVisible()
+    await goHome(page)
+    await expect(mini(page).getByText(POP_ROOM.title, { exact: true })).toBeVisible()
+    await expect(mini(page).getByText(ROCK_ROOM.title, { exact: true })).toHaveCount(0)
+  })
+
+  test('방장이 방 안에서 이름을 바꾸고 나가면 새 이름이다', async ({ page, mock }) => {
+    await mock.loginAs(ALICE)
+    await enterRoom(page, mock)
+    await page.getByRole('button', { name: '방 설정', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '합주실 설정' })
+    await dialog.getByRole('textbox', { name: /제목/ }).fill('토요일 낮 록 잼')
+    await dialog.getByRole('button', { name: '저장', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    await goHome(page)
+    await expect(mini(page).getByText('토요일 낮 록 잼', { exact: true })).toBeVisible()
+  })
+
+  test('방장이 나가 있는 채 내 합주실 설정에서 이름을 바꾸면 바로 바뀐다', async ({ page, mock }) => {
+    await mock.loginAs(ALICE)
+    await enterRoom(page, mock)
+    await navLink(page, '합주실').click()
+    await expect(mini(page).getByText(ROCK_ROOM.title, { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: /내 합주실/ }).click()
+    const mine = page.getByRole('dialog', { name: '내가 만든 합주실' })
+    await mine.getByRole('button', { name: '설정', exact: true }).first().click()
+    const editor = page.getByRole('dialog', { name: '합주실 설정' })
+    await editor.getByRole('textbox', { name: /방 제목/ }).fill('일요일 록 잼')
+    await editor.getByRole('button', { name: '저장', exact: true }).click()
+    await expect(editor).toHaveCount(0)
+    await expect(mini(page).getByText('일요일 록 잼', { exact: true })).toBeVisible()
+  })
+
+  test('다른 기기의 방장이 이름을 바꾸면 합주실 목록에서 실시간으로 따라간다', async ({ page, mock }) => {
+    await enterRoom(page, mock)
+    await navLink(page, '합주실').click()
+    await expect(mini(page).getByText(ROCK_ROOM.title, { exact: true })).toBeVisible()
+    await expect.poll(() => mock.supabase.realtimeSubscriptions('rooms')).toBeGreaterThan(0)
+    mock.supabase.pushTableChange('rooms', 'UPDATE', rename(mock, '이름이 바뀐 방'))
+    await expect(mini(page).getByText('이름이 바뀐 방', { exact: true })).toBeVisible()
+    expect(leaves(mock)).toHaveLength(0)
+  })
+
+  test('긴 이름은 잘려 보이고 전체 이름은 남는다 — 앱에서 연주 중·재연결 중에도 좁은 화면을 넘치지 않는다', async ({ page, mock }) => {
+    rename(mock, LONG)
+    await installFakeTauri(page, {
+      engine_start: { ssrc: 1234, key: 'e2e-key', candidates: [{ kind: 'lan', addr: '192.168.0.10:50000' }] },
+      engine_stats: stats,
+    })
+    await mock.loginAs(BOB)
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
+    await page.goto(`/rooms/${ROCK_ROOM.id}`)
+    await page.getByRole('button', { name: /연주 참여하기/ }).click()
+    await page.getByRole('dialog').getByRole('button', { name: /기타/ }).first().click()
+    await expect.poll(() => mock.signaling.messages('start-performing').length).toBe(1)
+    await goHomeFromDesktopRoom(page)
+
+    const title = mini(page).getByTitle(LONG)
+    await expect(title).toHaveText(LONG)
+    const check = async (widths: number[]) => {
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 700 })
+        const box = (await title.boundingBox())!
+        expect(await title.evaluate(el => el.scrollWidth > el.clientWidth), `${width}px 말줄임`).toBe(true)
+        expect(box.height, `${width}px 한 줄`).toBeLessThan(30)
+        expect(box.width, `${width}px 이름 자리`).toBeGreaterThan(80)
+        for (const name of ['모니터링 켜기', '음소거', '합주실 나가기']) {
+          await expect(miniButton(page, name), `${width}px ${name}`).toBeInViewport({ ratio: 1 })
+          const b = (await miniButton(page, name).boundingBox())!
+          expect(b.x, `${width}px ${name}이 이름과 겹치지 않는다`).toBeGreaterThanOrEqual(box.x + box.width)
+        }
+        const over = await mini(page).evaluate(el => el.scrollWidth - el.clientWidth)
+        expect(over, `${width}px 넘침`).toBeLessThanOrEqual(0)
+      }
+    }
+    await check([1200, 390, 360, 320])
+    mock.signaling.setDown(true)
+    await expect(mini(page).getByRole('status')).toBeVisible()
+    await check([1200, 390, 360, 320])
+  })
+})
+
 test.describe('미니 플레이어: 다른 UI와 겹침', () => {
   test('모달이 열리면 모달 아래에 있다 (버튼이 모달 위로 올라오지 않는다)', async ({ page, mock }) => {
     await page.setViewportSize({ width: 390, height: 700 })
