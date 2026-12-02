@@ -158,6 +158,10 @@ test.describe('배치 (미리보기)', () => {
 
 test.describe('진짜 누르기 (실제 화면)', () => {
   test('요금제 Pro 시작하기 → 결제 → 약관 → 결제 버튼: 주문(pro) 한 번, 토스 결제창(스텁)은 서버 주문 값으로 successUrl에', async ({ page, mock }) => {
+    // 결제 완료 화면이 보내는 승인 — 성공으로 답한다
+    mock.api.on('POST /api/payment/confirm', (_call, route) =>
+      route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' }, body: JSON.stringify({ success: true }) }),
+    )
     await mock.loginAs(ALICE)
     await page.goto('/pricing')
     await expect(siteHeader(page).getByText(ALICE.email, { exact: true })).toBeVisible()
@@ -175,6 +179,8 @@ test.describe('진짜 누르기 (실제 화면)', () => {
     await press(page, pay)
 
     await expect(page).toHaveURL(/\/payment\/success\?planType=pro&paymentKey=pk_e2e_test&orderId=order_e2e_pro_1&amount=6900$/)
+    await expect(h1(page, '결제가 완료되었습니다!')).toBeVisible()
+    expect(mock.api.callsTo('POST', '/api/payment/confirm')[0]).toMatchObject({ body: { paymentKey: 'pk_e2e_test', orderId: 'order_e2e_pro_1', amount: 6900, planType: 'pro' } })
     const orders = mock.api.callsTo('POST', '/api/payment/orders')
     expect(orders).toHaveLength(1)
     expect(orders[0]).toMatchObject({ userId: ALICE.id, body: { planType: 'pro' } })

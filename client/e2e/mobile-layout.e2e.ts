@@ -1005,6 +1005,10 @@ test.describe('좁은 화면: 결제 주요 버튼을 진짜로 누른다 (UI �
 
   test('요금제 시작하기 → 약관 동의 → 결제 버튼: 주문 한 번, 결제창(스텁)이 서버 주문 값으로 돌아온다', async ({ page, mock, hasTouch }) => {
     test.setTimeout(60_000)
+    // 결제 완료 화면이 보내는 승인 — 성공으로 답한다
+    mock.api.on('POST /api/payment/confirm', (_call, route) =>
+      route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' }, body: JSON.stringify({ success: true }) }),
+    )
     await mock.loginAs(ALICE)
     await page.setViewportSize(PHONES[0])
     const ways = hasTouch ? [false, true] : [false]
