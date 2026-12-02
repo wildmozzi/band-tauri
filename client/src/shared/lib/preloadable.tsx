@@ -13,8 +13,10 @@
  * 한 인스턴스는 처음 정한 그리기 방식(받아 둔 컴포넌트 / 지연)을 끝까지 쓴다 — 도중에 바꾸면 하위 트리가 리마운트돼
  * 녹음·측정 같은 지역 상태가 초기화된다(#221 리뷰 L-1).
  * 받는 동안의 자리(fallback)와 실패 안내의 모양은 쓰는 쪽이 바꿀 수 있다(renderError — 자리가 좁거나 새 디자인 화면일 때). 경계와 다시 시도 방식은 같다.
+ * 다시 시도 뒤 포커스는 body로 빠지지 않는다(#278 리뷰 L-2): 누르는 순간 이 조각을 연 요소(처음 그릴 때 포커스가 있던 곳)로 돌려
+ * 열린 대화상자가 닫힐 때 그리로 돌아가게 하고, 또 실패하면 새 안내의 첫 버튼으로, 열렸는데 포커스를 잃었으면 조각의 첫 버튼으로 옮긴다.
  */
-import { Component, lazy, Suspense, useState, type ComponentType, type ErrorInfo, type ReactElement, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useRef, useState, type ComponentType, type ErrorInfo, type ReactElement, type ReactNode } from 'react'
 
 type AnyComponent = ComponentType<object>
 
@@ -28,12 +30,27 @@ export interface PreloadErrorContext {
   props: object
 }
 
+const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/** 포커스가 가 있는 요소(없거나 body면 null) */
+function focusedElement(): HTMLElement | null {
+  const el = typeof document === 'undefined' ? null : document.activeElement
+  return el instanceof HTMLElement && el !== document.body ? el : null
+}
+
 /** 지연 조각 하나의 받기 실패를 그 자리에서 잡는 경계 */
-class LoadBoundary extends Component<{ name: string; onRetry: () => void; fallback?: () => ReactNode; children: ReactNode }, { failed: boolean }> {
+class LoadBoundary extends Component<
+  { name: string; onRetry: () => void; onFailed?: () => void; fallback?: () => ReactNode; children: ReactNode },
+  { failed: boolean }
+> {
   state = { failed: false }
 
   static getDerivedStateFromError(): { failed: boolean } {
     return { failed: true }
+  }
+
+  componentDidUpdate(_: unknown, prev: { failed: boolean }): void {
+    if (this.state.failed && !prev.failed) this.props.onFailed?.()
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo): void {
@@ -81,19 +98,45 @@ export function preloadableModule<M extends Record<string, unknown>>(load: () =>
       // 처음 그릴 때 정한 방식을 끝까지 쓴다(L-1). 받아 두었으면 그 컴포넌트, 아니면 이 인스턴스의 lazy
       const [loaded] = useState(() => (mod?.[name] as AnyComponent | undefined) ?? null)
       const [attempt, setAttempt] = useState(() => (loaded ? null : { key: 0, Lazy: makeLazy() }))
+      // 이 조각을 연 요소(처음 그릴 때 포커스가 있던 곳)와, 다시 시도한 뒤의 자리
+      const [opener] = useState(focusedElement)
+      const wrapRef = useRef<HTMLSpanElement>(null)
       if (loaded) {
         const Loaded = loaded
         return <Loaded {...props} />
       }
       const { key, Lazy } = attempt!
-      // 다시 시도: 거절을 기억한 lazy를 버리고 새로 만든다(경계도 key로 새로)
-      const retry = () => setAttempt({ key: key + 1, Lazy: makeLazy() })
-      return (
-        <LoadBoundary key={key} name={name} onRetry={retry} fallback={options?.renderError && (() => options.renderError!({ retry, repeated: failures > 1, props }))}>
+      // 다시 시도: 거절을 기억한 lazy를 버리고 새로 만든다(경계도 key로 새로). 누른 버튼은 곧 사라지므로 포커스를 연 요소로 돌린다
+      const retry = () => {
+        if (opener?.isConnected) opener.focus({ preventScroll: true })
+        setAttempt({ key: key + 1, Lazy: makeLazy() })
+      }
+      /** 다시 시도한 뒤 자리 안의 첫 버튼으로 포커스를 옮긴다(force가 아니면 포커스를 잃었을 때만) */
+      const focusInside = (force: boolean) => {
+        if (!force && focusedElement()?.isConnected) return
+        wrapRef.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus({ preventScroll: true })
+      }
+      const content = (
+        <LoadBoundary
+          key={key}
+          name={name}
+          onRetry={retry}
+          onFailed={key > 0 ? () => focusInside(true) : undefined}
+          fallback={options?.renderError && (() => options.renderError!({ retry, repeated: failures > 1, props }))}
+        >
           <Suspense fallback={options?.fallback ?? null}>
             <Lazy {...props} />
+            {key > 0 && <OnMount run={() => focusInside(false)} />}
           </Suspense>
         </LoadBoundary>
+      )
+      // 다시 시도한 뒤에만 자리를 감싼다(포커스를 옮길 곳을 찾으려고) — 처음 그리기의 DOM은 그대로다
+      return key > 0 ? (
+        <span ref={wrapRef} style={{ display: 'contents' }}>
+          {content}
+        </span>
+      ) : (
+        content
       )
     }
     Preloadable.displayName = `Preloadable(${name})`
@@ -101,4 +144,15 @@ export function preloadableModule<M extends Record<string, unknown>>(load: () =>
   }
 
   return { preload, component, isLoaded: () => mod !== null }
+}
+
+/** 붙을 때 한 번 run을 부른다(Suspense 안에서 조각과 함께 붙는다 — 조각이 그려졌다는 뜻) */
+class OnMount extends Component<{ run: () => void }> {
+  componentDidMount(): void {
+    this.props.run()
+  }
+
+  render(): null {
+    return null
+  }
 }

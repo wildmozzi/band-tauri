@@ -107,6 +107,25 @@ for (const part of PARTS) {
       })
     }
 
+    test('키보드로 다시 시도해도 포커스가 body로 빠지지 않고, 열린 대화상자를 닫으면 연 버튼으로 돌아간다', async ({ page, mock }) => {
+      const net = await blockable(page, JS(part.chunk))
+      await part.open(page, mock)
+      await part.button(page).focus()
+      await page.keyboard.press('Enter')
+      const retry = alert(page).getByRole('button', { name: '다시 시도' })
+      await retry.focus()
+      await page.keyboard.press('Enter')
+      // 또 실패: 새 안내의 다시 시도 버튼에 있다
+      await expect(alert(page).getByRole('button', { name: '새로고침' })).toBeVisible()
+      await expect(retry).toBeFocused()
+      net.on = false
+      await page.keyboard.press('Enter')
+      await expectStyled(part.dialog(page))
+      await page.keyboard.press('Escape')
+      await expect(part.dialog(page)).toHaveCount(0)
+      await expect(part.button(page)).toBeFocused()
+    })
+
     test('계속 못 받으면 새로고침을 주고, 새로고침하면 열린다', async ({ page, mock }) => {
       const net = await blockable(page, JS(part.chunk))
       await part.open(page, mock)

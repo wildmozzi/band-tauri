@@ -131,3 +131,65 @@ describe('preloadableModule — 받기 실패·다시 시도 (#221 리뷰 M-1)',
     expect(mounts).toBe(1)
   })
 })
+
+describe('preloadableModule — 다시 시도 뒤 포커스 (#278 리뷰 L-2)', () => {
+  afterEach(() => cleanup())
+  const Tool = () => <button type="button">도구</button>
+
+  it('또 실패하면 새 안내의 다시 시도 버튼으로 간다(body로 빠지지 않는다)', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const load = vi.fn().mockRejectedValue(new Error('청크 없음'))
+    const Comp = preloadableModule(load as () => Promise<{ Tool: typeof Tool }>).component('Tool')
+    render(<Comp />)
+    const first = await screen.findByRole('button', { name: '다시 시도' })
+    first.focus()
+    fireEvent.click(first)
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+    const again = await screen.findByRole('button', { name: '다시 시도' })
+    expect(again).not.toBe(first)
+    await vi.waitFor(() => expect(document.activeElement).toBe(again))
+    error.mockRestore()
+  })
+
+  it('다시 시도로 열린 조각이 포커스를 가져가지 않으면 조각의 첫 버튼으로 간다', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const load = vi.fn().mockRejectedValueOnce(new Error('청크 없음')).mockResolvedValue({ Tool })
+    const Comp = preloadableModule(load as () => Promise<{ Tool: typeof Tool }>).component('Tool')
+    render(<Comp />)
+    const retry = await screen.findByRole('button', { name: '다시 시도' })
+    retry.focus()
+    fireEvent.click(retry)
+    const tool = await screen.findByRole('button', { name: '도구' })
+    await vi.waitFor(() => expect(document.activeElement).toBe(tool))
+    error.mockRestore()
+  })
+
+  it('다시 시도하면 조각을 연 요소로 포커스를 돌려, 열린 대화상자가 닫힐 때 그리로 돌아갈 수 있게 한다', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const load = vi.fn().mockRejectedValueOnce(new Error('청크 없음')).mockResolvedValue({ Hello })
+    const Comp = preloadableModule(load as () => Promise<{ Hello: typeof Hello }>).component('Hello')
+    function Opener() {
+      const [open, setOpen] = useState(false)
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            열기
+          </button>
+          {open && <Comp name="C" />}
+        </>
+      )
+    }
+    render(<Opener />)
+    const opener = screen.getByRole('button', { name: '열기' })
+    opener.focus()
+    fireEvent.click(opener)
+    const retry = await screen.findByRole('button', { name: '다시 시도' })
+    retry.focus()
+    fireEvent.click(retry)
+    // 받는 동안(조각이 붙기 전)에 이미 연 버튼에 있다 — 대화상자는 열릴 때의 포커스를 기억했다가 닫을 때 돌려준다(useModalFocus)
+    expect(document.activeElement).toBe(opener)
+    expect(await screen.findByText('안녕 C')).toBeTruthy()
+    expect(document.activeElement).toBe(opener)
+    error.mockRestore()
+  })
+})
