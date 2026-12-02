@@ -105,10 +105,9 @@
   font-weight: var(--ui-weight-bold);
 }
 
-/* 브라우저가 그리는 재생 막대 — 테마에 맞는 색 구성만 알려 준다 */
+/* 브라우저가 그리는 재생 막대 — 색은 테마의 color-scheme(tokens.css)을 따른다 */
 .audio {
   width: 100%;
-  color-scheme: var(--ui-color-scheme);
 }
 
 .previewActions {

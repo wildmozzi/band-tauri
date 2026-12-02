@@ -1,6 +1,6 @@
 import { useId, useRef, type ReactNode } from 'react'
 import { cx } from '../cx'
-import { useModalFocus } from '../useModalFocus'
+import { useModalFocus } from './useModalFocus'
 import { IconButton } from './IconButton'
 import base from './base.module.css'
 import styles from './Dialog.module.css'

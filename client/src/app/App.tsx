@@ -11,7 +11,6 @@ import { Navigation } from './shell/Navigation'
 import { APP_ROUTES } from './routes'
 import { pageTitleFor } from './pageTitle'
 import { useAppChromeHidden } from '../shared/lib/appChrome'
-import './App.css'
 
 /** 라우트가 바뀔 때마다 탭 제목을 'IndigoMuse — <화면>'으로 맞춘다 (P3-12 ①) */
 function DocumentTitle() {

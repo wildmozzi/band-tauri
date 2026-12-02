@@ -6,10 +6,8 @@
   border-radius: var(--ui-radius-sm);
   background: var(--ui-bg);
   color: var(--ui-text);
-  color-scheme: var(--ui-color-scheme);
   font-size: var(--ui-fs-md);
   line-height: 1.4;
-  opacity: 1;
 }
 
 .md {

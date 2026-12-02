@@ -105,7 +105,7 @@ export interface ShellPreviewProps {
  *   ?dialog=premium — 프리미엄 안내 대화상자(버튼은 아무 일도 하지 않는다)
  * ?theme=dark(기본) | light
  * ?app=desktop — 데스크톱 앱 안의 머리글(서비스 이름 옆 "Web" 표시 없음)
- * 실제 앱 틀은 숨기고(appChrome) 테마를 건 컨테이너 안에 같은 틀을 다시 그린다 — 실제 틀은 화면을 다 옮길 때까지 항상 다크다.
+ * 실제 앱 틀은 숨기고(appChrome) 테마를 건 컨테이너 안에 같은 틀을 다시 그린다 — 미리보기의 테마는 주소가 정하고 실제 테마(시스템 설정·고른 값)와 따로다.
  * 머리글의 로그아웃·오디오 설정은 아무 일도 하지 않는다. 창 폭을 900px 아래로 줄이면 좁은 머리글(메뉴 버튼)이 된다.
  */
 export function ShellPreview({ planBadge, home, homeMember, paymentPreview: PaymentPreview }: ShellPreviewProps) {

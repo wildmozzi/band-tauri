@@ -1,5 +1,5 @@
 /**
- * 새 디자인 부품 미리보기(/dev/ui, UI 개편 1단계): 다크·라이트 시각 기준, 가로 넘침, 전역 button 규칙이 새지 않는지,
+ * 새 디자인 부품 미리보기(/dev/ui, UI 개편 1단계): 다크·라이트 시각 기준, 가로 넘침, 버튼이 부품이 정한 모양인지,
  * 실제 브라우저에서의 슬라이더(세로 포함)·팝업 동작, 자체 호스팅 글꼴. 운영 빌드에 없는지는 build-safety가 본다.
  * 시각 기준 갱신 방법은 visual.e2e.ts 머리말과 같다.
  */
@@ -61,14 +61,7 @@ for (const width of [360, 390, 960, 1280]) {
   })
 }
 
-test('html은 항상 다크(단계적 적용 스위치 꺼짐) — 저장값·시스템 라이트여도', async ({ page }) => {
-  await page.emulateMedia({ colorScheme: 'light' })
-  await page.addInitScript(() => localStorage.setItem('band.theme', 'light'))
-  await page.goto('/')
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
-})
-
-test('전역 button 규칙(그라디언트·hover 이동·모서리·글꼴)이 새 부품에 새지 않는다', async ({ page, browserName }) => {
+test('버튼은 부품이 정한 모양 그대로다(그라디언트·hover 이동 없음, 모서리·글꼴)', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'CSS 우선순위는 엔진과 무관 — 버튼마다 hover라 webkit에서는 오래 걸린다')
   await open(page)
   const buttons = preview(page).locator('button')
@@ -85,7 +78,7 @@ test('전역 button 규칙(그라디언트·hover 이동·모서리·글꼴)이 
     expect(s, label ?? '').toMatchObject({ image: 'none', transform: 'none', radius: '4px', padTop: '0px' })
     expect(s.font).toContain('IBM Plex Sans KR')
   }
-  // 꺼진 입력에 전역 input:disabled(opacity .5)가 새지 않는다 — 슬라이더·체크박스 input은 투명이어야 한다
+  // 직접 그린 부품의 네이티브 input은 꺼져 있어도 투명이다(모양은 형제 요소가 그린다)
   await expect(page.getByRole('slider', { name: '꺼진 슬라이더' })).toHaveCSS('opacity', '0')
   await expect(page.getByRole('checkbox', { name: '켜진 채 꺼짐' })).toHaveCSS('opacity', '0')
 })

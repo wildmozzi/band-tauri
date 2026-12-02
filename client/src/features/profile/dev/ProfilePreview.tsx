@@ -4,6 +4,7 @@ import type { User } from '@supabase/supabase-js'
 import { ProfileView } from '../components/ProfileView'
 import type { PlanId } from '../components/PlanSection'
 import type { ProfileTab } from '../profileForm'
+import type { ThemePreference } from '../../../shared/lib/theme'
 import { useProfileForm } from '../useProfileForm'
 
 /** 처리 중인 모습: saving = 저장 중, uploading = 사진 올리는 중 */
@@ -25,16 +26,21 @@ const USER: User = {
 
 const nothing = () => {}
 
-/** 탭과 입력은 실제처럼 움직이고, 저장과 사진 변경은 서버로 가지 않는다(저장은 고치기를 끝내기만 한다) */
+/**
+ * 탭과 입력은 실제처럼 움직이고, 저장과 사진 변경은 서버로 가지 않는다(저장은 고치기를 끝내기만 한다).
+ * 테마 고르기도 이 미리보기 안의 값만 바꾼다 — 미리보기의 테마는 주소의 ?theme=이 정한다
+ */
 export function ProfilePreview({ initialTab, plan, busy }: { initialTab: ProfileTab; plan: PlanId; busy: PreviewBusy }) {
   const [tab, setTab] = useState(initialTab)
   const form = useProfileForm(USER)
+  const [preference, setPreference] = useState<ThemePreference>('system')
   return (
     <ProfileView
       tab={tab}
       onTabChange={setTab}
       email={USER.email}
       plan={plan}
+      theme={{ preference, onChange: setPreference }}
       form={{
         ...form,
         isEditing: form.isEditing || busy === 'saving',

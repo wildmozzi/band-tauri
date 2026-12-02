@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { THEME_COLOR } from '../lib/theme'
 
 // 새 토큰(--ui-*)의 확정 값·글자 대비. "새 CSS는 정의된 --ui-* 토큰만 쓴다"는 Stylelint가 본다
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
@@ -10,10 +11,8 @@ function block(selector: RegExp): Record<string, string> {
   if (!body) throw new Error(`블록 없음: ${selector}`)
   return Object.fromEntries([...body.matchAll(/--ui-([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]))
 }
-const THEMES = {
-  dark: block(/:root,\s*\[data-theme='dark'\]/),
-  light: block(/\[data-theme='light'\]/),
-}
+const SELECTORS = { dark: /:root,\s*\[data-theme='dark'\]/, light: /\[data-theme='light'\]/ }
+const THEMES = { dark: block(SELECTORS.dark), light: block(SELECTORS.light) }
 
 /** 사용자와 정한 값(시안, 2026-12-01 라이트 ok는 3:1로 진하게) */
 const DECIDED = {
@@ -40,7 +39,7 @@ function contrast(a: string, b: string): number {
 
 /** 글자로 쓰는 조합 — 본문·보조·상태 글자는 세 면 모두 */
 const TEXT_PAIRS: [ink: string, surface: string][] = [
-  ...['text', 'text-sub', 'text-faint', 'warn', 'bad'].flatMap((ink) => ['bg', 'panel', 'raised'].map((s): [string, string] => [ink, s])),
+  ...['text', 'text-sub', 'text-faint', 'ok-text', 'warn', 'bad'].flatMap((ink) => ['bg', 'panel', 'raised'].map((s): [string, string] => [ink, s])),
   ['text-sub', 'track'], // 아바타 첫 글자
   ['primary-ink', 'primary'],
   ['primary-ink', 'primary-hover'],
@@ -78,4 +77,22 @@ describe.each(['dark', 'light'] as const)('--ui 토큰 (%s)', (name) => {
 
 it('두 테마가 같은 토큰을 정의한다', () => {
   expect(Object.keys(THEMES.light).sort()).toEqual(Object.keys(THEMES.dark).sort())
+})
+
+describe.each(['dark', 'light'] as const)('테마에 딸린 값 (%s)', (name) => {
+  it('color-scheme을 같이 건다(스크롤바·네이티브 입력 부품)', () => {
+    expect(css).toMatch(new RegExp(`${SELECTORS[name].source}\\s*{\\s*color-scheme: ${name};`))
+  })
+
+  it('주소창 색(theme.ts THEME_COLOR)은 바탕색이다', () => {
+    expect(THEME_COLOR[name]).toBe(THEMES[name].bg)
+  })
+})
+
+it('옛 토큰(팔레트·의미·크기)은 남아 있지 않다 — 변수는 --ui-* 뿐', () => {
+  expect([...css.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]).filter((v) => !v.startsWith('--ui-'))).toEqual([])
+})
+
+it('첫 화면(index.html)의 주소창 색은 기본 테마(다크)의 바탕색이다', () => {
+  expect(read('../../../index.html')).toContain(`<meta name="theme-color" content="${THEME_COLOR.dark}" />`)
 })

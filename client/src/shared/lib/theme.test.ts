@@ -6,13 +6,13 @@ import {
   getThemeController,
   parseThemePreference,
   resolveTheme,
-  THEME_ROLLOUT_COMPLETE,
+  THEME_COLOR,
   THEME_STORAGE_KEY,
   ThemeController,
   type ThemePreference,
 } from './theme'
 
-function fakeEnv(opts: { saved?: string; light?: boolean; rollout?: boolean; brokenStorage?: boolean } = {}) {
+function fakeEnv(opts: { saved?: string; light?: boolean; brokenStorage?: boolean } = {}) {
   const data = new Map<string, string>()
   if (opts.saved !== undefined) data.set(THEME_STORAGE_KEY, opts.saved)
   const mediaListeners = new Set<() => void>()
@@ -23,10 +23,16 @@ function fakeEnv(opts: { saved?: string; light?: boolean; rollout?: boolean; bro
   }
   const storageListeners = new Set<(e: StorageEvent) => void>()
   const attrs: string[] = []
+  const metaColors: string[] = []
   const theme = new ThemeController({
     root: {
       setAttribute: (name: string, value: string) => {
         if (name === 'data-theme') attrs.push(value)
+      },
+    },
+    themeColorMeta: {
+      setAttribute: (name: string, value: string) => {
+        if (name === 'content') metaColors.push(value)
       },
     },
     storage: () => {
@@ -38,11 +44,11 @@ function fakeEnv(opts: { saved?: string; light?: boolean; rollout?: boolean; bro
       addEventListener: (_: string, fn: unknown) => storageListeners.add(fn as (e: StorageEvent) => void),
       removeEventListener: (_: string, fn: unknown) => storageListeners.delete(fn as (e: StorageEvent) => void),
     } as unknown as Window,
-    rolloutComplete: opts.rollout,
   })
   return {
     theme,
     attrs,
+    metaColors,
     data,
     mediaListeners,
     storageListeners,
@@ -70,29 +76,40 @@ describe('해석', () => {
     ['system', true, 'light'],
     ['dark', true, 'dark'],
     ['light', false, 'light'],
-  ])('적용 완료: %s + 시스템 라이트 %s → %s, 적용 전이면 항상 dark', (pref, light, expected) => {
-    expect(resolveTheme(pref, light, true)).toBe(expected)
-    expect(resolveTheme(pref, light, false)).toBe('dark')
-  })
-
-  it('화면을 다 옮기기 전까지 스위치는 꺼져 있다(마지막 단계에서 이 단언과 함께 바꾼다)', () => {
-    expect(THEME_ROLLOUT_COMPLETE).toBe(false)
-    const { theme, attrs } = fakeEnv({ saved: 'light', light: true }) // rollout 미지정 = 상수
-    theme.start()
-    expect(attrs).toEqual(['dark'])
+  ])('%s + 시스템 라이트 %s → %s', (pref, light, expected) => {
+    expect(resolveTheme(pref, light)).toBe(expected)
   })
 })
 
-describe('ThemeController (적용 완료)', () => {
-  it('저장값을 읽어 start()에서 동기로 적용한다', () => {
-    const { theme, attrs } = fakeEnv({ saved: 'light', rollout: true })
+describe('ThemeController', () => {
+  it('저장값을 읽어 start()에서 동기로 적용한다(주소창 색도 같이)', () => {
+    const { theme, attrs, metaColors } = fakeEnv({ saved: 'light' })
     expect(theme.getSnapshot()).toEqual({ preference: 'light', resolved: 'light' })
+    theme.start()
+    expect(attrs).toEqual(['light'])
+    expect(metaColors).toEqual([THEME_COLOR.light])
+  })
+
+  it('저장값이 없으면 시스템 설정을 따른다', () => {
+    expect(fakeEnv().theme.getSnapshot()).toEqual({ preference: 'system', resolved: 'dark' })
+    expect(fakeEnv({ light: true }).theme.getSnapshot()).toEqual({ preference: 'system', resolved: 'light' })
+  })
+
+  it('모르는 저장값은 시스템 따르기로 읽는다', () => {
+    const { theme, attrs } = fakeEnv({ saved: 'sepia', light: true })
+    theme.start()
+    expect(theme.getSnapshot()).toEqual({ preference: 'system', resolved: 'light' })
+    expect(attrs).toEqual(['light'])
+  })
+
+  it('저장소가 막혀 있으면 시스템 설정을 따른다', () => {
+    const { theme, attrs } = fakeEnv({ brokenStorage: true, light: true })
     theme.start()
     expect(attrs).toEqual(['light'])
   })
 
   it('system이면 시스템 변경을 즉시 따르고 구독자에게 알린다', () => {
-    const { theme, attrs, setSystemLight } = fakeEnv({ rollout: true })
+    const { theme, attrs, setSystemLight } = fakeEnv()
     const listener = vi.fn()
     const unsubscribe = theme.subscribe(listener)
     theme.start()
@@ -107,7 +124,7 @@ describe('ThemeController (적용 완료)', () => {
   })
 
   it('직접 고른 테마는 시스템 변경에 흔들리지 않는다(스냅샷 참조도 그대로)', () => {
-    const { theme, attrs, setSystemLight } = fakeEnv({ saved: 'dark', rollout: true })
+    const { theme, attrs, setSystemLight } = fakeEnv({ saved: 'dark' })
     theme.start()
     const before = theme.getSnapshot()
     setSystemLight(true)
@@ -116,7 +133,7 @@ describe('ThemeController (적용 완료)', () => {
   })
 
   it('고르면 저장·적용·알림', () => {
-    const { theme, attrs, data } = fakeEnv({ rollout: true })
+    const { theme, attrs, data } = fakeEnv()
     const listener = vi.fn()
     theme.subscribe(listener)
     theme.start()
@@ -129,7 +146,7 @@ describe('ThemeController (적용 완료)', () => {
   })
 
   it('저장소가 막혀 있어도 기본값으로 시작하고 고른 값이 이번 실행에 적용된다', () => {
-    const { theme, attrs } = fakeEnv({ brokenStorage: true, rollout: true })
+    const { theme, attrs } = fakeEnv({ brokenStorage: true })
     theme.start()
     expect(theme.getSnapshot().preference).toBe('system')
     theme.setPreference('light')
@@ -137,7 +154,7 @@ describe('ThemeController (적용 완료)', () => {
   })
 
   it('다른 탭에서 바꾸면 따라간다, 다른 키는 무시한다', () => {
-    const { theme, attrs, fromOtherTab } = fakeEnv({ rollout: true })
+    const { theme, attrs, fromOtherTab } = fakeEnv()
     theme.start()
     fromOtherTab('light', 'other-key')
     expect(attrs).toEqual(['dark'])
@@ -148,7 +165,7 @@ describe('ThemeController (적용 완료)', () => {
   })
 
   it('start는 여러 번 불러도 한 번만 구독하고 stop이 해제한다', () => {
-    const { theme, mediaListeners, storageListeners } = fakeEnv({ rollout: true })
+    const { theme, mediaListeners, storageListeners } = fakeEnv()
     theme.start()
     theme.start()
     expect([mediaListeners.size, storageListeners.size]).toEqual([1, 1])
@@ -157,7 +174,7 @@ describe('ThemeController (적용 완료)', () => {
   })
 
   it('멈춘 동안 놓친 시스템·저장값 변경을 다시 시작할 때 읽는다', () => {
-    const { theme, attrs, data, setSystemLight } = fakeEnv({ rollout: true })
+    const { theme, attrs, data, setSystemLight } = fakeEnv()
     theme.start()
     theme.stop()
     setSystemLight(true)
@@ -172,7 +189,7 @@ describe('ThemeController (적용 완료)', () => {
   })
 
   it('저장소가 막혀 있으면 다시 시작해도 고른 값을 지킨다', () => {
-    const { theme } = fakeEnv({ brokenStorage: true, rollout: true })
+    const { theme } = fakeEnv({ brokenStorage: true })
     theme.start()
     theme.setPreference('light')
     theme.stop()
@@ -184,23 +201,8 @@ describe('ThemeController (적용 완료)', () => {
     const theme = new ThemeController({
       root: { setAttribute: () => {} },
       storage: () => ({ getItem: () => null, setItem: () => {} }),
-      rolloutComplete: true,
     })
     expect(theme.getSnapshot().resolved).toBe('dark')
-  })
-})
-
-describe('ThemeController (적용 전)', () => {
-  it('저장값·시스템 설정·선택과 상관없이 항상 다크, 선택은 저장된다', () => {
-    const { theme, attrs, data, setSystemLight } = fakeEnv({ saved: 'light', light: true, rollout: false })
-    theme.start()
-    setSystemLight(false)
-    setSystemLight(true)
-    theme.setPreference('system')
-    theme.setPreference('light')
-    expect(new Set(attrs)).toEqual(new Set(['dark']))
-    expect(data.get(THEME_STORAGE_KEY)).toBe('light')
-    expect(theme.getSnapshot()).toEqual({ preference: 'light', resolved: 'dark' })
   })
 })
 
@@ -227,7 +229,7 @@ describe('브라우저 조립', () => {
   const applied = () => document.documentElement.getAttribute('data-theme')
 
   it('html 속성·localStorage·시스템 설정·다른 탭(storage 이벤트)이 모두 이어져 있다', () => {
-    const theme = createBrowserThemeController(true)
+    const theme = createBrowserThemeController()
     theme.start()
     expect(applied()).toBe('dark')
     systemLight = true
@@ -251,20 +253,32 @@ describe('브라우저 조립', () => {
 
   it('matchMedia가 없는 환경에서도 시작한다', () => {
     vi.stubGlobal('matchMedia', undefined)
-    const theme = createBrowserThemeController(true)
+    const theme = createBrowserThemeController()
     theme.start()
     expect(applied()).toBe('dark')
     theme.stop()
   })
 
-  it('앱 전역 컨트롤러는 하나이고 지금 스위치(꺼짐)를 따른다', () => {
+  it('주소창 색(<meta name="theme-color">)이 테마를 따라간다', () => {
+    const meta = document.createElement('meta')
+    meta.name = 'theme-color'
+    document.head.append(meta)
+    const theme = createBrowserThemeController()
+    theme.start()
+    expect(meta.content).toBe(THEME_COLOR.dark)
+    theme.setPreference('light')
+    expect(meta.content).toBe(THEME_COLOR.light)
+    theme.stop()
+    meta.remove()
+  })
+
+  it('앱 전역 컨트롤러는 하나이고 저장값을 따른다', () => {
     localStorage.setItem(THEME_STORAGE_KEY, 'light')
-    systemLight = true
     const theme = getThemeController()
     expect(getThemeController()).toBe(theme)
     theme.start()
-    expect(theme.getSnapshot()).toEqual({ preference: 'light', resolved: 'dark' })
-    expect(applied()).toBe('dark')
+    expect(theme.getSnapshot()).toEqual({ preference: 'light', resolved: 'light' })
+    expect(applied()).toBe('light')
     expect(systemListeners.size).toBe(1)
     theme.stop()
   })

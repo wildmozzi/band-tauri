@@ -9,6 +9,7 @@ import { SUPABASE_SLIM_ALIAS, supabaseSlimModules } from './vite/supabaseSlim.ts
 import { recoverableLazyChunks } from './vite/lazyChunks.ts'
 import { BROWSER_TARGET } from './vite/browserTargets.ts'
 import { uiFonts } from './vite/uiFonts.ts'
+import { themeBoot } from './vite/themeBoot.ts'
 
 // 개발 서버 HTTPS
 // - client/certs/{key,cert}.pem 이 있으면 그 인증서를 사용 (mkcert 권장, README 참고)
@@ -20,7 +21,7 @@ const hasLocalCert = fs.existsSync(keyPath) && fs.existsSync(certPath)
 
 // 개발 실행에서 VITE_*_URL=auto면 앱이 이 개발 서버의 /__band_server/... 로 서버에 붙는다(P1-12b, vite/bandServerProxy)
 const serverDir = fileURLToPath(new URL('../server', import.meta.url))
-const plugins: PluginOption[] = [react(), bandServerProxy(serverDir), uiFonts(), supabaseSlimModules(), recoverableLazyChunks()]
+const plugins: PluginOption[] = [react(), bandServerProxy(serverDir), uiFonts(), themeBoot(), supabaseSlimModules(), recoverableLazyChunks()]
 if (!hasLocalCert) plugins.push(basicSsl())
 
 // https://vitejs.dev/config/

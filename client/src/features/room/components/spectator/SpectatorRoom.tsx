@@ -185,7 +185,7 @@ export function SpectatorRoom({
         )}
       </div>
 
-      {/* 대화상자는 쓸 때 받는 조각이다(lazyParts). 아직 옛 모양이라 새 화면의 글꼴·글자색을 물려받지 않게 화면 바깥에 그린다 */}
+      {/* 대화상자는 쓸 때 받는 조각이다(lazyParts). 화면의 배치에 끼지 않게 화면 바깥에 그린다 */}
       {dialog === 'info' && (
         <RoomInfoModal
           room={room}

@@ -1,23 +1,32 @@
+/*
+ * 모든 화면의 바탕 — 전역 CSS는 이 파일과 토큰(shared/ui/tokens.css)뿐이다. 화면·부품의 모양은 그 옆 *.module.css에 둔다.
+ * 색은 --ui-* 토큰만 쓴다: <html data-theme>가 바뀌면 여기 값도 같이 바뀐다.
+ */
 *,
 *::before,
 *::after {
   box-sizing: border-box;
 }
 
+/* 브라우저 기본 여백을 없앤다. 여백은 화면이 정한다(명시도 0,0,0 — 어떤 클래스든 이긴다) */
+* {
+  margin: 0;
+  padding: 0;
+}
+
 :root {
-  font-family: var(--font-sans);
+  background-color: var(--ui-bg);
+  color: var(--ui-text);
+  font-family: var(--ui-font);
+  font-weight: var(--ui-weight-regular);
   line-height: 1.5;
-  font-weight: 400;
-  color: var(--neutral-50);
-  background-color: var(--ink-950);
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 body {
-  margin: 0;
   min-height: 100vh;
-  background-color: var(--ink-950);
   /* 한국어는 어절 단위로 줄바꿈("실패했습니/다" 같은 글자 단위 줄바꿈 방지). 칸보다 긴 한 덩어리(URL·메일)는
      overflow-wrap으로 끊는다. 채팅 본문처럼 사용자 입력은 화면별 규칙(word-break: break-word)이 이긴다 (P3-12d) */
   word-break: keep-all;
@@ -28,50 +37,17 @@ a {
   color: inherit;
 }
 
-button {
-  border: none;
-  border-radius: 14px;
-  padding: 12px 18px;
-  font-size: 1rem;
-  font-weight: 600;
-  font-family: inherit;
-  background: var(--gradient-brand);
-  color: var(--neutral-950);
-  cursor: pointer;
-  transition: transform 0.2s ease, opacity 0.2s ease;
-}
-
-button:hover {
-  transform: translateY(-1px);
-}
-
-#root {
-  min-height: 100vh;
-}
-
-/* Disabled premium controls */
-input:disabled,
-select:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.mix-control input:disabled {
-  background: var(--white-a10);
-}
-
-.mix-control label {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 0.5rem;
+/* 글자를 골랐을 때의 색 — 두 테마 모두 선택 색(--ui-sel-*)이라 어느 면 위에서도 읽힌다 */
+::selection {
+  background: var(--ui-sel-bg);
+  color: var(--ui-sel-ink);
 }
 
 /*
- * 키보드 포커스 표시 (P3-12c): 어두운 배경에서 브라우저 기본 포커스 링(검은 색 계열)이 거의 보이지 않는다.
+ * 키보드 포커스 표시 (P3-12c): 부품이 아닌 요소의 기본값. 부품은 kit의 포커스 선(base.focusRing)을 쓴다.
  * :where()라 명시도가 0 — 화면별로 따로 정한 포커스 스타일이 있으면 그쪽이 이긴다.
  */
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ui-focus);
   outline-offset: 2px;
 }

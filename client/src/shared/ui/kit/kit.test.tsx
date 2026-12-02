@@ -2,7 +2,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
 import { createRef, StrictMode, useRef, useState } from 'react'
-import { Modal } from '../index'
 import { PRESS_SETTLE_MS } from './useRowScroll'
 import {
   Avatar,
@@ -737,9 +736,9 @@ describe('Popover', () => {
     it('바깥 모달보다 먼저 팝업만 닫고, 팝업 위에 뜬 모달이 있으면 모달 것이다', () => {
       const onOuter = vi.fn()
       const { rerender } = render(
-        <Modal className="m" title="바깥" onClose={onOuter}>
+        <Dialog title="바깥" onClose={onOuter}>
           <Harness />
-        </Modal>,
+        </Dialog>,
       )
       lose()
       fireEvent.keyDown(document.body, { key: 'Escape' })
@@ -759,9 +758,9 @@ describe('Popover', () => {
       rerender(
         <>
           <Harness />
-          <Modal className="m" title="위" onClose={onTop}>
+          <Dialog title="위" onClose={onTop}>
             x
-          </Modal>
+          </Dialog>
         </>,
       )
       // 모달이 포커스를 가져가며 팝업은 이미 닫혔다(포커스가 나감)
@@ -779,9 +778,9 @@ describe('Popover', () => {
             x
           </Popover>
           {modal && (
-            <Modal className="m" title="위" onClose={onClose}>
+            <Dialog title="위" onClose={onClose}>
               y
-            </Modal>
+            </Dialog>
           )}
         </>
       )
@@ -955,9 +954,9 @@ describe('Popover', () => {
   it('모달 안에서는 Esc가 팝업만 닫는다', () => {
     const onClose = vi.fn()
     render(
-      <Modal className="m" title="모달" onClose={onClose}>
+      <Dialog title="모달" onClose={onClose}>
         <Harness />
-      </Modal>,
+      </Dialog>,
     )
     open()
     fireEvent.keyDown(dialog()!, { key: 'Escape' })
@@ -1575,15 +1574,15 @@ describe('Dialog', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('옛 Modal 위에 떠도 맨 위 것만 Esc에 반응한다(같은 스택)', () => {
+  it('대화상자 위에 대화상자가 떠도 맨 위 것만 Esc에 반응한다(같은 스택)', () => {
     const onOuter = vi.fn()
     const onTop = vi.fn()
     render(
-      <Modal className="m" title="아래" onClose={onOuter}>
+      <Dialog title="아래" onClose={onOuter}>
         <Dialog title="위" onClose={onTop}>
           내용
         </Dialog>
-      </Modal>,
+      </Dialog>,
     )
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(onTop).toHaveBeenCalledTimes(1)
@@ -1595,9 +1594,9 @@ describe('Dialog', () => {
     const onTop = vi.fn()
     render(
       <>
-        <Modal className="m" title="아래" onClose={onOuter}>
+        <Dialog title="아래" onClose={onOuter}>
           <button type="button">아래 버튼</button>
-        </Modal>
+        </Dialog>
         <Dialog title="위" onClose={onTop}>
           <button type="button">위 버튼</button>
         </Dialog>
