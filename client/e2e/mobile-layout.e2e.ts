@@ -1039,13 +1039,10 @@ test.describe('좁은 화면: 노래방 주요 조작을 진짜로 누른다 (UI
     await page.mouse.up()
   }
 
-  test('기록 열기·불러오기, 세션 끄기, 재생·일시정지·정지, 재생 위치, 탭 옮기기, 악기 고르기', async ({ page, hasTouch, browserName }) => {
-    // Linux의 Playwright WebKit은 노래방 묶음(Tone.js)을 받은 직후 페이지가 닫힌다(CI에서 화면이 뜨기 전 — #285).
-    // 화면 코드가 돌기 전의 일이라 여기서는 Windows·macOS WebKit과 chromium으로만 본다. 실제 휴대폰 확인은 [사람]
-    test.skip(browserName === 'webkit' && process.platform === 'linux', 'Linux WebKit은 Tone.js를 받으면 페이지가 닫힌다')
-    test.setTimeout(60_000)
+  /** 미리보기(가짜 상태)의 주요 조작을 차례로 누른다 — touches의 방식마다 한 번씩 */
+  async function pressThrough(page: Page, touches: boolean[]) {
     await page.setViewportSize(PHONES[0])
-    for (const touch of hasTouch ? [false, true] : [false]) {
+    for (const touch of touches) {
       const how = touch ? '터치' : '마우스'
       await page.goto('/dev/shell?screen=karaoke&user=member')
       await tapOrPress(page, page.getByRole('button', { name: '이전 분리 결과 보기' }), touch)
@@ -1080,5 +1077,24 @@ test.describe('좁은 화면: 노래방 주요 조작을 진짜로 누른다 (UI
       await tapOrPress(page, instruments.locator('label').filter({ hasText: '드럼' }), touch)
       await expect(instruments.getByRole('checkbox', { name: '드럼' }), `${how}: 악기`).toBeChecked()
     }
+  }
+
+  test('기록 열기·불러오기, 세션 끄기, 재생·일시정지·정지, 재생 위치, 탭 옮기기, 악기 고르기', async ({ page, hasTouch, browserName }) => {
+    // Linux(CI)의 Playwright WebKit에서 이 미리보기를 열면 페이지가 불안정하게 닫힌다 — 원인은 모른다(#285).
+    // 알려진 것: CI 실행 46902836944에서 webkit은 첫 시도에 닫히고 재시도에 통과, webkit-iphone은 두 번 다 닫혔다.
+    // 닫히기 전 약 19초 동안 기록 버튼이 나타나지 않았고, 마지막 콘솔 줄은 Tone.js의 버전 안내였다.
+    // Windows WebKit(로컬)과 chromium에서는 통과한다. CI의 손가락 누르기는 아래 chromium 터치 실행이 맡는다.
+    test.skip(browserName === 'webkit' && process.platform === 'linux', 'Linux WebKit에서 페이지가 불안정하게 닫힌다(원인 모름)')
+    test.setTimeout(60_000)
+    await pressThrough(page, hasTouch ? [false, true] : [false])
+  })
+
+  test.describe('손가락 (chromium — 터치 흉내)', () => {
+    test.use({ hasTouch: true })
+    test('같은 조작을 손가락으로 두드린다', async ({ page, browserName }) => {
+      test.skip(browserName !== 'chromium', 'WebKit의 터치는 위 테스트가 본다(webkit-iphone)')
+      test.setTimeout(60_000)
+      await pressThrough(page, [true])
+    })
   })
 })

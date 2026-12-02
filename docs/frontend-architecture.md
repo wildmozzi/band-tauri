@@ -344,10 +344,10 @@ ScoreDisplay(OSMD·페이지 나누기·커서) → components/ScorePager
 - **엔진은 그대로다**: `MultiTrackPlayer`·`MusicPlayer`·`SynthDrum`·`MusicXmlToMidi`·`stemAudio`·`useStemPlayer`·`stemQueries`·`musicApi`·`musicRoomLogic`(이름표만 `stemLabel`)·`scoreLayout`. 화면에서 뺀 것은 훅(`useMusicRoom`·`useVirtualPlayer`·`useScoreUpload`)으로 옮겼고, `components/*`는 훅이 준 상태(`MusicRoomState`·`VirtualPlayerState`·`ScoreUploadState`)를 그리기만 한다.
 - **조작 → 엔진 연결은 테스트로 고정한다**: `MusicRoom.test.tsx`·`KaraokeVirtual.test.tsx`가 진짜 훅과 진짜 화면을 잇고 바깥(서버·오디오·로그인)만 가짜로 바꿔, 조작마다 어떤 함수가 어떤 값으로 불리는지 본다(예: 세션 볼륨 40 → `setStemVolume('bass', 0.4)`). 화면을 고칠 때 이 테스트의 기대값을 바꿔야 한다면 동작이 바뀐 것이다.
 - 세션 켜기·끄기는 `Switch`, 볼륨·템포·음정은 `Slider`(`SliderRow`: 이름 + 값 + 슬라이더), 재생 위치는 누르고 끄는 막대(`role="progressbar"`, 마우스·손가락 두드리기. 키보드와 손가락 끌기는 후속). 진행 안내(`StatusLine`)는 종류(`KaraokeStatus.kind`: busy·done·error)를 받아 실패만 `role="alert"`로 알린다 — 글자를 보고 실패를 짐작하지 않는다.
-- 분리 기록의 줄은 줄 전체를 눌러도 불러온다(옛 동작). 줄 안의 불러오기·삭제 버튼이 키보드와 화면 낭독기의 길이다. 지금 불러온 기록은 `aria-current` + "불러옴" 이름표.
+- 분리 기록의 줄은 줄 전체를 눌러도 불러온다(옛 동작). 줄 안의 불러오기·삭제 버튼이 키보드와 화면 낭독기의 길이다. 지금 불러온 기록은 `aria-current` + "불러옴" 이름표. 목록은 300px 안에서 스크롤한다(기록이 많아도 세션 선택·플레이어를 밀어내지 않는다).
 - 악보 종이는 OSMD가 스스로 흰 바탕을 칠한다(다크에서도 흰 종이 — 색 토큰을 더하지 않는다). 여러 페이지면 높이를 한 페이지로 자르고 `ScorePager`로 넘긴다.
 - 알림창(`alert`·`confirm`: 분리 실패, 같은 이름 확인, 삭제 확인 등)은 옛 화면 그대로 두었다(화면 안 안내·kit 대화상자로 바꾸는 것은 후속).
-- 미리보기 `/dev/shell?screen=karaoke&stems=idle|picked|separating|failed|loaded|playing&history=closed|open&list=ready|empty|loading|error&user=guest|member`, `?screen=karaoke-virtual&score=none|midi|sheet&busy=uploading`(`&theme=light`). 기준 이미지·배치·악보 넘기기: `e2e/karaoke-screens`, 진짜 화면의 분리·불러오기·재생·내려받기: `e2e/payment-stems`, 손가락 누르기: `e2e/mobile-layout`(webkit-iphone).
+- 미리보기 `/dev/shell?screen=karaoke&stems=idle|picked|separating|failed|loaded|playing&history=closed|open|long(40개)&list=ready|empty|loading|error&user=guest|member`, `?screen=karaoke-virtual&score=none|midi|sheet&busy=uploading`(`&theme=light`). 기준 이미지·배치·악보 넘기기: `e2e/karaoke-screens`, 진짜 화면의 분리·불러오기·재생·내려받기: `e2e/payment-stems`, 손가락 누르기: `e2e/mobile-layout`(webkit-iphone).
 
 ### 녹음·Mix Lab 데모 (`features/demo-recording`·`features/demo-mixlab`, UI 개편 4단계 c)
 

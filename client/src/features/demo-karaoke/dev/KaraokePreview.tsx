@@ -52,6 +52,11 @@ const HISTORY: StemSeparation[] = [
   separation('s3', 'jam-session-take2 (1).mp3', '2026-11-02T08:00:00.000Z', '2026-12-02T08:00:00.000Z'),
 ]
 
+/** 기록이 많을 때(목록이 정해진 높이 안에서 스크롤되는지) — 40개, 이름은 띄어쓰기 없는 긴 것과 짧은 것이 섞인다 */
+const LONG_HISTORY: StemSeparation[] = Array.from({ length: 40 }, (_, i) =>
+  separation(`long${i + 1}`, i % 2 === 0 ? `${i + 1}_${LONG_FILE_NAME}` : `합주 녹음 ${i + 1}.mp3`, '2026-11-28T08:00:00.000Z', '2026-12-28T08:00:00.000Z'),
+)
+
 const STATUS: Record<PreviewStems, KaraokeStatus | null> = {
   idle: null,
   picked: null,
@@ -65,11 +70,13 @@ interface MusicRoomPreviewProps {
   stems: PreviewStems
   signedIn: boolean
   historyOpen: boolean
+  /** 기록 40개 */
+  longHistory?: boolean
   list: PreviewList
 }
 
 /** 음악재생 방: 켜기/끄기·볼륨·재생 버튼·재생 위치·기록 여닫기는 화면 안에서만 움직인다(소리·서버 없음) */
-function MusicRoomPreview({ stems, signedIn, historyOpen, list }: MusicRoomPreviewProps) {
+function MusicRoomPreview({ stems, signedIn, historyOpen, longHistory, list }: MusicRoomPreviewProps) {
   const hasStems = stems === 'loaded' || stems === 'playing'
   const [open, setOpen] = useState(historyOpen)
   const [currentId, setCurrentId] = useState<string | null>(stems === 'playing' ? 's1' : null)
@@ -100,7 +107,7 @@ function MusicRoomPreview({ stems, signedIn, historyOpen, list }: MusicRoomPrevi
       open,
       loading: list === 'loading',
       error: list === 'error',
-      items: list === 'ready' ? HISTORY : [],
+      items: list === 'ready' ? (longHistory ? LONG_HISTORY : HISTORY) : [],
       currentId,
       loadingStems: false,
       onToggle: () => setOpen((o) => !o),
@@ -236,11 +243,11 @@ export interface KaraokePreviewProps extends MusicRoomPreviewProps, VirtualPrevi
   tab: KaraokeTab
 }
 
-export function KaraokePreview({ tab: initialTab, stems, signedIn, historyOpen, list, score, uploading }: KaraokePreviewProps) {
+export function KaraokePreview({ tab: initialTab, stems, signedIn, historyOpen, longHistory, list, score, uploading }: KaraokePreviewProps) {
   const [tab, setTab] = useState(initialTab)
   return (
     <KaraokeView tab={tab} onTabChange={setTab}>
-      {tab === 'music-room' ? <MusicRoomPreview stems={stems} signedIn={signedIn} historyOpen={historyOpen} list={list} /> : <VirtualPreview score={score} uploading={uploading} />}
+      {tab === 'music-room' ? <MusicRoomPreview stems={stems} signedIn={signedIn} historyOpen={historyOpen} longHistory={longHistory} list={list} /> : <VirtualPreview score={score} uploading={uploading} />}
     </KaraokeView>
   )
 }

@@ -424,6 +424,28 @@ describe('분리 기록', () => {
     expect(within(items[0]).getByText('불러옴')).toBeTruthy()
   })
 
+  it('고른 줄의 기록을 불러온다 — 첫 줄이 아닌 줄(버튼·줄 누르기 모두)이면 그 줄의 스템 주소만 올린다 (#285 리뷰 M-2)', async () => {
+    auth.user = { id: 'u1' }
+    const second = separation({ id: 's2', original_filename: '다른곡.mp3', vocals_url: null, guitar_url: null, drums_url: `${STORAGE}/s2/drums.ogg`, piano_url: `${STORAGE}/s2/piano.ogg` })
+    const third = separation({ id: 's3', original_filename: '셋째곡.mp3', vocals_url: null, guitar_url: null, bass_url: `${STORAGE}/s3/bass.ogg` })
+    api.fetchStemHistory.mockResolvedValue([separation(), second, third])
+    renderRoom()
+    fireEvent.click(toggle())
+    fireEvent.click(within((await rows())[1]).getByRole('button', { name: '불러오기' }))
+    await screen.findByRole('region', { name: '세션 선택' })
+    expect(player().loadStems.mock.calls).toStrictEqual([[{ drums: `${STORAGE}/s2/drums.ogg`, piano: `${STORAGE}/s2/piano.ogg` }]])
+    expect(screen.getAllByRole('switch').map((s) => s.closest('label')!.textContent)).toEqual(['드럼', '피아노'])
+    expect(screen.getByRole('status').textContent).toBe('"다른곡.mp3" 불러오기 완료')
+
+    fireEvent.click(toggle())
+    expect((await rows()).map((li) => li.getAttribute('aria-current'))).toEqual([null, 'true', null])
+    fireEvent.click((await rows())[2]) // 줄 누르기
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('"셋째곡.mp3" 불러오기 완료'))
+    expect(player().loadStems.mock.calls).toStrictEqual([[{ bass: `${STORAGE}/s3/bass.ogg` }]])
+    fireEvent.click(toggle())
+    expect((await rows()).map((li) => li.getAttribute('aria-current'))).toEqual([null, null, 'true'])
+  })
+
   it('줄의 빈 곳을 눌러도 불러오고, 줄 안의 버튼은 한 번만 센다', async () => {
     auth.user = { id: 'u1' }
     api.fetchStemHistory.mockResolvedValue([separation()])

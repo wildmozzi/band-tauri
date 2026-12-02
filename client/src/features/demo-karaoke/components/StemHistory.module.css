@@ -43,16 +43,20 @@
   text-align: center;
 }
 
+/* 기록이 많아도 아래의 세션 선택·플레이어를 밀어내지 않게, 목록은 정해진 높이 안에서 스크롤한다(옛 화면과 같은 300px) */
 .list {
   display: flex;
   flex-direction: column;
+  max-height: 300px;
   margin: 0;
   padding: 0;
+  overflow-y: auto;
   list-style: none;
 }
 
 .item {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px 16px;
   padding: 10px 8px;

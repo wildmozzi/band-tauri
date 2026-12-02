@@ -26,7 +26,7 @@ const BUSY = ['none', 'saving', 'uploading'] as const
 const POST_STATES = ['ready', 'loading', 'error', 'comments-error', 'missing'] as const
 // 노래방의 상태 — 값의 뜻은 features/demo-karaoke/dev/KaraokePreview.tsx
 const STEMS = ['idle', 'picked', 'separating', 'failed', 'loaded', 'playing'] as const
-const HISTORY = ['closed', 'open'] as const
+const HISTORY = ['closed', 'open', 'long'] as const
 const SCORES = ['none', 'midi', 'sheet'] as const
 // 녹음 화면의 상태 — 값의 뜻은 features/demo-recording/dev/RecordingPreview.tsx
 const RECORDINGS = ['idle', 'recording', 'preview', 'error'] as const
@@ -77,7 +77,7 @@ export interface ShellPreviewProps {
  *   글 상세는 member면 댓글을 쓸 수 있고, author면 글과 첫 댓글의 작성자다(수정·삭제)
  * ?list=ready(기본) | empty | loading | error — 합주실 목록과 내 합주실, 커뮤니티 목록의 상태
  * ?post=ready(기본) | loading | error | comments-error | missing — 글 상세의 상태(?dialog=delete-post는 삭제 확인을 열어 둔다)
- * ?screen=karaoke — 노래방의 음악재생 방: &stems=idle(기본) | picked | separating | failed | loaded | playing, &history=closed(기본) | open(분리 기록, &list=…),
+ * ?screen=karaoke — 노래방의 음악재생 방: &stems=idle(기본) | picked | separating | failed | loaded | playing, &history=closed(기본) | open(분리 기록, &list=…) | long(기록 40개),
  *   &user=member면 분리 기록 버튼이 보인다. ?screen=karaoke-virtual — 가상음악: &score=none(기본) | midi | sheet(악보를 진짜로 그린다), &busy=uploading
  * ?dialog=my-rooms | room-edit — 고른 화면 위에 내 합주실 / 방 설정 대화상자를 열어 둔다(닫기·저장은 아무 일도 하지 않는다)
  * ?create=waiting(기본) | fails — 방 만들기를 제출했을 때 기다리는 모습 / 실패한 모습(서버로 보내지 않는다)
@@ -131,7 +131,8 @@ export function ShellPreview({ planBadge, home, homeMember }: ShellPreviewProps)
               tab={screen === 'karaoke' ? 'music-room' : 'virtual'}
               stems={pick(STEMS, 'stems')}
               signedIn={signedIn}
-              historyOpen={pick(HISTORY, 'history') === 'open'}
+              historyOpen={pick(HISTORY, 'history') !== 'closed'}
+              longHistory={pick(HISTORY, 'history') === 'long'}
               list={list}
               score={pick(SCORES, 'score')}
               uploading={pick(BUSY, 'busy') === 'uploading'}

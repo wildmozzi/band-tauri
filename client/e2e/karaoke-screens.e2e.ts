@@ -143,6 +143,31 @@ test.describe('배치 (미리보기)', () => {
     }
   })
 
+  test('기록이 40개여도 목록은 300px 안에서 스크롤되고 세션 선택·플레이어를 밀어내지 않는다. 스크롤해 고른 끝 줄이 불러와진다 (#285 리뷰 M-1)', async ({ page }) => {
+    for (const viewport of [PHONE, PC]) {
+      await page.setViewportSize(viewport)
+      await openRoom(page, '&stems=loaded&history=long')
+      const history = section(page, '분리 히스토리')
+      const list = history.getByRole('list')
+      await expect(history.getByRole('listitem')).toHaveCount(40)
+      const size = await list.evaluate((el) => ({ client: el.clientHeight, scroll: el.scrollHeight }))
+      expect(size.client, `${viewport.width}: 목록 높이`).toBeLessThanOrEqual(300)
+      expect(size.scroll, `${viewport.width}: 목록 안에서 스크롤`).toBeGreaterThan(size.client)
+      expect((await history.boundingBox())!.height, `${viewport.width}: 기록 영역 높이`).toBeLessThanOrEqual(420)
+      expect(await overflowX(page), `${viewport.width}: 가로 넘침`).toBeLessThanOrEqual(0)
+      // 줄은 눌리지 않고 제 높이(44px 이상)를 지킨다
+      expect((await history.getByRole('listitem').first().boundingBox())!.height).toBeGreaterThanOrEqual(44)
+
+      // 끝 줄은 목록을 스크롤해야 보인다 — 스크롤해 진짜로 눌러 불러온다
+      const last = history.getByRole('listitem').last()
+      await expect(last).not.toBeInViewport()
+      await press(page, last.getByRole('button', { name: '불러오기' }))
+      await expect(history).toHaveCount(0)
+      await press(page, page.getByRole('button', { name: '이전 분리 결과 보기' }))
+      await expect(section(page, '분리 히스토리').getByRole('listitem').last()).toHaveAttribute('aria-current', 'true')
+    }
+  })
+
   test('띄어쓰기 없는 50자 파일 이름: 320에서 고른 파일·기록 줄·현재 파일이 화면 안에서 줄을 바꿔 전부 보인다', async ({ page }) => {
     const expectInside = async (target: Locator, what: string) => {
       const b = await target.evaluate((el) => {
