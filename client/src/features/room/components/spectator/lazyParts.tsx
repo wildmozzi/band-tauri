@@ -41,10 +41,19 @@ export const RecordingsModal = recordings.component('RecordingsModal', {
   renderError: dialogFailed<Closable>('녹음 목록을 불러오지 못했습니다.', (p) => p.onClose),
 })
 
-/** 방장 도구는 자리가 좁다(머리글, 연주자 카드) — 그 자리에 버튼 하나만 둔다: 다시 시도, 거듭 실패하면 새로고침 */
+/**
+ * 방장 도구는 자리가 좁다(머리글, 연주자 카드) — 그 자리에 아이콘 버튼만 둔다: 다시 시도는 늘 있고, 거듭 실패하면 새로고침을 옆에 더한다.
+ * 다시 시도를 새로고침으로 바꾸지 않는다 — 연결이 돌아온 뒤에도 방을 나가야만 도구를 열 수 있게 된다(#278 리뷰 M-1)
+ */
 function toolFailed(what: (props: object) => string) {
   return function ToolFailed({ retry, repeated, props }: PreloadErrorContext): ReactNode {
-    return <IconButton touch icon="warning" aria-label={`${what(props)} 불러오지 못했습니다. ${repeated ? '새로고침' : '다시 시도'}`} onClick={repeated ? reloadApp : retry} />
+    const failed = `${what(props)} 불러오지 못했습니다.`
+    return (
+      <>
+        <IconButton touch icon="warning" aria-label={`${failed} 다시 시도`} onClick={retry} />
+        {repeated && <IconButton touch icon="refresh" aria-label={`${failed} 새로고침`} onClick={reloadApp} />}
+      </>
+    )
   }
 }
 export const RequestsPopover = requests.component('RequestsPopover', { renderError: toolFailed(() => '참여 요청을') })

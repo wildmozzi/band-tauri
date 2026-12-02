@@ -33,6 +33,7 @@ export const ICON_PATHS = {
   swap: <path d="M4 7h11.5M12.5 4l3 3-3 3M16 13H4.5M7.5 10l-3 3 3 3" />,
   lock: <><rect x="4.5" y="9" width="11" height="8" rx="1.5" /><path d="M7 9V6.5a3 3 0 0 1 6 0V9" /></>,
   download: <path d="M10 3v9.5M6 9l4 4 4-4M4 16.5h12" />,
+  refresh: <path d="M16.2 10.5a6.2 6.2 0 1 1-1.9-5M15.5 2.8v3.4h-3.4" />,
   broadcast: <><circle cx="10" cy="8" r="1.6" /><path d="M10 9.6V17M6.6 11.4a4.8 4.8 0 0 1 0-6.8M13.4 4.6a4.8 4.8 0 0 1 0 6.8M4.2 13.8a8.2 8.2 0 0 1 0-11.6M15.8 2.2a8.2 8.2 0 0 1 0 11.6" /></>,
 } satisfies Record<string, ReactElement>
 

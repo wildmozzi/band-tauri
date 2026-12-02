@@ -49,11 +49,17 @@ describe('거듭 실패', () => {
   it.each([
     ['참여 요청을', parts.RequestsPopover, {}],
     ['서연 메뉴를', parts.PerformerMenu, { name: '서연' }],
-  ])('자리가 좁은 %s: 버튼 하나가 다시 시도에서 새로고침이 된다', async (what, Part, props) => {
+  ])('자리가 좁은 %s: 다시 시도는 늘 남고, 거듭 실패하면 새로고침이 옆에 더해진다', async (what, Part, props) => {
     const Tool = Part as unknown as ComponentType<object>
     render(<Tool {...props} />)
-    fireEvent.click(await button(`${what} 불러오지 못했습니다. 다시 시도`))
-    fireEvent.click(await button(`${what} 불러오지 못했습니다. 새로고침`))
+    const retry = `${what} 불러오지 못했습니다. 다시 시도`
+    const reload = `${what} 불러오지 못했습니다. 새로고침`
+    expect(screen.queryByRole('button', { name: reload })).toBeNull()
+    // 몇 번을 실패해도 다시 시도는 다시 받는다(새로고침으로 바뀌지 않는다)
+    for (let i = 0; i < 3; i++) fireEvent.click(await button(retry))
+    expect(await button(retry)).toBeTruthy()
+    expect(reloadApp).not.toHaveBeenCalled()
+    fireEvent.click(await button(reload))
     expect(reloadApp).toHaveBeenCalledTimes(1)
   })
 })
