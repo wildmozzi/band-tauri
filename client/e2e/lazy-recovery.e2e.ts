@@ -4,6 +4,8 @@
  * - 조용한 미리 받기가 실패해도 다음 누름에 열린다
  * - 누를 때 실패하면 안내가 뜨고, 다시 시도하면 열린다. 또 실패하면 새로고침을 준다
  * - CSS만 못 받아도 스타일 없는 화면을 그리지 않는다
+ * - 여러 조각이 같이 쓰는 안쪽 묶음(kit·form)도 같다 — WebKit은 받지 못한 모듈을 기억하므로, 빌드(vite/lazyChunks)가 import() 전에
+ *   fetch로 받아 보고 못 받으면 import()를 부르지 않는다(#278 리뷰 M-2). 두 엔진 모두 새로고침 없이 다시 시도로 열려야 한다
  */
 import type { Locator, Page } from '@playwright/test'
 import { ALICE, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
@@ -67,14 +69,18 @@ const PARTS = [
 ]
 
 test.beforeEach(({ consoleErrors }) => {
-  consoleErrors.allow(/Failed to load resource|Importing a module script failed|dynamically imported module|preloadable|The above error|Unable to preload CSS|Preload|preload/)
+  // 막은 요청, 경계가 잡은 실패(preloadable), 도우미의 미리 받기 실패(WebKit은 fetch로 받아 보다 실패 — TypeError)만.
+  // "preload"가 든 다른 오류는 통과시키지 않는다(#278 리뷰 L-4)
+  consoleErrors.allow(
+    /Failed to load resource|Importing a module script failed|dynamically imported module|\[preloadable\] |The above error occurred|Unable to preload CSS for |Unable to preload https?:\/\/|^TypeError: (Load failed|Failed to fetch)( @ |$)/,
+  )
 })
 
 for (const part of PARTS) {
   test.describe(part.name, () => {
     const alert = (page: Page) => page.getByRole('alert').filter({ hasText: part.message })
 
-    for (const [what, url] of [['JS', JS(part.chunk)], ['CSS', LAZY_CSS]] as const) {
+    for (const [what, url] of [['JS', JS(part.chunk)], ['CSS', LAZY_CSS], [`안쪽 묶음(${part.inner})`, JS(part.inner)]] as const) {
       test(`${what}: 조용한 미리 받기가 실패한 뒤 풀리면 처음 누름에 제 모양으로 열린다`, async ({ page, mock }) => {
         const net = await blockable(page, url)
         await part.open(page, mock)
@@ -117,26 +123,6 @@ for (const part of PARTS) {
       await part.button(page).click()
       await expectStyled(part.dialog(page))
     })
-
-    test('안쪽 묶음을 못 받아도 안내가 뜨고, 늦어도 새로고침하면 열린다', async ({ page, mock }) => {
-      const net = await blockable(page, JS(part.inner))
-      await part.open(page, mock)
-      await part.button(page).click()
-      await expect(alert(page)).toBeVisible()
-      net.on = false
-      // 브라우저에 따라 다시 시도로 열리거나(chromium), 안쪽 묶음의 실패를 기억해 새로고침해야 열린다(webkit)
-      await alert(page).getByRole('button', { name: '다시 시도' }).click()
-      const reload = alert(page).getByRole('button', { name: '새로고침' })
-      await expect(part.dialog(page).or(reload)).toBeVisible()
-      if (await reload.isVisible()) {
-        page.once('dialog', (d) => void d.accept())
-        await Promise.all([page.waitForEvent('load'), reload.click()])
-        await expect(part.alive(page)).toBeVisible()
-        if (part.chunk === 'MyRooms') await expect(page.getByRole('button', { name: '로그아웃' })).toBeVisible()
-        await part.button(page).click()
-      }
-      await expectStyled(part.dialog(page))
-    })
   })
 }
 
@@ -177,26 +163,49 @@ test.describe('받는 동안의 안내', () => {
     })
   }
 
-  for (const [held, shown] of [[1500, true], [120, false]] as const) {
-    test(`${held}ms 걸리면 ${shown ? '0.3초 뒤부터 보인다' : '한 번도 보이지 않는다'}`, async ({ page, mock }) => {
-      await page.route(JS('MyRooms'), async (route) => {
-        await new Promise((r) => setTimeout(r, held))
-        await route.continue()
-      })
-      await PARTS[0].open(page, mock)
-      await watchDelay(page)
-      await PARTS[0].button(page).click()
-      await expect(PARTS[0].dialog(page)).toBeVisible()
-      const seen = await page.evaluate(() => (window as unknown as { seen: { at: number; visible: boolean }[] }).seen)
-      const first = seen.find((s) => s.visible)
-      if (!shown) {
-        expect(first).toBeUndefined()
-        return
-      }
-      expect(seen.length, '안내가 문서에 있었다').toBeGreaterThan(0)
-      expect(first, '안내가 보였다').toBeDefined()
-      expect(first!.at - seen[0].at).toBeGreaterThanOrEqual(250)
-      expect(first!.at - seen[0].at).toBeLessThan(1000)
+  test('1500ms 걸리면 0.3초 뒤부터 보인다', async ({ page, mock }) => {
+    await page.route(JS('MyRooms'), async (route) => {
+      await new Promise((r) => setTimeout(r, 1500))
+      await route.continue()
     })
-  }
+    await PARTS[0].open(page, mock)
+    await watchDelay(page)
+    await PARTS[0].button(page).click()
+    await expect(PARTS[0].dialog(page)).toBeVisible()
+    const seen = await page.evaluate(() => (window as unknown as { seen: { at: number; visible: boolean }[] }).seen)
+    const first = seen.find((s) => s.visible)
+    expect(seen.length, '안내가 문서에 있었다').toBeGreaterThan(0)
+    expect(first, '안내가 보였다').toBeDefined()
+    expect(first!.at - seen[0].at).toBeGreaterThanOrEqual(250)
+    expect(first!.at - seen[0].at).toBeLessThan(1000)
+  })
+
+  // 금방 받는 경우를 벽시계로 재면 바쁜 기계에서 안쪽 묶음까지 0.3초를 넘겨 (정상으로) 보인다(#278 리뷰 M-3).
+  // 받기를 붙잡아 둔 채 안내의 애니메이션 시계를 직접 옮겨 본다 — 0.3초 직전까지 숨고, 그 뒤에 보인다
+  test('0.3초 전에는 보이지 않는다(애니메이션 시계로)', async ({ page, mock }) => {
+    let release = () => {}
+    const held = new Promise<void>((r) => (release = r))
+    await page.route(JS('MyRooms'), async (route) => {
+      await held
+      await route.continue()
+    })
+    await PARTS[0].open(page, mock)
+    await PARTS[0].button(page).click()
+    // 숨은 동안은 접근성 트리에 없어 getByRole로 찾지 않는다
+    const status = page.locator('[role="status"]', { hasText: '내 합주실을 불러오는 중' })
+    await expect(status).toBeAttached()
+    const at = (ms: number) =>
+      status.evaluate((el, t) => {
+        const [animation, ...rest] = el.getAnimations()
+        if (!animation || rest.length) throw new Error(`애니메이션이 하나여야 한다: ${el.getAnimations().length}`)
+        animation.pause()
+        animation.currentTime = t
+        return getComputedStyle(el).visibility
+      }, ms)
+    for (const ms of [0, 100, 299]) expect(await at(ms), `${ms}ms`).toBe('hidden')
+    for (const ms of [301, 1000]) expect(await at(ms), `${ms}ms`).toBe('visible')
+    release()
+    await expect(PARTS[0].dialog(page)).toBeVisible()
+    await expect(status).toHaveCount(0)
+  })
 })
