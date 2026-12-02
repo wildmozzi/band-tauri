@@ -22,12 +22,15 @@ export const CHROMIUM_UA = String.raw`/(?:\b|Headless)Chrom(?:e|ium)\//`
 
 /** 도우미에서 바꿀 곳. 하나라도 정확히 한 번 나오지 않으면 빌드가 실패한다(vite를 올릴 때 다시 본다) */
 const PATCHES: readonly { from: string; to: string }[] = [
-  // ① Chromium 밖에서는 JS를 link 대신 fetch로 받아 보고, 못 받으면 import() 전에 실패한다(CSS는 그대로 link)
+  // ① Chromium 밖에서는 JS를 link 대신 fetch로 받아 보고, 못 받으면 import() 전에 실패한다(CSS는 그대로 link).
+  //   200이라도 스크립트가 아니면(없는 주소에 index.html을 주는 서버·프록시) 받은 것으로 치지 않는다(#278 재리뷰 N-4)
   {
     from: 'const link = document.createElement("link");',
     to:
       `if (!isCss && !${CHROMIUM_UA}.test(navigator.userAgent)) return fetch(dep.href, { credentials: "same-origin" })` +
-      '.then((r) => { if (!r.ok) throw new Error(`Unable to preload ${dep.href} (${r.status})`); return r.arrayBuffer(); }); ' +
+      '.then((r) => { const type = r.headers.get("content-type") || ""; ' +
+      'if (!r.ok || !/(?:java|ecma)script|css/i.test(type)) throw new Error(`Unable to preload ${dep.href} (${r.status} ${type})`); ' +
+      'return r.arrayBuffer(); }); ' +
       'const link = document.createElement("link");',
   },
   // ② 실패한 주소를 기억하지 않고, 실패한 CSS <link>를 문서에서 지운다

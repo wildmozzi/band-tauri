@@ -22,6 +22,14 @@ const UA = {
 const CHROMIUM = [UA.webview2, UA.chrome, UA.chromium, UA.headless]
 const OTHERS = [UA.safari, UA.iosChrome, UA.firefox]
 
+/** fetch의 응답(본문은 비어 있다) */
+const response = (status: number, contentType: string) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  headers: { get: (h: string) => (h.toLowerCase() === 'content-type' ? contentType : null) },
+  arrayBuffer: async () => new ArrayBuffer(0),
+})
+
 /**
  * 고친 도우미를 그대로 돌린다(브라우저 대신 가짜 document·fetch). preload(baseModule, deps)는 빌드가 동적 import마다 부르는 것.
  * link는 load/error를 테스트가 낸다
@@ -49,13 +57,13 @@ function runHelper(userAgent: string, fetchOk: (url: string) => boolean) {
       return link
     },
   }
-  const fetch = vi.fn(async (url: string) => (fetchOk(url) ? { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) } : Promise.reject(new TypeError('Load failed'))))
+  const fetch = vi.fn(async (url: string) => (fetchOk(url) ? response(200, 'text/javascript; charset=utf-8') : Promise.reject(new TypeError('Load failed'))))
   const window = { dispatchEvent: () => true }
   const preload = new Function(
     'document', 'window', 'navigator', 'fetch', '__meta',
     `const __VITE_IS_MODERN__ = true; const scriptRel = 'modulepreload'; const assetsURL = (d) => 'https://band.test/' + d; const seen = {};
      const isCssPreloadUrl = (u) => u.pathname.endsWith('.css');
-     ${patchPreloadHelper(helper).replaceAll('import.meta', '__meta')}
+     ${patchPreloadHelper(helper).split('import.meta').join('__meta')}
      return preload;`,
   )(document, window, { userAgent }, fetch, { url: 'https://band.test/assets/index.js' }) as (base: () => Promise<unknown>, deps: string[]) => Promise<unknown>
   return { preload, links, fetch }
@@ -101,11 +109,24 @@ describe('patchPreloadHelper', () => {
   it('서버가 오류로 답해도(배포로 없어진 묶음 404) import() 전에 실패한다', async () => {
     const { preload } = runHelper(UA.safari, () => true)
     const failing = runHelper(UA.safari, () => true)
-    failing.fetch.mockImplementation(async () => ({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) }))
+    failing.fetch.mockImplementation(async () => response(404, 'text/plain'))
     const base = vi.fn(async () => 'module')
-    await expect(failing.preload(base, ['assets/Gone-a.js'])).rejects.toThrow('(404)')
+    await expect(failing.preload(base, ['assets/Gone-a.js'])).rejects.toThrow('(404 text/plain)')
     expect(base).not.toHaveBeenCalled()
     await expect(preload(base, ['assets/Here-a.js'])).resolves.toBe('module')
+  })
+
+  // #278 재리뷰 N-4: 없는 묶음 주소에 index.html(200 text/html)을 주는 서버·프록시가 있다 — 그 응답은 받은 것으로 치지 않는다
+  it('200이라도 JS가 아닌 응답(text/html)은 import() 전에 실패하고, 다음 시도가 다시 받는다', async () => {
+    let html = true
+    const { preload, fetch } = runHelper(UA.safari, () => true)
+    fetch.mockImplementation(async () => (html ? response(200, 'text/html; charset=utf-8') : response(200, 'application/javascript')))
+    const base = vi.fn(async () => 'module')
+    await expect(preload(base, ['assets/Gone-a.js'])).rejects.toThrow('text/html')
+    expect(base).not.toHaveBeenCalled()
+    html = false
+    await expect(preload(base, ['assets/Gone-a.js'])).resolves.toBe('module')
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('못 받은 CSS의 주소와 <link>를 지워 다음 시도가 다시 받는다', async () => {
