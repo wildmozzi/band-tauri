@@ -26,8 +26,11 @@ vi.mock('../../native/updater', async () => {
       ),
   }
 })
-vi.mock('./UpdateInstallButton', () => ({ InstallButton: () => null }))
-vi.mock('./updateStatusText', () => ({ statusText: (s: { kind: string }) => `상태: ${s.kind}` }))
+vi.mock('./components/UpdateInstallButton', () => ({ UpdateInstallButton: () => null }))
+vi.mock('./updateStatusText', async (original) => ({
+  ...(await original<typeof import('./updateStatusText')>()),
+  statusText: (s: { kind: string }) => `상태: ${s.kind}`,
+}))
 
 import { UpdateNotice } from './UpdateNotice'
 

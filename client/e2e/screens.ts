@@ -8,10 +8,17 @@ import type { Locator, Page } from '@playwright/test'
 export const siteHeader = (page: Page): Locator => page.getByTestId('app-header')
 /** 머리글의 한 줄(서비스 이름·주 메뉴·계정) */
 export const mainNav = (page: Page): Locator => siteHeader(page).getByRole('navigation', { name: '주요 메뉴' })
-/** 주 메뉴의 링크 여섯 */
+/** 주 메뉴의 링크 여섯(넓은 머리글은 줄에, 좁은 머리글은 열린 메뉴 패널에 있다) */
 export const menuLinks = (page: Page): Locator => mainNav(page).getByRole('list').getByRole('link')
-/** 좁은 머리글(폭 900px 이하)에서 로그인한 사용자의 계정 메뉴 버튼 */
-export const accountMenuButton = (page: Page): Locator => siteHeader(page).getByRole('button', { name: '계정 메뉴', exact: true })
+/** 좁은 머리글(폭 900px 이하)의 메뉴 버튼 — 주 메뉴·오디오 설정·계정 항목(또는 로그인)을 모은 패널을 연다 */
+export const menuButton = (page: Page): Locator => siteHeader(page).getByRole('button', { name: '메뉴', exact: true })
+/** 메뉴 버튼이 여는 패널 */
+export const siteMenu = (page: Page): Locator => siteHeader(page).getByRole('dialog', { name: '메뉴' })
+/** 좁은 머리글의 메뉴를 열고 패널이 보일 때까지 기다린다(이미 열려 있으면 그대로) */
+export async function openSiteMenu(page: Page): Promise<void> {
+  if (!(await siteMenu(page).isVisible())) await menuButton(page).click()
+  await siteMenu(page).waitFor()
+}
 /** 사이트 바닥글 */
 export const siteFooter = (page: Page): Locator => page.getByTestId('app-footer')
 

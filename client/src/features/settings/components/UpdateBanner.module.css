@@ -1,0 +1,37 @@
+/* 화면 아래 가운데. 층: 대화상자(1000)보다 위(1100). 아래 여백 24px은 hooks/useBottomNotice의 BOTTOM_OFFSET_PX와 같다 */
+.banner {
+  position: fixed;
+  z-index: 1100;
+  bottom: 24px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(640px, calc(100vw - 32px));
+  padding: 10px 12px 10px 14px;
+  border: 1px solid var(--ui-edge-strong);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-raised);
+  box-shadow: var(--ui-shadow);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  line-height: 1.45;
+  transform: translateX(-50%);
+}
+
+.icon {
+  flex: none;
+  color: var(--ui-accent);
+}
+
+.banner[data-kind='deferred'] > .icon {
+  color: var(--ui-warn);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

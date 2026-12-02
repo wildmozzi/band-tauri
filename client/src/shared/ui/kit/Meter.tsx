@@ -14,6 +14,8 @@ export interface MeterProps {
   right?: number
   stereo?: boolean
   orientation?: 'horizontal' | 'vertical'
+  /** 이 값을 넘는 줄은 넘침 색으로 그린다(0~1, 입력 레벨의 클리핑 경고). 없으면 표시하지 않는다 */
+  clipAt?: number
   /** 이름을 주면 role=meter로 읽힌다. 없으면 장식 */
   label?: string
   className?: string
@@ -25,19 +27,20 @@ const clamp01 = (n: number) => (n > 0 ? Math.min(n, 1) : 0) // NaN·음수는 0
 
 /** 레벨 막대. 채움을 transform으로 옮겨 값이 바뀌어도 레이아웃을 다시 계산하지 않는다 */
 export const Meter = forwardRef<MeterHandle, MeterProps>(function Meter(
-  { value = 0, right, stereo = false, orientation = 'horizontal', label, className },
+  { value = 0, right, stereo = false, orientation = 'horizontal', clipAt, label, className },
   ref,
 ) {
   const rootRef = useRef<HTMLDivElement>(null)
 
   useImperativeHandle(ref, () => ({ set: (l, r) => paint(rootRef.current, l, r) }), [])
-  useLayoutEffect(() => paint(rootRef.current, value, right), [value, right, stereo, orientation, label])
+  useLayoutEffect(() => paint(rootRef.current, value, right), [value, right, stereo, orientation, clipAt, label])
 
   return (
     <div
       ref={rootRef}
       className={cx(styles.meter, ORIENTATION[orientation], className)}
       data-orientation={orientation}
+      data-clip-at={clipAt}
       role={label ? 'meter' : undefined}
       aria-label={label}
       aria-valuemin={label ? 0 : undefined}
@@ -60,6 +63,7 @@ function paint(root: HTMLElement | null, left: number, right: number = left) {
   if (!root) return
   const levels = [clamp01(left), clamp01(right)]
   const vertical = root.dataset.orientation === 'vertical'
+  const clipAt = root.dataset.clipAt === undefined ? Infinity : Number(root.dataset.clipAt)
   let peak = 0
   for (let i = 0; i < root.children.length; i++) {
     const level = levels[i]
@@ -67,6 +71,8 @@ function paint(root: HTMLElement | null, left: number, right: number = left) {
     const off = ((1 - level) * 100).toFixed(2)
     const fill = root.children[i].firstElementChild as HTMLElement
     fill.style.transform = vertical ? `translateY(${off}%)` : `translateX(-${off}%)`
+    // 넘침 여부가 바뀔 때만 속성을 건드린다(매 프레임 스타일 재계산을 피한다)
+    if (fill.hasAttribute('data-clip') !== level > clipAt) fill.toggleAttribute('data-clip', level > clipAt)
   }
   if (root.getAttribute('role') === 'meter') {
     const now = String(Math.round(peak * 100))

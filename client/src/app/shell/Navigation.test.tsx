@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 머리글에 이은 것: 로그인 상태, 로그아웃 뒤 홈으로, 오디오 설정 창(버튼·합주실이 보내는 이벤트), 머리글 숨김, 앱 틀
+// 머리글에 이은 것: 로그인 상태, 로그아웃 뒤 홈으로, 오디오 설정 창(버튼·합주실이 보내는 이벤트), 머리글 숨김, 앱 안의 "Web" 표시, 앱 틀
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -10,6 +10,11 @@ import { AppFrame } from './AppFrame'
 import { Navigation } from './Navigation'
 import { COMPACT_HEADER_QUERY } from './useCompactHeader'
 
+const native = vi.hoisted(() => ({ app: false }))
+vi.mock('../../native/engineApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../native/engineApi')>()),
+  isNativeApp: () => native.app,
+}))
 vi.mock('../../shared/ui/kit/loadUiFonts', () => ({ loadUiFonts: vi.fn(async () => {}) }))
 
 const auth = vi.hoisted(() => ({
@@ -167,21 +172,39 @@ describe('Navigation: 좁은 머리글 판정', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
-  it('폭 900px 이하이면 계정 항목을 계정 메뉴 버튼으로 접고, 넓어지면 줄에 놓는다', () => {
+  it('폭 900px 이하이면 주 메뉴·오디오 설정·계정 항목을 메뉴 버튼으로 접고, 넓어지면 줄에 놓는다', async () => {
     const media = stubMedia(true)
     show()
     expect(COMPACT_HEADER_QUERY).toBe('(max-width: 900px)')
     expect(media.matchMedia).toHaveBeenCalledWith(COMPACT_HEADER_QUERY)
     const banner = within(screen.getByRole('banner'))
-    expect(banner.getByRole('button', { name: '계정 메뉴' })).toBeTruthy()
+    expect(banner.getByRole('button', { name: '메뉴' })).toBeTruthy()
     expect(banner.queryByRole('button', { name: '로그아웃' })).toBeNull()
+    expect(banner.queryByRole('button', { name: '오디오 설정' })).toBeNull()
+    expect(banner.queryByRole('link', { name: '합주실' })).toBeNull()
+    // 패널의 항목도 Navigation이 이은 것이다: 오디오 설정 창, 로그아웃
+    fireEvent.click(banner.getByRole('button', { name: '메뉴' }))
+    fireEvent.click(await banner.findByRole('button', { name: '오디오 설정' }))
+    expect(screen.getByRole('button', { name: '메뉴' }).getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(banner.getByRole('button', { name: '메뉴' }))
+    fireEvent.click(await banner.findByRole('button', { name: '로그아웃' }))
+    expect(auth.signOut).toHaveBeenCalledTimes(1)
 
     media.set(false)
-    expect(banner.queryByRole('button', { name: '계정 메뉴' })).toBeNull()
+    expect(banner.queryByRole('button', { name: '메뉴' })).toBeNull()
     expect(banner.getByRole('button', { name: '로그아웃' })).toBeTruthy()
+    expect(banner.getByRole('link', { name: '합주실' })).toBeTruthy()
 
     media.set(true)
-    expect(banner.getByRole('button', { name: '계정 메뉴' })).toBeTruthy()
+    expect(banner.getByRole('button', { name: '메뉴' })).toBeTruthy()
+  })
+
+  it('좁은 머리글 패널의 오디오 설정이 창을 연다', async () => {
+    stubMedia(true)
+    show()
+    fireEvent.click(screen.getByRole('button', { name: '메뉴' }))
+    fireEvent.click(await screen.findByRole('button', { name: '오디오 설정' }))
+    expect(await screen.findByRole('dialog', { name: '오디오 설정' })).toBeTruthy()
   })
 
   it('화면에서 내려가면 폭 변화를 더 듣지 않는다', () => {
@@ -190,6 +213,18 @@ describe('Navigation: 좁은 머리글 판정', () => {
     expect(media.listeners.size).toBe(1)
     unmount()
     expect(media.listeners.size).toBe(0)
+  })
+})
+
+describe('Navigation: 데스크톱 앱 안', () => {
+  afterEach(() => native.app = false)
+  it.each([
+    [false, 'IndigoMuseWeb'],
+    [true, 'IndigoMuse'],
+  ])('앱 안(%s)인지에 따라 서비스 이름 옆 "Web" 표시를 넣거나 뺀다', (app, text) => {
+    native.app = app
+    show()
+    expect(within(screen.getByRole('banner')).getByRole('link', { name: /^IndigoMuse/ }).textContent).toBe(text)
   })
 })
 

@@ -1,0 +1,4 @@
+.boxed {
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-md);
+}

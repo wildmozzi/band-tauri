@@ -666,6 +666,31 @@ describe('Popover', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '바깥 버튼' }))
   })
 
+  it('Tab으로 나가는 blur(브라우저는 그 사이 포커스를 body에 둔다)에 닫혀도 버튼으로 되돌리지 않는다', () => {
+    vi.useFakeTimers()
+    try {
+      render(<Harness />)
+      open()
+      const inner = screen.getByRole('button', { name: '받기' })
+      const outside = screen.getByRole('button', { name: '바깥 버튼' })
+      inner.focus()
+      // 실제 브라우저의 순서: 포커스가 빠진 뒤(body) 옮겨 갈 곳을 relatedTarget으로 알리는 blur, 그다음에 새 자리의 focus
+      act(() => {
+        inner.blur()
+        fireEvent.blur(inner, { relatedTarget: outside })
+      })
+      expect(dialog()).toBeNull()
+      expect(document.activeElement).toBe(document.body)
+      act(() => {
+        outside.focus()
+        vi.runAllTimers()
+      })
+      expect(document.activeElement).toBe(outside)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('여는 버튼의 mousedown은 열린 동안만 막는다(포커스를 팝업에 둔다)', () => {
     render(<Harness />)
     const press = (el: Element) => {
@@ -1785,5 +1810,118 @@ describe('LoadFailedNotice', () => {
     fireEvent.click(screen.getByRole('button', { name: '새로고침' }))
     expect(onReload).toHaveBeenCalledTimes(1)
     expect(onRetry).not.toHaveBeenCalled()
+  })
+})
+
+describe('설정 화면에서 쓰는 변형 (UI 개편 3단계 d)', () => {
+  it('Select: 고를 수 없는 선택지는 꺼져 있다', () => {
+    render(
+      <Select
+        label="드라이버"
+        value="a"
+        onChange={() => {}}
+        options={[
+          { value: 'a', label: '가' },
+          { value: 'b', label: '나 (없음)', disabled: true },
+        ]}
+      />,
+    )
+    const options = screen.getByRole<HTMLSelectElement>('combobox', { name: '드라이버' }).options
+    expect([options[0].disabled, options[1].disabled]).toEqual([false, true])
+  })
+
+  it('Meter clipAt: 그 값을 넘는 동안만 막대에 넘침 표시가 붙는다(넘지 않으면 속성을 건드리지 않는다)', () => {
+    const ref = createRef<MeterHandle>()
+    const { container } = render(<Meter ref={ref} label="레벨" clipAt={0.9} />)
+    const fill = container.querySelector<HTMLElement>('[data-part="fill"]')!
+    ref.current!.set(0.9)
+    expect(fill.hasAttribute('data-clip')).toBe(false)
+    ref.current!.set(0.91)
+    expect(fill.hasAttribute('data-clip')).toBe(true)
+    ref.current!.set(0.2)
+    expect(fill.hasAttribute('data-clip')).toBe(false)
+    cleanup()
+    // clipAt이 없으면 가득 차도 표시하지 않는다
+    const plain = render(<Meter label="레벨" value={1} />)
+    expect(plain.container.querySelector('[data-clip]')).toBeNull()
+  })
+
+  it('FormField id: 입력의 id를 정하고, 이름표·도움말·오류가 그 id로 이어진다', () => {
+    render(
+      <FormField id="input-driver" label="드라이버" hint="도움말" error="오류">
+        {(control) => <TextInput {...control} />}
+      </FormField>,
+    )
+    const input = screen.getByLabelText('드라이버')
+    expect(input.id).toBe('input-driver')
+    expect(input.getAttribute('aria-describedby')).toBe('input-drivererror input-driverhint')
+    expect(document.getElementById('input-driverhint')?.textContent).toBe('도움말')
+    expect(screen.getByRole('alert').id).toBe('input-drivererror')
+  })
+
+  it('layout: stack(기본)은 이름과 입력이 같은 단의 형제이고, row는 입력·도움말을 이름 옆 칸 하나에 묶는다', () => {
+    const field = (layout?: 'stack' | 'row') => (
+      <FormField label="제목" hint="도움말" layout={layout}>
+        {(control) => <TextInput {...control} />}
+      </FormField>
+    )
+    const { rerender } = render(field())
+    const input = () => screen.getByLabelText('제목')
+    const label = () => screen.getByText('제목')
+    expect(input().parentElement).toBe(label().parentElement)
+    rerender(field('row'))
+    expect(input().parentElement).not.toBe(label().parentElement)
+    expect(input().parentElement!.parentElement).toBe(label().parentElement)
+    expect(input().parentElement!.contains(screen.getByText('도움말'))).toBe(true)
+  })
+
+  it('FormGroup row: 도움말이 조작 아래에 놓이고 묶음의 설명으로 이어진다(stack은 조작 위)', () => {
+    const group = (layout?: 'stack' | 'row') => (
+      <FormGroup label="입력 채널" hint="도움말" layout={layout}>
+        <button type="button">조작</button>
+      </FormGroup>
+    )
+    const order = () => {
+      const hint = screen.getByText('도움말')
+      return hint.compareDocumentPosition(screen.getByRole('button', { name: '조작' })) & Node.DOCUMENT_POSITION_FOLLOWING ? '도움말 먼저' : '조작 먼저'
+    }
+    const { rerender } = render(group())
+    expect(order()).toBe('도움말 먼저')
+    rerender(group('row'))
+    expect(order()).toBe('조작 먼저')
+    expect(screen.getByRole('group', { name: '입력 채널' }).getAttribute('aria-describedby')).toBe(screen.getByText('도움말').id)
+  })
+
+  it('NumberField: step·id·설명 연결을 입력에 넘긴다. 직접 쓴 값은 step과 상관없이 범위 안의 정수면 알린다', () => {
+    const onChange = vi.fn()
+    render(<NumberField label="최대" id="jitter-max" aria-describedby="hint" value={80} min={10} max={500} step={5} wide unit="ms" onChange={onChange} />)
+    const input = screen.getByRole<HTMLInputElement>('spinbutton', { name: '최대' })
+    expect([input.id, input.step, input.getAttribute('aria-describedby')]).toEqual(['jitter-max', '5', 'hint'])
+    fireEvent.change(input, { target: { value: '83' } })
+    expect(onChange.mock.calls).toEqual([[83]])
+    cleanup()
+    render(<NumberField label="기본" value={1} min={1} max={8} onChange={() => {}} />)
+    expect(screen.getByRole<HTMLInputElement>('spinbutton').step).toBe('1')
+  })
+
+  it('Slider · Switch: 밖에서 준 id·설명이 입력에 이어진다(Switch는 제 설명 뒤에 붙는다)', () => {
+    render(
+      <>
+        <Slider label="프로필" id="jitter-profile" aria-describedby="profile-hint" value={0.5} onChange={() => {}} />
+        <Switch checked onChange={() => {}} description="설명" aria-describedby="status">
+          절전 끄기
+        </Switch>
+        <Switch checked={false} onChange={() => {}} aria-describedby="status">
+          설명 없는 스위치
+        </Switch>
+      </>,
+    )
+    const slider = screen.getByRole('slider', { name: '프로필' })
+    expect([slider.id, slider.getAttribute('aria-describedby')]).toEqual(['jitter-profile', 'profile-hint'])
+    const described = screen.getByRole('switch', { name: '절전 끄기' }).getAttribute('aria-describedby')!.split(' ')
+    expect(described).toHaveLength(2)
+    expect(document.getElementById(described[0])?.textContent).toBe('설명')
+    expect(described[1]).toBe('status')
+    expect(screen.getByRole('switch', { name: '설명 없는 스위치' }).getAttribute('aria-describedby')).toBe('status')
   })
 })

@@ -8,10 +8,9 @@ import { preloadableModule } from '../../shared/lib/preloadable'
  */
 export const loadAudioSettings = () => import('./AudioSettings')
 export const loadAudioSettingsPage = () => import('./AudioSettingsPage')
+/** 엔진 없이 그리는 미리보기(/dev/shell 전용 — 운영 빌드에는 이 묶음이 없다) */
+export const loadSettingsPreview = () => import('./dev/SettingsPreview')
 export { AudioSettingsProvider, useAudioSettings } from './AudioSettingsContext'
-// 진단 내보내기·피어 에코 측정 CSS는 첫 묶음 예전 자리에 둔다(JS만 지연 — 아래, 지연 CSS로 옮기면 cascade 순서가 바뀐다)
-import './DiagnosticsExport.css'
-import './LatencyMeasure.css'
 
 /**
  * 피어 에코 측정(합주실 연주자 채널: 요청에 답하는 안내 줄 EchoConsent, 채널 메뉴의 측정 대화상자 EchoMeasureDialog)은 데스크톱 앱
@@ -24,7 +23,7 @@ export const EchoMeasureDialog = echoMeasure.component('EchoMeasureDialog')
 
 /**
  * 진단 내보내기 버튼(합주실 엔진 진단)도 데스크톱 앱 합주실에서만 그린다 — 같은 방식으로 웹 첫 묶음에서 뺀다.
- * 설정 화면(AudioSettings)은 절(DiagnosticsExport)을 직접 import한다.
+ * 설정 화면(AudioSettings)은 절(components/DiagnosticsSection)을 그린다.
  */
 const diagnosticsExportButton = preloadableModule(() => import('./DiagnosticsExportButton'))
 export const DiagnosticsExportButton = diagnosticsExportButton.component('DiagnosticsExportButton')
