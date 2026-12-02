@@ -12,6 +12,13 @@ export interface NumberFieldProps {
   onChange: (value: number) => void
   min: number
   max: number
+  /** 화살표 글쇠로 움직이는 폭(기본 1). 직접 쓰는 값은 폭과 상관없이 범위 안의 정수면 된다 */
+  step?: number
+  /** 세 자리 수가 들어가는 칸 */
+  wide?: boolean
+  /** FormField가 주는 연결(이름표의 htmlFor·도움말) */
+  id?: string
+  'aria-describedby'?: string
   /** 뒤에 붙는 단위 글자(예: '마디') */
   unit?: ReactNode
   disabled?: boolean
@@ -24,7 +31,7 @@ export interface NumberFieldProps {
  * 이미 알린 값은 나갈 때 다시 알리지 않고, 고치는 동안 밖에서 값이 바뀌면(서버 보정·다른 사람) 그 값을 따른다 — 나가기만 해도
  * 남의 변경을 덮는 일이 없게.
  */
-export function NumberField({ label, value, onChange, min, max, unit, disabled, className }: NumberFieldProps) {
+export function NumberField({ label, value, onChange, min, max, step = 1, wide, id, 'aria-describedby': describedBy, unit, disabled, className }: NumberFieldProps) {
   const [draft, setDraft] = useState<string | null>(null)
   /** 이번에 고치면서 알린 값들. 늦게 돌아온 내 값과 밖에서 바뀐 값을 가른다 */
   const [notified, setNotified] = useState<readonly number[]>([])
@@ -66,12 +73,14 @@ export function NumberField({ label, value, onChange, min, max, unit, disabled, 
     <span className={cx(base.text, styles.number, className)}>
       <input
         type="number"
-        className={cx(base.text, base.focusRingInset, base.disableable, field.field, field.sm, styles.input)}
+        className={cx(base.text, base.focusRingInset, base.disableable, field.field, field.sm, styles.input, wide && styles.wide)}
+        id={id}
         aria-label={label}
+        aria-describedby={describedBy}
         inputMode="numeric"
         min={min}
         max={max}
-        step={1}
+        step={step}
         value={draft ?? String(value)}
         disabled={disabled}
         onChange={(e) => change(e.target.value)}

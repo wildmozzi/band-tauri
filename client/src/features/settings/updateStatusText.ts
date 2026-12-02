@@ -1,4 +1,4 @@
-// 업데이트 상태 문구 — 앱 루트 배너(UpdateNotice)와 설정 화면(UpdateSettingsSection)이 같이 쓴다.
+// 업데이트 상태 문구 — 앱 루트 배너(UpdateNotice)와 설정 화면(components/UpdateSection)이 같이 쓴다.
 import type { UpdateStatus } from '../../native/updater'
 
 function formatMb(bytes: number): string {
@@ -30,3 +30,8 @@ export function statusText(s: UpdateStatus): string {
   }
 }
 
+
+/** 화면 아래 알림을 띄우는 상태: 새 버전이 있거나(미룸 포함) 내려받는·설치하는 중 */
+export function showsUpdateBanner(status: UpdateStatus): boolean {
+  return status.kind === 'available' || status.kind === 'deferred' || status.kind === 'downloading' || status.kind === 'installing'
+}

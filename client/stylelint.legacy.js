@@ -18,13 +18,6 @@ export const LEGACY_CSS = [
   'src/features/payment/PremiumModal.css',
   'src/features/payment/Pricing.css',
   'src/features/payment/paymentGlobal.css',
-  'src/features/settings/AudioSettings.css',
-  'src/features/settings/AudioSettingsPage.css',
-  'src/features/settings/DevServerSettings.css',
-  'src/features/settings/DiagnosticsExport.css',
-  'src/features/settings/LatencyMeasure.css',
-  'src/features/settings/UpdateNotice.css',
-  'src/features/settings/audioSettingsPanel.css',
   'src/shared/ui/modal.css',
   'src/shared/ui/ui.css',
 ]

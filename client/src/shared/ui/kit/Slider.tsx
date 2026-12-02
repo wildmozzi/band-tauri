@@ -6,6 +6,9 @@ import styles from './Slider.module.css'
 export interface SliderProps {
   /** 이름(aria-label) */
   label: string
+  /** FormField가 주는 연결(이름표의 htmlFor·도움말) */
+  id?: string
+  'aria-describedby'?: string
   value: number
   onChange: (value: number) => void
   min?: number
@@ -36,6 +39,8 @@ const TONE = { accent: undefined, neutral: styles.neutral } satisfies Record<Non
  */
 export function Slider({
   label,
+  id,
+  'aria-describedby': describedBy,
   value,
   onChange,
   min = 0,
@@ -66,7 +71,9 @@ export function Slider({
       <input
         type="range"
         className={cx(base.nativeInput, styles.input)}
+        id={id}
         aria-label={label}
+        aria-describedby={describedBy}
         aria-valuetext={valueText}
         aria-orientation={orientation}
         min={min}

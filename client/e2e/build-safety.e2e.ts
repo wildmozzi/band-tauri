@@ -68,13 +68,13 @@ test('운영 설정으로 빌드하면 미리보기 화면(부품·합주실)이
     expect(text.includes('온라인 합주실'), '양성 대조: 앱 문구가 있어야 함').toBe(true)
     expect(text.includes('--ui-bg'), '양성 대조: 새 토큰은 있어야 함').toBe(true)
     // 가짜 상태로 그리는 미리보기(합주실 — features/room의 RoomPreview, 앱 틀·홈·합주실 목록 — app/dev/ShellPreview)도 개발 서버·e2e 빌드에만 있다
-    const PREVIEW_MARKERS = ['UI 부품 미리보기', '/dev/ui', 'ui-preview', '합주실 미리보기', '/dev/room', 'room-preview', 'preview-room', '앱 틀 미리보기', '/dev/shell', 'shell-preview', '금요일 밤 블루스 잼', '블루스도윤']
+    const PREVIEW_MARKERS = ['UI 부품 미리보기', '/dev/ui', 'ui-preview', '합주실 미리보기', '/dev/room', 'room-preview', 'preview-room', '앱 틀 미리보기', '/dev/shell', 'shell-preview', '금요일 밤 블루스 잼', '블루스도윤', '미리보기에는 엔진이 없습니다']
     const e2eJs = bundleJs()
     for (const marker of PREVIEW_MARKERS) {
       expect(e2eJs.includes(marker), `양성 대조: e2e 빌드에는 ${marker}가 있어야 함`).toBe(true)
       expect(text.includes(marker), marker).toBe(false)
     }
-    expect(files.filter(f => /^(UiPreview|RoomPreview|ShellPreview|RoomsPreview|AuthPreview|ProfilePreview)/.test(f))).toEqual([])
+    expect(files.filter(f => /^(UiPreview|RoomPreview|ShellPreview|RoomsPreview|AuthPreview|ProfilePreview|SettingsPreview)/.test(f))).toEqual([])
     // 새 부품을 쓰는 운영 화면(데스크톱 앱 합주실)이 있으므로 부품 CSS와 글꼴은 운영 빌드에도 실린다
     expect(files.filter(f => /^DesktopRoom-.*\.js$/.test(f))).toHaveLength(1)
     expect(files.some(f => f.endsWith('.woff2'))).toBe(true)

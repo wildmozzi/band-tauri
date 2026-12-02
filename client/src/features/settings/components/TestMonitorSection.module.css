@@ -1,0 +1,17 @@
+/* 계기판: 이름 — 막대 두 줄 */
+.meters {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px 12px;
+  align-items: center;
+  padding: 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-bg);
+}
+
+.meterLabel {
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  white-space: nowrap;
+}

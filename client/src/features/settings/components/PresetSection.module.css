@@ -1,0 +1,60 @@
+.presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.preset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.desc {
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* 누를 수 없는 자리 표시 — 버튼과 같은 높이의 점선 칸 */
+.custom {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: var(--ui-control-md);
+  padding: 0 14px;
+  border: 1px dashed var(--ui-edge-strong);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-md);
+  white-space: nowrap;
+}
+
+.current {
+  border-style: solid;
+  border-color: transparent;
+  background: var(--ui-sel-bg);
+  color: var(--ui-sel-ink);
+  font-weight: 500;
+}
+
+@media (max-width: 480px) {
+  .presets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (forced-colors: active) {
+  .current {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+}

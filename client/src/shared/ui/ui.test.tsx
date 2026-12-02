@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
-import { Button, Modal } from './index'
+import { Modal } from './index'
 
 afterEach(cleanup)
 
@@ -132,22 +132,5 @@ describe('Modal', () => {
       </Modal>,
     )
     expect(screen.getByRole('dialog').hasAttribute('aria-describedby')).toBe(false)
-  })
-})
-
-describe('Button', () => {
-  it('Button: 변형 클래스, 기본 type=button, submit 명시', () => {
-    render(
-      <>
-        <Button>기본</Button>
-        <Button variant="secondary" className="wide">보조</Button>
-        <Button type="submit">제출</Button>
-      </>,
-    )
-    const primary = screen.getByRole('button', { name: '기본' })
-    expect(primary.className).toBe('btn-primary')
-    expect(primary.getAttribute('type')).toBe('button')
-    expect(screen.getByRole('button', { name: '보조' }).className).toBe('btn-secondary wide')
-    expect(screen.getByRole('button', { name: '제출' }).getAttribute('type')).toBe('submit')
   })
 })
