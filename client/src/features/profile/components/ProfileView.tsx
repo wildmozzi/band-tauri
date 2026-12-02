@@ -1,0 +1,66 @@
+import { ScrollRow, TabPanel, Tabs, Tag, uiText } from '../../../shared/ui/kit'
+import { cx } from '../../../shared/ui/cx'
+import { PROFILE_TABS, type ProfileTab } from '../profileForm'
+import type { ProfileFormState } from '../useProfileForm'
+import { ComingSoon } from './ComingSoon'
+import { PlanSection, type PlanId } from './PlanSection'
+import { ProfileInfo } from './ProfileInfo'
+import styles from './ProfileView.module.css'
+
+const TAB_IDS = 'profile'
+const TAB_LABEL = {
+  info: '내 정보',
+  follow: '팔로우/팔로워',
+  plan: '요금제',
+  theme: '테마 변경',
+  support: '문의하기/고객센터',
+} satisfies Record<ProfileTab, string>
+
+/** 아직 없는 기능의 탭: 이름표와 안내만 있다 */
+const COMING_SOON: Partial<Record<ProfileTab, string>> = {
+  follow: '팔로우 기능은 곧 출시될 예정입니다.',
+  theme: '다양한 테마 기능이 준비 중입니다.',
+  support: '고객 지원 기능이 준비 중입니다.',
+}
+
+const TABS = PROFILE_TABS.map((id) => ({
+  id,
+  label: (
+    <span className={styles.tab}>
+      {TAB_LABEL[id]}
+      {COMING_SOON[id] && (
+        <>
+          {' '}
+          <Tag>준비중</Tag>
+        </>
+      )}
+    </span>
+  ),
+}))
+
+export interface ProfileViewProps {
+  tab: ProfileTab
+  onTabChange: (tab: ProfileTab) => void
+  email: string | undefined
+  form: ProfileFormState
+  plan: PlanId
+}
+
+/** 프로필 화면의 모양: 제목 · 탭 · 고른 탭의 내용. 그리기만 한다 */
+export function ProfileView({ tab, onTabChange, email, form, plan }: ProfileViewProps) {
+  const notice = COMING_SOON[tab]
+
+  return (
+    <div className={cx(uiText, styles.page)}>
+      <h1 className={styles.title}>프로필 설정</h1>
+      <ScrollRow current={tab}>
+        <Tabs touch idBase={TAB_IDS} label="프로필 설정" items={TABS} value={tab} onChange={onTabChange} className={styles.tabs} />
+      </ScrollRow>
+      <TabPanel idBase={TAB_IDS} tab={tab} focusable={notice != null}>
+        {tab === 'info' && <ProfileInfo email={email} form={form} />}
+        {tab === 'plan' && <PlanSection plan={plan} />}
+        {notice && <ComingSoon title={TAB_LABEL[tab]}>{notice}</ComingSoon>}
+      </TabPanel>
+    </div>
+  )
+}

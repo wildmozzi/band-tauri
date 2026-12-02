@@ -7,14 +7,14 @@ export interface AvatarProps {
   name: string
   /** 사진 주소. 없거나 불러오지 못하면 이름 첫 글자 */
   src?: string | null
-  /** sm 24 · md 32 · lg 40 px */
-  size?: 'sm' | 'md' | 'lg'
+  /** sm 24 · md 32 · lg 40 · xl 72 px */
+  size?: 'sm' | 'md' | 'lg' | 'xl'
   /** 옆에 이름 글자가 없을 때의 이름. 없으면 장식으로 본다 */
   label?: string
   className?: string
 }
 
-const SIZE = { sm: styles.sm, md: undefined, lg: styles.lg } satisfies Record<NonNullable<AvatarProps['size']>, string | undefined>
+const SIZE = { sm: styles.sm, md: undefined, lg: styles.lg, xl: styles.xl } satisfies Record<NonNullable<AvatarProps['size']>, string | undefined>
 
 export function Avatar({ name, src, size = 'md', label, className }: AvatarProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null)

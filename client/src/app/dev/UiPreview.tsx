@@ -209,10 +209,10 @@ export function UiPreview() {
 
         <Section title="아바타">
           <div className={styles.row}>
-            {(['sm', 'md', 'lg'] as const).map((size) => (
+            {(['sm', 'md', 'lg', 'xl'] as const).map((size) => (
               <Avatar key={size} name="도윤" size={size} />
             ))}
-            {(['sm', 'md', 'lg'] as const).map((size) => (
+            {(['sm', 'md', 'lg', 'xl'] as const).map((size) => (
               <Avatar key={size} name="사진" src={PHOTO} size={size} />
             ))}
             <Avatar name="error" src="data:image/png;base64,AAAA" label="error (사진 실패)" />
@@ -303,6 +303,7 @@ export function UiPreview() {
           <TextInput aria-label="방 제목" defaultValue="금요일 밤 블루스 잼" />
           <TextInput aria-label="잘못된 값" defaultValue="잘못된 값" invalid />
           <TextInput aria-label="꺼진 입력" defaultValue="꺼진 입력" disabled />
+          <TextInput aria-label="날짜" type="date" defaultValue="1999-04-12" />
         </Section>
 
         <Section title="폼 칸·스위치">

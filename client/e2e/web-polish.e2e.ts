@@ -4,7 +4,7 @@
  */
 import type { Page } from '@playwright/test'
 import { ALICE, BOB, GUITAR_POST, ROCK_ROOM } from './fixtures'
-import { mainNav, siteFooter, siteHeader } from './screens'
+import { mainNav, siteFooter, signInForm, siteHeader } from './screens'
 import { expect, test } from './test'
 
 /** 렌더 중 navigate() 호출 시 React Router가 남기는 경고를 모은다 (⑥) */
@@ -31,7 +31,7 @@ test.describe('탭 제목·서비스명 (①②)', () => {
 
     await page.goto('/auth')
     await expect(page).toHaveTitle('IndigoMuse — 로그인')
-    await expect(page.locator('.auth-header h1')).toHaveText('IndigoMuse')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('IndigoMuse')
     await expect(page.locator('body')).not.toContainText('BandSpace')
   })
 })
@@ -93,7 +93,7 @@ test.describe('렌더 중 navigate 제거 (⑥)', () => {
     const warnings = collectNavigateWarnings(page)
     await page.goto('/profile')
     await expect(page).toHaveURL(/\/auth$/)
-    await expect(page.locator('form.auth-form')).toBeVisible()
+    await expect(signInForm(page)).toBeVisible()
     expect(warnings).toEqual([])
   })
 
@@ -160,7 +160,7 @@ test.describe('결제 (⑩⑪)', () => {
     await expect(page).toHaveURL(/\/auth$/)
     await page.getByPlaceholder('you@example.com').fill(ALICE.email)
     await page.getByPlaceholder('8자 이상 입력').fill(ALICE.password)
-    await page.locator('form.auth-form').getByRole('button', { name: '로그인' }).click()
+    await signInForm(page).getByRole('button', { name: '로그인' }).click()
     await expect(page).toHaveURL(/\/payment\?plan=pro$/)
     await expect(page.getByRole('heading', { name: '결제하기' })).toBeVisible()
   })

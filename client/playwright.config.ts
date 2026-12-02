@@ -61,6 +61,7 @@ export default defineConfig({
         '**/mini-player.e2e.ts',
         '**/community.e2e.ts',
         '**/home-auth.e2e.ts',
+        '**/auth-profile.e2e.ts',
         '**/web-polish.e2e.ts',
         '**/ui-modal.e2e.ts',
         '**/ui-preview.e2e.ts',

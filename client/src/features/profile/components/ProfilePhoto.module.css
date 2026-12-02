@@ -1,0 +1,31 @@
+/* 사진과 그 아래 글자가 한 버튼이다 */
+.photo {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: -4px; /* 안쪽 여백만큼 당겨 사진을 면의 여백에 맞춘다 */
+  padding: 4px;
+  border: 0;
+  border-radius: var(--ui-radius-md);
+  background: transparent;
+  color: var(--ui-text-sub);
+  font: inherit;
+  font-size: var(--ui-fs-sm);
+  cursor: pointer;
+  transition: none;
+}
+
+.photo:hover:not(:disabled) {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+  transform: none;
+}
+
+.photo[aria-disabled='true'],
+.photo[aria-disabled='true']:hover:not(:disabled) {
+  background: transparent;
+  color: var(--ui-text-faint);
+  cursor: progress;
+}

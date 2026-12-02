@@ -6,8 +6,6 @@
 export const LEGACY_CSS = [
   'src/app/App.css',
   'src/app/index.css',
-  'src/features/auth/Auth.css',
-  'src/features/auth/AuthChecking.css',
   'src/features/community/communityFeed.css',
   'src/features/community/communityList.css',
   'src/features/community/communityTouch.css',
@@ -20,9 +18,6 @@ export const LEGACY_CSS = [
   'src/features/payment/PremiumModal.css',
   'src/features/payment/Pricing.css',
   'src/features/payment/paymentGlobal.css',
-  'src/features/profile/Profile.css',
-  'src/features/profile/profileDetails.css',
-  'src/features/profile/profileGlobal.css',
   'src/shared/ui/modal.css',
   'src/shared/ui/ui.css',
 ]

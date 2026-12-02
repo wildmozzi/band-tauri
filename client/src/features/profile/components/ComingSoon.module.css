@@ -1,0 +1,14 @@
+.section {
+  text-align: center;
+}
+
+.title {
+  margin: 48px 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.text {
+  margin: 0 0 48px;
+  color: var(--ui-text-sub);
+}

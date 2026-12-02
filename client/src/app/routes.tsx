@@ -2,20 +2,19 @@ import { lazy, type ComponentType, type ReactElement } from 'react'
 import type { RouteObject } from 'react-router-dom'
 import { ROOM_PREVIEW_ROUTE, ROUTE_TABLE, SHELL_PREVIEW_ROUTE, UI_PREVIEW_ROUTE, type RouteId } from './routeTable'
 import { Home, HomeView } from '../features/home'
-import { Auth } from '../features/auth'
+import { AuthRoute, authScreen } from '../features/auth'
 import { Rooms, CreateRoom } from '../features/rooms'
 import { RoomDetail, loadRoomPreview } from '../features/room'
 import { loadAudioSettingsPage } from '../features/settings'
 import { loadPayment, loadPaymentFail, loadPaymentSuccess, loadPricing, PlanStatus } from '../features/payment'
-import { routeScreen } from './routeScreen'
+import { routeScreen, routeScreenOf } from './routeScreen'
 import { NotFound } from './NotFound'
 // 지연 로딩 화면 CSS 중 그 화면 밖에서도 매칭되는 규칙 — 예전 cascade 자리(위 화면들 뒤, App.css 앞) 그대로 즉시 로드 (P3-2 ③-2)
-import '../features/profile/profileGlobal.css'
 import '../features/demo-karaoke/karaokeGlobal.css'
 
 /**
  * 지연 로딩 화면 (P3-2 ③-2): 데모(Tone.js·악보)·커뮤니티·프로필은 라우트에 들어갈 때 기능 묶음을 내려받는다.
- * 결제 화면·오디오 설정 화면은 각 기능이 받는 함수를 내보내고, 방 만들기는 features/rooms가 지연 컴포넌트로 내보낸다(PremiumProvider 등은 앱 전역이라 즉시 로드).
+ * 결제 화면·오디오 설정 화면은 각 기능이 받는 함수를 내보내고, 방 만들기는 features/rooms가 지연 컴포넌트로 내보낸다. 로그인은 features/auth가 미리 받기도 하는 지연 모듈(authScreen)을 내보내고 여기서 같은 경계로 그린다(PremiumProvider 등은 앱 전역이라 즉시 로드).
  * 합주 경로(홈·방 목록·합주실)는 즉시 로드 — 합주 진입을 늦추지 않는다.
  * 받는 동안은 그리는 쪽(App)의 <Suspense>가 앞 화면을 둔다. 받기에 실패하면 routeScreen의 경계가 앱 틀 안에 안내를 보인다(앱 전체가 비지 않는다).
  */
@@ -30,6 +29,7 @@ const Community = routeScreen(loadCommunity, 'Community')
 const CreatePost = routeScreen(loadCommunity, 'CreatePost')
 const PostDetail = routeScreen(loadCommunity, 'PostDetail')
 const EditPost = routeScreen(loadCommunity, 'EditPost')
+const AuthScreen = routeScreenOf(authScreen, 'Auth')
 const Profile = routeScreen(() => import('../features/profile'), 'Profile')
 const AudioSettingsPage = routeScreen(loadAudioSettingsPage, 'AudioSettingsPage')
 const Pricing = routeScreen(loadPricing, 'Pricing')
@@ -46,7 +46,11 @@ const shellPreview = ShellPreview && <ShellPreview planBadge={<PlanStatus compac
 /** 라우트 id → 화면. 경로·제목은 routeTable.ts에만 적는다 (id가 빠지거나 남으면 타입 오류) */
 const ELEMENTS = {
   home: <Home />,
-  auth: <Auth />,
+  auth: (
+    <AuthRoute>
+      <AuthScreen />
+    </AuthRoute>
+  ),
   rooms: <Rooms />,
   roomCreate: <CreateRoom />,
   roomDetail: <RoomDetail />,

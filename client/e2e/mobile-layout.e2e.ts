@@ -10,7 +10,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 import { ALICE, BOB, BOB_COMMENT, GUITAR_POST, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
-import { accountMenuButton, genreButton, mainNav, menuLinks, roomRow, roomRows, siteHeader } from './screens'
+import { accountMenuButton, genreButton, mainNav, menuLinks, roomRow, roomRows, signInForm, siteHeader } from './screens'
 import { expect, test } from './test'
 
 /** 1×1 PNG (글 작성 이미지 미리보기) */
@@ -64,7 +64,7 @@ test.describe('좁은 화면: 가로 넘침 없음', () => {
     { name: '합주실 목록', path: '/rooms', ready: p => roomRow(p, ROCK_ROOM.title) },
     { name: '커뮤니티', path: '/community', ready: p => p.getByRole('link', { name: GUITAR_POST.title }).first() },
     { name: '게시물', path: `/community/${GUITAR_POST.id}`, ready: p => p.getByRole('heading', { level: 1, name: GUITAR_POST.title }) },
-    { name: '로그인', path: '/auth', ready: p => p.locator('form.auth-form') },
+    { name: '로그인', path: '/auth', ready: signInForm },
     { name: '요금제', path: '/pricing', ready: p => p.getByRole('heading', { level: 1, name: '합주의 새로운 경험을 시작하세요' }) },
     // 관람 경로 밖이지만 예전에 넘치던 화면(지연 로드 CSS가 ≤1024px 1칸 규칙을 덮음 / 1fr 격자가 가로 탭 폭만큼 늘어남)
     { name: '녹음', path: '/recording', ready: p => p.getByRole('heading', { level: 1, name: '개인 레코딩 스튜디오' }) },
@@ -689,6 +689,124 @@ test.describe('좁은 화면: 일부만 보이는 항목 누르기 (#275 재리�
       expect(b.x, '다음 장르 왼쪽').toBeGreaterThanOrEqual(r.x - 0.5)
       expect(b.x + b.width, '다음 장르 오른쪽').toBeLessThanOrEqual(r.x + r.width + 0.5)
     }
+  })
+})
+
+test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (#277 리뷰 M-1)', () => {
+  const NARROW_MENU = { width: 340, height: 780 }
+  const menuRow = (page: Page) => mainNav(page).getByRole('list')
+  const scrollLeft = (row: Locator) => row.evaluate((el) => el.scrollLeft)
+  const atEnd = (row: Locator) => row.evaluate((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1)
+  const center = async (item: Locator) => {
+    const b = (await item.boundingBox())!
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+  }
+
+  /** 글꼴 파일을 붙잡아 두고 화면을 연다. arrive()는 글꼴을 보내고 줄이 다시 놓일 때까지 기다린다 */
+  async function openWithoutFonts(page: Page, path: string, ready: Locator) {
+    let release!: () => void
+    const released = new Promise<void>((resolve) => (release = resolve))
+    const requested = page.waitForRequest(/[.]woff2$/)
+    await page.route(/[.]woff2$/, async (route) => {
+      await released
+      await route.continue()
+    })
+    await page.goto(path)
+    await expect(ready).toBeVisible()
+    await requested
+    const widths = () => menuRow(page).evaluate((el) => Array.from(el.children).map((c) => c.getBoundingClientRect().width).join())
+    return {
+      arrive: async () => {
+        const before = await widths()
+        release()
+        await expect.poll(widths, { message: '글꼴이 와서 항목 폭이 바뀌어야 한다' }).not.toBe(before)
+        await page.evaluate(() => document.fonts.ready)
+        await page.waitForTimeout(200)
+      },
+    }
+  }
+  /** 사용자가 줄을 끝까지 민다. 휴대폰 흉내(webkit-iphone)에는 휠이 없어 스크롤만 일으킨다 */
+  async function swipeToEnd(page: Page, hasTouch: boolean | undefined) {
+    const row = menuRow(page)
+    if (hasTouch) await row.evaluate((el) => (el.scrollLeft = el.scrollWidth))
+    else {
+      const at = await center(row)
+      await page.mouse.move(at.x, at.y)
+      await page.mouse.wheel(600, 0)
+    }
+    await expect.poll(() => atEnd(row)).toBe(true)
+    await page.waitForTimeout(100)
+  }
+
+  test('사용자가 민 줄은 글꼴이 와도 고른 항목으로 되돌아가지 않는다', async ({ page, hasTouch }) => {
+    await page.setViewportSize(NARROW_MENU)
+    const fonts = await openWithoutFonts(page, '/rooms', roomRows(page).first())
+    await swipeToEnd(page, hasTouch)
+    await fonts.arrive()
+    expect(await scrollLeft(menuRow(page))).toBeGreaterThan(100)
+    await expect(menuLinks(page).last()).toBeInViewport({ ratio: 1 })
+  })
+
+  test('누르고 있는 사이 글꼴이 와도 줄이 움직이지 않아 그 항목이 눌린다', async ({ page, hasTouch }) => {
+    await page.setViewportSize(NARROW_MENU)
+    const fonts = await openWithoutFonts(page, '/rooms', roomRows(page).first())
+    await swipeToEnd(page, hasTouch)
+    const at = await center(menuLinks(page).last())
+    await page.mouse.move(at.x, at.y)
+    await page.mouse.down()
+    await fonts.arrive()
+    await page.mouse.up()
+    await expect(page).toHaveURL(/[/]karaoke$/)
+  })
+
+  test('밀지 않고 누르고 있는 사이 글꼴이 와도 줄이 움직이지 않는다', async ({ page }) => {
+    // 고른 항목(커뮤니티)이 줄 끝쪽이라 글꼴이 오면 다시 들여올 거리가 생기는 화면
+    await page.setViewportSize(NARROW_MENU)
+    const fonts = await openWithoutFonts(page, '/community', page.getByRole('link', { name: GUITAR_POST.title }).first())
+    const before = await scrollLeft(menuRow(page))
+    expect(before).toBeGreaterThan(0)
+    const current = menuRow(page).locator('[aria-current="page"]')
+    const at = await center(current)
+    await page.mouse.move(at.x, at.y)
+    await page.mouse.down()
+    await fonts.arrive()
+    // 내용이 좁아져 브라우저가 끝에 맞춘 만큼은 움직인다(우리가 민 것이 아니다)
+    const max = await menuRow(page).evaluate((el) => el.scrollWidth - el.clientWidth)
+    expect(Math.abs((await scrollLeft(menuRow(page))) - Math.min(before, max))).toBeLessThanOrEqual(1)
+    await page.mouse.up()
+  })
+
+  test('건드리지 않은 줄은 글꼴이 온 뒤에도 고른 항목이 온전히 보인다', async ({ page }) => {
+    await page.setViewportSize(NARROW_MENU)
+    const fonts = await openWithoutFonts(page, '/community', page.getByRole('link', { name: GUITAR_POST.title }).first())
+    await fonts.arrive()
+    await expect(menuRow(page).locator('[aria-current="page"]')).toBeInViewport({ ratio: 1 })
+  })
+
+  test.describe('손가락 (chromium — 진짜 터치 이벤트)', () => {
+    test.use({ hasTouch: true })
+    test('손가락으로 밀고 떼지 않은 채 글꼴이 와도, 뗀 뒤에도 줄은 민 자리에 있다', async ({ page, browserName }) => {
+      test.skip(browserName !== 'chromium', '터치를 누른 채 두는 것은 chromium만(CDP)')
+      await page.setViewportSize(NARROW_MENU)
+      const fonts = await openWithoutFonts(page, '/rooms', roomRows(page).first())
+      const row = menuRow(page)
+      const box = (await row.boundingBox())!
+      const cdp = await page.context().newCDPSession(page)
+      const y = box.y + box.height / 2
+      const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number) =>
+        cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y }] })
+      const from = box.x + box.width - 10
+      await touch('touchStart', from)
+      for (let dx = 10; dx <= 80; dx += 10) await touch('touchMove', from - dx)
+      await expect.poll(() => scrollLeft(row)).toBeGreaterThan(30)
+      const swiped = await scrollLeft(row)
+      await fonts.arrive()
+      expect(Math.abs((await scrollLeft(row)) - swiped)).toBeLessThanOrEqual(1)
+      await touch('touchEnd')
+      await page.waitForTimeout(300)
+      expect(await scrollLeft(row)).toBeGreaterThanOrEqual(swiped - 1)
+      await cdp.detach()
+    })
   })
 })
 
