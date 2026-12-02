@@ -219,6 +219,11 @@
     gap: 8px;
     padding: 0 12px 0 16px;
   }
+
+  /* 구조는 JS(useCompactHeader)가 바꾸지만 창이 줄어든 직후 그 사이 한 번은 넓은 줄이 그려져 가로로 넘친다 — CSS가 같은 기준으로 먼저 숨긴다 */
+  .links {
+    display: none;
+  }
 }
 
 /* 누르는 자리 44px(휴대폰·태블릿 세로) */
