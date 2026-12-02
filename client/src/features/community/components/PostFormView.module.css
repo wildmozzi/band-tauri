@@ -71,6 +71,11 @@
   overflow-wrap: anywhere;
 }
 
+/* 태그 글자는 한 덩어리(flex 항목 하나, "#" 뒤는 줄바꿈 금지 문자) — "#"만 따로 줄에 남지 않는다 */
+.tagText {
+  min-width: 0;
+}
+
 .footer {
   display: flex;
   flex-wrap: wrap;

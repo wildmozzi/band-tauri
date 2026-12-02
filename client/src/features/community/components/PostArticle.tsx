@@ -32,9 +32,12 @@ export function PostArticle({ post, isAuthor, onDelete, onLike }: PostArticlePro
           <div className={styles.headFoot}>
             {post.tags.length > 0 && (
               <ul className={styles.tags} aria-label="태그">
-                {post.tags.map((tag) => (
-                  <li key={tag}>
-                    <Tag>#{tag}</Tag>
+                {/* 서버는 같은 태그가 두 번 든 글도 받는다 — 순서로 key */}
+                {post.tags.map((tag, i) => (
+                  <li key={`${i}:${tag}`} className={styles.tagItem}>
+                    <Tag>
+                      <span className={styles.tagText}>{`#\u2060${tag}`}</span>
+                    </Tag>
                   </li>
                 ))}
               </ul>

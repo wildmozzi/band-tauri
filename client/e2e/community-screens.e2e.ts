@@ -21,6 +21,8 @@ const overflowX = (page: Page) => page.evaluate(() => document.documentElement.s
 const h1 = (page: Page, name: string) => page.getByRole('heading', { level: 1, name })
 const board = (page: Page) => page.getByRole('region', { name: '세션별 게시판' })
 const POST_TITLE = '셔플 리듬 합주하실 분 구해요'
+/** 미리보기 글(p1)과 트렌딩 태그에 든 띄어쓰기 없는 긴 태그(dev/CommunityPreview의 LONG_TAG) */
+const LONG_TAG = '오디오인터페이스버퍼크기와샘플레이트를한번에맞추는법_RME_Babyface_Pro_FS'
 
 async function settle(page: Page) {
   await page.mouse.move(0, 0)
@@ -175,6 +177,42 @@ test.describe('배치 (미리보기)', () => {
       expect(await overflowX(page), `가로 넘침 ${width}`).toBeLessThanOrEqual(0)
       await expectTouchTargets(pressables(page), '누르는 것')
     }
+  })
+
+  test('띄어쓰기 없는 긴 태그(서버는 50자까지): 320에서 넘치지 않고, 목록·트렌딩은 줄임표, 글·폼은 줄을 바꿔 전부 보인다', async ({ page }) => {
+    const tag = `#${LONG_TAG}`
+    /** 요소가 화면 안에 있고, 글자가 잘렸는지(줄임표) */
+    const box = (target: Locator) =>
+      target.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        const text = el.querySelector('span') ?? el
+        return { left: r.left, right: r.right, viewport: document.documentElement.clientWidth, clipped: text.scrollWidth > text.clientWidth + 1 }
+      })
+    const expectInside = async (target: Locator, clipped: boolean, what: string) => {
+      const b = await box(target)
+      expect(b.left, `${what} 왼쪽`).toBeGreaterThanOrEqual(0)
+      expect(b.right, `${what} 오른쪽`).toBeLessThanOrEqual(b.viewport)
+      expect(b.clipped, `${what} 줄임표`).toBe(clipped)
+    }
+    await page.setViewportSize({ width: 320, height: 568 })
+
+    await openList(page)
+    expect(await overflowX(page), '목록 가로 넘침').toBeLessThanOrEqual(0)
+    await expectInside(board(page).getByTitle(tag), true, '게시판 줄의 태그')
+    await expectInside(page.getByRole('region', { name: '트렌딩 태그' }).getByTitle(tag), true, '트렌딩 태그')
+    await expect(board(page).getByRole('button', { name: tag })).toHaveCount(1) // 버튼 이름은 전체 태그
+
+    await openPost(page, '&user=author')
+    expect(await overflowX(page), '글 상세 가로 넘침').toBeLessThanOrEqual(0)
+    await expectInside(page.getByRole('list', { name: '태그' }).getByRole('listitem').filter({ hasText: LONG_TAG }), false, '글의 태그')
+    await expectInside(page.getByRole('region', { name: '트렌딩 태그' }).getByTitle(tag), true, '상세의 트렌딩 태그')
+
+    await openForm(page, 'edit')
+    expect(await overflowX(page), '글 수정 가로 넘침').toBeLessThanOrEqual(0)
+    await expect(page.getByRole('button', { name: `태그 ${LONG_TAG} 빼기` })).toBeVisible()
+    const added = page.getByRole('list', { name: '넣은 태그' }).getByRole('listitem').filter({ hasText: LONG_TAG })
+    const b = await box(added)
+    expect(b.right, '넣은 태그 오른쪽').toBeLessThanOrEqual(b.viewport)
   })
 
   test('글 링크는 줄 전체를 덮고, 키보드로 가면 줄에 포커스 선이 보인다', async ({ page }) => {

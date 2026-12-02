@@ -10,6 +10,7 @@ import type { PostDetailState } from '../usePostDetail'
 import { usePostForm } from '../usePostForm'
 import { CommentItem } from './CommentItem'
 import { CommunityView } from './CommunityView'
+import { DeletePostDialog } from './DeletePostDialog'
 import { PostDetailView } from './PostDetailView'
 import { PostFormView } from './PostFormView'
 
@@ -158,14 +159,14 @@ describe('PostFormView', () => {
   })
 })
 
-describe('CommunityView', () => {
-  function feed(over: Partial<CommunityFeedState> = {}): CommunityFeedState {
-    return {
-      selectedInstrument: 'all', setSelectedInstrument: vi.fn(), selectedTag: null, setSelectedTag: vi.fn(), posts: [POST], popularPosts: [],
-      loading: false, loadError: false, retry: vi.fn(), trendingTags: [], trendingError: false, handleLike: vi.fn(async () => {}), handleTagClick: vi.fn(), ...over,
-    }
+function feed(over: Partial<CommunityFeedState> = {}): CommunityFeedState {
+  return {
+    selectedInstrument: 'all', setSelectedInstrument: vi.fn(), selectedTag: null, setSelectedTag: vi.fn(), posts: [POST], popularPosts: [],
+    loading: false, loadError: false, retry: vi.fn(), trendingTags: [], trendingError: false, handleLike: vi.fn(async () => {}), handleTagClick: vi.fn(), ...over,
   }
+}
 
+describe('CommunityView', () => {
   it('글 줄: 제목 링크, 좋아요(수·눌림), 태그를 누르면 거른다, 악기를 고른다', () => {
     const f = feed()
     renderIn(<CommunityView feed={f} />)
@@ -193,5 +194,41 @@ describe('CommunityView', () => {
     expect(screen.getByText('#재즈 태그가 포함된 게시물이 없습니다.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '필터 해제' }))
     expect(f.setSelectedTag).toHaveBeenCalledWith(null)
+  })
+})
+
+describe('DeletePostDialog', () => {
+  it('평소에는 Esc·닫기·취소가 취소다', () => {
+    const onCancel = vi.fn()
+    render(<DeletePostDialog deleting={false} onCancel={onCancel} onConfirm={vi.fn()} />)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    fireEvent.click(screen.getByRole('button', { name: '취소' }))
+    expect(onCancel).toHaveBeenCalledTimes(3)
+  })
+
+  it('삭제 요청이 가는 동안에는 Esc·닫기·취소로 닫히지 않는다', () => {
+    const onCancel = vi.fn()
+    render(<DeletePostDialog deleting onCancel={onCancel} onConfirm={vi.fn()} />)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    fireEvent.click(screen.getByRole('button', { name: '취소' }))
+    expect(onCancel).not.toHaveBeenCalled()
+    expect((screen.getByRole('button', { name: '취소' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '삭제 중...' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+})
+
+describe('같은 태그가 두 번 든 글(서버는 거르지 않는다)', () => {
+  it('목록·상세에서 React key 경고 없이 둘 다 그린다', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const twice = { ...POST, tags: ['톤', '톤'] }
+    renderIn(<CommunityView feed={feed({ posts: [twice] })} />)
+    expect(screen.getByRole('region', { name: '세션별 게시판' }).querySelectorAll('button[title="#톤"]')).toHaveLength(2)
+    cleanup()
+    detailView(detail({ post: twice }), null)
+    expect(within(screen.getByRole('list', { name: '태그' })).getAllByRole('listitem')).toHaveLength(2)
+    expect(error.mock.calls.filter((c) => String(c[0]).includes('same key'))).toEqual([])
+    error.mockRestore()
   })
 })

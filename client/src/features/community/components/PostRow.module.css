@@ -85,7 +85,20 @@
   align-items: center;
   gap: 4px;
   align-self: flex-start;
+  max-width: calc(100% + 10px);
   margin: 4px 0 0 -10px;
+}
+
+/* 띄어쓰기 없는 긴 태그는 줄 폭에서 줄임표로 끝난다(전체는 title·버튼 이름) */
+.tag {
+  max-width: 100%;
+}
+
+.tagText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .comments {
@@ -103,6 +116,7 @@
   }
 
   .actions {
+    max-width: calc(100% + 16px);
     margin-left: -16px;
   }
 }

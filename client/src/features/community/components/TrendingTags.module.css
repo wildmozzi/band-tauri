@@ -20,6 +20,23 @@
   list-style: none;
 }
 
+/* 띄어쓰기 없는 긴 태그는 옆 칸 폭에서 줄임표로 끝난다(전체는 title·버튼 이름) */
+.tagItem {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tag {
+  max-width: 100%;
+}
+
+.tagText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 글 수 — 태그 이름보다 옅게 */
 .count {
   color: var(--ui-text-faint);

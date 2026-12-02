@@ -49,6 +49,9 @@ const post = (p: Partial<Post> & Pick<Post, 'id' | 'title' | 'content'>): Post =
   ...p,
 })
 
+/** 띄어쓰기 없는 46자 태그 */
+export const LONG_TAG = '오디오인터페이스버퍼크기와샘플레이트를한번에맞추는법_RME_Babyface_Pro_FS'
+
 const POSTS: Post[] = [
   post({
     id: 'p1',
@@ -57,7 +60,8 @@ const POSTS: Post[] = [
     author_id: AUTHOR.id,
     author_name: '블루스도윤',
     instrument: 'guitar',
-    tags: ['블루스', '세션구함'],
+    // 띄어쓰기 없는 긴 태그(서버는 50자까지 받는다) — 좁은 화면에서 넘치지 않고 줄임표로 끝나는지 기준 이미지·배치 시험이 본다
+    tags: ['블루스', '세션구함', LONG_TAG],
     likes_count: 24,
     comments_count: 3,
     liked_by_user: true,
@@ -103,6 +107,7 @@ const TRENDING = [
   { tag: '블루스', count: 6 },
   { tag: '톤', count: 4 },
   { tag: '지연', count: 3 },
+  { tag: LONG_TAG, count: 2 },
 ]
 
 const COMMENTS: Comment[] = [

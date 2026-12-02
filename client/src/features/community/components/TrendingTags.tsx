@@ -1,6 +1,7 @@
 import { useId } from 'react'
 import { Link } from 'react-router-dom'
 import { Panel, UiButton, uiButtonClass } from '../../../shared/ui/kit'
+import { cx } from '../../../shared/ui/cx'
 import styles from './TrendingTags.module.css'
 
 interface TrendingTagsProps {
@@ -33,17 +34,17 @@ export function TrendingTags({ tags, loadError, emptyText, onTagClick, selectedT
           {tags.map(({ tag, count }) => {
             const label = (
               <>
-                #{tag} <span className={styles.count}>{count}</span>
+                <span className={styles.tagText}>#{tag}</span> <span className={styles.count}>{count}</span>
               </>
             )
             return (
-              <li key={tag}>
+              <li key={tag} className={styles.tagItem}>
                 {onTagClick ? (
-                  <UiButton touch size="sm" pressed={selectedTag === tag} onClick={() => onTagClick(tag)}>
+                  <UiButton touch size="sm" className={styles.tag} title={`#${tag}`} pressed={selectedTag === tag} onClick={() => onTagClick(tag)}>
                     {label}
                   </UiButton>
                 ) : (
-                  <Link to="/community" className={uiButtonClass({ size: 'sm', touch: true })}>
+                  <Link to="/community" className={cx(uiButtonClass({ size: 'sm', touch: true }), styles.tag)} title={`#${tag}`}>
                     {label}
                   </Link>
                 )}

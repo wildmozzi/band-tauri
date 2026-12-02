@@ -98,9 +98,10 @@ export function PostFormView({ form, heading, back, onCancel, onSubmit, submitLa
             </div>
             {form.tags.length > 0 && (
               <ul className={styles.tags} aria-label="넣은 태그">
-                {form.tags.map((tag) => (
-                  <li key={tag} className={styles.tag}>
-                    #{tag}
+                {/* 고치는 글은 서버의 태그를 그대로 받는다(같은 태그가 두 번 들 수 있다) — 순서로 key */}
+                {form.tags.map((tag, i) => (
+                  <li key={`${i}:${tag}`} className={styles.tag}>
+                    <span className={styles.tagText}>{`#\u2060${tag}`}</span>
                     <UiButton touch size="xs" variant="ghost" aria-label={`태그 ${tag} 빼기`} onClick={() => form.handleRemoveTag(tag)}>
                       빼기
                     </UiButton>

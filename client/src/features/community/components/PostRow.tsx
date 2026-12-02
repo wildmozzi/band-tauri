@@ -50,9 +50,19 @@ export function PostRow({ post, excerptLength, selectedTag, onTagClick, onLike, 
             {post.comments_count}
           </span>
         )}
-        {post.tags.map((tag) => (
-          <UiButton key={tag} touch size="sm" variant="ghost" pressed={selectedTag === tag} onClick={() => onTagClick(tag)}>
-            #{tag}
+        {/* 서버는 같은 태그가 두 번 든 글도 받는다 — 순서로 key */}
+        {post.tags.map((tag, i) => (
+          <UiButton
+            key={`${i}:${tag}`}
+            touch
+            size="sm"
+            variant="ghost"
+            className={styles.tag}
+            title={`#${tag}`}
+            pressed={selectedTag === tag}
+            onClick={() => onTagClick(tag)}
+          >
+            <span className={styles.tagText}>#{tag}</span>
           </UiButton>
         ))}
       </div>

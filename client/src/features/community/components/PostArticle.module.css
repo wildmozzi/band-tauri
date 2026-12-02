@@ -49,9 +49,22 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* 글에서는 태그 전체를 읽는다 — 띄어쓰기 없는 긴 태그는 꼬리표 안에서 줄을 바꾼다("#" 뒤는 줄바꿈 금지 문자) */
+.tagItem {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tagText {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .authorActions {
