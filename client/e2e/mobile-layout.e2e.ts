@@ -990,3 +990,56 @@ test.describe('좁은 화면: 메뉴 패널의 포커스 (#275 재리뷰 M-5·L-
     await expect(header.getByRole('button', { name: '로그아웃' })).toHaveCount(0)
   })
 })
+
+test.describe('좁은 화면: 노래방 주요 조작을 진짜로 누른다 (UI 개편 4단계 b)', () => {
+  /** 그 자리를 손가락으로 두드리거나(터치) 마우스를 내렸다 올린다. at은 가로 위치(0~1) */
+  async function tapOrPress(page: Page, target: Locator, touch: boolean, at = 0.5) {
+    await target.scrollIntoViewIfNeeded()
+    const b = (await target.boundingBox())!
+    const [x, y] = [b.x + b.width * at, b.y + b.height / 2]
+    if (touch) return page.touchscreen.tap(x, y)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.up()
+  }
+
+  test('기록 열기·불러오기, 세션 끄기, 재생·일시정지·정지, 재생 위치, 탭 옮기기, 악기 고르기', async ({ page, hasTouch }) => {
+    test.setTimeout(60_000)
+    await page.setViewportSize(PHONES[0])
+    for (const touch of hasTouch ? [false, true] : [false]) {
+      const how = touch ? '터치' : '마우스'
+      await page.goto('/dev/shell?screen=karaoke&user=member')
+      await tapOrPress(page, page.getByRole('button', { name: '이전 분리 결과 보기' }), touch)
+      const history = page.getByRole('region', { name: '분리 히스토리' })
+      await tapOrPress(page, history.getByRole('listitem').first().getByRole('button', { name: '불러오기' }), touch)
+      await expect(history, `${how}: 불러오기`).toHaveCount(0)
+      const mixer = page.getByRole('region', { name: '세션 선택' })
+      await expect(mixer.getByRole('switch').first()).toBeVisible()
+
+      const stem = mixer.getByRole('listitem').first()
+      const wasOn = await stem.getByRole('switch').isChecked()
+      await tapOrPress(page, stem.locator('label'), touch)
+      await expect(stem.getByRole('switch'), `${how}: 세션 끄기`).toBeChecked({ checked: !wasOn })
+      await expect(stem.getByRole('slider'), `${how}: 끈 세션의 볼륨`).toBeEnabled({ enabled: !wasOn })
+
+      const player = page.getByRole('region', { name: '플레이어' })
+      const play = player.getByRole('button', { name: '재생', exact: true })
+      const pause = player.getByRole('button', { name: '일시정지' })
+      const stop = player.getByRole('button', { name: '정지', exact: true })
+      await tapOrPress(page, play, touch)
+      await expect(pause, `${how}: 재생`).toBeEnabled()
+      await tapOrPress(page, pause, touch)
+      await expect(play, `${how}: 일시정지`).toBeEnabled()
+      const seek = player.getByRole('progressbar', { name: '재생 위치' })
+      await tapOrPress(page, seek, touch, 0.75)
+      await expect(seek, `${how}: 재생 위치`).toHaveAttribute('aria-valuenow', /^7[4-6]$/)
+      await tapOrPress(page, stop, touch)
+      await expect(stop, `${how}: 정지`).toBeDisabled()
+
+      await tapOrPress(page, page.getByRole('tab', { name: '가상음악' }), touch)
+      const instruments = page.getByRole('group', { name: '악기 선택 (복수 선택 가능)' })
+      await tapOrPress(page, instruments.locator('label').filter({ hasText: '드럼' }), touch)
+      await expect(instruments.getByRole('checkbox', { name: '드럼' }), `${how}: 악기`).toBeChecked()
+    }
+  })
+})
