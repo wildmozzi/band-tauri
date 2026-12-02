@@ -8,7 +8,7 @@
 .label {
   color: var(--ui-text-sub);
   font-size: var(--ui-fs-sm);
-  font-weight: 500;
+  font-weight: var(--ui-weight-regular);
 }
 
 .item {

@@ -13,7 +13,7 @@
 }
 
 .status {
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
 }
 
 .hint {

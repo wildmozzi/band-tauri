@@ -17,7 +17,7 @@
   border-bottom: 1px solid var(--ui-line);
   color: var(--ui-text-faint);
   font-size: var(--ui-fs-sm);
-  font-weight: 500;
+  font-weight: var(--ui-weight-regular);
 }
 
 .row {
@@ -46,7 +46,7 @@
 .title {
   margin: 0;
   font-size: 14px;
-  font-weight: 500;
+  font-weight: var(--ui-weight-bold);
   line-height: 1.4;
 }
 

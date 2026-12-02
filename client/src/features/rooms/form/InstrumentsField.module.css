@@ -23,6 +23,6 @@
 
 .count {
   min-width: 24px;
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
   text-align: center;
 }

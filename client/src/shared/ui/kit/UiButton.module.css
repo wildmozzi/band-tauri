@@ -9,7 +9,7 @@
   background: transparent;
   color: var(--ui-text);
   font-size: var(--ui-fs-md);
-  font-weight: 500;
+  font-weight: var(--ui-weight-bold);
   text-align: center;
   text-decoration: none; /* 링크에 걸었을 때(uiButtonClass) */
   box-shadow: none;
@@ -40,12 +40,12 @@
 
 .secondary {
   border-color: var(--ui-edge-strong);
-  font-weight: 400;
+  font-weight: var(--ui-weight-regular);
 }
 
 .ghost {
   color: var(--ui-text-sub);
-  font-weight: 400;
+  font-weight: var(--ui-weight-regular);
 }
 
 .secondary:hover:not(:disabled),

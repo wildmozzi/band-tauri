@@ -25,7 +25,7 @@
 .name {
   margin: 0;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
   line-height: 1.4;
 }
 
@@ -33,7 +33,7 @@
   margin-left: auto;
   border-radius: var(--ui-radius-sm);
   color: var(--ui-sel-ink);
-  font-weight: 500;
+  font-weight: var(--ui-weight-bold);
   text-decoration: underline;
 }
 
@@ -57,7 +57,7 @@
 
 .limitValue {
   margin: 0;
-  font-weight: 500;
+  font-weight: var(--ui-weight-regular);
   text-align: right;
 }
 

@@ -109,6 +109,11 @@ export default {
         'selector-class-pattern': ['^[a-z][a-zA-Z0-9]*$', { message: '클래스 이름은 camelCase' }],
         // 다른 파일의 composes는 쓰는 파일마다 CSS가 복사돼 순서가 꼬인다. TSX에서 cx()로 이어 쓴다
         'property-disallowed-list': ['composes'],
+        // 받는 글꼴 굵기는 둘뿐이다(tokens.css --ui-weight-*). 숫자·bold·bolder를 적으면 없는 굵기를 브라우저가 몰래 다른 파일로 그린다
+        'declaration-property-value-allowed-list': [
+          { 'font-weight': [/^var\(--ui-weight-(regular|bold)\)$/] },
+          { message: '글자 굵기는 var(--ui-weight-regular) 또는 var(--ui-weight-bold)로 쓰세요' },
+        ],
       },
     },
     {
