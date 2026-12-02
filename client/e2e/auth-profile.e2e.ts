@@ -2,7 +2,7 @@
  * 로그인·회원가입 화면과 프로필 (UI 개편 3단계 c).
  * - 모양: 미리보기(/dev/shell?screen=auth, screen=profile — 서버 없이)를 기준 이미지와 비교한다(다크·라이트 × PC·휴대폰)
  * - 배치: 휴대폰에서 화면 안에 들어오고 누르는 자리가 44px 이상, 고대비·키보드
- * - 동작: 실제 화면에서 진짜 누르기·글쇠로 — 검사·로그인·가입, 프로필 저장·취소·사진, 로그인 조각 받기 실패
+ * - 동작: 실제 화면에서 진짜 누르기·글쇠로 — 검사·로그인·가입, 프로필 저장·취소·사진, 로그인 조각 받기 실패와 회복(chromium·webkit)
  * 칸마다 보내는 값은 단위 시험(Auth.test·Profile.test)이, 돌아갈 곳은 auth-guard가 본다.
  */
 import type { Locator, Page } from '@playwright/test'
@@ -308,33 +308,110 @@ test.describe('로그인 조각 (실제 화면)', () => {
   })
 
   test('이미 로그인한 사용자는 조각을 받지 못해도 돌아갈 곳으로 간다', async ({ page, mock, consoleErrors }) => {
-    consoleErrors.allow(/Failed to load resource|dynamically imported module|Importing a module script failed|preloadable|The above error/)
+    consoleErrors.allow(/Failed to load resource|dynamically imported module|Importing a module script failed|\[preloadable\] |The above error occurred|Unable to preload https?:\/\/|^TypeError: (Load failed|Failed to fetch)( @ |$)/)
     await mock.loginAs(ALICE)
     await page.route(AUTH_CHUNK, (route) => route.abort())
     await page.goto('/auth')
     await expect(page).toHaveURL(/\/rooms$/)
   })
 
-  test('로그인 전이면 첫 화면이 뜬 뒤 미리 받아 두고, 그 뒤에는 끊겨도 열린다', async ({ page }) => {
-    const loaded = page.waitForResponse((r) => AUTH_CHUNK.test(r.url()))
+  test('로그인 전이면 첫 화면이 뜬 뒤 미리 받아 두고, 그 뒤에는 끊겨도 열린다', async ({ page, browserName }) => {
+    // Chromium 밖에서는 받아 보기(fetch)와 모듈 받기가 따로 요청된다(vite/lazyChunks) — 모듈까지 다 받은 뒤에 끊는다
+    let responses = 0
+    page.on('response', (r) => void (AUTH_CHUNK.test(r.url()) && r.ok() && responses++))
     await page.goto('/')
-    await loaded
+    await expect.poll(() => responses, { timeout: 10_000 }).toBe(browserName === 'chromium' ? 1 : 2)
     await page.route(AUTH_CHUNK, (route) => route.abort())
     await siteHeader(page).getByRole('link', { name: '로그인' }).click()
     await expect(signInForm(page)).toBeVisible()
   })
+})
 
-  test('받지 못하면 그 자리에 안내가 뜨고 앱은 그대로이며, 다시 시도하면 열린다', async ({ page, browserName, consoleErrors }) => {
-    test.skip(browserName === 'webkit', 'Playwright WebKit은 받지 못한 모듈을 기억한다(room-forms와 같음)')
-    consoleErrors.allow(/Failed to load resource|dynamically imported module|preloadable|The above error/)
-    let block = true
-    await page.route(AUTH_CHUNK, (route) => (block ? route.abort() : route.continue()))
-    await page.goto('/auth')
-    await expect(page.getByRole('alert')).toContainText('로그인 화면을 불러오지 못했습니다.')
-    await expect(siteHeader(page)).toBeVisible()
-    block = false
-    await page.getByRole('button', { name: '다시 시도' }).click()
+/**
+ * 로그인 조각을 받지 못했을 때의 회복 — chromium·webkit. 로그인 화면은 라우트 화면의 경계(app/routeScreen)로 그린다:
+ * 못 받으면 앱 틀 안에 안내, 다시 시도로 열리고, 거듭 실패하면 새로고침을 준다. 조각 자신의 JS, 그 CSS, 안쪽 묶음(useAuthForm)을 각각 막아 본다
+ */
+test.describe('로그인 조각 받기 실패와 회복 (실제 화면)', () => {
+  const ROUTE_FAILED = '이 화면을 불러오지 못했습니다.'
+  const PARTS = [
+    ['JS', /\/assets\/Auth-[^/]+\.js$/],
+    ['CSS', /\/assets\/useAuthForm-[^/]+\.css$/],
+    ['안쪽 묶음(useAuthForm)', /\/assets\/useAuthForm-[^/]+\.js$/],
+  ] as const
+  const failed = (page: Page) => page.getByRole('alert').filter({ hasText: ROUTE_FAILED })
+
+  /** 그 주소의 요청을 막았다 풀 수 있게 한다 */
+  async function blockable(page: Page, url: RegExp) {
+    const state = { on: true, blocked: 0 }
+    await page.route(url, (route) => {
+      if (!state.on) return route.continue()
+      state.blocked++
+      return route.abort()
+    })
+    return state
+  }
+  /** 로그인 화면이 제 모양으로 그려졌다(CSS를 못 받은 채 그리지 않았다) */
+  async function expectStyledLogin(page: Page) {
     await expect(signInForm(page)).toBeVisible()
+    expect(await signInForm(page).evaluate((el) => [getComputedStyle(el).display, getComputedStyle(el).rowGap])).toEqual(['flex', '16px'])
+    await expect(failed(page)).toHaveCount(0)
+  }
+
+  test.beforeEach(({ consoleErrors }) => {
+    // 막은 요청과 경계가 잡은 실패만(lazy-recovery와 같은 목록)
+    consoleErrors.allow(
+      /Failed to load resource|Importing a module script failed|dynamically imported module|\[preloadable\] |The above error occurred|Unable to preload CSS for |Unable to preload https?:\/\/|^TypeError: (Load failed|Failed to fetch)( @ |$)/,
+    )
+  })
+
+  for (const [what, url] of PARTS) {
+    test(`${what}: 조용한 미리 받기(2초 뒤)가 실패한 뒤 풀리면 로그인을 처음 누를 때 열린다`, async ({ page }) => {
+      const net = await blockable(page, url)
+      await page.goto('/')
+      await expect.poll(() => net.blocked, { message: '미리 받기를 막았다', timeout: 10_000 }).toBeGreaterThan(0)
+      await page.waitForTimeout(500)
+      await expect(page.getByRole('alert')).toHaveCount(0)
+      net.on = false
+      await siteHeader(page).getByRole('link', { name: '로그인' }).click()
+      await expectStyledLogin(page)
+    })
+
+    test(`${what}: 로그인 화면으로 바로 와서 못 받으면 앱 틀 안에 안내가 뜨고, 다시 시도하면 열린다`, async ({ page }) => {
+      const net = await blockable(page, url)
+      await page.goto('/auth')
+      await expect(failed(page)).toBeVisible()
+      await expect(siteHeader(page)).toBeVisible()
+      net.on = false
+      await failed(page).getByRole('button', { name: '다시 시도' }).click()
+      await expectStyledLogin(page)
+    })
+  }
+
+  test('로그인이 필요한 화면에서 로그인으로 보내졌는데 못 받으면, 다시 시도해 로그인하고 그 화면으로 돌아간다', async ({ page }) => {
+    const net = await blockable(page, /\/assets\/Auth-[^/]+\.js$/)
+    await page.goto('/profile')
+    await expect(page).toHaveURL(/\/auth$/)
+    await expect(failed(page)).toBeVisible()
+    net.on = false
+    await failed(page).getByRole('button', { name: '다시 시도' }).click()
+    await expectStyledLogin(page)
+    await signInForm(page).getByLabel('이메일').fill(ALICE.email)
+    await signInForm(page).getByLabel('비밀번호').fill(ALICE.password)
+    await submitButton(signInForm(page)).click()
+    await expect(page).toHaveURL(/\/profile$/)
+    await expect(page.getByRole('heading', { level: 1, name: '프로필 설정' })).toBeVisible()
+  })
+
+  test('미리 받기와 다시 시도가 모두 실패하면 새로고침을 주고, 새로고침하면 열린다', async ({ page }) => {
+    const net = await blockable(page, /\/assets\/Auth-[^/]+\.js$/)
+    await page.goto('/auth')
+    await expect(failed(page)).toBeVisible()
+    await failed(page).getByRole('button', { name: '다시 시도' }).click()
+    const reload = failed(page).getByRole('button', { name: '새로고침' })
+    await expect(reload).toBeVisible()
+    net.on = false
+    await Promise.all([page.waitForEvent('load'), reload.click()])
+    await expectStyledLogin(page)
   })
 })
 

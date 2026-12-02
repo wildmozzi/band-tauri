@@ -1,6 +1,6 @@
 // features/auth 공개 API — 로그인 세션·로그인 화면·사용자 프로필 데이터(profiles 테이블). 다른 기능·app은 이 파일로만 import한다(docs/frontend-architecture.md).
-export { Auth } from './AuthRoute'
-export { useAuthScreenPreload } from './lazyScreen'
+export { AuthRoute } from './AuthRoute'
+export { authScreen, useAuthScreenPreload } from './lazyScreen'
 export { AuthProvider } from './AuthContext'
 export {
   profileApi,

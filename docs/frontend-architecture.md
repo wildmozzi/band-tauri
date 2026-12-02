@@ -294,7 +294,7 @@ room ───(지연)→ RoomSettingsModal  합주실 안의 방 설정(useRoom
 `features/auth`·`features/profile` 아래에는 옛 CSS가 없다.
 
 ```
-라우트 → AuthRoute(로그인돼 있으면 돌려보냄) ─(지연 lazyScreen)→ Auth   알림 지우기·돌아갈 곳 · useAuthForm(입력·검사·제출)
+라우트 → AuthRoute(로그인돼 있으면 돌려보냄) ─(routeScreenOf(authScreen))→ Auth   알림 지우기·돌아갈 곳 · useAuthForm(입력·검사·제출)
                                                                   └ AuthView   탭(로그인·회원가입) · AuthFields · 알림 · AuthFeatures
 라우트 ─(지연)→ Profile                 로그인 가드 · 고른 탭 · useProfileForm(입력·사진·저장) · 요금제
                └ ProfileView            탭 → ProfileInfo(ProfilePhoto) | PlanSection | ComingSoon
@@ -303,7 +303,7 @@ room ───(지연)→ RoomSettingsModal  합주실 안의 방 설정(useRoom
 - **인증의 흐름은 그대로**다: Supabase 호출·세션·알림 문구는 `AuthContext`·`queries`, 돌아갈 곳은 `redirect`·`useRequireAuth`가 정한다. 로그인 화면은 값을 모아 `signIn`·`signUp`에 넘길 뿐이다.
 - **입력 검사는 순수 함수**(`authForm.validateAuth`): 폼이 `noValidate`라 브라우저가 하던 검사(필수·이메일 형식·8자·오늘까지의 날짜)를 같은 규칙으로 직접 건다. 화면에 놓인 순서로 첫 문제 하나만 그 칸에 알린다. 칸을 벗어날 때(blur)는 검사하지 않는다 — 누르는 사이에 배치가 움직이면 누름이 사라진다.
 - **비밀번호 관리자**: 칸의 `name`·`autoComplete`(이메일은 `username`, 비밀번호는 탭에 따라 `current-password`·`new-password`)를 지킨다(`AuthScreen.test`).
-- **로그인 화면은 지연 묶음**: 새 화면을 첫 묶음에 넣으면 첫 화면 JS가 184.80 kB(상한 185)가 된다 — 지연으로 약 4.3 kB, CSS 1.4 kB를 뺀다. 받는 때는 셋이다: 처음 주소가 `/auth`면 모듈을 읽자마자(`lazyScreen`), 로그인 전이면 머리글(`Navigation`)이 2초 뒤 미리(`useAuthScreenPreload`), 그 밖에는 화면을 열 때. 받지 못하면 그 자리에 안내와 다시 시도(Playwright WebKit은 받지 못한 모듈을 기억해 새로고침해야 풀린다 — 지연 조각 복구 작업이 합쳐지면 그 길을 쓴다). **이미 로그인한 사용자를 돌려보내는 판단은 첫 묶음(`AuthRoute`)에 있다** — 조각을 기다리거나 조각 실패에 걸리지 않는다. 로그인 확인 중 표시(`AuthChecking`)와 가드도 첫 화면 묶음에 남는다.
+- **로그인 화면은 지연 묶음**: 새 화면을 첫 묶음에 넣으면 첫 화면 JS가 184.80 kB(상한 185)가 된다 — 지연으로 약 4.3 kB, CSS 1.4 kB를 뺀다. 받는 때는 셋이다: 처음 주소가 `/auth`면 모듈을 읽자마자(`lazyScreen`), 로그인 전이면 머리글(`Navigation`)이 2초 뒤 미리(`useAuthScreenPreload`), 그 밖에는 화면을 열 때. 모듈(`authScreen`)은 기능이 갖고(미리 받기가 같은 모듈이라 조용한 실패도 거듭 실패로 센다), 그리기는 다른 라우트 화면과 같은 경계다(`app/routeScreen`의 `routeScreenOf` — 못 받으면 앱 틀 안에 안내·다시 시도, 거듭 실패하면 새로고침, 아래 "지연 조각 받기 실패"). **이미 로그인한 사용자를 돌려보내는 판단은 첫 묶음(`AuthRoute`)에 있다** — 조각을 기다리거나 조각 실패에 걸리지 않는다. 로그인 확인 중 표시(`AuthChecking`)와 가드도 첫 화면 묶음에 남는다.
 - **프로필은 고치기 전에는 글**(`ProfileValues`의 `dl` — 골라 복사할 수 있고 Tab 순서에 없다)이고, 수정하기를 누르면 입력칸이 된다(이메일은 늘 글). 사진은 `Avatar size="xl"`과 글자가 한 버튼이다.
 - 미리보기 `/dev/shell?screen=auth&auth=ready|loading|error|success|info|unconfigured|checking`, `?screen=profile&user=member&tab=info|follow|plan|theme|support&plan=free|standard|pro&busy=none|saving|uploading`(`&theme=light`). 기준 이미지·배치·동작: `e2e/auth-profile`.
 
