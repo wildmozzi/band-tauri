@@ -666,6 +666,31 @@ describe('Popover', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '바깥 버튼' }))
   })
 
+  it('Tab으로 나가는 blur(브라우저는 그 사이 포커스를 body에 둔다)에 닫혀도 버튼으로 되돌리지 않는다', () => {
+    vi.useFakeTimers()
+    try {
+      render(<Harness />)
+      open()
+      const inner = screen.getByRole('button', { name: '받기' })
+      const outside = screen.getByRole('button', { name: '바깥 버튼' })
+      inner.focus()
+      // 실제 브라우저의 순서: 포커스가 빠진 뒤(body) 옮겨 갈 곳을 relatedTarget으로 알리는 blur, 그다음에 새 자리의 focus
+      act(() => {
+        inner.blur()
+        fireEvent.blur(inner, { relatedTarget: outside })
+      })
+      expect(dialog()).toBeNull()
+      expect(document.activeElement).toBe(document.body)
+      act(() => {
+        outside.focus()
+        vi.runAllTimers()
+      })
+      expect(document.activeElement).toBe(outside)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('여는 버튼의 mousedown은 열린 동안만 막는다(포커스를 팝업에 둔다)', () => {
     render(<Harness />)
     const press = (el: Element) => {

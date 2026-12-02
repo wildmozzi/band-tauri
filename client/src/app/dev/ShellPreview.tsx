@@ -67,8 +67,9 @@ export interface ShellPreviewProps {
  *   (알림은 available·ready·deferred·downloading·installing일 때만 뜬다)
  * ?dialog=echo&echo=idle(기본) | waiting | measured | error — 합주실의 에코 측정 대화상자
  * ?theme=dark(기본) | light
+ * ?app=desktop — 데스크톱 앱 안의 머리글(서비스 이름 옆 "Web" 표시 없음)
  * 실제 앱 틀은 숨기고(appChrome) 테마를 건 컨테이너 안에 같은 틀을 다시 그린다 — 실제 틀은 화면을 다 옮길 때까지 항상 다크다.
- * 머리글의 로그아웃·오디오 설정은 아무 일도 하지 않는다. 창 폭을 900px 아래로 줄이면 좁은 머리글(계정 메뉴 버튼)이 된다.
+ * 머리글의 로그아웃·오디오 설정은 아무 일도 하지 않는다. 창 폭을 900px 아래로 줄이면 좁은 머리글(메뉴 버튼)이 된다.
  */
 export function ShellPreview({ planBadge, home, homeMember }: ShellPreviewProps) {
   const [params] = useSearchParams()
@@ -87,7 +88,7 @@ export function ShellPreview({ planBadge, home, homeMember }: ShellPreviewProps)
       <AppFrame
         nested
         header={
-          <SiteHeader account={signedIn ? ACCOUNT : null} plan={planBadge} compact={compact} onOpenAudioSettings={nothing} onSignOut={nothing} />
+          <SiteHeader account={signedIn ? ACCOUNT : null} plan={planBadge} compact={compact} nativeApp={params.get('app') === 'desktop'} onOpenAudioSettings={nothing} onSignOut={nothing} />
         }
       >
         <Suspense fallback={null}>

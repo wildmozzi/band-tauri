@@ -6,11 +6,12 @@
  */
 import type { Page } from '@playwright/test'
 import { ALICE, ROCK_ROOM } from './fixtures'
-import { accountMenuButton, menuLinks, roomLink, roomRow, roomRows, siteFooter, siteHeader } from './screens'
+import { menuButton, menuLinks, openSiteMenu, roomLink, roomRow, roomRows, siteFooter, siteHeader, siteMenu } from './screens'
 import { expect, test } from './test'
 
 const PC = { width: 1200, height: 700 }
 const PHONE = { width: 390, height: 780 }
+const PHONE_SMALL = { width: 320, height: 568 }
 const THEMES = [
   { id: 'dark', bg: 'rgb(14, 15, 17)' },
   { id: 'light', bg: 'rgb(246, 246, 250)' },
@@ -49,20 +50,34 @@ test.describe('시각 기준', () => {
         await expect(page).toHaveScreenshot(`rooms-${theme.id}-${size}.png`, { ...SHOT, fullPage: true })
       })
 
-      test(`머리글: 로그인한 사용자 (${theme.id}, ${size})`, async ({ page }) => {
+      if (size === 'pc') {
+        test(`머리글: 로그인한 사용자 (${theme.id}, ${size})`, async ({ page }) => {
+          await page.setViewportSize(viewport)
+          await open(page, `screen=rooms&user=member&theme=${theme.id}`)
+          await expect(siteHeader(page)).toHaveScreenshot(`header-member-${theme.id}-${size}.png`, SHOT)
+        })
+      }
+    }
+
+    // 좁은 머리글: 닫힌 줄(서비스 이름 · 메뉴 버튼)과 연 메뉴 패널(주 메뉴 · 오디오 설정 · 계정 항목). 가장 좁은 320×568도 본다
+    for (const [size, viewport] of Object.entries({ '390': PHONE, '320': PHONE_SMALL })) {
+      test(`휴대폰 머리글: 닫힘·열림 (${theme.id}, ${size})`, async ({ page }) => {
         await page.setViewportSize(viewport)
         await open(page, `screen=rooms&user=member&theme=${theme.id}`)
-        // 휴대폰은 계정 메뉴를 편 모습으로(계정 항목이 그 안에 있다)
-        if (size === 'phone') {
-          await accountMenuButton(page).click()
-          await page.mouse.move(0, 0)
-          await expect(siteHeader(page).getByRole('button', { name: '로그아웃' })).toBeVisible()
-          await expect(page).toHaveScreenshot(`header-account-${theme.id}-${size}.png`, { ...SHOT, clip: { x: 0, y: 0, width: PHONE.width, height: 280 } })
-        } else {
-          await expect(siteHeader(page)).toHaveScreenshot(`header-member-${theme.id}-${size}.png`, SHOT)
-        }
+        await expect(siteHeader(page)).toHaveScreenshot(`header-phone-closed-${theme.id}-${size}.png`, SHOT)
+        await openSiteMenu(page)
+        await page.mouse.move(0, 0)
+        await expect(siteMenu(page).getByRole('button', { name: '로그아웃' })).toBeVisible()
+        await expect(page).toHaveScreenshot(`header-phone-open-${theme.id}-${size}.png`, SHOT)
       })
     }
+
+    test(`데스크톱 앱 안의 머리글: "Web" 표시 없음 (${theme.id})`, async ({ page }) => {
+      await page.setViewportSize(PC)
+      await open(page, `screen=rooms&user=member&app=desktop&theme=${theme.id}`)
+      await expect(siteHeader(page).getByRole('link', { name: /^IndigoMuse/ })).toHaveText('IndigoMuse')
+      await expect(siteHeader(page)).toHaveScreenshot(`header-desktop-app-${theme.id}-pc.png`, SHOT)
+    })
   }
 
   test('합주실 목록의 불러오기 실패·빈 목록 (dark, pc)', async ({ page }) => {
@@ -124,6 +139,32 @@ test.describe('미리보기', () => {
   })
 })
 
+test.describe('실제 화면의 메뉴 패널 (좁은 머리글)', () => {
+  test('지금 화면의 메뉴가 표시된 패널 (dark, 390) — 미리보기는 주소가 /dev/shell이라 지금 화면 표시가 없다', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', '시각 기준 이미지는 chromium만')
+    await page.setViewportSize(PHONE)
+    await page.goto('/rooms')
+    await expect(roomRows(page).first()).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    await openSiteMenu(page)
+    await page.mouse.move(0, 0)
+    await expect(menuLinks(page).and(page.locator('[aria-current="page"]'))).toHaveText(['합주실'])
+    await expect(siteMenu(page)).toHaveScreenshot('menu-panel-current-dark-390.png', SHOT)
+  })
+
+  test('고대비 모드에서는 지금 화면 표시가 밑줄이고, 움직임 줄이기에서는 항목의 전환 효과가 없다', async ({ page }) => {
+    await page.setViewportSize(PHONE)
+    await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' })
+    await page.goto('/rooms')
+    await expect(roomRows(page).first()).toBeVisible()
+    await openSiteMenu(page)
+    const current = menuLinks(page).and(page.locator('[aria-current="page"]'))
+    await expect(current).toHaveCSS('text-decoration-line', 'underline')
+    await expect(current).toHaveCSS('transition-duration', '0s')
+    await expect(menuLinks(page).first()).toHaveCSS('text-decoration-line', 'none')
+  })
+})
+
 test.describe('실제 화면의 앱 틀', () => {
   test('머리글·본문·바닥글이 하나씩이고, 지금 화면의 메뉴만 표시된다', async ({ page, mock }) => {
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [] })
@@ -154,7 +195,7 @@ test.describe('실제 화면의 앱 틀', () => {
     await expect(roomRow(page, ROCK_ROOM.title)).toBeVisible()
     for (const width of [901, 1024, 1100, 1280]) {
       await page.setViewportSize({ width, height: 700 })
-      await expect(accountMenuButton(page)).toHaveCount(0)
+      await expect(menuButton(page)).toHaveCount(0)
       const header = (await siteHeader(page).boundingBox())!
       expect(header.height, `머리글 높이 ${width}`).toBeLessThanOrEqual(56)
       for (const item of [siteHeader(page).getByRole('link', { name: '프로필' }), siteHeader(page).getByRole('button', { name: '로그아웃' }), menuLinks(page).filter({ hasText: '노래방(데모)' })]) {
