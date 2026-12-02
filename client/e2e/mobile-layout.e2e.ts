@@ -1003,7 +1003,10 @@ test.describe('좁은 화면: 노래방 주요 조작을 진짜로 누른다 (UI
     await page.mouse.up()
   }
 
-  test('기록 열기·불러오기, 세션 끄기, 재생·일시정지·정지, 재생 위치, 탭 옮기기, 악기 고르기', async ({ page, hasTouch }) => {
+  test('기록 열기·불러오기, 세션 끄기, 재생·일시정지·정지, 재생 위치, 탭 옮기기, 악기 고르기', async ({ page, hasTouch, browserName }) => {
+    // Linux의 Playwright WebKit은 노래방 묶음(Tone.js)을 받은 직후 페이지가 닫힌다(CI에서 화면이 뜨기 전 — #285).
+    // 화면 코드가 돌기 전의 일이라 여기서는 Windows·macOS WebKit과 chromium으로만 본다. 실제 휴대폰 확인은 [사람]
+    test.skip(browserName === 'webkit' && process.platform === 'linux', 'Linux WebKit은 Tone.js를 받으면 페이지가 닫힌다')
     test.setTimeout(60_000)
     await page.setViewportSize(PHONES[0])
     for (const touch of hasTouch ? [false, true] : [false]) {
