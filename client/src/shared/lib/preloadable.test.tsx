@@ -204,6 +204,9 @@ describe('preloadableModule — 바깥 Suspense를 쓰는 라우트 화면(suspe
         <button type="button" onClick={() => startTransition(() => setOn(true))}>
           가기
         </button>
+        <button type="button" onClick={() => startTransition(() => setOn(false))}>
+          나가기
+        </button>
         {on ? <Screen name="X" /> : <p>앞 화면</p>}
       </Suspense>
     )
@@ -240,4 +243,46 @@ describe('preloadableModule — 바깥 Suspense를 쓰는 라우트 화면(suspe
     expect(await screen.findByText('안녕 X')).toBeTruthy()
     expect(load).toHaveBeenCalledTimes(1)
   })
+
+  // #278 재리뷰 N-1: 붙을 때 이미 실패한 경계(바깥 Suspense)는 componentDidUpdate가 돌지 않아 실패한 lazy가 남았다
+  it('한 번 실패한 화면을 나갔다 다시 들어오면 새로 받는다(실패를 다시 보이지 않는다)', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const load = vi.fn().mockRejectedValueOnce(new Error('청크 없음')).mockResolvedValue({ Hello })
+    const Screen = preloadableModule(load as () => Promise<{ Hello: typeof Hello }>).component('Hello', {
+      suspense: false,
+      renderError: () => <p role="alert">화면 실패</p>,
+    })
+    render(<Router Screen={Screen} />)
+    fireEvent.click(screen.getByRole('button', { name: '가기' }))
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '나가기' }))
+    expect(await screen.findByText('앞 화면')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '가기' }))
+    expect(await screen.findByText('안녕 X')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(load).toHaveBeenCalledTimes(2)
+    error.mockRestore()
+  })
+  it('라우트 화면에서도 다시 시도가 또 실패하면 새 안내의 다시 시도로 포커스가 간다', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const load = vi.fn().mockRejectedValue(new Error('청크 없음'))
+    const Screen = preloadableModule(load as () => Promise<{ Hello: typeof Hello }>).component('Hello', {
+      suspense: false,
+      renderError: ({ retry }) => (
+        <button type="button" onClick={retry}>
+          화면 다시 시도
+        </button>
+      ),
+    })
+    render(<Router Screen={Screen} />)
+    fireEvent.click(screen.getByRole('button', { name: '가기' }))
+    const first = await screen.findByRole('button', { name: '화면 다시 시도' })
+    first.focus()
+    fireEvent.click(first)
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '화면 다시 시도' })))
+    expect(document.activeElement).not.toBe(first)
+    error.mockRestore()
+  })
 })
+

@@ -49,6 +49,11 @@ class LoadBoundary extends Component<
     return { failed: true }
   }
 
+  // 바깥 Suspense를 쓰는 화면(라우트)은 경계가 이미 실패한 채로 붙는다 — 그때는 componentDidUpdate가 돌지 않는다(#278 재리뷰 N-1)
+  componentDidMount(): void {
+    if (this.state.failed) this.props.onFailed?.()
+  }
+
   componentDidUpdate(_: unknown, prev: { failed: boolean }): void {
     if (this.state.failed && !prev.failed) this.props.onFailed?.()
   }
@@ -143,7 +148,8 @@ export function preloadableModule<M extends Record<string, unknown>>(load: () =>
           onRetry={retry}
           onFailed={() => {
             if (Lazy === firstAttempt) firstAttempt = null
-            if (key > 0) focusInside(true)
+            // 감싸는 자리와 경계가 같이 붙으면(라우트 화면) 자리의 ref가 경계보다 늦게 붙는다 — 커밋이 끝난 뒤 옮긴다
+            if (key > 0) queueMicrotask(() => focusInside(true))
           }}
           fallback={options?.renderError && (() => options.renderError!({ retry, repeated: failures > 1, props }))}
         >

@@ -254,4 +254,19 @@ test.describe('라우트 화면(커뮤니티)', () => {
     expect(mock.signaling.messages('join')).toHaveLength(joins)
     expect(mock.signaling.messages('leave')).toHaveLength(0)
   })
+  // #278 재리뷰 N-1: 예전에는 실패한 화면을 다시 찾아가면 요청도 없이 안내가 다시 떴다
+  test('한 번 못 받은 화면도 나갔다 다시 들어오면 새로 받아 열린다', async ({ page }) => {
+    const net = await blockable(page, JS('community'))
+    await page.goto('/rooms')
+    const nav = (name: string) => page.getByRole('navigation').getByRole('link', { name, exact: true })
+    await nav('커뮤니티').click()
+    const alert = page.getByRole('alert').filter({ hasText: '이 화면을 불러오지 못했습니다.' })
+    await expect(alert).toBeVisible()
+    net.on = false
+    await nav('홈').click()
+    await expect(alert).toHaveCount(0)
+    await nav('커뮤니티').click()
+    await expect(page.getByRole('heading', { name: /커뮤니티/ }).first()).toBeVisible()
+    await expect(alert).toHaveCount(0)
+  })
 })
