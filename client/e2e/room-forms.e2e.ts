@@ -177,9 +177,12 @@ test.describe('배치 (미리보기)', () => {
     const innerScroll = () => area.evaluate((el) => el.scrollHeight - el.clientHeight)
     const height = async () => (await area.boundingBox())!.height
     expect(await innerScroll()).toBeLessThanOrEqual(0)
-    await area.fill('긴 설명 '.repeat(100))
+    const initial = await height()
+    // 화면 절반보다 짧은 긴 설명(여러 줄)은 다 보이게 자란다
+    await area.fill('긴 설명 '.repeat(60))
     expect(await innerScroll()).toBeLessThanOrEqual(0)
     const grown = await height()
+    expect(grown).toBeGreaterThan(initial + 100)
     // 줄바꿈만 가득해도 화면 절반까지만 자라고, 그때는 칸 안에서 스크롤한다
     await area.fill('\n'.repeat(499))
     expect(await height()).toBeLessThanOrEqual(PHONE.height / 2 + 1)
