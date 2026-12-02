@@ -3,7 +3,8 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { usePostQuery, useUpdatePostMutation } from './queries'
 import { useRequireAuth } from '../auth'
 import type { Post } from './communityApi'
-import { PostForm } from './PostForm'
+import { PageState } from './components/PageState'
+import { PostFormView } from './components/PostFormView'
 import { usePostForm } from './usePostForm'
 
 export function EditPost() {
@@ -87,11 +88,7 @@ export function EditPost() {
   if (gate) return gate
 
   if (loading) {
-    return (
-      <div style={{ maxWidth: '900px', margin: '0 auto', padding: 'var(--space-6)', textAlign: 'center' }}>
-        <p style={{ color: 'var(--white-a50)' }}>로딩 중...</p>
-      </div>
-    )
+    return <PageState role="status">게시물을 불러오는 중...</PageState>
   }
 
   if (!originalPost) {
@@ -99,9 +96,10 @@ export function EditPost() {
   }
 
   return (
-    <PostForm
+    <PostFormView
       form={form}
       heading="게시물 수정"
+      back={{ to: `/community/${postId}`, label: '게시물로' }}
       onCancel={() => navigate(`/community/${postId}`)}
       onSubmit={handleSubmit}
       submitLabel="수정 완료"

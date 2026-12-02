@@ -156,3 +156,5 @@ export function usePostDetail(postId: string | undefined, user: CommunityUser | 
     deletePost,
   }
 }
+
+export type PostDetailState = ReturnType<typeof usePostDetail>

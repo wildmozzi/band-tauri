@@ -1,0 +1,114 @@
+/* 게시물 목록의 한 줄: 악기·작성자·시간 / 제목 / 본문 요약 / 좋아요·댓글 수·태그 */
+.row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--ui-line);
+  transition: background-color 0.12s ease;
+}
+
+.row:last-child {
+  border-bottom: 0;
+}
+
+.row:hover {
+  background: var(--ui-hover);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  color: var(--ui-text-faint);
+  font-size: var(--ui-fs-sm);
+}
+
+.author {
+  color: var(--ui-text-sub);
+  font-weight: var(--ui-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.4;
+}
+
+/* 제목 없는 글은 본문 요약이 링크다 — 본문처럼 보인다 */
+.untitled {
+  font-size: 14px;
+  font-weight: var(--ui-weight-regular);
+}
+
+/* 글 링크가 줄 전체를 덮는다(::after). 포커스 선도 줄 전체에 그린다 */
+.link {
+  color: var(--ui-text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.link::after {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  content: '';
+}
+
+.link:focus-visible {
+  outline: none;
+}
+
+.link:focus-visible::after {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: -2px;
+}
+
+.excerpt {
+  margin: 0;
+  color: var(--ui-text-sub);
+  overflow-wrap: anywhere;
+}
+
+/* 좋아요·태그는 덮는 링크 위에 올라와 따로 눌린다 */
+.actions {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  margin: 4px 0 0 -10px;
+}
+
+.comments {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  color: var(--ui-text-faint);
+  font-size: var(--ui-fs-sm);
+}
+
+@media (max-width: 768px) {
+  .row {
+    padding: 14px 16px 10px;
+  }
+
+  .actions {
+    margin-left: -16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row {
+    transition: none;
+  }
+}

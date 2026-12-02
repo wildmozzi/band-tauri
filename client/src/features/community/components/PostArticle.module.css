@@ -1,0 +1,117 @@
+.article {
+  overflow: hidden;
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--ui-line);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--ui-text-faint);
+  font-size: var(--ui-fs-sm);
+}
+
+.author {
+  color: var(--ui-text-sub);
+  font-weight: var(--ui-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* 태그(왼쪽) · 작성자의 수정·삭제(오른쪽) */
+.headFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.authorActions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 24px;
+}
+
+.content {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.images {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.image {
+  display: block;
+  max-width: 100%;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-md);
+}
+
+.likeBar {
+  display: flex;
+  justify-content: center;
+  padding: 14px 24px;
+  border-top: 1px solid var(--ui-line);
+}
+
+@media (max-width: 768px) {
+  .head {
+    padding: 16px 16px 12px;
+  }
+
+  .title {
+    font-size: 19px;
+  }
+
+  .body {
+    padding: 16px;
+  }
+
+  .likeBar {
+    padding: 10px 16px;
+  }
+}

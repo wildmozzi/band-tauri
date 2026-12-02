@@ -9,19 +9,21 @@ import { AppFrame } from '../shell/AppFrame'
 import { SiteHeader } from '../shell/SiteHeader'
 import { useCompactHeader } from '../shell/useCompactHeader'
 
-const SCREENS = ['home', 'rooms', 'create-room', 'auth', 'profile', 'audio-settings', 'not-found'] as const
-const DIALOGS = ['none', 'my-rooms', 'room-edit', 'audio-settings', 'echo'] as const
+const SCREENS = ['home', 'rooms', 'create-room', 'auth', 'profile', 'audio-settings', 'community', 'post', 'post-create', 'post-edit', 'not-found'] as const
+const DIALOGS = ['none', 'my-rooms', 'room-edit', 'audio-settings', 'echo', 'delete-post'] as const
 // 오디오 설정 상태 — 값의 뜻은 features/settings/dev/previewState.ts
 const AUDIO = ['ready', 'web', 'loading', 'error', 'device-missing', 'testing', 'measuring', 'measured', 'unstable', 'in-room'] as const
 const UPDATES = ['none', 'up-to-date', 'available', 'ready', 'deferred', 'downloading', 'installing', 'error'] as const
 const ECHOES = ['idle', 'waiting', 'measured', 'error'] as const
-const USERS = ['guest', 'member'] as const
+const USERS = ['guest', 'member', 'author'] as const
 const LISTS = ['ready', 'empty', 'loading', 'error'] as const
 const CREATE_RESULTS = ['waiting', 'fails'] as const
 const AUTH_STATES = ['ready', 'loading', 'error', 'success', 'info', 'unconfigured', 'checking'] as const
 const PROFILE_TABS = ['info', 'follow', 'plan', 'theme', 'support'] as const
 const PLANS = ['free', 'standard', 'pro'] as const
 const BUSY = ['none', 'saving', 'uploading'] as const
+// 글 상세의 상태 — 값의 뜻은 features/community/dev/CommunityPreview.tsx
+const POST_STATES = ['ready', 'loading', 'error', 'comments-error', 'missing'] as const
 const THEMES = ['dark', 'light'] as const
 const ACCOUNT = { email: 'doyun@example.com', photoUrl: null }
 const nothing = () => {}
@@ -34,6 +36,11 @@ const RoomEditPreview = lazy(() => loadRoomsPreview().then((m) => ({ default: m.
 const AuthPreview = lazy(() => loadAuthPreview!().then((m) => ({ default: m.AuthPreview })))
 // 프로필은 기능 전체가 지연 묶음이다
 const ProfilePreview = lazy(async () => ({ default: (await (await import('../../features/profile')).loadProfilePreview!()).ProfilePreview }))
+// 커뮤니티도 기능 전체가 지연 묶음이다
+const loadCommunityPreview = async () => (await import('../../features/community')).loadCommunityPreview!()
+const CommunityListPreview = lazy(async () => ({ default: (await loadCommunityPreview()).CommunityListPreview }))
+const PostDetailPreview = lazy(async () => ({ default: (await loadCommunityPreview()).PostDetailPreview }))
+const PostFormPreview = lazy(async () => ({ default: (await loadCommunityPreview()).PostFormPreview }))
 const AudioSettingsPreview = lazy(() => loadSettingsPreview().then((m) => ({ default: m.AudioSettingsPreview })))
 const UpdateBannerPreview = lazy(() => loadSettingsPreview().then((m) => ({ default: m.UpdateBannerPreview })))
 const EchoMeasurePreview = lazy(() => loadSettingsPreview().then((m) => ({ default: m.EchoMeasurePreview })))
@@ -54,13 +61,16 @@ export interface ShellPreviewProps {
 
 /**
  * 앱 틀 미리보기(/dev/shell — 개발 서버와 e2e 빌드에만 있다). 서버 없이 사이트 머리글·바닥글과 그 안의 화면을 가짜 값으로 그린다.
- * ?screen=home(기본) | rooms | create-room | auth | profile | audio-settings | not-found
- * ?user=guest(기본) | member — 머리글의 계정 영역, 홈의 내 요금제, 목록의 로그인 안내가 바뀐다(요금제는 무료로 보인다)
- * ?list=ready(기본) | empty | loading | error — 합주실 목록과 내 합주실의 상태
+ * ?screen=home(기본) | rooms | create-room | auth | profile | audio-settings | community | post | post-create | post-edit | not-found
+ * ?user=guest(기본) | member | author — 머리글의 계정 영역, 홈의 내 요금제, 목록의 로그인 안내가 바뀐다(요금제는 무료로 보인다).
+ *   글 상세는 member면 댓글을 쓸 수 있고, author면 글과 첫 댓글의 작성자다(수정·삭제)
+ * ?list=ready(기본) | empty | loading | error — 합주실 목록과 내 합주실, 커뮤니티 목록의 상태
+ * ?post=ready(기본) | loading | error | comments-error | missing — 글 상세의 상태(?dialog=delete-post는 삭제 확인을 열어 둔다)
  * ?dialog=my-rooms | room-edit — 고른 화면 위에 내 합주실 / 방 설정 대화상자를 열어 둔다(닫기·저장은 아무 일도 하지 않는다)
  * ?create=waiting(기본) | fails — 방 만들기를 제출했을 때 기다리는 모습 / 실패한 모습(서버로 보내지 않는다)
  * ?auth=ready(기본) | loading | error | success | info | unconfigured | checking — 로그인 화면의 상태(checking은 로그인 확인 중 표시)
  * ?tab=info(기본) | follow | plan | theme | support, ?plan=free(기본) | standard | pro, ?busy=none(기본) | saving | uploading — 프로필의 탭·요금제·처리 중
+ *   (busy는 글쓰기·수정의 처리 중에도 쓴다: saving = 저장 중, uploading = 이미지 올리는 중)
  * ?screen=audio-settings 또는 ?dialog=audio-settings — 오디오 설정 화면 / 머리글의 오디오 설정 창(엔진 없이 가짜 값)
  *   &audio=ready(기본) | web | loading | error | device-missing | testing | measuring | measured | unstable | in-room
  * ?update=up-to-date | available | ready | deferred | downloading | installing | error — 설정 화면의 앱 업데이트 절과, 화면 아래 앱 업데이트 알림
@@ -75,7 +85,8 @@ export function ShellPreview({ planBadge, home, homeMember }: ShellPreviewProps)
   const [params] = useSearchParams()
   const pick = <T extends string>(options: readonly T[], key: string): T => options.find((o) => o === params.get(key)) ?? options[0]
   const screen = pick(SCREENS, 'screen')
-  const signedIn = pick(USERS, 'user') === 'member'
+  const user = pick(USERS, 'user')
+  const signedIn = user !== 'guest'
   const list = pick(LISTS, 'list')
   const dialog = pick(DIALOGS, 'dialog')
   const audio = pick(AUDIO, 'audio')
@@ -98,6 +109,9 @@ export function ShellPreview({ planBadge, home, homeMember }: ShellPreviewProps)
           {screen === 'auth' && <AuthPreview state={pick(AUTH_STATES, 'auth')} />}
           {screen === 'profile' && <ProfilePreview initialTab={pick(PROFILE_TABS, 'tab')} plan={pick(PLANS, 'plan')} busy={pick(BUSY, 'busy')} />}
           {screen === 'audio-settings' && <AudioSettingsPreview state={audio} layout="page" update={update} />}
+          {screen === 'community' && <CommunityListPreview list={list} />}
+          {screen === 'post' && <PostDetailPreview state={pick(POST_STATES, 'post')} user={user} deleteOpen={dialog === 'delete-post'} />}
+          {(screen === 'post-create' || screen === 'post-edit') && <PostFormPreview mode={screen === 'post-edit' ? 'edit' : 'create'} busy={pick(BUSY, 'busy')} />}
           {screen === 'not-found' && <NotFound />}
           {dialog === 'my-rooms' && <MyRoomsPreview list={list} />}
           {dialog === 'room-edit' && <RoomEditPreview />}

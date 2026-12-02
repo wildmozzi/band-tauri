@@ -9,7 +9,7 @@
  * 같은 페이지에서 뷰포트만 바꿔 가며 본다(화면마다 새로 띄우지 않아 빠르다).
  */
 import type { Locator, Page } from '@playwright/test'
-import { ALICE, BOB, BOB_COMMENT, GUITAR_POST, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
+import { ALICE, BOB, BOB_COMMENT, DRUM_POST, GUITAR_POST, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
 import { genreButton, menuButton, menuLinks, openSiteMenu, roomRow, roomRows, signInForm, siteHeader, siteMenu } from './screens'
 import type { MockBackend } from './mocks'
 import { expect, test } from './test'
@@ -442,7 +442,7 @@ test.describe('좁은 화면: 합주실 목록', () => {
  * 눌리는 요소: button·a·select·textarea·input·[role=button]·컨트롤을 감싼 label, 그리고 커서가 손가락(cursor: pointer)인 요소(클릭 가능한 span 칩 등, #253 리뷰 L-2).
  * 입력 칸 위 제목 label(컨트롤을 감싸지 않음)은 누를 대상이 아니라 뺀다 — 칸 자체를 본다.
  * 눌리는 요소 안의 요소(버튼 안 아이콘 span 등)는 바깥 요소 하나로 센다.
- * 제외: 음량 슬라이더(MixerPanel이 의도해 32px 높이), 숨긴 파일 입력, 카드 전체를 덮는 제목 링크와 그 안(stretched link — 카드 높이로 따로 본다).
+ * 제외: 음량 슬라이더(MixerPanel이 의도해 32px 높이), 숨긴 파일 입력, 글의 줄 전체를 덮는 제목 링크(h3 안 — 줄 높이로 따로 본다).
  * "지금 보이는 것"만 보므로 상태에 따라 나오는 요소(태그·이미지 × 버튼, 확인 줄)는 그 상태를 만든 뒤 따로 부른다.
  */
 async function mainTargets(page: Page): Promise<Locator> {
@@ -450,21 +450,18 @@ async function mainTargets(page: Page): Promise<Locator> {
     for (const el of Array.from(document.querySelectorAll('[data-e2e-touch]'))) el.removeAttribute('data-e2e-touch')
     const main = document.querySelector('main')
     if (!main) return
-    // 카드 컨테이너는 대상도 덮개도 아니다(카드 높이는 따로 보고, 카드 위 칩은 각자 센다)
-    const transparent = (el: Element) => el.matches('.community-post-card')
     const isTarget = (el: Element) =>
-      !transparent(el) &&
-      (el.matches('button, a, select, textarea, input, [role="button"]') ||
-        // label은 컨트롤을 감쌀 때만(누르면 토글되는 것). 입력 칸 위 제목 label은 칸 자체를 본다
-        (el.matches('label') && el.querySelector('input, select, textarea') != null) ||
-        pointerHere(el))
+      el.matches('button, a, select, textarea, input, [role="button"]') ||
+      // label은 컨트롤을 감쌀 때만(누르면 토글되는 것). 입력 칸 위 제목 label은 칸 자체를 본다
+      (el.matches('label') && el.querySelector('input, select, textarea') != null) ||
+      pointerHere(el)
     // 손가락 커서를 이 요소가 직접 정했는지(부모에게서 물려받은 것은 아님 — 카드 안 글자 등)
     function pointerHere(el: Element) {
       if (getComputedStyle(el).cursor !== 'pointer') return false
       if ((el as HTMLElement).style?.cursor === 'pointer') return true
       return !el.parentElement || getComputedStyle(el.parentElement).cursor !== 'pointer'
     }
-    const excluded = (el: Element) => el.matches('input[type="range"], input[type="file"], .community-post-link')
+    const excluded = (el: Element) => el.matches('input[type="range"], input[type="file"], h3 > a')
     for (const el of Array.from(main.querySelectorAll('*'))) {
       if (!isTarget(el) || excluded(el)) continue
       let covered = false
@@ -481,16 +478,17 @@ async function mainTargets(page: Page): Promise<Locator> {
 }
 
 test.describe('좁은 화면: 커뮤니티 터치 대상 44px (P3-24 후속)', () => {
-  test('목록: 글 작성·악기 탭·필터 해제, 게시물 카드(제목 링크가 덮는 영역)', async ({ page }) => {
+  test('목록: 글 작성·악기 탭·필터 해제, 글의 줄(제목 링크가 덮는 영역)', async ({ page }) => {
     await page.setViewportSize(PHONES[0])
     await page.goto('/community')
     await expect(page.getByRole('link', { name: GUITAR_POST.title }).first()).toBeVisible()
+    const board = page.getByRole('region', { name: '세션별 게시판' })
     await eachViewport(page, NARROW, async () => {
       await expectTouchTargets(await mainTargets(page), '커뮤니티 목록')
-      await expectTouchTargets(page.locator('.community-post-card'), '게시물 카드')
+      await expectTouchTargets(board.getByRole('listitem'), '글의 줄')
     })
-    // 태그 칩(클릭 가능한 span)을 누르면 나오는 '필터 해제'
-    await page.locator('.community-post-actions').getByText('#톤').first().click()
+    // 태그 버튼을 누르면 나오는 '필터 해제'
+    await board.getByRole('button', { name: '#톤' }).click()
     await expect(page.getByRole('button', { name: /필터 해제/ })).toBeVisible()
     await eachViewport(page, NARROW, async () => expectTouchTargets(await mainTargets(page), '태그 필터 중'))
   })
@@ -505,7 +503,7 @@ test.describe('좁은 화면: 커뮤니티 터치 대상 44px (P3-24 후속)', (
     await expect(page.getByRole('button', { name: '답글 작성' })).toBeVisible()
     await eachViewport(page, NARROW, async () => expectTouchTargets(await mainTargets(page), '게시물·답글 폼'))
     await page.getByRole('button', { name: '삭제', exact: true }).first().click()
-    await expect(page.getByText(/삭제하시겠습니까|삭제할까요/).first()).toBeVisible()
+    await expect(page.getByRole('dialog', { name: '게시물 삭제' })).toBeVisible()
     await eachViewport(page, NARROW, async () => expectTouchTargets(await mainTargets(page), '게시물 삭제 확인'))
   })
 
@@ -543,6 +541,63 @@ test.describe('좁은 화면: 커뮤니티 터치 대상 44px (P3-24 후속)', (
     await expect(page.getByRole('button', { name: '태그 톤 빼기' })).toBeVisible()
     await expect(page.getByRole('button', { name: '이미지 빼기' })).toBeVisible()
     await eachViewport(page, NARROW, async () => expectTouchTargets(await mainTargets(page), '글 작성(태그·이미지 넣은 뒤)'))
+  })
+})
+
+test.describe('좁은 화면: 커뮤니티 주요 버튼을 진짜로 누른다 (UI 개편 3단계 e)', () => {
+  /** 그 자리를 손가락으로 두드리거나(터치) 마우스를 내렸다 올린다 */
+  async function tapOrPress(page: Page, target: Locator, touch: boolean) {
+    await target.scrollIntoViewIfNeeded()
+    const b = (await target.boundingBox())!
+    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2]
+    if (touch) return page.touchscreen.tap(x, y)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.up()
+  }
+
+  test('목록의 악기·태그·필터 해제·좋아요·글 링크, 상세의 좋아요·댓글 작성·목록으로, 글 작성', async ({ page, mock, hasTouch }) => {
+    test.setTimeout(60_000)
+    await mock.loginAs(BOB)
+    await page.setViewportSize(PHONES[0])
+    for (const touch of hasTouch ? [false, true] : [false]) {
+      const how = touch ? '터치' : '마우스'
+      await page.goto('/community')
+      const board = page.getByRole('region', { name: '세션별 게시판' })
+      const instruments = page.getByRole('group', { name: '악기' })
+      await expect(board.getByRole('link', { name: GUITAR_POST.title })).toBeVisible()
+
+      await tapOrPress(page, instruments.getByRole('button', { name: '드럼' }), touch)
+      await expect(board.getByRole('link', { name: GUITAR_POST.title }), `${how}: 악기`).toHaveCount(0)
+      await tapOrPress(page, instruments.getByRole('button', { name: '전체' }), touch)
+      await tapOrPress(page, board.getByRole('button', { name: '#톤' }), touch)
+      await expect(board.getByRole('link', { name: DRUM_POST.title }), `${how}: 태그`).toHaveCount(0)
+      await tapOrPress(page, board.getByRole('button', { name: '필터 해제' }), touch)
+      await expect(board.getByRole('link', { name: DRUM_POST.title })).toBeVisible()
+
+      const listLike = page.getByTestId(`post-like-${DRUM_POST.id}`)
+      const wasLiked = await listLike.getAttribute('aria-pressed')
+      await tapOrPress(page, listLike, touch)
+      await expect(listLike, `${how}: 목록 좋아요`).toHaveAttribute('aria-pressed', wasLiked === 'true' ? 'false' : 'true')
+
+      await tapOrPress(page, board.getByRole('link', { name: GUITAR_POST.title }), touch)
+      await expect(page.getByRole('heading', { level: 1, name: GUITAR_POST.title }), `${how}: 글 링크`).toBeVisible()
+      const detailLike = page.getByTestId('post-like-button')
+      const detailLiked = await detailLike.getAttribute('aria-pressed')
+      await tapOrPress(page, detailLike, touch)
+      await expect(detailLike, `${how}: 상세 좋아요`).toHaveAttribute('aria-pressed', detailLiked === 'true' ? 'false' : 'true')
+
+      const comments = page.getByTestId('comment')
+      const before = await comments.count()
+      await page.getByRole('textbox', { name: '댓글' }).fill(`${how}로 남긴 댓글`)
+      await tapOrPress(page, page.getByRole('button', { name: '댓글 작성' }), touch)
+      await expect(comments, `${how}: 댓글 작성`).toHaveCount(before + 1)
+
+      await tapOrPress(page, page.getByRole('link', { name: '목록으로' }), touch)
+      await expect(page).toHaveURL(/\/community$/)
+      await tapOrPress(page, page.getByRole('link', { name: '글 작성' }), touch)
+      await expect(page.getByRole('heading', { level: 1, name: '새 게시물 작성' }), `${how}: 글 작성`).toBeVisible()
+    }
   })
 })
 

@@ -1,0 +1,135 @@
+/* 커뮤니티 목록 화면: 본문 폭(--ui-page-width) 안에 제목 줄, 그 아래 게시판 | 트렌딩 태그 두 칸(좁으면 한 칸) */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  box-sizing: border-box;
+  max-width: var(--ui-page-width);
+  margin: 0 auto;
+  padding: 32px 20px 56px;
+  color: var(--ui-text);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+
+.title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+
+.sub {
+  margin: 4px 0 0;
+  color: var(--ui-text-sub);
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  align-items: start;
+  gap: 24px;
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  min-width: 0;
+}
+
+.side {
+  min-width: 0;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.4;
+}
+
+/* 넓은 화면은 여러 줄로 감싼다 */
+.instruments {
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.tagFilter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.filterLabel {
+  color: var(--ui-text-sub);
+}
+
+.list {
+  overflow: hidden;
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 불러오는 중 · 실패 · 빈 목록 */
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 96px;
+  padding: 20px 16px;
+  color: var(--ui-text-sub);
+  text-align: center;
+}
+
+.stateText {
+  max-width: 420px;
+  margin: 0;
+}
+
+/* 옆 칸이 좁아지면 한 칸으로 — 트렌딩 태그는 게시판 아래 */
+@media (max-width: 1024px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .page {
+    gap: 16px;
+    padding: 20px 16px 40px;
+  }
+
+  .title {
+    font-size: 20px;
+  }
+
+  /* 좁은 화면: 44px 버튼 일곱을 여러 줄로 쌓지 않고 한 줄로 두고 옆으로 민다 */
+  .instruments {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+}

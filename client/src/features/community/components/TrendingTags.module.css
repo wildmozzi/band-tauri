@@ -1,0 +1,32 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.4;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 글 수 — 태그 이름보다 옅게 */
+.count {
+  color: var(--ui-text-faint);
+  font-weight: var(--ui-weight-regular);
+}
+
+.empty {
+  margin: 0;
+  color: var(--ui-text-sub);
+}

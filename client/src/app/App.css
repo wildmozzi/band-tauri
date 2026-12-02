@@ -85,14 +85,12 @@ body {
 /* ===== Responsive ===== */
 @media (max-width: 1024px) {
   .session-content,
-  .recording-content,
-  .community-layout {
+  .recording-content {
     grid-template-columns: 1fr;
   }
 
   .session-sidebar,
-  .recording-sidebar,
-  .community-sidebar {
+  .recording-sidebar {
     order: -1;
   }
 }
