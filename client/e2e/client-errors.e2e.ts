@@ -50,7 +50,7 @@ test('게시글 이미지 업로드를 서버가 거절하면 서버가 준 이�
     route.fulfill({ status: 429, contentType: 'application/json', body: JSON.stringify({ success: false, error: reason }) }))
   await mock.loginAs(ALICE)
   await page.goto('/community')
-  await page.getByRole('button', { name: '✏️ 글 작성' }).click()
+  await page.getByRole('link', { name: '글 작성' }).click()
   await page.getByPlaceholder('게시물 제목을 입력하세요').fill('사진 첨부 글')
   await page.getByPlaceholder('게시물 내용을 입력하세요').fill('내용')
   await page.locator('input[type="file"]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: PNG_1X1 })
@@ -77,7 +77,7 @@ test('게시판 글 목록 조회가 실패하면 "게시물이 없습니다" �
   failing = false
   await alert.getByRole('button', { name: '다시 시도' }).click()
   await expect(alert).toHaveCount(0)
-  await expect(page.locator('.community-post-card').first()).toBeVisible()
+  await expect(page.getByRole('link', { name: GUITAR_POST.title })).toBeVisible()
 })
 
 test('합주실 상세를 여는데 방 조회가 일시 실패하면 목록으로 튕기지 않고 오류와 다시 시도를 보인다', async ({ page, consoleErrors }) => {

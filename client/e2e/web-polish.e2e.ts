@@ -73,14 +73,14 @@ test.describe('커뮤니티 목록 링크 (⑤)', () => {
     await expect(page.getByRole('heading', { level: 1, name: GUITAR_POST.title })).toBeVisible()
   })
 
-  test('카드의 빈 곳을 눌러도 상세로 가고, 좋아요는 이동하지 않는다', async ({ page }) => {
+  test('글의 줄 빈 곳을 눌러도 상세로 가고, 좋아요는 이동하지 않는다', async ({ page }) => {
     await page.goto('/community')
     const like = page.getByTestId(`post-like-${GUITAR_POST.id}`)
     page.once('dialog', d => void d.dismiss()) // 비로그인 좋아요 → 로그인 안내 alert
     await like.click()
     await expect(page).toHaveURL(/\/community$/)
 
-    const card = page.locator('article.community-post-card', { has: page.getByTestId(`post-like-${GUITAR_POST.id}`) })
+    const card = page.getByRole('region', { name: '세션별 게시판' }).getByRole('listitem').filter({ has: like })
     const box = await card.boundingBox()
     if (!box) throw new Error('card not visible')
     await page.mouse.click(box.x + box.width - 8, box.y + box.height - 8)

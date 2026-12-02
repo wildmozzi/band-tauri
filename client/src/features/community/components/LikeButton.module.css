@@ -1,0 +1,8 @@
+/* 하트는 늘 같은 색(누른 상태의 글자색을 따르지 않는다) — 누르면 채워진다. 색만으로 알리지 않게 모양도 바뀐다 */
+.heart {
+  color: var(--ui-bad);
+}
+
+.filled {
+  fill: currentColor;
+}

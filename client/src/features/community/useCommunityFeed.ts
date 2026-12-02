@@ -68,3 +68,5 @@ export function useCommunityFeed() {
     handleTagClick,
   }
 }
+
+export type CommunityFeedState = ReturnType<typeof useCommunityFeed>

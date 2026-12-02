@@ -6,14 +6,14 @@ import type { Post } from './communityApi'
 import { POST_INSTRUMENTS } from './postLogic'
 
 /** 악기 탭: '전체' + 글 작성 악기 목록 */
-export const FEED_INSTRUMENTS = [{ id: 'all', name: '전체', icon: '🎵' }, ...POST_INSTRUMENTS]
+export const FEED_INSTRUMENTS = [{ id: 'all', name: '전체' }, ...POST_INSTRUMENTS]
 
 export const POPULAR_MIN_LIKES = 10
 export const POPULAR_LIMIT = 3
 
-/** 글 악기 아이콘(모르는 악기면 undefined — 아이콘 없이 표시) */
-export function instrumentIcon(id: string): string | undefined {
-  return FEED_INSTRUMENTS.find(i => i.id === id)?.icon
+/** 글 악기 이름(모르는 악기면 undefined — 이름표 없이 표시) */
+export function instrumentName(id: string): string | undefined {
+  return POST_INSTRUMENTS.find(i => i.id === id)?.name
 }
 
 /** 인기 게시물: 좋아요 10개 이상, 좋아요 많은 순 3개 (원본 배열은 건드리지 않음) */

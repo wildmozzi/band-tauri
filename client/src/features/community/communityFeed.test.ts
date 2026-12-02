@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Post } from './communityApi'
-import { FEED_INSTRUMENTS, excerpt, instrumentIcon, popularPosts, toggleTagFilter } from './communityFeed'
+import { FEED_INSTRUMENTS, excerpt, instrumentName, popularPosts, toggleTagFilter } from './communityFeed'
 
 const post = (id: string, likes: number): Post => ({
   id,
@@ -19,11 +19,12 @@ const post = (id: string, likes: number): Post => ({
 })
 
 describe('communityFeed', () => {
-  it('악기 탭은 전체 + 글 악기 6개, 아이콘 조회', () => {
+  it('악기 탭은 전체 + 글 악기 6개, 글의 악기 이름 조회(전체는 글의 악기가 아니다)', () => {
     expect(FEED_INSTRUMENTS.map(i => i.id)).toEqual(['all', 'vocal', 'guitar', 'bass', 'keyboard', 'drums', 'other'])
-    expect(instrumentIcon('drums')).toBe('🥁')
-    expect(instrumentIcon('all')).toBe('🎵')
-    expect(instrumentIcon('kazoo')).toBeUndefined()
+    expect(instrumentName('drums')).toBe('드럼')
+    expect(instrumentName('other')).toBe('기타 악기')
+    expect(instrumentName('all')).toBeUndefined()
+    expect(instrumentName('kazoo')).toBeUndefined()
   })
 
   it('popularPosts: 좋아요 10개 이상만, 많은 순 3개, 원본 순서 유지', () => {

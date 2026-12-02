@@ -69,7 +69,7 @@ client/src/
 │  ├─ settings/             오디오 장치 설정(AudioSettingsProvider)·지연/에코 측정·진단 내보내기·개발 서버 대상·앱 업데이트 알림·설정 화면
 │  ├─ payment/              요금제·결제(Toss)·구독 상태(PremiumProvider·usePremium)·플랜 안내
 │  ├─ profile/              프로필 화면
-│  ├─ community/            게시판(목록·상세·작성·수정·댓글·이미지 업로드)
+│  ├─ community/            게시판(목록·상세·작성·수정·댓글·이미지 업로드) — 모양은 components/, 미리보기는 dev/
 │  ├─ home/                 홈 화면
 │  ├─ demo-karaoke/         노래방·음원 분리(stems)·악보 재생 데모 (합주 목표 밖)
 │  ├─ demo-recording/       브라우저 녹음 데모
@@ -256,7 +256,7 @@ AppFrame        머리글 자리 · <main>(화면) · 바닥글. 바탕색만 �
 - 머리글 높이는 `--ui-nav-height`로 알린다(웹 관람 화면이 남은 높이에 맞춘다). 본문 폭은 `--ui-page-width`(1040px) 하나로 머리글·바닥글·홈·목록·웹 관람 화면이 맞춘다.
 - **옛 화면과 같이 쓰는 동안**: 틀은 바탕색(`--ui-bg`)만 정하고 글자색·글꼴은 건드리지 않는다 — 옛 화면은 `index.css`의 `:root`·`body`에서 물려받는다. 새 화면은 자기 맨 바깥에서 `uiText`와 글자색을 건다.
 - **합주실 목록**(`features/rooms/components`): `RoomListView`(제목 줄·방 코드 입장 `RoomCodeJoin`·장르 `GenreFilter`·목록과 그 상태) → `RoomRow`. 줄 어디를 눌러도 들어간다 — 방 이름 링크 하나가 줄 전체를 덮고(`::after`), 끝의 "입장"은 눈에 보이는 표시일 뿐이다(화면 낭독기·키보드에는 줄마다 링크 하나). 들어가는 곳은 `roomAccess.roomEntryTarget`(잠긴 방 + 로그인 전이면 로그인 화면으로, 돌아올 방을 넘긴다). 값의 이름(장르·상태·인원·참여)은 화면 낭독기에만 읽힌다 — 눈에는 넓은 화면은 머리줄이, 좁은 화면은 값 뒤의 단위("명", "참여")가 알린다. 줄을 덮은 링크 위에 놓는 작은 버튼("+N")은 휴대폰에서 보이는 크기는 두고 누르는 자리만 44px로 넓힌다(빗나가면 방에 들어간다).
-- **글꼴 비용**: 틀이 새 글꼴을 쓰므로 모든 화면이 woff2 조각을 받는다(1280px 첫 방문 실측: 홈 26개 372 kB, 합주실 목록 28개 407 kB, 옛 화면인 커뮤니티도 머리글·바닥글 때문에 15개 216 kB). 그리기를 막지는 않는다(선언은 지연 CSS, `font-display: swap`). 조각 수는 "쓰인 한글 조각 × 굵기(400·500·600)"라, 줄이려면 굵기를 줄이는 것이 가장 크다(500을 빼면 홈 −5개 73 kB, 목록 −10개 153 kB) — kit 전체의 모양이 바뀌므로 따로 정한다.
+- **글꼴 비용**: 틀이 새 글꼴을 쓰므로 모든 화면이 woff2 조각을 받는다(1280px 첫 방문 실측: 홈 26개 372 kB, 합주실 목록 28개 407 kB, 당시 옛 화면이던 커뮤니티도 머리글·바닥글 때문에 15개 216 kB). 그리기를 막지는 않는다(선언은 지연 CSS, `font-display: swap`). 조각 수는 "쓰인 한글 조각 × 굵기(400·500·600)"라, 줄이려면 굵기를 줄이는 것이 가장 크다(500을 빼면 홈 −5개 73 kB, 목록 −10개 153 kB) — kit 전체의 모양이 바뀌므로 따로 정한다.
 - **미리보기** `/dev/shell?screen=home|rooms|create-room|not-found&user=guest|member&list=ready|empty|loading|error&dialog=my-rooms|room-edit&create=waiting|fails&theme=dark|light`(`app/dev/ShellPreview`, 로그인·프로필은 아래 "로그인·프로필", 오디오 설정은 아래 "오디오 설정"): 실제 틀을 숨기고(appChrome) 테마를 건 컨테이너 안에 같은 틀과 화면을 가짜 값으로 그린다. 기준 이미지 `e2e/shell`(PC 1200×700·휴대폰 390×780, 다크·라이트).
 - **미리보기 묶음과 첫 화면 JS**: 미리보기는 지연 묶음이지만 e2e 빌드에는 들어 있고, 첫 화면 예산(`e2e/bundle-budget`)은 그 빌드로 잰다. 지연 묶음이 첫 묶음에만 있던 기능을 직접 import하면 번들러(Rolldown)가 그 기능을 첫 묶음에서 따로 떼어 내 첫 화면 JS가 커진다(home·payment를 import했을 때 약 2.3 kB). 그래서 그런 조각은 라우트 표(`routes.tsx`)가 만들어 props로 넘기고, 합주실 쪽은 미리보기 화면과 가짜 방을 기능 안의 지연 묶음(`rooms/dev/RoomsPreview`)에 두고 `loadRoomsPreview`로 받는다(방 만들기·내 합주실이 지연 묶음이 되면서 rooms 묶음은 어차피 나뉜다 — 합쳐서 재면 줄었다).
 
@@ -309,6 +309,24 @@ UpdateNotice.tsx         화면 아래 알림(components/UpdateBanner) — 띄�
 - **읽어 주기**: 측정의 진행·판정은 늘 있는 `role="status"` 안에 그려 바뀔 때 읽히고 실패는 `role="alert"`(`components/MeasureOutcome` — 루프백과 에코가 같이 쓴다). 스레드 정책 적용 결과는 `aria-live="polite"`이고 입력의 설명으로 이어진다. 저장 상태·진단 결과·업데이트 상태도 status다.
 - **스크롤은 한 곳**: 창은 Dialog 본문, 화면은 화면 전체 — 안쪽에 따로 스크롤되는 곳을 두지 않는다. 합주실 메트로놈의 "지연 측정 열기"는 `#latency-measure`로 스크롤한다(절에 `scroll-margin-top`).
 - **미리보기**(엔진 없이, `features/settings/dev` — 개발·e2e 빌드만): `/dev/shell?screen=audio-settings`(설정 화면) 또는 `/dev/shell?dialog=audio-settings`(창)에 `&audio=ready|web|loading|error|device-missing|testing|measuring|measured|unstable|in-room`, 앱 업데이트는 `&update=up-to-date|available|ready|deferred|downloading|installing|error`(화면 아래 알림은 어느 화면에서나, 설정 화면에서는 앱 업데이트 절도), 에코 측정은 `/dev/shell?dialog=echo&echo=idle|waiting|measured|error`, 모두 `&theme=dark|light`. 개발 서버 절은 미리보기에 넣지 않는다(개발 실행에만 있어야 한다 — `e2e/build-safety`). 기준 이미지 `e2e/audio-settings`(앱 창 800×600·960×600, 휴대폰 390×780).
+
+### 커뮤니티 (`features/community`, UI 개편 3단계 e)
+
+`features/community` 아래에는 옛 CSS가 없다(모두 CSS Modules + `--ui-*`, 기능 전체가 지연 묶음이라 kit은 전체 입구에서 받는다).
+
+```
+Community   ─ useCommunityFeed(거르기·목록·좋아요) → components/CommunityView  인기 게시물 · 악기(ScrollRow) · 태그 필터 · 글 줄(PostRow) · TrendingTags
+PostDetail  ─ usePostDetail · 삭제 확인 열림     → components/PostDetailView  PostArticle · CommentSection(CommentItem) · TrendingTags · DeletePostDialog(kit Dialog)
+CreatePost  ┐                                    → components/PostFormView    제목 · 악기 · 내용 · 태그 · PostImagePicker · 취소/제출
+EditPost    ┘ usePostForm(입력·검사·이미지 올리기) · 저장
+```
+
+- **모양과 동작을 나눈다**: `components/*`는 그리기만 하고 훅이 준 상태(`CommunityFeedState`·`PostDetailState`·`PostFormState`)와 함수를 받는다. 서버 호출·검사·캐시는 그대로 `queries`·`use*` 훅에 있다. 댓글 하나의 고치는 중·답글 쓰는 중·삭제를 묻는 중만 `CommentItem` 자신의 상태다.
+- **글의 줄**(`PostRow`)은 합주실 목록의 줄과 같은 방식이다: 제목(제목이 없으면 본문 요약) 링크 하나가 줄 전체를 덮고(`::after`), 좋아요·태그 버튼은 그 위에 올라와 따로 눌린다. 좋아요(`LikeButton`)는 하트 + 수, 이름은 "좋아요 N", 누른 상태는 `aria-pressed`(하트가 채워진다 — 색만으로 알리지 않는다).
+- **화면을 옮기는 것은 링크**: 글 작성·수정·목록으로·상세의 트렌딩 태그(목록 화면으로). 폼 아래의 "취소"는 다른 폼(방 만들기)과 같이 버튼이다.
+- 악기는 이름표(`Tag`)로만 보인다(옛 화면의 그림 글자는 뺐다). 악기 고르기 줄은 좁은 화면에서 한 줄로 두고 옆으로 민다(`ScrollRow`, 합주실 목록의 장르와 같다).
+- 입력 검사는 옛 화면 그대로다: 제목·내용은 `required`(브라우저 검사), 공백뿐이면 `usePostForm.validate`가 알림창으로, 이미지 형식·크기·5개 한도도 알림창이다(칸 아래에 이유를 보이는 방식으로 바꾸는 것은 후속).
+- 미리보기 `/dev/shell?screen=community&list=ready|empty|loading|error`, `?screen=post&post=ready|loading|error|comments-error|missing&user=guest|member|author&dialog=delete-post`, `?screen=post-create|post-edit&busy=none|saving|uploading`(`&theme=light`). 기준 이미지·배치: `e2e/community-screens`(PC 1200×700·휴대폰 390×780, 다크·라이트), 서버와 주고받는 동작은 `e2e/community`, 손가락 누르기는 `e2e/mobile-layout`(webkit-iphone).
 
 ### 지연 조각 받기 실패
 

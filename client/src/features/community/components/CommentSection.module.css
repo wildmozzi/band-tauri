@@ -1,0 +1,45 @@
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.4;
+}
+
+/* 면 안의 안내는 줄이 아니라 상자다 */
+.notice {
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-md);
+}
+
+.compose {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.submit {
+  align-self: flex-end;
+}
+
+.signIn {
+  margin: 0;
+  padding: 12px;
+  border: 1px dashed var(--ui-edge-strong);
+  border-radius: var(--ui-radius-md);
+  color: var(--ui-text-sub);
+  text-align: center;
+}
+
+.comments {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
