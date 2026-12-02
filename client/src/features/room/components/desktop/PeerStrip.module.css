@@ -6,10 +6,10 @@
 
 .warn {
   color: var(--ui-warn);
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
 }
 
 .bad {
   color: var(--ui-bad);
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
 }

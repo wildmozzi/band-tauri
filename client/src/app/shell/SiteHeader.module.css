@@ -38,7 +38,7 @@
   border-radius: var(--ui-radius-sm);
   color: var(--ui-text);
   font-size: 15px;
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
   letter-spacing: -0.01em;
   text-decoration: none;
 }
@@ -57,7 +57,7 @@
 .edition {
   color: var(--ui-text-faint);
   font-size: var(--ui-fs-sm);
-  font-weight: 400;
+  font-weight: var(--ui-weight-regular);
   letter-spacing: 0;
 }
 
@@ -92,7 +92,7 @@
 .link[aria-current='page'] {
   background: var(--ui-hover);
   color: var(--ui-text);
-  font-weight: 500;
+  font-weight: var(--ui-weight-bold);
 }
 
 .actions {
@@ -189,7 +189,7 @@
 .menuItem[aria-current='page'] {
   background: var(--ui-hover);
   color: var(--ui-text);
-  font-weight: 500;
+  font-weight: var(--ui-weight-bold);
 }
 
 .menuEmail {

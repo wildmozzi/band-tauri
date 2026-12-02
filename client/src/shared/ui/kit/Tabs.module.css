@@ -13,7 +13,7 @@
   background: transparent;
   color: var(--ui-text-sub);
   font-size: var(--ui-fs-md);
-  font-weight: 500;
+  font-weight: var(--ui-weight-regular);
 }
 
 .tab:hover:not(:disabled) {

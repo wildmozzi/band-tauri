@@ -18,7 +18,7 @@
 .name {
   margin: 0;
   font-size: 18px;
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
   line-height: 1.35;
 }
 
@@ -36,7 +36,7 @@
 .title {
   margin: 0;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
 }
 
 .actions {

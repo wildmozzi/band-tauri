@@ -14,7 +14,7 @@
 
 .bpm {
   font-size: 40px;
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
   line-height: 1;
   letter-spacing: -0.02em;
 }

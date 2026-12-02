@@ -10,7 +10,7 @@
   background: var(--ui-track);
   color: var(--ui-text-sub);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
   line-height: 1;
   user-select: none;
   -webkit-user-select: none;

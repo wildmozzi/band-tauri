@@ -16,7 +16,7 @@
   background: var(--ui-sel-bg);
   color: var(--ui-sel-ink);
   font-size: var(--ui-fs-md);
-  font-weight: 500;
+  font-weight: var(--ui-weight-bold);
   line-height: 1.4;
 }
 

@@ -34,7 +34,7 @@
 .title {
   overflow: hidden;
   max-width: 240px;
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -52,7 +52,7 @@
   align-items: center;
   gap: 2px 10px;
   min-width: 0;
-  font-weight: 500;
+  font-weight: var(--ui-weight-regular);
   white-space: nowrap;
 }
 

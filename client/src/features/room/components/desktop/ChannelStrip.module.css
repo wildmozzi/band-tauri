@@ -39,7 +39,7 @@
 
 .name {
   height: 18px;
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
 }
 
 .sub {

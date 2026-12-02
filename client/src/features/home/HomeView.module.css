@@ -22,13 +22,13 @@
   margin: 0 0 8px;
   color: var(--ui-text-faint);
   font-size: var(--ui-fs-md);
-  font-weight: 500;
+  font-weight: var(--ui-weight-regular);
 }
 
 .title {
   margin: 0;
   font-size: 34px;
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
   line-height: 1.25;
   letter-spacing: -0.02em;
 }
@@ -67,7 +67,7 @@
 
 .factTitle {
   font-size: 15px;
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
 }
 
 .factDetail {
@@ -91,7 +91,7 @@
 .featureTitle {
   margin: 4px 0 0;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
   line-height: 1.4;
 }
 
@@ -115,7 +115,7 @@
 .heading {
   margin: 0 0 20px;
   font-size: 20px;
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
   line-height: 1.35;
   letter-spacing: -0.01em;
 }
@@ -137,7 +137,7 @@
 .stepTitle {
   margin: 0 0 6px;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: var(--ui-weight-bold);
   line-height: 1.4;
 }
 

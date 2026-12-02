@@ -399,6 +399,13 @@
 /* 테마와 무관한 크기 */
 :root {
   --ui-font: 'IBM Plex Sans KR', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  /*
+   * 글자 굵기는 둘뿐이다 — 내려받는 글꼴 파일(kit/uiFontFaces.ts)도 이 둘이다(굵기마다 한글 조각을 따로 받는다).
+   * regular: 본문·보조 글(설명, 값, 라벨, 열 머리). bold: 강조가 필요한 것(제목, 항목 이름, 채운 버튼, 고른·지금 항목, 글 속 행동 링크).
+   * 모듈 CSS는 숫자 대신 이 토큰만 쓴다(stylelint). 없는 굵기(500 등)를 적으면 브라우저가 가까운 파일로 몰래 바꿔 그린다
+   */
+  --ui-weight-regular: 400;
+  --ui-weight-bold: 600;
   --ui-fs-sm: 12px;
   --ui-fs-md: 13px;
   --ui-radius-sm: 4px;
