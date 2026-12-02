@@ -4,10 +4,11 @@ import react from '@vitejs/plugin-react'
 import basicSsl from '@vitejs/plugin-basic-ssl'
 import fs from 'fs'
 import { fileURLToPath } from 'url'
-import { bandServerProxy } from './vite/bandServerProxy'
-import { SUPABASE_SLIM_ALIAS, supabaseSlimModules } from './vite/supabaseSlim'
-import { BROWSER_TARGET } from './vite/browserTargets'
-import { uiFonts } from './vite/uiFonts'
+import { bandServerProxy } from './vite/bandServerProxy.ts'
+import { SUPABASE_SLIM_ALIAS, supabaseSlimModules } from './vite/supabaseSlim.ts'
+import { recoverableLazyChunks } from './vite/lazyChunks.ts'
+import { BROWSER_TARGET } from './vite/browserTargets.ts'
+import { uiFonts } from './vite/uiFonts.ts'
 
 // 개발 서버 HTTPS
 // - client/certs/{key,cert}.pem 이 있으면 그 인증서를 사용 (mkcert 권장, README 참고)
@@ -19,7 +20,7 @@ const hasLocalCert = fs.existsSync(keyPath) && fs.existsSync(certPath)
 
 // 개발 실행에서 VITE_*_URL=auto면 앱이 이 개발 서버의 /__band_server/... 로 서버에 붙는다(P1-12b, vite/bandServerProxy)
 const serverDir = fileURLToPath(new URL('../server', import.meta.url))
-const plugins: PluginOption[] = [react(), bandServerProxy(serverDir), uiFonts(), supabaseSlimModules()]
+const plugins: PluginOption[] = [react(), bandServerProxy(serverDir), uiFonts(), supabaseSlimModules(), recoverableLazyChunks()]
 if (!hasLocalCert) plugins.push(basicSsl())
 
 // https://vitejs.dev/config/
@@ -35,6 +36,8 @@ export default defineConfig({
     host: true,  // LAN에서 접근 가능하도록
     port: 5173,
     strictPort: true,  // 5173 사용 중이면 에러 (다른 포트로 안 넘어감)
+    // cargo가 빌드하는 동안 src-tauri/target이 잠겨 감시 오류(EBUSY)가 쏟아진다 — Rust 쪽은 tauri dev가 본다
+    watch: { ignored: ['**/src-tauri/**'] },
     ...(hasLocalCert
       ? { https: { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) } }
       : {}),

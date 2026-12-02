@@ -7,6 +7,7 @@
  * 대화상자는 방에 들어온 뒤 한가할 때 미리 받아 둔다(preloadDialogs) — 누르면 바로 열리고, 그 뒤의 배포·끊김에도 열린다.
  */
 import type { ReactNode } from 'react'
+import { reloadApp } from '../../../../native/reloadApp'
 import { preloadableModule, type PreloadErrorContext } from '../../../../shared/lib/preloadable'
 import { IconButton, LoadFailedNotice } from '../../../../shared/ui/kit/core'
 import { importPerformerMenu, importRecordingsModal, importRequestsPopover, importRoomInfoModal, importRoomSettingsModal } from './lazyImports'
@@ -20,9 +21,9 @@ const performerMenu = preloadableModule(importPerformerMenu)
 
 /** 대화상자를 못 받았을 때: 화면 아래에 뜨는 안내(다시 시도 · 닫기). close는 그 대화상자의 닫기 동작을 props에서 꺼낸다 */
 function dialogFailed<P>(message: string, close: (props: P) => () => void) {
-  return function DialogFailed({ retry, props }: PreloadErrorContext): ReactNode {
+  return function DialogFailed({ retry, repeated, props }: PreloadErrorContext): ReactNode {
     return (
-      <LoadFailedNotice className={styles.floating} onRetry={retry} onClose={close(props as P)}>
+      <LoadFailedNotice className={styles.floating} onRetry={retry} onReload={repeated ? reloadApp : undefined} onClose={close(props as P)}>
         {message}
       </LoadFailedNotice>
     )
@@ -40,15 +41,23 @@ export const RecordingsModal = recordings.component('RecordingsModal', {
   renderError: dialogFailed<Closable>('녹음 목록을 불러오지 못했습니다.', (p) => p.onClose),
 })
 
-/** 방장 도구는 자리가 좁다(머리글, 연주자 카드) — 그 자리에 다시 시도 버튼 하나만 둔다 */
-export const RequestsPopover = requests.component('RequestsPopover', {
-  renderError: ({ retry }) => <IconButton touch icon="warning" aria-label="참여 요청을 불러오지 못했습니다. 다시 시도" onClick={retry} />,
-})
-export const PerformerMenu = performerMenu.component('PerformerMenu', {
-  renderError: ({ retry, props }) => (
-    <IconButton touch icon="warning" aria-label={`${(props as { name: string }).name} 메뉴를 불러오지 못했습니다. 다시 시도`} onClick={retry} />
-  ),
-})
+/**
+ * 방장 도구는 자리가 좁다(머리글, 연주자 카드) — 그 자리에 아이콘 버튼만 둔다: 다시 시도는 늘 있고, 거듭 실패하면 새로고침을 옆에 더한다.
+ * 다시 시도를 새로고침으로 바꾸지 않는다 — 연결이 돌아온 뒤에도 방을 나가야만 도구를 열 수 있게 된다(#278 리뷰 M-1)
+ */
+function toolFailed(what: (props: object) => string) {
+  return function ToolFailed({ retry, repeated, props }: PreloadErrorContext): ReactNode {
+    const failed = `${what(props)} 불러오지 못했습니다.`
+    return (
+      <>
+        <IconButton touch icon="warning" aria-label={`${failed} 다시 시도`} onClick={retry} />
+        {repeated && <IconButton touch icon="refresh" aria-label={`${failed} 새로고침`} onClick={reloadApp} />}
+      </>
+    )
+  }
+}
+export const RequestsPopover = requests.component('RequestsPopover', { renderError: toolFailed(() => '참여 요청을') })
+export const PerformerMenu = performerMenu.component('PerformerMenu', { renderError: toolFailed((props) => `${(props as { name: string }).name} 메뉴를`) })
 
 /** 대화상자 조각을 미리 받아 둔다(실패해도 조용히 — 누를 때 다시 받고, 그때 실패하면 안내가 뜬다) */
 export function preloadDialogs(isHost: boolean): void {

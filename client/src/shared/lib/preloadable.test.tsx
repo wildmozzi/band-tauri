@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 미리 받아 둘 수 있는 지연 모듈 컴포넌트(웹 첫 묶음 축소: 연주자 전용 UI)
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useEffect, useState } from 'react'
+import { startTransition, Suspense, useEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PRELOAD_FAILED_MESSAGE, preloadableModule } from './preloadable'
 
@@ -72,6 +72,44 @@ describe('preloadableModule — 받기 실패·다시 시도 (#221 리뷰 M-1)',
     error.mockRestore()
   })
 
+  it('거듭 실패하면 안내에 repeated로 알린다(조용한 미리 받기도 센다). 한 번 받으면 처음부터 센다', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let fail = true
+    const load = vi.fn(async () => {
+      if (fail) throw new Error('청크 없음')
+      return { Hello }
+    })
+    const m = preloadableModule(load)
+    const Comp = m.component('Hello', { renderError: ({ retry, repeated }) => <button onClick={retry}>{repeated ? '거듭' : '처음'}</button> })
+    const first = render(<Comp name="A" />)
+    fireEvent.click(await screen.findByText('처음'))
+    expect(await screen.findByText('거듭')).toBeTruthy()
+    first.unmount()
+
+    // 새로 열어도 이어서 센다
+    const second = render(<Comp name="B" />)
+    fireEvent.click(await screen.findByText('거듭'))
+    await screen.findByText('거듭')
+    expect(load).toHaveBeenCalledTimes(4)
+    fail = false
+    fireEvent.click(screen.getByText('거듭'))
+    expect(await screen.findByText('안녕 B')).toBeTruthy()
+    second.unmount()
+    error.mockRestore()
+  })
+
+  it('조용한 미리 받기가 실패한 뒤 그릴 때 또 실패하면 처음부터 repeated다', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const m = preloadableModule<{ Hello: typeof Hello }>(async () => {
+      throw new Error('청크 없음')
+    })
+    await m.preload().catch(() => {})
+    const Comp = m.component('Hello', { renderError: ({ repeated }) => <p>{repeated ? '거듭' : '처음'}</p> })
+    render(<Comp name="A" />)
+    expect(await screen.findByText('거듭')).toBeTruthy()
+    error.mockRestore()
+  })
+
   it('지연으로 그린 인스턴스는 받은 뒤 부모가 다시 그려도 리마운트되지 않는다(지역 상태 유지, 리뷰 L-1)', async () => {
     let mounts = 0
     function Counter() {
@@ -93,3 +131,158 @@ describe('preloadableModule — 받기 실패·다시 시도 (#221 리뷰 M-1)',
     expect(mounts).toBe(1)
   })
 })
+
+describe('preloadableModule — 다시 시도 뒤 포커스 (#278 리뷰 L-2)', () => {
+  afterEach(() => cleanup())
+  const Tool = () => <button type="button">도구</button>
+
+  it('또 실패하면 새 안내의 다시 시도 버튼으로 간다(body로 빠지지 않는다)', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const load = vi.fn().mockRejectedValue(new Error('청크 없음'))
+    const Comp = preloadableModule(load as () => Promise<{ Tool: typeof Tool }>).component('Tool')
+    render(<Comp />)
+    const first = await screen.findByRole('button', { name: '다시 시도' })
+    first.focus()
+    fireEvent.click(first)
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+    const again = await screen.findByRole('button', { name: '다시 시도' })
+    expect(again).not.toBe(first)
+    await vi.waitFor(() => expect(document.activeElement).toBe(again))
+    error.mockRestore()
+  })
+
+  it('다시 시도로 열린 조각이 포커스를 가져가지 않으면 조각의 첫 버튼으로 간다', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const load = vi.fn().mockRejectedValueOnce(new Error('청크 없음')).mockResolvedValue({ Tool })
+    const Comp = preloadableModule(load as () => Promise<{ Tool: typeof Tool }>).component('Tool')
+    render(<Comp />)
+    const retry = await screen.findByRole('button', { name: '다시 시도' })
+    retry.focus()
+    fireEvent.click(retry)
+    const tool = await screen.findByRole('button', { name: '도구' })
+    await vi.waitFor(() => expect(document.activeElement).toBe(tool))
+    error.mockRestore()
+  })
+
+  it('다시 시도하면 조각을 연 요소로 포커스를 돌려, 열린 대화상자가 닫힐 때 그리로 돌아갈 수 있게 한다', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const load = vi.fn().mockRejectedValueOnce(new Error('청크 없음')).mockResolvedValue({ Hello })
+    const Comp = preloadableModule(load as () => Promise<{ Hello: typeof Hello }>).component('Hello')
+    function Opener() {
+      const [open, setOpen] = useState(false)
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            열기
+          </button>
+          {open && <Comp name="C" />}
+        </>
+      )
+    }
+    render(<Opener />)
+    const opener = screen.getByRole('button', { name: '열기' })
+    opener.focus()
+    fireEvent.click(opener)
+    const retry = await screen.findByRole('button', { name: '다시 시도' })
+    retry.focus()
+    fireEvent.click(retry)
+    // 받는 동안(조각이 붙기 전)에 이미 연 버튼에 있다 — 대화상자는 열릴 때의 포커스를 기억했다가 닫을 때 돌려준다(useModalFocus)
+    expect(document.activeElement).toBe(opener)
+    expect(await screen.findByText('안녕 C')).toBeTruthy()
+    expect(document.activeElement).toBe(opener)
+    error.mockRestore()
+  })
+})
+
+describe('preloadableModule — 바깥 Suspense를 쓰는 라우트 화면(suspense: false)', () => {
+  afterEach(() => cleanup())
+
+  function Router({ Screen }: { Screen: React.ComponentType<{ name: string }> }) {
+    const [on, setOn] = useState(false)
+    return (
+      <Suspense fallback={null}>
+        <button type="button" onClick={() => startTransition(() => setOn(true))}>
+          가기
+        </button>
+        <button type="button" onClick={() => startTransition(() => setOn(false))}>
+          나가기
+        </button>
+        {on ? <Screen name="X" /> : <p>앞 화면</p>}
+      </Suspense>
+    )
+  }
+
+  it('이동하는 동안 받기에 실패해도 한 번만 받고 그 자리에 안내를 붙인다(받기를 끝없이 새로 시작하지 않는다)', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const load = vi.fn().mockRejectedValue(new Error('청크 없음'))
+    const Screen = preloadableModule(load as () => Promise<{ Hello: typeof Hello }>).component('Hello', {
+      suspense: false,
+      renderError: ({ retry }) => (
+        <button type="button" onClick={retry}>
+          화면 다시 시도
+        </button>
+      ),
+    })
+    render(<Router Screen={Screen} />)
+    fireEvent.click(screen.getByRole('button', { name: '가기' }))
+    expect(await screen.findByRole('button', { name: '화면 다시 시도' })).toBeTruthy()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(load).toHaveBeenCalledTimes(1)
+    error.mockRestore()
+  })
+
+  it('이동하는 동안에는 앞 화면을 그대로 두고, 받으면 바꾼다', async () => {
+    let resolve: (m: { Hello: typeof Hello }) => void = () => {}
+    const load = vi.fn(() => new Promise<{ Hello: typeof Hello }>((r) => (resolve = r)))
+    const Screen = preloadableModule(load).component('Hello', { suspense: false })
+    render(<Router Screen={Screen} />)
+    fireEvent.click(screen.getByRole('button', { name: '가기' }))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.getByText('앞 화면')).toBeTruthy()
+    await act(async () => resolve({ Hello }))
+    expect(await screen.findByText('안녕 X')).toBeTruthy()
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
+  // #278 재리뷰 N-1: 붙을 때 이미 실패한 경계(바깥 Suspense)는 componentDidUpdate가 돌지 않아 실패한 lazy가 남았다
+  it('한 번 실패한 화면을 나갔다 다시 들어오면 새로 받는다(실패를 다시 보이지 않는다)', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const load = vi.fn().mockRejectedValueOnce(new Error('청크 없음')).mockResolvedValue({ Hello })
+    const Screen = preloadableModule(load as () => Promise<{ Hello: typeof Hello }>).component('Hello', {
+      suspense: false,
+      renderError: () => <p role="alert">화면 실패</p>,
+    })
+    render(<Router Screen={Screen} />)
+    fireEvent.click(screen.getByRole('button', { name: '가기' }))
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '나가기' }))
+    expect(await screen.findByText('앞 화면')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '가기' }))
+    expect(await screen.findByText('안녕 X')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(load).toHaveBeenCalledTimes(2)
+    error.mockRestore()
+  })
+  it('라우트 화면에서도 다시 시도가 또 실패하면 새 안내의 다시 시도로 포커스가 간다', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const load = vi.fn().mockRejectedValue(new Error('청크 없음'))
+    const Screen = preloadableModule(load as () => Promise<{ Hello: typeof Hello }>).component('Hello', {
+      suspense: false,
+      renderError: ({ retry }) => (
+        <button type="button" onClick={retry}>
+          화면 다시 시도
+        </button>
+      ),
+    })
+    render(<Router Screen={Screen} />)
+    fireEvent.click(screen.getByRole('button', { name: '가기' }))
+    const first = await screen.findByRole('button', { name: '화면 다시 시도' })
+    first.focus()
+    fireEvent.click(first)
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '화면 다시 시도' })))
+    expect(document.activeElement).not.toBe(first)
+    error.mockRestore()
+  })
+})
+

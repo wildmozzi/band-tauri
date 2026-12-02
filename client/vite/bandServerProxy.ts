@@ -28,7 +28,7 @@ import {
   matchDevServerProxyPath,
   type DevServerTarget,
   type ProxyPolicy,
-} from '../src/shared/lib/devServerTarget'
+} from '../src/shared/lib/devServerTarget.ts'
 
 /** 홉 단위 헤더: 넘기지 않는다(HTTP/2 응답에 넣으면 오류) */
 const HOP_BY_HOP = new Set([

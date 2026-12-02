@@ -222,7 +222,7 @@ RoomHeader      방 이름 · "연주자 n/6, 관람 m명" · (방장) RequestsP
 - **배치**(`SpectatorRoom.module.css`): 폭 769px 이상은 사이트 머리글 아래 남은 높이(`100dvh - var(--ui-nav-height)`, 머리글이 실제 높이로 채운다)에 맞춘 두 칸 — 왼쪽 내용(길면 그 칸만 스크롤), 오른쪽 채팅 360px(1024px 이하 300px). 폭 768px 이하와 높이 540px 이하(가로로 든 휴대폰)는 세로로 쌓고 페이지가 스크롤된다: 채팅 칸은 남은 높이를 쓰되 300px~화면 높이의 70% 안에 묶여 글이 많아도 칸 안에서 스크롤된다(새 글과 입력창이 한 화면). 연주자 한 줄은 폭 768px 이하에서만.
 - **소리 조절은 전체 음량·음소거 하나**(`useRoomMixer`의 master — 미니 플레이어와 같은 값). 방송은 방송 담당 연주자의 믹스 하나라 연주자별 조절이 없다.
 - **듣는 상태**는 `data-testid="broadcast-status"`의 `data-status`(idle·connecting·live·error)로도 드러난다(e2e가 본다).
-- **첫 화면 묶음**: 이 화면은 웹 첫 화면 JS에 실린다. 누를 때만 필요한 것(방 정보·방 설정·녹음 목록 대화상자)과 방장만 쓰는 것(참여 요청 팝업, 연주자 메뉴)은 `spectator/lazyParts`로 쓸 때 받는다(대화상자는 입장 2초 뒤 미리 받는다). **받기 실패는 그 조각에서 끝난다**: `shared/lib/preloadable`의 경계가 잡고 `renderError`로 정한 안내(대화상자는 화면 아래 "불러오지 못했습니다 · 다시 시도 · 닫기", 방장 도구는 그 자리의 다시 시도 버튼)를 보인다 — 방 화면과 세션은 그대로다. `React.lazy`를 경계 없이 쓰지 않는다(조각 하나가 앱 전체를 내린다). `import()`는 `lazyImports.ts`에 모아 시험이 실패를 일으킬 수 있게 했다. 데스크톱 앱 화면 코드(`components/desktop`)를 여기서 import하지 않는다(`e2e/native-split`).
+- **첫 화면 묶음**: 이 화면은 웹 첫 화면 JS에 실린다. 누를 때만 필요한 것(방 정보·방 설정·녹음 목록 대화상자)과 방장만 쓰는 것(참여 요청 팝업, 연주자 메뉴)은 `spectator/lazyParts`로 쓸 때 받는다(대화상자는 입장 2초 뒤 미리 받는다). **받기 실패는 그 조각에서 끝난다**: `shared/lib/preloadable`의 경계가 잡고 `renderError`로 정한 안내(대화상자는 화면 아래 "불러오지 못했습니다 · 다시 시도 · 닫기", 방장 도구는 그 자리의 다시 시도 버튼, 거듭 실패하면 옆에 새로고침 버튼)를 보인다 — 방 화면과 세션은 그대로다. `React.lazy`를 경계 없이 쓰지 않는다(조각 하나가 앱 전체를 내린다). `import()`는 `lazyImports.ts`에 모아 시험이 실패를 일으킬 수 있게 했다. 데스크톱 앱 화면 코드(`components/desktop`)를 여기서 import하지 않는다(`e2e/native-split`).
 - **옛 모양 대화상자**(RoomInfoModal·RoomSettingsModal·RecordingsModal)는 새 화면의 글꼴·글자색을 물려받지 않게 화면 루트 바깥에 그린다(다음 단계에서 새 모양으로 옮긴다).
 - **방장의 새 참여 요청 알림**: 쌓는 배치에서는 머리글(요청 버튼)이 스크롤돼 안 보일 수 있어 화면 위에 고정 알림(`요청 보기`·`알림 닫기`)을 띄운다. 두 칸 배치는 머리글이 늘 보여 띄우지 않는다(CSS). 화면 낭독기 알림은 `RequestsPopover`가 한다.
 - 시안에 있지만 아직 없는 기능(카운트인, 연주자별 레벨 막대·사진)은 넣지 않았다 — `PerformerCard`의 `photoUrl`이 사진 자리다.
@@ -272,10 +272,22 @@ room ───(지연)→ RoomSettingsModal  합주실 안의 방 설정(useRoom
 
 - **입력 하나에 구현 하나**: 세 폼이 같이 고치는 값(제목·설명·장르·인원·태그·악기 구성·참여 방식)의 상태는 `useRoomFields`, 모양은 `form/RoomFields`다. 폼마다 다른 것(검사 시점·저장·비밀번호 방식)만 각자의 훅에 둔다.
 - **두 번째 공개 입구 `form/index.ts`**: `rooms/index.ts`는 첫 화면 묶음이라 폼을 거기서 내보내면 첫 화면 JS에 실린다. 그래서 지연 묶음끼리만 쓰는 입구를 따로 두고 `eslint.config.js`의 `LAZY_ENTRIES`로만 허용한다(첫 화면 묶음 코드에서 import하지 않는다 — `e2e/bundle-budget`이 고유 문자열로 검사).
-- **지연 묶음**(`lazyScreens`): 로그인한 사용자가 목록에 있으면 2초 뒤 미리 받는다. 받는 동안 0.3초가 넘으면 조용한 안내, 받지 못하면 그 자리에 안내와 다시 시도(앱은 그대로). Playwright WebKit은 받지 못한 모듈을 기억해 다시 시도가 듣지 않는다(모든 지연 조각이 같다 — 실기기 Safari는 확인 전).
+- **지연 묶음**(`lazyScreens`): 로그인한 사용자가 목록에 있으면 2초 뒤 미리 받는다. 받는 동안 0.3초가 넘으면 조용한 안내(그 전에는 첫 프레임부터 숨는다), 받지 못하면 그 자리에 안내와 다시 시도(앱은 그대로), 거듭 실패하면 새로고침도 준다. 빌드 쪽 처리는 아래 "지연 조각 받기 실패".
+- **저장하는 동안 그 방의 설정을 다시 열지 않는다**: 열면 저장 전 값으로 시작해, 다시 저장하면 앞의 저장을 되돌린다. 합주실 안 방 설정은 저장이 끝날 때까지 값을 다시 채우지 않고, 내 합주실은 그 방의 설정 버튼을 "저장 중..."으로 막는다(`useSavingRoomIds`). 저장이 끝날 때 목록을 읽고 있었으면 한 번 더 읽는다(옛 값이 덮지 않게).
+- **설명 칸**(`TextArea grow`)은 내용만큼 자라되 화면 절반까지만, 더 길면 칸 안에서 스크롤한다.
 - **내 합주실**은 열 때마다 서버에서 다시 읽는다(`refetchOnMount: 'always'`). 닫으면 구독이 끝난다.
 - **저장하는 동안 닫아도** 저장은 이어진다. 열려 있으면 실패를 대화상자 안에, 닫혔으면 알림창으로 알린다.
 - 기준 이미지·배치·동작: `e2e/room-forms`(PC 1200×700·휴대폰 390×780, 다크·라이트).
+
+### 지연 조각 받기 실패
+
+지연 조각(`shared/lib/preloadable`·`lazyScreens`·`lazyParts`·라우트 화면 `app/routeScreen`)은 받기에 실패해도 다음 시도에 회복해야 한다. vite의 미리 받기 도우미(preload-helper)를 그대로 두면 회복을 막아서, 빌드 플러그인 `client/vite/lazyChunks.ts`가 고친다(앱 빌드·e2e 빌드 같이 — vite를 올려 도우미 모양이 바뀌면 빌드가 실패한다).
+- **JS**: 도우미는 조각과 그 안쪽 묶음 전부를 `<link rel="modulepreload">`로 미리 받은 뒤 `import()`한다. WebKit은 받지 못한 모듈을 기억해 같은 주소의 `import()`를 요청도 하지 않고 거절한다 — 실패한 link 미리 받기든 `import()`가 받다 실패한 안쪽 묶음이든 같고, 새로고침 전까지 풀리지 않는다(Playwright WebKit, `rel="preload"`도 같다 — 실기기 Safari는 확인 전). 안쪽 묶음(kit·form)은 여러 조각이 같이 쓰므로 한 번의 끊김(조용한 미리 받기 포함)이 그 조각들을 모두 막았다. 그래서 Chromium 계열(데스크톱 WebView2·Chrome·Edge·헤드리스 Chrome — 실패를 기억하지 않는다)은 원래대로 modulepreload, 그 밖에서는 `fetch()`로 deps를 모두 받아 보고 하나라도 못 받으면 `import()`를 부르지 않고 실패한다 — 모듈 지도에 실패가 남지 않아 다시 시도가 듣는다. 값: WebKit은 fetch로 받은 것을 모듈 받기에 다시 쓰지 않아(Playwright WebKit) 같은 묶음을 두 번 받는다(측정은 #278 본문). fetch는 됐는데 바로 뒤 `import()`가 받다 끊기는 짧은 틈은 남는다 — 그때는 거듭 실패로 새로고침을 준다. 첫 화면 HTML의 modulepreload는 그대로다. 도우미를 한 번도 고치지 못했거나 도우미의 id가 바뀌면 빌드가 실패한다.
+- **CSS**: 도우미는 시도한 CSS 주소를 기억하고 실패한 `<link>`도 남겨, 다음 시도에서 조각이 CSS 없이 성공해 스타일 없이 그려졌다(안내도 없이). 실패한 CSS는 잊고 link를 지워 다시 받는다 — CSS 실패도 JS처럼 안내와 다시 시도가 된다.
+- **새로고침**: 같은 조각이 거듭 실패하면(`PreloadErrorContext.repeated`, 조용한 미리 받기 실패도 센다) 안내에 새로고침을 함께 준다. 대화상자는 다시 시도 옆에, 좁은 방장 도구는 다시 시도 아이콘 옆에 새로고침 아이콘을 더한다 — **다시 시도를 새로고침으로 바꾸지 않는다**(연결이 돌아와도 방을 나가야만 열 수 있게 된다). 합주실 안이면 먼저 묻는다(`native/reloadApp`).
+- **포커스**: 다시 시도를 누르면 조각을 연 요소로 포커스를 돌려(열린 대화상자가 닫히면 그리로 돌아간다), 또 실패하면 새 안내의 첫 버튼, 열렸는데 포커스를 잃었으면 조각의 첫 버튼으로 옮긴다 — body로 빠지지 않는다.
+- **라우트 화면**: 라우트에 들어갈 때 받는 화면(커뮤니티 4개·녹음·Mix Lab·노래방·프로필·요금제·결제 3개·오디오 설정)과 머리글의 오디오 설정 창은 `app/routeScreen`이 같은 경계로 감싼다 — 못 받으면 앱 틀 안에 안내(앱 전체가 빈 화면이 되지 않는다), 합주실 세션·미니 플레이어는 라우트 밖이라 그대로다. 받는 동안은 App의 Suspense를 쓴다(`suspense: false` — 이동 중 앞 화면 유지). 결제·오디오 설정은 받는 함수(`loadPricing` 등)만 내보내고 경계는 라우트가 붙인다. **새 지연 화면에 `React.lazy`를 경계 없이 쓰지 않는다.**
+- 시험: e2e `lazy-recovery`(chromium·webkit — JS·CSS·안쪽 묶음 실패를 누를 때와 조용한 미리 받기 때, 두 엔진 모두 다시 시도로 회복, 키보드 포커스, 새로고침과 묻기, 받는 동안 안내의 0.3초(애니메이션 시계로), 라우트 화면), `vite/lazyChunks.test.ts`(고친 도우미를 가짜 document·fetch로 직접 돌린다), `shared/lib/preloadable.test.tsx`.
 
 ### 스타일 규칙 (새 화면·옮긴 화면)
 
@@ -338,7 +350,7 @@ room ───(지연)→ RoomSettingsModal  합주실 안의 방 설정(useRoom
 | 전역 CSS 정리 | **완료(P3-2 ③-3)** — App.css: 한 화면 전용 규칙을 화면 폴더 CSS로(home/Home·auth/Auth·rooms/Rooms·RoomCard·CreateRoom·MyRoomsModal·demo-recording/Recording·demo-mixlab/MixLab·settings/audioSettingsPanel·AudioSettingsPage·community/communityFeed·profile/profileDetails·shared/ui/modal), App.css(4,252 → 2136줄)에는 앱 셸·공용·미사용 의심 규칙이 남는다. RoomDetail.css: 한 컴포넌트 전용 규칙을 `room/components/<컴포넌트>.css` 15개로, 컴포넌트 공용·미사용 의심 규칙은 RoomDetail.css(3,323 → 1581줄)에 남김. 같은 선택자 중복 합침, 분리로 순서가 바뀌어 결과가 달라지던 규칙은 문맥 클래스로 고정. 증거: 계산 스타일 스냅샷 diff 0, 데스크톱 전용 연주 UI는 마크업 조각 비교 도구(`client/e2e/tools/markup-styles.tool.ts`) |
 | 결제 CSS 로드 위치 | **완료(P3-2 ③-2)** — 화면 전용 규칙은 각 컴포넌트가 import(`Pricing.css`·`Payment.css`는 지연 청크). 결제 화면 밖에서도 매칭되거나 같은 특이성으로 순서에 기대던 규칙은 `payment/paymentGlobal.css`로 모아 App이 예전 자리에서 import(목록은 파일 머리말·PR #(③-2)). 지연 화면의 `profile/profileGlobal.css`·`demo-karaoke/karaokeGlobal.css`도 같은 방식(routes.tsx가 import, `eslint.config.js` `APP_GLOBAL_CSS`). 전역 CSS 정리 때 소유 화면으로 옮긴다 |
 | 데모 오디오 코드 | **지연 로딩(P3-2 ③-2)** — 데모 단계라 유지. Tone.js·악보(OSMD)는 `/karaoke` 진입 때만 내려받는다(메인 청크에서 빠짐) |
-| 지연 로딩 | **완료(P3-2 ③-2)** — `app/routes.tsx`: 데모 3종·커뮤니티·프로필, `payment/lazyScreens.ts`: 요금제·결제·결제 완료/실패. 합주 경로(홈·방 목록·방 만들기·합주실·설정)는 즉시 로드. 메인 JS 2,045.67 kB → 447.31 kB. 동작 불변은 계산 스타일 스냅샷(`client/e2e/tools`)으로 확인 |
+| 지연 로딩 | **완료(P3-2 ③-2)** — `app/routes.tsx`: 데모 3종·커뮤니티·프로필, `payment/lazyScreens.ts`: 요금제·결제·결제 완료/실패(받기 실패 경계는 `app/routeScreen`, #278). 합주 경로(홈·방 목록·방 만들기·합주실·설정)는 즉시 로드. 메인 JS 2,045.67 kB → 447.31 kB. 동작 불변은 계산 스타일 스냅샷(`client/e2e/tools`)으로 확인 |
 | 큰 컴포넌트 | `MusicRoom.tsx`(760줄), `ScoreDisplay.tsx`(600줄), `AudioSettings.tsx`(520줄), `Community.tsx`(470줄), `Profile.tsx`(430줄), `CreateRoom.tsx`(400줄) — 화면 로직을 훅·순수 함수로 |
 | 쓰이지 않는 코드 | **완료(P3-2 ③-1)** — `features/profile/ProfileCard.tsx`(+css), `shared/ui/icon/*.png` 삭제 |
 | 공유 타입 중복 | **완료(P3-2 ③-1)** — `Room`·`RoomStatus`는 `rooms/roomModel.ts` 한 곳(`roomFilters.ts`는 import), `PaidPlan`은 `payment/planFeatures.ts` 한 곳(`paymentFlow.ts`는 import) |

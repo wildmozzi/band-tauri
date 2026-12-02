@@ -1,9 +1,9 @@
-import { Suspense, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { LATENCY_MEASURE_SECTION_ID, OPEN_AUDIO_SETTINGS_EVENT, OPEN_LATENCY_MEASURE_EVENT } from '../../native/audioSettingsEvents'
 import { profilePhotoOf, useAuth } from '../../features/auth'
-import { AudioSettings } from '../../features/settings'
 import { PlanStatus } from '../../features/payment'
+import { AudioSettingsModal } from '../routeScreen'
 import { SiteHeader } from './SiteHeader'
 import { useCompactHeader } from './useCompactHeader'
 
@@ -53,9 +53,7 @@ export function Navigation({ hidden = false }: { hidden?: boolean }) {
     <>
       {/* 오디오 설정 창은 머리글 바깥에 그린다(머리글을 숨긴 화면에서도 열린다) */}
       {showAudioSettings && (
-        <Suspense fallback={null}>
-          <AudioSettings isModal onClose={() => setShowAudioSettings(false)} />
-        </Suspense>
+        <AudioSettingsModal isModal onClose={() => setShowAudioSettings(false)} />
       )}
 
       {!hidden && (

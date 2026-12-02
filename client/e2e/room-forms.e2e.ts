@@ -177,9 +177,17 @@ test.describe('배치 (미리보기)', () => {
     const innerScroll = () => area.evaluate((el) => el.scrollHeight - el.clientHeight)
     const height = async () => (await area.boundingBox())!.height
     expect(await innerScroll()).toBeLessThanOrEqual(0)
-    await area.fill('긴 설명 '.repeat(100))
+    const initial = await height()
+    // 화면 절반보다 짧은 긴 설명(여러 줄)은 다 보이게 자란다
+    await area.fill('긴 설명 '.repeat(60))
     expect(await innerScroll()).toBeLessThanOrEqual(0)
     const grown = await height()
+    expect(grown).toBeGreaterThan(initial + 100)
+    // 줄바꿈만 가득해도 화면 절반까지만 자라고, 그때는 칸 안에서 스크롤한다
+    await area.fill('\n'.repeat(499))
+    expect(await height()).toBeLessThanOrEqual(PHONE.height / 2 + 1)
+    expect(await height()).toBeGreaterThan(grown)
+    expect(await innerScroll()).toBeGreaterThan(0)
     // 비우면 세 줄 높이까지만 줄어든다
     await area.fill('')
     expect(await height()).toBeLessThan(grown)
@@ -383,11 +391,12 @@ test.describe('내 합주실 (실제 화면)', () => {
 
 test.describe('지연 조각 받기 실패 (실제 화면)', () => {
   test.beforeEach(async ({ mock, consoleErrors }) => {
-    consoleErrors.allow(/Failed to load resource|Importing a module script failed|dynamically imported module|preloadable|The above error/)
+    // WebKit은 import() 전에 fetch로 받아 보다 실패한다(vite/lazyChunks) — 그 TypeError만 더 허용
+    consoleErrors.allow(/Failed to load resource|Importing a module script failed|dynamically imported module|preloadable|The above error|Unable to preload https?:\/\/|^TypeError: (Load failed|Failed to fetch)( @ |$)/)
     await mock.loginAs(ALICE)
   })
 
-  test('내 합주실: 목록은 그대로이고 안내에서 다시 시도하면 열린다(webkit은 닫기까지)', async ({ page, browserName }) => {
+  test('내 합주실: 목록은 그대로이고 안내에서 다시 시도하면 열린다', async ({ page }) => {
     let block = true
     await page.route(/\/assets\/MyRooms-[^/]+\.js$/, (route) => (block ? route.abort() : route.continue()))
     await page.setViewportSize(PHONE)
@@ -399,14 +408,6 @@ test.describe('지연 조각 받기 실패 (실제 화면)', () => {
     block = false
     const retry = page.getByRole('alert').getByRole('button', { name: '다시 시도' })
     await retry.click()
-    if (browserName === 'webkit') {
-      // Playwright WebKit은 받지 못한 모듈을 기억해 같은 주소를 다시 받지 않는다(실기기 Safari는 확인 전) — 안내와 화면이 그대로이고 닫을 수 있는지만 본다
-      await expect(retry).toBeVisible()
-      await expect(roomRow(page, ROCK_ROOM.title)).toBeVisible()
-      await page.getByRole('alert').getByRole('button', { name: '닫기' }).click()
-      await expect(page.getByRole('alert')).toHaveCount(0)
-      return
-    }
     await expect(myRooms(page).getByRole('heading', { level: 3, name: ROCK_ROOM.title })).toBeVisible()
   })
 

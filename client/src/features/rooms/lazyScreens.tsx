@@ -1,8 +1,9 @@
 /**
  * 방 만들기 화면과 내 합주실 대화상자(방 설정 포함) — 로그인해서 누를 때만 쓰므로 첫 화면 묶음에서 뺐다(e2e/bundle-budget).
- * 받지 못해도 앱은 그대로 돈다: shared/lib/preloadable의 경계가 그 자리에서 실패를 잡고 여기서 정한 안내(다시 시도)를 보인다.
+ * 받지 못해도 앱은 그대로 돈다: shared/lib/preloadable의 경계가 그 자리에서 실패를 잡고 여기서 정한 안내(다시 시도, 거듭 실패하면 새로고침)를 보인다.
  * 로그인한 사용자가 목록 화면에 있으면 미리 받아 둔다(preloadRoomScreens) — 누르면 바로 열리고, 그 뒤의 배포·끊김에도 열린다.
  */
+import { reloadApp } from '../../native/reloadApp'
 import { preloadableModule } from '../../shared/lib/preloadable'
 import { LoadFailedNotice, Notice, uiText } from '../../shared/ui/kit/core'
 import { cx } from '../../shared/ui/cx'
@@ -15,12 +16,12 @@ const myRooms = preloadableModule(importMyRooms)
 
 export const CreateRoom = createRoom.component('CreateRoom', {
   fallback: (
-    <p className={cx(uiText, styles.pageLoading)} role="status">
+    <p className={cx(uiText, styles.pageLoading, styles.delayed)} role="status">
       불러오는 중...
     </p>
   ),
-  renderError: ({ retry }) => (
-    <LoadFailedNotice className={styles.page} onRetry={retry}>
+  renderError: ({ retry, repeated }) => (
+    <LoadFailedNotice className={styles.page} onRetry={retry} onReload={repeated ? reloadApp : undefined}>
       방 만들기 화면을 불러오지 못했습니다.
     </LoadFailedNotice>
   ),
@@ -32,8 +33,8 @@ export const MyRooms = myRooms.component('MyRooms', {
       내 합주실을 불러오는 중...
     </Notice>
   ),
-  renderError: ({ retry, props }) => (
-    <LoadFailedNotice className={styles.floating} onRetry={retry} onClose={(props as MyRoomsProps).onClose}>
+  renderError: ({ retry, repeated, props }) => (
+    <LoadFailedNotice className={styles.floating} onRetry={retry} onReload={repeated ? reloadApp : undefined} onClose={(props as MyRoomsProps).onClose}>
       내 합주실을 불러오지 못했습니다.
     </LoadFailedNotice>
   ),

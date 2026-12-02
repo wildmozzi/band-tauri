@@ -23,7 +23,7 @@
  *   사용자 전환(features/auth) 때 상세·공개 목록은 사용자와 무관해 초기화하지 않는다
  */
 import { useEffect } from 'react'
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useMutation, useMutationState, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import type { TablesUpdate } from '../../shared/lib/database.types'
 import { isSupabaseConfigured, supabase } from '../../shared/lib/supabaseClient'
 import { removeQueriesWhenUnobserved } from '../../shared/lib/removeQueriesWhenUnobserved'
@@ -162,15 +162,28 @@ export function useDeleteRoomMutation() {
   })
 }
 
+const UPDATE_ROOM_KEY = [...roomKeys.all, 'update'] as const
+
 export function useUpdateRoomMutation() {
   const qc = useQueryClient()
   return useMutation({
+    mutationKey: UPDATE_ROOM_KEY,
     mutationFn: ({ roomId, userId, update }: { roomId: string; userId: string; update: TablesUpdate<'rooms'> & Partial<MyRoom> }) =>
       roomsApi.updateRoom(roomId, userId, update),
     onSuccess: (_void, { roomId, userId, update }) => {
       patchMyRoomCache(qc, userId, roomId, update)
+      // 저장 전에 시작한 조회가 끝나며 저장 전 값으로 덮지 않게 다시 읽는다
+      if (qc.getQueryState(roomKeys.mine(userId))?.fetchStatus === 'fetching') void qc.invalidateQueries({ queryKey: roomKeys.mine(userId) })
       return qc.invalidateQueries({ queryKey: roomKeys.list() })
     },
+  })
+}
+
+/** 저장하고 있는 방들의 id — 그동안 설정을 다시 열면 저장 전 값으로 시작하므로 열지 않는다 */
+export function useSavingRoomIds(): readonly string[] {
+  return useMutationState({
+    filters: { mutationKey: UPDATE_ROOM_KEY, status: 'pending' },
+    select: (m) => (m.state.variables as { roomId: string }).roomId,
   })
 }
 

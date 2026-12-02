@@ -1594,4 +1594,15 @@ describe('LoadFailedNotice', () => {
     rerender(<LoadFailedNotice onRetry={onRetry}>못 받았습니다.</LoadFailedNotice>)
     expect(screen.queryByRole('button', { name: '닫기' })).toBeNull()
   })
+
+  it('새로고침은 줄 때만 있고 다시 시도와 따로 이어진다', () => {
+    const onRetry = vi.fn()
+    const onReload = vi.fn()
+    const { rerender } = render(<LoadFailedNotice onRetry={onRetry}>못 받았습니다.</LoadFailedNotice>)
+    expect(screen.queryByRole('button', { name: '새로고침' })).toBeNull()
+    rerender(<LoadFailedNotice onRetry={onRetry} onReload={onReload}>못 받았습니다.</LoadFailedNotice>)
+    fireEvent.click(screen.getByRole('button', { name: '새로고침' }))
+    expect(onReload).toHaveBeenCalledTimes(1)
+    expect(onRetry).not.toHaveBeenCalled()
+  })
 })

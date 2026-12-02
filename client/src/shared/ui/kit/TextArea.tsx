@@ -9,7 +9,7 @@ export interface TextAreaProps extends TextareaHTMLAttributes<HTMLTextAreaElemen
   invalid?: boolean
   /** 좁은 화면(폭 768px 이하)에서 글자를 16px로(iOS가 입력칸을 확대하지 않게) */
   touch?: boolean
-  /** 내용만큼 자란다(칸 안에서 스크롤하지 않는다 — 스크롤되는 대화상자 안에 쓴다). rows는 가장 낮은 높이, 지원하지 않는 브라우저에서는 그대로의 높이 */
+  /** 내용만큼 자란다(화면 절반까지 — 스크롤되는 대화상자 안에 쓴다). rows는 가장 낮은 높이, 지원하지 않는 브라우저에서는 그대로의 높이 */
   grow?: boolean
 }
 

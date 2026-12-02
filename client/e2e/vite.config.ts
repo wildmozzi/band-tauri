@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { E2E_VITE_ENV } from './env'
 import { E2E_PORT_ENV, parsePort } from './port'
 import { SUPABASE_SLIM_ALIAS, supabaseSlimModules } from '../vite/supabaseSlim'
+import { recoverableLazyChunks } from '../vite/lazyChunks'
 import { BROWSER_TARGET } from '../vite/browserTargets'
 import { uiFonts } from '../vite/uiFonts'
 
@@ -34,7 +35,7 @@ function previewPort(): number {
 
 export default defineConfig(({ isPreview }) => ({
   root: here('..'),
-  plugins: [react(), uiFonts(), supabaseSlimModules()], // 앱 빌드와 같은 글꼴 처리(vite/uiFonts.ts)·supabase 축소
+  plugins: [react(), uiFonts(), supabaseSlimModules(), recoverableLazyChunks()], // 앱 빌드와 같은 글꼴 처리(vite/uiFonts.ts)·supabase 축소
   resolve: { alias: SUPABASE_SLIM_ALIAS }, // 앱 빌드와 같은 supabase-js 축소(vite/supabaseSlim.ts)
   envDir: here('./no-env'),
   build: {
