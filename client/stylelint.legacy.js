@@ -9,8 +9,6 @@ export const LEGACY_CSS = [
   'src/features/demo-karaoke/Karaoke.css',
   'src/features/demo-karaoke/MusicRoom.css',
   'src/features/demo-karaoke/karaokeGlobal.css',
-  'src/features/demo-mixlab/MixLab.css',
-  'src/features/demo-recording/Recording.css',
   'src/features/payment/Payment.css',
   'src/features/payment/PremiumModal.css',
   'src/features/payment/Pricing.css',

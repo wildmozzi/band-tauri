@@ -95,7 +95,7 @@ const REACT_COMPILER_LEGACY_FILES = {
     'src/native/useNativeSession.ts',
   ],
   // 렌더 중 Math.random·Date.now 호출. 값 생성 시점을 state 초기화·effect로 옮기는 수정이 필요
-  'react-hooks/purity': ['src/features/demo-recording/Recording.tsx', 'src/features/payment/PaymentSuccess.tsx'],
+  'react-hooks/purity': ['src/features/payment/PaymentSuccess.tsx'],
   // state로 든 SVG 요소의 style을 effect에서 직접 바꾼다. ref로 옮기는 수정이 필요
   'react-hooks/immutability': [
     'src/features/demo-karaoke/ScoreDisplay.tsx',
