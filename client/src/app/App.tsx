@@ -12,8 +12,6 @@ import { APP_ROUTES } from './routes'
 import { pageTitleFor } from './pageTitle'
 import { useAppChromeHidden } from '../shared/lib/appChrome'
 import './App.css'
-// 결제 CSS 중 결제 화면 밖에서도 매칭되는 규칙만 전역(App.css 뒤 같은 자리). 결제 화면 전용 규칙은 각 화면이 import한다 (P3-2 ③-2)
-import '../features/payment/paymentGlobal.css'
 
 /** 라우트가 바뀔 때마다 탭 제목을 'IndigoMuse — <화면>'으로 맞춘다 (P3-12 ①) */
 function DocumentTitle() {

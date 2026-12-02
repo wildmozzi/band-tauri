@@ -1,0 +1,304 @@
+/* 요금제 화면: 본문 폭(--ui-page-width) 안에 소개 · 안내 · 카드 셋(좁으면 한 칸) · 비교표 · 자주 묻는 질문 · 시작하기 */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 48px;
+  box-sizing: border-box;
+  max-width: var(--ui-page-width);
+  margin: 0 auto;
+  padding: 48px 20px 72px;
+  color: var(--ui-text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.hero {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.eyebrow {
+  margin: 0 0 8px;
+  color: var(--ui-text-faint);
+  font-size: var(--ui-fs-md);
+  font-weight: var(--ui-weight-regular);
+}
+
+.title {
+  margin: 0;
+  font-size: 30px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.lead {
+  max-width: 620px;
+  margin: 12px 0 0;
+  color: var(--ui-text-sub);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+/* 소개 바로 아래 붙인다(페이지 간격의 반) */
+.notice {
+  margin-top: -24px;
+}
+
+.plans {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 12px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+/* 지금 요금제: 테두리를 강조색으로(글자 "현재 플랜"이 뜻을 전한다 — 색만이 아니다) */
+.card.current {
+  border-color: var(--ui-accent);
+}
+
+.cardHead {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cardTitleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.4;
+}
+
+.subtitle {
+  margin: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-md);
+}
+
+.price {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  margin: 12px 0 0;
+}
+
+.amount {
+  font-size: 30px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.period {
+  color: var(--ui-text-sub);
+}
+
+.features {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 버튼 줄은 카드 아래 끝에 — 카드 높이가 달라도 버튼이 한 줄에 선다 */
+.cardFoot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.select {
+  width: 100%;
+}
+
+.note {
+  margin: 0;
+  color: var(--ui-text-faint);
+  font-size: var(--ui-fs-sm);
+  text-align: center;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.heading {
+  margin: 0;
+  font-size: 20px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+/* 비교표: 넘치면 이 칸 안에서만 옆으로 민다 */
+.tableScroll {
+  overflow-x: auto;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-panel);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--ui-fs-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.colHead,
+.rowHead,
+.cell {
+  padding: 10px 12px;
+  border-top: 1px solid var(--ui-line);
+  text-align: center;
+  vertical-align: middle;
+}
+
+.colHead {
+  border-top: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-weight-bold);
+}
+
+.colHead.featureCol,
+.rowHead {
+  text-align: left;
+}
+
+.rowHead {
+  width: 36%;
+  color: var(--ui-text);
+  font-weight: var(--ui-weight-regular);
+  overflow-wrap: anywhere;
+}
+
+.yes {
+  display: inline-flex;
+  vertical-align: middle;
+  color: var(--ui-accent);
+}
+
+.no {
+  color: var(--ui-text-faint);
+}
+
+/* 보이지 않고 읽히기만 하는 글자 */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.faq {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin: 0;
+}
+
+.faqItem {
+  padding-top: 14px;
+  border-top: 1px solid var(--ui-edge);
+}
+
+.question {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.4;
+}
+
+.answer {
+  margin: 0;
+  color: var(--ui-text-sub);
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  padding-top: 14px;
+  border-top: 1px solid var(--ui-edge);
+}
+
+.stepNumber {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--ui-text-faint);
+  font-size: var(--ui-fs-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.stepTitle {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.4;
+}
+
+.stepText {
+  margin: 0;
+  color: var(--ui-text-sub);
+}
+
+@media (max-width: 900px) {
+  .plans {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .page {
+    gap: 40px;
+    padding: 32px 16px 48px;
+  }
+
+  .title {
+    font-size: 24px;
+  }
+
+  .notice {
+    margin-top: -20px;
+  }
+
+  .colHead,
+  .rowHead,
+  .cell {
+    padding: 8px 6px;
+  }
+
+  .faq,
+  .steps {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+}

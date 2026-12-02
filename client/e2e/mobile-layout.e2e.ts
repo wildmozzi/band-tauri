@@ -1098,3 +1098,45 @@ test.describe('좁은 화면: 노래방 주요 조작을 진짜로 누른다 (UI
     })
   })
 })
+
+test.describe('좁은 화면: 결제 주요 버튼을 진짜로 누른다 (UI 개편 4단계 a)', () => {
+  /** 그 자리를 손가락으로 두드리거나(터치) 마우스를 내렸다 올린다 */
+  async function tapOrPress(page: Page, target: Locator, touch: boolean) {
+    await target.scrollIntoViewIfNeeded()
+    const b = (await target.boundingBox())!
+    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2]
+    if (touch) return page.touchscreen.tap(x, y)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.up()
+  }
+
+  test('요금제 시작하기 → 약관 동의 → 결제 버튼: 주문 한 번, 결제창(스텁)이 서버 주문 값으로 돌아온다', async ({ page, mock, hasTouch }) => {
+    test.setTimeout(60_000)
+    // 결제 완료 화면이 보내는 승인 — 성공으로 답한다
+    mock.api.on('POST /api/payment/confirm', (_call, route) =>
+      route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' }, body: JSON.stringify({ success: true }) }),
+    )
+    await mock.loginAs(ALICE)
+    await page.setViewportSize(PHONES[0])
+    const ways = hasTouch ? [false, true] : [false]
+    for (const touch of ways) {
+      const how = touch ? '터치' : '마우스'
+      await page.goto('/pricing')
+      await expect(page.getByRole('heading', { level: 1, name: '합주의 새로운 경험을 시작하세요' })).toBeVisible()
+      await tapOrPress(page, page.getByRole('button', { name: 'Standard 시작하기' }), touch)
+      await expect(page, `${how}: 요금제 버튼`).toHaveURL(/\/payment\?plan=standard$/)
+
+      const pay = page.getByRole('button', { name: '₩2,900 결제하기' })
+      await expect(pay).toBeDisabled()
+      await tapOrPress(page, page.getByText('이용약관 및 개인정보처리방침에 동의합니다.'), touch)
+      await expect(page.getByRole('checkbox', { name: '이용약관 및 개인정보처리방침에 동의합니다.' }), `${how}: 약관`).toBeChecked()
+      await tapOrPress(page, pay, touch)
+      await expect(page, `${how}: 결제 버튼`).toHaveURL(/\/payment\/success\?planType=standard&paymentKey=pk_e2e_test&orderId=order_e2e_standard_1&amount=2900$/)
+      // 결제 완료 화면(지연 묶음)이 다 뜬 뒤에 다음 차례로 — 받는 도중에 떠나면 WebKit이 받기 실패를 콘솔에 남긴다
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      await page.waitForLoadState('networkidle')
+    }
+    expect(mock.api.callsTo('POST', '/api/payment/orders').map((c) => c.body)).toEqual(ways.map(() => ({ planType: 'standard' })))
+  })
+})

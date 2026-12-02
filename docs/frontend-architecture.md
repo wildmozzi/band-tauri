@@ -229,7 +229,7 @@ RoomHeader      방 이름 · "연주자 n/6, 관람 m명" · (방장) RequestsP
 
 ### 합주실 둘레: 대화상자·안내 띠·입장 전 화면·미니 플레이어 (UI 개편 2단계 C)
 
-`features/room` 아래에는 옛 CSS가 없다(모두 CSS Modules + `--ui-*`). 합주실 옛 CSS에 있던 규칙 가운데 다른 화면(녹음 데모·오디오 설정·프로필·결제·공용 모달)에 걸리던 전역 규칙은 글자 그대로 `app/App.css`(맨 아래 묶음)·`shared/ui/modal.css`·`shared/ui/ui.css`로 옮겼다 — 그 화면을 옮길 때 같이 지운다(녹음 데모의 규칙은 UI 개편 4단계 c에서 지웠다).
+`features/room` 아래에는 옛 CSS가 없다(모두 CSS Modules + `--ui-*`). 합주실 옛 CSS에 있던 규칙 가운데 다른 화면(녹음 데모·오디오 설정·프로필·결제·공용 모달)에 걸리던 전역 규칙은 글자 그대로 `app/App.css`(맨 아래 묶음)·`shared/ui/modal.css`·`shared/ui/ui.css`로 옮겼다 — 그 화면을 옮길 때 같이 지운다(녹음 데모의 규칙은 UI 개편 4단계 c, 결제 화면의 규칙은 4단계 a에서 지웠다 — `App.css`의 그 묶음은 이제 비었다).
 
 - **대화상자**(`components/RoomInfoModal`·`RoomSettingsModal`·`RecordingsModal`·`InstrumentModals`)는 kit `Dialog`를 쓴다: 머리글(제목·닫기), 스크롤되는 본문, 늘 보이는 버튼 줄. 포커스·Esc·Tab 동작은 `shared/ui/useModalFocus`(옛 `Modal`과 같은 훅, 같은 스택 — 둘이 겹쳐도 맨 위 것만 반응). 층은 옛 모달과 같은 1000(미니 플레이어 990 < 대화상자 1000 < 업데이트 알림 1100). 화면 위에 떠 있는 다른 것(웹 방장의 요청 알림)은 대화상자보다 아래에 둔다.
 - **안내 띠**(`ReconnectBanner`·`DeviceNoticeBanner`·`AudioFallbackBanner`)는 kit `Notice` 한 줄이다. 종류는 `data-testid`·`data-kind`·`data-tone`으로 드러난다(e2e가 본다).
@@ -364,6 +364,24 @@ MixLab    ─ useMixLab(트랙 값·프리셋)                          → comp
 - 프리셋 카드는 `aria-pressed` 버튼(체크 표시), 트랙 슬라이더 이름은 "트랙 이름 + 값 이름"(예: "Pocket Drums 볼륨"), 팬은 `aria-valuetext`로 "+2R"·"C"를 읽는다.
 - 미리보기 `/dev/shell?screen=recording&rec=idle|recording|preview|error`(마이크 없이 정해 둔 값), `?screen=mix`(실제 화면 그대로)(`&theme=light`). 기준 이미지·배치·실제 화면의 누르기: `e2e/recording-mix-screens`(가짜 마이크 `e2e/fakeRecorder`), 손가락 누르기는 `e2e/mobile-layout`(webkit-iphone).
 
+### 요금제·결제 (`features/payment`, UI 개편 4단계 a)
+
+`features/payment` 아래에는 옛 CSS가 없다(`Pricing.css`·`Payment.css`·`PremiumModal.css`·전역 `paymentGlobal.css`를 지웠다).
+
+```
+Pricing        ─ 버튼마다 할 일(로그인 화면·결제 화면·무료 변경)       → components/PricingView        카드 셋 · 비교표 · 자주 묻는 질문 · 시작하기
+Payment        ─ 로그인 가드 · 약관 동의 · createOrder → 토스 결제창 → components/CheckoutView       고른 요금제 | 결제 정보 · Checkbox · 결제 버튼
+PaymentSuccess ─ 승인·조회 흐름(paymentFlow) → 보이는 상태 하나       → components/PaymentSuccessView (ResultLayout)
+PaymentFail    ─ 실패 코드 → 문구                                     → components/PaymentFailView    (ResultLayout · SupportContact)
+PremiumModal   ─ 고른 플랜 · 업그레이드가 가는 곳(늘 그려짐, 첫 묶음)  → components/PremiumDialogView  kit Dialog — 열 때 받는다(preloadable)
+```
+
+- **모양과 동작을 나눈다**: 결제 요청의 순서와 값(`createOrder(plan)` → `tossPaymentsService.requestPayment({...})`), 승인·조회(`paymentFlow`), 버튼이 가는 곳은 그대로 화면 컴포넌트(`Pricing`·`Payment`·`PaymentSuccess`·`PaymentFail`·`PremiumModal`)에 있고, `components/*`는 받은 상태와 함수로 그리기만 한다. 버튼 → 요청 연결은 `Pricing.test`·`Payment.test`·`PaymentSuccess.test`·`PaymentFail.test`·`PremiumModal.test`가 고정한다(UI 개편 전 옛 화면에서 먼저 통과시킨 시험).
+- 결제 완료 화면의 상태는 하나의 값(`PaymentSuccessViewState` — no-params·login·confirming·checking·unauthorized·timeout·failed·paid)이다. 고르는 순서는 옛 화면의 if 순서 그대로다.
+- 결과 화면(완료·실패·확인 중·안내)은 `ResultLayout` 하나(표시 아이콘 · h1 · 내용 · 버튼 줄 · 문의). 화면을 옮기는 것은 링크(`ResultLink`), 이 화면에서 할 일(다시 확인하기)은 버튼(`ResultButton`).
+- 프리미엄 안내는 앱 전체가 늘 그리므로 모양(kit `Dialog`)을 열 때 받는다(`shared/lib/preloadable` — 못 받으면 화면 아래 안내·다시 시도). 바로 import하면 kit 전체 입구가 첫 화면 JS에 실린다.
+- 미리보기 `/dev/shell?screen=pricing&plan=free|standard|pro`, `?screen=payment&pay=idle|agreed|processing`, `?screen=payment-success&result=…`, `?screen=payment-fail&fail=info|none`, `?dialog=premium`(`&theme=light`). 결제 기능의 공개 API는 첫 묶음이라 앱 틀 미리보기 묶음이 import하지 않는다 — `routes.tsx`가 미리보기 조각(`loadPaymentPreview`)의 lazy 컴포넌트를 만들어 넘긴다. 기준 이미지·배치·진짜 누르기: `e2e/payment-screens`, 결제 흐름 `e2e/payment-stems`, 손가락 누르기 `e2e/mobile-layout`(webkit-iphone).
+
 ### 지연 조각 받기 실패
 
 지연 조각(`shared/lib/preloadable`·`lazyScreens`·`lazyParts`·라우트 화면 `app/routeScreen`)은 받기에 실패해도 다음 시도에 회복해야 한다. vite의 미리 받기 도우미(preload-helper)를 그대로 두면 회복을 막아서, 빌드 플러그인 `client/vite/lazyChunks.ts`가 고친다(앱 빌드·e2e 빌드 같이 — vite를 올려 도우미 모양이 바뀌면 빌드가 실패한다).
@@ -451,7 +469,7 @@ MixLab    ─ useMixLab(트랙 값·프리셋)                          → comp
 | 항목 | 내용 |
 |---|---|
 | 전역 CSS 정리 | **완료(P3-2 ③-3)** — App.css: 한 화면 전용 규칙을 화면 폴더 CSS로(home/Home·auth/Auth·rooms/Rooms·RoomCard·CreateRoom·MyRoomsModal·demo-recording/Recording·demo-mixlab/MixLab·settings/audioSettingsPanel·AudioSettingsPage·community/communityFeed·profile/profileDetails·shared/ui/modal), App.css(4,252 → 2136줄)에는 앱 셸·공용·미사용 의심 규칙이 남는다. RoomDetail.css: 한 컴포넌트 전용 규칙을 `room/components/<컴포넌트>.css` 15개로, 컴포넌트 공용·미사용 의심 규칙은 RoomDetail.css(3,323 → 1581줄)에 남김. 같은 선택자 중복 합침, 분리로 순서가 바뀌어 결과가 달라지던 규칙은 문맥 클래스로 고정. 증거: 계산 스타일 스냅샷 diff 0, 데스크톱 전용 연주 UI는 마크업 조각 비교 도구(`client/e2e/tools/markup-styles.tool.ts`) |
-| 결제 CSS 로드 위치 | **완료(P3-2 ③-2)** — 화면 전용 규칙은 각 컴포넌트가 import(`Pricing.css`·`Payment.css`는 지연 청크). 결제 화면 밖에서도 매칭되거나 같은 특이성으로 순서에 기대던 규칙은 `payment/paymentGlobal.css`로 모아 App이 예전 자리에서 import(목록은 파일 머리말·PR #(③-2)). (`profile/profileGlobal.css`는 프로필을, `demo-karaoke/karaokeGlobal.css`는 노래방을 옮기며 지움 — `eslint.config.js` `APP_GLOBAL_CSS`). 전역 CSS 정리 때 소유 화면으로 옮긴다 |
+| 결제 CSS 로드 위치 | **완료(P3-2 ③-2, UI 개편 4단계 a)** — 결제 화면은 CSS Modules로 옮겨 옛 `Pricing.css`·`Payment.css`·`payment/paymentGlobal.css`를 지웠다(`profile/profileGlobal.css`는 프로필을, `demo-karaoke/karaokeGlobal.css`는 노래방을 옮기며 지움). 앱 자리에서 import하는 기능 전역 CSS(`eslint.config.js` `APP_GLOBAL_CSS`)는 이제 없다 |
 | 데모 오디오 코드 | **지연 로딩(P3-2 ③-2)** — 데모 단계라 유지. Tone.js·악보(OSMD)는 `/karaoke` 진입 때만 내려받는다(메인 청크에서 빠짐) |
 | 지연 로딩 | **완료(P3-2 ③-2)** — `app/routes.tsx`: 데모 3종·커뮤니티·프로필, `payment/lazyScreens.ts`: 요금제·결제·결제 완료/실패(받기 실패 경계는 `app/routeScreen`, #278). 합주 경로(홈·방 목록·방 만들기·합주실·설정)는 즉시 로드. 메인 JS 2,045.67 kB → 447.31 kB. 동작 불변은 계산 스타일 스냅샷(`client/e2e/tools`)으로 확인 |
 | 큰 컴포넌트 | `MusicRoom.tsx`(760줄), `ScoreDisplay.tsx`(600줄), `AudioSettings.tsx`(520줄), `Community.tsx`(470줄) — 화면 로직을 훅·순수 함수로 |

@@ -1,0 +1,41 @@
+/* 결제 문의 안내: 결과 카드 아래 칸 */
+.support {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ui-line);
+}
+
+.title {
+  margin: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-weight-bold);
+}
+
+.text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.link {
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-sel-ink);
+  text-decoration: underline;
+}
+
+.caution {
+  margin: 0;
+  color: var(--ui-text-faint);
+  font-size: var(--ui-fs-sm);
+}
+
+/* 휴대폰: 글 속 링크도 누르는 자리가 44px */
+@media (max-width: 768px) {
+  .link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--ui-control-touch);
+  }
+}

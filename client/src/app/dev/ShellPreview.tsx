@@ -1,6 +1,8 @@
-import { lazy, Suspense, type ReactNode } from 'react'
+import { lazy, Suspense, type ComponentType, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { loadAuthPreview } from '../../features/auth'
+// 타입만 — 결제 기능(첫 묶음)을 이 묶음에서 import하지 않는다(이유는 ShellPreviewProps)
+import type { PaymentPreviewProps } from '../../features/payment'
 import { loadRoomsPreview } from '../../features/rooms'
 import { loadSettingsPreview } from '../../features/settings'
 import { useHideAppChrome } from '../../shared/lib/appChrome'
@@ -9,8 +11,8 @@ import { AppFrame } from '../shell/AppFrame'
 import { SiteHeader } from '../shell/SiteHeader'
 import { useCompactHeader } from '../shell/useCompactHeader'
 
-const SCREENS = ['home', 'rooms', 'create-room', 'auth', 'profile', 'audio-settings', 'community', 'post', 'post-create', 'post-edit', 'karaoke', 'karaoke-virtual', 'recording', 'mix', 'not-found'] as const
-const DIALOGS = ['none', 'my-rooms', 'room-edit', 'audio-settings', 'echo', 'delete-post'] as const
+const SCREENS = ['home', 'rooms', 'create-room', 'auth', 'profile', 'audio-settings', 'community', 'post', 'post-create', 'post-edit', 'karaoke', 'karaoke-virtual', 'recording', 'mix', 'pricing', 'payment', 'payment-success', 'payment-fail', 'not-found'] as const
+const DIALOGS = ['none', 'my-rooms', 'room-edit', 'audio-settings', 'echo', 'delete-post', 'premium'] as const
 // 오디오 설정 상태 — 값의 뜻은 features/settings/dev/previewState.ts
 const AUDIO = ['ready', 'web', 'loading', 'error', 'device-missing', 'testing', 'measuring', 'measured', 'unstable', 'in-room'] as const
 const UPDATES = ['none', 'up-to-date', 'available', 'ready', 'deferred', 'downloading', 'installing', 'error'] as const
@@ -30,6 +32,11 @@ const HISTORY = ['closed', 'open', 'long'] as const
 const SCORES = ['none', 'midi', 'sheet'] as const
 // 녹음 화면의 상태 — 값의 뜻은 features/demo-recording/dev/RecordingPreview.tsx
 const RECORDINGS = ['idle', 'recording', 'preview', 'error'] as const
+// 결제 화면의 상태 — 값의 뜻은 features/payment/dev/PaymentPreview.tsx
+const PAY = ['idle', 'agreed', 'processing'] as const
+const RESULTS = ['paid', 'no-params', 'login', 'confirming', 'checking', 'unauthorized', 'timeout', 'failed'] as const
+const FAILS = ['info', 'none'] as const
+const PAYMENT_SCREENS = ['pricing', 'payment', 'payment-success', 'payment-fail'] as const
 const THEMES = ['dark', 'light'] as const
 const ACCOUNT = { email: 'doyun@example.com', photoUrl: null }
 const nothing = () => {}
@@ -68,11 +75,14 @@ export interface ShellPreviewProps {
   home: ReactNode
   /** 홈 화면: 로그인한 사용자(내 요금제 카드가 붙는다) */
   homeMember: ReactNode
+  /** 결제 화면 미리보기(지연 — 미리보기 조각만 따로 받는다) */
+  paymentPreview: ComponentType<PaymentPreviewProps>
 }
+
 
 /**
  * 앱 틀 미리보기(/dev/shell — 개발 서버와 e2e 빌드에만 있다). 서버 없이 사이트 머리글·바닥글과 그 안의 화면을 가짜 값으로 그린다.
- * ?screen=home(기본) | rooms | create-room | auth | profile | audio-settings | community | post | post-create | post-edit | karaoke | karaoke-virtual | recording | mix | not-found
+ * ?screen=home(기본) | rooms | create-room | auth | profile | audio-settings | community | post | post-create | post-edit | karaoke | karaoke-virtual | recording | mix | pricing | payment | payment-success | payment-fail | not-found
  * ?user=guest(기본) | member | author — 머리글의 계정 영역, 홈의 내 요금제, 목록의 로그인 안내가 바뀐다(요금제는 무료로 보인다).
  *   글 상세는 member면 댓글을 쓸 수 있고, author면 글과 첫 댓글의 작성자다(수정·삭제)
  * ?list=ready(기본) | empty | loading | error — 합주실 목록과 내 합주실, 커뮤니티 목록의 상태
@@ -90,12 +100,15 @@ export interface ShellPreviewProps {
  *   (알림은 available·ready·deferred·downloading·installing일 때만 뜬다)
  * ?dialog=echo&echo=idle(기본) | waiting | measured | error — 합주실의 에코 측정 대화상자
  * ?screen=recording&rec=idle(기본) | recording | preview | error — 녹음 데모의 상태(마이크 없이 정해 둔 값)
+ * ?screen=pricing — 요금제(?plan=free|standard|pro는 지금 요금제), ?screen=payment&pay=idle(기본) | agreed | processing — 결제(?plan=pro면 Pro, 아니면 Standard),
+ *   ?screen=payment-success&result=paid(기본) | no-params | login | confirming | checking | unauthorized | timeout | failed, ?screen=payment-fail&fail=info(기본) | none,
+ *   ?dialog=premium — 프리미엄 안내 대화상자(버튼은 아무 일도 하지 않는다)
  * ?theme=dark(기본) | light
  * ?app=desktop — 데스크톱 앱 안의 머리글(서비스 이름 옆 "Web" 표시 없음)
  * 실제 앱 틀은 숨기고(appChrome) 테마를 건 컨테이너 안에 같은 틀을 다시 그린다 — 실제 틀은 화면을 다 옮길 때까지 항상 다크다.
  * 머리글의 로그아웃·오디오 설정은 아무 일도 하지 않는다. 창 폭을 900px 아래로 줄이면 좁은 머리글(메뉴 버튼)이 된다.
  */
-export function ShellPreview({ planBadge, home, homeMember }: ShellPreviewProps) {
+export function ShellPreview({ planBadge, home, homeMember, paymentPreview: PaymentPreview }: ShellPreviewProps) {
   const [params] = useSearchParams()
   const pick = <T extends string>(options: readonly T[], key: string): T => options.find((o) => o === params.get(key)) ?? options[0]
   const screen = pick(SCREENS, 'screen')
@@ -140,6 +153,16 @@ export function ShellPreview({ planBadge, home, homeMember }: ShellPreviewProps)
           )}
           {screen === 'recording' && <RecordingPreview state={pick(RECORDINGS, 'rec')} />}
           {screen === 'mix' && <MixLab />}
+          {(PAYMENT_SCREENS.some((s) => s === screen) || dialog === 'premium') && (
+            <PaymentPreview
+              screen={PAYMENT_SCREENS.find((s) => s === screen) ?? null}
+              plan={pick(PLANS, 'plan')}
+              pay={pick(PAY, 'pay')}
+              result={pick(RESULTS, 'result')}
+              fail={pick(FAILS, 'fail')}
+              premium={dialog === 'premium'}
+            />
+          )}
           {screen === 'not-found' && <NotFound />}
           {dialog === 'my-rooms' && <MyRoomsPreview list={list} />}
           {dialog === 'room-edit' && <RoomEditPreview />}
