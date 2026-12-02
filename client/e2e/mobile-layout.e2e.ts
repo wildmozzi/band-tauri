@@ -853,6 +853,8 @@ test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (
       await touch('touchStart', from)
       for (let dx = 10; dx <= 80; dx += 10) await touch('touchMove', from - dx)
       await expect.poll(() => scrollLeft(row)).toBeGreaterThan(30)
+      // 터치로 민 줄이 아직 움직이는 중일 수 있다 — 멈춘 뒤의 자리를 기준으로 삼는다
+      await expect.poll(async () => { const at = await scrollLeft(row); await page.waitForTimeout(50); return (await scrollLeft(row)) - at }).toBe(0)
       const swiped = await scrollLeft(row)
       await fonts.arrive()
       expect(Math.abs((await scrollLeft(row)) - swiped)).toBeLessThanOrEqual(1)

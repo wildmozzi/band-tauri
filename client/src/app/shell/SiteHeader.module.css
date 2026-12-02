@@ -220,8 +220,9 @@
     padding: 0 12px 0 16px;
   }
 
-  /* 구조는 JS(useCompactHeader)가 바꾸지만 창이 줄어든 직후 그 사이 한 번은 넓은 줄이 그려져 가로로 넘친다 — CSS가 같은 기준으로 먼저 숨긴다 */
-  .links {
+  /* 구조는 JS(useCompactHeader)가 바꾸지만 창이 줄어든 직후 그 사이 한 번은 넓은 줄(주 메뉴·계정 항목)이 그려져 가로로 넘친다 — CSS가 같은 기준으로 먼저 숨긴다 */
+  .links,
+  .wideActions {
     display: none;
   }
 }

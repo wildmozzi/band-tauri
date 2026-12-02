@@ -186,7 +186,7 @@ export function SiteHeader({ account, plan, compact, nativeApp = false, onOpenAu
         ) : (
           <>
             {navList}
-            <div className={styles.actions}>
+            <div className={cx(styles.actions, styles.wideActions)}>
               <IconButton touch icon="settings" aria-label="오디오 설정" onClick={onOpenAudioSettings} />
               {!account ? (
                 signIn
