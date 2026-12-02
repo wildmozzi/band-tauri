@@ -1,0 +1,12 @@
+/* 프리미엄 안내를 받지 못했을 때의 안내: 화면 아래 가운데에 떠 있다 */
+.loadFailed {
+  position: fixed;
+  z-index: 1200;
+  right: 16px;
+  bottom: 24px;
+  left: 16px;
+  box-sizing: border-box;
+  max-width: 440px;
+  margin: 0 auto;
+  box-shadow: var(--ui-shadow);
+}

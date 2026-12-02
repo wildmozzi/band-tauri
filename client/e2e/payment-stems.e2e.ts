@@ -1,6 +1,16 @@
+import type { Locator, Page } from '@playwright/test'
 import { ALICE, STEM_HISTORY } from './fixtures'
 import { siteHeader } from './screens'
 import { expect, test } from './test'
+
+/** 마우스를 내렸다 올린다(진짜 누르기) */
+async function press(page: Page, target: Locator) {
+  await target.scrollIntoViewIfNeeded()
+  const box = (await target.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.up()
+}
 
 test.describe('결제', () => {
   test('결제 진입 → 승인 503 → 결제 확인 중 → 주문 조회로 완료', async ({ page, mock, consoleErrors }) => {
@@ -27,15 +37,16 @@ test.describe('결제', () => {
     // 요금제 화면에서 진입 (직접 URL 진입은 아래 테스트)
     await page.goto('/pricing')
     await expect(siteHeader(page).getByText(ALICE.email, { exact: true })).toBeVisible()
-    await page.locator('.standard-button').click()
+    await press(page, page.getByRole('button', { name: 'Standard 시작하기' }))
     await expect(page).toHaveURL(/\/payment\?plan=standard$/)
     await expect(page.getByRole('heading', { name: '결제하기' })).toBeVisible()
-    const pay = page.locator('.payment-submit-btn')
+    const pay = page.getByRole('button', { name: '₩2,900 결제하기' })
     await expect(pay).toBeDisabled()
-    // 사용자가 누르는 체크 표시(label 안)를 누른다 — 실제 체크박스는 시각적으로만 숨김 (P3-12 ⑪)
-    await page.locator('.agreement-checkbox .checkmark').click()
-    await expect(page.locator('.agreement-checkbox input[type=checkbox]')).toBeChecked()
-    await pay.click()
+    // 사용자가 누르는 글자(label)를 누른다 — 실제 체크박스는 보이지 않게 겹쳐 있다 (P3-12 ⑪)
+    const agree = page.getByRole('checkbox', { name: '이용약관 및 개인정보처리방침에 동의합니다.' })
+    await press(page, page.getByText('이용약관 및 개인정보처리방침에 동의합니다.'))
+    await expect(agree).toBeChecked()
+    await press(page, pay)
 
     // 토스 결제창(스텁) → successUrl → 승인 503 → 결제 확인 중
     await expect(page).toHaveURL(/\/payment\/success\?planType=standard&paymentKey=pk_e2e_test&orderId=order_e2e_standard_1&amount=2900/)
@@ -45,7 +56,7 @@ test.describe('결제', () => {
 
     // 조회: processing → paid (폴링 2초 + 4초)
     await expect(page.getByRole('heading', { name: '결제가 완료되었습니다!' })).toBeVisible({ timeout: 15_000 })
-    await expect(page.locator('.payment-info')).toContainText('Standard 플랜')
+    await expect(page.getByRole('main')).toContainText('구독 플랜Standard 플랜')
     expect(await page.evaluate(() => localStorage.getItem('bandspace.payment.checking'))).toBeNull()
 
     // 서버 호출 순서와 본인 확인

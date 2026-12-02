@@ -24,9 +24,8 @@ const OUTSIDE_FEATURES = fs
 const LAZY_ENTRIES = {
   rooms: ['./form/index.ts'],
 }
-// app이 전역 순서를 정해 import하는 기능 CSS(결제 CSS 중 결제 화면 밖에서도 매칭되는 규칙, P3-2 ③-2). 화면별 CSS 정리 때 지운다(문서 9절)
+// app이 전역 순서를 정해 import하는 기능 CSS(그 화면 밖에서도 매칭되는 규칙, P3-2 ③-2). 화면별 CSS 정리 때 지운다(문서 9절)
 const APP_GLOBAL_CSS = {
-  payment: ['./paymentGlobal.css'],
   'demo-karaoke': ['./karaokeGlobal.css'],
 }
 

@@ -1,7 +1,6 @@
 import { useEffect } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
-import { SupportContact } from './SupportContact'
-import './Payment.css'
+import { useSearchParams } from 'react-router-dom'
+import { PaymentFailView } from './components/PaymentFailView'
 
 export function PaymentFail() {
   const [searchParams] = useSearchParams()
@@ -41,70 +40,5 @@ export function PaymentFail() {
     }
   }
 
-  if (!hasFailInfo) {
-    return (
-      <div className="payment-fail-page">
-        <div className="fail-container">
-          <div className="fail-content">
-            <h1>표시할 결제 실패 정보가 없습니다</h1>
-            <p className="fail-message">
-              이 화면은 결제가 실패하거나 취소됐을 때 자동으로 열립니다. 요금제를 다시 보려면 아래 버튼을 눌러 주세요.
-            </p>
-            <div className="action-buttons">
-              <Link to="/pricing" className="primary-action">
-                요금제 보기
-              </Link>
-              <Link to="/" className="secondary-action">
-                홈으로 가기
-              </Link>
-            </div>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className="payment-fail-page">
-      <div className="fail-container">
-        <div className="fail-icon">
-          <div className="error-mark">❌</div>
-        </div>
-        
-        <div className="fail-content">
-          <h1>결제에 실패했습니다</h1>
-          <p className="fail-message">
-            {getErrorMessage()}
-          </p>
-          
-          {orderId && (
-            <div className="order-info">
-              <p className="order-id">주문번호: {orderId}</p>
-            </div>
-          )}
-
-          <div className="fail-details">
-            <h3>💡 해결 방법</h3>
-            <ul>
-              <li>카드 정보를 다시 확인해주세요</li>
-              <li>카드 한도나 잔액을 확인해주세요</li>
-              <li>다른 결제 방법을 시도해보세요</li>
-              <li>문제가 지속되면 고객센터로 문의해주세요</li>
-            </ul>
-          </div>
-
-          <div className="action-buttons">
-            <Link to="/pricing" className="primary-action">
-              다시 시도하기
-            </Link>
-            <Link to="/" className="secondary-action">
-              홈으로 가기
-            </Link>
-          </div>
-
-          <SupportContact />
-        </div>
-      </div>
-    </div>
-  )
+  return <PaymentFailView failure={hasFailInfo ? { message: getErrorMessage(), orderId } : null} />
 }

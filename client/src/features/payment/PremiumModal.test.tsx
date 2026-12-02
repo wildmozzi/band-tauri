@@ -23,8 +23,9 @@ const show = async (requiredPlan: 'standard' | 'pro', isOpen = true) => {
       <Where />
     </MemoryRouter>,
   )
-  // 대화상자 조각을 받을 시간
-  await act(async () => {})
+  // 대화상자 조각(열 때 받는다)을 기다린다
+  if (isOpen) await screen.findByRole('dialog', {}, { timeout: 5_000 })
+  else await act(async () => {})
 }
 const where = () => screen.getByTestId('where').textContent
 const dialog = () => screen.getByRole('dialog', { name: '프리미엄 기능입니다' })

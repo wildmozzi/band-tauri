@@ -1,0 +1,157 @@
+/* 결제 결과: 본문 가운데 카드 하나(읽기 좋은 폭) — 표시 · 제목 · 내용 · 버튼 줄 · 문의 */
+.page {
+  box-sizing: border-box;
+  max-width: 600px;
+  margin: 0 auto;
+  padding: 48px 20px 72px;
+  color: var(--ui-text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* 상태 표시: 둥근 칸 안의 아이콘(완료는 강조색, 실패는 실패색 — 모양도 다르다) */
+.mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--ui-edge);
+  border-radius: 50%;
+  background: var(--ui-raised);
+  color: var(--ui-text-sub);
+}
+
+.mark.ok {
+  border-color: transparent;
+  background: var(--ui-sel-bg);
+  color: var(--ui-sel-ink);
+}
+
+.mark.bad {
+  color: var(--ui-bad-ink);
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  border: 2px solid var(--ui-track);
+  border-top-color: var(--ui-accent);
+  border-radius: 50%;
+  animation: result-spin 1s linear infinite;
+}
+
+@keyframes result-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 3s;
+  }
+}
+
+.title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.emphasis {
+  font-weight: var(--ui-weight-bold);
+}
+
+.text.sub {
+  color: var(--ui-text-sub);
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--ui-line);
+}
+
+.rowLabel {
+  color: var(--ui-text-sub);
+}
+
+.rowValue {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.listGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.listTitle {
+  margin: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-weight-bold);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ui-text-sub);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.action {
+  flex: 1 1 auto;
+}
+
+@media (max-width: 768px) {
+  .page {
+    padding: 24px 16px 48px;
+  }
+
+  .actions {
+    flex-direction: column;
+  }
+}

@@ -45,15 +45,6 @@ body {
   }
 }
 
-.error-message {
-  padding: 12px;
-  background: var(--red-400-a10);
-  border: 1px solid var(--error);
-  border-radius: var(--radius-lg);
-  color: var(--error);
-  font-size: 0.9rem;
-}
-
 .preset-btn:hover {
   border-color: var(--accent);
   background: var(--bg-panel-strong);
@@ -282,38 +273,8 @@ body {
 }
 
 /* ===== 여러 화면이 같이 쓰던 전역 규칙 =====
-   합주실 옛 CSS(features/room/RoomDetail.css, 미니 플레이어 CSS — UI 개편 2단계 C에서 지움)에 있었지만 실제로는 녹음(데모)·오디오 설정·
-   결제 화면에 걸리던 규칙이다. 그 화면들의 모양이 바뀌지 않게 글자 그대로 옮겼다. 각 화면을 새 디자인으로 옮길 때 같이 지운다. */
-.error-message {
-  padding: 12px;
-  background: var(--red-400-a10);
-  border: 1px solid var(--error);
-  border-radius: var(--radius-lg);
-  color: var(--error);
-  font-size: 0.9rem;
-}
-
-.info-row {
-  display: flex;
-  justify-content: space-between;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.info-row:last-of-type {
-  border-bottom: none;
-  margin-bottom: 1.5rem;
-}
-
-.info-row span {
-  color: var(--text-muted);
-  font-size: 0.85rem;
-}
-
-.info-row strong {
-  font-size: 0.85rem;
-}
-
+   합주실 옛 CSS(features/room/RoomDetail.css, 미니 플레이어 CSS — UI 개편 2단계 C에서 지움)에 있었지만 실제로는 녹음(데모)·오디오 설정
+   화면에 걸리던 규칙이다(결제 화면 것은 UI 개편 4단계 a에서 지웠다). 그 화면들의 모양이 바뀌지 않게 글자 그대로 옮겼다. 각 화면을 새 디자인으로 옮길 때 같이 지운다. */
 .recording-actions {
   display: flex;
   gap: 8px;
