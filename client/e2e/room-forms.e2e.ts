@@ -391,7 +391,8 @@ test.describe('내 합주실 (실제 화면)', () => {
 
 test.describe('지연 조각 받기 실패 (실제 화면)', () => {
   test.beforeEach(async ({ mock, consoleErrors }) => {
-    consoleErrors.allow(/Failed to load resource|Importing a module script failed|dynamically imported module|preloadable|The above error/)
+    // WebKit은 import() 전에 fetch로 받아 보다 실패한다(vite/lazyChunks) — 그 TypeError만 더 허용
+    consoleErrors.allow(/Failed to load resource|Importing a module script failed|dynamically imported module|preloadable|The above error|Unable to preload https?:\/\/|^TypeError: (Load failed|Failed to fetch)( @ |$)/)
     await mock.loginAs(ALICE)
   })
 
