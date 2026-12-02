@@ -604,7 +604,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.client == 'true' || needs.changes.outputs.server == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -719,8 +719,9 @@ jobs:
       - name: Typecheck e2e
         timeout-minutes: 3
         run: npm run e2e:typecheck
+      # 색 대비 검사(e2e/contrast, 미리보기 화면 전부 × 다크·라이트)가 들어와 길어졌다 — 2026-12-02 기준 약 15분
       - name: E2E
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: npm run e2e
       # 성공해도 올린다: CI는 retries 1이라 첫 시도 실패 → 재시도 통과(flaky)면 잡이 녹색이다.
       # trace는 실패한 시도만 남으므로(retain-on-failure) flaky 증거가 이 아티팩트에 남는다.
