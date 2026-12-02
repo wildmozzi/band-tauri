@@ -58,6 +58,9 @@ export function Popover({ open, onOpenChange, label, trigger, align = 'start', s
   const id = useId()
   const rootRef = useRef<HTMLSpanElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  // Tab으로 나가 닫을 때 포커스가 가는 곳. blur 중에는 브라우저가 포커스를 아직 옮기지 않아(body) 갈 곳을 잃은 것처럼 보인다 —
+  // 그때 닫히며 버튼으로 되돌리면 Tab이 팝업 밖으로 나가지 못한다
+  const leavingRef = useRef<Node | null>(null)
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (!open || e.key !== 'Escape' || e.nativeEvent.isComposing) return
@@ -66,7 +69,10 @@ export function Popover({ open, onOpenChange, label, trigger, align = 'start', s
   }
   const onBlur = (e: FocusEvent) => {
     const to = e.relatedTarget as Node | null
-    if (open && to && !rootRef.current?.contains(to)) onOpenChange(false)
+    if (open && to && !rootRef.current?.contains(to)) {
+      leavingRef.current = to
+      onOpenChange(false)
+    }
   }
 
   // 열린 채 여는 버튼을 누를 때 포커스를 팝업에 둔다. Safari는 버튼을 눌러도 버튼이 아니라 포커스 가능한 조상에 포커스를 줘서,
@@ -93,6 +99,7 @@ export function Popover({ open, onOpenChange, label, trigger, align = 'start', s
           className={className}
           rootRef={rootRef}
           triggerRef={triggerRef}
+          leavingRef={leavingRef}
           onClose={() => onOpenChange(false)}
         >
           {children}
@@ -110,11 +117,12 @@ interface PopoverPanelProps {
   className?: string
   rootRef: RefObject<HTMLElement>
   triggerRef: RefObject<HTMLButtonElement>
+  leavingRef: { current: Node | null }
   onClose: () => void
   children: ReactNode
 }
 
-function PopoverPanel({ id, label, align, side, className, rootRef, triggerRef, onClose, children }: PopoverPanelProps) {
+function PopoverPanel({ id, label, align, side, className, rootRef, triggerRef, leavingRef, onClose, children }: PopoverPanelProps) {
   const ref = useRef<HTMLDivElement>(null)
   const onCloseRef = useRef(onClose)
   useEffect(() => {
@@ -126,6 +134,7 @@ function PopoverPanel({ id, label, align, side, className, rootRef, triggerRef, 
     const el = ref.current
     const triggerEl = triggerRef.current
     if (!el) return
+    leavingRef.current = null
     if (!el.contains(document.activeElement)) {
       // 안쪽 요소가 autoFocus로 이미 포커스를 가져갔으면 그대로 둔다. StrictMode(개발)는 effect를 한 번 더 돌려
       // 아래 cleanup이 포커스를 버튼으로 옮긴 뒤 다시 들어오므로, 그때 안에 있던 요소로 되돌린다
@@ -136,14 +145,17 @@ function PopoverPanel({ id, label, align, side, className, rootRef, triggerRef, 
       const active = document.activeElement
       const inside = el.contains(active)
       lastInnerFocusRef.current = inside ? (active as HTMLElement) : null
-      if (!inside && !focusLost()) return // 다른 조작 요소로 간 포커스는 빼앗지 않는다
+      const leaving = leavingRef.current
+      leavingRef.current = null
+      // 다른 조작 요소로 간(또는 Tab으로 가는 중인) 포커스는 빼앗지 않는다
+      if (!inside && (!focusLost() || leaving?.isConnected)) return
       triggerEl?.focus({ preventScroll: true })
       // 바깥의 빈 곳을 누르면 이어지는 mousedown이 포커스를 body로 옮긴다 — 다른 조작 요소로 간 게 아니면 되돌린다
       setTimeout(() => {
         if (focusLost()) triggerEl?.focus({ preventScroll: true })
       })
     }
-  }, [triggerRef])
+  }, [triggerRef, leavingRef])
 
   // 가로로 화면 밖이면 안쪽으로 민다(열 때·창 크기·내용 크기가 바뀔 때)
   useLayoutEffect(() => {

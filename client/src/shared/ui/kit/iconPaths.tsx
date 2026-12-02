@@ -20,6 +20,7 @@ export const ICON_PATHS = {
   send: <path d="M17 3 8.5 11.5M17 3l-5 14-3.5-5.5L3 8z" />,
   close: <path d="m5 5 10 10M15 5 5 15" />,
   check: <path d="m4.5 10.5 3.7 3.7 7.3-8" />,
+  menu: <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" />,
   more: <><circle cx="4.5" cy="10" r="1.3" fill="currentColor" stroke="none" /><circle cx="10" cy="10" r="1.3" fill="currentColor" stroke="none" /><circle cx="15.5" cy="10" r="1.3" fill="currentColor" stroke="none" /></>,
   warning: <path d="M10 3.2 2.5 16.5h15zM10 8.2v4M10 14.3v.1" />,
   info: <><circle cx="10" cy="10" r="7" /><path d="M10 9.2v4.3M10 6.6v.1" /></>,

@@ -10,7 +10,8 @@
  */
 import type { Locator, Page } from '@playwright/test'
 import { ALICE, BOB, BOB_COMMENT, GUITAR_POST, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
-import { accountMenuButton, genreButton, mainNav, menuLinks, roomRow, roomRows, signInForm, siteHeader } from './screens'
+import { genreButton, menuButton, menuLinks, openSiteMenu, roomRow, roomRows, signInForm, siteHeader, siteMenu } from './screens'
+import type { MockBackend } from './mocks'
 import { expect, test } from './test'
 
 /** 1×1 PNG (글 작성 이미지 미리보기) */
@@ -336,71 +337,74 @@ test.describe('좁은 화면: 합주실 목록', () => {
     await expect(genreButton(page, '기타')).toBeInViewport({ ratio: 1 })
   })
 
-  test('휴대폰 머리글: 한 줄(56px 이하)이고 메뉴는 그 자리에서 옆으로 민다, 계정 항목은 계정 메뉴에, 폰에서는 상단에 고정하지 않는다', async ({ page, mock }) => {
+  test('휴대폰 머리글: 한 줄(56px 이하)에 서비스 이름과 메뉴 버튼, 메뉴·계정 항목은 메뉴 패널에, 폰에서는 상단에 고정하지 않는다', async ({ page, mock }) => {
     await mock.loginAs(ALICE)
     await page.setViewportSize(PHONES[1])
     await page.goto('/rooms')
     await expect(roomRows(page).first()).toBeVisible()
     const header = siteHeader(page)
-    const links = menuLinks(page)
+    const panel = siteMenu(page)
     const headerHeight = async () => (await header.boundingBox())!.height
     // 예전 머리글은 휴대폰에서 두세 줄(158~227px)이라 합주실 채팅을 화면 밖으로 밀었다
     await eachViewport(page, [...PHONES, { width: 320, height: 640 }], async () => {
       expect(await headerHeight(), '머리글 높이').toBeLessThanOrEqual(56)
       expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
-      await expect(accountMenuButton(page)).toBeInViewport({ ratio: 1 })
-      await expect(header.getByRole('button', { name: '오디오 설정' })).toBeInViewport({ ratio: 1 })
-      // 메뉴 글자가 겹치지 않는다(가로 스크롤)
-      const boxes = await links.evaluateAll(els => els.map(el => el.getBoundingClientRect()).map(r => ({ l: r.left, r: r.right })))
-      expect(boxes).toHaveLength(6)
-      for (let i = 1; i < boxes.length; i++) expect(boxes[i].l, `메뉴 ${i}번 겹침`).toBeGreaterThanOrEqual(boxes[i - 1].r)
-      await expectTouchTargets(links, '메뉴 링크')
-      await expectTouchTargets(header.getByRole('button'), '머리글 버튼(오디오 설정·계정 메뉴)')
+      await expect(menuButton(page)).toBeInViewport({ ratio: 1 })
+      await expect(header.getByRole('link', { name: /^IndigoMuse/ })).toBeInViewport({ ratio: 1 })
+      // 닫힌 줄에는 서비스 이름과 메뉴 버튼뿐이다(메뉴 링크·오디오 설정·계정 항목은 패널에)
+      await expect(header.getByRole('button')).toHaveCount(1)
+      await expect(menuLinks(page)).toHaveCount(0)
+      await expectTouchTargets(header.getByRole('button'), '머리글 버튼(메뉴)')
       await expectTouchTargets(header.getByRole('link', { name: /^IndigoMuse/ }), '서비스 이름')
     })
-    // 지금 화면(합주실)의 메뉴는 보이는 곳에 있고, 잘려 있던 끝의 메뉴도 밀어서 누를 수 있다
-    await page.setViewportSize(PHONES[1])
-    await expect(links.filter({ hasText: '합주실' })).toBeInViewport({ ratio: 1 })
-    for (const hidden of ['커뮤니티', '노래방(데모)']) await expect(links.filter({ hasText: hidden })).not.toBeInViewport({ ratio: 1 })
-    await links.filter({ hasText: '커뮤니티' }).click()
-    await expect(page).toHaveURL(/\/community$/)
-    await expect(links.filter({ hasText: '커뮤니티' })).toBeInViewport({ ratio: 1 })
-    await expect(links.filter({ hasText: '커뮤니티' })).toHaveAttribute('aria-current', 'page')
-    // 화면을 새로 열어도 지금 화면의 메뉴가 보이는 곳으로 밀려 있다(받던 요청이 끝난 뒤에 새로 연다 — WebKit은 끊긴 요청을 오류로 남긴다)
-    await expect(page.getByRole('link', { name: GUITAR_POST.title }).first()).toBeVisible()
-    await page.waitForLoadState('networkidle')
-    await page.reload()
-    await expect(links.filter({ hasText: '커뮤니티' })).toBeInViewport({ ratio: 1 })
 
-    // 계정 항목은 계정 메뉴 안에 있다
-    await expect(header.getByRole('button', { name: '로그아웃' })).toHaveCount(0)
-    await accountMenuButton(page).click()
-    await expect(accountMenuButton(page)).toHaveAttribute('aria-expanded', 'true')
-    await expect(header.getByText(ALICE.email, { exact: true })).toBeVisible()
-    await eachViewport(page, PHONES, async vp => {
-      for (const item of [header.getByRole('link', { name: '프로필' }), header.getByRole('link', { name: '무료 플랜' }), header.getByRole('button', { name: '로그아웃' })]) {
-        await expectTouchTargets(item, '계정 메뉴 항목')
+    // 패널: 메뉴 여섯 곳 · 오디오 설정 · 계정 항목. 모두 44px이고 화면 안이며, 머리글 높이와 페이지는 그대로다(본문 위에 뜬다)
+    await page.setViewportSize(PHONES[1])
+    const firstRow = (await roomRows(page).first().boundingBox())!
+    await openSiteMenu(page)
+    await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'true')
+    await expect(panel.getByText(ALICE.email, { exact: true })).toBeVisible()
+    await expect(menuLinks(page)).toHaveText(['홈', '합주실', '녹음', 'Mix Lab', '커뮤니티', '노래방(데모)'])
+    await expect(menuLinks(page).and(page.locator('[aria-current="page"]'))).toHaveText(['합주실'])
+    await eachViewport(page, [...PHONES, { width: 320, height: 568 }], async (vp) => {
+      const items = [...(await menuLinks(page).all()), panel.getByRole('button', { name: '오디오 설정' }), panel.getByRole('link', { name: '프로필' }), panel.getByRole('link', { name: '무료 플랜' }), panel.getByRole('button', { name: '로그아웃' })]
+      for (const item of items) {
+        await expectTouchTargets(item, '메뉴 패널 항목')
+        await item.scrollIntoViewIfNeeded()
         const box = (await item.boundingBox())!
-        expect(box.x, '계정 메뉴 왼쪽').toBeGreaterThanOrEqual(0)
-        expect(box.x + box.width, '계정 메뉴 오른쪽').toBeLessThanOrEqual(vp.width)
+        expect(box.x, '패널 왼쪽').toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width, '패널 오른쪽').toBeLessThanOrEqual(vp.width)
       }
-      // 계정 메뉴는 머리글 아래에 뜬다 — 머리글 높이(합주실 화면이 쓰는 --ui-nav-height)는 그대로다
-      expect(await headerHeight(), '계정 메뉴를 편 머리글 높이').toBeLessThanOrEqual(56)
+      const p = (await panel.boundingBox())!
+      expect(p.y + p.height, '패널 아래 끝이 화면 안').toBeLessThanOrEqual(vp.height)
+      expect(await headerHeight(), '메뉴를 편 머리글 높이').toBeLessThanOrEqual(56)
       expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
     })
-    await header.getByRole('link', { name: '프로필' }).click()
+    await page.setViewportSize(PHONES[1])
+    expect((await roomRows(page).first().boundingBox())!.y, '패널을 열어도 본문이 밀리지 않는다').toBe(firstRow.y)
+    // 메뉴로 다른 화면에 가면 닫히고, 다시 열면 그 화면이 표시돼 있다
+    await menuLinks(page).filter({ hasText: '커뮤니티' }).click()
+    await expect(page).toHaveURL(/\/community$/)
+    await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false')
+    await expect(panel).toHaveCount(0)
+    // 커뮤니티는 지연 화면이라 주소보다 늦게 그려진다 — 그려지면 그사이 연 메뉴는 닫히므로 그린 뒤에 연다
+    await expect(page.getByRole('link', { name: GUITAR_POST.title }).first()).toBeVisible()
+    await openSiteMenu(page)
+    await expect(menuLinks(page).filter({ hasText: '커뮤니티' })).toHaveAttribute('aria-current', 'page')
+    await panel.getByRole('link', { name: '프로필' }).click()
     await expect(page).toHaveURL(/\/profile$/)
-    await expect(accountMenuButton(page)).toHaveAttribute('aria-expanded', 'false')
+    await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false')
 
     await page.setViewportSize(PHONES[1])
     await expect(header).toHaveCSS('position', 'relative')
     // 태블릿부터는 상단 고정 유지
     await page.setViewportSize({ width: 768, height: 1024 })
     await expect(header).toHaveCSS('position', 'sticky')
-    // 넓은 화면에서는 계정 항목이 머리글 한 줄에 놓이고 계정 메뉴 버튼이 없다
+    // 넓은 화면에서는 메뉴와 계정 항목이 머리글 한 줄에 놓이고 메뉴 버튼이 없다
     await page.setViewportSize({ width: 1024, height: 768 })
-    await expect(accountMenuButton(page)).toHaveCount(0)
+    await expect(menuButton(page)).toHaveCount(0)
     await expect(header.getByRole('button', { name: '로그아웃' })).toBeVisible()
+    await expect(menuLinks(page)).toHaveCount(6)
     expect(await headerHeight(), '넓은 머리글 높이').toBeLessThanOrEqual(56)
     expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
   })
@@ -500,10 +504,10 @@ test.describe('좁은 화면: 커뮤니티 터치 대상 44px (P3-24 후속)', (
     await page.goto('/community/create')
     await expect(page.getByRole('heading', { level: 1, name: '새 게시물 작성' })).toBeVisible()
     await eachViewport(page, NARROW, async () => expectTouchTargets(await mainTargets(page), '글 작성'))
-    // 요금제 이름표는 좁은 머리글에서 계정 메뉴 안에 있다
-    await accountMenuButton(page).click()
+    // 요금제 이름표는 좁은 머리글에서 메뉴 패널 안에 있다
+    await openSiteMenu(page)
     await eachViewport(page, NARROW, async () => expectTouchTargets(siteHeader(page).getByRole('link', { name: '무료 플랜' }), '요금제 이름표'))
-    await accountMenuButton(page).click()
+    await menuButton(page).click()
     await expect(siteHeader(page).getByRole('link', { name: '무료 플랜' })).toHaveCount(0)
     // 태그·이미지를 넣은 뒤에만 나오는 × 버튼(원래 24px, #253 리뷰 L-2)
     await page.getByPlaceholder('태그 입력 후 추가 버튼 클릭').fill('톤')
@@ -535,7 +539,7 @@ test.describe('좁은 화면: 방장 관람자로 내리기 44px (P3-24 후속)'
   })
 })
 
-test.describe('좁은 화면: 옆으로 미는 줄과 계정 메뉴 (#275 리뷰 M-1·M-2)', () => {
+test.describe('좁은 화면: 옆으로 미는 장르 줄과 메뉴 패널 (#275 리뷰 M-1·M-2)', () => {
   /** 줄의 [왼쪽, 오른쪽]에 가려진 것이 있다는 표시 */
   const edges = (row: Locator) => row.evaluate(el => [el.hasAttribute('data-more-start'), el.hasAttribute('data-more-end')])
   /** 항목이 줄의 보이는 폭 안에 온전히 들어와 있는가 */
@@ -545,47 +549,54 @@ test.describe('좁은 화면: 옆으로 미는 줄과 계정 메뉴 (#275 리뷰
     expect(i.x + i.width, `${what} 오른쪽`).toBeLessThanOrEqual(r.x + r.width + 0.5)
   }
 
-  test('주 메뉴: 가려진 쪽 가장자리를 흐려 더 있음을 알리고, 포커스가 간 항목과 화면을 돌린 뒤의 지금 항목을 들여온다', async ({ page }) => {
-    await page.setViewportSize(PHONES[1])
+  test('메뉴 패널: 가로로 든 휴대폰·좁은 태블릿에서도 화면 안에 열리고, 넘치는 항목은 패널 안에서 밀어 누른다', async ({ page, mock }) => {
+    await mock.loginAs(ALICE)
+    await page.setViewportSize({ width: 844, height: 390 })
     await page.goto('/rooms')
     await expect(roomRows(page).first()).toBeVisible()
-    const row = mainNav(page).getByRole('list')
-    const link = (name: string) => menuLinks(page).filter({ hasText: name })
-    // 글자 폭에 따라 우연히 잘려 보이는 것에 기대지 않는다 — 가려진 항목이 있으면 그쪽 끝이 흐려진다
-    for (const width of [360, 390, 412, 480, 600, 320]) {
-      await page.setViewportSize({ width, height: 800 })
-      // 320px은 지금 화면(합주실) 항목을 들이느라 조금 밀려 왼쪽에도 가려진 것이 생긴다 — 그때는 왼쪽도 흐려진다
-      await expect.poll(() => edges(row), { message: `${width}px 가장자리 표시` }).toEqual([width === 320, true])
-      await expectInside(link('합주실'), row, `${width}px 지금 화면 항목`)
-      const mask = await row.evaluate(el => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage)
-      expect(mask, `${width}px 흐림`).toContain('linear-gradient')
+    const panel = siteMenu(page)
+    for (const vp of [{ width: 844, height: 390 }, { width: 568, height: 320 }, { width: 900, height: 700 }, { width: 320, height: 568 }]) {
+      await page.setViewportSize(vp)
+      await openSiteMenu(page)
+      const p = (await panel.boundingBox())!
+      expect(p.x, `${vp.width}×${vp.height} 패널 왼쪽`).toBeGreaterThanOrEqual(0)
+      expect(p.x + p.width, `${vp.width}×${vp.height} 패널 오른쪽`).toBeLessThanOrEqual(vp.width)
+      expect(p.y + p.height, `${vp.width}×${vp.height} 패널 아래`).toBeLessThanOrEqual(vp.height)
+      expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
+      await page.keyboard.press('Escape')
+      await expect(panel).toHaveCount(0)
     }
+    // 가장 낮은 화면(568×320)에서 패널 끝의 로그아웃까지 패널 안에서 밀어 누른다 — 페이지는 움직이지 않는다
+    await page.setViewportSize({ width: 568, height: 320 })
+    await openSiteMenu(page)
+    expect(await panel.evaluate(el => el.scrollHeight > el.clientHeight), '낮은 화면에서는 패널이 스크롤된다').toBe(true)
+    const scrollY = await page.evaluate(() => window.scrollY)
+    const signOut = panel.getByRole('button', { name: '로그아웃' })
+    await signOut.scrollIntoViewIfNeeded()
+    expect(await panel.evaluate(el => el.scrollTop), '패널 안에서 밀었다').toBeGreaterThan(0)
+    expect(await page.evaluate(() => window.scrollY), '페이지는 그대로').toBe(scrollY)
+    await expect(signOut).toBeInViewport({ ratio: 1 })
+    await signOut.click()
+    await expect(page).toHaveURL(/\/$/)
+    await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false')
+  })
 
-    // 일부만 보이던 항목에 포커스가 가면 줄 안으로 들어온다(글자와 포커스 선이 잘리지 않는다)
-    // 키보드로 옮겨 온 포커스만 들여온다(마우스·터치로 누를 때는 밀지 않는다 — 아래 "일부만 보이는 항목 누르기"). 이 시험은 여기까지
-    // 마우스·터치 입력이 없어 포커스가 키보드로 옮겨 온 것으로 본다(WebKit은 Tab이 링크에 가지 않는 것이 기본이라 포커스를 직접 옮긴다)
-    await page.setViewportSize(PHONES[1])
-    await link('Mix Lab').focus()
-    await expectInside(link('Mix Lab'), row, 'Mix Lab')
-    await expect.poll(() => edges(row)).toEqual([true, true])
-    await link('노래방(데모)').focus()
-    await expectInside(link('노래방(데모)'), row, '노래방(데모)')
-    await expect.poll(() => edges(row)).toEqual([true, false])
-    await link('홈').focus()
-    await expectInside(link('홈'), row, '홈')
-    await expect.poll(() => edges(row)).toEqual([false, true])
-
-    // 가로로 들었다가 세로로 돌려도(둘 다 좁은 머리글) 지금 화면의 항목이 보이는 곳에 있다
-    await page.setViewportSize({ width: 844, height: 390 })
-    await link('커뮤니티').click()
-    await expect(page).toHaveURL(/\/community$/)
-    await expect(page.getByRole('link', { name: GUITAR_POST.title }).first()).toBeVisible()
-    await page.setViewportSize({ width: 390, height: 844 })
-    await expect.poll(async () => {
-      const [i, r] = [(await link('커뮤니티').boundingBox())!, (await row.boundingBox())!]
-      return i.x >= r.x - 0.5 && i.x + i.width <= r.x + r.width + 0.5
-    }, { message: '돌린 뒤 지금 화면 항목이 줄 안에 있다' }).toBe(true)
-    expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
+  test('메뉴 패널: 미니 플레이어를 가리지 않는다 — 패널을 연 채 미니 플레이어를 누르면 패널이 닫히고 그 누름이 간다', async ({ page, mock }) => {
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
+    await page.setViewportSize({ width: 390, height: 568 })
+    await page.goto(`/rooms/${ROCK_ROOM.id}`)
+    await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
+    await openSiteMenu(page)
+    await menuLinks(page).filter({ hasText: '홈' }).click()
+    const mini = page.getByRole('region', { name: '미니 플레이어' })
+    await expect(mini).toBeVisible()
+    await openSiteMenu(page)
+    // 패널의 아래 끝은 미니 플레이어 위에서 끝난다(미니 플레이어가 패널 항목을 덮지 않는다)
+    const [p, m] = [(await siteMenu(page).boundingBox())!, (await mini.boundingBox())!]
+    expect(p.y + p.height, '패널 아래 끝').toBeLessThanOrEqual(m.y)
+    await mini.click({ position: { x: 6, y: 6 } }) // 본체(빈 곳)를 눌러 돌아간다
+    await expect(siteMenu(page)).toHaveCount(0)
+    await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
   })
 
   test('장르 고르기: 가려진 쪽 가장자리를 흐리고, 고른 장르는 보이는 곳에 있다', async ({ page }) => {
@@ -606,13 +617,13 @@ test.describe('좁은 화면: 옆으로 미는 줄과 계정 메뉴 (#275 리뷰
     await expect.poll(() => edges(row)).toEqual([false, false])
   })
 
-  test('계정 메뉴: 메뉴의 링크로 다른 화면에 갔다가 뒤로 돌아와도 닫혀 있다', async ({ page, mock }) => {
+  test('메뉴 패널: 계정 항목의 링크로 다른 화면에 갔다가 뒤로 돌아와도 닫혀 있다', async ({ page, mock }) => {
     await mock.loginAs(ALICE)
     await page.setViewportSize(PHONES[0])
     await page.goto('/rooms')
     await expect(roomRows(page).first()).toBeVisible()
     const header = siteHeader(page)
-    await accountMenuButton(page).click()
+    await openSiteMenu(page)
     await header.getByRole('link', { name: '무료 플랜' }).click()
     await expect(page).toHaveURL(/\/pricing$/)
     await expect(page.getByRole('heading', { level: 1, name: '합주의 새로운 경험을 시작하세요' })).toBeVisible()
@@ -620,14 +631,14 @@ test.describe('좁은 화면: 옆으로 미는 줄과 계정 메뉴 (#275 리뷰
     await page.goBack()
     await expect(page).toHaveURL(/\/rooms$/)
     await expect(roomRows(page).first()).toBeVisible()
-    await expect(accountMenuButton(page)).toHaveAttribute('aria-expanded', 'false')
+    await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false')
     await expect(header.getByRole('button', { name: '로그아웃' })).toHaveCount(0)
     // 목록을 가리지 않는다 — 첫 줄을 바로 누를 수 있다
     await expect(roomRows(page).first().getByRole('link')).toBeInViewport()
   })
 })
 
-test.describe('좁은 화면: 일부만 보이는 항목 누르기 (#275 재리뷰 H-1)', () => {
+test.describe('좁은 화면: 실제 누름 (#275 재리뷰 H-1)', () => {
   /** 줄의 오른쪽 끝에 걸쳐 일부만 보이는 항목과, 그 보이는 부분 안의 한 점 */
   async function partlyVisible(row: Locator, items: Locator) {
     const r = (await row.boundingBox())!
@@ -645,22 +656,49 @@ test.describe('좁은 화면: 일부만 보이는 항목 누르기 (#275 재리�
     await page.mouse.down()
     await page.mouse.up()
   }
+  /** 항목 가운데. 메뉴 버튼은 메뉴 조각이 오면 대신 선 버튼에서 진짜 버튼으로 바뀌므로(자리는 같다) 붙어 있는 것을 잴 때까지 다시 잰다 */
+  const centerOf = async (item: Locator) => {
+    let b: Awaited<ReturnType<Locator["boundingBox"]>> = null
+    await expect.poll(async () => (b = await item.boundingBox())).not.toBeNull()
+    return { x: b!.x + b!.width / 2, y: b!.y + b!.height / 2 }
+  }
   const inputs = (hasTouch: boolean | undefined) => (hasTouch ? [false, true] : [false])
 
-  test('주 메뉴: 일부만 보이는 항목을 그 자리에서 누르면 그 화면으로 간다(누르는 사이에 줄이 밀려 누름이 사라지지 않는다)', async ({ page, hasTouch }) => {
+  test('메뉴 패널: 연 바로 그 자리의 항목을 누르면 그 화면으로 간다 — 처음 받는 메뉴도, 다시 연 메뉴도', async ({ page, hasTouch }) => {
     for (const touch of inputs(hasTouch)) {
-      // 이 폭(로그인 전)에서는 커뮤니티가 줄 끝에 걸친다
-      await page.setViewportSize({ width: 460, height: 800 })
+      await page.setViewportSize({ width: 390, height: 780 })
       await page.goto('/rooms')
       await expect(roomRows(page).first()).toBeVisible()
-      const target = await partlyVisible(mainNav(page).getByRole('list'), menuLinks(page))
-      expect(target.name).toBe('커뮤니티')
-      await press(page, target, touch)
-      await expect(page, touch ? '터치' : '마우스').toHaveURL(/\/community$/)
-      await expect(page.getByRole('link', { name: GUITAR_POST.title }).first()).toBeVisible()
-      // 옮겨 간 뒤에는 지금 화면의 항목이 줄 안에 온전히 들어와 있다
-      await expect(target.item).toHaveAttribute('aria-current', 'page')
-      await expect(target.item).toBeInViewport({ ratio: 1 })
+      const how = touch ? '터치' : '마우스'
+      // 메뉴 버튼을 누르고, 패널이 보이자마자(기다림 없이) 지금 자리의 항목을 누른다
+      // 옮겨 간 화면이 그려질 때까지 기다린다(지연 화면은 주소보다 늦게 바뀌고, 바뀌면 그사이 다시 연 메뉴는 닫힌다)
+      const destinations = [
+        ['커뮤니티', /\/community$/, page.getByRole('heading', { level: 1, name: '커뮤니티' })],
+        ['녹음', /\/recording$/, page.getByRole('heading', { level: 1, name: '개인 레코딩 스튜디오' })],
+        ['합주실', /\/rooms$/, roomRows(page).first()],
+      ] as const
+      for (const [name, url, ready] of destinations) {
+        await press(page, await centerOf(menuButton(page)), touch)
+        const link = menuLinks(page).filter({ hasText: new RegExp(`^${name}$`) })
+        await link.waitFor()
+        await press(page, await centerOf(link), touch)
+        await expect(page, `${how}: ${name}`).toHaveURL(url)
+        await expect(ready).toBeVisible()
+        await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false')
+      }
+      // 패널의 다른 항목(오디오 설정·로그인)도 실제 누름으로 동작한다
+      await press(page, await centerOf(menuButton(page)), touch)
+      const settings = siteMenu(page).getByRole('button', { name: '오디오 설정' })
+      await settings.waitFor()
+      await press(page, await centerOf(settings), touch)
+      await expect(page.getByRole('dialog', { name: '오디오 설정' }), how).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('dialog', { name: '오디오 설정' })).toHaveCount(0)
+      await press(page, await centerOf(menuButton(page)), touch)
+      const signIn = siteMenu(page).getByRole('link', { name: '로그인' })
+      await signIn.waitFor()
+      await press(page, await centerOf(signIn), touch)
+      await expect(signInForm(page), how).toBeVisible()
     }
   })
 
@@ -692,9 +730,15 @@ test.describe('좁은 화면: 일부만 보이는 항목 누르기 (#275 재리�
   })
 })
 
+/**
+ * 글꼴이 늦게 올 때의 옆으로 미는 줄. 예전에는 머리글의 주 메뉴로 봤다 — 주 메뉴가 메뉴 패널로 간 뒤(2026-12-02)에는
+ * 같은 kit ScrollRow(useRowScroll)를 쓰는 프로필 탭 줄로 본다(장르 줄은 좁은 화면에서 버튼이 44px로 줄어 글꼴이 와도 자리가 바뀌지 않는다)
+ */
 test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (#277 리뷰 M-1)', () => {
-  const NARROW_MENU = { width: 340, height: 780 }
-  const menuRow = (page: Page) => mainNav(page).getByRole('list')
+  const NARROW_ROW = { width: 340, height: 780 }
+  /** 옆으로 미는 줄(ScrollRow)은 탭 목록을 감싼 요소다 */
+  const genreRow = (page: Page) => page.getByRole('tablist', { name: '프로필 설정' }).locator('xpath=..')
+  const genres = (page: Page) => page.getByRole('tablist', { name: '프로필 설정' }).getByRole('tab')
   const scrollLeft = (row: Locator) => row.evaluate((el) => el.scrollLeft)
   const atEnd = (row: Locator) => row.evaluate((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1)
   const center = async (item: Locator) => {
@@ -702,8 +746,9 @@ test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (
     return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
   }
 
-  /** 글꼴 파일을 붙잡아 두고 화면을 연다. arrive()는 글꼴을 보내고 줄이 다시 놓일 때까지 기다린다 */
-  async function openWithoutFonts(page: Page, path: string, ready: Locator) {
+  /** 글꼴 파일을 붙잡아 두고 프로필 화면을 연다. arrive()는 글꼴을 보내고 줄이 다시 놓일 때까지 기다린다 */
+  async function openWithoutFonts(page: Page, mock: MockBackend) {
+    await mock.loginAs(ALICE)
     let release!: () => void
     const released = new Promise<void>((resolve) => (release = resolve))
     const requested = page.waitForRequest(/[.]woff2$/)
@@ -711,10 +756,10 @@ test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (
       await released
       await route.continue()
     })
-    await page.goto(path)
-    await expect(ready).toBeVisible()
+    await page.goto('/profile')
+    await expect(genres(page).first()).toBeVisible()
     await requested
-    const widths = () => menuRow(page).evaluate((el) => Array.from(el.children).map((c) => c.getBoundingClientRect().width).join())
+    const widths = () => genres(page).evaluateAll((els) => els.map((c) => c.getBoundingClientRect().width).join())
     return {
       arrive: async () => {
         const before = await widths()
@@ -727,7 +772,7 @@ test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (
   }
   /** 사용자가 줄을 끝까지 민다. 휴대폰 흉내(webkit-iphone)에는 휠이 없어 스크롤만 일으킨다 */
   async function swipeToEnd(page: Page, hasTouch: boolean | undefined) {
-    const row = menuRow(page)
+    const row = genreRow(page)
     if (hasTouch) await row.evaluate((el) => (el.scrollLeft = el.scrollWidth))
     else {
       const at = await center(row)
@@ -737,59 +782,68 @@ test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (
     await expect.poll(() => atEnd(row)).toBe(true)
     await page.waitForTimeout(100)
   }
+  /** 키보드로 줄 끝의 탭을 고른다(누르거나 밀지 않았다 — 줄은 "건드리지 않은" 채다) */
+  async function pickLastByKeyboard(page: Page) {
+    await genres(page).first().focus()
+    await page.keyboard.press('End')
+    await page.keyboard.press('Enter')
+    await expect(genres(page).last()).toHaveAttribute('aria-selected', 'true')
+  }
 
-  test('사용자가 민 줄은 글꼴이 와도 고른 항목으로 되돌아가지 않는다', async ({ page, hasTouch }) => {
-    await page.setViewportSize(NARROW_MENU)
-    const fonts = await openWithoutFonts(page, '/rooms', roomRows(page).first())
+  test('사용자가 민 줄은 글꼴이 와도 고른 항목으로 되돌아가지 않는다', async ({ page, mock, hasTouch }) => {
+    await page.setViewportSize(NARROW_ROW)
+    const fonts = await openWithoutFonts(page, mock)
     await swipeToEnd(page, hasTouch)
     await fonts.arrive()
-    expect(await scrollLeft(menuRow(page))).toBeGreaterThan(100)
-    await expect(menuLinks(page).last()).toBeInViewport({ ratio: 1 })
+    expect(await scrollLeft(genreRow(page))).toBeGreaterThan(100)
+    await expect(genres(page).last()).toBeInViewport({ ratio: 1 })
   })
 
-  test('누르고 있는 사이 글꼴이 와도 줄이 움직이지 않아 그 항목이 눌린다', async ({ page, hasTouch }) => {
-    await page.setViewportSize(NARROW_MENU)
-    const fonts = await openWithoutFonts(page, '/rooms', roomRows(page).first())
+  test('누르고 있는 사이 글꼴이 와도 줄이 움직이지 않아 그 항목이 눌린다', async ({ page, mock, hasTouch }) => {
+    await page.setViewportSize(NARROW_ROW)
+    const fonts = await openWithoutFonts(page, mock)
     await swipeToEnd(page, hasTouch)
-    const at = await center(menuLinks(page).last())
+    const at = await center(genres(page).last())
     await page.mouse.move(at.x, at.y)
     await page.mouse.down()
     await fonts.arrive()
     await page.mouse.up()
-    await expect(page).toHaveURL(/[/]karaoke$/)
+    await expect(genres(page).last()).toHaveAttribute('aria-selected', 'true')
   })
 
-  test('밀지 않고 누르고 있는 사이 글꼴이 와도 줄이 움직이지 않는다', async ({ page }) => {
-    // 고른 항목(커뮤니티)이 줄 끝쪽이라 글꼴이 오면 다시 들여올 거리가 생기는 화면
-    await page.setViewportSize(NARROW_MENU)
-    const fonts = await openWithoutFonts(page, '/community', page.getByRole('link', { name: GUITAR_POST.title }).first())
-    const before = await scrollLeft(menuRow(page))
+  test('밀지 않고 누르고 있는 사이 글꼴이 와도 줄이 움직이지 않는다', async ({ page, mock }) => {
+    // 고른 항목(줄 끝쪽)을 들여오느라 밀려 있어 글꼴이 오면 다시 들여올 거리가 생기는 줄
+    await page.setViewportSize(NARROW_ROW)
+    const fonts = await openWithoutFonts(page, mock)
+    await pickLastByKeyboard(page)
+    const before = await scrollLeft(genreRow(page))
     expect(before).toBeGreaterThan(0)
-    const current = menuRow(page).locator('[aria-current="page"]')
+    const current = genreRow(page).locator('[aria-selected="true"]')
     const at = await center(current)
     await page.mouse.move(at.x, at.y)
     await page.mouse.down()
     await fonts.arrive()
     // 내용이 좁아져 브라우저가 끝에 맞춘 만큼은 움직인다(우리가 민 것이 아니다)
-    const max = await menuRow(page).evaluate((el) => el.scrollWidth - el.clientWidth)
-    expect(Math.abs((await scrollLeft(menuRow(page))) - Math.min(before, max))).toBeLessThanOrEqual(1)
+    const max = await genreRow(page).evaluate((el) => el.scrollWidth - el.clientWidth)
+    expect(Math.abs((await scrollLeft(genreRow(page))) - Math.min(before, max))).toBeLessThanOrEqual(1)
     await page.mouse.up()
   })
 
-  test('건드리지 않은 줄은 글꼴이 온 뒤에도 고른 항목이 온전히 보인다', async ({ page }) => {
-    await page.setViewportSize(NARROW_MENU)
-    const fonts = await openWithoutFonts(page, '/community', page.getByRole('link', { name: GUITAR_POST.title }).first())
+  test('건드리지 않은 줄은 글꼴이 온 뒤에도 고른 항목이 온전히 보인다', async ({ page, mock }) => {
+    await page.setViewportSize(NARROW_ROW)
+    const fonts = await openWithoutFonts(page, mock)
+    await pickLastByKeyboard(page)
     await fonts.arrive()
-    await expect(menuRow(page).locator('[aria-current="page"]')).toBeInViewport({ ratio: 1 })
+    await expect(genreRow(page).locator('[aria-selected="true"]')).toBeInViewport({ ratio: 1 })
   })
 
   test.describe('손가락 (chromium — 진짜 터치 이벤트)', () => {
     test.use({ hasTouch: true })
-    test('손가락으로 밀고 떼지 않은 채 글꼴이 와도, 뗀 뒤에도 줄은 민 자리에 있다', async ({ page, browserName }) => {
+    test('손가락으로 밀고 떼지 않은 채 글꼴이 와도, 뗀 뒤에도 줄은 민 자리에 있다', async ({ page, mock, browserName }) => {
       test.skip(browserName !== 'chromium', '터치를 누른 채 두는 것은 chromium만(CDP)')
-      await page.setViewportSize(NARROW_MENU)
-      const fonts = await openWithoutFonts(page, '/rooms', roomRows(page).first())
-      const row = menuRow(page)
+      await page.setViewportSize(NARROW_ROW)
+      const fonts = await openWithoutFonts(page, mock)
+      const row = genreRow(page)
       const box = (await row.boundingBox())!
       const cdp = await page.context().newCDPSession(page)
       const y = box.y + box.height / 2
@@ -810,41 +864,43 @@ test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (
   })
 })
 
-test.describe('좁은 화면: 계정 메뉴의 포커스 (#275 재리뷰 M-5·L-9)', () => {
-  test('Tab으로 계정 메뉴를 지나가면 메뉴가 닫히고 포커스는 다음 자리로 간다 — 계정 메뉴 버튼으로 되돌아오지 않는다', async ({ page, mock }) => {
+test.describe('좁은 화면: 메뉴 패널의 포커스 (#275 재리뷰 M-5·L-9)', () => {
+  test('Tab으로 메뉴 패널을 지나가면 패널이 닫히고 포커스는 다음 자리로 간다 — 메뉴 버튼으로 되돌아오지 않는다', async ({ page, mock }) => {
     await mock.loginAs(ALICE)
     await page.setViewportSize(PHONES[0])
     await page.goto('/rooms')
     await expect(roomRows(page).first()).toBeVisible()
     const header = siteHeader(page)
-    await accountMenuButton(page).click()
+    await openSiteMenu(page)
     const signOut = header.getByRole('button', { name: '로그아웃' })
     await signOut.focus()
     await page.keyboard.press('Tab')
     await expect(signOut).toHaveCount(0)
-    await expect(accountMenuButton(page)).toHaveAttribute('aria-expanded', 'false')
+    await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false')
     // 머리글 다음의 첫 조작 요소(목록 화면의 '내 합주실')에 가 있다
     await expect(page.getByRole('button', { name: '내 합주실' })).toBeFocused()
     await page.keyboard.press('Tab')
     await expect(page.getByRole('button', { name: '새 합주실 만들기' })).toBeFocused()
   })
 
-  test('Esc로 닫으면 계정 메뉴 버튼으로 돌아오고, 프로필 화면에서 프로필을 골라도 닫힌다', async ({ page, mock }) => {
+  test('열면 포커스가 패널로 가고, Esc로 닫으면 메뉴 버튼으로 돌아오며, 프로필 화면에서 프로필을 골라도 닫힌다', async ({ page, mock }) => {
     await mock.loginAs(ALICE)
     await page.setViewportSize(PHONES[0])
     await page.goto('/profile')
     await expect(page.getByRole('heading', { name: '프로필 설정' })).toBeVisible()
     const header = siteHeader(page)
-    await accountMenuButton(page).click()
+    await menuButton(page).focus()
+    await page.keyboard.press('Enter')
+    await expect(siteMenu(page)).toBeFocused()
     await header.getByRole('button', { name: '로그아웃' }).focus()
     await page.keyboard.press('Escape')
-    await expect(accountMenuButton(page)).toHaveAttribute('aria-expanded', 'false')
-    await expect(accountMenuButton(page)).toBeFocused()
+    await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false')
+    await expect(menuButton(page)).toBeFocused()
 
-    await accountMenuButton(page).click()
+    await openSiteMenu(page)
     await header.getByRole('link', { name: '프로필' }).click()
     await expect(page).toHaveURL(/\/profile$/)
-    await expect(accountMenuButton(page)).toHaveAttribute('aria-expanded', 'false')
+    await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false')
     await expect(header.getByRole('button', { name: '로그아웃' })).toHaveCount(0)
   })
 })

@@ -9,6 +9,7 @@ import { ALICE, BOB, JAZZ_ROOM, POP_ROOM, PRIVATE_ROOM, REMOTE_PERFORMER, ROCK_R
 import type { MockBackend } from './mocks'
 import { installFakeTauri, tauriCallArgs, tauriCalls } from './mocks/tauri'
 import { negotiate, trackViewerCloses, viewerCloses } from './mocks/viewerRtc'
+import { openSiteMenu } from './screens'
 import { expect, test } from './test'
 
 const mini = (page: Page) => page.getByRole('region', { name: '미니 플레이어' })
@@ -719,8 +720,10 @@ test.describe('미니 플레이어: 다른 UI와 겹침', () => {
   test('모달이 열리면 모달 아래에 있다 (버튼이 모달 위로 올라오지 않는다)', async ({ page, mock }) => {
     await page.setViewportSize({ width: 390, height: 700 })
     await enterRoom(page, mock)
+    await openSiteMenu(page) // 좁은 머리글: 메뉴 링크·오디오 설정은 메뉴 패널 안에 있다
     await goHome(page)
     const box = (await miniButton(page, '합주실 나가기').boundingBox())!
+    await openSiteMenu(page)
     await page.getByRole('button', { name: '오디오 설정', exact: true }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
     const topIsMini = await page.evaluate(
