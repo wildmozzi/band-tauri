@@ -9,6 +9,8 @@ export interface SelectOption<Value extends string> {
   label: string
   /** 마우스 도움말(고른 값의 설명) */
   title?: string
+  /** 고를 수 없는 선택지(지금 값으로 보일 수는 있다) */
+  disabled?: boolean
 }
 
 export interface SelectProps<Value extends string> extends Omit<SelectHTMLAttributes<HTMLSelectElement>, 'value' | 'onChange' | 'size' | 'multiple'> {
@@ -40,7 +42,7 @@ export function Select<Value extends string>({ label, value, onChange, options, 
       {...rest}
     >
       {options.map((o) => (
-        <option key={o.value} value={o.value} title={o.title}>
+        <option key={o.value} value={o.value} title={o.title} disabled={o.disabled}>
           {o.label}
         </option>
       ))}

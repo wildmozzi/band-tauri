@@ -4,15 +4,14 @@ import {
   P_CORE_MODE_OPTIONS,
   THREAD_POLICY_OPTIONS,
   isWindowsUserAgent,
+  threadPolicyRows,
   threadPolicyStatus,
   formatTestDevice,
   formatTestLatency,
   formatTestResampler,
   inputChannelOptions,
-  isClipping,
-  levelPercent,
+  measureFileName,
   parseChannels,
-  parseJitterMs,
   payloadAllowed,
   peerLabel,
   resampleQualityHint,
@@ -22,15 +21,9 @@ import {
 import { isPayloadAllowed } from '../../native/engineConfig'
 
 describe('audioSettingsView', () => {
-  it('levelPercent: 0~100으로 자른다', () => {
-    expect(levelPercent(0.5)).toBe(50)
-    expect(levelPercent(-1)).toBe(0)
-    expect(levelPercent(2)).toBe(100)
-  })
-
-  it('isClipping: 90% 초과만 클립', () => {
-    expect(isClipping(90)).toBe(false)
-    expect(isClipping(90.1)).toBe(true)
+  it('measureFileName: 종류와 측정 시각(초까지)', () => {
+    expect(measureFileName('loopback', '2026-11-10T12:00:00.123Z')).toBe('loopback-2026-11-10-12-00-00.txt')
+    expect(measureFileName('echo', '2026-11-10T01:02:03.000Z')).toBe('echo-2026-11-10-01-02-03.txt')
   })
 
   it('inputChannelOptions: 모르면 2채널, 최소 1채널', () => {
@@ -46,13 +39,6 @@ describe('audioSettingsView', () => {
     }
     expect(payloadAllowed(config, { codec: 'opus' })).toBe(isPayloadAllowed('opus', 2, 5, 128000))
     expect(payloadAllowed(config, {})).toBe(isPayloadAllowed('pcm16', 2, 5, 128000))
-  })
-
-  it('parseJitterMs: 빈 값·숫자 아님·음수는 0', () => {
-    expect(parseJitterMs('40')).toBe(40)
-    expect(parseJitterMs('')).toBe(0)
-    expect(parseJitterMs('abc')).toBe(0)
-    expect(parseJitterMs('-5')).toBe(0)
   })
 
   it('parseChannels: 2만 스테레오', () => {
@@ -299,5 +285,30 @@ describe('스레드 정책 적용 결과 한 줄(#245 재리뷰 L2)', () => {
   })
   it('P 코어 항목 라벨은 방식을 가리지 않는 말("두기") — 방식 이름은 선택지(P_CORE_MODE_OPTIONS)가 말한다', () => {
     expect(THREAD_POLICY_OPTIONS[1].label).toBe('엔진 스레드를 고성능 코어에 두기')
+  })
+})
+
+describe('threadPolicyRows: 고급 절의 줄', () => {
+  const policy = { highQos: true, preferPCores: false, pCoreMode: 'off' as const }
+
+  it('옵션 순서대로 한 줄씩, id는 thread-policy-<key>', () => {
+    const rows = threadPolicyRows(policy, true, null, null)
+    expect(rows.map((r) => r.id)).toEqual(THREAD_POLICY_OPTIONS.map((o) => `thread-policy-${o.key}`))
+    expect(rows.map((r) => r.option)).toEqual([...THREAD_POLICY_OPTIONS])
+  })
+
+  it('상태 줄은 threadPolicyStatus와 같다 — 엔진이 꺼져 있으면 켠 옵션만 "엔진을 시작하면"', () => {
+    const [highQos, pCores] = threadPolicyRows(policy, true, null, null)
+    expect(highQos.status).toEqual(threadPolicyStatus('highQos', true, true, null, null, null))
+    expect(highQos.status?.text).toContain('엔진을 시작하면')
+    expect(pCores.status).toBeNull()
+    expect(pCores.mode).toBe('off')
+  })
+
+  it('돌고 있는 엔진을 다른 정책으로 시작했으면 그 값을 판단에 넘긴다', () => {
+    const live = { stats: { threadPolicy: null } }
+    const started = { highQos: false, preferPCores: false, pCoreMode: 'off' as const }
+    const [highQos] = threadPolicyRows(policy, true, live, started)
+    expect(highQos.status).toEqual(threadPolicyStatus('highQos', true, true, live, false, null))
   })
 })

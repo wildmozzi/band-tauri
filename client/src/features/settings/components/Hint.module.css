@@ -1,0 +1,19 @@
+.hint {
+  margin: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ok {
+  color: var(--ui-ok);
+}
+
+.warn {
+  color: var(--ui-warn);
+}
+
+.bad {
+  color: var(--ui-bad);
+}

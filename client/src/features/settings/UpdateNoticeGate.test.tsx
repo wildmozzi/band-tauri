@@ -24,6 +24,7 @@ describe('UpdateNoticeGate', () => {
     )
     await waitFor(() => expect(error).toHaveBeenCalledWith('[UpdateNotice] 불러오기 실패:', expect.anything()))
     expect(screen.getByText('합주실 화면')).toBeTruthy()
-    expect(document.querySelector('.update-notice')).toBeNull()
+    expect(screen.queryByTestId('update-notice')).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
   })
 })

@@ -1,0 +1,71 @@
+.outcome {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* 조작 줄 아래에 놓이는 것(진행 글·판정·실패·결과)의 위 간격 */
+.below {
+  margin-top: 10px;
+}
+
+.verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0;
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-bg);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--ui-fs-md);
+}
+
+.name,
+.value {
+  padding: 6px 0;
+  border-top: 1px solid var(--ui-line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.name {
+  width: 45%;
+  padding-right: 12px;
+  color: var(--ui-text-sub);
+  font-weight: 400;
+}
+
+.value {
+  color: var(--ui-text);
+  overflow-wrap: anywhere;
+}
+
+.rowHint {
+  display: block;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

@@ -1,14 +1,19 @@
 import { lazy, Suspense, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { loadRoomsPreview } from '../../features/rooms'
+import { loadSettingsPreview } from '../../features/settings'
 import { useHideAppChrome } from '../../shared/lib/appChrome'
 import { NotFound } from '../NotFound'
 import { AppFrame } from '../shell/AppFrame'
 import { SiteHeader } from '../shell/SiteHeader'
 import { useCompactHeader } from '../shell/useCompactHeader'
 
-const SCREENS = ['home', 'rooms', 'create-room', 'not-found'] as const
-const DIALOGS = ['none', 'my-rooms', 'room-edit'] as const
+const SCREENS = ['home', 'rooms', 'create-room', 'audio-settings', 'not-found'] as const
+const DIALOGS = ['none', 'my-rooms', 'room-edit', 'audio-settings', 'echo'] as const
+// 오디오 설정 상태 — 값의 뜻은 features/settings/dev/previewState.ts
+const AUDIO = ['ready', 'web', 'loading', 'error', 'device-missing', 'testing', 'measuring', 'measured', 'unstable', 'in-room'] as const
+const UPDATES = ['none', 'up-to-date', 'available', 'ready', 'deferred', 'downloading', 'installing', 'error'] as const
+const ECHOES = ['idle', 'waiting', 'measured', 'error'] as const
 const USERS = ['guest', 'member'] as const
 const LISTS = ['ready', 'empty', 'loading', 'error'] as const
 const CREATE_RESULTS = ['waiting', 'fails'] as const
@@ -21,6 +26,9 @@ const RoomListPreview = lazy(() => loadRoomsPreview().then((m) => ({ default: m.
 const CreateRoomPreview = lazy(() => loadRoomsPreview().then((m) => ({ default: m.CreateRoomPreview })))
 const MyRoomsPreview = lazy(() => loadRoomsPreview().then((m) => ({ default: m.MyRoomsPreview })))
 const RoomEditPreview = lazy(() => loadRoomsPreview().then((m) => ({ default: m.RoomEditPreview })))
+const AudioSettingsPreview = lazy(() => loadSettingsPreview().then((m) => ({ default: m.AudioSettingsPreview })))
+const UpdateBannerPreview = lazy(() => loadSettingsPreview().then((m) => ({ default: m.UpdateBannerPreview })))
+const EchoMeasurePreview = lazy(() => loadSettingsPreview().then((m) => ({ default: m.EchoMeasurePreview })))
 
 /**
  * 홈 화면과 요금제 표시는 라우트 표(첫 묶음)가 만들어 넘긴다. 이 묶음이 home·payment 기능을 직접 import하면 번들러가 그 기능을
@@ -38,11 +46,16 @@ export interface ShellPreviewProps {
 
 /**
  * 앱 틀 미리보기(/dev/shell — 개발 서버와 e2e 빌드에만 있다). 서버 없이 사이트 머리글·바닥글과 그 안의 화면을 가짜 값으로 그린다.
- * ?screen=home(기본) | rooms | create-room | not-found
+ * ?screen=home(기본) | rooms | create-room | audio-settings | not-found
  * ?user=guest(기본) | member — 머리글의 계정 영역, 홈의 내 요금제, 목록의 로그인 안내가 바뀐다(요금제는 무료로 보인다)
  * ?list=ready(기본) | empty | loading | error — 합주실 목록과 내 합주실의 상태
  * ?dialog=my-rooms | room-edit — 고른 화면 위에 내 합주실 / 방 설정 대화상자를 열어 둔다(닫기·저장은 아무 일도 하지 않는다)
  * ?create=waiting(기본) | fails — 방 만들기를 제출했을 때 기다리는 모습 / 실패한 모습(서버로 보내지 않는다)
+ * ?screen=audio-settings 또는 ?dialog=audio-settings — 오디오 설정 화면 / 머리글의 오디오 설정 창(엔진 없이 가짜 값)
+ *   &audio=ready(기본) | web | loading | error | device-missing | testing | measuring | measured | unstable | in-room
+ * ?update=up-to-date | available | ready | deferred | downloading | installing | error — 설정 화면의 앱 업데이트 절과, 화면 아래 앱 업데이트 알림
+ *   (알림은 available·ready·deferred·downloading·installing일 때만 뜬다)
+ * ?dialog=echo&echo=idle(기본) | waiting | measured | error — 합주실의 에코 측정 대화상자
  * ?theme=dark(기본) | light
  * 실제 앱 틀은 숨기고(appChrome) 테마를 건 컨테이너 안에 같은 틀을 다시 그린다 — 실제 틀은 화면을 다 옮길 때까지 항상 다크다.
  * 머리글의 로그아웃·오디오 설정은 아무 일도 하지 않는다. 창 폭을 900px 아래로 줄이면 좁은 머리글(계정 메뉴 버튼)이 된다.
@@ -54,6 +67,8 @@ export function ShellPreview({ planBadge, home, homeMember }: ShellPreviewProps)
   const signedIn = pick(USERS, 'user') === 'member'
   const list = pick(LISTS, 'list')
   const dialog = pick(DIALOGS, 'dialog')
+  const audio = pick(AUDIO, 'audio')
+  const update = pick(UPDATES, 'update')
   const compact = useCompactHeader()
   useHideAppChrome()
 
@@ -69,9 +84,13 @@ export function ShellPreview({ planBadge, home, homeMember }: ShellPreviewProps)
           {screen === 'home' && (signedIn ? homeMember : home)}
           {screen === 'rooms' && <RoomListPreview list={list} signedIn={signedIn} />}
           {screen === 'create-room' && <CreateRoomPreview fails={pick(CREATE_RESULTS, 'create') === 'fails'} />}
+          {screen === 'audio-settings' && <AudioSettingsPreview state={audio} layout="page" update={update} />}
           {screen === 'not-found' && <NotFound />}
           {dialog === 'my-rooms' && <MyRoomsPreview list={list} />}
           {dialog === 'room-edit' && <RoomEditPreview />}
+          {dialog === 'audio-settings' && <AudioSettingsPreview state={audio} layout="dialog" update={update} />}
+          {dialog === 'echo' && <EchoMeasurePreview state={pick(ECHOES, 'echo')} />}
+          <UpdateBannerPreview update={update} />
         </Suspense>
       </AppFrame>
     </div>

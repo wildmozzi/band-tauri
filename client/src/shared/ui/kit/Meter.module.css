@@ -42,6 +42,10 @@
   transform: translateX(-100%);
 }
 
+.fill[data-clip] {
+  background: var(--ui-bad);
+}
+
 .vertical .fill {
   transform: translateY(100%);
 }
@@ -54,5 +58,9 @@
   .fill {
     forced-color-adjust: none;
     background: Highlight;
+  }
+
+  .fill[data-clip] {
+    background: Mark;
   }
 }
