@@ -1,0 +1,26 @@
+.values {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+}
+
+.label {
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  font-weight: 500;
+}
+
+.item {
+  min-width: 0;
+}
+
+.value {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap; /* 자기소개의 줄바꿈 */
+}
+
+.empty {
+  color: var(--ui-text-faint);
+}

@@ -1,5 +1,5 @@
 import { ALICE } from './fixtures'
-import { siteHeader } from './screens'
+import { signInForm, siteHeader } from './screens'
 import { expect, test } from './test'
 
 test('홈 화면이 렌더되고 합주실로 이동할 수 있다', async ({ page }) => {
@@ -19,12 +19,12 @@ test('로그인: 틀린 비밀번호는 오류, 맞는 비밀번호는 세션 �
   await page.goto('/auth')
   await page.getByPlaceholder('you@example.com').fill(ALICE.email)
   await page.getByPlaceholder('8자 이상 입력').fill('wrong-password')
-  await page.locator('form.auth-form').getByRole('button', { name: '로그인' }).click()
+  await signInForm(page).getByRole('button', { name: '로그인' }).click()
   await expect(page.getByText('Invalid login credentials')).toBeVisible()
   await expect(page).toHaveURL(/\/auth$/)
 
   await page.getByPlaceholder('8자 이상 입력').fill(ALICE.password)
-  await page.locator('form.auth-form').getByRole('button', { name: '로그인' }).click()
+  await signInForm(page).getByRole('button', { name: '로그인' }).click()
 
   // 돌아갈 곳(state.from)이 없으면 합주실 목록으로 (PR #22 리뷰 L-2: 기본 복귀 경로 /rooms 유지)
   await expect(page).toHaveURL(/\/rooms$/)

@@ -1,0 +1,17 @@
+.status {
+  margin: 0;
+  padding: 48px 24px;
+  color: var(--ui-text-sub);
+  font-size: 14px;
+  text-align: center;
+}
+
+.delayed {
+  animation: screen-status-delay 0.3s step-end;
+}
+
+@keyframes screen-status-delay {
+  from {
+    visibility: hidden;
+  }
+}

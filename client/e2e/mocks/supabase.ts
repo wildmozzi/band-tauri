@@ -80,6 +80,11 @@ export class FakeSupabase {
     })
   }
 
+  /** 받은 회원가입 요청 */
+  readonly signUps: { email: string; password: string; data: Row }[] = []
+  /** 받은 user_metadata 변경(PUT /auth/v1/user의 data) */
+  readonly userUpdates: Row[] = []
+
   private holds: { method: string; table: string; released: Promise<void>; waiting: number; onArrive: () => void }[] = []
 
   /**
@@ -180,6 +185,20 @@ export class FakeSupabase {
       const user = userFromToken(bearer(route))
       if (!user) return fulfillJson(route, 401, { code: 401, error_code: 'bad_jwt', msg: 'invalid JWT' })
       return fulfillJson(route, 200, authUserJson(user))
+    }
+    if (path === 'user' && req.method() === 'PUT') {
+      const user = userFromToken(bearer(route))
+      if (!user) return fulfillJson(route, 401, { code: 401, error_code: 'bad_jwt', msg: 'invalid JWT' })
+      const { data } = req.postDataJSON() as { data: Row }
+      this.userUpdates.push(data)
+      const json = authUserJson(user)
+      return fulfillJson(route, 200, { ...json, user_metadata: { ...json.user_metadata, ...data } })
+    }
+    if (path === 'signup') {
+      // 이메일 확인이 켜진 프로젝트처럼 세션 없이 사용자만 준다
+      const body = req.postDataJSON() as { email: string; password: string; data: Row }
+      this.signUps.push(body)
+      return fulfillJson(route, 200, { id: '99999999-9999-4999-8999-999999999999', aud: 'authenticated', role: '', email: body.email, app_metadata: {}, user_metadata: body.data, identities: [], created_at: '2026-01-01T00:00:00.000Z' })
     }
     if (path === 'logout') return route.fulfill({ status: 204, headers: corsHeaders() })
     this.violations.push(`Supabase Auth mock 미처리: ${req.method()} ${url.pathname}${url.search}`)

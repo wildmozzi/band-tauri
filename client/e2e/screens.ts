@@ -15,6 +15,9 @@ export const accountMenuButton = (page: Page): Locator => siteHeader(page).getBy
 /** 사이트 바닥글 */
 export const siteFooter = (page: Page): Locator => page.getByTestId('app-footer')
 
+/** 로그인 화면의 로그인 폼 */
+export const signInForm = (page: Page): Locator => page.getByRole('form', { name: '로그인' })
+
 /** 합주실 목록 구획 */
 export const roomList = (page: Page): Locator => page.getByRole('region', { name: '공개 합주실' })
 /** 목록의 줄 전부(줄 안의 악기 자리 목록은 뺀다) */

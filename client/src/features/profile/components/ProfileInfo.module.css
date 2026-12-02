@@ -1,0 +1,53 @@
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.names {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.name {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.email {
+  margin: 2px 0 0;
+  color: var(--ui-text-sub);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* 휴대폰에서는 온 폭 버튼 — 저장이 위에 온다 */
+@media (max-width: 768px) {
+  .actions {
+    flex-direction: column-reverse;
+  }
+}

@@ -23,7 +23,7 @@ import type { Page } from '@playwright/test'
 import { ALICE, GUITAR_POST, JAZZ_ROOM, JAZZ_ROOM_PASSWORD, REMOTE_PERFORMER, ROCK_ROOM } from '../fixtures'
 import type { MockBackend } from '../mocks'
 import { fulfillJson } from '../mocks/http'
-import { roomRow } from '../screens'
+import { roomRow, signInForm } from '../screens'
 import { installFakeTauri } from '../mocks/tauri'
 import { expect, test } from '../test'
 
@@ -50,14 +50,14 @@ const h1 = (name: string) => (p: Page) => p.getByRole('heading', { level: 1, nam
 const SCREENS: Screen[] = [
   { name: 'home', path: '/', ready: h1('온라인 합주실') },
   { name: 'home-login', path: '/', login: true, ready: h1('온라인 합주실') },
-  { name: 'auth', path: '/auth', ready: p => p.locator('form.auth-form') },
+  { name: 'auth', path: '/auth', ready: signInForm },
   {
     name: 'auth-signup',
     path: '/auth',
-    ready: p => p.locator('form.auth-form'),
+    ready: signInForm,
     act: async page => {
-      await page.locator('.auth-tabs button').nth(1).click()
-      await expect(page.locator('.auth-tabs button').nth(1)).toHaveClass(/active/)
+      await page.getByRole('tab', { name: '회원가입' }).click()
+      await expect(page.getByRole('form', { name: '회원가입' })).toBeVisible()
     },
   },
   {

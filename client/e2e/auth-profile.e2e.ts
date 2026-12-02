@@ -1,0 +1,411 @@
+/**
+ * 로그인·회원가입 화면과 프로필 (UI 개편 3단계 c).
+ * - 모양: 미리보기(/dev/shell?screen=auth, screen=profile — 서버 없이)를 기준 이미지와 비교한다(다크·라이트 × PC·휴대폰)
+ * - 배치: 휴대폰에서 화면 안에 들어오고 누르는 자리가 44px 이상, 고대비·키보드
+ * - 동작: 실제 화면에서 진짜 누르기·글쇠로 — 검사·로그인·가입, 프로필 저장·취소·사진, 로그인 조각 받기 실패
+ * 칸마다 보내는 값은 단위 시험(Auth.test·Profile.test)이, 돌아갈 곳은 auth-guard가 본다.
+ */
+import type { Locator, Page } from '@playwright/test'
+import { ALICE } from './fixtures'
+import { signInForm, siteHeader } from './screens'
+import { expect, test } from './test'
+import { expectTouchTargets } from './touchTargets'
+import { relayout } from './relayout'
+
+const PC = { width: 1200, height: 700 }
+const PHONE = { width: 390, height: 780 }
+const SIZES = { pc: PC, phone: PHONE }
+const PHONES = [[390, 780], [360, 640], [320, 568]] as const
+const THEMES = ['dark', 'light'] as const
+const SHOT = { maxDiffPixelRatio: 0.001 } as const
+
+const signUpForm = (page: Page) => page.getByRole('form', { name: '회원가입' })
+const tab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true })
+const submitButton = (form: Locator) => form.locator('button[type="submit"]')
+const overflowX = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+
+async function settle(page: Page) {
+  await page.mouse.move(0, 0)
+  await page.evaluate(() => document.fonts.ready)
+  await page.waitForLoadState('networkidle')
+  await page.evaluate(() => document.fonts.ready)
+}
+
+async function openPreview(page: Page, query: string, ready: Locator) {
+  await page.goto(`/dev/shell?${query}`)
+  await expect(siteHeader(page)).toHaveCount(1)
+  await expect(ready).toBeVisible()
+  await settle(page)
+  await relayout(page)
+}
+const openAuth = (page: Page, query = '') => openPreview(page, `screen=auth${query}`, signInForm(page))
+const openProfile = (page: Page, query = '') => openPreview(page, `screen=profile&user=member${query}`, page.getByRole('heading', { level: 1, name: '프로필 설정' }))
+
+/** 누른 채 잠시 있다가 뗀다 — 누르는 사이에 배치가 움직이면 누름이 사라지거나 다른 것에 닿는다 */
+async function press(page: Page, target: Locator) {
+  await target.scrollIntoViewIfNeeded()
+  const box = (await target.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.waitForTimeout(120)
+  await page.mouse.up()
+}
+
+test.describe('모양 (미리보기)', () => {
+  test.beforeEach(({ browserName }) => test.skip(browserName !== 'chromium', '시각 기준 이미지는 chromium만'))
+
+  for (const theme of THEMES) {
+    for (const [size, viewport] of Object.entries(SIZES)) {
+      test(`로그인·회원가입 (${theme}, ${size})`, async ({ page }) => {
+        await page.setViewportSize(viewport)
+        await openAuth(page, `&theme=${theme}`)
+        await expect(page).toHaveScreenshot(`signin-${theme}-${size}.png`, { ...SHOT, fullPage: true })
+        await tab(page, '회원가입').click()
+        await expect(signUpForm(page)).toBeVisible()
+        await settle(page)
+        await expect(page).toHaveScreenshot(`signup-${theme}-${size}.png`, { ...SHOT, fullPage: true })
+      })
+
+      test(`회원가입: 검사에 걸림 (${theme}, ${size})`, async ({ page }) => {
+        await page.setViewportSize(viewport)
+        await openAuth(page, `&theme=${theme}`)
+        await tab(page, '회원가입').click()
+        const form = signUpForm(page)
+        await form.getByLabel('이름', { exact: true }).fill('김도윤')
+        await form.getByLabel('닉네임').fill('블루스도윤')
+        await form.getByLabel('이메일').fill('doyun@example.com')
+        await form.getByLabel('생년월일').fill('1999-04-12')
+        await form.getByLabel('비밀번호', { exact: true }).fill('bluenote42')
+        await form.getByLabel('비밀번호 확인').fill('bluenote4')
+        await submitButton(form).click()
+        await expect(form.getByRole('alert')).toHaveText('비밀번호가 일치하지 않습니다.')
+        await settle(page)
+        await expect(page).toHaveScreenshot(`signup-invalid-${theme}-${size}.png`, { ...SHOT, fullPage: true })
+      })
+
+      test(`프로필: 내 정보 (${theme}, ${size})`, async ({ page }) => {
+        await page.setViewportSize(viewport)
+        await openProfile(page, `&theme=${theme}`)
+        await expect(page).toHaveScreenshot(`profile-${theme}-${size}.png`, { ...SHOT, fullPage: true })
+        await page.getByRole('button', { name: '수정하기' }).click()
+        await settle(page)
+        await expect(page).toHaveScreenshot(`profile-edit-${theme}-${size}.png`, { ...SHOT, fullPage: true })
+      })
+
+      test(`프로필: 요금제·준비 중 (${theme}, ${size})`, async ({ page }) => {
+        await page.setViewportSize(viewport)
+        // 글꼴을 다 받은 뒤 탭을 눌러서 연다 — 줄이 밀린 자리가 글꼴이 온 때에 기대지 않게
+        await openProfile(page, `&plan=standard&theme=${theme}`)
+        await page.getByRole('tab', { name: '요금제' }).click()
+        await settle(page)
+        await expect(page).toHaveScreenshot(`profile-plan-${theme}-${size}.png`, { ...SHOT, fullPage: true })
+        await page.getByRole('tab', { name: '테마 변경' }).click()
+        await settle(page)
+        await expect(page).toHaveScreenshot(`profile-soon-${theme}-${size}.png`, SHOT)
+      })
+    }
+  }
+
+  for (const theme of THEMES) {
+    test(`로그인: 알림 셋·처리 중·환경변수 없음, 로그인 확인 중 (${theme}, pc)`, async ({ page }) => {
+      await page.setViewportSize(PC)
+      for (const state of ['error', 'success', 'info', 'loading', 'unconfigured']) {
+        await openAuth(page, `&auth=${state}&theme=${theme}`)
+        await expect(signInForm(page)).toHaveScreenshot(`signin-${state}-${theme}-pc.png`, SHOT)
+      }
+      await openPreview(page, `screen=auth&auth=checking&theme=${theme}`, page.getByText('로그인 상태를 확인하는 중...'))
+      await expect(page).toHaveScreenshot(`auth-checking-${theme}-pc.png`, { ...SHOT, clip: { x: 0, y: 0, width: PC.width, height: 200 } })
+    })
+  }
+
+  test('프로필: 무료·Pro 요금제, 저장 중, 사진 올리는 중 (dark, pc)', async ({ page }) => {
+    // 패널이 한 화면에 다 들어오게 — 넘치면 스크롤돼 머리글이 겹쳐 찍힌다
+    await page.setViewportSize({ width: PC.width, height: 1200 })
+    const panel = page.getByRole('tabpanel')
+    for (const plan of ['free', 'pro']) {
+      await openProfile(page, `&tab=plan&plan=${plan}`)
+      await expect(panel).toHaveScreenshot(`profile-plan-${plan}-dark-pc.png`, SHOT)
+    }
+    await openProfile(page, '&busy=saving')
+    await expect(panel).toHaveScreenshot('profile-saving-dark-pc.png', SHOT)
+    await openProfile(page, '&busy=uploading')
+    await expect(page.getByRole('region', { name: '블루스도윤' })).toHaveScreenshot('profile-uploading-dark-pc.png', SHOT)
+  })
+})
+
+test.describe('배치 (미리보기)', () => {
+  test('로그인·회원가입: 휴대폰에서 가로로 넘치지 않고 누르는 자리가 44px 이상', async ({ page }) => {
+    await page.setViewportSize(PHONE)
+    await openAuth(page, '&auth=error')
+    for (const mode of ['로그인', '회원가입']) {
+      await tab(page, mode).click()
+      const panel = page.getByRole('tabpanel')
+      for (const [width, height] of PHONES) {
+        await page.setViewportSize({ width, height })
+        expect(await overflowX(page), `가로 넘침 ${width}`).toBeLessThanOrEqual(0)
+        await expectTouchTargets(page.getByRole('tab'), '탭')
+        await expectTouchTargets(panel.locator('input, select'), '입력칸')
+        await expectTouchTargets(panel.getByRole('button'), '버튼')
+      }
+    }
+  })
+
+  for (const [name, query] of [['내 정보', ''], ['요금제', '&tab=plan&plan=pro']] as const) {
+    test(`프로필 ${name}: 휴대폰에서 가로로 넘치지 않고 누르는 자리가 44px 이상`, async ({ page }) => {
+      await page.setViewportSize(PHONE)
+      await openProfile(page, query)
+      if (!query) await page.getByRole('button', { name: '수정하기' }).click()
+      const panel = page.getByRole('tabpanel')
+      for (const [width, height] of PHONES) {
+        await page.setViewportSize({ width, height })
+        expect(await overflowX(page), `가로 넘침 ${width}`).toBeLessThanOrEqual(0)
+        await expectTouchTargets(page.getByRole('tab'), '탭')
+        await expectTouchTargets(query ? panel.getByRole('link') : panel.locator('input:not([type="file"]), textarea, button'), '누르는 것')
+      }
+    })
+  }
+
+  test('프로필: 휴대폰에서 줄 끝의 탭을 고르면 탭이 보이는 곳으로 온다, ?tab=으로 열어도 같다', async ({ page }) => {
+    await page.setViewportSize(PHONE)
+    await openProfile(page)
+    const last = page.getByRole('tab', { name: '문의하기/고객센터' })
+    await expect(last).not.toBeInViewport({ ratio: 1 })
+    await page.getByRole('tab', { name: '내 정보' }).focus()
+    await page.keyboard.press('End')
+    await expect(last).toBeFocused()
+    await expect(last).toHaveAttribute('aria-selected', 'true')
+    await expect(last).toBeInViewport({ ratio: 1 })
+    await openProfile(page, '&tab=support')
+    await expect(last).toBeInViewport({ ratio: 1 })
+  })
+
+  test('키보드: 로그인 화면은 고른 탭 → 이메일 → 비밀번호 → 로그인 순서, 화살표로 탭을 바꾼다', async ({ page, browserName }) => {
+    await openAuth(page)
+    await tab(page, '로그인').focus()
+    const focused = () => page.evaluate(() => document.activeElement?.getAttribute('name') ?? document.activeElement?.textContent)
+    for (const expected of ['email', 'password', '로그인']) {
+      await page.keyboard.press('Tab')
+      // Safari 기본 설정(webkit)은 Tab으로 버튼에 멈추지 않는다
+      if (browserName === 'webkit' && expected === '로그인') break
+      expect(await focused()).toBe(expected)
+    }
+    await tab(page, '로그인').focus()
+    await page.keyboard.press('ArrowRight')
+    await expect(tab(page, '회원가입')).toBeFocused()
+    await expect(signUpForm(page)).toBeVisible()
+  })
+
+  test('고대비 모드: 고른 탭과 잘못된 칸이 색 말고도 드러난다', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', '고대비 모드 흉내는 chromium만')
+    await page.emulateMedia({ forcedColors: 'active' })
+    await openAuth(page)
+    const bg = (name: string) => tab(page, name).evaluate((el) => getComputedStyle(el).backgroundColor)
+    expect(await bg('로그인')).not.toBe(await bg('회원가입'))
+    await submitButton(signInForm(page)).click()
+    await expect(signInForm(page).getByLabel('이메일')).toHaveAccessibleDescription('이메일을 입력하세요.')
+  })
+
+  test('비밀번호 관리자가 알아보는 속성이 있다', async ({ page }) => {
+    await openAuth(page)
+    const attrs = (form: Locator) =>
+      form.locator('input').evaluateAll((els) => els.map((el) => `${(el as HTMLInputElement).name} ${el.getAttribute('type')} ${el.getAttribute('autocomplete')}`))
+    expect(await attrs(signInForm(page))).toEqual(['email email username', 'password password current-password'])
+    await tab(page, '회원가입').click()
+    expect(await attrs(signUpForm(page))).toEqual([
+      'name text name',
+      'nickname text nickname',
+      'email email username',
+      'birthDate date bday',
+      'phone tel tel',
+      'password password new-password',
+      'passwordConfirm password new-password',
+    ])
+  })
+})
+
+test.describe('로그인·회원가입 (실제 화면)', () => {
+  test('검사에 걸린 칸에 포커스가 가고, 고치면 사라진 뒤 진짜 누르기로 로그인된다', async ({ page }) => {
+    await page.setViewportSize(PHONE)
+    await page.goto('/auth')
+    const form = signInForm(page)
+    await press(page, submitButton(form))
+    await expect(form.getByLabel('이메일')).toBeFocused()
+    await expect(form.getByLabel('이메일')).toHaveAccessibleDescription('이메일을 입력하세요.')
+    await form.getByLabel('이메일').fill('alice')
+    await expect(form.getByRole('alert')).toHaveText(/이메일 주소를 확인하세요/)
+    await form.getByLabel('이메일').fill(ALICE.email)
+    await expect(form.getByRole('alert')).toHaveCount(0)
+    await form.getByLabel('비밀번호').fill('short')
+    // 오류가 보이는 칸에 포커스를 둔 채 누른다 — 누르는 사이에 버튼이 움직이면 누름이 사라진다
+    await press(page, submitButton(form))
+    await expect(form.getByLabel('비밀번호')).toBeFocused()
+    await expect(form.getByLabel('비밀번호')).toHaveAccessibleDescription('비밀번호는 8자 이상이어야 합니다.')
+    await press(page, submitButton(form))
+    await expect(form.getByRole('alert')).toHaveCount(1)
+    await form.getByLabel('비밀번호').fill(ALICE.password)
+    await press(page, submitButton(form))
+    await expect(page).toHaveURL(/\/rooms$/)
+    // 제출한 값이 주소에 실리지 않고, 뒤로 가기로 로그인 화면에 돌아오지 않는다
+    expect(new URL(page.url()).search).toBe('')
+    await page.goBack()
+    await expect(page).not.toHaveURL(/\/auth/)
+  })
+
+  test('틀린 비밀번호의 알림이 떠 있어도 다시 누르면 로그인된다, Enter로도 제출된다', async ({ page, consoleErrors }) => {
+    consoleErrors.allow(/status of 400.*\/auth\/v1\/token/)
+    await page.goto('/auth')
+    const form = signInForm(page)
+    await form.getByLabel('이메일').fill(ALICE.email)
+    await form.getByLabel('비밀번호').fill('wrong-password')
+    await form.getByLabel('비밀번호').press('Enter')
+    await expect(form.getByRole('alert')).toHaveText('Invalid login credentials')
+    await form.getByLabel('비밀번호').fill(ALICE.password)
+    await press(page, submitButton(form))
+    await expect(page).toHaveURL(/\/rooms$/)
+  })
+
+  test('회원가입: 쓴 값이 그대로 가고, 가입 뒤에는 이 화면에 남아 알린다', async ({ page, mock }) => {
+    await page.goto('/auth')
+    await press(page, tab(page, '회원가입'))
+    const form = signUpForm(page)
+    await form.getByLabel('이름', { exact: true }).fill('새사람')
+    await form.getByLabel('닉네임').fill('새드러머')
+    await form.getByLabel('이메일').fill('new@e2e.test')
+    await form.getByLabel('생년월일').fill('1999-04-12')
+    await form.getByLabel('성별 (선택)').selectOption({ label: '여성' })
+    await form.getByLabel('전화번호 (선택)').fill('010-1234-5678')
+    await form.getByLabel('비밀번호', { exact: true }).fill('bluenote42')
+    await form.getByLabel('비밀번호 확인').fill('bluenote42')
+    await press(page, submitButton(form))
+    await expect(form.getByRole('status')).toHaveText('회원가입이 완료되었습니다! 로그인해주세요.')
+    await expect(page).toHaveURL(/\/auth$/)
+    const profile = { name: '새사람', nickname: '새드러머', birth_date: '1999-04-12', gender: 'female', phone: '010-1234-5678' }
+    expect(mock.supabase.signUps).toMatchObject([{ email: 'new@e2e.test', password: 'bluenote42', data: profile }])
+    expect(mock.supabase.db.table('profiles').find((p) => p.email === 'new@e2e.test')).toMatchObject(profile)
+  })
+})
+
+test.describe('로그인 조각 (실제 화면)', () => {
+  const AUTH_CHUNK = /\/assets\/Auth-[^/]+\.js$/
+
+  test('로그인 화면으로 바로 들어오면 첫 그리기를 기다리지 않고 조각을 받는다', async ({ page }) => {
+    // 앱이 그려지기 전에 조각 요청이 나간다
+    let drawn: boolean | undefined
+    await page.route(AUTH_CHUNK, async (route) => {
+      drawn ??= await page.evaluate(() => document.getElementById('root')!.childElementCount > 0)
+      await route.continue()
+    })
+    await page.addInitScript(() => {
+      // 첫 그리기를 늦춘다: React가 그리기를 예약하는 길(MessageChannel)을 조금 뒤로 미룬다
+      const post = MessagePort.prototype.postMessage
+      MessagePort.prototype.postMessage = function (this: MessagePort, ...args: unknown[]) {
+        setTimeout(() => (post as (...a: unknown[]) => void).apply(this, args), 300)
+      } as typeof post
+    })
+    await page.goto('/auth')
+    await expect(signInForm(page)).toBeVisible()
+    expect(drawn).toBe(false)
+  })
+
+  test('이미 로그인한 사용자는 조각을 받지 못해도 돌아갈 곳으로 간다', async ({ page, mock, consoleErrors }) => {
+    consoleErrors.allow(/Failed to load resource|dynamically imported module|Importing a module script failed|preloadable|The above error/)
+    await mock.loginAs(ALICE)
+    await page.route(AUTH_CHUNK, (route) => route.abort())
+    await page.goto('/auth')
+    await expect(page).toHaveURL(/\/rooms$/)
+  })
+
+  test('로그인 전이면 첫 화면이 뜬 뒤 미리 받아 두고, 그 뒤에는 끊겨도 열린다', async ({ page }) => {
+    const loaded = page.waitForResponse((r) => AUTH_CHUNK.test(r.url()))
+    await page.goto('/')
+    await loaded
+    await page.route(AUTH_CHUNK, (route) => route.abort())
+    await siteHeader(page).getByRole('link', { name: '로그인' }).click()
+    await expect(signInForm(page)).toBeVisible()
+  })
+
+  test('받지 못하면 그 자리에 안내가 뜨고 앱은 그대로이며, 다시 시도하면 열린다', async ({ page, browserName, consoleErrors }) => {
+    test.skip(browserName === 'webkit', 'Playwright WebKit은 받지 못한 모듈을 기억한다(room-forms와 같음)')
+    consoleErrors.allow(/Failed to load resource|dynamically imported module|preloadable|The above error/)
+    let block = true
+    await page.route(AUTH_CHUNK, (route) => (block ? route.abort() : route.continue()))
+    await page.goto('/auth')
+    await expect(page.getByRole('alert')).toContainText('로그인 화면을 불러오지 못했습니다.')
+    await expect(siteHeader(page)).toBeVisible()
+    block = false
+    await page.getByRole('button', { name: '다시 시도' }).click()
+    await expect(signInForm(page)).toBeVisible()
+  })
+})
+
+test.describe('프로필 (실제 화면)', () => {
+  test.beforeEach(async ({ page, mock }) => {
+    await mock.loginAs(ALICE)
+    await page.setViewportSize(PHONE)
+    await page.goto('/profile')
+    await expect(page.getByRole('heading', { level: 2, name: ALICE.nickname })).toBeVisible()
+  })
+
+  test('고쳐서 저장하면 쓴 값이 가고 고치기가 끝난다, 취소는 되돌린다', async ({ page, mock }) => {
+    const bio = page.getByLabel('자기소개')
+    await press(page, page.getByRole('button', { name: '수정하기' }))
+    await bio.fill('버릴 소개')
+    await press(page, page.getByRole('button', { name: '취소' }))
+    await expect(page.getByText(ALICE.bio!, { exact: true })).toBeVisible()
+    await expect(bio).toHaveCount(0)
+    expect(mock.supabase.userUpdates).toEqual([])
+
+    await press(page, page.getByRole('button', { name: '수정하기' }))
+    await page.getByRole('textbox', { name: '닉네임' }).fill('앨리스베이스')
+    await bio.fill('새 소개')
+    await page.getByLabel('YouTube').fill('https://youtube.com/@alice')
+    let message = ''
+    page.once('dialog', (d) => {
+      message = d.message()
+      void d.accept()
+    })
+    await press(page, page.getByRole('button', { name: '저장' }))
+    await expect(page.getByRole('button', { name: '수정하기' })).toBeVisible()
+    expect(message).toBe('프로필이 업데이트되었습니다.')
+    expect(mock.supabase.userUpdates).toEqual([
+      { nickname: '앨리스베이스', bio: '새 소개', instagram: ALICE.instagram, youtube: 'https://youtube.com/@alice', twitter: '' },
+    ])
+    expect(mock.supabase.db.table('profiles').find((p) => p.id === ALICE.id)).toMatchObject({ nickname: '앨리스베이스' })
+    await expect(page.getByRole('heading', { level: 2, name: '앨리스베이스' })).toBeVisible()
+  })
+
+  test('고치기 전에는 사진 변경 다음의 Tab이 수정하기이고, 값은 골라 복사할 수 있다', async ({ page, browserName }) => {
+    const value = page.getByText(ALICE.bio!, { exact: true })
+    await value.click({ clickCount: 3 })
+    expect((await page.evaluate(() => getSelection()?.toString().trim()))).toBe(ALICE.bio)
+    test.skip(browserName === 'webkit', 'Safari 기본 설정은 Tab으로 버튼에 멈추지 않는다')
+    await page.getByRole('button', { name: '사진 변경' }).focus()
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: '수정하기' })).toBeFocused()
+  })
+
+  test('사진 변경을 누르면 파일을 고르는 창이 열리고, 맞지 않는 형식은 알린다', async ({ page }) => {
+    const chooser = page.waitForEvent('filechooser')
+    await press(page, page.getByRole('button', { name: '사진 변경' }))
+    const message = new Promise<string>((resolve) => {
+      page.once('dialog', (d) => {
+        resolve(d.message())
+        void d.accept()
+      })
+    })
+    await (await chooser).setFiles({ name: 'a.gif', mimeType: 'image/gif', buffer: Buffer.from('GIF89a') })
+    expect(await message).toContain('jpg, png, webp')
+  })
+
+  test('요금제 탭의 링크는 요금제 화면으로 간다, 쓰던 값은 탭을 옮겨도 남는다', async ({ page }) => {
+    await press(page, page.getByRole('button', { name: '수정하기' }))
+    await page.getByRole('textbox', { name: '닉네임' }).fill('쓰던 닉네임')
+    await press(page, page.getByRole('tab', { name: '요금제' }))
+    await expect(page.getByRole('textbox', { name: '닉네임' })).toHaveCount(0)
+    await press(page, page.getByRole('tab', { name: '내 정보' }))
+    await expect(page.getByRole('textbox', { name: '닉네임' })).toHaveValue('쓰던 닉네임')
+    await press(page, page.getByRole('tab', { name: '요금제' }))
+    await press(page, page.getByRole('link', { name: '요금제 업그레이드' }))
+    await expect(page).toHaveURL(/\/pricing$/)
+  })
+})

@@ -17,6 +17,8 @@ export interface TabsProps<Id extends string> {
   items: readonly TabItem<Id>[]
   value: Id
   onChange: (id: Id) => void
+  /** 좁은 화면(폭 768px 이하)에서 탭의 누르는 자리를 44px로 키운다. 폭이 모자라면 ScrollRow로 감싼다 */
+  touch?: boolean
   className?: string
 }
 
@@ -24,7 +26,7 @@ const tabId = (prefix: string, id: string) => `${prefix}-tab-${id}`
 const panelId = (prefix: string, id: string) => `${prefix}-panel-${id}`
 
 /** 탭 묶음. Tab 키로는 고른 탭 하나만 들르고, ←/→·Home/End로 옮기면 바로 고른다 */
-export function Tabs<Id extends string>({ idBase, label, items, value, onChange, className }: TabsProps<Id>) {
+export function Tabs<Id extends string>({ idBase, label, items, value, onChange, touch, className }: TabsProps<Id>) {
   const listRef = useRef<HTMLDivElement>(null)
   // 고른 탭이 목록에 없거나 꺼져 있으면 첫 번째 쓸 수 있는 탭으로 들어올 수 있게 한다
   const entry = (items.find((t) => t.id === value && !t.disabled) ?? items.find((t) => !t.disabled))?.id
@@ -61,7 +63,7 @@ export function Tabs<Id extends string>({ idBase, label, items, value, onChange,
           aria-controls={t.id === value ? panelId(idBase, t.id) : undefined}
           tabIndex={t.id === entry ? 0 : -1}
           disabled={t.disabled}
-          className={cx(base.text, base.focusRing, base.disableable, base.pressable, styles.tab)}
+          className={cx(base.text, base.focusRing, base.disableable, base.pressable, styles.tab, touch && styles.touch)}
           onClick={() => {
             if (t.id !== value) onChange(t.id)
           }}
