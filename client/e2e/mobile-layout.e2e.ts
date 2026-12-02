@@ -12,6 +12,7 @@ import type { Locator, Page } from '@playwright/test'
 import { ALICE, BOB, BOB_COMMENT, DRUM_POST, GUITAR_POST, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
 import { genreButton, menuButton, menuLinks, openSiteMenu, roomRow, roomRows, signInForm, siteHeader, siteMenu } from './screens'
 import type { MockBackend } from './mocks'
+import { installFakeRecorder } from './fakeRecorder'
 import { expect, test } from './test'
 
 /** 1×1 PNG (글 작성 이미지 미리보기) */
@@ -597,6 +598,41 @@ test.describe('좁은 화면: 커뮤니티 주요 버튼을 진짜로 누른다 
       await expect(page).toHaveURL(/\/community$/)
       await tapOrPress(page, page.getByRole('link', { name: '글 작성' }), touch)
       await expect(page.getByRole('heading', { level: 1, name: '새 게시물 작성' }), `${how}: 글 작성`).toBeVisible()
+    }
+  })
+})
+
+test.describe('좁은 화면: 녹음·Mix Lab 주요 버튼을 진짜로 누른다 (UI 개편 4단계 c)', () => {
+  async function tapOrPress(page: Page, target: Locator, touch: boolean) {
+    await target.scrollIntoViewIfNeeded()
+    const b = (await target.boundingBox())!
+    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2]
+    if (touch) return page.touchscreen.tap(x, y)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.up()
+  }
+
+  test('녹음 시작·정지·다시 녹음, Mix Lab 프리셋', async ({ page, hasTouch }) => {
+    await installFakeRecorder(page)
+    await page.setViewportSize(PHONES[0])
+    for (const touch of hasTouch ? [false, true] : [false]) {
+      const how = touch ? '터치' : '마우스'
+      await page.goto('/recording')
+      const board = page.getByRole('region', { name: '테이크 보관함' })
+      await tapOrPress(page, page.getByRole('button', { name: '녹음 시작' }), touch)
+      await expect(page.getByRole('heading', { name: 'REC 진행 중' }), `${how}: 녹음 시작`).toBeVisible()
+      await tapOrPress(page, page.getByRole('button', { name: '정지' }), touch)
+      await expect(page.getByRole('region', { name: '녹음 미리듣기' }), `${how}: 정지`).toBeVisible()
+      await expect(board.getByRole('listitem')).toHaveCount(1)
+      await tapOrPress(page, page.getByRole('button', { name: '다시 녹음' }), touch)
+      await expect(page.getByRole('heading', { name: '대기 중' }), `${how}: 다시 녹음`).toBeVisible()
+
+      await page.goto('/mix')
+      const tight = page.getByRole('button', { name: /^Tight Pocket/ })
+      await tapOrPress(page, tight, touch)
+      await expect(tight, `${how}: 프리셋`).toHaveAttribute('aria-pressed', 'true')
+      await expect(page.getByRole('slider', { name: 'Pocket Drums 볼륨' })).toHaveValue('76')
     }
   })
 })
