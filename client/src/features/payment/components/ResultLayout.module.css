@@ -36,7 +36,7 @@
 }
 
 .mark.bad {
-  color: var(--ui-bad-ink);
+  color: var(--ui-bad); /* kit Notice tone=bad와 같은 짝: 보통 면 위의 실패색 아이콘(-ink는 실패색을 채운 면 위의 글자) */
 }
 
 .spinner {

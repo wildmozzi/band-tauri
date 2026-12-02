@@ -148,6 +148,48 @@ test.describe('배치 (미리보기)', () => {
     expect(line!.x + line!.width).toBeLessThanOrEqual(card!.x + card!.width)
   })
 
+  // 결과 표시(둥근 칸 안의 아이콘)는 바탕과 구분돼야 한다 — 실패 표시가 채움 없는 -ink 색이라 라이트에서 흰 바탕에 흰 아이콘이던 것(#284 확인)
+  for (const theme of THEMES) {
+    test(`결과 표시: 완료·실패·안내 아이콘이 제 바탕과 3:1 이상 (${theme})`, async ({ page }) => {
+      await page.setViewportSize(PC)
+      const marks = [
+        ['완료(ok)', () => openSuccess(page, `&theme=${theme}`, '결제가 완료되었습니다!')],
+        ['결제 처리 실패(bad)', () => openSuccess(page, `&result=failed&theme=${theme}`, '결제 처리에 실패했습니다')],
+        ['결제 실패(bad)', () => openFail(page, `&theme=${theme}`, '결제에 실패했습니다')],
+        ['정보 없음(안내)', () => openSuccess(page, `&result=no-params&theme=${theme}`, '확인할 결제 정보가 없습니다')],
+      ] as const
+      for (const [name, open] of marks) {
+        await open()
+        const mark = page.locator('[data-part="result-mark"]')
+        await expect(mark).toHaveCount(1)
+        const ratio = await mark.evaluate((el) => {
+          const parse = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number) as number[]
+          // 칸의 바탕: 자기와 조상의 배경을 겹쳐 실제로 보이는 색을 만든다
+          let bg = [0, 0, 0, 0]
+          for (let node: Element | null = el; node && bg[3] < 1; node = node.parentElement) {
+            const [r, g, b, a = 1] = parse(getComputedStyle(node).backgroundColor)
+            if (a === 0) continue
+            const rest = 1 - bg[3]
+            bg = [bg[0] + r * a * rest, bg[1] + g * a * rest, bg[2] + b * a * rest, bg[3] + a * rest]
+          }
+          const base = bg[3] > 0 ? bg.slice(0, 3).map((v) => v / bg[3]) : [255, 255, 255]
+          const [fr, fg, fb, fa = 1] = parse(getComputedStyle(el.querySelector('svg') ?? el).color)
+          const fore = [fr, fg, fb].map((v, i) => v * fa + base[i] * (1 - fa))
+          const lum = (c: number[]) => {
+            const [r, g, b] = c.map((v) => {
+              const x = v / 255
+              return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
+            })
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+          }
+          const [hi, lo] = [lum(fore), lum(base)].sort((x, y) => y - x)
+          return (hi + 0.05) / (lo + 0.05)
+        })
+        expect(ratio, `${name} ${theme}`).toBeGreaterThanOrEqual(3)
+      }
+    })
+  }
+
   test('비교표: 320px에서 페이지는 넘치지 않는다(표는 제 칸 안에서만 민다)', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 568 })
     await openPricing(page)
