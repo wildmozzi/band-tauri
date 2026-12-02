@@ -68,11 +68,11 @@ describe('EchoMeasureDialog', () => {
   it('측정 중에 닫으면 측정을 취소하고 닫는다. 쉬는 중에는 그냥 닫는다', () => {
     const onClose = vi.fn()
     render(<EchoMeasureDialog peerId="p1" peerName="도윤" stats={peer()} onClose={onClose} />)
-    fireEvent.click(screen.getAllByRole('button', { name: '닫기' })[1])
+    fireEvent.click(button('닫기')) // 닫기는 머리글의 × 하나다
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(h.engineCancelMeasure).not.toHaveBeenCalled()
     fireEvent.click(button('측정 시작'))
-    fireEvent.click(screen.getAllByRole('button', { name: '닫기' })[0])
+    fireEvent.click(button('닫기'))
     expect(h.engineCancelMeasure).toHaveBeenCalledTimes(1)
     expect(onClose).toHaveBeenCalledTimes(2)
   })

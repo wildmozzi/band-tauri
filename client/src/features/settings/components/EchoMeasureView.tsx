@@ -15,12 +15,12 @@ export interface EchoMeasureViewProps {
   onClose: () => void
 }
 
-/** 에코 측정 대화상자의 모양: 설명, 시작·취소, 진행·결과 */
+/** 에코 측정 대화상자의 모양: 설명, 시작·취소, 진행·결과. 닫기는 머리글의 × 하나다(Esc·바깥 누르기와 같은 onClose) */
 export function EchoMeasureView({ peerName, connected, peerEchoing, measure, onClose }: EchoMeasureViewProps) {
   const { result } = measure
   const progress = measure.busy ? (peerEchoing ? '측정 중…' : '상대 확인 대기 중…') : null
   return (
-    <Dialog title={<>에코 측정 — {peerName}</>} onClose={onClose} className={styles.body} footer={<UiButton onClick={onClose}>닫기</UiButton>}>
+    <Dialog title={<>에코 측정 — {peerName}</>} onClose={onClose} className={styles.body}>
       <Hint>
         {peerName}님의 앱이 내 소리를 그대로 되돌려 보내고, 나는 클릭 8개를 보내 돌아온 시각으로 <b>네트워크 포함 왕복</b>을 잽니다. 상대 화면에 허용 버튼이 뜨며,
         상대가 허용해야 시작됩니다(최대 30초 대기). 측정 동안 {peerName}님에게는 내 소리 대신 클릭이 가고, 나는 되돌아온 클릭을 듣습니다. 다른 연주자에게는 평소대로

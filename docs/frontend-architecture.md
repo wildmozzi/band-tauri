@@ -76,7 +76,7 @@ client/src/
 │  └─ demo-mixlab/          믹스 연습 데모
 ├─ native/                  엔진 브릿지(위 1절)
 └─ shared/
-   ├─ ui/                   옛 부품 Button·Modal, cx, 디자인 토큰(tokens.css), 앱 내려받기 버튼(AppDownloadButton)
+   ├─ ui/                   옛 부품 Modal, cx, 디자인 토큰(tokens.css), 앱 내려받기 버튼(AppDownloadButton)
    │  └─ kit/               새 디자인 부품(UI 개편, 5절)
    ├─ lib/                  supabaseClient, apiUrl·authHeaders, brand, devServerTarget, theme(테마 전환), appChrome(앱 틀 숨김 요청), preloadable, webrtcAudio, database.types
    └─ test/                 테스트 도우미(queryWrapper, supabaseMock) — 테스트에서만 import
@@ -285,7 +285,7 @@ room ───(지연)→ RoomSettingsModal  합주실 안의 방 설정(useRoom
 
 ```
 AudioSettings.tsx        지연 조각의 입구: 컨텍스트와 hooks를 모아 모양에 넘긴다(엔진과 말하는 곳)
-├ hooks/                 useTestStats · useLivePeerStats · useDebouncedJitterProfile · useLoopbackMeasure · useEchoMeasure(+ useEchoConsent)
+├ hooks/                 useTestStat · useLivePeerStats · useDebouncedJitterProfile · useLoopbackMeasure · useEchoMeasure(+ useEchoConsent)
 │                        · useAppVersion · useBottomNotice · useDevServerSetting, useDiagnosticsExport
 └ components/AudioSettingsView   모양만 — 상태를 모두 인자로 받는다(미리보기와 테스트가 가짜 값으로 그린다)
    ├ 틀: 창이면 kit Dialog(lg, 본문만 스크롤 · 아래 줄에 저장 상태와 "완료"), 화면이면 h1 아래 한 단(폭 720px, 화면이 스크롤)
@@ -299,7 +299,9 @@ UpdateNotice.tsx         화면 아래 알림(components/UpdateBanner) — 띄�
 ```
 
 - **모양과 엔진 흐름을 가른다**: `components/*`는 엔진 API를 부르지 않는다(값과 콜백만 받는다). 엔진 호출·순서는 hooks와 입구 파일(`AudioSettings`·`EchoMeasure`·`UpdateNotice`·`UpdateSettingsSection`·`DevServerSettings`)에 있다. 절은 컨텍스트 값 가운데 쓰는 것만 `Pick`으로 받는다.
-- **테스트 모니터의 통계는 컨텍스트 값이 아니다**: 0.1초마다 오는 통계는 `testStatsStore`(React 밖 저장소)에 둔다 — 레벨은 `subscribeLevels`로 받아 kit `Meter`의 `ref.set()`에 바로 그리고(리렌더 없음, 90%를 넘으면 `clipAt`으로 경고색), 나머지 값은 달라졌을 때만 `useTestStats`(`useSyncExternalStore`)가 다시 그린다. 전에는 통계가 올 때마다 설정 화면 전체와 컨텍스트를 쓰는 합주실까지 다시 그렸다.
+- **테스트 모니터의 통계는 컨텍스트 값이 아니다**: 0.1초마다 오는 통계는 `testStatsStore`(React 밖 저장소)에 둔다 — 레벨은 `subscribeLevels`로 받아 kit `Meter`의 `ref.set()`에 바로 그리고(리렌더 없음, 90%를 넘으면 `clipAt`으로 경고색), 나머지 값은 쓰는 컴포넌트가 `useTestStat(store, 고르는 함수)`(`useSyncExternalStore`)로 자기 값만 구독한다. 실제 통계에는 읽을 때마다 달라지는 값(`cpu`·`corePlacement`·`devicePeriodMs`)이 있어 통계 전체를 구독하면 0.1초마다 다시 그리게 된다 — 엔진 절은 리샘플러 품질, 고급 절은 스레드 정책, 테스트 모니터의 숫자 줄은 지연·장치·리샘플러·xrun만 고르고, 그 값이 달라질 때 그 자리만 다시 그린다(새 값을 보이려면 고르는 함수를 `testStatsStore.ts`에 더한다). 전에는 통계가 올 때마다 설정 화면 전체와 컨텍스트를 쓰는 합주실까지 다시 그렸다.
+- **덧붙는 절**(설정 화면의 앱 업데이트·개발 서버)은 `AudioSettingsView`의 `children`이다. 설정 화면에서는 오디오 설정이 어떤 상태든(웹·장치 찾는 중·검색 실패) 그 아래에 보인다 — 장치를 못 찾을 때도 앱 업데이트를 손으로 확인할 수 있어야 한다. 창에서는 준비된 뒤에만 보인다.
+- **닫기는 하나**: 창(오디오 설정의 웹 안내, 에코 측정)의 닫기는 kit `Dialog` 머리글의 ×뿐이다 — 아래 줄에 같은 이름의 버튼을 또 두지 않는다(오디오 설정 창의 "완료"는 이름이 다르다).
 - **설정 줄**은 kit `FormField`/`FormGroup`의 `layout="row"`(이름 칸 148px, 좁으면 쌓임). 드라이버·장치 선택은 e2e와 다른 화면이 가리키는 id를 그대로 갖는다(`input-driver`·`input-device`·`output-driver`·`output-device`), `data-testid`도 그대로다.
 - **읽어 주기**: 측정의 진행·판정은 늘 있는 `role="status"` 안에 그려 바뀔 때 읽히고 실패는 `role="alert"`(`components/MeasureOutcome` — 루프백과 에코가 같이 쓴다). 스레드 정책 적용 결과는 `aria-live="polite"`이고 입력의 설명으로 이어진다. 저장 상태·진단 결과·업데이트 상태도 status다.
 - **스크롤은 한 곳**: 창은 Dialog 본문, 화면은 화면 전체 — 안쪽에 따로 스크롤되는 곳을 두지 않는다. 합주실 메트로놈의 "지연 측정 열기"는 `#latency-measure`로 스크롤한다(절에 `scroll-margin-top`).

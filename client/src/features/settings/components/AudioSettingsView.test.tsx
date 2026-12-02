@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 // 오디오 설정의 모양: 조작마다 어떤 설정 변경·동작으로 이어지는지, 언제 꺼지는지를 이름·역할로 고정한다(엔진은 가짜)
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { Profiler } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { EngineConfig } from '../../../native/engineApi'
 import { DEFAULT_ENGINE_CONFIG } from '../../../native/engineConfig'
 import type { AudioSettingsContextType } from '../AudioSettingsContext'
 import { LOOPBACK_REPORT, audioPreview, fakeDiagnostics, type AudioPreviewState } from '../dev/previewState'
+import { enginePoll } from '../testing/enginePoll'
 import { TestStatsStore } from '../testStatsStore'
 import { AudioSettingsView, type AudioSettingsViewProps } from './AudioSettingsView'
 
@@ -18,7 +20,7 @@ function setup(settings: Partial<AudioSettingsContextType> = {}, props: Partial<
   const preview = audioPreview(state)
   // 기본 상태는 엔진 기본 설정(WASAPI 공유)에서 시작한다. 다른 상태는 미리보기 값 그대로
   const all = { ...preview.settings, ...(state === 'ready' ? { config: CONFIG } : {}), updateConfig, ...settings }
-  const view = { ...preview, settings: all, testStats: all.testStats.getSnapshot(), ...props }
+  const view = { ...preview, settings: all, ...props }
   const utils = render(<AudioSettingsView layout="dialog" onClose={() => {}} {...view} />)
   return { updateConfig, settings: all, ...utils }
 }
@@ -61,14 +63,43 @@ describe('틀과 상태', () => {
     expect(document.getElementById('latency-measure')?.tagName).toBe('SECTION')
   })
 
-  it('웹: 앱 전용 안내와 닫기만 있고 설정·진단은 없다', () => {
+  it('웹: 앱 전용 안내와 닫기(하나)만 있고 설정·진단은 없다', () => {
     const onClose = vi.fn()
     setup({ isNativeMode: false }, { onClose })
     expect(screen.getByRole('heading', { name: '데스크톱 앱 전용 기능' })).toBeTruthy()
     expect(screen.queryByRole('combobox')).toBeNull()
     expect(screen.queryByRole('button', { name: /진단 내보내기/ })).toBeNull()
-    fireEvent.click(screen.getAllByRole('button', { name: '닫기' })[1])
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
     expect(onClose).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('heading', { name: '데스크톱 앱 전용 기능' }).tagName).toBe('H3')
+  })
+
+  // 설정 화면의 앱 업데이트·개발 서버 절은 오디오 설정이 어떤 상태든 보여야 한다(PR #279 리뷰 M-1)
+  it.each([
+    ['웹', { isNativeMode: false }],
+    ['장치 찾는 중', { isLoading: true }],
+    ['장치 검색 실패', { error: '장치를 열 수 없습니다' }],
+    ['준비됨', {}],
+  ] as const)('화면(%s): 덧붙인 절이 보인다', (_name, settings) => {
+    setup(settings, { layout: 'page', onClose: undefined, children: <section aria-label="앱 업데이트">업데이트 확인</section> })
+    expect(screen.getByRole('region', { name: '앱 업데이트' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: '오디오 설정' })).toBeTruthy()
+  })
+
+  it.each([
+    ['웹', { isNativeMode: false }, false],
+    ['장치 찾는 중', { isLoading: true }, false],
+    ['장치 검색 실패', { error: '장치를 열 수 없습니다' }, false],
+    ['준비됨', {}, true],
+  ] as const)('창(%s): 덧붙인 절은 준비된 뒤에만 보인다', (_name, settings, shown) => {
+    setup(settings, { children: <section aria-label="개발 서버">주소</section> })
+    expect(screen.queryByRole('region', { name: '개발 서버' }) !== null).toBe(shown)
+  })
+
+  it('화면의 웹 안내 제목은 h1 바로 아래 단계(h2)다', () => {
+    setup({ isNativeMode: false }, { layout: 'page', onClose: undefined })
+    expect(screen.getByRole('heading', { name: '데스크톱 앱 전용 기능' }).tagName).toBe('H2')
+    expect(screen.queryByRole('button', { name: '닫기' })).toBeNull()
   })
 
   it('장치를 찾는 중이면 status로 알리고 설정은 그리지 않는다', () => {
@@ -187,6 +218,19 @@ describe('입력 · 출력', () => {
     expect(updateConfig.mock.calls).toEqual([[{ inputDevice: 'in-mic' }], [{ outputDevice: null }]])
   })
 
+  it('입력 장치에서 "기본 장치"를 고르면 빈 문자열이 아니라 null을 저장한다', () => {
+    const { updateConfig } = setup({ config: { ...CONFIG, inputDevice: 'in-mic' } })
+    expect(select('입력 장치').value).toBe('in-mic')
+    choose('입력 장치', '')
+    expect(updateConfig.mock.calls).toEqual([[{ inputDevice: null }]])
+  })
+
+  it('독점으로 바꿀 수 없는 안내에는 버튼 자리도 없다', () => {
+    setup({ config: { ...CONFIG, inputDriver: 'asio' } })
+    expect(within(screen.getByTestId('exclusive-hint')).queryByRole('button')).toBeNull()
+    expect(screen.getByTestId('exclusive-hint').querySelector('[class*="actions"]')).toBeNull()
+  })
+
   it('저장된 장치가 이 PC에 없으면 선택지에 그대로 남아 골라져 있다', () => {
     setup({}, {}, 'device-missing')
     const missing = select('입력 장치').selectedOptions[0]
@@ -240,6 +284,40 @@ describe('엔진', () => {
       ['2', '스테레오', false],
     ])
     expect(screen.getByTestId('payload-hint').getAttribute('data-tone')).toBe('sub')
+  })
+
+  it('한도를 넘게 되는 코덱·스테레오는 꺼져 있고 이유가 붙는다', () => {
+    // Opus 스테레오 10ms: PCM16으로 바꾸면 1920B
+    setup({ config: { ...CONFIG, codec: 'opus', channels: 2, frameMs: 10 } })
+    expect(options('코덱')).toEqual([
+      ['opus', 'Opus (압축, 대역폭 적음)', false],
+      ['pcm16', 'PCM16 (비압축, 코덱 지연 없음) — 현재 프레임에서 불가', true],
+    ])
+    expect(options('채널')[1]).toEqual(['2', '스테레오', false])
+    cleanup()
+    // PCM16 모노 10ms(960B): 스테레오로 바꾸면 1920B
+    setup({ config: { ...CONFIG, codec: 'pcm16', channels: 1, frameMs: 10 } })
+    expect(options('채널')).toEqual([
+      ['1', '모노', false],
+      ['2', '스테레오 — 현재 코덱/프레임에서 불가', true],
+    ])
+    expect(options('코덱')[1]).toEqual(['pcm16', 'PCM16 (비압축, 코덱 지연 없음)', false])
+    cleanup()
+    // Opus 비트레이트가 한도를 넘게 큰 설정: Opus로 돌아갈 수 없다
+    setup({ config: { ...CONFIG, codec: 'pcm16', channels: 1, frameMs: 10, opusBitrate: 1_200_000 } })
+    expect(options('코덱')[0]).toEqual(['opus', 'Opus (압축, 대역폭 적음)', true])
+  })
+
+  it('테스트 중에는 엔진이 보고한 리샘플러 품질로 안내한다(끄면 설정에서 예상한 값)', () => {
+    const store = new TestStatsStore()
+    store.set(enginePoll(0, { resampler: { quality: 'lowLatency', inDelayMs: 0.3, outDelayMs: 0 } }))
+    const device = { ...audioPreview('ready').settings.inputDevices[0], sampleRates: [44100] }
+    const settings = { selectedInputDevice: device, testStats: store }
+    setup({ ...settings, isTesting: true })
+    expect(screen.getByTestId('resample-quality-hint').textContent).toContain('자동: 지금 프리셋에서는 저지연')
+    cleanup()
+    setup({ ...settings, isTesting: false })
+    expect(screen.getByTestId('resample-quality-hint').textContent).toContain('자동: 지금 프리셋에서는 고음질')
   })
 
   it('모노: 입력 채널 하나를 고른다', () => {
@@ -306,6 +384,11 @@ describe('지터 버퍼', () => {
     fireEvent.change(min, { target: { value: '20' } })
     fireEvent.change(max, { target: { value: '120' } })
     expect(updateConfig.mock.calls).toEqual([[{ jitterMinMs: 20 }], [{ jitterMaxMs: 120 }]])
+  })
+
+  it('저장된 최대가 없으면 80ms로 보인다', () => {
+    setup({ config: { ...CONFIG, jitterMaxMs: undefined } })
+    expect(screen.getByRole<HTMLInputElement>('spinbutton', { name: '지터 버퍼 최대' }).value).toBe('80')
   })
 })
 
@@ -412,6 +495,59 @@ describe('테스트 모니터', () => {
     expect(input.getAttribute('aria-valuenow')).toBe('70')
     expect(output.querySelector('[data-clip]')).toBeNull()
     expect(renders).toBe(before)
+  })
+
+  it('클립 표시는 90% 초과만이다(90%는 아님)', () => {
+    const store = new TestStatsStore()
+    setup({ isTesting: true, testStats: store })
+    const input = screen.getByRole('meter', { name: '입력 레벨' })
+    act(() => store.set(enginePoll(0, { inputLevel: 0.9 })))
+    expect(input.querySelector('[data-clip]')).toBeNull()
+    act(() => store.set(enginePoll(0, { inputLevel: 0.901 })))
+    expect(input.querySelector('[data-clip]')).not.toBeNull()
+  })
+
+  it('테스트를 끄면 저장소에 값이 남아 있어도 막대가 0으로 돌아간다', () => {
+    const store = new TestStatsStore()
+    store.set(enginePoll(5))
+    const { settings, rerender } = setup({ isTesting: true, testStats: store })
+    expect(screen.getByRole('meter', { name: '입력 레벨' }).getAttribute('aria-valuenow')).toBe('50')
+    rerender(<AudioSettingsView layout="dialog" onClose={() => {}} {...audioPreview('ready')} settings={{ ...settings, isTesting: false }} />)
+    expect(screen.getByRole('meter', { name: '입력 레벨' }).getAttribute('aria-valuenow')).toBe('0')
+    expect(screen.queryByText('로컬 처리 지연')).toBeNull()
+  })
+
+  // 실제 엔진 통계는 읽을 때마다 cpu·corePlacement·장치 주기·레벨이 달라진다 — 그래도 설정 화면은 다시 그리지 않는다(PR #279 리뷰 M-2)
+  it('실제 같은 통계가 0.1초마다 와도 화면은 다시 그리지 않고, 보이는 값이 달라지면 그 자리만 한 번 그린다', () => {
+    const store = new TestStatsStore()
+    store.set(enginePoll(0))
+    const preview = audioPreview('ready')
+    let commits = 0
+    let sectionRenders = 0
+    const Probe = () => {
+      sectionRenders += 1
+      return null
+    }
+    render(
+      <Profiler id="settings" onRender={() => (commits += 1)}>
+        <AudioSettingsView layout="page" {...preview} settings={{ ...preview.settings, isTesting: true, testStats: store }}>
+          <Probe />
+        </AudioSettingsView>
+      </Profiler>,
+    )
+    const xrun = () => screen.getByText('xrun').nextElementSibling?.textContent
+    expect(xrun()).toBe('0')
+    const before = { commits, sectionRenders }
+
+    for (let n = 1; n <= 50; n += 1) act(() => store.set(enginePoll(n)))
+    expect({ commits, sectionRenders }).toEqual(before)
+    expect(screen.getByRole('meter', { name: '입력 레벨' }).getAttribute('aria-valuenow')).toBe('0') // 50번째 레벨(0.0)까지 따라왔다
+    act(() => store.set(enginePoll(51)))
+    expect(screen.getByRole('meter', { name: '입력 레벨' }).getAttribute('aria-valuenow')).toBe('10')
+
+    act(() => store.set(enginePoll(52, { xruns: 4 })))
+    expect(xrun()).toBe('4')
+    expect({ commits, sectionRenders }).toEqual({ commits: before.commits + 1, sectionRenders: before.sectionRenders })
   })
 
   it('테스트가 꺼져 있으면 저장소에 값이 남아 있어도 막대는 0이다', () => {

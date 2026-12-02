@@ -171,7 +171,7 @@ export function fakeSettings(over: Partial<AudioSettingsContextType> = {}): Audi
 
 export const fakeDiagnostics = (over: Partial<DiagnosticsExportControl> = {}): DiagnosticsExportControl => ({ kind: 'idle', busy: false, text: null, run: nothing, ...over })
 
-type ViewState = Pick<AudioSettingsViewProps, 'settings' | 'testStats' | 'liveStats' | 'measure' | 'diagnostics' | 'applyJitterProfile'>
+type ViewState = Pick<AudioSettingsViewProps, 'settings' | 'liveStats' | 'measure' | 'diagnostics' | 'applyJitterProfile'>
 
 /** 돌고 있는 테스트 모니터(레벨이 차 있는 저장소) */
 function testing(): Pick<AudioSettingsContextType, 'isTesting' | 'testStats' | 'engineThreadPolicy'> {
@@ -184,7 +184,7 @@ function testing(): Pick<AudioSettingsContextType, 'isTesting' | 'testStats' | '
 export function audioPreview(state: AudioPreviewState): ViewState {
   const view = (settings: Partial<AudioSettingsContextType> = {}, rest: Partial<ViewState> = {}): ViewState => {
     const all = fakeSettings(settings)
-    return { settings: all, testStats: all.testStats.getSnapshot(), liveStats: null, measure: loopbackMeasure(null), diagnostics: fakeDiagnostics(), applyJitterProfile: nothing, ...rest }
+    return { settings: all, liveStats: null, measure: loopbackMeasure(null), diagnostics: fakeDiagnostics(), applyJitterProfile: nothing, ...rest }
   }
   switch (state) {
     case 'ready':

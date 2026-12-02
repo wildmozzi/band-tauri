@@ -35,11 +35,11 @@ function ExclusiveHint({ config, supportedDrivers, updateConfig }: Pick<AudioSet
       <SettingsNotice
         tone="warn"
         actions={
-          hint.canSwitch && (
+          hint.canSwitch ? (
             <UiButton size="sm" onClick={() => updateConfig({ inputDriver: 'wasapiExclusive', outputDriver: 'wasapiExclusive' })}>
               WASAPI 독점으로 바꾸기
             </UiButton>
-          )
+          ) : undefined
         }
       >
         {hint.text}

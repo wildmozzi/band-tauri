@@ -94,6 +94,21 @@ describe('설정 화면의 앱 업데이트 절', () => {
 describe('화면 아래 알림', () => {
   const notice = <UpdateNotice />
 
+  it('앱이 켜질 때 조용히 한 번 확인한다 — 개발 실행과 웹에서는 하지 않는다', async () => {
+    await show({ kind: 'idle' }, notice) // 테스트 실행은 개발 모드다
+    expect(h.checkForUpdate).not.toHaveBeenCalled()
+    vi.stubEnv('DEV', false)
+    try {
+      await show({ kind: 'idle' }, notice)
+      expect(h.checkForUpdate.mock.calls).toEqual([[{ silent: true }]])
+      h.available = false
+      await show({ kind: 'idle' }, notice)
+      expect(h.checkForUpdate).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('새 버전이 있으면 알림(status)에 설치와 "나중에"가 있고 저마다 installUpdate / dismiss를 부른다', async () => {
     await show({ kind: 'available', version: '0.9.0', ready: false }, notice)
     expect(screen.getByRole('status').textContent).toContain('새 버전 0.9.0이(가) 있습니다.')

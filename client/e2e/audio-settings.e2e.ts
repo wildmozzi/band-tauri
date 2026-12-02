@@ -123,6 +123,18 @@ test.describe('시각 기준', () => {
 })
 
 test.describe('배치', () => {
+  // 장치를 못 찾아도 앱 업데이트를 손으로 확인할 수 있어야 한다(PR #279 리뷰 M-1). 창에는 덧붙는 절이 없다
+  for (const audio of ['error', 'loading'] as const) {
+    test(`설정 화면(${audio}): 오디오 설정 아래에 앱 업데이트 절이 그대로 있다`, async ({ page }) => {
+      await page.setViewportSize(APP_SIZES['800'])
+      await open(page, `screen=audio-settings&audio=${audio}&update=up-to-date`)
+      const update = section(preview(page), '앱 업데이트')
+      await expect(update.getByRole('button', { name: '업데이트 확인' })).toBeVisible()
+      await update.getByRole('button', { name: '업데이트 확인' }).click({ trial: true })
+      await expect(preview(page).getByRole('combobox')).toHaveCount(0)
+    })
+  }
+
   for (const [size, viewport] of Object.entries(APP_SIZES)) {
     test(`창 ${size}: 스크롤은 본문 한 곳에서만 일어나고 아래 줄(완료)은 늘 보인다`, async ({ page }) => {
       await page.setViewportSize(viewport)

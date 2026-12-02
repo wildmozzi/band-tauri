@@ -12,21 +12,20 @@ import {
   withRightInputChannel,
   type PayloadPatch,
 } from '../audioSettingsView'
-import type { TestStats } from '../testStatsStore'
+import { useTestStat } from '../hooks/useTestStat'
+import { selectResamplerQuality } from '../testStatsStore'
 import { Hint } from './Hint'
 import { SettingsSection } from './SettingsSection'
 import styles from './EngineSection.module.css'
 
-type Props = Pick<AudioSettingsContextType, 'config' | 'updateConfig' | 'selectedInputDevice' | 'outputDevices' | 'isTesting'> & {
-  /** 테스트 모니터가 돌고 있을 때 그 엔진의 통계(리샘플러 품질 안내용) */
-  testStats: TestStats | null
-}
+type Props = Pick<AudioSettingsContextType, 'config' | 'updateConfig' | 'selectedInputDevice' | 'outputDevices' | 'isTesting' | 'testStats'>
 
 const BUFFER_SELECT: SelectOption<string>[] = BUFFER_OPTIONS.map((b) => ({ value: String(b), label: `${b} samples (~${bufferMs(b)}ms)` }))
 const RESAMPLE_SELECT: SelectOption<ResampleQuality>[] = RESAMPLE_QUALITY_OPTIONS.map((o) => ({ value: o.id, label: o.label }))
 
 /** 엔진·네트워크 절: 장치 버퍼, 프레임, 코덱, 채널, 리샘플러, 입력 채널. 패킷이 한도(1200B)를 넘는 조합은 고를 수 없다 */
 export function EngineSection({ config, updateConfig, selectedInputDevice, outputDevices, isTesting, testStats }: Props) {
+  const reportedQuality = useTestStat(testStats, selectResamplerQuality)
   const allowed = (patch: PayloadPatch) => payloadAllowed(config, patch)
   const payloadBytes = estimatePayloadBytes(config.codec, config.channels, config.frameMs, config.opusBitrate)
   const frameHint = bufferFrameHint(config, selectedInputDevice?.sampleRates)
@@ -34,7 +33,7 @@ export function EngineSection({ config, updateConfig, selectedInputDevice, outpu
   const selectedOutputDevice = outputDevices.find((d) => (config.outputDevice ? d.id === config.outputDevice : d.isDefault))
   // 테스트 모니터가 돌면 엔진이 실제로 보고한 품질(같은 설정으로 시작 — 설정을 바꾸면 테스트가 끝난다), 아니면 같은 식으로 예상
   const resampleHint = resampleQualityHint(
-    (isTesting ? testStats?.resampler?.quality : undefined) ?? resolveResampleQuality(config),
+    (isTesting ? reportedQuality : undefined) ?? resolveResampleQuality(config),
     (config.resampleQuality ?? 'auto') === 'auto',
     selectedInputDevice?.sampleRates,
     selectedOutputDevice?.sampleRates,

@@ -10,7 +10,6 @@ import { DevServerSettingsSection } from './DevServerSettings'
 import { useDebouncedJitterProfile } from './hooks/useDebouncedJitterProfile'
 import { useLiveEngineStats } from './hooks/useLivePeerStats'
 import { useLoopbackMeasure } from './hooks/useLoopbackMeasure'
-import { useTestStats } from './hooks/useTestStats'
 import { useDiagnosticsExport } from './useDiagnosticsExport'
 
 interface AudioSettingsProps {
@@ -24,7 +23,6 @@ interface AudioSettingsProps {
 export function AudioSettings({ onClose, isModal = false, children }: AudioSettingsProps) {
   const settings = useAudioSettings()
   const { isNativeMode, engineInUse, stopTest } = settings
-  const testStats = useTestStats(settings.testStats)
   const liveStats = useLiveEngineStats(isNativeMode && engineInUse)
   // 슬라이더 드래그 중에는 표시만 바꾸고, 엔진 적용(IPC)은 마지막 값으로 200ms 뒤 한 번만(PR #20 M3).
   const applyJitterProfile = useDebouncedJitterProfile()
@@ -44,7 +42,6 @@ export function AudioSettings({ onClose, isModal = false, children }: AudioSetti
       settings={settings}
       layout={isModal && onClose ? 'dialog' : 'page'}
       onClose={onClose}
-      testStats={testStats}
       liveStats={liveStats}
       applyJitterProfile={applyJitterProfile}
       measure={measure}

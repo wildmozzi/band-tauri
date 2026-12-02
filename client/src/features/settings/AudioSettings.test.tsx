@@ -93,6 +93,14 @@ describe('틀', () => {
     expect(screen.queryByText('개발 서버 절')).toBeNull()
   })
 
+  it('닫을 방법(onClose)이 없으면 isModal이어도 화면으로 그린다', () => {
+    use()
+    render(<AudioSettings isModal />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('heading', { level: 1, name: '오디오 설정' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: '프리셋' })).toBeTruthy()
+  })
+
   it('화면에서 빠지면 테스트 모니터를 끈다', () => {
     const settings = use()
     const { unmount } = render(<AudioSettings />)

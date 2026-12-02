@@ -4,7 +4,8 @@ import { AppDownloadButton } from '../../../shared/ui/AppDownloadButton'
 import { Dialog, UiButton } from '../../../shared/ui/kit'
 import type { AudioSettingsContextType } from '../AudioSettingsContext'
 import type { LoopbackMeasure } from '../hooks/useLoopbackMeasure'
-import type { TestStats } from '../testStatsStore'
+import { useTestStat } from '../hooks/useTestStat'
+import { sameJson, selectThreadPolicy } from '../testStatsStore'
 import type { DiagnosticsExportControl } from '../useDiagnosticsExport'
 import { DeviceSections } from './DeviceSections'
 import { DiagnosticsSection } from './DiagnosticsSection'
@@ -28,14 +29,12 @@ export interface AudioSettingsViewProps {
   /** 머리글의 창(dialog)으로 그릴지 설정 화면(page)으로 그릴지 */
   layout: SettingsLayout
   onClose?: () => void
-  /** 테스트 모니터 엔진의 통계(레벨 제외) */
-  testStats: TestStats | null
   /** 합주 중인 엔진의 통계(합주 중이 아니거나 첫 응답 전이면 null) */
   liveStats: LiveEngineView | null
   applyJitterProfile: (profile: number) => void
   measure: LoopbackMeasure
   diagnostics: DiagnosticsExportControl
-  /** 맨 아래에 덧붙는 절(개발 서버 등) */
+  /** 맨 아래에 덧붙는 절(앱 업데이트·개발 서버). 설정 화면에서는 오디오 설정이 어떤 상태든(웹·검색 중·검색 실패) 보인다 */
   children?: ReactNode
 }
 
@@ -60,19 +59,30 @@ function Frame({ layout, onClose, footer, children }: { layout: SettingsLayout; 
   )
 }
 
+/** 고급 절에 "지금 엔진"을 잇는다 — 테스트 모니터가 돌면 그 엔진(저장소에서 스레드 정책만 구독), 아니면 합주 중인 엔진 */
+function LiveThreadPolicySection({ settings, liveStats }: Pick<AudioSettingsViewProps, 'settings' | 'liveStats'>) {
+  const { isTesting, engineInUse } = settings
+  const testEngine = useTestStat(settings.testStats, selectThreadPolicy, sameJson)
+  const live = isTesting || engineInUse ? { stats: (isTesting ? testEngine : liveStats) ?? null } : null
+  return <ThreadPolicySection {...settings} live={live} />
+}
+
 /**
  * 오디오 설정의 모양 — 상태를 모두 인자로 받아 그리기만 한다(엔진과 말하는 것은 AudioSettings.tsx와 hooks).
  * 절들이 한 단으로 이어지고, 스크롤은 한 곳(창이면 본문, 화면이면 화면)에서만 일어난다.
  */
-export function AudioSettingsView({ settings, layout, onClose, testStats, liveStats, applyJitterProfile, measure, diagnostics, children }: AudioSettingsViewProps) {
+export function AudioSettingsView({ settings, layout, onClose, liveStats, applyJitterProfile, measure, diagnostics, children }: AudioSettingsViewProps) {
   const frame = { layout, onClose }
+  // 설정 화면의 덧붙는 절은 장치를 못 찾아도 남아야 한다(앱 업데이트 확인이 거기 있다). 창은 준비된 뒤에만 보인다(전과 같다)
+  const pageSections = layout === 'page' ? children : null
+  const StateTitle = layout === 'page' ? 'h2' : 'h3'
 
   // 웹: 연주는 앱 전용
   if (!settings.isNativeMode) {
     return (
-      <Frame {...frame} footer={onClose && <UiButton onClick={onClose}>닫기</UiButton>}>
+      <Frame {...frame}>
         <div className={styles.state}>
-          <h3 className={styles.stateTitle}>데스크톱 앱 전용 기능</h3>
+          <StateTitle className={styles.stateTitle}>데스크톱 앱 전용 기능</StateTitle>
           <p className={styles.stateText}>
             연주와 오디오 장치 설정은 데스크톱 앱에서만 할 수 있습니다.
             <br />
@@ -80,6 +90,7 @@ export function AudioSettingsView({ settings, layout, onClose, testStats, liveSt
           </p>
           <AppDownloadButton />
         </div>
+        {pageSections}
       </Frame>
     )
   }
@@ -91,6 +102,7 @@ export function AudioSettingsView({ settings, layout, onClose, testStats, liveSt
           <span className={styles.spinner} aria-hidden="true" />
           <p className={styles.stateText}>오디오 장치를 검색하는 중...</p>
         </div>
+        {pageSections}
       </Frame>
     )
   }
@@ -109,13 +121,12 @@ export function AudioSettingsView({ settings, layout, onClose, testStats, liveSt
         >
           <b>오디오 장치 검색 실패</b> — {settings.error}
         </SettingsNotice>
+        {pageSections}
       </Frame>
     )
   }
 
-  const { isTesting, engineInUse, issues } = settings
-  // 고급 절에 보일 "지금 엔진" — 테스트 모니터가 돌면 그 엔진, 아니면 합주 중인 엔진
-  const liveEngine = isTesting || engineInUse ? { stats: (isTesting ? testStats : liveStats) ?? null } : null
+  const { issues } = settings
 
   return (
     <Frame
@@ -147,10 +158,10 @@ export function AudioSettingsView({ settings, layout, onClose, testStats, liveSt
       )}
       <PresetSection selectedPreset={settings.selectedPreset} applyPreset={settings.applyPreset} />
       <DeviceSections {...settings} />
-      <EngineSection {...settings} testStats={testStats} />
+      <EngineSection {...settings} />
       <JitterSection {...settings} livePeers={liveStats?.peers ?? NO_PEERS} applyJitterProfile={applyJitterProfile} />
-      <ThreadPolicySection {...settings} live={liveEngine} />
-      <TestMonitorSection {...settings} levels={settings.testStats} testStats={testStats} />
+      <LiveThreadPolicySection settings={settings} liveStats={liveStats} />
+      <TestMonitorSection {...settings} />
       <LatencyMeasureSection {...settings} measure={measure} />
       <DiagnosticsSection diagnostics={diagnostics} />
       {children}

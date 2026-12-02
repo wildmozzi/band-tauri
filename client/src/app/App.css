@@ -295,17 +295,6 @@ body {
   font-size: 0.9rem;
 }
 
-.toggle-btn {
-  width: 100%;
-  padding: 14px;
-  border-radius: var(--radius-lg);
-  border: none;
-  font-size: 0.95rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
 .info-row {
   display: flex;
   justify-content: space-between;

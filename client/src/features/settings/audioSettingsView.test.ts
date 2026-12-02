@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  LEVEL_CLIP_AT,
   bufferFrameHint,
   P_CORE_MODE_OPTIONS,
   THREAD_POLICY_OPTIONS,
@@ -19,6 +20,12 @@ import {
   withRightInputChannel,
 } from './audioSettingsView'
 import { isPayloadAllowed } from '../../native/engineConfig'
+
+describe('레벨 막대', () => {
+  it('클립 문턱은 90%다(옛 isClipping: 90 초과만 클립)', () => {
+    expect(LEVEL_CLIP_AT).toBe(0.9)
+  })
+})
 
 describe('audioSettingsView', () => {
   it('measureFileName: 종류와 측정 시각(초까지)', () => {
