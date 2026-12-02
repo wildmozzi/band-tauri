@@ -144,7 +144,7 @@ test('음원 분리 기록 조회가 실패하면 "저장된 분리 결과가 �
   await mock.loginAs(ALICE)
   await page.goto('/karaoke')
   await page.getByRole('button', { name: '이전 분리 결과 보기' }).click()
-  const panel = page.locator('.history-panel')
+  const panel = page.getByRole('region', { name: '분리 히스토리' })
   await expect(panel.getByRole('alert')).toHaveText(/분리 기록을 불러오지 못했습니다/)
   await expect(panel.getByText('저장된 분리 결과가 없습니다.')).toHaveCount(0)
 })

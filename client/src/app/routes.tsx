@@ -9,8 +9,6 @@ import { loadAudioSettingsPage } from '../features/settings'
 import { loadPayment, loadPaymentFail, loadPaymentSuccess, loadPricing, PlanStatus } from '../features/payment'
 import { routeScreen, routeScreenOf } from './routeScreen'
 import { NotFound } from './NotFound'
-// 지연 로딩 화면 CSS 중 그 화면 밖에서도 매칭되는 규칙 — 예전 cascade 자리(위 화면들 뒤, App.css 앞) 그대로 즉시 로드 (P3-2 ③-2)
-import '../features/demo-karaoke/karaokeGlobal.css'
 
 /**
  * 지연 로딩 화면 (P3-2 ③-2): 데모(Tone.js·악보)·커뮤니티·프로필은 라우트에 들어갈 때 기능 묶음을 내려받는다.

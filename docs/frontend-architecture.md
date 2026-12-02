@@ -328,6 +328,27 @@ EditPost    ┘ usePostForm(입력·검사·이미지 올리기) · 저장
 - 입력 검사는 옛 화면 그대로다: 제목·내용은 `required`(브라우저 검사), 공백뿐이면 `usePostForm.validate`가 알림창으로, 이미지 형식·크기·5개 한도도 알림창이다(칸 아래에 이유를 보이는 방식으로 바꾸는 것은 후속).
 - 미리보기 `/dev/shell?screen=community&list=ready|empty|loading|error`, `?screen=post&post=ready|loading|error|comments-error|missing&user=guest|member|author&dialog=delete-post`, `?screen=post-create|post-edit&busy=none|saving|uploading`(`&theme=light`). 기준 이미지·배치: `e2e/community-screens`(PC 1200×700·휴대폰 390×780, 다크·라이트), 서버와 주고받는 동작은 `e2e/community`, 손가락 누르기는 `e2e/mobile-layout`(webkit-iphone).
 
+### 노래방 (`features/demo-karaoke`, UI 개편 4단계 b)
+
+`features/demo-karaoke` 아래에는 옛 CSS가 없다(모두 CSS Modules + `--ui-*`, 기능 전체가 지연 묶음이라 kit은 전체 입구에서 받는다. Tone.js·악보(OSMD)도 이 묶음에만 있다).
+
+```
+Karaoke(탭 상태) → components/KaraokeView  제목 · 탭(음악재생 방 | 가상음악)
+MusicRoom      ─ useMusicRoom(업로드·분리·기록·내려받기) ─ useStemPlayer(MultiTrackPlayer) · stemQueries
+                 → components/MusicRoomView  StemUpload · StemHistory · StemMixer(세션 켜기·볼륨·내려받기) · StemTransport(재생·위치·템포·음정·볼륨)
+KaraokeVirtual ─ useVirtualPlayer(MusicPlayer·MusicXmlToMidi) · useScoreUpload
+                 → components/VirtualView    ScoreUpload · 악보(ScoreDisplay — 잇는 쪽이 넣는다) · 악기 · PlaybackButtons · 진행 · 템포
+ScoreDisplay(OSMD·페이지 나누기·커서) → components/ScorePager
+```
+
+- **엔진은 그대로다**: `MultiTrackPlayer`·`MusicPlayer`·`SynthDrum`·`MusicXmlToMidi`·`stemAudio`·`useStemPlayer`·`stemQueries`·`musicApi`·`musicRoomLogic`(이름표만 `stemLabel`)·`scoreLayout`. 화면에서 뺀 것은 훅(`useMusicRoom`·`useVirtualPlayer`·`useScoreUpload`)으로 옮겼고, `components/*`는 훅이 준 상태(`MusicRoomState`·`VirtualPlayerState`·`ScoreUploadState`)를 그리기만 한다.
+- **조작 → 엔진 연결은 테스트로 고정한다**: `MusicRoom.test.tsx`·`KaraokeVirtual.test.tsx`가 진짜 훅과 진짜 화면을 잇고 바깥(서버·오디오·로그인)만 가짜로 바꿔, 조작마다 어떤 함수가 어떤 값으로 불리는지 본다(예: 세션 볼륨 40 → `setStemVolume('bass', 0.4)`). 화면을 고칠 때 이 테스트의 기대값을 바꿔야 한다면 동작이 바뀐 것이다.
+- 세션 켜기·끄기는 `Switch`, 볼륨·템포·음정은 `Slider`(`SliderRow`: 이름 + 값 + 슬라이더), 재생 위치는 누르고 끄는 막대(`role="progressbar"`, 마우스·손가락 두드리기. 키보드와 손가락 끌기는 후속). 진행 안내(`StatusLine`)는 종류(`KaraokeStatus.kind`: busy·done·error)를 받아 실패만 `role="alert"`로 알린다 — 글자를 보고 실패를 짐작하지 않는다.
+- 분리 기록의 줄은 줄 전체를 눌러도 불러온다(옛 동작). 줄 안의 불러오기·삭제 버튼이 키보드와 화면 낭독기의 길이다. 지금 불러온 기록은 `aria-current` + "불러옴" 이름표. 목록은 300px 안에서 스크롤한다(기록이 많아도 세션 선택·플레이어를 밀어내지 않는다).
+- 악보 종이는 OSMD가 스스로 흰 바탕을 칠한다(다크에서도 흰 종이 — 색 토큰을 더하지 않는다). 여러 페이지면 높이를 한 페이지로 자르고 `ScorePager`로 넘긴다.
+- 알림창(`alert`·`confirm`: 분리 실패, 같은 이름 확인, 삭제 확인 등)은 옛 화면 그대로 두었다(화면 안 안내·kit 대화상자로 바꾸는 것은 후속).
+- 미리보기 `/dev/shell?screen=karaoke&stems=idle|picked|separating|failed|loaded|playing&history=closed|open|long(40개)&list=ready|empty|loading|error&user=guest|member`, `?screen=karaoke-virtual&score=none|midi|sheet&busy=uploading`(`&theme=light`). 기준 이미지·배치·악보 넘기기: `e2e/karaoke-screens`, 진짜 화면의 분리·불러오기·재생·내려받기: `e2e/payment-stems`, 손가락 누르기: `e2e/mobile-layout`(webkit-iphone).
+
 ### 녹음·Mix Lab 데모 (`features/demo-recording`·`features/demo-mixlab`, UI 개편 4단계 c)
 
 두 폴더 아래에는 옛 CSS가 없다(CSS Modules + `--ui-*`, 둘 다 라우트 지연 묶음이라 kit은 전체 입구에서 받는다).
@@ -430,7 +451,7 @@ MixLab    ─ useMixLab(트랙 값·프리셋)                          → comp
 | 항목 | 내용 |
 |---|---|
 | 전역 CSS 정리 | **완료(P3-2 ③-3)** — App.css: 한 화면 전용 규칙을 화면 폴더 CSS로(home/Home·auth/Auth·rooms/Rooms·RoomCard·CreateRoom·MyRoomsModal·demo-recording/Recording·demo-mixlab/MixLab·settings/audioSettingsPanel·AudioSettingsPage·community/communityFeed·profile/profileDetails·shared/ui/modal), App.css(4,252 → 2136줄)에는 앱 셸·공용·미사용 의심 규칙이 남는다. RoomDetail.css: 한 컴포넌트 전용 규칙을 `room/components/<컴포넌트>.css` 15개로, 컴포넌트 공용·미사용 의심 규칙은 RoomDetail.css(3,323 → 1581줄)에 남김. 같은 선택자 중복 합침, 분리로 순서가 바뀌어 결과가 달라지던 규칙은 문맥 클래스로 고정. 증거: 계산 스타일 스냅샷 diff 0, 데스크톱 전용 연주 UI는 마크업 조각 비교 도구(`client/e2e/tools/markup-styles.tool.ts`) |
-| 결제 CSS 로드 위치 | **완료(P3-2 ③-2)** — 화면 전용 규칙은 각 컴포넌트가 import(`Pricing.css`·`Payment.css`는 지연 청크). 결제 화면 밖에서도 매칭되거나 같은 특이성으로 순서에 기대던 규칙은 `payment/paymentGlobal.css`로 모아 App이 예전 자리에서 import(목록은 파일 머리말·PR #(③-2)). 지연 화면의 `demo-karaoke/karaokeGlobal.css`도 같은 방식(`profile/profileGlobal.css`는 프로필을 옮기며 지움)(routes.tsx가 import, `eslint.config.js` `APP_GLOBAL_CSS`). 전역 CSS 정리 때 소유 화면으로 옮긴다 |
+| 결제 CSS 로드 위치 | **완료(P3-2 ③-2)** — 화면 전용 규칙은 각 컴포넌트가 import(`Pricing.css`·`Payment.css`는 지연 청크). 결제 화면 밖에서도 매칭되거나 같은 특이성으로 순서에 기대던 규칙은 `payment/paymentGlobal.css`로 모아 App이 예전 자리에서 import(목록은 파일 머리말·PR #(③-2)). (`profile/profileGlobal.css`는 프로필을, `demo-karaoke/karaokeGlobal.css`는 노래방을 옮기며 지움 — `eslint.config.js` `APP_GLOBAL_CSS`). 전역 CSS 정리 때 소유 화면으로 옮긴다 |
 | 데모 오디오 코드 | **지연 로딩(P3-2 ③-2)** — 데모 단계라 유지. Tone.js·악보(OSMD)는 `/karaoke` 진입 때만 내려받는다(메인 청크에서 빠짐) |
 | 지연 로딩 | **완료(P3-2 ③-2)** — `app/routes.tsx`: 데모 3종·커뮤니티·프로필, `payment/lazyScreens.ts`: 요금제·결제·결제 완료/실패(받기 실패 경계는 `app/routeScreen`, #278). 합주 경로(홈·방 목록·방 만들기·합주실·설정)는 즉시 로드. 메인 JS 2,045.67 kB → 447.31 kB. 동작 불변은 계산 스타일 스냅샷(`client/e2e/tools`)으로 확인 |
 | 큰 컴포넌트 | `MusicRoom.tsx`(760줄), `ScoreDisplay.tsx`(600줄), `AudioSettings.tsx`(520줄), `Community.tsx`(470줄) — 화면 로직을 훅·순수 함수로 |
