@@ -91,7 +91,7 @@ function DialogPreview({ dialog, isHost }: { dialog: PreviewDialog; isHost: bool
  * 웹 관람 화면: ?view=web(관람자) | web-host(웹으로 들어온 방장, 참여 요청이 온 모습) — 창을 1200×700(PC)·390×780(휴대폰)으로 본다
  * 미니 플레이어: ?view=mini(웹에서 관람하다 나간 모습) | mini-performer(앱에서 연주하다 나갔고 재연결 중) — 빈 바탕 위에 미니 플레이어만 그린다
  * 대화상자: ?dialog=info | settings | recordings | instrument | instrument-change — 고른 화면 위에 그 대화상자를 열어 둔다
- * ?theme=dark(기본) | light — 테마는 이 화면의 바깥 컨테이너에만 건다(웹 화면 위아래의 사이트 내비게이션·바닥글은 옛 모양 그대로다).
+ * ?theme=dark(기본) | light — 테마는 이 화면의 바깥 컨테이너에만 건다(웹 화면 위아래의 사이트 머리글·바닥글은 실제 테마를 따른다).
  */
 export function RoomPreview() {
   const [params] = useSearchParams()

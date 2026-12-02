@@ -52,6 +52,15 @@ npm run e2e:typecheck
 가짜 Tauri로 본 동작(창 전체 사용·참여 요청 팝업·엔진 진단·채팅). 기준 이미지는 엔진·서버 없이 가짜 상태로 그리는 미리보기 `/dev/room?view=performer|member|viewer&theme=dark|light`
 (`src/features/room/dev`, e2e 빌드와 개발 서버에만 있다)를 찍는다. 눈으로 볼 때도 같은 주소를 연다.
 
+## 테마와 색 대비 (UI 개편 5단계)
+- **색 구성은 다크로 못 박는다**(`playwright.config.ts`의 `colorScheme: 'dark'`). 앱은 시스템 설정을 따르므로, 못 박지 않으면 실행 기계·Playwright 기본값(라이트)에 따라 실제 화면의 테마가 달라진다.
+  미리보기(`/dev/*`)의 테마는 주소의 `?theme=`이 정한다. 라이트·시스템 변경을 보는 시험만 그 안에서 `emulateMedia`로 바꾼다.
+- `theme.e2e.ts`(chromium·webkit): 앱 묶음(JS)을 붙잡아 둔 채로도 `<html data-theme>`·바탕색·`color-scheme`이 이미 맞는지(첫 그리기 — 저장값·시스템 설정의 조합, 모르는 저장값, 저장소 막힘, 가짜 Tauri),
+  시스템 설정을 바꾸면 '시스템 설정'일 때만 따라가는지, 프로필에서 고르면 새로고침 뒤에도 남고 고른 표시가 맞는지, 열려 있는 다른 탭이 따라오는지, 휴대폰 320px에서 누르는 자리.
+- `contrast.e2e.ts`: 미리보기 화면 전부(`/dev/shell` 60개 상태 × PC·휴대폰, `/dev/room` 12개 × 앱 창·휴대폰, `/dev/ui`)를 다크·라이트로 열어 **실제로 그려진** 글자·아이콘·레벨 막대 채움의 대비를 잰다
+  (글자 4.5:1, 큰 글자·아이콘·채움 3:1 — 재는 법은 `contrast.ts`: 조상의 배경을 알파로 겹치고 opacity를 섞는다). 기준 이미지는 "지난번과 같은가"만 보므로, 바탕과 같은 색의 아이콘 같은 것은 여기서 걸린다.
+  빼는 것: 꺼진 조작 요소, 눌러야 나오는 상태(hover·focus). 그림 위라 바탕을 알 수 없는 것은 실패로 알린다(넘어가려면 `UNKNOWN_ALLOWED`에 이유와 함께). 새 화면·상태를 만들면 목록(`SHELL`·`ROOM`)에 더한다.
+
 ## 격리 방식
 - `vite.config.ts`: 앱을 `env.ts`의 가짜 주소(`*.e2e.test`)로 따로 빌드한다. `envDir`를 빈 폴더로 돌려 개발자 `client/.env`를 읽지 않는다.
 - `mocks/`: 브라우저 안에서 요청을 가로챈다(Playwright `context.route` / `routeWebSocket`).

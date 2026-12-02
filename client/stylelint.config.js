@@ -1,32 +1,22 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import BASELINE from './stylelint.legacy-baseline.json' with { type: 'json' }
-import { LEGACY_CSS } from './stylelint.legacy.js'
 
-// 스타일 규칙 (docs/frontend-architecture.md "스타일 규칙"). 새 CSS와 옮긴 화면에만 걸린다 — 아직 안 옮긴 CSS는 stylelint.legacy.js 목록으로 뺀다.
+// 스타일 규칙 (docs/frontend-architecture.md "스타일 규칙"). 모든 CSS에 걸린다 — 검사에서 빼는 파일은 없다.
 
-/** 화면 CSS가 아닌 전역 파일: 디자인 토큰 정의 */
+/** 화면 CSS가 아닌 전역 파일은 둘뿐이다: 디자인 토큰 정의와 모든 화면의 바탕(box-sizing·body·포커스 기본) */
 const TOKENS = 'src/shared/ui/tokens.css'
+const GLOBAL_CSS = [TOKENS, 'src/app/index.css']
 
 checkCssFiles()
 
-/** 목록과 실제 파일이 어긋나면 lint를 실패시킨다: 지우고 목록에 남은 파일, 도입 때 없던 파일, 모듈이 아닌 새 전역 CSS */
+/** 모듈이 아닌 새 전역 CSS가 생기면 lint를 실패시킨다 */
 function checkCssFiles() {
   const root = import.meta.dirname
-  const files = fs
+  const extra = fs
     .readdirSync(path.join(root, 'src'), { recursive: true })
     .map((f) => path.posix.join('src', f.replaceAll(path.sep, '/')))
-    .filter((f) => f.endsWith('.css'))
-  // 중복 항목·glob 패턴·대소문자가 다른 이름도 여기서 걸린다
-  const gone = LEGACY_CSS.filter((f, i) => !files.includes(f) || LEGACY_CSS.indexOf(f) !== i)
-  const added = LEGACY_CSS.filter((f) => !BASELINE.includes(f))
-  const extra = files.filter((f) => !f.endsWith('.module.css') && f !== TOKENS && !LEGACY_CSS.includes(f))
-  const problems = [
-    ...gone.map((f) => `${f}: stylelint.legacy.js에 있지만 파일이 없거나 두 번 적혔습니다 — 목록에서 빼세요`),
-    ...added.map((f) => `${f}: 제외 목록에는 새 파일을 더할 수 없습니다(stylelint.legacy-baseline.json에 없음)`),
-    ...extra.map((f) => `${f}: 새 CSS는 *.module.css로 만드세요(전역 CSS 금지)`),
-  ]
-  if (problems.length > 0) throw new Error(`CSS 파일 목록이 맞지 않습니다:\n${problems.join('\n')}`)
+    .filter((f) => f.endsWith('.css') && !f.endsWith('.module.css') && !GLOBAL_CSS.includes(f))
+  if (extra.length > 0) throw new Error(`새 CSS는 *.module.css로 만드세요(전역 CSS 금지):\n${extra.join('\n')}`)
 }
 
 // CSS 함수 이름은 대소문자를 가리지 않는다(RGB()도 막는다)
@@ -34,7 +24,6 @@ const COLOR_FUNCTIONS = /^(rgba?|hsla?|hwb|(ok)?lab|(ok)?lch|color|color-mix|dev
 
 /** @type {import('stylelint').Config} */
 export default {
-  ignoreFiles: LEGACY_CSS,
   // 여기서 정의한 토큰은 다른 파일에서 써도 "정의 안 된 속성"이 아니다
   referenceFiles: [TOKENS],
   // 예외(stylelint-disable)는 이유를 적고, 쓸모없어지면 지운다
@@ -48,8 +37,8 @@ export default {
     'color-named': ['never', { message: '색은 --ui-* 토큰으로 쓰세요 (forced-colors의 시스템 색은 괜찮음)' }],
     // color-mix·light-dark는 빌드 하한(safari14·chrome87)에 없어 선언이 통째로 무시되기도 한다
     'function-disallowed-list': [[COLOR_FUNCTIONS], { message: '색은 --ui-* 토큰으로 쓰세요' }],
-    // 옛 다크 전용 팔레트·의미 토큰(--white-a*, --accent 등)을 막는다. 정의와 var() 둘 다 본다
-    'custom-property-pattern': ['^ui(-[a-z0-9]+)+$', { message: '--ui-* 만 쓰세요 (옛 토큰은 다크 전용)' }],
+    // 토큰 이름은 --ui-* 하나로. 정의와 var() 둘 다 본다
+    'custom-property-pattern': ['^ui(-[a-z0-9]+)+$', { message: '--ui-* 만 쓰세요' }],
     // 정의 안 된 var()는 선언 전체를 무효로 만든다. 값이 밖에서 오면 기본값을 주거나(var(--ui-x, 8px)) 같은 파일에 정의해 둔다
     'no-unknown-custom-properties': true,
     // var()를 빼먹고 이름만 적으면 조용히 무시된다
@@ -117,13 +106,12 @@ export default {
       },
     },
     {
-      // 토큰 파일: 색을 정하는 유일한 곳이고 옛 팔레트·의미 토큰도 아직 여기 있다(화면을 다 옮기면 지운다)
+      // 토큰 파일: 색을 정하는 유일한 곳
       files: [TOKENS],
       rules: {
         'color-no-hex': null,
         'color-named': null,
         'function-disallowed-list': null,
-        'custom-property-pattern': null,
         // 테마와 무관한 크기 토큰을 따로 두려고 :root를 나눠 적었다
         'no-duplicate-selectors': null,
       },

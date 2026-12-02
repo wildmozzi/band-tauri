@@ -34,6 +34,9 @@ export default defineConfig({
     baseURL: E2E_BASE_URL,
     locale: 'ko-KR',
     timezoneId: 'Asia/Seoul',
+    // 테마는 시스템 설정을 따른다(shared/lib/theme) — 실행 기계·Playwright 기본값에 기대지 않게 다크로 못 박는다.
+    // 라이트·시스템 변경을 보는 시험은 그 안에서 emulateMedia로 바꾼다(e2e/theme), 미리보기는 주소의 ?theme=이 정한다
+    colorScheme: 'dark',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'off',
@@ -65,6 +68,7 @@ export default defineConfig({
         '**/web-polish.e2e.ts',
         '**/ui-modal.e2e.ts',
         '**/ui-preview.e2e.ts',
+        '**/theme.e2e.ts',
       ],
     },
     // iPhone 흉내(WebKit + isMobile·hasTouch·viewport meta 적용): 좁은 화면 검사만 (#244 리뷰 L-3). 실기기 대체 아님

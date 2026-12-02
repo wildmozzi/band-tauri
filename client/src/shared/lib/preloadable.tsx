@@ -17,6 +17,7 @@
  * 열린 대화상자가 닫힐 때 그리로 돌아가게 하고, 또 실패하면 새 안내의 첫 버튼으로, 열렸는데 포커스를 잃었으면 조각의 첫 버튼으로 옮긴다.
  */
 import { Component, lazy, Suspense, useRef, useState, type ComponentType, type ErrorInfo, type ReactElement, type ReactNode } from 'react'
+import { LoadFailedNotice } from '../ui/kit/core'
 
 type AnyComponent = ComponentType<object>
 
@@ -65,14 +66,7 @@ class LoadBoundary extends Component<
   render(): ReactNode {
     if (!this.state.failed) return this.props.children
     if (this.props.fallback) return this.props.fallback()
-    return (
-      <div className="preload-error" role="alert" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: '0.85rem' }}>
-        <span>{PRELOAD_FAILED_MESSAGE}</span>
-        <button type="button" onClick={this.props.onRetry}>
-          다시 시도
-        </button>
-      </div>
-    )
+    return <LoadFailedNotice onRetry={this.props.onRetry}>{PRELOAD_FAILED_MESSAGE}</LoadFailedNotice>
   }
 }
 

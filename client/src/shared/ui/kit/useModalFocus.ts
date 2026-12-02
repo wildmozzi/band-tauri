@@ -11,7 +11,7 @@ function focusablesIn(el: HTMLElement): HTMLElement[] {
 }
 
 /**
- * 모달 대화상자의 포커스·키보드 동작(옛 Modal과 새 kit Dialog가 같이 쓴다 — 둘이 겹쳐 떠도 한 스택으로 맨 위 것만 반응한다).
+ * 모달 대화상자(Dialog)의 포커스·키보드 동작. 겹쳐 떠도 한 스택으로 맨 위 것만 반응한다.
  * 열면 대화상자로 포커스(안쪽이 autoFocus로 이미 가져갔으면 그대로), Tab/Shift+Tab은 안에서 돈다, Esc로 닫는다,
  * 닫으면 열기 전 포커스로 돌아간다. 대화상자 요소에는 role="dialog" aria-modal="true" tabIndex={-1}을 준다.
  */

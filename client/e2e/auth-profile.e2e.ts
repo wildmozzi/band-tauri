@@ -92,7 +92,7 @@ test.describe('모양 (미리보기)', () => {
         await expect(page).toHaveScreenshot(`profile-edit-${theme}-${size}.png`, { ...SHOT, fullPage: true })
       })
 
-      test(`프로필: 요금제·준비 중 (${theme}, ${size})`, async ({ page }) => {
+      test(`프로필: 요금제·테마 변경·준비 중 (${theme}, ${size})`, async ({ page }) => {
         await page.setViewportSize(viewport)
         // 글꼴을 다 받은 뒤 탭을 눌러서 연다 — 줄이 밀린 자리가 글꼴이 온 때에 기대지 않게
         await openProfile(page, `&plan=standard&theme=${theme}`)
@@ -100,6 +100,9 @@ test.describe('모양 (미리보기)', () => {
         await settle(page)
         await expect(page).toHaveScreenshot(`profile-plan-${theme}-${size}.png`, { ...SHOT, fullPage: true })
         await page.getByRole('tab', { name: '테마 변경' }).click()
+        await settle(page)
+        await expect(page).toHaveScreenshot(`profile-theme-${theme}-${size}.png`, SHOT)
+        await page.getByRole('tab', { name: '문의하기/고객센터' }).click()
         await settle(page)
         await expect(page).toHaveScreenshot(`profile-soon-${theme}-${size}.png`, SHOT)
       })

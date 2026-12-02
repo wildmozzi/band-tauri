@@ -14,6 +14,7 @@ import { SUPABASE_SLIM_ALIAS, supabaseSlimModules } from '../vite/supabaseSlim'
 import { recoverableLazyChunks } from '../vite/lazyChunks'
 import { BROWSER_TARGET } from '../vite/browserTargets'
 import { uiFonts } from '../vite/uiFonts'
+import { themeBoot } from '../vite/themeBoot'
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 
@@ -35,7 +36,7 @@ function previewPort(): number {
 
 export default defineConfig(({ isPreview }) => ({
   root: here('..'),
-  plugins: [react(), uiFonts(), supabaseSlimModules(), recoverableLazyChunks()], // 앱 빌드와 같은 글꼴 처리(vite/uiFonts.ts)·supabase 축소
+  plugins: [react(), uiFonts(), themeBoot(), supabaseSlimModules(), recoverableLazyChunks()], // 앱 빌드와 같은 글꼴 처리(vite/uiFonts.ts)·첫 그리기 전 테마(vite/themeBoot.ts)·supabase 축소
   resolve: { alias: SUPABASE_SLIM_ALIAS }, // 앱 빌드와 같은 supabase-js 축소(vite/supabaseSlim.ts)
   envDir: here('./no-env'),
   build: {

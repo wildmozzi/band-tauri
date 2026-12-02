@@ -1,24 +1,27 @@
 /**
- * 테마 전환 기반 (UI 개편 1단계). 선택값을 해석·저장·구독하고 <html data-theme>에 적용한다.
+ * 테마 전환. 고른 값을 해석·저장·구독하고 <html data-theme>와 <meta name="theme-color">에 적용한다.
  *
- * 화면을 새 토큰(--ui-*)으로 다 옮기기 전까지는 옛 화면이 다크 전용이라 THEME_ROLLOUT_COMPLETE=false로 항상 다크를 적용한다.
- * 마지막 단계에서 true로 바꾸면 저장값·시스템 설정 따르기가 켜진다(저장은 지금도 된다).
+ * - 기본은 시스템 설정 따르기('system'). 직접 고른 값('dark'·'light')은 이 기기(localStorage)에 남고 시스템 설정을 이긴다.
+ * - 첫 그리기 전의 적용은 index.html 머리의 작은 스크립트(vite/themeBoot.ts)가 한다 — 같은 규칙인지는 그쪽 시험이 이 모듈과 대조한다.
+ *   그 뒤는 이 컨트롤러가 맡는다(시스템 설정 변경, 다른 탭·창의 변경, 화면에서 고르기).
+ * - 테마 상태는 여기 한곳에만 둔다(나중의 사용자 강조색도 이 컨트롤러에 더한다 — tokens.css의 data-accent 자리).
  */
 export type ThemePreference = 'system' | 'dark' | 'light'
 export type ResolvedTheme = 'dark' | 'light'
 
-export const THEME_ROLLOUT_COMPLETE: boolean = false
+export const THEME_PREFERENCES: readonly ThemePreference[] = ['system', 'dark', 'light']
 export const THEME_STORAGE_KEY = 'band.theme'
 export const DEFAULT_THEME_PREFERENCE: ThemePreference = 'system'
+export const SYSTEM_LIGHT_QUERY = '(prefers-color-scheme: light)'
 
-const SYSTEM_LIGHT_QUERY = '(prefers-color-scheme: light)'
+/** 브라우저 주소창·작업 전환 화면의 색(<meta name="theme-color">) = 그 테마의 바탕 --ui-bg (tokens.test.ts가 대조한다) */
+export const THEME_COLOR: Record<ResolvedTheme, string> = { dark: '#0e0f11', light: '#f6f6fa' }
 
 export function parseThemePreference(raw: string | null | undefined): ThemePreference {
-  return raw === 'system' || raw === 'dark' || raw === 'light' ? raw : DEFAULT_THEME_PREFERENCE
+  return THEME_PREFERENCES.find((p) => p === raw) ?? DEFAULT_THEME_PREFERENCE
 }
 
-export function resolveTheme(preference: ThemePreference, systemPrefersLight: boolean, rolloutComplete: boolean): ResolvedTheme {
-  if (!rolloutComplete) return 'dark'
+export function resolveTheme(preference: ThemePreference, systemPrefersLight: boolean): ResolvedTheme {
   if (preference === 'system') return systemPrefersLight ? 'light' : 'dark'
   return preference
 }
@@ -32,26 +35,25 @@ export interface ThemeSnapshot {
 
 export interface ThemeEnv {
   root: Pick<HTMLElement, 'setAttribute'>
+  /** <meta name="theme-color">. 없으면 건너뛴다 */
+  themeColorMeta?: Pick<HTMLElement, 'setAttribute'> | null
   /** 저장소 접근 자체가 던질 수 있어(차단·사생활 보호 모드) 함수로 받는다 */
   storage: () => Pick<Storage, 'getItem' | 'setItem'>
   /** 없으면(구형 환경) 시스템 설정을 다크로 본다 */
   matchMedia?: (query: string) => Pick<MediaQueryList, 'matches' | 'addEventListener' | 'removeEventListener'>
   /** 다른 탭의 변경(storage 이벤트)을 받는 곳 */
   events?: Pick<Window, 'addEventListener' | 'removeEventListener'>
-  rolloutComplete?: boolean
 }
 
 /** React 밖 컨트롤러. getSnapshot·subscribe는 useSyncExternalStore에 그대로 쓸 수 있다(스냅샷은 바뀔 때만 새 참조) */
 export class ThemeController {
   private snapshot: ThemeSnapshot
-  private readonly rolloutComplete: boolean
   private readonly listeners = new Set<() => void>()
   private readonly media: ReturnType<NonNullable<ThemeEnv['matchMedia']>> | null
   private started = false
   private stopped = false
 
   constructor(private readonly env: ThemeEnv) {
-    this.rolloutComplete = env.rolloutComplete ?? THEME_ROLLOUT_COMPLETE
     this.media = env.matchMedia?.(SYSTEM_LIGHT_QUERY) ?? null
     this.snapshot = this.compute(this.load())
   }
@@ -105,7 +107,7 @@ export class ThemeController {
   }
 
   private compute(preference: ThemePreference): ThemeSnapshot {
-    return { preference, resolved: resolveTheme(preference, this.media?.matches ?? false, this.rolloutComplete) }
+    return { preference, resolved: resolveTheme(preference, this.media?.matches ?? false) }
   }
 
   private update(preference: ThemePreference): void {
@@ -117,7 +119,9 @@ export class ThemeController {
   }
 
   private apply(): void {
-    this.env.root.setAttribute('data-theme', this.snapshot.resolved)
+    const { resolved } = this.snapshot
+    this.env.root.setAttribute('data-theme', resolved)
+    this.env.themeColorMeta?.setAttribute('content', THEME_COLOR[resolved])
   }
 
   private readonly onSystemChange = () => this.update(this.snapshot.preference)
@@ -130,14 +134,14 @@ export class ThemeController {
 
 let appTheme: ThemeController | null = null
 
-/** 브라우저 환경에 이은 컨트롤러(스위치 값은 시험에서만 준다) */
-export function createBrowserThemeController(rolloutComplete?: boolean): ThemeController {
+/** 브라우저 환경에 이은 컨트롤러 */
+export function createBrowserThemeController(): ThemeController {
   return new ThemeController({
     root: document.documentElement,
+    themeColorMeta: document.querySelector<HTMLMetaElement>('meta[name="theme-color"]'),
     storage: () => window.localStorage,
     matchMedia: typeof window.matchMedia === 'function' ? (q) => window.matchMedia(q) : undefined,
     events: window,
-    rolloutComplete,
   })
 }
 

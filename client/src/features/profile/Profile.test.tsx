@@ -27,6 +27,7 @@ vi.mock('../payment', async () => ({
 vi.mock('../../shared/lib/supabaseClient', () => ({ isSupabaseConfigured: () => true }))
 
 import { ALL_PLAN_FEATURES } from '../payment'
+import { getThemeController, THEME_STORAGE_KEY } from '../../shared/lib/theme'
 import { Profile } from './Profile'
 
 function Where() {
@@ -86,13 +87,12 @@ describe('가드와 제목', () => {
 })
 
 describe('탭', () => {
-  it('탭 다섯, 처음은 내 정보. 아직 없는 셋은 이름표와 안내만 있다', () => {
+  it('탭 다섯, 처음은 내 정보. 아직 없는 둘은 이름표와 안내만 있다', () => {
     show()
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['내 정보', '팔로우/팔로워 준비중', '요금제', '테마 변경 준비중', '문의하기/고객센터 준비중'])
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['내 정보', '팔로우/팔로워 준비중', '요금제', '테마 변경', '문의하기/고객센터 준비중'])
     expect(tab('내 정보').getAttribute('aria-selected')).toBe('true')
     for (const [name, notice] of [
       ['팔로우/팔로워', '팔로우 기능은 곧 출시될 예정입니다.'],
-      ['테마 변경', '다양한 테마 기능이 준비 중입니다.'],
       ['문의하기/고객센터', '고객 지원 기능이 준비 중입니다.'],
     ]) {
       fireEvent.click(tab(new RegExp(name)))
@@ -128,6 +128,55 @@ describe('탭', () => {
     fireEvent.click(tab('내 정보'))
     expect(box('닉네임').value).toBe('새닉')
     expect(button('저장')).toBeTruthy()
+  })
+})
+
+describe('테마 변경', () => {
+  const pressed = () => screen.getAllByRole('button', { pressed: true }).map((b) => b.textContent)
+  const applied = () => document.documentElement.getAttribute('data-theme')
+  beforeEach(() => {
+    localStorage.clear()
+    getThemeController().start()
+    getThemeController().setPreference('system')
+  })
+  afterEach(() => {
+    getThemeController().stop()
+    localStorage.clear()
+  })
+
+  it('시스템 설정·다크·라이트 셋 중 지금 고른 것이 눌려 있다(처음은 시스템 설정)', () => {
+    show('/profile?tab=theme')
+    const group = screen.getByRole('group', { name: '화면 테마' })
+    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['시스템 설정', '다크', '라이트'])
+    expect(pressed()).toEqual(['시스템 설정'])
+    expect(screen.getByRole('heading', { level: 2, name: '테마 변경' })).toBeTruthy()
+  })
+
+  it('고르면 바로 적용되고 이 기기에 저장된다. 다시 열어도 고른 것이 눌려 있다', () => {
+    show('/profile?tab=theme')
+    fireEvent.click(button('라이트'))
+    expect(pressed()).toEqual(['라이트'])
+    expect(applied()).toBe('light')
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
+
+    cleanup()
+    show('/profile?tab=theme')
+    expect(pressed()).toEqual(['라이트'])
+    fireEvent.click(button('다크'))
+    expect(applied()).toBe('dark')
+    fireEvent.click(button('시스템 설정'))
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('system')
+    expect(pressed()).toEqual(['시스템 설정'])
+  })
+
+  it('다른 탭·창에서 바꾸면 고른 표시가 따라온다', () => {
+    show('/profile?tab=theme')
+    act(() => {
+      localStorage.setItem(THEME_STORAGE_KEY, 'dark')
+      window.dispatchEvent(new StorageEvent('storage', { key: THEME_STORAGE_KEY }))
+    })
+    expect(pressed()).toEqual(['다크'])
+    expect(applied()).toBe('dark')
   })
 })
 

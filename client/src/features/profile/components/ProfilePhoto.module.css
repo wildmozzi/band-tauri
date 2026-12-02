@@ -14,13 +14,11 @@
   font: inherit;
   font-size: var(--ui-fs-sm);
   cursor: pointer;
-  transition: none;
 }
 
 .photo:hover:not(:disabled) {
   background: var(--ui-hover);
   color: var(--ui-text);
-  transform: none;
 }
 
 .photo[aria-disabled='true'],

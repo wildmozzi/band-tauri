@@ -240,7 +240,8 @@ test.describe('접근성', () => {
   test('고대비 모드: 레벨 막대의 클립 표시와 판정 점이 색 없이도 갈린다', async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', '고대비 흉내는 chromium만')
     await page.setViewportSize(TALL)
-    await page.emulateMedia({ forcedColors: 'active' })
+    // 고대비 흉내의 시스템 색은 색 구성을 따른다 — 기준 이미지는 밝은 쪽으로 찍는다
+    await page.emulateMedia({ forcedColors: 'active', colorScheme: 'light' })
     await open(page, 'screen=audio-settings&audio=measured')
     await expect(section(page, '테스트 모니터')).toHaveScreenshot('test-monitor-forced-colors.png', SHOT)
     await expect(latency(page)).toHaveScreenshot('measured-forced-colors.png', SHOT)

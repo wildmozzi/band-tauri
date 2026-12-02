@@ -9,7 +9,7 @@ import { preloadNativeRuntime } from './native/runtimeLoader'
 import { getThemeController } from './shared/lib/theme'
 import './app/index.css'
 
-// 첫 그리기 전에 동기로 테마를 적용한다(깜박임 방지). 화면을 다 옮기기 전까지는 항상 다크(THEME_ROLLOUT_COMPLETE)
+// 테마를 적용하고 시스템 설정·다른 탭의 변경을 따라가기 시작한다. 첫 그리기 전의 적용은 index.html 머리의 스크립트가 이미 했다(vite/themeBoot.ts)
 getThemeController().start()
 
 function render() {

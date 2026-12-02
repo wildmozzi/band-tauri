@@ -3,6 +3,7 @@ import type { User } from '@supabase/supabase-js'
 import { useSearchParams } from 'react-router-dom'
 import { useRequireAuth } from '../auth'
 import { usePremium } from '../payment'
+import { useTheme } from '../../shared/lib/useTheme'
 import { ProfileView } from './components/ProfileView'
 import { tabFromQuery, type ProfileTab } from './profileForm'
 import { useProfileForm } from './useProfileForm'
@@ -17,12 +18,22 @@ export function Profile() {
   return <ProfileContent key={user.id} user={user} />
 }
 
-/** 프로필 화면: 고른 탭·입력 폼·요금제를 잇는다(모양은 components/ProfileView). 폼은 탭을 옮겨도 남는다 */
+/** 프로필 화면: 고른 탭·입력 폼·요금제·테마를 잇는다(모양은 components/ProfileView). 폼은 탭을 옮겨도 남는다 */
 function ProfileContent({ user }: { user: User }) {
   const { userPlan } = usePremium()
   const [searchParams] = useSearchParams()
   const [tab, setTab] = useState<ProfileTab>(() => tabFromQuery(searchParams.get('tab')))
   const form = useProfileForm(user)
+  const { preference, setPreference } = useTheme()
 
-  return <ProfileView tab={tab} onTabChange={setTab} email={user.email} form={form} plan={userPlan} />
+  return (
+    <ProfileView
+      tab={tab}
+      onTabChange={setTab}
+      email={user.email}
+      form={form}
+      plan={userPlan}
+      theme={{ preference, onChange: setPreference }}
+    />
+  )
 }

@@ -36,24 +36,14 @@
   opacity: 0;
 }
 
-.nativeInput:disabled {
-  opacity: 0; /* 전역 input:disabled보다 세게 */
-}
-
-/* ===== 누르는 것(버튼·탭): 전역 button 되돌리기와 선택 모양 ===== */
+/* ===== 누르는 것(버튼·탭)의 바탕과 선택 모양 ===== */
 .pressable {
   margin: 0;
   border-radius: var(--ui-radius-sm);
   line-height: 1.4;
   white-space: nowrap;
   cursor: pointer;
-  opacity: 1;
-  transform: none;
   transition: background-color 0.12s ease, border-color 0.12s ease;
-}
-
-.pressable:hover {
-  transform: none;
 }
 
 /* 눌린 토글·팝업을 연 버튼·고른 탭 — 어느 종류든 같은 선택 모양 */

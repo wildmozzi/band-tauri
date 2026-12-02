@@ -7,7 +7,7 @@
 }
 
 .ok {
-  color: var(--ui-ok);
+  color: var(--ui-ok-text);
 }
 
 .warn {

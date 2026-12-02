@@ -5,6 +5,7 @@ import type { ProfileFormState } from '../useProfileForm'
 import { ComingSoon } from './ComingSoon'
 import { PlanSection, type PlanId } from './PlanSection'
 import { ProfileInfo } from './ProfileInfo'
+import { ThemeSection, type ThemeChoice } from './ThemeSection'
 import styles from './ProfileView.module.css'
 
 const TAB_IDS = 'profile'
@@ -19,7 +20,6 @@ const TAB_LABEL = {
 /** 아직 없는 기능의 탭: 이름표와 안내만 있다 */
 const COMING_SOON: Partial<Record<ProfileTab, string>> = {
   follow: '팔로우 기능은 곧 출시될 예정입니다.',
-  theme: '다양한 테마 기능이 준비 중입니다.',
   support: '고객 지원 기능이 준비 중입니다.',
 }
 
@@ -44,10 +44,11 @@ export interface ProfileViewProps {
   email: string | undefined
   form: ProfileFormState
   plan: PlanId
+  theme: ThemeChoice
 }
 
 /** 프로필 화면의 모양: 제목 · 탭 · 고른 탭의 내용. 그리기만 한다 */
-export function ProfileView({ tab, onTabChange, email, form, plan }: ProfileViewProps) {
+export function ProfileView({ tab, onTabChange, email, form, plan, theme }: ProfileViewProps) {
   const notice = COMING_SOON[tab]
 
   return (
@@ -59,6 +60,7 @@ export function ProfileView({ tab, onTabChange, email, form, plan }: ProfileView
       <TabPanel idBase={TAB_IDS} tab={tab} focusable={notice != null}>
         {tab === 'info' && <ProfileInfo email={email} form={form} />}
         {tab === 'plan' && <PlanSection plan={plan} />}
+        {tab === 'theme' && <ThemeSection {...theme} />}
         {notice && <ComingSoon title={TAB_LABEL[tab]}>{notice}</ComingSoon>}
       </TabPanel>
     </div>
