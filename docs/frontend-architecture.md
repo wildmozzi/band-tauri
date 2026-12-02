@@ -41,7 +41,7 @@
 
 왜 이 방향인가:
 - **native는 기능 아래에 있다.** 엔진 브릿지는 "합주실" 화면이 없어도 성립해야 하고(측정 도구·설정 화면·테스트에서도 쓴다), 엔진 계약이 바뀔 때 고칠 곳이 한 폴더로 모인다. 그래서 native는 React 없이 테스트 가능한 컨트롤러(클래스·순수 함수)를 중심에 두고, React 연결은 얇은 훅 하나(`useNativeSession`)로 끝낸다.
-- **데스크톱 전용 엔진 런타임은 지연 묶음(웹 관람 묶음 분리).** 연주 세션 본체(`performSession`·상태기계 `sessionLogic`)와 관람 방송(`mixBridge`)은 `native/nativeRuntime` 묶음에만 있고, `native/runtimeLoader`가 데스크톱 앱에서만 동적 import한다. 데스크톱 앱은 `main.tsx`에서 이 묶음을 받은 뒤 첫 그리기를 해 합주실이 처음부터 진짜 세션을 갖는다(연주 시작 경로·타이밍 불변). 웹은 받지 않고 시작한 적 없는 세션과 똑같이 동작하는 `idleSession`을 쓴다(같은지 `idleSession.test.ts`가 비교). 데스크톱에서 불러오기에 실패하면 엔진 없는 세션으로 시작하되 연주 시작 때 다시 불러와 성공하면 진짜 세션·방송으로 넘어간다(`DeferredPerformSession`), 다시 실패하면 앱 재시작 안내. 그래서 이 네 모듈은 그 묶음 밖에서 **값으로 정적 import하지 않는다**(`import type`은 괜찮다, `nativeSplit.test.ts`가 검사). 하위 의존까지 첫 화면 JS에 없는지와 첫 화면 JS gzip 상한은 e2e `bundle-budget.e2e.ts`가 빌드 산출물로 검사한다. 데스크톱 앱 합주실 화면(`features/room/components/desktop/DesktopRoom` — `desktopRoomLoader`)과 연주 중에만 그리는 조각(내 채널·공유 메트로놈·엔진 녹음·엔진 진단 `desktop/performerUi` — `performerUiLoader`, 에코 측정 `EchoMeasure`)도 같은 방식이다: `shared/lib/preloadable`로 지연 묶음에 두고 데스크톱 앱은 `main.tsx`에서 받아 둔 뒤 그린다(폴백 없이 바로 그림). 화면과 연주자 조각은 따로 받는다 — 조각 묶음을 못 받아도 화면은 돌고 그 자리에만 "다시 시도"가 뜬다. 스타일은 CSS Modules라 지연 CSS로 같이 가고(옛 CSS처럼 묶음 순서에 기대지 않는다), 데스크톱 앱만 쓰는 순수 함수(엔진·피어 진단 글 `desktop/engineText`·`engineDiagLines`, 믹서 표시 `mixerModel`)도 `desktop/`에 둔다 — 웹과 같이 쓰는 모듈(`roomDetailModel`)에 두면 웹 첫 묶음에 실린다. 지연 화면을 정적으로 import하는 곳이 하나라도 생기면(예: 미리보기) 그 코드가 첫 화면과 함께 쓰는 묶음으로 올라가므로 항상 로더로 받는다. 웹·데스크톱이 같이 쓰는 신호 해석·문구는 `performSignals`, 방송 담당 선정은 `broadcastLogic`에 둔다. `performSignals`는 웹 첫 묶음에 통째로 실리므로(다른 묶음이 쓰는 export는 지워지지 않는다) **웹에서도 필요한 것만** 둔다: 데스크톱 연주 중에만 나오는 문구(키 충돌, 장치 분실·드라이버 리셋 재시작 결과)는 `native/performMessages`(`performSession`만 import — nativeRuntime 묶음), 설정 화면 테스트 모니터의 리셋 문구·대기·반복 상한은 `native/testMonitorReset`(`AudioSettingsContext`가 리셋 요청을 볼 때 동적 import)에 둔다. 루프백 보정값 저장소 `native/loopbackOffsetStore`도 데스크톱 전용이라 지연 묶음만 값으로 import한다 — 첫 화면 코드(`Navigation`)가 쓰는 이벤트 이름은 `native/audioSettingsEvents`에 있고 `AudioSettingsContext`는 동적 import한다(상수 두 개 때문에 모듈 전체가 웹 첫 묶음에 실려 있었다). 앱 업데이트 본체 `native/updater`(+ `@tauri-apps/plugin-updater`)도 데스크톱 전용이라 지연 묶음(배너 `UpdateNotice`·설정 화면)만 값으로 import한다 — 앱 루트는 `features/settings/UpdateNoticeGate`가 데스크톱에서만 배너를 동적 import하고(불러오기 실패면 null), 합주실의 방 참여 여부(연주 중 설치 보류)는 첫 화면용 `native/updaterGate`가 들고 있다가 본체가 로드될 때 넘긴다. 합주실 엔진 진단의 진단 내보내기 버튼 `DiagnosticsExportButton`은 `EchoMeasure`처럼 preloadable(설정 화면의 절 `DiagnosticsExport`는 설정 지연 묶음이 직접 import). 모두 #263·#266, `nativeSplit.test.ts`·e2e `bundle-budget`이 검사한다.
+- **데스크톱 전용 엔진 런타임은 지연 묶음(웹 관람 묶음 분리).** 연주 세션 본체(`performSession`·상태기계 `sessionLogic`)와 관람 방송(`mixBridge`)은 `native/nativeRuntime` 묶음에만 있고, `native/runtimeLoader`가 데스크톱 앱에서만 동적 import한다. 데스크톱 앱은 `main.tsx`에서 이 묶음을 받은 뒤 첫 그리기를 해 합주실이 처음부터 진짜 세션을 갖는다(연주 시작 경로·타이밍 불변). 웹은 받지 않고 시작한 적 없는 세션과 똑같이 동작하는 `idleSession`을 쓴다(같은지 `idleSession.test.ts`가 비교). 데스크톱에서 불러오기에 실패하면 엔진 없는 세션으로 시작하되 연주 시작 때 다시 불러와 성공하면 진짜 세션·방송으로 넘어간다(`DeferredPerformSession`), 다시 실패하면 앱 재시작 안내. 그래서 이 네 모듈은 그 묶음 밖에서 **값으로 정적 import하지 않는다**(`import type`은 괜찮다, `nativeSplit.test.ts`가 검사). 하위 의존까지 첫 화면 JS에 없는지와 첫 화면 JS gzip 상한은 e2e `bundle-budget.e2e.ts`가 빌드 산출물로 검사한다. 데스크톱 앱 합주실 화면(`features/room/components/desktop/DesktopRoom` — `desktopRoomLoader`)과 연주 중에만 그리는 조각(내 채널·공유 메트로놈·엔진 녹음·엔진 진단 `desktop/performerUi` — `performerUiLoader`, 에코 측정 `EchoMeasure`)도 같은 방식이다: `shared/lib/preloadable`로 지연 묶음에 두고 데스크톱 앱은 `main.tsx`에서 받아 둔 뒤 그린다(폴백 없이 바로 그림). 화면과 연주자 조각은 따로 받는다 — 조각 묶음을 못 받아도 화면은 돌고 그 자리에만 "다시 시도"가 뜬다. 스타일은 CSS Modules라 지연 CSS로 같이 가고(옛 CSS처럼 묶음 순서에 기대지 않는다), 데스크톱 앱만 쓰는 순수 함수(엔진·피어 진단 글 `desktop/engineText`·`engineDiagLines`, 믹서 표시 `mixerModel`)도 `desktop/`에 둔다 — 웹과 같이 쓰는 모듈(`roomDetailModel`)에 두면 웹 첫 묶음에 실린다. 지연 화면을 정적으로 import하는 곳이 하나라도 생기면(예: 미리보기) 그 코드가 첫 화면과 함께 쓰는 묶음으로 올라가므로 항상 로더로 받는다. 웹·데스크톱이 같이 쓰는 신호 해석·문구는 `performSignals`, 방송 담당 선정은 `broadcastLogic`에 둔다. `performSignals`는 웹 첫 묶음에 통째로 실리므로(다른 묶음이 쓰는 export는 지워지지 않는다) **웹에서도 필요한 것만** 둔다: 데스크톱 연주 중에만 나오는 문구(키 충돌, 장치 분실·드라이버 리셋 재시작 결과)는 `native/performMessages`(`performSession`만 import — nativeRuntime 묶음), 설정 화면 테스트 모니터의 리셋 문구·대기·반복 상한은 `native/testMonitorReset`(`AudioSettingsContext`가 리셋 요청을 볼 때 동적 import)에 둔다. 루프백 보정값 저장소 `native/loopbackOffsetStore`도 데스크톱 전용이라 지연 묶음만 값으로 import한다 — 첫 화면 코드(`Navigation`)가 쓰는 이벤트 이름은 `native/audioSettingsEvents`에 있고 `AudioSettingsContext`는 동적 import한다(상수 두 개 때문에 모듈 전체가 웹 첫 묶음에 실려 있었다). 앱 업데이트 본체 `native/updater`(+ `@tauri-apps/plugin-updater`)도 데스크톱 전용이라 지연 묶음(배너 `UpdateNotice`·설정 화면)만 값으로 import한다 — 앱 루트는 `features/settings/UpdateNoticeGate`가 데스크톱에서만 배너를 동적 import하고(불러오기 실패면 null), 합주실의 방 참여 여부(연주 중 설치 보류)는 첫 화면용 `native/updaterGate`가 들고 있다가 본체가 로드될 때 넘긴다. 합주실 엔진 진단의 진단 내보내기 버튼 `DiagnosticsExportButton`은 `EchoMeasure`처럼 preloadable(설정 화면의 절 `components/DiagnosticsSection`은 설정 지연 묶음에 있다). 모두 #263·#266, `nativeSplit.test.ts`·e2e `bundle-budget`이 검사한다.
 - **shared는 맨 아래.** shared가 기능을 알면 "공용"이 아니다. 기능 하나만 쓰는 코드는 shared로 올리지 않는다(쓰는 곳이 둘이 된 뒤에 올린다).
 - **기능끼리는 공개 API(`index.ts`)로만.** 내부 파일 이름·구조를 바꿔도 다른 기능이 깨지지 않는다. 기능 간 의존은 **비순환**이어야 한다(순환이면 둘 중 하나의 책임이 잘못 나뉜 것).
 
@@ -76,7 +76,7 @@ client/src/
 │  └─ demo-mixlab/          믹스 연습 데모
 ├─ native/                  엔진 브릿지(위 1절)
 └─ shared/
-   ├─ ui/                   옛 부품 Button·Modal, cx, 디자인 토큰(tokens.css), 앱 내려받기 버튼(새 모양 AppDownloadButton, 옛 모양 DesktopDownloadButton)
+   ├─ ui/                   옛 부품 Modal, cx, 디자인 토큰(tokens.css), 앱 내려받기 버튼(AppDownloadButton)
    │  └─ kit/               새 디자인 부품(UI 개편, 5절)
    ├─ lib/                  supabaseClient, apiUrl·authHeaders, brand, devServerTarget, theme(테마 전환), appChrome(앱 틀 숨김 요청), preloadable, webrtcAudio, database.types
    └─ test/                 테스트 도우미(queryWrapper, supabaseMock) — 테스트에서만 import
@@ -101,7 +101,7 @@ client/src/
 
 `room`과 `rooms`를 나눈 이유: 방 **카탈로그**(DB의 rooms 행을 만들고 고치는 일)와 방 **안의 실시간 세션**(WS·엔진·WebRTC)은 바뀌는 이유와 속도가 전혀 다르다. 세션 쪽이 카탈로그를 쓰고(방 상세 조회, 정원 표시), 반대 방향은 없다.
 
-오디오 설정 저장 위치(`settings/AudioSettingsContext`·`deviceLocalSettings`): 계정(`profiles.audio_settings`, 로컬 캐시 `band_engine_config_v2`)에는 코덱·프레임·모노/스테레오·지터·리샘플러만 올린다. PC마다 다른 값 — 드라이버·장치 id·입력 채널·장치 버퍼(`DEVICE_LOCAL_KEYS`, `band_device_settings_v1`, P2-27 후속)와 스레드 정책(`band_thread_policy_v2` — HighQoS 기본이 켬으로 바뀌며(#257) 키를 올렸다. v2가 없으면 옛 v1(#249)을 한 번 읽되, v1의 `highQos: false`는 사용자가 고른 값과 옛 기본값을 가릴 수 없어 켬으로 옮긴다) — 은 그 PC의 localStorage에만 두고 계정 값으로 덮어쓰지 않는다. 같은 PC에서 계정을 바꿔 로그인해도 장치 설정은 그대로다. 이 PC에 장치 저장값이 없을 때만(이 변경 전 설정·새 PC) 한 번 초기값을 정한다 — 옛 로컬 캐시의 장치 값(이 PC에서 마지막으로 쓴 값)이 먼저, 캐시도 없으면(새로 설치) 계정에 남은 옛 장치 값을 가져오고, 그 장치가 이 PC에 없으면 엔진 시작 때 이번 실행만 기본 장치로 넘어간다(`native/deviceFallback`, #251). 설정 화면은 입력 섹션 위에 "이 PC에만 저장" 한 줄을 보인다.
+오디오 설정 저장 위치(`settings/AudioSettingsContext`·`deviceLocalSettings`): 계정(`profiles.audio_settings`, 로컬 캐시 `band_engine_config_v2`)에는 코덱·프레임·모노/스테레오·지터·리샘플러만 올린다. PC마다 다른 값 — 드라이버·장치 id·입력 채널·장치 버퍼(`DEVICE_LOCAL_KEYS`, `band_device_settings_v1`, P2-27 후속)와 스레드 정책(`band_thread_policy_v2` — HighQoS 기본이 켬으로 바뀌며(#257) 키를 올렸다. v2가 없으면 옛 v1(#249)을 한 번 읽되, v1의 `highQos: false`는 사용자가 고른 값과 옛 기본값을 가릴 수 없어 켬으로 옮긴다) — 은 그 PC의 localStorage에만 두고 계정 값으로 덮어쓰지 않는다. 같은 PC에서 계정을 바꿔 로그인해도 장치 설정은 그대로다. 이 PC에 장치 저장값이 없을 때만(이 변경 전 설정·새 PC) 한 번 초기값을 정한다 — 옛 로컬 캐시의 장치 값(이 PC에서 마지막으로 쓴 값)이 먼저, 캐시도 없으면(새로 설치) 계정에 남은 옛 장치 값을 가져오고, 그 장치가 이 PC에 없으면 엔진 시작 때 이번 실행만 기본 장치로 넘어간다(`native/deviceFallback`, #251). 설정 화면은 입력 절 맨 위에 "이 PC에만 저장" 한 줄을 보인다.
 
 `auth`가 프로필 데이터(profiles 테이블)를 갖는 이유: 회원가입이 프로필 행을 만들고, 설정(오디오 설정 저장)·합주실(방장 닉네임)·프로필 화면이 모두 그 행을 읽는다. 프로필 **화면**만 `profile`에 둔다. 첫 화면(내비게이션)이 쓰는 프로필 사진 URL도 `auth`에 둔다 — 첫 화면이 지연 라우트 기능(`profile`)의 index.ts를 정적으로 import하면 Vite 8(Rolldown)은 그 화면 전체를 첫 묶음에 싣는다(P3-20b, `e2e/bundle-budget`이 검사). 데이터까지 `profile`에 두면 auth ↔ profile 순환이 생긴다(프로필 화면은 로그인 가드를 쓴다).
 
@@ -190,7 +190,7 @@ client/src/
   - 자주 바뀌는 레벨은 `Meter`의 `ref.set()`으로 그린다(리렌더 없음). 세로 `Slider`는 Chromium 119+·Firefox 120+·Safari 17.4+라 데스크톱 앱 믹서에만 쓴다.
   - 글꼴(IBM Plex Sans KR)은 자체 호스팅이다 — 선언은 지연 CSS 묶음(`loadUiFonts`), 파일은 쓰인 글자 조각만 받는다(`vite/uiFonts.ts`). 외부 글꼴 요청 금지(CSP).
   - 모양 확인은 개발 서버의 `/dev/ui`(`app/dev/UiPreview`, e2e 빌드에도 있고 운영 빌드에는 없다). 부품을 바꾸면 여기에 상태를 더하고 `e2e/ui-preview` 기준 이미지를 갱신한다. 옮긴 화면은 엔진·서버 없이 가짜 상태로 그리는 미리보기를 둔다 — 데스크톱 앱 합주실은 `/dev/room?view=performer|member|viewer&theme=dark|light`(`features/room/dev/RoomPreview`, 기준 이미지 `e2e/desktop-room`), 웹 관람 화면은 `/dev/room?view=web|web-host&theme=dark|light`(창을 1200×700·390×780으로, 기준 이미지 `e2e/spectator-room`), 앱 틀·홈·합주실 목록은 `/dev/shell`(아래 "앱 틀").
-  - 폼: 입력 하나는 `FormField`(이름·도움말·오류 — 받은 속성을 입력에 펼치면 `aria-describedby`·`aria-invalid`가 이어지고 오류는 `role="alert"`로 읽힌다), 조작 여럿은 `FormGroup`(`role="group"`), 켜고 끄는 설정은 `Switch`. 제출이 검사에 걸리면 `useFocusInvalid`로 첫 잘못된 입력에 포커스를 옮긴다(`<form noValidate>`). 오류는 제출로 걸린 칸에만, 지금 값으로 계산해 보인다 — 고치면 사라지고, 아직 걸리지 않은 칸은 조용하다. 스크롤되는 대화상자 안의 여러 줄 입력은 `TextArea grow`(내용만큼 자람 — `field-sizing`이 없는 브라우저는 고정 높이). 지연 조각을 받지 못한 자리의 안내는 `LoadFailedNotice`(core).
+  - 폼: 입력 하나는 `FormField`(이름·도움말·오류 — 받은 속성을 입력에 펼치면 `aria-describedby`·`aria-invalid`가 이어지고 오류는 `role="alert"`로 읽힌다), 조작 여럿은 `FormGroup`(`role="group"`), 켜고 끄는 설정은 `Switch`. 둘 다 `layout="row"`면 이름 옆에 조작이 놓이는 설정 줄이 된다(이름 칸 폭은 `--ui-field-label`, 폭 480px 이하에서는 쌓인다) — 기본(`stack`)의 DOM은 그대로다. `FormField id`로 입력의 id를 정할 수 있다. `Select` 선택지의 `disabled`, `Meter clipAt`(그 값을 넘는 동안 막대가 경고색 — `ref.set` 경로에서 속성만 바꾼다), `NumberField step·wide`, `Slider`·`Switch`의 `aria-describedby`도 설정 화면 때문에 더했다. 제출이 검사에 걸리면 `useFocusInvalid`로 첫 잘못된 입력에 포커스를 옮긴다(`<form noValidate>`). 오류는 제출로 걸린 칸에만, 지금 값으로 계산해 보인다 — 고치면 사라지고, 아직 걸리지 않은 칸은 조용하다. 스크롤되는 대화상자 안의 여러 줄 입력은 `TextArea grow`(내용만큼 자람 — `field-sizing`이 없는 브라우저는 고정 높이). 지연 조각을 받지 못한 자리의 안내는 `LoadFailedNotice`(core).
   - 화면을 옮기는 것은 링크다: `<a>`·라우터 `<Link>`에 `uiButtonClass()`(버튼과 같은 모양)를 건다 — 버튼(`UiButton`)에 `navigate`를 달지 않는다. 짧은 꼬리표(태그·분류·요금제 이름)는 `Tag`. 폭이 모자라면 옆으로 미는 한 줄(메뉴·고르기 버튼)은 `ScrollRow` — 스크롤바 대신 가려진 쪽 가장자리를 흐리고, 키보드로 포커스가 간 항목과 고른 항목(`current`가 바뀔 때·폭이 바뀔 때)을 보이는 곳으로 민다. 줄을 움직이는 규칙은 `kit/useRowScroll` 한곳에 있다: 누르는 동안에는 절대 움직이지 않고(누름이 사라진다), 폭이 바뀌어 다시 맞추는 것(회전·늦게 온 글꼴)은 사용자가 누르거나 밀지 않은 줄만 한다. 키보드 입력인지는 `kit/inputModality`가 가린다.
 - **CSS는 그 화면 옆에(옛 화면).** 디자인 토큰(`shared/ui/tokens.css`)과 전역 스타일(`app/App.css`, `app/index.css`)만 밖에 둔다. 지금 앱은 모든 화면을 즉시 import하므로 CSS가 한 번들로 합쳐지고, **파일 사이 우선순위는 import 순서(모듈 방문 순서)를 따른다.** 같은 선택자를 두 파일에서 정의하지 말 것(③ 후속 정리 대상).
 
@@ -211,7 +211,7 @@ RoomHeader      방 이름 · "연주자 n/6, 관람 m명" · (방장) RequestsP
 - **높이 배분은 가운데 칸의 grid 한 줄**(`DesktopRoom.module.css`): 믹서 `minmax(258px, 428px)`, 방 소개 `minmax(0, 1fr)`. 창이 낮아지면 방 소개가 먼저 사라지고 그다음 페이더가 줄어든다. 높이 420px·폭 780px 아래에서만 페이지가 스크롤된다(`e2e/desktop-room`이 검사).
 - **레벨 막대는 다시 그리지 않는다**: `LevelMeter`가 `useRoomLevel`로 스토어를 직접 구독해 `Meter.set()`을 부른다.
 - **연주 중에만 그리는 조각**(MyStrip·MetronomeSection·EngineRecording·EngineDiagnostics)은 `performerUi` 묶음, 나머지는 `DesktopRoom` 묶음이다(1절).
-- 아직 옛 디자인인 것: 에코 측정 대화상자·오디오 설정(features/settings). 합주실의 대화상자·안내 띠·입장 전 화면·미니 플레이어는 새 디자인이다(아래 "합주실 둘레").
+- 에코 측정 대화상자·오디오 설정(features/settings)도 새 디자인이다(아래 "오디오 설정"). 합주실의 대화상자·안내 띠·입장 전 화면·미니 플레이어는 아래 "합주실 둘레".
 - **업데이트 알림**(화면 아래 가운데, `settings/UpdateNotice`)이 떠 있으면 그 높이(`--ui-bottom-notice`)만큼 화면 아래를 비운다 — 상태 줄과 믹서가 가리지 않는다.
 
 ### 웹 관람 화면 (`features/room/components/spectator`, UI 개편 2단계 B)
@@ -254,10 +254,10 @@ AppFrame        머리글 자리 · <main>(화면) · 바닥글. 바탕색만 �
 - 메뉴 버튼과 패널(`SiteMenu` — Popover)은 **지연 조각**이다: 넓은 화면은 받지 않고, 좁은 머리글이 처음 그려질 때 받는다. 받기 전(또는 받기 실패 동안)에는 같은 모양의 버튼이 서 있고 누른 것을 기억했다가 받는 대로 연다(실패면 다시 누를 때 다시 받는다). 첫 화면 JS에 Popover를 실으면 +0.95 kB, 지연이면 +0.28 kB다.
 - 넓은·좁은 머리글은 구조가 달라 JS(`useCompactHeader`)로 고른다 — 두 구조를 다 그리고 CSS로 숨기면 같은 링크가 문서에 두 번 생긴다. 휴대폰(480px 이하)은 머리글을 화면 위에 고정하지 않는다. 서비스 이름 옆 "Web" 표시는 데스크톱 앱 안(`isNativeApp()`)에서는 뺀다.
 - 머리글 높이는 `--ui-nav-height`로 알린다(웹 관람 화면이 남은 높이에 맞춘다). 본문 폭은 `--ui-page-width`(1040px) 하나로 머리글·바닥글·홈·목록·웹 관람 화면이 맞춘다.
-- **옛 화면과 같이 쓰는 동안**: 틀은 바탕색(`--ui-bg`)만 정하고 글자색·글꼴은 건드리지 않는다 — 옛 화면은 `index.css`의 `:root`·`body`에서 물려받는다. 새 화면은 자기 맨 바깥에서 `uiText`와 글자색을 건다. 옛 대화상자(오디오 설정)는 새 화면의 글꼴·글자색을 물려받지 않게 화면 바깥에 그린다.
+- **옛 화면과 같이 쓰는 동안**: 틀은 바탕색(`--ui-bg`)만 정하고 글자색·글꼴은 건드리지 않는다 — 옛 화면은 `index.css`의 `:root`·`body`에서 물려받는다. 새 화면은 자기 맨 바깥에서 `uiText`와 글자색을 건다.
 - **합주실 목록**(`features/rooms/components`): `RoomListView`(제목 줄·방 코드 입장 `RoomCodeJoin`·장르 `GenreFilter`·목록과 그 상태) → `RoomRow`. 줄 어디를 눌러도 들어간다 — 방 이름 링크 하나가 줄 전체를 덮고(`::after`), 끝의 "입장"은 눈에 보이는 표시일 뿐이다(화면 낭독기·키보드에는 줄마다 링크 하나). 들어가는 곳은 `roomAccess.roomEntryTarget`(잠긴 방 + 로그인 전이면 로그인 화면으로, 돌아올 방을 넘긴다). 값의 이름(장르·상태·인원·참여)은 화면 낭독기에만 읽힌다 — 눈에는 넓은 화면은 머리줄이, 좁은 화면은 값 뒤의 단위("명", "참여")가 알린다. 줄을 덮은 링크 위에 놓는 작은 버튼("+N")은 휴대폰에서 보이는 크기는 두고 누르는 자리만 44px로 넓힌다(빗나가면 방에 들어간다).
 - **글꼴 비용**: 틀이 새 글꼴을 쓰므로 모든 화면이 woff2 조각을 받는다(1280px 첫 방문 실측: 홈 26개 372 kB, 합주실 목록 28개 407 kB, 옛 화면인 커뮤니티도 머리글·바닥글 때문에 15개 216 kB). 그리기를 막지는 않는다(선언은 지연 CSS, `font-display: swap`). 조각 수는 "쓰인 한글 조각 × 굵기(400·500·600)"라, 줄이려면 굵기를 줄이는 것이 가장 크다(500을 빼면 홈 −5개 73 kB, 목록 −10개 153 kB) — kit 전체의 모양이 바뀌므로 따로 정한다.
-- **미리보기** `/dev/shell?screen=home|rooms|create-room|not-found&user=guest|member&list=ready|empty|loading|error&dialog=my-rooms|room-edit&create=waiting|fails&theme=dark|light`(`app/dev/ShellPreview`, 로그인·프로필은 아래 "로그인·프로필"): 실제 틀을 숨기고(appChrome) 테마를 건 컨테이너 안에 같은 틀과 화면을 가짜 값으로 그린다. 기준 이미지 `e2e/shell`(PC 1200×700·휴대폰 390×780, 다크·라이트).
+- **미리보기** `/dev/shell?screen=home|rooms|create-room|not-found&user=guest|member&list=ready|empty|loading|error&dialog=my-rooms|room-edit&create=waiting|fails&theme=dark|light`(`app/dev/ShellPreview`, 로그인·프로필은 아래 "로그인·프로필", 오디오 설정은 아래 "오디오 설정"): 실제 틀을 숨기고(appChrome) 테마를 건 컨테이너 안에 같은 틀과 화면을 가짜 값으로 그린다. 기준 이미지 `e2e/shell`(PC 1200×700·휴대폰 390×780, 다크·라이트).
 - **미리보기 묶음과 첫 화면 JS**: 미리보기는 지연 묶음이지만 e2e 빌드에는 들어 있고, 첫 화면 예산(`e2e/bundle-budget`)은 그 빌드로 잰다. 지연 묶음이 첫 묶음에만 있던 기능을 직접 import하면 번들러(Rolldown)가 그 기능을 첫 묶음에서 따로 떼어 내 첫 화면 JS가 커진다(home·payment를 import했을 때 약 2.3 kB). 그래서 그런 조각은 라우트 표(`routes.tsx`)가 만들어 props로 넘기고, 합주실 쪽은 미리보기 화면과 가짜 방을 기능 안의 지연 묶음(`rooms/dev/RoomsPreview`)에 두고 `loadRoomsPreview`로 받는다(방 만들기·내 합주실이 지연 묶음이 되면서 rooms 묶음은 어차피 나뉜다 — 합쳐서 재면 줄었다).
 
 ### 방 만들기·내 합주실·방 설정 (UI 개편 3단계 b)
@@ -281,6 +281,34 @@ room ───(지연)→ RoomSettingsModal  합주실 안의 방 설정(useRoom
 - **내 합주실**은 열 때마다 서버에서 다시 읽는다(`refetchOnMount: 'always'`). 닫으면 구독이 끝난다.
 - **저장하는 동안 닫아도** 저장은 이어진다. 열려 있으면 실패를 대화상자 안에, 닫혔으면 알림창으로 알린다.
 - 기준 이미지·배치·동작: `e2e/room-forms`(PC 1200×700·휴대폰 390×780, 다크·라이트).
+
+### 오디오 설정 (`features/settings`, UI 개편 3단계 d)
+
+`features/settings` 아래에는 옛 CSS가 없다(모두 CSS Modules + `--ui-*`). 머리글의 오디오 설정 창과 설정 화면(/settings/audio)은 같은 내용을 틀만 바꿔 그린다.
+
+```
+AudioSettings.tsx        지연 조각의 입구: 컨텍스트와 hooks를 모아 모양에 넘긴다(엔진과 말하는 곳)
+├ hooks/                 useTestStat · useLivePeerStats · useDebouncedJitterProfile · useLoopbackMeasure · useEchoMeasure(+ useEchoConsent)
+│                        · useAppVersion · useBottomNotice · useDevServerSetting, useDiagnosticsExport
+└ components/AudioSettingsView   모양만 — 상태를 모두 인자로 받는다(미리보기와 테스트가 가짜 값으로 그린다)
+   ├ 틀: 창이면 kit Dialog(lg, 본문만 스크롤 · 아래 줄에 저장 상태와 "완료"), 화면이면 h1 아래 한 단(폭 720px, 화면이 스크롤)
+   ├ 상태: 웹(앱 전용 안내) · 장치 찾는 중(status) · 장치 검색 실패(alert + 다시 시도)
+   └ 절(SettingsSection — 제목으로 이름 붙은 region, 창은 줄로 가르고 화면은 면):
+      PresetSection · DeviceSections(입력·출력) · EngineSection · JitterSection · ThreadPolicySection(고급)
+      · TestMonitorSection · LatencyMeasureSection(id="latency-measure") · DiagnosticsSection · (children: UpdateSection · DevServerSection) · 설정 확인 필요
+AudioSettingsPage.tsx    설정 화면: AudioSettings 아래에 UpdateSettingsSection(데스크톱 앱) · DevServerSettingsSection(개발 실행)
+EchoMeasure.tsx          합주실의 에코 측정: EchoConsent(kit Notice) · EchoMeasureDialog(components/EchoMeasureView — kit Dialog)
+UpdateNotice.tsx         화면 아래 알림(components/UpdateBanner) — 띄울지와 --ui-bottom-notice 알리기
+```
+
+- **모양과 엔진 흐름을 가른다**: `components/*`는 엔진 API를 부르지 않는다(값과 콜백만 받는다). 엔진 호출·순서는 hooks와 입구 파일(`AudioSettings`·`EchoMeasure`·`UpdateNotice`·`UpdateSettingsSection`·`DevServerSettings`)에 있다. 절은 컨텍스트 값 가운데 쓰는 것만 `Pick`으로 받는다.
+- **테스트 모니터의 통계는 컨텍스트 값이 아니다**: 0.1초마다 오는 통계는 `testStatsStore`(React 밖 저장소)에 둔다 — 레벨은 `subscribeLevels`로 받아 kit `Meter`의 `ref.set()`에 바로 그리고(리렌더 없음, 90%를 넘으면 `clipAt`으로 경고색), 나머지 값은 쓰는 컴포넌트가 `useTestStat(store, 고르는 함수)`(`useSyncExternalStore`)로 자기 값만 구독한다. 실제 통계에는 읽을 때마다 달라지는 값(`cpu`·`corePlacement`·`devicePeriodMs`)이 있어 통계 전체를 구독하면 0.1초마다 다시 그리게 된다 — 엔진 절은 리샘플러 품질, 고급 절은 스레드 정책, 테스트 모니터의 숫자 줄은 지연·장치·리샘플러·xrun만 고르고, 그 값이 달라질 때 그 자리만 다시 그린다(새 값을 보이려면 고르는 함수를 `testStatsStore.ts`에 더한다). 전에는 통계가 올 때마다 설정 화면 전체와 컨텍스트를 쓰는 합주실까지 다시 그렸다.
+- **덧붙는 절**(설정 화면의 앱 업데이트·개발 서버)은 `AudioSettingsView`의 `children`이다. 설정 화면에서는 오디오 설정이 어떤 상태든(웹·장치 찾는 중·검색 실패) 그 아래에 보인다 — 장치를 못 찾을 때도 앱 업데이트를 손으로 확인할 수 있어야 한다. 창에서는 준비된 뒤에만 보인다.
+- **닫기는 하나**: 창(오디오 설정의 웹 안내, 에코 측정)의 닫기는 kit `Dialog` 머리글의 ×뿐이다 — 아래 줄에 같은 이름의 버튼을 또 두지 않는다(오디오 설정 창의 "완료"는 이름이 다르다).
+- **설정 줄**은 kit `FormField`/`FormGroup`의 `layout="row"`(이름 칸 148px, 좁으면 쌓임). 드라이버·장치 선택은 e2e와 다른 화면이 가리키는 id를 그대로 갖는다(`input-driver`·`input-device`·`output-driver`·`output-device`), `data-testid`도 그대로다.
+- **읽어 주기**: 측정의 진행·판정은 늘 있는 `role="status"` 안에 그려 바뀔 때 읽히고 실패는 `role="alert"`(`components/MeasureOutcome` — 루프백과 에코가 같이 쓴다). 스레드 정책 적용 결과는 `aria-live="polite"`이고 입력의 설명으로 이어진다. 저장 상태·진단 결과·업데이트 상태도 status다.
+- **스크롤은 한 곳**: 창은 Dialog 본문, 화면은 화면 전체 — 안쪽에 따로 스크롤되는 곳을 두지 않는다. 합주실 메트로놈의 "지연 측정 열기"는 `#latency-measure`로 스크롤한다(절에 `scroll-margin-top`).
+- **미리보기**(엔진 없이, `features/settings/dev` — 개발·e2e 빌드만): `/dev/shell?screen=audio-settings`(설정 화면) 또는 `/dev/shell?dialog=audio-settings`(창)에 `&audio=ready|web|loading|error|device-missing|testing|measuring|measured|unstable|in-room`, 앱 업데이트는 `&update=up-to-date|available|ready|deferred|downloading|installing|error`(화면 아래 알림은 어느 화면에서나, 설정 화면에서는 앱 업데이트 절도), 에코 측정은 `/dev/shell?dialog=echo&echo=idle|waiting|measured|error`, 모두 `&theme=dark|light`. 개발 서버 절은 미리보기에 넣지 않는다(개발 실행에만 있어야 한다 — `e2e/build-safety`). 기준 이미지 `e2e/audio-settings`(앱 창 800×600·960×600, 휴대폰 390×780).
 
 ### 지연 조각 받기 실패
 
@@ -375,4 +403,4 @@ room ───(지연)→ RoomSettingsModal  합주실 안의 방 설정(useRoom
 | 큰 컴포넌트 | `MusicRoom.tsx`(760줄), `ScoreDisplay.tsx`(600줄), `AudioSettings.tsx`(520줄), `Community.tsx`(470줄) — 화면 로직을 훅·순수 함수로 |
 | 쓰이지 않는 코드 | **완료(P3-2 ③-1)** — `features/profile/ProfileCard.tsx`(+css), `shared/ui/icon/*.png` 삭제 |
 | 공유 타입 중복 | **완료(P3-2 ③-1)** — `Room`·`RoomStatus`는 `rooms/roomModel.ts` 한 곳(`roomFilters.ts`는 import), `PaidPlan`은 `payment/planFeatures.ts` 한 곳(`paymentFlow.ts`는 import) |
-| 업데이트 알림 | **완료(P3-2 ③-1)** — `settings/UpdateNotice.tsx`(앱 루트 배너)·`UpdateSettingsSection.tsx`(설정 화면)로 분리, 공용 문구 `updateStatusText.ts`·버튼 `UpdateInstallButton.tsx`. 배너와 업데이트 본체(`native/updater.ts`)는 데스크톱에서만 지연 로드(`UpdateNoticeGate.tsx`, 방 참여 여부는 `native/updaterGate.ts`가 보관) |
+| 업데이트 알림 | **완료(P3-2 ③-1)** — `settings/UpdateNotice.tsx`(앱 루트 배너)·`UpdateSettingsSection.tsx`(설정 화면)로 분리, 공용 문구 `updateStatusText.ts`·버튼 `components/UpdateInstallButton.tsx`. 배너와 업데이트 본체(`native/updater.ts`)는 데스크톱에서만 지연 로드(`UpdateNoticeGate.tsx`, 방 참여 여부는 `native/updaterGate.ts`가 보관) |
