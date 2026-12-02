@@ -408,6 +408,33 @@ test.describe('좁은 화면: 합주실 목록', () => {
     expect(await headerHeight(), '넓은 머리글 높이').toBeLessThanOrEqual(56)
     expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
   })
+
+  // 창이 좁아진 직후 JS(useCompactHeader)가 좁은 머리글로 바꾸기 전 한 프레임은 넓은 머리글이 그려진다. 그 사이 가로로
+  // 넘치지 않게 하는 것은 CSS(900px 이하에서 .links·.wideActions 숨김)다. 한 프레임은 시험에서 우연히만 잡히므로,
+  // matchMedia가 늘 "넓다"고 답하게 해 넓은 머리글을 좁은 창에 계속 그려 두고 CSS만 따로 본다 (#280 리뷰 M-1)
+  test('좁은 창에 넓은 머리글이 그려져도(JS가 바꾸기 전) CSS가 메뉴·계정 항목을 숨겨 가로로 넘치지 않는다', async ({ page, mock }) => {
+    await page.addInitScript((query) => {
+      const real = window.matchMedia.bind(window)
+      window.matchMedia = (q: string) => {
+        if (q !== query) return real(q)
+        const list = real(q)
+        return Object.defineProperty(list, 'matches', { get: () => false })
+      }
+    }, '(max-width: 900px)')
+    await mock.loginAs(ALICE)
+    await page.setViewportSize({ width: 360, height: 800 })
+    await page.goto('/rooms')
+    await expect(roomRows(page).first()).toBeVisible()
+    // 넓은 머리글이 그려졌다(메뉴 버튼 대신 메뉴 링크·로그아웃 버튼이 문서에 있다) — 그리고 CSS가 숨겼다
+    const header = siteHeader(page)
+    const wideLinks = header.locator('nav ul a')
+    const logout = header.getByRole('button', { name: '로그아웃', includeHidden: true })
+    await expect(menuButton(page)).toHaveCount(0)
+    await expect(wideLinks).toHaveCount(6)
+    await expect(logout).toHaveCount(1)
+    for (const item of [...(await wideLinks.all()), logout]) await expect(item).toBeHidden()
+    expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
+  })
 })
 
 /**
@@ -736,9 +763,9 @@ test.describe('좁은 화면: 실제 누름 (#275 재리뷰 H-1)', () => {
  */
 test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (#277 리뷰 M-1)', () => {
   const NARROW_ROW = { width: 340, height: 780 }
-  /** 옆으로 미는 줄(ScrollRow)은 탭 목록을 감싼 요소다 */
-  const genreRow = (page: Page) => page.getByRole('tablist', { name: '프로필 설정' }).locator('xpath=..')
-  const genres = (page: Page) => page.getByRole('tablist', { name: '프로필 설정' }).getByRole('tab')
+  /** 옆으로 미는 줄(ScrollRow)은 프로필 탭 목록을 감싼 요소다 */
+  const tabRow = (page: Page) => page.getByRole('tablist', { name: '프로필 설정' }).locator('xpath=..')
+  const tabs = (page: Page) => page.getByRole('tablist', { name: '프로필 설정' }).getByRole('tab')
   const scrollLeft = (row: Locator) => row.evaluate((el) => el.scrollLeft)
   const atEnd = (row: Locator) => row.evaluate((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1)
   const center = async (item: Locator) => {
@@ -756,10 +783,12 @@ test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (
       await released
       await route.continue()
     })
-    await page.goto('/profile')
-    await expect(genres(page).first()).toBeVisible()
+    // load를 기다리지 않는다: 글꼴 요청이 load보다 먼저 나가면 load가 붙잡아 둔 글꼴을 기다려 goto가 끝나지 않는다(#280 리뷰 L-1).
+    // 준비는 다음 줄의 탭 보임 대기가 맡는다
+    await page.goto('/profile', { waitUntil: 'domcontentloaded' })
+    await expect(tabs(page).first()).toBeVisible()
     await requested
-    const widths = () => genres(page).evaluateAll((els) => els.map((c) => c.getBoundingClientRect().width).join())
+    const widths = () => tabs(page).evaluateAll((els) => els.map((c) => c.getBoundingClientRect().width).join())
     return {
       arrive: async () => {
         const before = await widths()
@@ -772,7 +801,7 @@ test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (
   }
   /** 사용자가 줄을 끝까지 민다. 휴대폰 흉내(webkit-iphone)에는 휠이 없어 스크롤만 일으킨다 */
   async function swipeToEnd(page: Page, hasTouch: boolean | undefined) {
-    const row = genreRow(page)
+    const row = tabRow(page)
     if (hasTouch) await row.evaluate((el) => (el.scrollLeft = el.scrollWidth))
     else {
       const at = await center(row)
@@ -784,10 +813,10 @@ test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (
   }
   /** 키보드로 줄 끝의 탭을 고른다(누르거나 밀지 않았다 — 줄은 "건드리지 않은" 채다) */
   async function pickLastByKeyboard(page: Page) {
-    await genres(page).first().focus()
+    await tabs(page).first().focus()
     await page.keyboard.press('End')
     await page.keyboard.press('Enter')
-    await expect(genres(page).last()).toHaveAttribute('aria-selected', 'true')
+    await expect(tabs(page).last()).toHaveAttribute('aria-selected', 'true')
   }
 
   test('사용자가 민 줄은 글꼴이 와도 고른 항목으로 되돌아가지 않는다', async ({ page, mock, hasTouch }) => {
@@ -795,20 +824,20 @@ test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (
     const fonts = await openWithoutFonts(page, mock)
     await swipeToEnd(page, hasTouch)
     await fonts.arrive()
-    expect(await scrollLeft(genreRow(page))).toBeGreaterThan(100)
-    await expect(genres(page).last()).toBeInViewport({ ratio: 1 })
+    expect(await scrollLeft(tabRow(page))).toBeGreaterThan(100)
+    await expect(tabs(page).last()).toBeInViewport({ ratio: 1 })
   })
 
   test('누르고 있는 사이 글꼴이 와도 줄이 움직이지 않아 그 항목이 눌린다', async ({ page, mock, hasTouch }) => {
     await page.setViewportSize(NARROW_ROW)
     const fonts = await openWithoutFonts(page, mock)
     await swipeToEnd(page, hasTouch)
-    const at = await center(genres(page).last())
+    const at = await center(tabs(page).last())
     await page.mouse.move(at.x, at.y)
     await page.mouse.down()
     await fonts.arrive()
     await page.mouse.up()
-    await expect(genres(page).last()).toHaveAttribute('aria-selected', 'true')
+    await expect(tabs(page).last()).toHaveAttribute('aria-selected', 'true')
   })
 
   test('밀지 않고 누르고 있는 사이 글꼴이 와도 줄이 움직이지 않는다', async ({ page, mock }) => {
@@ -816,16 +845,16 @@ test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (
     await page.setViewportSize(NARROW_ROW)
     const fonts = await openWithoutFonts(page, mock)
     await pickLastByKeyboard(page)
-    const before = await scrollLeft(genreRow(page))
+    const before = await scrollLeft(tabRow(page))
     expect(before).toBeGreaterThan(0)
-    const current = genreRow(page).locator('[aria-selected="true"]')
+    const current = tabRow(page).locator('[aria-selected="true"]')
     const at = await center(current)
     await page.mouse.move(at.x, at.y)
     await page.mouse.down()
     await fonts.arrive()
     // 내용이 좁아져 브라우저가 끝에 맞춘 만큼은 움직인다(우리가 민 것이 아니다)
-    const max = await genreRow(page).evaluate((el) => el.scrollWidth - el.clientWidth)
-    expect(Math.abs((await scrollLeft(genreRow(page))) - Math.min(before, max))).toBeLessThanOrEqual(1)
+    const max = await tabRow(page).evaluate((el) => el.scrollWidth - el.clientWidth)
+    expect(Math.abs((await scrollLeft(tabRow(page))) - Math.min(before, max))).toBeLessThanOrEqual(1)
     await page.mouse.up()
   })
 
@@ -834,7 +863,7 @@ test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (
     const fonts = await openWithoutFonts(page, mock)
     await pickLastByKeyboard(page)
     await fonts.arrive()
-    await expect(genreRow(page).locator('[aria-selected="true"]')).toBeInViewport({ ratio: 1 })
+    await expect(tabRow(page).locator('[aria-selected="true"]')).toBeInViewport({ ratio: 1 })
   })
 
   test.describe('손가락 (chromium — 진짜 터치 이벤트)', () => {
@@ -843,7 +872,7 @@ test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (
       test.skip(browserName !== 'chromium', '터치를 누른 채 두는 것은 chromium만(CDP)')
       await page.setViewportSize(NARROW_ROW)
       const fonts = await openWithoutFonts(page, mock)
-      const row = genreRow(page)
+      const row = tabRow(page)
       const box = (await row.boundingBox())!
       const cdp = await page.context().newCDPSession(page)
       const y = box.y + box.height / 2
