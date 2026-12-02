@@ -6,8 +6,6 @@
 export const LEGACY_CSS = [
   'src/app/App.css',
   'src/app/index.css',
-  'src/features/demo-mixlab/MixLab.css',
-  'src/features/demo-recording/Recording.css',
   'src/features/payment/Payment.css',
   'src/features/payment/PremiumModal.css',
   'src/features/payment/Pricing.css',
