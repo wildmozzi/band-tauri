@@ -191,8 +191,8 @@ const SCREENS: Screen[] = [
     path: '/karaoke',
     ready: h1('노래방 (데모)'),
     act: async page => {
-      await page.locator('.tab-button').nth(1).click()
-      await expect(page.locator('.tab-button').nth(1)).toHaveClass(/active/)
+      await page.getByRole('tab', { name: '가상음악' }).click()
+      await expect(page.getByRole('tab', { name: '가상음악' })).toHaveAttribute('aria-selected', 'true')
     },
   },
   { name: 'mix', path: '/mix', ready: h1('Mix Lab') },

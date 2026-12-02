@@ -25,9 +25,8 @@ const LAZY_ENTRIES = {
   rooms: ['./form/index.ts'],
 }
 // app이 전역 순서를 정해 import하는 기능 CSS(그 화면 밖에서도 매칭되는 규칙, P3-2 ③-2). 화면별 CSS 정리 때 지운다(문서 9절)
-const APP_GLOBAL_CSS = {
-  'demo-karaoke': ['./karaokeGlobal.css'],
-}
+// 지금은 없다(노래방 4단계 b·결제 4단계 a에서 마지막 둘을 지움) — 다시 생기면 여기에 적는다
+const APP_GLOBAL_CSS = {}
 
 const boundaryZones = [
   // ① 기능 내부 파일은 그 기능 안에서만. 밖(다른 기능·app·native·shared)에서는 index.ts로만
@@ -74,7 +73,7 @@ const REACT_COMPILER_LEGACY_FILES = {
   'react-hooks/set-state-in-effect': [
     'src/features/auth/AuthContext.tsx',
     'src/features/community/EditPost.tsx',
-    'src/features/demo-karaoke/MusicRoom.tsx',
+    'src/features/demo-karaoke/useMusicRoom.ts',
     'src/features/payment/PaymentSuccess.tsx',
     'src/features/profile/useProfileForm.ts',
     'src/features/settings/AudioSettingsContext.tsx',

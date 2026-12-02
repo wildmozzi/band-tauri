@@ -6,9 +6,6 @@
 export const LEGACY_CSS = [
   'src/app/App.css',
   'src/app/index.css',
-  'src/features/demo-karaoke/Karaoke.css',
-  'src/features/demo-karaoke/MusicRoom.css',
-  'src/features/demo-karaoke/karaokeGlobal.css',
   'src/shared/ui/modal.css',
   'src/shared/ui/ui.css',
 ]

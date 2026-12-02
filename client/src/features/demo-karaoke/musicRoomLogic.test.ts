@@ -8,7 +8,7 @@ import {
   nonEmptyStems,
   progressAt,
   stemFileNameFromPath,
-  stemInfo,
+  stemLabel,
   stripCopySuffix,
 } from './musicRoomLogic'
 
@@ -16,9 +16,10 @@ import {
 const mangle = (s: string) => String.fromCharCode(...new TextEncoder().encode(s))
 
 describe('musicRoomLogic', () => {
-  it('stemInfo: 알려진 스템은 한글, 모르면 🎵 + 이름', () => {
-    expect(stemInfo('vocals')).toEqual({ icon: '🎤', label: '보컬' })
-    expect(stemInfo('synth')).toEqual({ icon: '🎵', label: 'synth' })
+  it('stemLabel: 알려진 스템은 한글, 모르면 이름 그대로', () => {
+    expect(stemLabel('vocals')).toBe('보컬')
+    expect(stemLabel('other')).toBe('기타 악기')
+    expect(stemLabel('synth')).toBe('synth')
   })
 
   it('decodeLegacyFilename: 깨진 한글 이름을 되살리고, 나머지는 그대로', () => {
