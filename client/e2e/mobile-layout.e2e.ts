@@ -1021,6 +1021,9 @@ test.describe('좁은 화면: 결제 주요 버튼을 진짜로 누른다 (UI �
       await expect(page.getByRole('checkbox', { name: '이용약관 및 개인정보처리방침에 동의합니다.' }), `${how}: 약관`).toBeChecked()
       await tapOrPress(page, pay, touch)
       await expect(page, `${how}: 결제 버튼`).toHaveURL(/\/payment\/success\?planType=standard&paymentKey=pk_e2e_test&orderId=order_e2e_standard_1&amount=2900$/)
+      // 결제 완료 화면(지연 묶음)이 다 뜬 뒤에 다음 차례로 — 받는 도중에 떠나면 WebKit이 받기 실패를 콘솔에 남긴다
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      await page.waitForLoadState('networkidle')
     }
     expect(mock.api.callsTo('POST', '/api/payment/orders').map((c) => c.body)).toEqual(ways.map(() => ({ planType: 'standard' })))
   })
