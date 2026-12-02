@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 미리 받아 둘 수 있는 지연 모듈 컴포넌트(웹 첫 묶음 축소: 연주자 전용 UI)
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useEffect, useState } from 'react'
+import { startTransition, Suspense, useEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PRELOAD_FAILED_MESSAGE, preloadableModule } from './preloadable'
 
@@ -191,5 +191,53 @@ describe('preloadableModule — 다시 시도 뒤 포커스 (#278 리뷰 L-2)', 
     expect(await screen.findByText('안녕 C')).toBeTruthy()
     expect(document.activeElement).toBe(opener)
     error.mockRestore()
+  })
+})
+
+describe('preloadableModule — 바깥 Suspense를 쓰는 라우트 화면(suspense: false)', () => {
+  afterEach(() => cleanup())
+
+  function Router({ Screen }: { Screen: React.ComponentType<{ name: string }> }) {
+    const [on, setOn] = useState(false)
+    return (
+      <Suspense fallback={null}>
+        <button type="button" onClick={() => startTransition(() => setOn(true))}>
+          가기
+        </button>
+        {on ? <Screen name="X" /> : <p>앞 화면</p>}
+      </Suspense>
+    )
+  }
+
+  it('이동하는 동안 받기에 실패해도 한 번만 받고 그 자리에 안내를 붙인다(받기를 끝없이 새로 시작하지 않는다)', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const load = vi.fn().mockRejectedValue(new Error('청크 없음'))
+    const Screen = preloadableModule(load as () => Promise<{ Hello: typeof Hello }>).component('Hello', {
+      suspense: false,
+      renderError: ({ retry }) => (
+        <button type="button" onClick={retry}>
+          화면 다시 시도
+        </button>
+      ),
+    })
+    render(<Router Screen={Screen} />)
+    fireEvent.click(screen.getByRole('button', { name: '가기' }))
+    expect(await screen.findByRole('button', { name: '화면 다시 시도' })).toBeTruthy()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(load).toHaveBeenCalledTimes(1)
+    error.mockRestore()
+  })
+
+  it('이동하는 동안에는 앞 화면을 그대로 두고, 받으면 바꾼다', async () => {
+    let resolve: (m: { Hello: typeof Hello }) => void = () => {}
+    const load = vi.fn(() => new Promise<{ Hello: typeof Hello }>((r) => (resolve = r)))
+    const Screen = preloadableModule(load).component('Hello', { suspense: false })
+    render(<Router Screen={Screen} />)
+    fireEvent.click(screen.getByRole('button', { name: '가기' }))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.getByText('앞 화면')).toBeTruthy()
+    await act(async () => resolve({ Hello }))
+    expect(await screen.findByText('안녕 X')).toBeTruthy()
+    expect(load).toHaveBeenCalledTimes(1)
   })
 })

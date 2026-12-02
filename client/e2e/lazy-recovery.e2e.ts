@@ -228,3 +228,30 @@ test.describe('받는 동안의 안내', () => {
     await expect(status).toHaveCount(0)
   })
 })
+
+// 라우트에 들어갈 때 받는 화면(커뮤니티·프로필·결제·데모·오디오 설정 — app/routeScreen). 예전에는 React.lazy를 경계 없이 써서
+// 못 받으면 앱 전체가 빈 화면이 되고 뒤로 가도 돌아오지 않았다
+test.describe('라우트 화면(커뮤니티)', () => {
+  test('못 받으면 앱 틀 안에 안내가 뜨고 합주실 세션과 미니 플레이어는 그대로이며, 다시 시도하면 열린다', async ({ page, mock }) => {
+    const net = await blockable(page, JS('community'))
+    await PARTS[1].open(page, mock)
+    await expect(page.getByText(REMOTE_PERFORMER.nickname).first()).toBeVisible()
+    const joins = mock.signaling.messages('join').length
+    const mini = page.getByRole('region', { name: '미니 플레이어' })
+    await page.getByRole('navigation').getByRole('link', { name: '커뮤니티', exact: true }).click()
+    const alert = page.getByRole('alert').filter({ hasText: '이 화면을 불러오지 못했습니다.' })
+    await expect(alert).toBeVisible()
+    await expect(page).toHaveURL(/\/community$/)
+    // 앱 틀(머리글)과 합주실 세션(미니 플레이어)이 그대로다
+    await expect(page.getByRole('navigation').getByRole('link', { name: '커뮤니티', exact: true })).toBeVisible()
+    await expect(mini).toBeVisible()
+    expect(mock.signaling.messages('leave')).toHaveLength(0)
+    net.on = false
+    await alert.getByRole('button', { name: '다시 시도' }).click()
+    await expect(page.getByRole('heading', { name: /커뮤니티/ }).first()).toBeVisible()
+    await expect(alert).toHaveCount(0)
+    await expect(mini).toBeVisible()
+    expect(mock.signaling.messages('join')).toHaveLength(joins)
+    expect(mock.signaling.messages('leave')).toHaveLength(0)
+  })
+})

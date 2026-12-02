@@ -91,13 +91,27 @@ export function preloadableModule<M extends Record<string, unknown>>(load: () =>
   }
 
   /** 모듈의 name 컴포넌트를 그리는 컴포넌트. 받아 두었으면 바로, 아니면 지연 로드(실패하면 그 자리에 안내 + 다시 시도) */
-  function component<K extends keyof M & string>(name: K, options?: { renderError?: (ctx: PreloadErrorContext) => ReactNode; fallback?: ReactNode }): M[K] {
+  function component<K extends keyof M & string>(
+    name: K,
+    options?: {
+      renderError?: (ctx: PreloadErrorContext) => ReactNode
+      fallback?: ReactNode
+      /** false면 자기 Suspense를 두지 않고 바깥 것을 쓴다 — 라우트 화면: 이동하는 동안 앞 화면을 그대로 둔다(transition) */
+      suspense?: boolean
+    },
+  ): M[K] {
     const makeLazy = () => lazy(() => preload().then((m) => ({ default: m[name] as AnyComponent })))
+    /**
+     * 처음 시도의 lazy는 이 컴포넌트의 인스턴스들이 같이 쓴다. 아직 한 번도 붙지 않은 인스턴스(바깥 Suspense를 쓰는 라우트 화면이
+     * transition 중일 때)는 다시 그릴 때마다 상태가 새로 만들어지므로, 인스턴스마다 만들면 받기를 끝없이 새로 시작한다.
+     * 실패가 화면에 붙으면 버린다 — 다음에 새로 그리는 인스턴스는 다시 받는다
+     */
+    let firstAttempt: ReturnType<typeof makeLazy> | null = null
 
     function Preloadable(props: object): ReactElement {
       // 처음 그릴 때 정한 방식을 끝까지 쓴다(L-1). 받아 두었으면 그 컴포넌트, 아니면 이 인스턴스의 lazy
       const [loaded] = useState(() => (mod?.[name] as AnyComponent | undefined) ?? null)
-      const [attempt, setAttempt] = useState(() => (loaded ? null : { key: 0, Lazy: makeLazy() }))
+      const [attempt, setAttempt] = useState(() => (loaded ? null : { key: 0, Lazy: (firstAttempt ??= makeLazy()) }))
       // 이 조각을 연 요소(처음 그릴 때 포커스가 있던 곳)와, 다시 시도한 뒤의 자리
       const [opener] = useState(focusedElement)
       const wrapRef = useRef<HTMLSpanElement>(null)
@@ -116,18 +130,24 @@ export function preloadableModule<M extends Record<string, unknown>>(load: () =>
         if (!force && focusedElement()?.isConnected) return
         wrapRef.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus({ preventScroll: true })
       }
+      const body = (
+        <>
+          <Lazy {...props} />
+          {key > 0 && <OnMount run={() => focusInside(false)} />}
+        </>
+      )
       const content = (
         <LoadBoundary
           key={key}
           name={name}
           onRetry={retry}
-          onFailed={key > 0 ? () => focusInside(true) : undefined}
+          onFailed={() => {
+            if (Lazy === firstAttempt) firstAttempt = null
+            if (key > 0) focusInside(true)
+          }}
           fallback={options?.renderError && (() => options.renderError!({ retry, repeated: failures > 1, props }))}
         >
-          <Suspense fallback={options?.fallback ?? null}>
-            <Lazy {...props} />
-            {key > 0 && <OnMount run={() => focusInside(false)} />}
-          </Suspense>
+          {options?.suspense === false ? body : <Suspense fallback={options?.fallback ?? null}>{body}</Suspense>}
         </LoadBoundary>
       )
       // 다시 시도한 뒤에만 자리를 감싼다(포커스를 옮길 곳을 찾으려고) — 처음 그리기의 DOM은 그대로다

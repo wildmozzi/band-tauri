@@ -20,13 +20,16 @@ vi.mock('../../features/auth', () => ({
   useAuth: () => auth,
   profilePhotoOf: (user: { app_metadata: { photo?: string } } | null) => user?.app_metadata.photo,
 }))
+// 오디오 설정 창은 지연 묶음 — 받는 함수가 가짜 창을 준다(경계·받기는 app/routeScreen이 진짜로 돈다)
 vi.mock('../../features/settings', () => ({
-  AudioSettings: ({ onClose }: { onClose: () => void }) => (
-    <div role="dialog" aria-label="오디오 설정">
-      <button onClick={onClose}>닫기</button>
-      <section id="latency-measure">지연 측정</section>
-    </div>
-  ),
+  loadAudioSettings: async () => ({
+    AudioSettings: ({ onClose }: { onClose: () => void }) => (
+      <div role="dialog" aria-label="오디오 설정">
+        <button onClick={onClose}>닫기</button>
+        <section id="latency-measure">지연 측정</section>
+      </div>
+    ),
+  }),
 }))
 vi.mock('../../features/payment', () => ({ PlanStatus: ({ compact }: { compact?: boolean }) => <a href="/pricing">{compact ? '요금제 이름표' : '요금제 카드'}</a> }))
 
