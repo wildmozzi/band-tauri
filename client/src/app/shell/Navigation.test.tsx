@@ -15,9 +15,11 @@ vi.mock('../../shared/ui/kit/loadUiFonts', () => ({ loadUiFonts: vi.fn(async () 
 const auth = vi.hoisted(() => ({
   user: null as { id: string; email: string; app_metadata: Record<string, unknown> } | null,
   signOut: vi.fn(async () => {}),
+  preload: vi.fn(),
 }))
 vi.mock('../../features/auth', () => ({
   useAuth: () => auth,
+  useAuthScreenPreload: auth.preload,
   profilePhotoOf: (user: { app_metadata: { photo?: string } } | null) => user?.app_metadata.photo,
 }))
 // 오디오 설정 창은 지연 묶음 — 받는 함수가 가짜 창을 준다(경계·받기는 app/routeScreen이 진짜로 돈다)
@@ -48,10 +50,16 @@ const settingsDialog = () => screen.queryByRole('dialog', { name: '오디오 설
 beforeEach(() => {
   auth.user = null
   auth.signOut.mockClear()
+  auth.preload.mockClear()
 })
 afterEach(cleanup)
 
 describe('Navigation', () => {
+  it('로그인 화면을 미리 받게 한다(로그인 전일 때만 받는 것은 그 훅이 정한다)', () => {
+    show()
+    expect(auth.preload).toHaveBeenCalled()
+  })
+
   it('로그인 전: 로그인 링크가 있고 계정 항목은 없다', () => {
     show()
     const banner = within(screen.getByRole('banner'))

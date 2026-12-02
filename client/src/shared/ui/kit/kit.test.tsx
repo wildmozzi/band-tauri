@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
 import { createRef, StrictMode, useRef, useState } from 'react'
 import { Modal } from '../index'
+import { PRESS_SETTLE_MS } from './useRowScroll'
 import {
   Avatar,
   Checkbox,
@@ -33,6 +34,7 @@ import {
   useFocusInvalid,
   type MeterHandle,
 } from './index'
+import avatarStyles from './Avatar.module.css'
 import checkboxStyles from './Checkbox.module.css'
 import panelStyles from './Panel.module.css'
 import fieldStyles from './field.module.css'
@@ -40,6 +42,7 @@ import sliderStyles from './Slider.module.css'
 import switchStyles from './Switch.module.css'
 import tagStyles from './Tag.module.css'
 import textInputStyles from './TextInput.module.css'
+import tabsStyles from './Tabs.module.css'
 import buttonStyles from './UiButton.module.css'
 
 afterEach(cleanup)
@@ -246,6 +249,21 @@ describe('Avatar', () => {
     expect(container.textContent).toBe('서')
     rerender(<Avatar name="서연" src="/b.png" />)
     expect(container.querySelector('img')?.getAttribute('src')).toBe('/b.png')
+  })
+
+  it('크기마다 제 변형 클래스가 붙는다(md는 기본)', () => {
+    const sizeOf = (size?: 'sm' | 'md' | 'lg' | 'xl') => {
+      const { container, unmount } = render(<Avatar name="도윤" size={size} />)
+      const classes = [avatarStyles.sm, avatarStyles.lg, avatarStyles.xl].map((c) => container.firstElementChild!.classList.contains(c))
+      unmount()
+      return classes
+    }
+    expect([sizeOf('sm'), sizeOf('lg'), sizeOf('xl'), sizeOf()]).toEqual([
+      [true, false, false],
+      [false, true, false],
+      [false, false, true],
+      [false, false, false],
+    ])
   })
 
   it('옆에 이름이 있으면 장식, label을 주면 이름 있는 그림', () => {
@@ -972,6 +990,8 @@ describe('ScrollRow', () => {
   /** jsdom은 배치를 계산하지 않는다 — 줄의 보이는 폭 100, 내용 폭 300, 항목은 60씩 */
   let width = 100
   const observers: Array<() => void> = []
+  /** 폭을 보고 있는 요소 */
+  const observed: Element[] = []
   /** 예약된 다음 프레임 일 */
   const frames = new Map<number, () => void>()
   let frameId = 0
@@ -987,6 +1007,7 @@ describe('ScrollRow', () => {
   beforeEach(() => {
     width = 100
     observers.length = 0
+    observed.length = 0
     disconnected = 0
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width)
     vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(300)
@@ -1004,8 +1025,9 @@ describe('ScrollRow', () => {
       'ResizeObserver',
       class {
         constructor(private readonly run: () => void) {}
-        observe() {
-          observers.push(this.run)
+        observe(el: Element) {
+          observed.push(el)
+          if (!observers.includes(this.run)) observers.push(this.run)
         }
         disconnect() {
           disconnected++
@@ -1078,6 +1100,19 @@ describe('ScrollRow', () => {
     expect(row().scrollLeft).toBe(60 - 28)
   })
 
+  it.each(['aria-current', 'aria-selected'] as const)('%s로 고른 항목도 들여온다(메뉴·탭)', (attr) => {
+    const value = attr === 'aria-current' ? 'page' : 'true'
+    render(
+      <ScrollRow role="group" aria-label="줄" current="3">
+        <button data-index={0}>항목 0</button>
+        <button data-index={3} {...{ [attr]: value }}>
+          항목 3
+        </button>
+      </ScrollRow>,
+    )
+    expect(row().scrollLeft).toBe(240 + 28 - 100)
+  })
+
   it('마우스·터치로 누르며 옮겨 간 포커스에는 밀지 않는다 — 누르는 사이에 줄이 움직이면 누름이 사라진다', () => {
     render(
       <ScrollRow role="group" aria-label="줄" current="0">
@@ -1088,10 +1123,144 @@ describe('ScrollRow', () => {
     fireEvent.pointerDown(partly)
     fireEvent.focus(partly)
     expect(row().scrollLeft).toBe(0)
+    fireEvent.pointerUp(partly)
     // 그 뒤 키보드로 옮긴 포커스는 다시 들여온다
     fireEvent.keyDown(partly, { key: 'Tab' })
     fireEvent.focus(screen.getByRole('button', { name: '항목 2' }))
     expect(row().scrollLeft).toBe(180 + 28 - 100)
+  })
+
+  it('줄과 항목의 폭을 모두 본다(글꼴이 늦게 와 항목만 넓어져도 고른 항목을 다시 들여온다)', () => {
+    render(
+      <ScrollRow role="group" aria-label="줄" current="0">
+        {items(0)}
+      </ScrollRow>,
+    )
+    expect(observed).toEqual([row(), ...row().children])
+  })
+
+  describe('사용자가 건드린 줄은 폭이 바뀌어도 움직이지 않는다 (#277 리뷰 M-1)', () => {
+    const show = (pressed: number) => (
+      <ScrollRow role="group" aria-label="줄" current={String(pressed)}>
+        {items(pressed)}
+      </ScrollRow>
+    )
+    const press = (pointerType = 'mouse') => fireEvent.pointerDown(screen.getByRole('button', { name: '항목 4' }), { pointerType })
+    const AT_3 = 240 + 28 - 100
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('민 뒤에는 그 자리에 둔다. 고른 항목이 바뀌면 다시 들여온다', () => {
+      width = 150 // 항목(60)과 양쪽 흐림(28×2)이 함께 들어가는 폭
+      const { rerender } = render(show(0))
+      scrollTo(120)
+      resize()
+      expect(row().scrollLeft).toBe(120)
+      rerender(show(3))
+      scrollTo(120) // 우리가 민 자리의 scroll 이벤트는 사용자가 민 것이 아니다
+      row().scrollLeft = 0
+      resize()
+      expect(row().scrollLeft, '다시 건드리기 전에는 폭 변화를 따라간다').toBe(240 + 28 - 150)
+    })
+
+    it('1px 차이(반올림)는 민 것이 아니다', () => {
+      render(show(3))
+      scrollTo(AT_3 - 1)
+      row().scrollLeft = 0
+      resize()
+      expect(row().scrollLeft).toBe(AT_3)
+    })
+
+    it('내용이 좁아져 브라우저가 끝에 맞춘 것은 민 것이 아니다', () => {
+      render(show(3))
+      vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(230)
+      scrollTo(130) // 새 끝(230 − 100)
+      vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(300)
+      resize()
+      expect(row().scrollLeft).toBe(AT_3)
+    })
+
+    it('누르는 동안과 누른 뒤에는 폭 변화를 따라가지 않고, 키보드 포커스가 오면 다시 따라간다', () => {
+      render(show(3))
+      press()
+      row().scrollLeft = 0
+      resize()
+      expect(row().scrollLeft).toBe(0)
+      fireEvent.pointerUp(window)
+      resize()
+      expect(row().scrollLeft).toBe(0)
+      fireEvent.keyDown(document.body, { key: 'Tab' })
+      fireEvent.focus(screen.getByRole('button', { name: '항목 2' }))
+      expect(row().scrollLeft).toBe(180 + 28 - 100)
+      resize()
+      expect(row().scrollLeft).toBe(AT_3)
+    })
+
+    it('누르는 동안에는 키보드 포커스에도 움직이지 않는다', () => {
+      render(show(0))
+      press()
+      fireEvent.keyDown(document.body, { key: 'Tab' })
+      fireEvent.focus(screen.getByRole('button', { name: '항목 2' }))
+      expect(row().scrollLeft).toBe(0)
+    })
+
+    it('누르는 동안 고른 항목이 바뀌면 손을 떼고 누름이 끝난 뒤에 들여온다', () => {
+      vi.useFakeTimers()
+      const { rerender } = render(show(0))
+      press()
+      rerender(show(3))
+      expect(row().scrollLeft).toBe(0)
+      fireEvent.pointerUp(window)
+      act(() => vi.advanceTimersByTime(PRESS_SETTLE_MS - 1))
+      expect(row().scrollLeft).toBe(0)
+      act(() => vi.advanceTimersByTime(1))
+      expect(row().scrollLeft).toBe(AT_3)
+    })
+
+    it('미뤄 둔 사이에 다시 누르면 더 미루고, 바뀐 것이 없으면 떼어도 움직이지 않는다', () => {
+      vi.useFakeTimers()
+      const { rerender } = render(show(0))
+      press()
+      rerender(show(3))
+      fireEvent.pointerUp(window)
+      press()
+      act(() => vi.advanceTimersByTime(PRESS_SETTLE_MS * 2))
+      expect(row().scrollLeft).toBe(0)
+      fireEvent.pointerUp(window)
+      act(() => vi.advanceTimersByTime(PRESS_SETTLE_MS))
+      expect(row().scrollLeft).toBe(AT_3)
+      row().scrollLeft = 0
+      press()
+      fireEvent.pointerUp(window)
+      act(() => vi.advanceTimersByTime(PRESS_SETTLE_MS * 2))
+      expect(row().scrollLeft).toBe(0)
+    })
+
+    it.each([
+      ['mouse', 'pointerCancel', true],
+      ['touch', 'pointerCancel', false],
+      ['touch', 'touchEnd', true],
+      ['touch', 'touchCancel', true],
+    ] as const)('%s의 %s: 뗀 것으로 봄 = %s (터치로 밀면 손가락이 닿은 채 pointercancel이 온다)', (pointerType, event, released) => {
+      vi.useFakeTimers()
+      const { rerender } = render(show(0))
+      press(pointerType)
+      // jsdom의 이벤트에는 pointerType이 없다
+      fireEvent(window, Object.defineProperty(createEvent[event](window), 'pointerType', { value: pointerType }))
+      rerender(show(3))
+      expect(row().scrollLeft).toBe(released ? AT_3 : 0)
+    })
+
+    it('화면에서 내려가면 미뤄 둔 것도 하지 않는다', () => {
+      vi.useFakeTimers()
+      const { rerender, unmount } = render(show(0))
+      press()
+      rerender(show(3))
+      fireEvent.pointerUp(window)
+      unmount()
+      expect(vi.getTimerCount()).toBe(0)
+    })
   })
 
   it('화면에서 내려가면 폭 변화를 더 보지 않는다', () => {
@@ -1270,6 +1439,18 @@ describe('touch (좁은 화면에서 누르는 자리 키우기)', () => {
     expect(screen.getByRole('slider', { name: '음량' }).parentElement!.classList.contains(sliderStyles.touch)).toBe(true)
     // 세로 페이더는 데스크톱 앱 전용이라 키우지 않는다
     expect(screen.getByRole('slider', { name: '세로' }).parentElement!.classList.contains(sliderStyles.touch)).toBe(false)
+  })
+
+  it('Tabs에 touch를 주면 탭마다 붙고, 안 주면 붙지 않는다', () => {
+    const items = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }]
+    const touched = (touch?: boolean) => {
+      const { unmount } = render(<Tabs touch={touch} idBase="t" label="탭" items={items} value="a" onChange={() => {}} />)
+      const has = screen.getAllByRole('tab').map((t) => t.classList.contains(tabsStyles.touch))
+      unmount()
+      return has
+    }
+    expect(touched(true)).toEqual([true, true])
+    expect(touched()).toEqual([false, false])
   })
 
   it('core 입구는 전체 입구와 같은 부품을 내보낸다(첫 화면용 부분 집합)', async () => {

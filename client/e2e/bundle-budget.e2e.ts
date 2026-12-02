@@ -112,13 +112,16 @@ test('지연 라우트 화면은 첫 화면 JS에 없고 제 묶음에만 있다
   }
 })
 
+/** 로그인하려고 할 때만 받는 로그인 화면의 고유 문자열(칸·검사 문구) — 미리보기 묶음과 나눠 실려 묶음 이름은 보지 않는다 */
+const LAZY_AUTH_MARKERS = ['음악가들을 위한 온라인 합주 플랫폼', '멋진기타리스트', '비밀번호가 일치하지 않습니다']
+
 /** 로그인해서 누를 때만 쓰는 합주실 조각(방 만들기 화면, 내 합주실·방 설정 대화상자, 방 입력 폼)의 고유 문자열 — 미리보기 묶음과 나눠 실려 묶음 이름은 보지 않는다 */
 const LAZY_ROOMS_MARKERS = ['친구들과 함께 음악을 만들어보세요', '아직 만든 합주실이 없습니다', '방 설정 저장에 실패했습니다', '태그 직접 쓰기']
 
-test('방 만들기·내 합주실·방 입력 폼은 첫 화면 JS에 없다', () => {
+test('로그인 화면, 방 만들기·내 합주실·방 입력 폼은 첫 화면 JS에 없다', () => {
   const firstLoad = firstLoadScripts().map(read).join('\n')
   const lazy = readdirSync(dist + 'assets').filter(f => f.endsWith('.js')).map(f => read('assets/' + f)).join('\n')
-  for (const marker of LAZY_ROOMS_MARKERS) {
+  for (const marker of [...LAZY_AUTH_MARKERS, ...LAZY_ROOMS_MARKERS]) {
     expect(lazy.includes(marker), `양성 대조: ${marker}가 번들에 있어야 함`).toBe(true)
     expect(firstLoad.includes(marker), `${marker}가 첫 화면 JS에 실림`).toBe(false)
   }

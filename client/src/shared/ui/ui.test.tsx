@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
-import { Button, Field, Modal } from './index'
+import { Button, Modal } from './index'
 
 afterEach(cleanup)
 
@@ -135,7 +135,7 @@ describe('Modal', () => {
   })
 })
 
-describe('Button / Field', () => {
+describe('Button', () => {
   it('Button: 변형 클래스, 기본 type=button, submit 명시', () => {
     render(
       <>
@@ -149,17 +149,5 @@ describe('Button / Field', () => {
     expect(primary.getAttribute('type')).toBe('button')
     expect(screen.getByRole('button', { name: '보조' }).className).toBe('btn-secondary wide')
     expect(screen.getByRole('button', { name: '제출' }).getAttribute('type')).toBe('submit')
-  })
-
-  it('Field: label이 컨트롤에 연결되고, 도움말 id를 만든다', () => {
-    const { container } = render(
-      <Field id="email" label="이메일 *" hint="회사 메일">
-        <input id="email" aria-describedby="email-hint" />
-      </Field>,
-    )
-    expect(container.firstElementChild?.className).toBe('form-group')
-    const input = screen.getByLabelText('이메일 *')
-    expect(input.id).toBe('email')
-    expect(document.getElementById('email-hint')?.textContent).toBe('회사 메일')
   })
 })

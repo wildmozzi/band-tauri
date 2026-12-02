@@ -23,9 +23,16 @@ function routeLoadFailed({ retry, repeated }: PreloadErrorContext) {
   )
 }
 
+type PreloadableModule<M extends Record<string, unknown>> = ReturnType<typeof preloadableModule<M>>
+
+/** 기능이 가진(미리 받기도 하는) 지연 모듈의 name 컴포넌트를 라우트 화면으로 — 로그인 화면(features/auth의 authScreen) */
+export function routeScreenOf<M extends Record<string, unknown>, K extends keyof M & string>(module: PreloadableModule<M>, name: K): ComponentType {
+  return module.component(name, { suspense: false, renderError: routeLoadFailed }) as ComponentType
+}
+
 /** load가 주는 모듈의 name 컴포넌트를 라우트 화면으로 */
 export function routeScreen<M extends Record<string, unknown>, K extends keyof M & string>(load: () => Promise<M>, name: K): ComponentType {
-  return preloadableModule(load).component(name, { suspense: false, renderError: routeLoadFailed }) as ComponentType
+  return routeScreenOf(preloadableModule(load), name)
 }
 
 /** 머리글의 오디오 설정 창(지연). 못 받으면 화면 아래에 안내(다시 시도·닫기, 거듭 실패하면 새로고침) — 그 밖의 화면은 그대로 */

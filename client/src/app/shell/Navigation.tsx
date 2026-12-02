@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { LATENCY_MEASURE_SECTION_ID, OPEN_AUDIO_SETTINGS_EVENT, OPEN_LATENCY_MEASURE_EVENT } from '../../native/audioSettingsEvents'
-import { profilePhotoOf, useAuth } from '../../features/auth'
+import { profilePhotoOf, useAuth, useAuthScreenPreload } from '../../features/auth'
 import { PlanStatus } from '../../features/payment'
 import { AudioSettingsModal } from '../routeScreen'
 import { SiteHeader } from './SiteHeader'
@@ -13,6 +13,7 @@ import { useCompactHeader } from './useCompactHeader'
  */
 export function Navigation({ hidden = false }: { hidden?: boolean }) {
   const { user, signOut } = useAuth()
+  useAuthScreenPreload()
   const navigate = useNavigate()
   const compact = useCompactHeader()
   const [showAudioSettings, setShowAudioSettings] = useState(false)

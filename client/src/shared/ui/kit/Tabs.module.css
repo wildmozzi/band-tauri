@@ -20,3 +20,11 @@
   background: var(--ui-hover);
   color: var(--ui-text);
 }
+
+@media (max-width: 768px) {
+  .touch {
+    min-width: var(--ui-control-touch);
+    min-height: var(--ui-control-touch);
+    padding: 0 14px;
+  }
+}

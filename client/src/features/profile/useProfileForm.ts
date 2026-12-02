@@ -149,3 +149,5 @@ export function useProfileForm(user: User) {
     handleCancel,
   }
 }
+
+export type ProfileFormState = ReturnType<typeof useProfileForm>

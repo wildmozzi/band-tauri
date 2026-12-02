@@ -65,7 +65,7 @@ client/src/
 │  │  ├─ components/        그리기만 하는 조각(목록 RoomListView·RoomRow·RoomCodeJoin·GenreFilter, 만들기 CreateRoomView, 내 합주실 MyRoomsDialog, 방 설정 RoomEditDialog, 같이 쓰는 RoomExtras)
 │  │  ├─ form/              방 입력 폼의 모양 — 만들기·내 합주실 설정·합주실 안의 방 설정(room)이 같이 쓴다. 지연 묶음에서만 import하는 두 번째 공개 입구(아래 "방 만들기·내 합주실")
 │  │  └─ dev/               합주실 화면 미리보기와 가짜 방(/dev/shell — 개발·e2e 빌드만)
-│  ├─ auth/                 로그인 세션(AuthProvider·useAuth·useRequireAuth)·로그인 화면, 사용자 프로필 데이터(profiles 테이블 query·프로필 사진 URL `profilePhotoOf`)
+│  ├─ auth/                 로그인 세션(AuthProvider·useAuth·useRequireAuth)·로그인 화면(지연 묶음), 사용자 프로필 데이터(profiles 테이블 query·프로필 사진 URL `profilePhotoOf`)
 │  ├─ settings/             오디오 장치 설정(AudioSettingsProvider)·지연/에코 측정·진단 내보내기·개발 서버 대상·앱 업데이트 알림·설정 화면
 │  ├─ payment/              요금제·결제(Toss)·구독 상태(PremiumProvider·usePremium)·플랜 안내
 │  ├─ profile/              프로필 화면
@@ -76,7 +76,7 @@ client/src/
 │  └─ demo-mixlab/          믹스 연습 데모
 ├─ native/                  엔진 브릿지(위 1절)
 └─ shared/
-   ├─ ui/                   옛 부품 Button·Field·Modal, cx, 디자인 토큰(tokens.css), 앱 내려받기 버튼(새 모양 AppDownloadButton, 옛 모양 DesktopDownloadButton)
+   ├─ ui/                   옛 부품 Button·Modal, cx, 디자인 토큰(tokens.css), 앱 내려받기 버튼(새 모양 AppDownloadButton, 옛 모양 DesktopDownloadButton)
    │  └─ kit/               새 디자인 부품(UI 개편, 5절)
    ├─ lib/                  supabaseClient, apiUrl·authHeaders, brand, devServerTarget, theme(테마 전환), appChrome(앱 틀 숨김 요청), preloadable, webrtcAudio, database.types
    └─ test/                 테스트 도우미(queryWrapper, supabaseMock) — 테스트에서만 import
@@ -185,13 +185,13 @@ client/src/
 - **서버 호출은 기능 안에.** HTTP/Supabase 호출 모듈(`roomApi`, `communityApi`, `paymentApi` …)과 그 query 훅(`queries.ts`)은 그 기능 폴더에 둔다. 모든 기능이 쓰는 클라이언트(`supabaseClient`, `apiUrl`, `authHeaders`)만 shared. 클라이언트는 Supabase의 auth·postgrest·realtime만 쓴다 — storage·functions는 빌드에서 빈 구현으로 바꿔 첫 묶음에서 뺐다(`client/vite/supabaseSlim.ts`; 쓰면 바로 오류, 파일 업로드는 서버 서명 URL). 쓰게 되면 그 경로만 원래 패키지를 동적 import하고 별칭을 정리한다. 같은 파일의 `supabaseSlimModules` 플러그인이 패키지 안쪽 모듈도 바꾼다(앱·e2e 빌드와 개발 서버 사전 묶음): postgrest-js의 `tslib`은 `__importDefault`만, auth-js의 패스키 MFA·지갑 로그인은 쓰면 바로 오류인 빈 구현 — 쓰게 되면 그 항목부터 뺀다. supabase-js를 올릴 때 `vite/supabaseSlim.test.ts`·`e2e/bundle-budget`이 어긋남을 잡는다.
 - **새 디자인(UI 개편, 진행 중).** 새 화면·옮긴 화면은 `shared/ui/kit`(새 부품)과 `--ui-*` 토큰(`tokens.css` 4층)만 쓰고, 옛 부품(`shared/ui`)·옛 토큰과 한 화면에서 섞지 않는다. 규칙:
   - kit은 `shared/ui/kit`에서 import한다(옛 `shared/ui/index.ts`에 넣으면 아직 안 쓰는 첫 화면 묶음에 CSS가 실린다). **웹 첫 화면 묶음에 실리는 코드(웹 관람 화면과 그 조각)는 `shared/ui/kit/core`에서 import한다** — 전체 입구를 거치면 첫 화면이 쓰지 않는 부품(Popover·Tabs·NumberField·Select·Checkbox)까지 첫 화면 JS에 실린다(`e2e/bundle-budget` 185 kB). `core`는 글꼴을 스스로 받지 않으므로 그 화면이 뜰 때 `loadUiFonts()`를 부른다.
-  - 손가락으로 누르는 화면(웹 관람·합주실 대화상자)은 부품의 `touch`를 켠다(UiButton·IconButton·TextInput·TextArea·Select·Checkbox·가로 Slider): 폭 768px 이하에서 누르는 자리가 44px(`--ui-control-touch`)이 된다. (`Switch`도.) 새 부품: `Dialog`(모달 대화상자), `TextArea`(여러 줄 입력) — 둘 다 전체 입구(`shared/ui/kit`)에만 있다. CSS 쓰는 법은 아래 "스타일 규칙". 전역 `button` 규칙은 명시도로 이긴다 — 토큰 값·글자 대비(AA)는 `tokens.test.ts`가, 실제 화면에 새지 않는지는 `e2e/ui-preview`가 검사한다.
+  - 손가락으로 누르는 화면(웹 관람·합주실 대화상자)은 부품의 `touch`를 켠다(UiButton·IconButton·TextInput·TextArea·Select·Checkbox·Tabs·가로 Slider): 폭 768px 이하에서 누르는 자리가 44px(`--ui-control-touch`)이 된다. (`Switch`도.) 새 부품: `Dialog`(모달 대화상자), `TextArea`(여러 줄 입력) — 둘 다 전체 입구(`shared/ui/kit`)에만 있다. CSS 쓰는 법은 아래 "스타일 규칙". 전역 `button` 규칙은 명시도로 이긴다 — 토큰 값·글자 대비(AA)는 `tokens.test.ts`가, 실제 화면에 새지 않는지는 `e2e/ui-preview`가 검사한다.
   - 테마: `shared/lib/theme`(`ThemeController`)가 첫 그리기 전에 `<html data-theme>`를 정한다. 화면을 다 옮길 때까지 `THEME_ROLLOUT_COMPLETE=false`라 항상 다크. 다른 `--ui-*`에서 파생되는 토큰은 다크·라이트 두 블록에 다시 적는다.
   - 자주 바뀌는 레벨은 `Meter`의 `ref.set()`으로 그린다(리렌더 없음). 세로 `Slider`는 Chromium 119+·Firefox 120+·Safari 17.4+라 데스크톱 앱 믹서에만 쓴다.
   - 글꼴(IBM Plex Sans KR)은 자체 호스팅이다 — 선언은 지연 CSS 묶음(`loadUiFonts`), 파일은 쓰인 글자 조각만 받는다(`vite/uiFonts.ts`). 외부 글꼴 요청 금지(CSP).
   - 모양 확인은 개발 서버의 `/dev/ui`(`app/dev/UiPreview`, e2e 빌드에도 있고 운영 빌드에는 없다). 부품을 바꾸면 여기에 상태를 더하고 `e2e/ui-preview` 기준 이미지를 갱신한다. 옮긴 화면은 엔진·서버 없이 가짜 상태로 그리는 미리보기를 둔다 — 데스크톱 앱 합주실은 `/dev/room?view=performer|member|viewer&theme=dark|light`(`features/room/dev/RoomPreview`, 기준 이미지 `e2e/desktop-room`), 웹 관람 화면은 `/dev/room?view=web|web-host&theme=dark|light`(창을 1200×700·390×780으로, 기준 이미지 `e2e/spectator-room`), 앱 틀·홈·합주실 목록은 `/dev/shell`(아래 "앱 틀").
   - 폼: 입력 하나는 `FormField`(이름·도움말·오류 — 받은 속성을 입력에 펼치면 `aria-describedby`·`aria-invalid`가 이어지고 오류는 `role="alert"`로 읽힌다), 조작 여럿은 `FormGroup`(`role="group"`), 켜고 끄는 설정은 `Switch`. 제출이 검사에 걸리면 `useFocusInvalid`로 첫 잘못된 입력에 포커스를 옮긴다(`<form noValidate>`). 오류는 제출로 걸린 칸에만, 지금 값으로 계산해 보인다 — 고치면 사라지고, 아직 걸리지 않은 칸은 조용하다. 스크롤되는 대화상자 안의 여러 줄 입력은 `TextArea grow`(내용만큼 자람 — `field-sizing`이 없는 브라우저는 고정 높이). 지연 조각을 받지 못한 자리의 안내는 `LoadFailedNotice`(core).
-  - 화면을 옮기는 것은 링크다: `<a>`·라우터 `<Link>`에 `uiButtonClass()`(버튼과 같은 모양)를 건다 — 버튼(`UiButton`)에 `navigate`를 달지 않는다. 짧은 꼬리표(태그·분류·요금제 이름)는 `Tag`. 폭이 모자라면 옆으로 미는 한 줄(메뉴·고르기 버튼)은 `ScrollRow` — 스크롤바 대신 가려진 쪽 가장자리를 흐리고, 키보드로 포커스가 간 항목과 고른 항목(`current`가 바뀔 때·폭이 바뀔 때)을 보이는 곳으로 민다. 마우스·터치로 누를 때는 밀지 않는다(누르는 사이에 줄이 움직이면 누름이 사라진다 — 키보드 입력인지는 `kit/inputModality`가 가린다).
+  - 화면을 옮기는 것은 링크다: `<a>`·라우터 `<Link>`에 `uiButtonClass()`(버튼과 같은 모양)를 건다 — 버튼(`UiButton`)에 `navigate`를 달지 않는다. 짧은 꼬리표(태그·분류·요금제 이름)는 `Tag`. 폭이 모자라면 옆으로 미는 한 줄(메뉴·고르기 버튼)은 `ScrollRow` — 스크롤바 대신 가려진 쪽 가장자리를 흐리고, 키보드로 포커스가 간 항목과 고른 항목(`current`가 바뀔 때·폭이 바뀔 때)을 보이는 곳으로 민다. 줄을 움직이는 규칙은 `kit/useRowScroll` 한곳에 있다: 누르는 동안에는 절대 움직이지 않고(누름이 사라진다), 폭이 바뀌어 다시 맞추는 것(회전·늦게 온 글꼴)은 사용자가 누르거나 밀지 않은 줄만 한다. 키보드 입력인지는 `kit/inputModality`가 가린다.
 - **CSS는 그 화면 옆에(옛 화면).** 디자인 토큰(`shared/ui/tokens.css`)과 전역 스타일(`app/App.css`, `app/index.css`)만 밖에 둔다. 지금 앱은 모든 화면을 즉시 import하므로 CSS가 한 번들로 합쳐지고, **파일 사이 우선순위는 import 순서(모듈 방문 순서)를 따른다.** 같은 선택자를 두 파일에서 정의하지 말 것(③ 후속 정리 대상).
 
 ### 데스크톱 앱 합주실 화면 (`features/room/components/desktop`, UI 개편 2단계)
@@ -254,7 +254,7 @@ AppFrame        머리글 자리 · <main>(화면) · 바닥글. 바탕색만 �
 - **옛 화면과 같이 쓰는 동안**: 틀은 바탕색(`--ui-bg`)만 정하고 글자색·글꼴은 건드리지 않는다 — 옛 화면은 `index.css`의 `:root`·`body`에서 물려받는다. 새 화면은 자기 맨 바깥에서 `uiText`와 글자색을 건다. 옛 대화상자(오디오 설정)는 새 화면의 글꼴·글자색을 물려받지 않게 화면 바깥에 그린다.
 - **합주실 목록**(`features/rooms/components`): `RoomListView`(제목 줄·방 코드 입장 `RoomCodeJoin`·장르 `GenreFilter`·목록과 그 상태) → `RoomRow`. 줄 어디를 눌러도 들어간다 — 방 이름 링크 하나가 줄 전체를 덮고(`::after`), 끝의 "입장"은 눈에 보이는 표시일 뿐이다(화면 낭독기·키보드에는 줄마다 링크 하나). 들어가는 곳은 `roomAccess.roomEntryTarget`(잠긴 방 + 로그인 전이면 로그인 화면으로, 돌아올 방을 넘긴다). 값의 이름(장르·상태·인원·참여)은 화면 낭독기에만 읽힌다 — 눈에는 넓은 화면은 머리줄이, 좁은 화면은 값 뒤의 단위("명", "참여")가 알린다. 줄을 덮은 링크 위에 놓는 작은 버튼("+N")은 휴대폰에서 보이는 크기는 두고 누르는 자리만 44px로 넓힌다(빗나가면 방에 들어간다).
 - **글꼴 비용**: 틀이 새 글꼴을 쓰므로 모든 화면이 woff2 조각을 받는다(1280px 첫 방문 실측: 홈 26개 372 kB, 합주실 목록 28개 407 kB, 옛 화면인 커뮤니티도 머리글·바닥글 때문에 15개 216 kB). 그리기를 막지는 않는다(선언은 지연 CSS, `font-display: swap`). 조각 수는 "쓰인 한글 조각 × 굵기(400·500·600)"라, 줄이려면 굵기를 줄이는 것이 가장 크다(500을 빼면 홈 −5개 73 kB, 목록 −10개 153 kB) — kit 전체의 모양이 바뀌므로 따로 정한다.
-- **미리보기** `/dev/shell?screen=home|rooms|create-room|not-found&user=guest|member&list=ready|empty|loading|error&dialog=my-rooms|room-edit&create=waiting|fails&theme=dark|light`(`app/dev/ShellPreview`): 실제 틀을 숨기고(appChrome) 테마를 건 컨테이너 안에 같은 틀과 화면을 가짜 값으로 그린다. 기준 이미지 `e2e/shell`(PC 1200×700·휴대폰 390×780, 다크·라이트).
+- **미리보기** `/dev/shell?screen=home|rooms|create-room|not-found&user=guest|member&list=ready|empty|loading|error&dialog=my-rooms|room-edit&create=waiting|fails&theme=dark|light`(`app/dev/ShellPreview`, 로그인·프로필은 아래 "로그인·프로필"): 실제 틀을 숨기고(appChrome) 테마를 건 컨테이너 안에 같은 틀과 화면을 가짜 값으로 그린다. 기준 이미지 `e2e/shell`(PC 1200×700·휴대폰 390×780, 다크·라이트).
 - **미리보기 묶음과 첫 화면 JS**: 미리보기는 지연 묶음이지만 e2e 빌드에는 들어 있고, 첫 화면 예산(`e2e/bundle-budget`)은 그 빌드로 잰다. 지연 묶음이 첫 묶음에만 있던 기능을 직접 import하면 번들러(Rolldown)가 그 기능을 첫 묶음에서 따로 떼어 내 첫 화면 JS가 커진다(home·payment를 import했을 때 약 2.3 kB). 그래서 그런 조각은 라우트 표(`routes.tsx`)가 만들어 props로 넘기고, 합주실 쪽은 미리보기 화면과 가짜 방을 기능 안의 지연 묶음(`rooms/dev/RoomsPreview`)에 두고 `loadRoomsPreview`로 받는다(방 만들기·내 합주실이 지연 묶음이 되면서 rooms 묶음은 어차피 나뉜다 — 합쳐서 재면 줄었다).
 
 ### 방 만들기·내 합주실·방 설정 (UI 개편 3단계 b)
@@ -288,6 +288,24 @@ room ───(지연)→ RoomSettingsModal  합주실 안의 방 설정(useRoom
 - **포커스**: 다시 시도를 누르면 조각을 연 요소로 포커스를 돌려(열린 대화상자가 닫히면 그리로 돌아간다), 또 실패하면 새 안내의 첫 버튼, 열렸는데 포커스를 잃었으면 조각의 첫 버튼으로 옮긴다 — body로 빠지지 않는다.
 - **라우트 화면**: 라우트에 들어갈 때 받는 화면(커뮤니티 4개·녹음·Mix Lab·노래방·프로필·요금제·결제 3개·오디오 설정)과 머리글의 오디오 설정 창은 `app/routeScreen`이 같은 경계로 감싼다 — 못 받으면 앱 틀 안에 안내(앱 전체가 빈 화면이 되지 않는다), 합주실 세션·미니 플레이어는 라우트 밖이라 그대로다. 받는 동안은 App의 Suspense를 쓴다(`suspense: false` — 이동 중 앞 화면 유지). 결제·오디오 설정은 받는 함수(`loadPricing` 등)만 내보내고 경계는 라우트가 붙인다. **새 지연 화면에 `React.lazy`를 경계 없이 쓰지 않는다.**
 - 시험: e2e `lazy-recovery`(chromium·webkit — JS·CSS·안쪽 묶음 실패를 누를 때와 조용한 미리 받기 때, 두 엔진 모두 다시 시도로 회복, 키보드 포커스, 새로고침과 묻기, 받는 동안 안내의 0.3초(애니메이션 시계로), 라우트 화면), `vite/lazyChunks.test.ts`(고친 도우미를 가짜 document·fetch로 직접 돌린다), `shared/lib/preloadable.test.tsx`.
+
+### 로그인·프로필 (UI 개편 3단계 c)
+
+`features/auth`·`features/profile` 아래에는 옛 CSS가 없다.
+
+```
+라우트 → AuthRoute(로그인돼 있으면 돌려보냄) ─(routeScreenOf(authScreen))→ Auth   알림 지우기·돌아갈 곳 · useAuthForm(입력·검사·제출)
+                                                                  └ AuthView   탭(로그인·회원가입) · AuthFields · 알림 · AuthFeatures
+라우트 ─(지연)→ Profile                 로그인 가드 · 고른 탭 · useProfileForm(입력·사진·저장) · 요금제
+               └ ProfileView            탭 → ProfileInfo(ProfilePhoto) | PlanSection | ComingSoon
+```
+
+- **인증의 흐름은 그대로**다: Supabase 호출·세션·알림 문구는 `AuthContext`·`queries`, 돌아갈 곳은 `redirect`·`useRequireAuth`가 정한다. 로그인 화면은 값을 모아 `signIn`·`signUp`에 넘길 뿐이다.
+- **입력 검사는 순수 함수**(`authForm.validateAuth`): 폼이 `noValidate`라 브라우저가 하던 검사(필수·이메일 형식·8자·오늘까지의 날짜)를 같은 규칙으로 직접 건다. 화면에 놓인 순서로 첫 문제 하나만 그 칸에 알린다. 칸을 벗어날 때(blur)는 검사하지 않는다 — 누르는 사이에 배치가 움직이면 누름이 사라진다.
+- **비밀번호 관리자**: 칸의 `name`·`autoComplete`(이메일은 `username`, 비밀번호는 탭에 따라 `current-password`·`new-password`)를 지킨다(`AuthScreen.test`).
+- **로그인 화면은 지연 묶음**: 새 화면을 첫 묶음에 넣으면 첫 화면 JS가 184.80 kB(상한 185)가 된다 — 지연으로 약 4.3 kB, CSS 1.4 kB를 뺀다. 받는 때는 셋이다: 처음 주소가 `/auth`면 모듈을 읽자마자(`lazyScreen`), 로그인 전이면 머리글(`Navigation`)이 2초 뒤 미리(`useAuthScreenPreload`), 그 밖에는 화면을 열 때. 모듈(`authScreen`)은 기능이 갖고(미리 받기가 같은 모듈이라 조용한 실패도 거듭 실패로 센다), 그리기는 다른 라우트 화면과 같은 경계다(`app/routeScreen`의 `routeScreenOf` — 못 받으면 앱 틀 안에 안내·다시 시도, 거듭 실패하면 새로고침, 아래 "지연 조각 받기 실패"). **이미 로그인한 사용자를 돌려보내는 판단은 첫 묶음(`AuthRoute`)에 있다** — 조각을 기다리거나 조각 실패에 걸리지 않는다. 로그인 확인 중 표시(`AuthChecking`)와 가드도 첫 화면 묶음에 남는다.
+- **프로필은 고치기 전에는 글**(`ProfileValues`의 `dl` — 골라 복사할 수 있고 Tab 순서에 없다)이고, 수정하기를 누르면 입력칸이 된다(이메일은 늘 글). 사진은 `Avatar size="xl"`과 글자가 한 버튼이다.
+- 미리보기 `/dev/shell?screen=auth&auth=ready|loading|error|success|info|unconfigured|checking`, `?screen=profile&user=member&tab=info|follow|plan|theme|support&plan=free|standard|pro&busy=none|saving|uploading`(`&theme=light`). 기준 이미지·배치·동작: `e2e/auth-profile`.
 
 ### 스타일 규칙 (새 화면·옮긴 화면)
 
@@ -348,10 +366,10 @@ room ───(지연)→ RoomSettingsModal  합주실 안의 방 설정(useRoom
 | 항목 | 내용 |
 |---|---|
 | 전역 CSS 정리 | **완료(P3-2 ③-3)** — App.css: 한 화면 전용 규칙을 화면 폴더 CSS로(home/Home·auth/Auth·rooms/Rooms·RoomCard·CreateRoom·MyRoomsModal·demo-recording/Recording·demo-mixlab/MixLab·settings/audioSettingsPanel·AudioSettingsPage·community/communityFeed·profile/profileDetails·shared/ui/modal), App.css(4,252 → 2136줄)에는 앱 셸·공용·미사용 의심 규칙이 남는다. RoomDetail.css: 한 컴포넌트 전용 규칙을 `room/components/<컴포넌트>.css` 15개로, 컴포넌트 공용·미사용 의심 규칙은 RoomDetail.css(3,323 → 1581줄)에 남김. 같은 선택자 중복 합침, 분리로 순서가 바뀌어 결과가 달라지던 규칙은 문맥 클래스로 고정. 증거: 계산 스타일 스냅샷 diff 0, 데스크톱 전용 연주 UI는 마크업 조각 비교 도구(`client/e2e/tools/markup-styles.tool.ts`) |
-| 결제 CSS 로드 위치 | **완료(P3-2 ③-2)** — 화면 전용 규칙은 각 컴포넌트가 import(`Pricing.css`·`Payment.css`는 지연 청크). 결제 화면 밖에서도 매칭되거나 같은 특이성으로 순서에 기대던 규칙은 `payment/paymentGlobal.css`로 모아 App이 예전 자리에서 import(목록은 파일 머리말·PR #(③-2)). 지연 화면의 `profile/profileGlobal.css`·`demo-karaoke/karaokeGlobal.css`도 같은 방식(routes.tsx가 import, `eslint.config.js` `APP_GLOBAL_CSS`). 전역 CSS 정리 때 소유 화면으로 옮긴다 |
+| 결제 CSS 로드 위치 | **완료(P3-2 ③-2)** — 화면 전용 규칙은 각 컴포넌트가 import(`Pricing.css`·`Payment.css`는 지연 청크). 결제 화면 밖에서도 매칭되거나 같은 특이성으로 순서에 기대던 규칙은 `payment/paymentGlobal.css`로 모아 App이 예전 자리에서 import(목록은 파일 머리말·PR #(③-2)). 지연 화면의 `demo-karaoke/karaokeGlobal.css`도 같은 방식(`profile/profileGlobal.css`는 프로필을 옮기며 지움)(routes.tsx가 import, `eslint.config.js` `APP_GLOBAL_CSS`). 전역 CSS 정리 때 소유 화면으로 옮긴다 |
 | 데모 오디오 코드 | **지연 로딩(P3-2 ③-2)** — 데모 단계라 유지. Tone.js·악보(OSMD)는 `/karaoke` 진입 때만 내려받는다(메인 청크에서 빠짐) |
 | 지연 로딩 | **완료(P3-2 ③-2)** — `app/routes.tsx`: 데모 3종·커뮤니티·프로필, `payment/lazyScreens.ts`: 요금제·결제·결제 완료/실패(받기 실패 경계는 `app/routeScreen`, #278). 합주 경로(홈·방 목록·방 만들기·합주실·설정)는 즉시 로드. 메인 JS 2,045.67 kB → 447.31 kB. 동작 불변은 계산 스타일 스냅샷(`client/e2e/tools`)으로 확인 |
-| 큰 컴포넌트 | `MusicRoom.tsx`(760줄), `ScoreDisplay.tsx`(600줄), `AudioSettings.tsx`(520줄), `Community.tsx`(470줄), `Profile.tsx`(430줄), `CreateRoom.tsx`(400줄) — 화면 로직을 훅·순수 함수로 |
+| 큰 컴포넌트 | `MusicRoom.tsx`(760줄), `ScoreDisplay.tsx`(600줄), `AudioSettings.tsx`(520줄), `Community.tsx`(470줄) — 화면 로직을 훅·순수 함수로 |
 | 쓰이지 않는 코드 | **완료(P3-2 ③-1)** — `features/profile/ProfileCard.tsx`(+css), `shared/ui/icon/*.png` 삭제 |
 | 공유 타입 중복 | **완료(P3-2 ③-1)** — `Room`·`RoomStatus`는 `rooms/roomModel.ts` 한 곳(`roomFilters.ts`는 import), `PaidPlan`은 `payment/planFeatures.ts` 한 곳(`paymentFlow.ts`는 import) |
 | 업데이트 알림 | **완료(P3-2 ③-1)** — `settings/UpdateNotice.tsx`(앱 루트 배너)·`UpdateSettingsSection.tsx`(설정 화면)로 분리, 공용 문구 `updateStatusText.ts`·버튼 `UpdateInstallButton.tsx`. 배너와 업데이트 본체(`native/updater.ts`)는 데스크톱에서만 지연 로드(`UpdateNoticeGate.tsx`, 방 참여 여부는 `native/updaterGate.ts`가 보관) |

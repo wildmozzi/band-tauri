@@ -1,5 +1,5 @@
 /* 색·간격 등 디자인 토큰은 styles/tokens.css (P3-8)
- * 이 파일에 남은 것 (P3-2 ③-3): 여러 옛 화면이 함께 쓰는 규칙(.form-group·.btn-* 등),
+ * 이 파일에 남은 것 (P3-2 ③-3): 여러 옛 화면이 함께 쓰는 규칙(.btn-* 등),
  * 일부 선택자만 쓰이는 묶음 규칙. 앱 틀(머리글·바닥글·404)은 app/shell의 CSS Modules로 옮겼다(UI 개편 3단계 a). 한 화면 전용 규칙은 그 화면 폴더의 CSS로 옮겼고, 클래스가 소스 어디에도 나오지 않던 규칙(옛 합주실 입장·세션 화면 등)은 지웠다. */
 
 * {
@@ -31,72 +31,6 @@ body {
   max-width: 700px;
   margin-left: auto;
   margin-right: auto;
-}
-
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.form-group label {
-  font-weight: 600;
-  font-size: 0.9rem;
-}
-
-.form-group input {
-  padding: 14px 16px;
-  background: var(--black-a30);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  color: white;
-  font-size: 1rem;
-  transition: border-color 0.2s;
-}
-
-.form-group input:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
-.form-group input:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.form-group select {
-  padding: 14px 16px;
-  background: var(--black-a30);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  color: white;
-  font-size: 1rem;
-  transition: border-color 0.2s;
-  cursor: pointer;
-}
-
-.form-group select:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
-.form-group select:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.form-group select option {
-  background: var(--bg-app);
-  color: white;
-}
-
-.form-group input[type="date"] {
-  color-scheme: dark;
-}
-
-.form-group input[type="date"]::-webkit-calendar-picker-indicator {
-  filter: invert(1);
-  cursor: pointer;
 }
 
 /* ===== Room Detail / Entrance ===== */
@@ -176,13 +110,6 @@ body {
   .community-sidebar {
     order: -1;
   }
-}
-
-/* Form Hint */
-.form-hint {
-  font-size: 0.85rem;
-  color: var(--text-muted);
-  margin-bottom: 16px;
 }
 
 .btn-primary,
@@ -383,7 +310,7 @@ body {
 
 /* ===== 여러 화면이 같이 쓰던 전역 규칙 =====
    합주실 옛 CSS(features/room/RoomDetail.css, 미니 플레이어 CSS — UI 개편 2단계 C에서 지움)에 있었지만 실제로는 녹음(데모)·오디오 설정·
-   프로필·결제·방 목록 화면에 걸리던 규칙이다. 그 화면들의 모양이 바뀌지 않게 글자 그대로 옮겼다. 각 화면을 새 디자인으로 옮길 때 같이 지운다. */
+   결제 화면에 걸리던 규칙이다. 그 화면들의 모양이 바뀌지 않게 글자 그대로 옮겼다. 각 화면을 새 디자인으로 옮길 때 같이 지운다. */
 .stat-value {
   font-size: 1.8rem;
   font-weight: 800;
@@ -402,28 +329,6 @@ body {
   border-radius: var(--radius-lg);
   color: var(--error);
   font-size: 0.9rem;
-}
-
-.detail-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.detail-item:last-child {
-  border-bottom: none;
-}
-
-.detail-item span {
-  color: var(--text-muted);
-  font-size: 0.9rem;
-}
-
-.detail-item strong {
-  font-size: 1rem;
-  font-weight: 700;
 }
 
 .toggle-btn {
@@ -446,6 +351,7 @@ body {
 
 .info-row:last-of-type {
   border-bottom: none;
+  margin-bottom: 1.5rem;
 }
 
 .info-row span {
