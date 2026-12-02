@@ -229,7 +229,7 @@ RoomHeader      방 이름 · "연주자 n/6, 관람 m명" · (방장) RequestsP
 
 ### 합주실 둘레: 대화상자·안내 띠·입장 전 화면·미니 플레이어 (UI 개편 2단계 C)
 
-`features/room` 아래에는 옛 CSS가 없다(모두 CSS Modules + `--ui-*`). 합주실 옛 CSS에 있던 규칙 가운데 다른 화면(녹음 데모·오디오 설정·프로필·결제·공용 모달)에 걸리던 전역 규칙은 글자 그대로 `app/App.css`(맨 아래 묶음)·`shared/ui/modal.css`·`shared/ui/ui.css`로 옮겼다 — 그 화면을 옮길 때 같이 지운다.
+`features/room` 아래에는 옛 CSS가 없다(모두 CSS Modules + `--ui-*`). 합주실 옛 CSS에 있던 규칙 가운데 다른 화면(녹음 데모·오디오 설정·프로필·결제·공용 모달)에 걸리던 전역 규칙은 글자 그대로 `app/App.css`(맨 아래 묶음)·`shared/ui/modal.css`·`shared/ui/ui.css`로 옮겼다 — 그 화면을 옮길 때 같이 지운다(녹음 데모의 규칙은 UI 개편 4단계 c, 결제 화면의 규칙은 4단계 a에서 지웠다 — `App.css`의 그 묶음은 이제 비었다).
 
 - **대화상자**(`components/RoomInfoModal`·`RoomSettingsModal`·`RecordingsModal`·`InstrumentModals`)는 kit `Dialog`를 쓴다: 머리글(제목·닫기), 스크롤되는 본문, 늘 보이는 버튼 줄. 포커스·Esc·Tab 동작은 `shared/ui/useModalFocus`(옛 `Modal`과 같은 훅, 같은 스택 — 둘이 겹쳐도 맨 위 것만 반응). 층은 옛 모달과 같은 1000(미니 플레이어 990 < 대화상자 1000 < 업데이트 알림 1100). 화면 위에 떠 있는 다른 것(웹 방장의 요청 알림)은 대화상자보다 아래에 둔다.
 - **안내 띠**(`ReconnectBanner`·`DeviceNoticeBanner`·`AudioFallbackBanner`)는 kit `Notice` 한 줄이다. 종류는 `data-testid`·`data-kind`·`data-tone`으로 드러난다(e2e가 본다).
@@ -327,6 +327,21 @@ EditPost    ┘ usePostForm(입력·검사·이미지 올리기) · 저장
 - 악기는 이름표(`Tag`)로만 보인다(옛 화면의 그림 글자는 뺐다). 악기 고르기 줄은 좁은 화면에서 한 줄로 두고 옆으로 민다(`ScrollRow`, 합주실 목록의 장르와 같다).
 - 입력 검사는 옛 화면 그대로다: 제목·내용은 `required`(브라우저 검사), 공백뿐이면 `usePostForm.validate`가 알림창으로, 이미지 형식·크기·5개 한도도 알림창이다(칸 아래에 이유를 보이는 방식으로 바꾸는 것은 후속).
 - 미리보기 `/dev/shell?screen=community&list=ready|empty|loading|error`, `?screen=post&post=ready|loading|error|comments-error|missing&user=guest|member|author&dialog=delete-post`, `?screen=post-create|post-edit&busy=none|saving|uploading`(`&theme=light`). 기준 이미지·배치: `e2e/community-screens`(PC 1200×700·휴대폰 390×780, 다크·라이트), 서버와 주고받는 동작은 `e2e/community`, 손가락 누르기는 `e2e/mobile-layout`(webkit-iphone).
+
+### 녹음·Mix Lab 데모 (`features/demo-recording`·`features/demo-mixlab`, UI 개편 4단계 c)
+
+두 폴더 아래에는 옛 CSS가 없다(CSS Modules + `--ui-*`, 둘 다 라우트 지연 묶음이라 kit은 전체 입구에서 받는다).
+
+```
+Recording ─ useRecordingStudio(MediaRecorder·테이크·데모 레벨) → components/RecordingView  RecorderPanel(상태·버튼·레벨·파형·미리듣기) · TakeBoard · 녹음 팁
+MixLab    ─ useMixLab(트랙 값·프리셋)                          → components/MixLabView     균형 점수 · PresetPicker · TrackCard(볼륨·팬·FX Send Slider)
+```
+
+- **모양과 동작을 나눈다**: 옛 화면 파일에 섞여 있던 상태·브라우저 녹음은 훅(`useRecordingStudio`·`useMixLab`)으로, 값과 순수 함수는 `recordingLogic`(상태 문구·상대 시간·테이크 수)·`mixLogic`(트랙·프리셋·균형 점수·팬 표시)으로 옮겼다(동작은 그대로). `components/*`는 훅이 준 상태만 그린다.
+- 녹음 면의 상태 줄은 `role="status"`(대기 중 → REC 진행 중 → 미리듣기), 오류는 `Notice`(`role="alert"`), 입력 레벨은 kit `Meter`(`role="meter"`, 데모 값), 파형은 장식(`aria-hidden`). 재생 막대는 브라우저 것(`<audio controls>`)에 테마의 `color-scheme`만 준다.
+- 좁으면(1024px 이하) 한 칸으로 녹음 면 → 테이크 보관함 → 녹음 팁(격자 영역).
+- 프리셋 카드는 `aria-pressed` 버튼(체크 표시), 트랙 슬라이더 이름은 "트랙 이름 + 값 이름"(예: "Pocket Drums 볼륨"), 팬은 `aria-valuetext`로 "+2R"·"C"를 읽는다.
+- 미리보기 `/dev/shell?screen=recording&rec=idle|recording|preview|error`(마이크 없이 정해 둔 값), `?screen=mix`(실제 화면 그대로)(`&theme=light`). 기준 이미지·배치·실제 화면의 누르기: `e2e/recording-mix-screens`(가짜 마이크 `e2e/fakeRecorder`), 손가락 누르기는 `e2e/mobile-layout`(webkit-iphone).
 
 ### 요금제·결제 (`features/payment`, UI 개편 4단계 a)
 

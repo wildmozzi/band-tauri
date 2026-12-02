@@ -1,0 +1,136 @@
+/* 녹음 면: 상태 · 버튼 줄 · 레벨 · 파형 · 미리듣기를 세로로 */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.status {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.statusTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.4;
+}
+
+/* 녹음 중: 빨간 점이 깜박인다(움직임을 줄인 환경에서는 멈춘다) */
+.live {
+  color: var(--ui-bad);
+}
+
+.blink {
+  animation: blink 1.5s ease-in-out infinite;
+}
+
+.statusText {
+  margin: 0;
+  color: var(--ui-text-sub);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.level {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.levelLabel {
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-md);
+}
+
+.meter {
+  --ui-meter-size: 10px;
+}
+
+.levelValue {
+  min-width: 64px;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-md);
+  text-align: right;
+}
+
+/* 파형(장식): 막대 높이는 훅이 준 px 값(--ui-wave-height) */
+.waveform {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  height: 96px;
+  padding: 6px 8px;
+  overflow: hidden;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-bg);
+}
+
+.bar {
+  --ui-wave-height: 0;
+
+  flex: 1;
+  min-width: 1px;
+  height: calc(var(--ui-wave-height) * 1px);
+  border-radius: 1px;
+  background: var(--ui-accent);
+}
+
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--ui-edge);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-raised);
+}
+
+.previewTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: var(--ui-weight-bold);
+}
+
+/* 브라우저가 그리는 재생 막대 — 테마에 맞는 색 구성만 알려 준다 */
+.audio {
+  width: 100%;
+  color-scheme: var(--ui-color-scheme);
+}
+
+.previewActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .blink {
+    animation: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .action {
+    flex: 1 1 auto;
+  }
+}

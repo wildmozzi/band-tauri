@@ -1,0 +1,61 @@
+/* 트랙 카드: 머리줄(이름·역할·볼륨) 아래 이름표 + 슬라이더 + 값 세 줄 */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ui-line);
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  font-weight: var(--ui-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.volume {
+  flex: none;
+  min-width: 40px;
+  color: var(--ui-sel-ink);
+  font-weight: var(--ui-weight-bold);
+  text-align: right;
+}
+
+.control {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.label {
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-md);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.slider {
+  flex: 1;
+  min-width: 0;
+}
+
+.value {
+  flex: none;
+  min-width: 44px;
+  font-weight: var(--ui-weight-bold);
+  text-align: right;
+}

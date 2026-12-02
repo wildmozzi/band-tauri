@@ -45,23 +45,6 @@ body {
   }
 }
 
-.preset-btn:hover {
-  border-color: var(--accent);
-  background: var(--bg-panel-strong);
-}
-
-.preset-btn strong {
-  display: block;
-  font-size: 1.1rem;
-  margin-bottom: 4px;
-  color: white;
-}
-
-.preset-btn span {
-  font-size: 0.9rem;
-  color: var(--text-muted);
-}
-
 /* ===== Community Page ===== */
 
 .login-required {
@@ -75,13 +58,11 @@ body {
 
 /* ===== Responsive ===== */
 @media (max-width: 1024px) {
-  .session-content,
-  .recording-content {
+  .session-content {
     grid-template-columns: 1fr;
   }
 
-  .session-sidebar,
-  .recording-sidebar {
+  .session-sidebar {
     order: -1;
   }
 }
@@ -162,102 +143,9 @@ body {
   transition: background 0.2s;
 }
 
-.preset-btn {
-  text-align: left;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 16px 12px;
-  background: var(--white-a05);
-  border: 2px solid transparent;
-  border-radius: var(--radius-xl);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.preset-btn:hover {
-  background: var(--white-a10);
-}
-
-.preset-btn.active {
-  background: var(--violet-500-a15);
-  border-color: var(--accent);
-}
-
-/* Test Section */
-
-.level-meter {
-  position: relative;
-  height: 40px;
-  background: var(--black-a30);
-  border-radius: var(--radius-pill);
-  overflow: hidden;
-  padding: 0 16px;
-  margin-bottom: 20px;
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.level-bar {
-  flex: 1;
-  height: 12px;
-  background: var(--white-a10);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-
-.level-fill {
-  position: absolute;
-  left: 0;
-  top: 0;
-  height: 100%;
-  background: linear-gradient(90deg, var(--success), var(--warning), var(--error));
-  border-radius: var(--radius-sm);
-  transition: width 0.1s ease;
-}
-
-/* Responsive Audio Settings */
-@media (max-width: 768px) {
-
-  .level-meter {
-    order: -1;
-  }
-}
-
 /* ===== Live Room 중복 정리(P3-8) =====
    합주실 규칙의 원본은 pages/RoomDetail.css다. 예전에는 같은 블록(약 1,800줄)이 여기 통째로 복사돼 있었고,
    App.css가 나중에 로드돼 아래 몇 규칙은 복사본 쪽 값이 실제로 적용되고 있었다. 화면이 바뀌지 않게 그 값만 남긴다. */
-.recording-time {
-  color: var(--color-text);
-}
-
-.recording-actions {
-  display: flex;
-  margin-bottom: 20px;
-  gap: 8px;
-}
-
-.download-btn {
-  display: block;
-  width: 100%;
-  padding: 12px;
-  text-align: center;
-  text-decoration: none;
-  border-radius: var(--radius-lg);
-  font-weight: 700;
-  transition: all 0.2s;
-  background: var(--green-400-a20);
-  color: var(--green-400);
-}
-
-.download-btn:hover {
-  transform: translateY(-2px);
-  background: var(--green-400-a30);
-}
-
 .close-btn {
   width: 32px;
   height: 32px;
@@ -270,58 +158,4 @@ body {
 .close-btn:hover {
   background: var(--white-a20);
   color: var(--white);
-}
-
-/* ===== 여러 화면이 같이 쓰던 전역 규칙 =====
-   합주실 옛 CSS(features/room/RoomDetail.css, 미니 플레이어 CSS — UI 개편 2단계 C에서 지움)에 있었지만 실제로는 녹음(데모)·오디오 설정
-   화면에 걸리던 규칙이다(결제 화면 것은 UI 개편 4단계 a에서 지웠다). 그 화면들의 모양이 바뀌지 않게 글자 그대로 옮겼다. 각 화면을 새 디자인으로 옮길 때 같이 지운다. */
-.recording-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-}
-
-.recording-actions button {
-  padding: 6px 12px;
-  border: none;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  font-size: 0.9rem;
-  transition: all 0.2s;
-}
-
-.download-btn {
-  background: var(--green-400-a20);
-  color: var(--green-400);
-}
-
-.download-btn:hover {
-  background: var(--green-400-a30);
-}
-
-.level-meter {
-  width: 100%;
-  margin-top: 8px;
-}
-
-.level-meter .level-bar {
-  height: 8px;
-  background: var(--white-a10);
-  border-radius: var(--radius-xs);
-  overflow: hidden;
-}
-
-.level-meter .level-fill {
-  height: 100%;
-  background: linear-gradient(90deg, var(--green-400), var(--green-400));
-  border-radius: var(--radius-xs);
-  transition: width 0.05s ease-out;
-}
-
-.level-meter .level-fill.mid {
-  background: linear-gradient(90deg, var(--green-400), var(--yellow-400));
-}
-
-.level-meter .level-fill.high {
-  background: linear-gradient(90deg, var(--green-400), var(--yellow-400), var(--red-400));
 }

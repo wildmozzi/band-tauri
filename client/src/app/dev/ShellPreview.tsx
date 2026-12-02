@@ -11,7 +11,7 @@ import { AppFrame } from '../shell/AppFrame'
 import { SiteHeader } from '../shell/SiteHeader'
 import { useCompactHeader } from '../shell/useCompactHeader'
 
-const SCREENS = ['home', 'rooms', 'create-room', 'auth', 'profile', 'audio-settings', 'community', 'post', 'post-create', 'post-edit', 'pricing', 'payment', 'payment-success', 'payment-fail', 'not-found'] as const
+const SCREENS = ['home', 'rooms', 'create-room', 'auth', 'profile', 'audio-settings', 'community', 'post', 'post-create', 'post-edit', 'recording', 'mix', 'pricing', 'payment', 'payment-success', 'payment-fail', 'not-found'] as const
 const DIALOGS = ['none', 'my-rooms', 'room-edit', 'audio-settings', 'echo', 'delete-post', 'premium'] as const
 // 오디오 설정 상태 — 값의 뜻은 features/settings/dev/previewState.ts
 const AUDIO = ['ready', 'web', 'loading', 'error', 'device-missing', 'testing', 'measuring', 'measured', 'unstable', 'in-room'] as const
@@ -26,6 +26,8 @@ const PLANS = ['free', 'standard', 'pro'] as const
 const BUSY = ['none', 'saving', 'uploading'] as const
 // 글 상세의 상태 — 값의 뜻은 features/community/dev/CommunityPreview.tsx
 const POST_STATES = ['ready', 'loading', 'error', 'comments-error', 'missing'] as const
+// 녹음 화면의 상태 — 값의 뜻은 features/demo-recording/dev/RecordingPreview.tsx
+const RECORDINGS = ['idle', 'recording', 'preview', 'error'] as const
 // 결제 화면의 상태 — 값의 뜻은 features/payment/dev/PaymentPreview.tsx
 const PAY = ['idle', 'agreed', 'processing'] as const
 const RESULTS = ['paid', 'no-params', 'login', 'confirming', 'checking', 'unauthorized', 'timeout', 'failed'] as const
@@ -48,6 +50,9 @@ const loadCommunityPreview = async () => (await import('../../features/community
 const CommunityListPreview = lazy(async () => ({ default: (await loadCommunityPreview()).CommunityListPreview }))
 const PostDetailPreview = lazy(async () => ({ default: (await loadCommunityPreview()).PostDetailPreview }))
 const PostFormPreview = lazy(async () => ({ default: (await loadCommunityPreview()).PostFormPreview }))
+// 데모(녹음·Mix Lab)도 기능 전체가 지연 묶음이다. Mix Lab은 서버·장치를 쓰지 않아 실제 화면을 그대로 그린다
+const RecordingPreview = lazy(async () => ({ default: (await (await import('../../features/demo-recording')).loadRecordingPreview!()).RecordingPreview }))
+const MixLab = lazy(async () => ({ default: (await import('../../features/demo-mixlab')).MixLab }))
 const AudioSettingsPreview = lazy(() => loadSettingsPreview().then((m) => ({ default: m.AudioSettingsPreview })))
 const UpdateBannerPreview = lazy(() => loadSettingsPreview().then((m) => ({ default: m.UpdateBannerPreview })))
 const EchoMeasurePreview = lazy(() => loadSettingsPreview().then((m) => ({ default: m.EchoMeasurePreview })))
@@ -71,7 +76,7 @@ export interface ShellPreviewProps {
 
 /**
  * 앱 틀 미리보기(/dev/shell — 개발 서버와 e2e 빌드에만 있다). 서버 없이 사이트 머리글·바닥글과 그 안의 화면을 가짜 값으로 그린다.
- * ?screen=home(기본) | rooms | create-room | auth | profile | audio-settings | community | post | post-create | post-edit | pricing | payment | payment-success | payment-fail | not-found
+ * ?screen=home(기본) | rooms | create-room | auth | profile | audio-settings | community | post | post-create | post-edit | recording | mix | pricing | payment | payment-success | payment-fail | not-found
  * ?user=guest(기본) | member | author — 머리글의 계정 영역, 홈의 내 요금제, 목록의 로그인 안내가 바뀐다(요금제는 무료로 보인다).
  *   글 상세는 member면 댓글을 쓸 수 있고, author면 글과 첫 댓글의 작성자다(수정·삭제)
  * ?list=ready(기본) | empty | loading | error — 합주실 목록과 내 합주실, 커뮤니티 목록의 상태
@@ -86,6 +91,7 @@ export interface ShellPreviewProps {
  * ?update=up-to-date | available | ready | deferred | downloading | installing | error — 설정 화면의 앱 업데이트 절과, 화면 아래 앱 업데이트 알림
  *   (알림은 available·ready·deferred·downloading·installing일 때만 뜬다)
  * ?dialog=echo&echo=idle(기본) | waiting | measured | error — 합주실의 에코 측정 대화상자
+ * ?screen=recording&rec=idle(기본) | recording | preview | error — 녹음 데모의 상태(마이크 없이 정해 둔 값)
  * ?screen=pricing — 요금제(?plan=free|standard|pro는 지금 요금제), ?screen=payment&pay=idle(기본) | agreed | processing — 결제(?plan=pro면 Pro, 아니면 Standard),
  *   ?screen=payment-success&result=paid(기본) | no-params | login | confirming | checking | unauthorized | timeout | failed, ?screen=payment-fail&fail=info(기본) | none,
  *   ?dialog=premium — 프리미엄 안내 대화상자(버튼은 아무 일도 하지 않는다)
@@ -125,6 +131,8 @@ export function ShellPreview({ planBadge, home, homeMember, paymentPreview: Paym
           {screen === 'community' && <CommunityListPreview list={list} />}
           {screen === 'post' && <PostDetailPreview state={pick(POST_STATES, 'post')} user={user} deleteOpen={dialog === 'delete-post'} />}
           {(screen === 'post-create' || screen === 'post-edit') && <PostFormPreview mode={screen === 'post-edit' ? 'edit' : 'create'} busy={pick(BUSY, 'busy')} />}
+          {screen === 'recording' && <RecordingPreview state={pick(RECORDINGS, 'rec')} />}
+          {screen === 'mix' && <MixLab />}
           {(PAYMENT_SCREENS.some((s) => s === screen) || dialog === 'premium') && (
             <PaymentPreview
               screen={PAYMENT_SCREENS.find((s) => s === screen) ?? null}

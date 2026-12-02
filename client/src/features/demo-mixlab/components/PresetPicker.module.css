@@ -1,0 +1,66 @@
+/* 프리셋 카드: 이름과 설명. 고른 카드는 선택 색(--ui-sel-*) */
+.title {
+  margin: 0 0 12px;
+  font-size: 16px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.4;
+}
+
+.presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 8px;
+}
+
+.preset {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  min-height: var(--ui-control-touch);
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--ui-edge);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.preset:hover {
+  border-color: var(--ui-edge-strong);
+  background: var(--ui-panel);
+}
+
+.preset[aria-pressed='true'],
+.preset[aria-pressed='true']:hover {
+  border-color: var(--ui-accent);
+  background: var(--ui-sel-bg);
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: var(--ui-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.preset[aria-pressed='true'] > .name {
+  color: var(--ui-sel-ink);
+}
+
+.check {
+  flex: none;
+}
+
+.description {
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-md);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
