@@ -1,0 +1,41 @@
+.upload {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.4;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+/* 파일 이름은 남는 폭을 쓰고, 띄어쓰기 없는 긴 이름도 줄을 바꿔 전부 보인다 */
+.file {
+  flex: 1 1 160px;
+  min-width: 0;
+  color: var(--ui-text-sub);
+  overflow-wrap: anywhere;
+}
+
+.submit {
+  flex: none;
+}
+
+@media (max-width: 768px) {
+  .file {
+    flex-basis: 100%;
+  }
+
+  .submit {
+    width: 100%;
+  }
+}

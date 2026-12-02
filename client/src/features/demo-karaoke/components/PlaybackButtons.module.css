@@ -1,0 +1,17 @@
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.icon {
+  flex: none;
+}
+
+/* 휴대폰에서는 세 버튼이 폭을 나눠 갖는다 */
+@media (max-width: 768px) {
+  .buttons {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

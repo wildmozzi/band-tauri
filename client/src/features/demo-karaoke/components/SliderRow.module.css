@@ -1,0 +1,20 @@
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-md);
+}
+
+.value {
+  color: var(--ui-text);
+  font-weight: var(--ui-weight-bold);
+}

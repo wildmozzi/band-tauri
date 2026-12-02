@@ -9,7 +9,7 @@ import { AppFrame } from '../shell/AppFrame'
 import { SiteHeader } from '../shell/SiteHeader'
 import { useCompactHeader } from '../shell/useCompactHeader'
 
-const SCREENS = ['home', 'rooms', 'create-room', 'auth', 'profile', 'audio-settings', 'community', 'post', 'post-create', 'post-edit', 'not-found'] as const
+const SCREENS = ['home', 'rooms', 'create-room', 'auth', 'profile', 'audio-settings', 'community', 'post', 'post-create', 'post-edit', 'karaoke', 'karaoke-virtual', 'not-found'] as const
 const DIALOGS = ['none', 'my-rooms', 'room-edit', 'audio-settings', 'echo', 'delete-post'] as const
 // 오디오 설정 상태 — 값의 뜻은 features/settings/dev/previewState.ts
 const AUDIO = ['ready', 'web', 'loading', 'error', 'device-missing', 'testing', 'measuring', 'measured', 'unstable', 'in-room'] as const
@@ -24,6 +24,10 @@ const PLANS = ['free', 'standard', 'pro'] as const
 const BUSY = ['none', 'saving', 'uploading'] as const
 // 글 상세의 상태 — 값의 뜻은 features/community/dev/CommunityPreview.tsx
 const POST_STATES = ['ready', 'loading', 'error', 'comments-error', 'missing'] as const
+// 노래방의 상태 — 값의 뜻은 features/demo-karaoke/dev/KaraokePreview.tsx
+const STEMS = ['idle', 'picked', 'separating', 'failed', 'loaded', 'playing'] as const
+const HISTORY = ['closed', 'open'] as const
+const SCORES = ['none', 'midi', 'sheet'] as const
 const THEMES = ['dark', 'light'] as const
 const ACCOUNT = { email: 'doyun@example.com', photoUrl: null }
 const nothing = () => {}
@@ -41,6 +45,8 @@ const loadCommunityPreview = async () => (await import('../../features/community
 const CommunityListPreview = lazy(async () => ({ default: (await loadCommunityPreview()).CommunityListPreview }))
 const PostDetailPreview = lazy(async () => ({ default: (await loadCommunityPreview()).PostDetailPreview }))
 const PostFormPreview = lazy(async () => ({ default: (await loadCommunityPreview()).PostFormPreview }))
+// 노래방도 기능 전체가 지연 묶음이다(Tone.js·악보)
+const KaraokePreview = lazy(async () => ({ default: (await (await import('../../features/demo-karaoke')).loadKaraokePreview!()).KaraokePreview }))
 const AudioSettingsPreview = lazy(() => loadSettingsPreview().then((m) => ({ default: m.AudioSettingsPreview })))
 const UpdateBannerPreview = lazy(() => loadSettingsPreview().then((m) => ({ default: m.UpdateBannerPreview })))
 const EchoMeasurePreview = lazy(() => loadSettingsPreview().then((m) => ({ default: m.EchoMeasurePreview })))
@@ -61,11 +67,13 @@ export interface ShellPreviewProps {
 
 /**
  * 앱 틀 미리보기(/dev/shell — 개발 서버와 e2e 빌드에만 있다). 서버 없이 사이트 머리글·바닥글과 그 안의 화면을 가짜 값으로 그린다.
- * ?screen=home(기본) | rooms | create-room | auth | profile | audio-settings | community | post | post-create | post-edit | not-found
+ * ?screen=home(기본) | rooms | create-room | auth | profile | audio-settings | community | post | post-create | post-edit | karaoke | karaoke-virtual | not-found
  * ?user=guest(기본) | member | author — 머리글의 계정 영역, 홈의 내 요금제, 목록의 로그인 안내가 바뀐다(요금제는 무료로 보인다).
  *   글 상세는 member면 댓글을 쓸 수 있고, author면 글과 첫 댓글의 작성자다(수정·삭제)
  * ?list=ready(기본) | empty | loading | error — 합주실 목록과 내 합주실, 커뮤니티 목록의 상태
  * ?post=ready(기본) | loading | error | comments-error | missing — 글 상세의 상태(?dialog=delete-post는 삭제 확인을 열어 둔다)
+ * ?screen=karaoke — 노래방의 음악재생 방: &stems=idle(기본) | picked | separating | failed | loaded | playing, &history=closed(기본) | open(분리 기록, &list=…),
+ *   &user=member면 분리 기록 버튼이 보인다. ?screen=karaoke-virtual — 가상음악: &score=none(기본) | midi | sheet(악보를 진짜로 그린다), &busy=uploading
  * ?dialog=my-rooms | room-edit — 고른 화면 위에 내 합주실 / 방 설정 대화상자를 열어 둔다(닫기·저장은 아무 일도 하지 않는다)
  * ?create=waiting(기본) | fails — 방 만들기를 제출했을 때 기다리는 모습 / 실패한 모습(서버로 보내지 않는다)
  * ?auth=ready(기본) | loading | error | success | info | unconfigured | checking — 로그인 화면의 상태(checking은 로그인 확인 중 표시)
@@ -112,6 +120,17 @@ export function ShellPreview({ planBadge, home, homeMember }: ShellPreviewProps)
           {screen === 'community' && <CommunityListPreview list={list} />}
           {screen === 'post' && <PostDetailPreview state={pick(POST_STATES, 'post')} user={user} deleteOpen={dialog === 'delete-post'} />}
           {(screen === 'post-create' || screen === 'post-edit') && <PostFormPreview mode={screen === 'post-edit' ? 'edit' : 'create'} busy={pick(BUSY, 'busy')} />}
+          {(screen === 'karaoke' || screen === 'karaoke-virtual') && (
+            <KaraokePreview
+              tab={screen === 'karaoke' ? 'music-room' : 'virtual'}
+              stems={pick(STEMS, 'stems')}
+              signedIn={signedIn}
+              historyOpen={pick(HISTORY, 'history') === 'open'}
+              list={list}
+              score={pick(SCORES, 'score')}
+              uploading={pick(BUSY, 'busy') === 'uploading'}
+            />
+          )}
           {screen === 'not-found' && <NotFound />}
           {dialog === 'my-rooms' && <MyRoomsPreview list={list} />}
           {dialog === 'room-edit' && <RoomEditPreview />}

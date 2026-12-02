@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { OpenSheetMusicDisplay } from 'opensheetmusicdisplay'
+import { cx } from '../../shared/ui/cx'
+import { ScorePager } from './components/ScorePager'
 import {
   clampMeasureIndex,
   computePageLayout,
@@ -10,6 +12,7 @@ import {
   type PageLayout,
   userToCssScale,
 } from './scoreLayout'
+import styles from './ScoreDisplay.module.css'
 
 interface ScoreDisplayProps {
   musicXmlUrl?: string
@@ -416,92 +419,15 @@ export function ScoreDisplay({ musicXmlUrl, currentProgress = 0, currentMeasure 
   }
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
-      {/* 페이지 네비게이션 */}
-      {totalPages > 1 && (
-        <div
-          style={{
-            position: 'sticky',
-            top: '10px',
-            right: '10px',
-            zIndex: 10,
-            display: 'flex',
-            justifyContent: 'flex-end',
-            marginBottom: '10px',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              gap: '10px',
-              alignItems: 'center',
-              background: 'var(--white-a95)',
-              padding: '10px var(--space-4)',
-              borderRadius: 'var(--radius-md)',
-              boxShadow: '0 2px 12px var(--black-a15)',
-              border: '1px solid var(--neutral-250)',
-            }}
-          >
-            <button
-              onClick={handlePrevPage}
-              disabled={currentPage === 0}
-              style={{
-                padding: 'var(--space-2) var(--space-4)',
-                border: 'none',
-                borderRadius: 'var(--radius-sm)',
-                background: currentPage === 0 ? 'var(--neutral-200)' : 'var(--blue-500)',
-                color: currentPage === 0 ? 'var(--neutral-450)' : 'var(--white)',
-                cursor: currentPage === 0 ? 'not-allowed' : 'pointer',
-                fontSize: '14px',
-                fontWeight: '500',
-                transition: 'all 0.2s',
-              }}
-            >
-              ◀ 이전
-            </button>
-            <span style={{
-              fontSize: '15px',
-              fontWeight: '600',
-              minWidth: '60px',
-              textAlign: 'center',
-            }}>
-              {currentPage + 1} / {totalPages}
-            </span>
-            <button
-              onClick={handleNextPage}
-              disabled={currentPage === totalPages - 1}
-              style={{
-                padding: 'var(--space-2) var(--space-4)',
-                border: 'none',
-                borderRadius: 'var(--radius-sm)',
-                background: currentPage === totalPages - 1 ? 'var(--neutral-200)' : 'var(--blue-500)',
-                color: currentPage === totalPages - 1 ? 'var(--neutral-450)' : 'var(--white)',
-                cursor: currentPage === totalPages - 1 ? 'not-allowed' : 'pointer',
-                fontSize: '14px',
-                fontWeight: '500',
-                transition: 'all 0.2s',
-              }}
-            >
-              다음 ▶
-            </button>
-          </div>
-        </div>
-      )}
+    <div className={styles.score}>
+      {totalPages > 1 && <ScorePager page={currentPage} totalPages={totalPages} onPrev={handlePrevPage} onNext={handleNextPage} />}
 
-      {/* 악보 컨테이너 */}
+      {/* 악보 컨테이너 — 여러 페이지면 한 페이지 높이(pageHeight)만 보이고 넘치는 줄은 가린다 */}
       <div
         ref={containerRef}
-        className="score-display-container"
-        style={{
-          width: '100%',
-          minHeight: totalPages > 1 ? `${pageHeight}px` : 'auto',
-          maxHeight: totalPages > 1 ? `${pageHeight}px` : 'none',
-          overflow: totalPages > 1 ? 'hidden' : 'auto',
-          background: 'var(--white)',
-          borderRadius: 'var(--radius-md)',
-          padding: '1rem',
-          position: 'relative',
-        }}
+        className={cx(styles.container, totalPages > 1 && styles.paged)}
+        style={{ '--ui-score-page-height': `${pageHeight}px` } as CSSProperties}
+        data-testid="score-container"
       />
     </div>
   )

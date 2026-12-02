@@ -1,0 +1,25 @@
+.bar {
+  position: sticky;
+  z-index: 10;
+  top: 10px;
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 10px;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--ui-edge);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-raised);
+  box-shadow: var(--ui-shadow);
+}
+
+.count {
+  min-width: 56px;
+  font-weight: var(--ui-weight-bold);
+  text-align: center;
+}
