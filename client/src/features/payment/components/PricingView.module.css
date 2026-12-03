@@ -46,6 +46,13 @@
   margin-top: -24px;
 }
 
+/* 요금제 변경·가격 안내와 카드 셋 */
+.planArea {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .plans {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -176,3 +176,16 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* 가격표를 못 받았을 때: 안내 아래에 버튼 줄(좁은 화면에서 안내 글이 눌리지 않게 따로 둔다) */
+.unavailable {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.unavailableActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

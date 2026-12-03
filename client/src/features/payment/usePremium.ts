@@ -1,8 +1,8 @@
 import { createContext, useContext } from 'react'
 import { MAX_PERFORMERS } from '../../native/engineApi'
 import { ROOM_CAPACITY_MAX } from '../rooms'
-
-export type UserPlan = 'free' | 'standard' | 'pro'
+import type { UserPlan } from './plans'
+import type { UserPlanState } from './useUserPlan'
 
 /**
  * 요금제별 한도 (표시용). 실제 동작과 같게 둔다 (P3-12a):
@@ -33,7 +33,10 @@ export const PLAN_LIMITS: Record<UserPlan, FeatureLimit> = {
 
 export interface PremiumContextType {
   userPlan: UserPlan
-  setUserPlan: (plan: UserPlan) => void
+  /** 서버에 요금제를 다시 묻는다(결제 완료 뒤) */
+  refreshPlan: UserPlanState['refreshPlan']
+  /** 서버에서 구독을 해지해 무료로 내린다 */
+  downgradeToFree: UserPlanState['downgradeToFree']
   planLimits: FeatureLimit
   checkFeatureAccess: (feature: string, requiredPlan: 'standard' | 'pro') => boolean
   getFeatureLimit: <K extends keyof FeatureLimit>(feature: K) => FeatureLimit[K]

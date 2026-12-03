@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 결제 완료 화면: 상태마다 보이는 것과 버튼·링크가 부르는 것(승인 confirmPayment, 주문 조회 getOrderStatus, 요금제 반영 setUserPlan).
+// 결제 완료 화면: 상태마다 보이는 것과 버튼·링크가 부르는 것(승인 confirmPayment, 주문 조회 getOrderStatus, 요금제를 서버에 다시 묻기 refreshPlan).
 // 흐름 자체(재시도·저장)는 paymentFlow.test가 본다 — 여기서는 화면이 그 흐름을 같은 값으로 부르는지 본다
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -9,12 +9,12 @@ import type { PaymentResponse } from './paymentApi'
 
 const h = vi.hoisted(() => ({
   auth: { user: { id: 'u1' } as { id: string } | null, loading: false },
-  setUserPlan: vi.fn(),
+  refreshPlan: vi.fn(async () => {}),
   confirmPayment: vi.fn<(p: unknown) => Promise<PaymentResponse>>(),
   getOrderStatus: vi.fn<(id: string) => Promise<OrderStatusResult>>(),
 }))
 vi.mock('../auth', () => ({ useAuth: () => h.auth }))
-vi.mock('./usePremium', () => ({ usePremium: () => ({ setUserPlan: h.setUserPlan }) }))
+vi.mock('./usePremium', () => ({ usePremium: () => ({ refreshPlan: h.refreshPlan }) }))
 vi.mock('./paymentApi', () => ({ paymentApi: { confirmPayment: h.confirmPayment, getOrderStatus: h.getOrderStatus } }))
 
 import { PaymentSuccess } from './PaymentSuccess'
@@ -45,7 +45,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   localStorage.clear()
   h.auth = { user: { id: 'u1' }, loading: false }
-  h.setUserPlan.mockReset()
+  h.refreshPlan.mockClear()
   h.confirmPayment.mockReset()
   h.getOrderStatus.mockReset()
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -81,19 +81,34 @@ describe('PaymentSuccess', () => {
     expect(h.confirmPayment).not.toHaveBeenCalled()
   })
 
-  it('승인 성공: confirmPayment(URL 값, 금액은 숫자) 한 번, setUserPlan(plan), 완료 화면과 다음 링크', async () => {
+  it('승인 성공: confirmPayment(URL 값, 금액은 숫자) 한 번, 요금제는 서버에 다시 묻는다(refreshPlan), 완료 화면과 다음 링크', async () => {
     h.confirmPayment.mockResolvedValue({ success: true, httpStatus: 200 })
     show()
     expect(heading('결제를 처리하고 있습니다...')).toBeTruthy()
     await act(async () => {})
     expect(h.confirmPayment).toHaveBeenCalledTimes(1)
     expect(h.confirmPayment.mock.calls[0][0]).toStrictEqual({ paymentKey: 'pk_1', orderId: 'order_1', amount: 2900, planType: 'standard' })
-    expect(h.setUserPlan).toHaveBeenCalledWith('standard')
+    expect(h.refreshPlan).toHaveBeenCalledTimes(1)
     expect(heading('결제가 완료되었습니다!')).toBeTruthy()
     expect(screen.getAllByText('Standard 플랜').length).toBeGreaterThan(0)
     expect(screen.getByText('₩2,900/월')).toBeTruthy()
     expect(link('합주실 만들기').getAttribute('href')).toBe('/rooms')
     expect(link('홈으로 가기').getAttribute('href')).toBe('/')
+  })
+
+  it('결제 금액은 화면에 적어 둔 값이 아니라 서버가 승인한 금액(주소의 amount)을 보인다', async () => {
+    h.confirmPayment.mockResolvedValue({ success: true, httpStatus: 200 })
+    show('?paymentKey=pk_1&orderId=order_1&amount=3300&planType=standard')
+    await act(async () => {})
+    expect(h.confirmPayment.mock.calls[0][0]).toMatchObject({ amount: 3300 })
+    expect(screen.getByText('₩3,300/월')).toBeTruthy()
+    expect(screen.queryByText('₩2,900/월')).toBeNull()
+  })
+
+  it.each(['constructor', 'toString', '__proto__', 'free'])('planType=%s 는 결제 정보로 치지 않는다 — 승인을 보내지 않는다', (plan) => {
+    show(`?paymentKey=pk_1&orderId=order_1&amount=2900&planType=${plan}`)
+    expect(heading('확인할 결제 정보가 없습니다')).toBeTruthy()
+    expect(h.confirmPayment).not.toHaveBeenCalled()
   })
 
   it('승인 거절(400): 실패 화면에 서버 문구, 다시 시도하기(/pricing)·홈으로 가기, 요금제는 그대로', async () => {
@@ -104,7 +119,7 @@ describe('PaymentSuccess', () => {
     expect(screen.getByText('금액이 주문과 다릅니다.')).toBeTruthy()
     expect(link('다시 시도하기').getAttribute('href')).toBe('/pricing')
     expect(link('홈으로 가기').getAttribute('href')).toBe('/')
-    expect(h.setUserPlan).not.toHaveBeenCalled()
+    expect(h.refreshPlan).not.toHaveBeenCalled()
   })
 
   it('결과 미확정(503): 결제 확인 중(role=status) → 주문 조회 paid → 완료', async () => {
@@ -117,7 +132,7 @@ describe('PaymentSuccess', () => {
     await flush()
     expect(h.getOrderStatus).toHaveBeenCalledWith('order_1')
     expect(heading('결제가 완료되었습니다!')).toBeTruthy()
-    expect(h.setUserPlan).toHaveBeenCalledWith('standard')
+    expect(h.refreshPlan).toHaveBeenCalledTimes(1)
   })
 
   it('로그인 만료(조회 401): 로그인하기(/auth, 돌아올 곳 /payment/success), 다시 확인하기는 승인 없이 조회만 다시', async () => {

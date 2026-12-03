@@ -1,12 +1,14 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Checkbox, Icon, Panel, UiButton, uiButtonClass, uiText } from '../../../shared/ui/kit'
+import { Checkbox, Icon, Notice, Panel, UiButton, uiButtonClass, uiText } from '../../../shared/ui/kit'
 import { cx } from '../../../shared/ui/cx'
-import { NO_PAID_ONLY_NOTICE, type PaidPlan } from '../planFeatures'
+import { NO_PAID_ONLY_NOTICE } from '../planFeatures'
+import { formatWon } from '../planPrices'
+import type { PaidPlan } from '../plans'
 import { IncludedFeatures, PlannedFeatures } from './PlanFeatures'
 import styles from './CheckoutView.module.css'
 
-/** 결제할 요금제(Payment의 PLAN_INFO — 가격은 서버 PLAN_PRICES와 같다) */
+/** 결제할 요금제 — 가격은 서버 가격표에서 받은 값(planPrices.ts) */
 export interface CheckoutPlan {
   id: PaidPlan
   name: string
@@ -37,11 +39,39 @@ export function CheckoutFrame({ children }: { children: ReactNode }) {
 }
 
 /**
+ * 가격표를 아직 못 받아 결제를 시작할 수 없을 때 결제 화면 자리에 놓는 안내: 받는 중이거나, 못 받았으면(onRetry) 다시 시도 · 요금제로 돌아가기.
+ * 금액을 모르는 채로는 결제 버튼을 보이지 않는다.
+ */
+export function CheckoutUnavailable({ onRetry }: { onRetry?: () => void }) {
+  return (
+    <CheckoutFrame>
+      {onRetry ? (
+        <div className={styles.unavailable}>
+          <Notice tone="bad" role="alert">
+            요금제 가격을 불러오지 못해 결제를 진행할 수 없습니다.
+          </Notice>
+          <div className={styles.unavailableActions}>
+            <UiButton touch variant="primary" onClick={onRetry}>
+              다시 시도
+            </UiButton>
+            <Link to="/pricing" className={uiButtonClass({ touch: true })}>
+              요금제로 돌아가기
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <Notice role="status">요금제 정보를 불러오는 중...</Notice>
+      )}
+    </CheckoutFrame>
+  )
+}
+
+/**
  * 결제 화면의 모양: 돌아가기 · 제목, 고른 요금제(가격·포함된 기능·준비 중) | 결제 정보·약관 동의·결제 버튼·안내.
  * 그리기만 한다 — 주문 발급과 결제창 호출은 Payment가 한다.
  */
 export function CheckoutView({ plan, agreed, onAgreedChange, processing, onPay }: CheckoutViewProps) {
-  const price = `₩${plan.price.toLocaleString()}`
+  const price = formatWon(plan.price)
   return (
     <CheckoutFrame>
       <div className={styles.head}>

@@ -1,20 +1,18 @@
 import { Link } from 'react-router-dom'
 import { Dialog, Icon, UiButton, uiButtonClass } from '../../../shared/ui/kit'
-import type { PaidPlan } from '../planFeatures'
+import { PAID_PLANS, PLAN_NAMES, type PaidPlan } from '../plans'
 import { IncludedFeatures, PlannedFeatures } from './PlanFeatures'
 import styles from './PremiumDialogView.module.css'
 
-const PLAN_DETAILS = {
-  standard: { name: 'Standard', price: '₩2,900', period: '/월' },
-  pro: { name: 'Pro', price: '₩6,900', period: '/월' },
-} satisfies Record<PaidPlan, { name: string; price: string; period: string }>
-
-const PLANS = ['standard', 'pro'] as const satisfies readonly PaidPlan[]
+/** 플랜 고르기 버튼에 적는 짧은 이름 */
+const SHORT_NAMES = { standard: 'Standard', pro: 'Pro' } satisfies Record<PaidPlan, string>
 
 export interface PremiumDialogViewProps {
   /** 막힌 기능 이름 */
   feature: string
   selectedPlan: PaidPlan
+  /** 고른 플랜의 보이는 월 가격(서버 가격표 — 아직 모르면 줄표) */
+  price: string
   onSelectPlan: (plan: PaidPlan) => void
   onUpgrade: () => void
   onClose: () => void
@@ -24,8 +22,7 @@ export interface PremiumDialogViewProps {
  * 프리미엄 안내 대화상자의 모양: 플랜 고르기(Standard·Pro), 고른 플랜의 가격·포함된 기능·준비 중, 업그레이드 · 모든 플랜 보기.
  * 그리기만 한다 — 고른 플랜과 업그레이드가 가는 곳은 PremiumModal이 정한다. 첫 화면 묶음에서 빼려고 열 때 받는다(PremiumModal)
  */
-export function PremiumDialogView({ feature, selectedPlan, onSelectPlan, onUpgrade, onClose }: PremiumDialogViewProps) {
-  const plan = PLAN_DETAILS[selectedPlan]
+export function PremiumDialogView({ feature, selectedPlan, price, onSelectPlan, onUpgrade, onClose }: PremiumDialogViewProps) {
   return (
     <Dialog
       title="프리미엄 기능입니다"
@@ -42,24 +39,24 @@ export function PremiumDialogView({ feature, selectedPlan, onSelectPlan, onUpgra
             모든 플랜 보기
           </Link>
           <UiButton touch variant="primary" onClick={onUpgrade}>
-            {selectedPlan === 'standard' ? 'Standard로 업그레이드' : 'Pro로 업그레이드'}
+            {SHORT_NAMES[selectedPlan]}로 업그레이드
           </UiButton>
         </>
       }
     >
       <div className={styles.tabs} role="group" aria-label="플랜">
-        {PLANS.map((id) => (
+        {PAID_PLANS.map((id) => (
           <UiButton key={id} touch size="sm" variant="ghost" pressed={selectedPlan === id} onClick={() => onSelectPlan(id)}>
-            {PLAN_DETAILS[id].name}
+            {SHORT_NAMES[id]}
           </UiButton>
         ))}
       </div>
 
       <div className={styles.plan}>
-        <h3 className={styles.planName}>{plan.name} 플랜</h3>
+        <h3 className={styles.planName}>{PLAN_NAMES[selectedPlan]}</h3>
         <p className={styles.price}>
-          <span className={styles.amount}>{plan.price}</span>
-          <span className={styles.period}>{plan.period}</span>
+          <span className={styles.amount}>{price}</span>
+          <span className={styles.period}>/월</span>
         </p>
       </div>
 

@@ -1,11 +1,12 @@
 import { Link } from 'react-router-dom'
 import { Panel, Tag, uiFocusRing } from '../../shared/ui/kit/core'
 import { cx } from '../../shared/ui/cx'
-import { usePremium, type UserPlan } from './usePremium'
+import { PLAN_NAMES, type UserPlan } from './plans'
+import { usePremium } from './usePremium'
 import styles from './PlanStatus.module.css'
 
 const PLAN_INFO = {
-  free: { name: '무료 플랜', badge: '체험용' },
+  free: { name: PLAN_NAMES.free, badge: '체험용' },
   standard: { name: 'Standard', badge: '추천' },
   pro: { name: 'Pro', badge: '프리미엄' },
 } satisfies Record<UserPlan, { name: string; badge: string }>

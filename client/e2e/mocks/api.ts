@@ -18,11 +18,17 @@ export interface ApiCall {
 
 export type ApiHandler = (call: ApiCall, route: Route) => Promise<void> | void
 
-const PLAN_PRICES = { standard: 2900, pro: 6900 } as const
+type Plan = 'free' | 'standard' | 'pro'
+/** 서버 가격표(server/src/types/payment.ts의 PLAN_PRICES와 같은 값) — 시험은 setPlanPrices로 바꿔 본다 */
+const PLAN_PRICES: Record<Plan, number> = { free: 0, standard: 2900, pro: 6900 }
+const PLAN_NAMES: Record<Plan, string> = { free: '무료 플랜', standard: 'Standard 플랜', pro: 'Pro 플랜' }
 
 export class FakeApi {
   readonly calls: ApiCall[] = []
   private handlers = new Map<string, ApiHandler>()
+  /** 사용자별 요금제(서버 DB 역할). 없으면 무료 */
+  private plans = new Map<string, Plan>()
+  private prices = { ...PLAN_PRICES }
 
   constructor(private readonly violations: Violations, private readonly db: MemoryPostgrest) {
     // 게시글 작성·수정 (P3-10d, server/src/routes/posts.ts의 응답 형태). 작성자는 토큰 사용자,
@@ -66,11 +72,26 @@ export class FakeApi {
     })
 
     // 기본 응답들
+    this.on('GET /api/payment/plans', (_call, route) =>
+      fulfillJson(route, 200, {
+        success: true,
+        plans: Object.fromEntries((Object.keys(this.prices) as Plan[]).map(plan => [plan, { name: PLAN_NAMES[plan], price: this.prices[plan], features: [] }])),
+      }),
+    )
     this.on('GET /api/payment/subscription', (call, route) =>
       call.userId
-        ? fulfillJson(route, 200, { success: true, user: { id: call.userId, planType: 'free' } })
+        ? fulfillJson(route, 200, { success: true, user: { id: call.userId, planType: this.plans.get(call.userId) ?? 'free' } })
         : fulfillJson(route, 401, { success: false, error: '로그인이 필요합니다.' }),
     )
+    // 무료로 내리기(구독 해지): 토큰의 사용자만 바꾼다. 유료로는 못 바꾼다(server/src/routes/payment.ts)
+    this.on('POST /api/payment/change-plan', (call, route) => {
+      if (!call.userId) return fulfillJson(route, 401, { success: false, error: '로그인이 필요합니다.' })
+      if ((call.body as { newPlan?: string } | undefined)?.newPlan !== 'free') {
+        return fulfillJson(route, 403, { success: false, error: '유료 플랜은 결제를 통해서만 변경할 수 있습니다.' })
+      }
+      this.plans.set(call.userId, 'free')
+      return fulfillJson(route, 200, { success: true, message: '플랜이 변경되었습니다.', newPlan: 'free' })
+    })
     this.on('POST /api/payment/orders', (call, route) => {
       const planType = (call.body as { planType: 'standard' | 'pro' }).planType
       return fulfillJson(route, 201, {
@@ -78,7 +99,7 @@ export class FakeApi {
         order: {
           orderId: `order_e2e_${planType}_1`,
           planType,
-          amount: PLAN_PRICES[planType],
+          amount: this.prices[planType],
           expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
         },
       })
@@ -93,6 +114,23 @@ export class FakeApi {
   /** "METHOD /path" 핸들러 등록(덮어쓰기). path 끝의 `*`는 접두사 일치 */
   on(key: string, handler: ApiHandler) {
     this.handlers.set(key, handler)
+  }
+
+  /** 서버 DB에 있는 이 사용자의 요금제를 정한다 */
+  setPlan(userId: string, plan: Plan) {
+    this.plans.set(userId, plan)
+  }
+
+  /** 서버 가격표를 바꾼다(가격표와 주문 금액이 같이 바뀐다) */
+  setPlanPrices(prices: Partial<Record<Plan, number>>) {
+    Object.assign(this.prices, prices)
+  }
+
+  /** 지금 등록된 핸들러 — 시험이 덮어쓴 뒤에도 기본 답을 부를 수 있게 */
+  handler(key: string): ApiHandler {
+    const handler = this.handlers.get(key)
+    if (!handler) throw new Error(`e2e mock: 등록되지 않은 핸들러 ${key}`)
+    return handler
   }
 
   callsTo(method: string, path: string): ApiCall[] {

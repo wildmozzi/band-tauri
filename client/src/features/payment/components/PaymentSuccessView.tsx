@@ -1,4 +1,6 @@
-import { ALL_PLAN_FEATURES, NO_PAID_ONLY_NOTICE, type PaidPlan } from '../planFeatures'
+import { ALL_PLAN_FEATURES, NO_PAID_ONLY_NOTICE } from '../planFeatures'
+import { formatWon } from '../planPrices'
+import type { PaidPlan } from '../plans'
 import { IncludedFeatures, PlannedFeatures } from './PlanFeatures'
 import { ResultButton, ResultEmphasis, ResultLayout, ResultLink, ResultRows, ResultText } from './ResultLayout'
 import { SupportContact } from './SupportContact'
@@ -155,7 +157,7 @@ export function PaymentSuccessView({ state, onRecheck }: { state: PaymentSuccess
             label="구독 내역"
             rows={[
               { label: '구독 플랜', value: state.planName },
-              { label: '결제 금액', value: `₩${state.price.toLocaleString()}/월` },
+              { label: '결제 금액', value: `${formatWon(state.price)}/월` },
               { label: '다음 결제일', value: state.nextBillingDate },
             ]}
           />

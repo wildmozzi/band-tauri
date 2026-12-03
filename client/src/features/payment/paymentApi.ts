@@ -2,6 +2,7 @@
 import { getApiUrl } from '../../shared/lib/apiUrl'
 import { authHeaders } from '../../shared/lib/authHeaders'
 import type { OrderStatus, OrderStatusResult } from './paymentFlow'
+import { isUserPlan, type PaidPlan, type UserPlan } from './plans'
 
 // VITE_API_URL 또는 (auto) 현재 호스트:8080 — shared/lib/apiUrl
 const API_BASE_URL = getApiUrl()
@@ -11,13 +12,13 @@ export interface PaymentConfirmRequest {
   paymentKey: string
   orderId: string
   amount: number
-  planType: 'standard' | 'pro'
+  planType: PaidPlan
 }
 
 /** 서버 발급 결제 주문 */
 export interface PaymentOrder {
   orderId: string
-  planType: 'standard' | 'pro'
+  planType: PaidPlan
   amount: number
   expiresAt: string
 }
@@ -46,7 +47,7 @@ export interface UserSubscription {
   success: boolean
   user?: {
     id: string
-    planType: 'free' | 'standard' | 'pro'
+    planType: UserPlan
     subscription?: {
       id: string
       status: string
@@ -57,6 +58,11 @@ export interface UserSubscription {
   }
   error?: string
 }
+
+/** 무료로 내리기의 답: 성공이면 서버가 정한 요금제 */
+export type PlanChangeResponse =
+  | { success: true; newPlan: UserPlan }
+  | { success: false; error: string }
 
 /** 응답 본문 JSON (본문이 JSON이 아니면 빈 객체 — 프록시 오류 페이지 등) */
 async function jsonOrEmpty(response: Response): Promise<Record<string, unknown>> {
@@ -70,7 +76,7 @@ async function jsonOrEmpty(response: Response): Promise<Record<string, unknown>>
 
 class PaymentApi {
   // 결제 주문 발급: orderId·금액은 서버가 정한다 (토스 결제창 호출 전에 먼저)
-  async createOrder(planType: 'standard' | 'pro'): Promise<CreateOrderResponse> {
+  async createOrder(planType: PaidPlan): Promise<CreateOrderResponse> {
     try {
       const response = await fetch(`${API_BASE_URL}/api/payment/orders`, {
         method: 'POST',
@@ -165,16 +171,19 @@ class PaymentApi {
     }
   }
 
-  // 사용자 구독 정보 조회
-  async getUserSubscription(userId: string): Promise<UserSubscription> {
+  // 내 구독 정보 조회 (누구의 구독인지는 서버가 토큰으로 정한다)
+  async getUserSubscription(): Promise<UserSubscription> {
     try {
-      // 본인 구독만 조회 가능 (userId는 하위 호환용, 서버는 토큰의 사용자로 판정)
-      void userId
       const response = await fetch(`${API_BASE_URL}/api/payment/subscription`, { headers: await authHeaders() })
-      const data = await response.json()
-      return data
+      const data = await jsonOrEmpty(response)
+      const user = data.user as UserSubscription['user'] | undefined
+      // 모르는 요금제 값은 받지 않은 것으로 친다 — 화면이 요금제 이름으로 표를 찾는다
+      if (!response.ok || data.success !== true || !user || !isUserPlan(user.planType)) {
+        return { success: false, error: typeof data.error === 'string' ? data.error : '구독 정보 조회에 실패했습니다.' }
+      }
+      return { success: true, user }
     } catch {
-      // 서버 미실행 시 조용히 실패 (localStorage fallback 사용)
+      // 서버 미실행 시 조용히 실패 (저장해 둔 요금제를 그대로 쓴다)
       return {
         success: false,
         error: '구독 정보 조회에 실패했습니다.'
@@ -182,8 +191,8 @@ class PaymentApi {
     }
   }
 
-  // 플랜 변경
-  async changePlan(userId: string, newPlan: 'free' | 'standard' | 'pro'): Promise<PaymentResponse> {
+  // 무료 플랜으로 변경 = 구독 해지. 유료 플랜은 결제(confirm)로만 바뀐다 — 서버가 답한 요금제를 돌려준다
+  async downgradeToFree(): Promise<PlanChangeResponse> {
     try {
       const response = await fetch(`${API_BASE_URL}/api/payment/change-plan`, {
         method: 'POST',
@@ -191,36 +200,27 @@ class PaymentApi {
           'Content-Type': 'application/json',
           ...(await authHeaders()),
         },
-        body: JSON.stringify({
-          userId,
-          newPlan
-        }),
+        body: JSON.stringify({ newPlan: 'free' }),
       })
-
-      const data = await response.json()
-      return data
+      const data = await jsonOrEmpty(response)
+      if (!response.ok || data.success !== true || !isUserPlan(data.newPlan)) {
+        return { success: false, error: typeof data.error === 'string' ? data.error : '플랜 변경에 실패했습니다. 잠시 후 다시 시도해 주세요.' }
+      }
+      return { success: true, newPlan: data.newPlan }
     } catch (error) {
       console.error('Plan change failed:', error)
       return {
         success: false,
-        error: '플랜 변경 요청에 실패했습니다.'
+        error: '플랜 변경 요청에 실패했습니다. 네트워크를 확인해 주세요.'
       }
     }
   }
 
-  // 플랜 정보 조회
-  async getPlans() {
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/payment/plans`)
-      const data = await response.json()
-      return data
-    } catch (error) {
-      console.error('Plans inquiry failed:', error)
-      return {
-        success: false,
-        error: '플랜 정보 조회에 실패했습니다.'
-      }
-    }
+  // 요금제 정보(공개). 응답 본문을 그대로 돌려준다 — 가격 꺼내기·검사는 planPrices.ts. 못 받으면 던진다
+  async getPlans(): Promise<unknown> {
+    const response = await fetch(`${API_BASE_URL}/api/payment/plans`)
+    if (!response.ok) throw new Error(`요금제 정보 조회 실패 (${response.status})`)
+    return response.json()
   }
 }
 

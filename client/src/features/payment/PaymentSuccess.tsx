@@ -12,12 +12,8 @@ import {
   type PaymentFlowDeps,
   type PaymentFlowResult,
 } from './paymentFlow'
+import { isPaidPlan, PLAN_NAMES } from './plans'
 import { PaymentSuccessView, type PaymentSuccessViewState } from './components/PaymentSuccessView'
-
-const PLAN_INFO: Record<string, { name: string; price: number }> = {
-  standard: { name: 'Standard 플랜', price: 2900 },
-  pro: { name: 'Pro 플랜', price: 6900 }
-}
 
 /** localStorage 접근이 막힌 환경(프라이빗 모드 등)이면 null — 새로고침 복원만 포기한다 */
 function browserStorage(): KeyValueStorage | null {
@@ -35,9 +31,9 @@ type Phase = 'confirming' | 'checking' | 'done'
 
 export function PaymentSuccess() {
   const { user, loading: authLoading } = useAuth()
-  const { setUserPlan } = usePremium()
-  const setUserPlanRef = useRef(setUserPlan)
-  setUserPlanRef.current = setUserPlan
+  const { refreshPlan } = usePremium()
+  const refreshPlanRef = useRef(refreshPlan)
+  refreshPlanRef.current = refreshPlan
   const [searchParams] = useSearchParams()
   const location = useLocation()
   const [phase, setPhase] = useState<Phase>('confirming')
@@ -54,7 +50,7 @@ export function PaymentSuccess() {
   // URL 우선, 없으면 저장된 '결제 확인 중' 상태로 복원
   const params = useMemo<ConfirmParams | null>(() => {
     const n = Number(amount)
-    if (paymentKey && orderId && amount && Number.isInteger(n) && (planType === 'standard' || planType === 'pro')) {
+    if (paymentKey && orderId && amount && Number.isInteger(n) && isPaidPlan(planType)) {
       return { paymentKey, orderId, amount: n, planType }
     }
     return loadChecking(browserStorage())
@@ -87,7 +83,8 @@ export function PaymentSuccess() {
     const run = recheck > 0 ? recheckOrder(params, deps) : runPaymentFlow(params, deps)
     run.then((r) => {
       if (cancelled || r.kind === 'aborted') return
-      if (r.kind === 'paid') setUserPlanRef.current(r.planType)
+      // 요금제는 서버에 다시 물어 반영한다(화면이 스스로 정하지 않는다)
+      if (r.kind === 'paid') void refreshPlanRef.current()
       setResult(r)
       setPhase('done')
     }).catch((error) => {
@@ -118,8 +115,9 @@ export function PaymentSuccess() {
     return {
       kind: 'paid',
       planType: result.planType,
-      planName: PLAN_INFO[result.planType].name,
-      price: PLAN_INFO[result.planType].price,
+      planName: PLAN_NAMES[result.planType],
+      // 서버가 주문 금액과 대조해 승인한 금액 — 실제로 결제된 값이다
+      price: params.amount,
       nextBillingDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString(),
     }
   }

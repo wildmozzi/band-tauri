@@ -5,7 +5,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import tagStyles from '../../shared/ui/kit/Tag.module.css'
 import { PlanStatus } from './PlanStatus'
-import { PremiumContext, PLAN_LIMITS, type PremiumContextType, type UserPlan } from './usePremium'
+import type { UserPlan } from './plans'
+import { PremiumContext, PLAN_LIMITS, type PremiumContextType } from './usePremium'
 
 function Where() {
   return <span data-testid="where">{useLocation().pathname}</span>

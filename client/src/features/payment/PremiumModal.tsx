@@ -4,13 +4,15 @@ import { useAuth } from '../auth'
 import { reloadApp } from '../../native/reloadApp'
 import { preloadableModule, type PreloadErrorContext } from '../../shared/lib/preloadable'
 import { LoadFailedNotice } from '../../shared/ui/kit/core'
+import { priceLabel, usePlanPrices } from './planPrices'
+import type { PaidPlan } from './plans'
 import styles from './PremiumModal.module.css'
 
 interface PremiumModalProps {
   isOpen: boolean
   onClose: () => void
   feature: string
-  requiredPlan: 'standard' | 'pro'
+  requiredPlan: PaidPlan
 }
 
 /**
@@ -26,13 +28,20 @@ const PremiumDialogView = dialogView.component('PremiumDialogView', {
   ),
 })
 
-/** 프리미엄 안내: 고른 플랜과 업그레이드가 가는 곳(로그인 전이면 로그인 화면)을 정하고 모양은 PremiumDialogView가 그린다 */
-export function PremiumModal({ isOpen, onClose, feature, requiredPlan }: PremiumModalProps) {
+/**
+ * 프리미엄 안내. 앱 전체가 늘 그리므로 닫혀 있을 때는 아무것도 하지 않고, 열릴 때마다 안쪽을 새로 만든다 —
+ * 고른 플랜이 앞서 열었을 때의 값으로 남지 않고 그때의 requiredPlan에서 시작한다(가격표도 열 때만 받는다).
+ */
+export function PremiumModal({ isOpen, ...open }: PremiumModalProps) {
+  return isOpen ? <OpenPremiumModal {...open} /> : null
+}
+
+/** 고른 플랜과 업그레이드가 가는 곳(로그인 전이면 로그인 화면)을 정하고 모양은 PremiumDialogView가 그린다 */
+function OpenPremiumModal({ onClose, feature, requiredPlan }: Omit<PremiumModalProps, 'isOpen'>) {
   const { user } = useAuth()
   const navigate = useNavigate()
-  const [selectedPlan, setSelectedPlan] = useState<'standard' | 'pro'>(requiredPlan)
-
-  if (!isOpen) return null
+  const prices = usePlanPrices()
+  const [selectedPlan, setSelectedPlan] = useState<PaidPlan>(requiredPlan)
 
   const handleUpgrade = () => {
     if (!user) {
@@ -43,5 +52,5 @@ export function PremiumModal({ isOpen, onClose, feature, requiredPlan }: Premium
     onClose()
   }
 
-  return <PremiumDialogView feature={feature} selectedPlan={selectedPlan} onSelectPlan={setSelectedPlan} onUpgrade={handleUpgrade} onClose={onClose} />
+  return <PremiumDialogView feature={feature} selectedPlan={selectedPlan} price={priceLabel(prices, selectedPlan)} onSelectPlan={setSelectedPlan} onUpgrade={handleUpgrade} onClose={onClose} />
 }
