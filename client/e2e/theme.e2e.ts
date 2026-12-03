@@ -1,6 +1,6 @@
 /**
  * 테마 전환 (UI 개편 5단계): 기본은 시스템 설정 따르기, 직접 고르면 이 기기에 남는다.
- * - 첫 그리기: 앱 묶음(JS)을 붙잡아 둔 채로도 <html data-theme>와 바탕색이 이미 맞다(index.html 머리의 스크립트 — vite/themeBoot.ts).
+ * - 첫 그리기: 앱 묶음(JS)을 붙잡아 둔 채로도 <html data-theme>와 바탕색, 주소창 색(theme-color)이 이미 맞다(index.html 머리의 스크립트 — vite/themeBoot.ts).
  *   저장소가 막혔을 때, 모르는 저장값, 데스크톱 앱(가짜 Tauri)도 같다.
  * - 시스템 설정을 바꾸면 '시스템 설정'일 때만 따라간다.
  * - 프로필에서 고르면 저장되고, 새로고침 뒤에도 고른 표시가 맞고, 열려 있는 다른 탭도 따라온다.
@@ -13,6 +13,7 @@ import { expect, test } from './test'
 
 const BG = { dark: 'rgb(14, 15, 17)', light: 'rgb(246, 246, 250)' } as const
 const INK = { dark: 'rgb(231, 232, 235)', light: 'rgb(27, 28, 34)' } as const
+const THEME_COLOR = { dark: '#0e0f11', light: '#f6f6fa' } as const
 type Theme = keyof typeof BG
 const STORAGE_KEY = 'band.theme'
 
@@ -43,6 +44,8 @@ async function expectThemeBeforeApp(page: Page, theme: Theme, path = '/') {
   const release = await holdAppScripts(page)
   await page.goto(path, { waitUntil: 'commit' })
   await expectTheme(page, theme)
+  // 주소창 색도 이미 그 테마의 바탕색이다(P2-42 ④ — 전에는 앱 묶음이 돌 때까지 다크 색이었다)
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', THEME_COLOR[theme])
   expect(await page.locator('#root > *').count(), '앱이 아직 그리지 않았다').toBe(0)
   release()
   await expect(page.getByTestId('app-header')).toBeVisible()
