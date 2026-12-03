@@ -20,7 +20,7 @@ export interface PremiumDialogViewProps {
 
 /**
  * 프리미엄 안내 대화상자의 모양: 플랜 고르기(Standard·Pro), 고른 플랜의 가격·포함된 기능·준비 중, 업그레이드 · 모든 플랜 보기.
- * 그리기만 한다 — 고른 플랜과 업그레이드가 가는 곳은 PremiumModal이 정한다. 첫 화면 묶음에서 빼려고 열 때 받는다(PremiumModal)
+ * 그리기만 한다 — 고른 플랜과 업그레이드가 가는 곳은 PremiumDialog가 정한다. 첫 화면 묶음에서 빼려고 열 때 받는다(PremiumModal)
  */
 export function PremiumDialogView({ feature, selectedPlan, price, onSelectPlan, onUpgrade, onClose }: PremiumDialogViewProps) {
   return (
