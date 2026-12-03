@@ -1,11 +1,10 @@
 import { Link } from 'react-router-dom'
 import { Panel, Tag, uiButtonClass } from '../../../shared/ui/kit'
-import { ALL_PLAN_FEATURES, NO_PAID_ONLY_NOTICE, PLANNED_NOTICE, plannedFeaturesFor, type usePremium } from '../../payment'
+import { ALL_PLAN_FEATURES, NO_PAID_ONLY_NOTICE, PLAN_NAMES, PLANNED_NOTICE, plannedFeaturesFor, type usePremium } from '../../payment'
 import styles from './PlanSection.module.css'
 
+/** 지금 요금제. 서버에서 아직 받지 못했으면 null */
 export type PlanId = ReturnType<typeof usePremium>['userPlan']
-
-const PLAN_NAME = { free: '무료 플랜', standard: 'Standard 플랜', pro: 'Pro 플랜' } satisfies Record<PlanId, string>
 
 /** 구독 정보 — 아직 서버에서 받지 않는 고정 값이다 */
 const SUBSCRIPTION = [
@@ -16,7 +15,7 @@ const SUBSCRIPTION = [
 
 /** '요금제' 탭: 지금 요금제와 쓸 수 있는 기능, (유료면) 구독 정보 */
 export function PlanSection({ plan }: { plan: PlanId }) {
-  const paid = plan !== 'free'
+  const paid = plan !== null && plan !== 'free'
   return (
     <div className={styles.sections}>
       <Panel as="section" className={styles.section} aria-labelledby="profile-plan">
@@ -24,23 +23,23 @@ export function PlanSection({ plan }: { plan: PlanId }) {
           <h2 id="profile-plan" className={styles.title}>
             현재 요금제
           </h2>
-          <Tag tone={paid ? 'accent' : 'neutral'}>{PLAN_NAME[plan]}</Tag>
+          <Tag tone={paid ? 'accent' : 'neutral'}>{plan ? PLAN_NAMES[plan] : '확인 안 됨'}</Tag>
         </div>
         <p className={styles.text}>
-          {PLAN_NAME[plan]}을 이용 중입니다. {NO_PAID_ONLY_NOTICE}
+          {plan ? `${PLAN_NAMES[plan]}을 이용 중입니다.` : '지금 요금제를 확인하지 못했습니다.'} {NO_PAID_ONLY_NOTICE}
         </p>
         <ul className={styles.features}>
           {ALL_PLAN_FEATURES.map((feature) => (
             <li key={feature}>{feature}</li>
           ))}
         </ul>
-        {plan !== 'free' && (
+        {paid && (
           <p className={styles.text}>
             준비 중: {plannedFeaturesFor(plan).join(', ')} — {PLANNED_NOTICE}
           </p>
         )}
         <Link to="/pricing" className={uiButtonClass({ variant: 'primary', touch: true }, styles.action)}>
-          {paid ? '요금제 변경' : '요금제 업그레이드'}
+          {paid ? '요금제 변경' : plan ? '요금제 업그레이드' : '요금제 보기'}
         </Link>
       </Panel>
 

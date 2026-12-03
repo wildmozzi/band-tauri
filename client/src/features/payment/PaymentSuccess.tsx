@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { usePremium } from './usePremium'
@@ -12,12 +12,8 @@ import {
   type PaymentFlowDeps,
   type PaymentFlowResult,
 } from './paymentFlow'
+import { isPaidPlan, PLAN_NAMES } from './plans'
 import { PaymentSuccessView, type PaymentSuccessViewState } from './components/PaymentSuccessView'
-
-const PLAN_INFO: Record<string, { name: string; price: number }> = {
-  standard: { name: 'Standard 플랜', price: 2900 },
-  pro: { name: 'Pro 플랜', price: 6900 }
-}
 
 /** localStorage 접근이 막힌 환경(프라이빗 모드 등)이면 null — 새로고침 복원만 포기한다 */
 function browserStorage(): KeyValueStorage | null {
@@ -35,15 +31,23 @@ type Phase = 'confirming' | 'checking' | 'done'
 
 export function PaymentSuccess() {
   const { user, loading: authLoading } = useAuth()
-  const { setUserPlan } = usePremium()
-  const setUserPlanRef = useRef(setUserPlan)
-  setUserPlanRef.current = setUserPlan
+  const { refreshPlan } = usePremium()
+  const refreshPlanRef = useRef(refreshPlan)
+  refreshPlanRef.current = refreshPlan
   const [searchParams] = useSearchParams()
   const location = useLocation()
   const [phase, setPhase] = useState<Phase>('confirming')
   const [result, setResult] = useState<PaymentFlowResult | null>(null)
   /** '다시 확인' 횟수 — 0이면 승인부터, 이후는 상태 조회만 */
   const [recheck, setRecheck] = useState(0)
+  /** 결제 완료 뒤 요금제 표시(머리글 등)를 서버에서 다시 받지 못했다 */
+  const [planRefreshFailed, setPlanRefreshFailed] = useState(false)
+
+  // 요금제는 화면이 스스로 정하지 않고 서버에 다시 물어 반영한다. 못 받으면 결제는 됐다고 알리고 다시 시도하게 한다
+  const refreshShownPlan = useCallback(async () => {
+    setPlanRefreshFailed(false)
+    setPlanRefreshFailed(!(await refreshPlanRef.current()))
+  }, [])
 
   // 토스 successUrl 파라미터 (paymentKey·orderId·amount는 토스가 붙인다)
   const paymentKey = searchParams.get('paymentKey')
@@ -54,7 +58,7 @@ export function PaymentSuccess() {
   // URL 우선, 없으면 저장된 '결제 확인 중' 상태로 복원
   const params = useMemo<ConfirmParams | null>(() => {
     const n = Number(amount)
-    if (paymentKey && orderId && amount && Number.isInteger(n) && (planType === 'standard' || planType === 'pro')) {
+    if (paymentKey && orderId && amount && Number.isInteger(n) && isPaidPlan(planType)) {
       return { paymentKey, orderId, amount: n, planType }
     }
     return loadChecking(browserStorage())
@@ -87,7 +91,7 @@ export function PaymentSuccess() {
     const run = recheck > 0 ? recheckOrder(params, deps) : runPaymentFlow(params, deps)
     run.then((r) => {
       if (cancelled || r.kind === 'aborted') return
-      if (r.kind === 'paid') setUserPlanRef.current(r.planType)
+      if (r.kind === 'paid') void refreshShownPlan()
       setResult(r)
       setPhase('done')
     }).catch((error) => {
@@ -97,7 +101,7 @@ export function PaymentSuccess() {
       setPhase('done')
     })
     return () => { cancelled = true }
-  }, [params, userId, authLoading, recheck])
+  }, [params, userId, authLoading, recheck, refreshShownPlan])
 
   /** 보이는 상태 — 위에서부터 먼저 맞는 것 */
   function viewState(): PaymentSuccessViewState {
@@ -118,13 +122,14 @@ export function PaymentSuccess() {
     return {
       kind: 'paid',
       planType: result.planType,
-      planName: PLAN_INFO[result.planType].name,
-      price: PLAN_INFO[result.planType].price,
+      planName: PLAN_NAMES[result.planType],
+      price: result.amount,
+      planRefreshFailed,
       nextBillingDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString(),
     }
   }
 
   // '다시 확인하기': 승인은 다시 보내지 않고 주문 상태 조회만 새 확인 창으로 (recheckOrder)
   const recheckOrderStatus = () => { setPhase('checking'); setRecheck(n => n + 1) }
-  return <PaymentSuccessView state={viewState()} onRecheck={recheckOrderStatus} />
+  return <PaymentSuccessView state={viewState()} onRecheck={recheckOrderStatus} onRetryPlan={() => void refreshShownPlan()} />
 }

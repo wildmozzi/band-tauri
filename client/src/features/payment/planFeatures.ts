@@ -11,7 +11,7 @@
 import { MAX_PERFORMERS } from '../../native/engineApi'
 import { ROOM_CAPACITY_MAX } from '../rooms'
 
-export type PaidPlan = 'standard' | 'pro'
+import type { PaidPlan } from './plans'
 
 /** 모든 요금제에서 지금 쓸 수 있는 기능 (요금제로 막지 않음) */
 export const ALL_PLAN_FEATURES: readonly string[] = [
