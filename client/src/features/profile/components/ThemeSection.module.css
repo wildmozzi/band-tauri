@@ -9,23 +9,3 @@
   font-size: 15px;
   font-weight: var(--ui-weight-bold);
 }
-
-/* 이름 · 설명 · 고르기(kit FormGroup의 쌓인 모양과 같은 간격) */
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.label {
-  color: var(--ui-text-sub);
-  font-size: var(--ui-fs-sm);
-  font-weight: var(--ui-weight-regular);
-}
-
-.hint {
-  margin: 0;
-  color: var(--ui-text-sub);
-  font-size: var(--ui-fs-sm);
-}
