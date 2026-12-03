@@ -1703,6 +1703,23 @@ describe('FormField · FormGroup', () => {
     rerender(<FormGroup label="태그">{null}</FormGroup>)
     expect(screen.getByRole('group', { name: '태그' }).hasAttribute('aria-describedby')).toBe(false)
   })
+
+  it('FormGroup에 함수를 주면 안의 조작이 묶음이다 — 바깥은 묶음 역할 없이 이름·설명 id만 넘긴다', () => {
+    const { rerender } = render(
+      <FormGroup label="테마" hint="설명">
+        {(names) => (
+          <div role="radiogroup" {...names}>
+            <button role="radio" aria-checked="true">다크</button>
+          </div>
+        )}
+      </FormGroup>,
+    )
+    expect(screen.queryByRole('group')).toBeNull()
+    const group = screen.getByRole('radiogroup', { name: '테마' })
+    expect(document.getElementById(group.getAttribute('aria-describedby')!)!.textContent).toBe('설명')
+    rerender(<FormGroup label="테마">{(names) => <div role="radiogroup" {...names} />}</FormGroup>)
+    expect(screen.getByRole('radiogroup', { name: '테마' }).hasAttribute('aria-describedby')).toBe(false)
+  })
 })
 
 describe('Switch', () => {

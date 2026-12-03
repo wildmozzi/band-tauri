@@ -36,6 +36,9 @@ export const ICON_PATHS = {
   lock: <><rect x="4.5" y="9" width="11" height="8" rx="1.5" /><path d="M7 9V6.5a3 3 0 0 1 6 0V9" /></>,
   download: <path d="M10 3v9.5M6 9l4 4 4-4M4 16.5h12" />,
   refresh: <path d="M16.2 10.5a6.2 6.2 0 1 1-1.9-5M15.5 2.8v3.4h-3.4" />,
+  sun: <><circle cx="10" cy="10" r="3.3" /><path d="M10 2.5v1.8M10 15.7v1.8M2.5 10h1.8M15.7 10h1.8M4.7 4.7 6 6M14 14l1.3 1.3M4.7 15.3 6 14M14 6l1.3-1.3" /></>,
+  moon: <path d="M16.2 12.3A6.6 6.6 0 0 1 7.7 3.8a6.6 6.6 0 1 0 8.5 8.5z" />,
+  monitor: <><rect x="2.5" y="3.5" width="15" height="10" rx="1.5" /><path d="M7 16.5h6M10 13.5v3" /></>,
   broadcast: <><circle cx="10" cy="8" r="1.6" /><path d="M10 9.6V17M6.6 11.4a4.8 4.8 0 0 1 0-6.8M13.4 4.6a4.8 4.8 0 0 1 0 6.8M4.2 13.8a8.2 8.2 0 0 1 0-11.6M15.8 2.2a8.2 8.2 0 0 1 0 11.6" /></>,
 } satisfies Record<string, ReactElement>
 

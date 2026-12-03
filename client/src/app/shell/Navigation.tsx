@@ -4,12 +4,13 @@ import { isNativeApp } from '../../native/engineApi'
 import { LATENCY_MEASURE_SECTION_ID, OPEN_AUDIO_SETTINGS_EVENT, OPEN_LATENCY_MEASURE_EVENT } from '../../native/audioSettingsEvents'
 import { profilePhotoOf, useAuth, useAuthScreenPreload } from '../../features/auth'
 import { PlanStatus } from '../../features/payment'
+import { useTheme } from '../../shared/lib/useTheme'
 import { AudioSettingsModal } from '../routeScreen'
 import { SiteHeader } from './SiteHeader'
 import { useCompactHeader } from './useCompactHeader'
 
 /**
- * 사이트 머리글에 로그인 상태·로그아웃·오디오 설정 창을 잇는다(모양은 SiteHeader).
+ * 사이트 머리글에 로그인 상태·로그아웃·테마(앱 전역 컨트롤러 — 프로필의 테마 탭과 같은 값)·오디오 설정 창을 잇는다(모양은 SiteHeader).
  * hidden: 머리글은 그리지 않고 오디오 설정 창과 그 여는 이벤트만 남긴다(창 전체를 쓰는 화면, shared/lib/appChrome)
  */
 export function Navigation({ hidden = false }: { hidden?: boolean }) {
@@ -17,6 +18,7 @@ export function Navigation({ hidden = false }: { hidden?: boolean }) {
   useAuthScreenPreload()
   const navigate = useNavigate()
   const compact = useCompactHeader()
+  const { preference, setPreference } = useTheme()
   const [showAudioSettings, setShowAudioSettings] = useState(false)
 
   // 메트로놈 패널의 "지연 측정 열기"(P2-3c): 합주실을 떠나지 않게 오디오 설정 모달을 열고 지연 측정 절로 스크롤한다
@@ -65,6 +67,7 @@ export function Navigation({ hidden = false }: { hidden?: boolean }) {
           plan={<PlanStatus compact />}
           compact={compact}
           nativeApp={isNativeApp()}
+          theme={{ preference, onChange: setPreference }}
           onOpenAudioSettings={() => setShowAudioSettings(true)}
           onSignOut={() => void handleSignOut()}
         />

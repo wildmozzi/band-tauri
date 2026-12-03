@@ -2,7 +2,7 @@
  * 여러 스펙이 같이 쓰는 화면 요소 찾기 — 역할·이름으로만 찾는다(새 화면의 클래스 이름은 빌드가 정한다).
  * 앱 틀(사이트 머리글·바닥글)과 합주실 목록.
  */
-import type { Locator, Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 /** 사이트 머리글. 미리보기(/dev/shell)의 머리글은 실제 틀의 본문 안에 그려져 banner 역할이 아니므로 표식으로 찾는다 — 실제 화면의 역할은 shell 스펙이 본다 */
 export const siteHeader = (page: Page): Locator => page.getByTestId('app-header')
@@ -18,6 +18,21 @@ export const siteMenu = (page: Page): Locator => siteHeader(page).getByRole('dia
 export async function openSiteMenu(page: Page): Promise<void> {
   if (!(await siteMenu(page).isVisible())) await menuButton(page).click()
   await siteMenu(page).waitFor()
+}
+/** 넓은 머리글(폭 901px~)의 테마 버튼 — 지금 고른 테마의 아이콘, 누르면 작은 팝업에 시스템 설정·다크·라이트 */
+export const themeButton = (page: Page): Locator => siteHeader(page).getByRole('button', { name: '테마', exact: true })
+/** 테마 버튼이 여는 팝업 */
+export const themePopup = (page: Page): Locator => siteHeader(page).getByRole('dialog', { name: '테마' })
+/** 테마 고르기(라디오 묶음)의 한 항목. 넓은 머리글 팝업·좁은 머리글 메뉴 패널·프로필 탭이 같은 부품이다 */
+export const themeChoice = (scope: Locator, name: '시스템 설정' | '다크' | '라이트'): Locator => scope.getByRole('radio', { name, exact: true })
+/** 그 묶음에서 고른 항목 */
+export const chosenTheme = (scope: Locator): Locator => scope.getByRole('radio', { checked: true })
+/**
+ * 머리글의 지연 조각(메뉴·테마 팝업)이 와서 대신 서 있던 버튼이 진짜 버튼으로 바뀔 때까지 기다린다.
+ * 바뀌는 순간 버튼 요소가 새것이 되므로, 버튼들을 한꺼번에 재는 검사(evaluateAll)는 그 뒤에 한다
+ */
+export async function headerPartsReady(page: Page): Promise<void> {
+  await expect(siteHeader(page).locator('[data-placeholder]')).toHaveCount(0)
 }
 /** 사이트 바닥글 */
 export const siteFooter = (page: Page): Locator => page.getByTestId('app-footer')
