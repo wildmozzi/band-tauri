@@ -74,6 +74,9 @@ export const RECONCILE_GIVE_UP_AGE_MS = 24 * 60 * 60_000
 /** 주문 상태 조회가 트리거하는 재조정의 최소 간격 (같은 결제를 토스에 너무 자주 묻지 않게) */
 export const ORDER_RECHECK_INTERVAL_MS = 30_000
 
+/** 015 전 DB에서 무료로 내릴 때 하나씩 해지하는 횟수 상한 */
+const MAX_LEGACY_CANCELS = 20
+
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 const PENDING_MESSAGE = '결제 결과를 확인하고 있습니다. 잠시 후 구독 정보를 다시 확인해 주세요.'
@@ -86,6 +89,7 @@ const PENDING_MESSAGE = '결제 결과를 확인하고 있습니다. 잠시 후 
  * - 승인 후 DB 기록은 재시도하고, 기록 여부를 다시 확인한 뒤에만 보상 취소한다.
  * - paymentKey/orderId는 DB 유니크 키 → 같은 요청 재전송은 기존 구독을 돌려준다(멱등).
  * - 저장소를 쓸 수 없으면(StoreUnavailableError) 결제를 승인하지 않는다.
+ * - 사용자당 활성 구독은 하나다: 새 결제 기록이 앞 구독을 대체한다(DB 함수, 015). 무료로 내리면 전부 해지한다.
  */
 export class SubscriptionService {
   private readonly retryDelaysMs: number[]
@@ -425,10 +429,30 @@ export class SubscriptionService {
     }
   }
 
-  /** 무료 플랜으로 변경 = 활성 구독 해지 (환불 없음 — 기존 동작) */
-  async downgradeToFree(userId: string): Promise<void> {
-    const sub = await this.repo.findActiveSubscription(userId, this.now())
-    if (sub) await this.repo.cancelSubscription(sub.id, { paymentCancelled: false, reason: '무료 플랜으로 변경' })
+  /**
+   * 무료 플랜으로 변경 = 활성 구독을 전부 해지 (환불 없음 — 기존 동작).
+   * 해지 뒤의 실제 상태를 다시 읽어 돌려준다 — 호출자는 이 값으로 답한다(고정 값 'free'로 답하지 않는다).
+   * 015 전 DB(전부 해지 함수 없음)에서는 활성 구독이 없어질 때까지 하나씩 해지한다 — 그 DB에는 중복 활성 구독이 있을 수 있다.
+   */
+  async downgradeToFree(userId: string): Promise<UserSubscriptionView> {
+    const result = await this.repo.cancelActiveSubscriptions(userId)
+    if (result === null) {
+      await this.cancelActiveOneByOne(userId)
+    } else if (result.remaining > 0) {
+      console.error(`[PAYMENT][CRITICAL] 전부 해지 뒤에도 활성 구독이 남음 (userId=${userId} remaining=${result.remaining})`)
+    }
+    return this.getUserSubscription(userId)
+  }
+
+  /** 015 전 DB용: 최신 활성 구독부터 하나씩 해지. 한 사용자의 중복은 많아야 몇 개이므로 상한을 둔다 */
+  private async cancelActiveOneByOne(userId: string): Promise<void> {
+    for (let i = 0; i < MAX_LEGACY_CANCELS; i++) {
+      const sub = await this.repo.findActiveSubscription(userId, this.now())
+      if (!sub) return
+      // false = 그 사이 다른 요청이 해지했다 → 다음 것을 본다
+      await this.repo.cancelSubscription(sub.id, { paymentCancelled: false, reason: '무료 플랜으로 변경' })
+    }
+    console.error(`[PAYMENT][CRITICAL] 활성 구독을 ${MAX_LEGACY_CANCELS}번 해지해도 남아 있음 (userId=${userId})`)
   }
 
   /** 기간이 지난 구독을 expired로 (조회는 end_date로 거르므로 표시용 정리) */

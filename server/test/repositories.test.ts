@@ -158,7 +158,7 @@ describe('subscriptionRepository (Supabase)', () => {
     assert.equal(sub?.id, 's1')
     assert.deepEqual(m.log[0], [
       ['from', ['subscriptions']], ['select', ['*']], ['eq', ['user_id', 'u1']], ['eq', ['status', 'active']],
-      ['gt', ['end_date', now.toISOString()]], ['order', ['created_at', { ascending: false }]], ['limit', [1]], ['maybeSingle', []],
+      ['gt', ['end_date', now.toISOString()]], ['order', ['created_at', { ascending: false }]], ['order', ['id', { ascending: false }]], ['limit', [1]], ['maybeSingle', []],
     ])
   })
 
@@ -175,6 +175,24 @@ describe('subscriptionRepository (Supabase)', () => {
     const m = mockSupabase(() => ok(true))
     assert.equal(await createSupabaseSubscriptionRepository(m.client).cancelSubscription('s1', { paymentCancelled: true, reason: 'r' }), true)
     assert.deepEqual(m.log[0], [['rpc', ['cancel_subscription', { p_subscription_id: 's1', p_cancel_payment: true, p_reason: 'r' }]]])
+  })
+
+  it('cancelActiveSubscriptions calls the RPC with the user id only and maps the row', async () => {
+    const m = mockSupabase(() => ok([{ cancelled_count: 2, remaining_active: 0 }]))
+    assert.deepEqual(await createSupabaseSubscriptionRepository(m.client).cancelActiveSubscriptions('u1'), { cancelled: 2, remaining: 0 })
+    assert.deepEqual(m.log[0], [['rpc', ['cancel_active_subscriptions', { p_user_id: 'u1' }]]])
+  })
+
+  it('cancelActiveSubscriptions: function missing (015 not applied / schema cache) → null, other errors still throw', async () => {
+    for (const code of ['PGRST202', '42883']) {
+      const m = mockSupabase(() => err('function not found', code))
+      assert.equal(await createSupabaseSubscriptionRepository(m.client).cancelActiveSubscriptions('u1'), null)
+    }
+    // 테이블이 없는 것(007 전)은 여전히 저장소 장애다
+    const noTable = mockSupabase(() => err('relation "public.subscriptions" does not exist', '42P01'))
+    await assert.rejects(createSupabaseSubscriptionRepository(noTable.client).cancelActiveSubscriptions('u1'), StoreUnavailableError)
+    const other = mockSupabase(() => err('connection reset', '08006'))
+    await assert.rejects(createSupabaseSubscriptionRepository(other.client).cancelActiveSubscriptions('u1'), /connection reset/)
   })
 
   it('pending payments: insert / delete only pending / list oldest first; duplicate → ConflictError', async () => {

@@ -3,8 +3,9 @@ import type { UserPlan } from '../types/payment'
 import { StoreUnavailableError, toRepositoryError } from './errors'
 
 /**
- * subscriptions / payments 테이블 접근 (docs/migrations/007_subscriptions.sql).
+ * subscriptions / payments 테이블 접근 (docs/migrations/007_subscriptions.sql, 015_single_active_subscription.sql).
  * 쓰기는 service_role로만 가능하다(RLS). 결제+구독 기록과 취소는 DB 함수로 한 트랜잭션에서 처리한다.
+ * 015 뒤로는 사용자당 활성 구독이 하나다(새 결제가 앞 구독을 대체, 유니크 인덱스). 이 코드는 015 전 DB에서도 동작한다.
  */
 
 export type SubscriptionStatus = 'active' | 'cancelled' | 'expired'
@@ -70,16 +71,23 @@ export interface SubscriptionRepository {
   /**
    * 승인된 결제와 구독을 한 트랜잭션으로 기록한다 (pending 행이 있으면 confirmed로 전환).
    * 같은 사용자의 같은 결제가 이미 있으면 기존 구독을 돌려준다(멱등). 다른 사용자의 결제면 ConflictError.
+   * 015 뒤: 같은 트랜잭션에서 그 사용자의 다른 활성 구독을 끝낸다(대체). 015 전 DB는 끝내지 않는다.
    */
   recordConfirmedPayment(input: RecordPaymentInput): Promise<SubscriptionRecord>
   findSubscriptionById(id: string): Promise<SubscriptionRecord | null>
-  /** 현재 유효한(active, end_date > now) 가장 최근 구독 */
+  /** 현재 유효한(active, end_date > now) 가장 최근 구독. 여러 개면 created_at, 그다음 id가 큰 것 (항상 같은 답) */
   findActiveSubscription(userId: string, now: Date): Promise<SubscriptionRecord | null>
   /**
    * 구독을 cancelled로 바꾼다. paymentCancelled면 연결된 결제도 cancelled로(같은 트랜잭션).
    * active가 아니었으면 false.
    */
   cancelSubscription(subscriptionId: string, opts: { paymentCancelled: boolean; reason: string | null }): Promise<boolean>
+  /**
+   * 사용자의 활성 구독을 전부 해지한다(한 트랜잭션, 결제는 취소 표시하지 않음 — 무료로 내리기).
+   * cancelled: 해지한 수, remaining: 해지 뒤에도 남은 유효 활성 구독 수(0이어야 한다).
+   * DB에 함수가 없으면(015 미적용) null — 호출자가 예전 방식(하나씩 해지)으로 처리한다.
+   */
+  cancelActiveSubscriptions(userId: string): Promise<{ cancelled: number; remaining: number } | null>
   /** 기간이 지난 active 구독을 expired로. 바뀐 개수 */
   expireDueSubscriptions(now: Date): Promise<number>
 }
@@ -141,6 +149,9 @@ function paymentFromRow(r: PaymentRow): PaymentRecord {
 }
 
 const MIGRATION_HINT = 'subscriptions/payments 테이블 또는 함수가 없습니다 — docs/migrations/007_subscriptions.sql 실행 필요'
+
+/** "함수가 없음" (Postgres undefined_function / PostgREST 스키마 캐시에 없음) */
+const FUNCTION_MISSING_CODES = new Set(['42883', 'PGRST202'])
 
 /** 테이블 미존재는 운영자가 바로 알아볼 수 있게 로그를 남긴다 (조용한 폴백 금지) */
 function fail(err: { message: string; code?: string }, context: string): never {
@@ -244,6 +255,7 @@ export function createSupabaseSubscriptionRepository(supabase: SupabaseClient): 
         .eq('status', 'active')
         .gt('end_date', now.toISOString())
         .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
         .limit(1)
         .maybeSingle()
       if (error) fail(error, 'subscriptions.findActive')
@@ -258,6 +270,18 @@ export function createSupabaseSubscriptionRepository(supabase: SupabaseClient): 
       })
       if (error) fail(error, 'cancel_subscription')
       return data === true
+    },
+
+    async cancelActiveSubscriptions(userId) {
+      const { data, error } = await supabase.rpc('cancel_active_subscriptions', { p_user_id: userId })
+      if (error) {
+        // 함수가 없다 = 015 미적용(또는 PostgREST 스키마 캐시 갱신 전). 테이블 미존재(007 전)와 달리 장애가 아니다
+        if (error.code && FUNCTION_MISSING_CODES.has(error.code)) return null
+        fail(error, 'cancel_active_subscriptions')
+      }
+      const row = (Array.isArray(data) ? data[0] : data) as { cancelled_count: number; remaining_active: number } | null
+      if (!row) throw new Error('cancel_active_subscriptions returned no row')
+      return { cancelled: Number(row.cancelled_count), remaining: Number(row.remaining_active) }
     },
 
     async expireDueSubscriptions(now) {
@@ -291,6 +315,7 @@ export function createUnavailableSubscriptionRepository(reason = 'Supabase가 �
     findSubscriptionById: unavailable,
     findActiveSubscription: unavailable,
     cancelSubscription: unavailable,
+    cancelActiveSubscriptions: unavailable,
     expireDueSubscriptions: unavailable,
   }
 }

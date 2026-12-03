@@ -239,6 +239,58 @@ describe('change-plan', () => {
   })
 })
 
+describe('change-plan to free answers from the real state (PR #288 리뷰 H-1)', () => {
+  it('after Standard → Pro: one request → newPlan free, and /subscription agrees', async () => {
+    for (const [planType, amount] of [['standard', 2900], ['pro', 6900]] as const) {
+      const o = await newOrder('h1_upgrader', planType)
+      const r = await post('/api/payment/confirm', { paymentKey: `pk_h1_upgrader_${planType}`, orderId: o.orderId, planType, amount }, bearer('h1_upgrader'))
+      assert.equal(r.status, 200)
+    }
+    const r = await post('/api/payment/change-plan', { newPlan: 'free' }, bearer('h1_upgrader'))
+    assert.equal(r.status, 200)
+    assert.deepEqual(await r.json(), { success: true, message: '플랜이 변경되었습니다.', newPlan: 'free' })
+    const sub = await (await fetch(`${url}/api/payment/subscription`, { headers: bearer('h1_upgrader') })).json() as any
+    assert.equal(sub.user.planType, 'free')
+    assert.equal(sub.user.subscription, null)
+  })
+
+  it('if a paid subscription is still there afterwards, it does not claim free: 409 with the current plan', async () => {
+    const { SubscriptionService } = await import('../src/services/subscriptionService')
+    const { PaymentOrderService } = await import('../src/services/paymentOrderService')
+    const { MemorySubscriptionRepository } = await import('./fakes/memorySubscriptionRepository')
+    const { MemoryPaymentOrderRepository } = await import('./fakes/memoryPaymentOrderRepository')
+    const { paymentService } = await import('../src/services/paymentService')
+    const repo = new MemorySubscriptionRepository()
+    repo.cancelActiveSubscriptions = async () => ({ cancelled: 0, remaining: 1 }) // 해지가 반영되지 않은 저장소
+    const subscriptionService = new SubscriptionService(repo, paymentService, { retryDelaysMs: [] })
+    await subscriptionService.confirmPayment('h1_stuck', 'pk_h1_stuck', 'ord_h1_stuck_1', 'pro')
+    const { createApp } = await import('../src/app')
+    const stuck = createApp({ subscriptionService, paymentOrderService: new PaymentOrderService(new MemoryPaymentOrderRepository(), subscriptionService), rateLimits: false }).listen(0)
+    await new Promise(r => stuck.once('listening', r))
+    try {
+      const r = await fetch(`http://127.0.0.1:${(stuck.address() as { port: number }).port}/api/payment/change-plan`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...bearer('h1_stuck') }, body: JSON.stringify({ newPlan: 'free' }),
+      })
+      assert.equal(r.status, 409)
+      const body = await r.json() as any
+      assert.equal(body.success, false)
+      assert.equal(body.currentPlan, 'pro')
+      assert.equal(body.newPlan, undefined)
+    } finally {
+      await new Promise(r => stuck.close(r))
+    }
+  })
+
+  it('an order for the plan already held → 409 ALREADY_SUBSCRIBED', async () => {
+    const o = await newOrder('h1_same', 'standard')
+    await post('/api/payment/confirm', { paymentKey: 'pk_h1_same', orderId: o.orderId, planType: 'standard', amount: 2900 }, bearer('h1_same'))
+    const r = await post('/api/payment/orders', { planType: 'standard' }, bearer('h1_same'))
+    assert.equal(r.status, 409)
+    assert.deepEqual(await r.json(), { success: false, error: '이미 이용 중인 요금제입니다.', code: 'ALREADY_SUBSCRIBED', currentPlan: 'standard' })
+    assert.equal((await post('/api/payment/orders', { planType: 'pro' }, bearer('h1_same'))).status, 201)
+  })
+})
+
 describe('cancel', () => {
   it("cannot cancel using another user's paymentKey or affect another user", async () => {
     const o = await newOrder('mallory', 'standard')

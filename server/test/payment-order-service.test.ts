@@ -56,6 +56,36 @@ async function rejectsWith(p: Promise<unknown>, status: number) {
   await assert.rejects(p, (e: unknown) => e instanceof ServiceError && e.status === status)
 }
 
+describe('같은 요금제 주문 거부 (활성 구독 하나 — PR #288 리뷰 H-1·M-2)', () => {
+  it('already on that plan → 409 ALREADY_SUBSCRIBED, no order row; another plan is allowed', async () => {
+    const t = setup()
+    const o = await t.svc.createOrder('u1', 'standard')
+    await t.svc.confirm('u1', { paymentKey: 'pk1', orderId: o.orderId, planType: 'standard', amount: 2900 })
+    const before = t.orderRepo.orders.length
+    await assert.rejects(t.svc.createOrder('u1', 'standard'), (e: unknown) =>
+      e instanceof ServiceError && e.status === 409 && e.body.code === 'ALREADY_SUBSCRIBED' && e.body.currentPlan === 'standard')
+    assert.equal(t.orderRepo.orders.length, before, 'refused order is not stored (does not count toward limits)')
+    await t.svc.createOrder('u1', 'pro')
+    await t.svc.createOrder('u2', 'standard')
+  })
+
+  it('free user, and a user whose plan has ended (downgraded / expired), can order it', async () => {
+    const t = setup()
+    const o = await t.svc.createOrder('u1', 'pro')
+    await t.svc.confirm('u1', { paymentKey: 'pk1', orderId: o.orderId, planType: 'pro', amount: 6900 })
+    await rejectsWith(t.svc.createOrder('u1', 'pro'), 409)
+    t.advance(31 * 86_400_000)
+    await t.svc.createOrder('u1', 'pro')
+  })
+
+  it('a pending (not yet recorded) payment does not block: only a recorded active subscription does', async () => {
+    const t = setup({ success: false, outcome: 'unknown', error: 'timeout' })
+    const o = await t.svc.createOrder('u1', 'pro')
+    await rejectsWith(t.svc.confirm('u1', { paymentKey: 'pk1', orderId: o.orderId, planType: 'pro', amount: 6900 }), 503)
+    await t.svc.createOrder('u1', 'pro')
+  })
+})
+
 describe('generateOrderId', () => {
   it('matches the Toss orderId rule and is unique', () => {
     const ids = new Set(Array.from({ length: 200 }, generateOrderId))
@@ -152,11 +182,12 @@ describe('리뷰 #8 M1: 사용자당 주문 발급 제한 + 만료 주문 정리
     await rejectsWith(t.svc.createOrder('u1', 'standard'), 429)
     // 하나를 결제 시도하면 미결에서 빠진다
     await t.svc.confirm('u1', { paymentKey: 'pk1', orderId: ids[0], planType: 'standard', amount: 2900 })
-    await t.svc.createOrder('u1', 'standard')
-    await rejectsWith(t.svc.createOrder('u1', 'standard'), 429)
+    // (이제 Standard 이용 중이라 같은 요금제 주문은 409다 — 제한은 요금제와 무관하므로 Pro로 이어 간다)
+    await t.svc.createOrder('u1', 'pro')
+    await rejectsWith(t.svc.createOrder('u1', 'pro'), 429)
     // 만료되면 다시 발급 가능
     t.advance(ORDER_TTL_MS)
-    await t.svc.createOrder('u1', 'standard')
+    await t.svc.createOrder('u1', 'pro')
   })
 
   it('cleanup removes only unattempted orders expired for over 24h', async () => {
@@ -165,7 +196,8 @@ describe('리뷰 #8 M1: 사용자당 주문 발급 제한 + 만료 주문 정리
     const attempted = await t.svc.createOrder('u1', 'pro')
     await t.svc.confirm('u1', { paymentKey: 'pk1', orderId: attempted.orderId, planType: 'pro', amount: 6900 })
     t.advance(ORDER_TTL_MS + ORDER_RETENTION_MS + 1)
-    const fresh = await t.svc.createOrder('u1', 'pro')
+    // Pro는 이용 중이라 같은 요금제 주문은 409 → 다른 요금제로 새 주문
+    const fresh = await t.svc.createOrder('u1', 'standard')
     assert.equal(await t.svc.cleanupStaleOrders(), 1)
     const left = t.orderRepo.orders.map(o => o.orderId)
     assert.ok(!left.includes(stale.orderId))

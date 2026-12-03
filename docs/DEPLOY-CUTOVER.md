@@ -19,6 +19,7 @@
 | 5 | **011**(anon의 profiles 민감 컬럼·함수 노출 차단) | P3-5e | 중간 |
 | 6 | **012** + post-images 버킷 INSERT 정책 제거(한 묶음) | P3-10e, P3-10b | 중간 |
 | 7 | (독립) **013**(방 정원 CHECK 2~20) | P3-10g | 쉬움 |
+| 8 | (독립) **015**(사용자당 활성 구독 하나) — 007 뒤 아무 때나, 서버 배포와 순서 무관 | PR #288 H-1 | 쉬움(인덱스 먼저 지우기) |
 
 왜 이 순서인가:
 - **3단계 서버 배포 순간부터 구버전 데스크톱은 합주를 못 한다(첫 컷오버 한정, 가장 큰 단절).** 새 서버 시그널링은 `auth` 메시지의 JWT(`accessToken`)로 신원을 정하고(server/src/signaling/auth.ts), 없으면 익명 관람자로만 받는다(연주 요청·연주 시작·엔진 시그널링 불가). `origin/main` 데스크톱에는 `accessToken` 전송이 없다. 게다가 **`origin/main` 데스크톱에는 자동 업데이터가 없다** → 기다려도 사라지지 않고, 참여자가 새 설치본을 **직접** 받아 설치해야 한다.
@@ -44,7 +45,8 @@
      EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'post_likes_sync_count') AS m010,
      NOT has_column_privilege('anon', 'public.profiles', 'email', 'SELECT') AS m011,
      NOT has_table_privilege('authenticated', 'public.posts', 'INSERT') AS m012,
-     EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'rooms_max_participants_range') AS m013;
+     EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'rooms_max_participants_range') AS m013,
+     to_regclass('public.uq_subscriptions_one_active_per_user') IS NOT NULL AS m015;
    ```
    `true`인 단계는 건너뛴다(모두 재실행 안전하지만 불필요한 잠금을 피한다). m011은 대표 지표(profiles.email)만 본다 — 5단계 확인 쿼리 ①~④가 정확하다.
 2. [ ] 각 마이그레이션의 **실행 전 점검**을 미리 돌려 결과를 기록한다(README "010 실행 전 점검", "013 실행 전 확인").
@@ -179,8 +181,35 @@ README "012" 절의 체크리스트가 원본이다(실행 전 조건 1~4 → �
 `max_participants = 1`인 방은 2로 바뀐다(동작 변경) — 있으면 실행 전에 방장 안내 여부를 정한다.
 되돌리기: `ALTER TABLE public.rooms DROP CONSTRAINT rooms_max_participants_range;` (보정된 값은 되돌리지 않는다).
 
+## 8. 015 — 사용자당 활성 구독 하나 (PR #288 리뷰 H-1, 독립)
+
+2단계(007) 뒤 아무 때나. **3단계 서버 배포와 순서 무관** — 새 서버는 015 전 DB에서도 무료로 내리기가 활성 구독을 전부 해지하고(예전 함수로 하나씩), 예전 서버는 015 뒤 DB에서도 그대로 동작한다(함수 시그니처 동일). 근거: `server/test/migration-015.test.ts`가 두 조합을 실제 Postgres(PGlite)에서 실행한다. 권장은 서버 먼저 → 015.
+
+README "015" 절의 체크리스트가 원본이다. 요약:
+
+1. [ ] 결제가 없는 시간에. 실행 전 중복 대상 조회(README 2) + 백업 테이블(`_backup_015_subscriptions`, 파일 머리).
+2. [ ] `015_single_active_subscription.sql` 파일 전체 실행(한 트랜잭션, `lock_timeout 5s`, 재실행 안전). NOTICE에 정리 건수.
+3. [ ] 확인:
+   ```sql
+   -- ① 활성 구독이 2개 이상인 사용자 → 0
+   SELECT count(*) FROM (SELECT user_id FROM public.subscriptions WHERE status = 'active'
+                          GROUP BY user_id HAVING count(*) > 1) d;
+   -- ② 인덱스 1행
+   SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'uq_subscriptions_one_active_per_user';
+   -- ③ 함수: anon=false, authenticated=false, service_role=true, proconfig에 search_path
+   SELECT p.oid::regprocedure AS fn, p.proconfig,
+          has_function_privilege('anon', p.oid, 'EXECUTE') AS anon,
+          has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated,
+          has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role
+     FROM pg_proc p
+    WHERE p.pronamespace = 'public'::regnamespace
+      AND p.proname IN ('record_confirmed_payment', 'cancel_active_subscriptions', 'cancel_subscription');
+   ```
+4. 되돌리기(**인덱스 먼저**): `DROP INDEX IF EXISTS public.uq_subscriptions_one_active_per_user;` → 007의 `record_confirmed_payment` 블록 재실행 → `ALTER FUNCTION public.record_confirmed_payment(uuid, text, text, text, integer, integer) SET search_path = public, pg_temp;` → `NOTIFY pgrst, 'reload schema';`. 함수만 되돌리고 인덱스를 남기면 유료 → 유료 변경이 `23505`(자동 환불)가 된다. 정리된 구독 행은 되돌리지 않는다(필요하면 백업 테이블로 — 파일 머리).
+5. 011을 015 **뒤에** 다시 실행해도 된다(011 파일을 읽어 확인 — 자동 시험은 없다. 011은 `record_confirmed_payment`의 search_path·권한을 같은 값으로 다시 설정할 뿐이다. `cancel_active_subscriptions`는 011 목록에 없지만 015가 직접 고정했다).
+
 ## 끝난 뒤
 
-- [ ] 0단계 쿼리를 다시 돌려 m007~m013이 모두 true인지.
+- [ ] 0단계 쿼리를 다시 돌려 m007~m015가 모두 true인지.
 - [ ] `pg_dump --schema-only`로 스키마를 다시 떠서 1단계 파일과 비교(의도한 차이만인지).
 - [ ] 백로그 반영(코디네이터): P3-5a·P3-5d·P3-5e·P3-10e·P3-10g(013)·P0-8 상태와 실행 일시, 확인 쿼리 결과 요약.
