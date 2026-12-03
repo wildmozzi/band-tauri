@@ -10,19 +10,22 @@
   font-weight: var(--ui-weight-bold);
 }
 
-/* 고르기 버튼 셋: 같은 폭으로 한 줄, 휴대폰에서는 한 단으로 쌓는다 */
-.choices {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-@media (max-width: 480px) {
-  .choices {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.choice {
+/* 이름 · 설명 · 고르기(kit FormGroup의 쌓인 모양과 같은 간격) */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
+}
+
+.label {
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-weight-regular);
+}
+
+.hint {
+  margin: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
 }

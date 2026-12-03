@@ -132,7 +132,9 @@ describe('탭', () => {
 })
 
 describe('테마 변경', () => {
-  const pressed = () => screen.getAllByRole('button', { pressed: true }).map((b) => b.textContent)
+  const group = () => screen.getByRole('radiogroup', { name: '화면 테마' })
+  const choice = (name: string) => within(group()).getByRole('radio', { name })
+  const chosen = () => within(group()).getAllByRole('radio', { checked: true }).map((b) => b.textContent)
   const applied = () => document.documentElement.getAttribute('data-theme')
   beforeEach(() => {
     localStorage.clear()
@@ -144,29 +146,29 @@ describe('테마 변경', () => {
     localStorage.clear()
   })
 
-  it('시스템 설정·다크·라이트 셋 중 지금 고른 것이 눌려 있다(처음은 시스템 설정)', () => {
+  it('시스템 설정·다크·라이트 셋 중 지금 고른 것이 선택되어 있다(처음은 시스템 설정)', () => {
     show('/profile?tab=theme')
-    const group = screen.getByRole('group', { name: '화면 테마' })
-    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['시스템 설정', '다크', '라이트'])
-    expect(pressed()).toEqual(['시스템 설정'])
+    expect(within(group()).getAllByRole('radio').map((b) => b.textContent)).toEqual(['시스템 설정', '다크', '라이트'])
+    expect(chosen()).toEqual(['시스템 설정'])
+    expect(group().getAttribute('aria-describedby')).toBeTruthy()
     expect(screen.getByRole('heading', { level: 2, name: '테마 변경' })).toBeTruthy()
   })
 
-  it('고르면 바로 적용되고 이 기기에 저장된다. 다시 열어도 고른 것이 눌려 있다', () => {
+  it('고르면 바로 적용되고 이 기기에 저장된다. 다시 열어도 고른 것이 선택되어 있다', () => {
     show('/profile?tab=theme')
-    fireEvent.click(button('라이트'))
-    expect(pressed()).toEqual(['라이트'])
+    fireEvent.click(choice('라이트'))
+    expect(chosen()).toEqual(['라이트'])
     expect(applied()).toBe('light')
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
 
     cleanup()
     show('/profile?tab=theme')
-    expect(pressed()).toEqual(['라이트'])
-    fireEvent.click(button('다크'))
+    expect(chosen()).toEqual(['라이트'])
+    fireEvent.click(choice('다크'))
     expect(applied()).toBe('dark')
-    fireEvent.click(button('시스템 설정'))
+    fireEvent.click(choice('시스템 설정'))
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('system')
-    expect(pressed()).toEqual(['시스템 설정'])
+    expect(chosen()).toEqual(['시스템 설정'])
   })
 
   it('다른 탭·창에서 바꾸면 고른 표시가 따라온다', () => {
@@ -175,7 +177,7 @@ describe('테마 변경', () => {
       localStorage.setItem(THEME_STORAGE_KEY, 'dark')
       window.dispatchEvent(new StorageEvent('storage', { key: THEME_STORAGE_KEY }))
     })
-    expect(pressed()).toEqual(['다크'])
+    expect(chosen()).toEqual(['다크'])
     expect(applied()).toBe('dark')
   })
 })
