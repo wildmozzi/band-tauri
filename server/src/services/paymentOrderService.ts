@@ -72,7 +72,7 @@ const NOT_FOUND = () => new ServiceError(404, { success: false, error: '주문�
 
 /**
  * 결제 주문 — orderId는 서버만 발급한다 (P3-5b).
- * - 발급: 인증 사용자 + 플랜 → orderId, 금액은 서버 가격표, 만료 30분
+ * - 발급: 인증 사용자 + 플랜 → orderId, 금액은 서버 가격표, 만료 30분. 이미 이용 중인 요금제면 409
  * - confirm: 그 사용자의 주문이고 플랜·금액이 일치할 때만 SubscriptionService.confirmPayment로 진행.
  *   클라이언트가 만든 orderId는 주문이 없으므로 404.
  * - 만료는 "아직 결제 기록이 없는" 주문에만 적용한다 (503 뒤 같은 confirm 재시도·멱등 재요청은 허용)
@@ -92,6 +92,16 @@ export class PaymentOrderService {
 
   async createOrder(userId: string, planType: PaidPlan): Promise<OrderView> {
     const createdAt = this.now()
+    // 지금 이용 중인 요금제를 또 결제하지 않게 한다 (같은 요금제 이중 결제 방지). 다른 유료 요금제로의 변경은 그대로 허용
+    const current = await this.subscriptions.getUserSubscription(userId)
+    if (current.planType === planType) {
+      throw new ServiceError(409, {
+        success: false,
+        error: '이미 이용 중인 요금제입니다.',
+        code: 'ALREADY_SUBSCRIBED',
+        currentPlan: current.planType,
+      })
+    }
     // 사용자당 발급 제한 (리뷰 #8 M1): 분당 발급 수, 동시 미결 주문 수
     const [recent, open] = await Promise.all([
       this.orders.countOrdersCreatedSince(userId, new Date(createdAt.getTime() - 60_000)),

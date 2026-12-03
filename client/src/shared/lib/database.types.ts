@@ -704,6 +704,11 @@ export type Database = {
         Args: { p_subscription_id: string; p_cancel_payment: boolean; p_reason: string }
         Returns: boolean
       }
+      /** 015: 사용자의 활성 구독 전부 해지 (service_role 전용) */
+      cancel_active_subscriptions: {
+        Args: { p_user_id: string }
+        Returns: { cancelled_count: number; remaining_active: number }[]
+      }
     }
     Enums: {
       [_ in never]: never
