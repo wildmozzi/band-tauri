@@ -245,19 +245,20 @@ RoomHeader      방 이름 · "연주자 n/6, 관람 m명" · (방장) RequestsP
 ```
 AppFrame        머리글 자리 · <main>(화면) · 바닥글. 바탕색만 정한다 — 화면은 자기 맨 바깥에서 uiText와 글자색을 건다
 └ Navigation    로그인 상태·로그아웃·오디오 설정 창(합주실이 보내는 이벤트 포함)·좁은 폭 판정 → SiteHeader
-  └ SiteHeader  <header> 안의 <nav> 한 줄(52px): 서비스 이름 · 주 메뉴(navLinks.ts) · 오디오 설정 · 로그인 | 계정
-    └ SiteMenu  좁은 머리글: 메뉴 버튼과 패널(kit Popover). 지연 조각
+  └ SiteHeader  <header> 안의 <nav> 한 줄(52px): 서비스 이름 · 주 메뉴(navLinks.ts) · 테마 · 오디오 설정 · 로그인 | 계정
+    └ headerParts  지연 조각 하나: SiteMenu(좁은 머리글의 메뉴 버튼과 패널 — kit Popover) · ThemeMenu(넓은 머리글의 테마 버튼과 팝업 — kit Popover) · ThemeChoices(메뉴 패널 안)
 ```
 
 - **머리글은 어느 폭에서나 한 줄**이다(예전에는 휴대폰에서 두세 줄 158~227px). 넓은 머리글(901px~)은 서비스 이름 · 주 메뉴 · 오디오 설정 · 계정 항목(요금제·프로필·이메일·로그아웃) 또는 로그인을 한 줄에 놓는다.
 - **좁은 머리글(900px 이하)은 서비스 이름 · 메뉴 버튼**이다(사용자 결정 2026-12-02 — 예전에는 주 메뉴를 옆으로 밀고 계정 항목만 "계정 메뉴"로 접었는데 끝의 메뉴가 가려졌다). 버튼 아래 패널 하나에 주 메뉴 여섯 곳(지금 화면 표시) · 오디오 설정 · 계정 항목(이메일·프로필·요금제·로그아웃) 또는 로그인을 모은다 — 메뉴 둘(주 메뉴·계정)을 따로 두지 않는다: 900px 이하에서는 계정 항목도 줄에 못 들어가 어차피 버튼이 하나 필요하고, 두 버튼은 무엇이 어디 있는지 고르게 만든다. 패널은 kit `Popover`(`role=dialog`, 이름 "메뉴")다: 열면 포커스가 패널로 가고, 버튼 다시 누르기·Esc·바깥 누르기·Tab으로 나가기·항목 고르기·화면 옮기기로 닫힌다(그 화면에 돌아와도 닫혀 있다). 항목을 고르거나 Esc로 닫으면 포커스는 메뉴 버튼으로 돌아온다. 패널은 `<nav>` 안이라 메뉴 링크·로그인 링크는 여전히 "주요 메뉴" 내비게이션 안에 있다. 본문 위에 떠서 페이지를 밀지 않고, 높이는 화면 안에서 끝나며(넘치면 패널 안에서 스크롤) 아래쪽은 미니 플레이어·업데이트 알림 자리를 비운다(둘이 머리글보다 위 층이라 겹치면 패널이 가려진다).
-- 메뉴 버튼과 패널(`SiteMenu` — Popover)은 **지연 조각**이다: 넓은 화면은 받지 않고, 좁은 머리글이 처음 그려질 때 받는다. 받기 전(또는 받기 실패 동안)에는 같은 모양의 버튼이 서 있고 누른 것을 기억했다가 받는 대로 연다(실패면 다시 누를 때 다시 받는다). 첫 화면 JS에 Popover를 실으면 +0.95 kB, 지연이면 +0.28 kB다.
+- 메뉴 버튼과 패널(`SiteMenu`), 테마 버튼과 팝업(`ThemeMenu`), 메뉴 안의 테마 고르기(`ThemeChoices`)는 **지연 조각 하나**(`headerParts`)다: 머리글이 처음 그려질 때(넓든 좁든) 받는다 — 첫 화면 JS에 Popover·고르기 부품을 싣지 않는다. 받기 전(또는 받기 실패 동안)에는 같은 모양의 버튼(`data-placeholder`)이 서 있고 누른 것을 기억했다가 받는 대로 연다(실패면 다시 누를 때 다시 받는다). 누르고 있는 동안에는 바꾸지 않는다(누름이 사라진다). 첫 화면 JS에 Popover를 실으면 +0.95 kB, 지연이면 +0.28 kB였다.
+- **테마는 로그인하지 않아도 머리글에서 고른다**(사용자 결정 2026-12-03). 넓은 머리글은 오디오 설정 앞의 테마 버튼(지금 고른 값의 선 아이콘 — 시스템 설정 모니터·다크 달·라이트 해, 이름 "테마")이 작은 팝업(kit Popover, 이름 "테마")을 연다: 세 줄(아이콘·이름·고른 것에 체크), 고른 항목에 포커스를 두고 열려 키보드로는 바로 화살표로 고른다. 고르면 바로 적용되고 팝업은 열린 채다(바뀐 화면을 보고 Esc·바깥 누르기·버튼으로 닫는다 — 포커스는 버튼으로). 좁은 머리글은 메뉴 패널의 오디오 설정 아래에 테마 한 줄(이름 "테마" 아래 셋이 바로 보이는 44px 칸, 글자만)이 있고, 골라도 메뉴는 닫히지 않는다(다른 항목은 고르면 닫힌다). 값은 `Navigation`이 `useTheme()`으로 넘긴다 — 프로필의 테마 탭과 같은 컨트롤러라 세 곳이 함께 바뀐다. 데스크톱 앱 안에서도 같다. 합주실: 웹(관람)은 같은 머리글이라 있고, 데스크톱 앱 합주실은 앱 틀을 숨기고 자기 머리글을 쓰므로 거기에는 두지 않는다(합주 중에는 바꿀 일이 드물다 — 다른 화면의 머리글에서 고른다).
 - 넓은·좁은 머리글은 구조가 달라 JS(`useCompactHeader`)로 고른다 — 두 구조를 다 그리고 CSS로 숨기면 같은 링크가 문서에 두 번 생긴다. 휴대폰(480px 이하)은 머리글을 화면 위에 고정하지 않는다. 서비스 이름 옆 "Web" 표시는 데스크톱 앱 안(`isNativeApp()`)에서는 뺀다.
 - 머리글 높이는 `--ui-nav-height`로 알린다(웹 관람 화면이 남은 높이에 맞춘다). 본문 폭은 `--ui-page-width`(1040px) 하나로 머리글·바닥글·홈·목록·웹 관람 화면이 맞춘다.
 - **틀은 바탕색(`--ui-bg`)만 정한다.** 화면은 자기 맨 바깥에서 `uiText`와 글자색을 건다. 틀 밖의 바탕(문서 뿌리)·기본 글자색·글꼴은 `index.css`가 같은 토큰으로 정한다.
 - **합주실 목록**(`features/rooms/components`): `RoomListView`(제목 줄·방 코드 입장 `RoomCodeJoin`·장르 `GenreFilter`·목록과 그 상태) → `RoomRow`. 줄 어디를 눌러도 들어간다 — 방 이름 링크 하나가 줄 전체를 덮고(`::after`), 끝의 "입장"은 눈에 보이는 표시일 뿐이다(화면 낭독기·키보드에는 줄마다 링크 하나). 들어가는 곳은 `roomAccess.roomEntryTarget`(잠긴 방 + 로그인 전이면 로그인 화면으로, 돌아올 방을 넘긴다). 값의 이름(장르·상태·인원·참여)은 화면 낭독기에만 읽힌다 — 눈에는 넓은 화면은 머리줄이, 좁은 화면은 값 뒤의 단위("명", "참여")가 알린다. 줄을 덮은 링크 위에 놓는 작은 버튼("+N")은 휴대폰에서 보이는 크기는 두고 누르는 자리만 44px로 넓힌다(빗나가면 방에 들어간다).
 - **글꼴 비용**: 틀이 새 글꼴을 쓰므로 모든 화면이 woff2 조각을 받는다(1280px 첫 방문 실측: 홈 26개 372 kB, 합주실 목록 28개 407 kB, 당시 옛 화면이던 커뮤니티도 머리글·바닥글 때문에 15개 216 kB). 그리기를 막지는 않는다(선언은 지연 CSS, `font-display: swap`). 조각 수는 "쓰인 한글 조각 × 굵기(400·500·600)"라, 줄이려면 굵기를 줄이는 것이 가장 크다(500을 빼면 홈 −5개 73 kB, 목록 −10개 153 kB) — kit 전체의 모양이 바뀌므로 따로 정한다.
-- **미리보기** `/dev/shell?screen=home|rooms|create-room|not-found&user=guest|member&list=ready|empty|loading|error&dialog=my-rooms|room-edit&create=waiting|fails&theme=dark|light`(`app/dev/ShellPreview`, 로그인·프로필은 아래 "로그인·프로필", 오디오 설정은 아래 "오디오 설정"): 실제 틀을 숨기고(appChrome) 테마를 건 컨테이너 안에 같은 틀과 화면을 가짜 값으로 그린다(미리보기의 테마는 주소의 `?theme=`이 정하고, 실제 틀의 테마와 따로다). 기준 이미지 `e2e/shell`(PC 1200×700·휴대폰 390×780, 다크·라이트).
+- **미리보기** `/dev/shell?screen=home|rooms|create-room|not-found&user=guest|member&list=ready|empty|loading|error&dialog=my-rooms|room-edit&create=waiting|fails&theme=dark|light`(`app/dev/ShellPreview`, 로그인·프로필은 아래 "로그인·프로필", 오디오 설정은 아래 "오디오 설정"): 실제 틀을 숨기고(appChrome) 테마를 건 컨테이너 안에 같은 틀과 화면을 가짜 값으로 그린다(미리보기의 테마는 주소의 `?theme=`이 정하고, 실제 틀의 테마와 따로다 — 머리글의 테마 고르기는 미리보기 안의 고른 표시만 바꾼다). 기준 이미지 `e2e/shell`(PC 1200×700·휴대폰 390×780, 다크·라이트, 넓은 머리글의 테마 팝업).
 - **미리보기 묶음과 첫 화면 JS**: 미리보기는 지연 묶음이지만 e2e 빌드에는 들어 있고, 첫 화면 예산(`e2e/bundle-budget`)은 그 빌드로 잰다. 지연 묶음이 첫 묶음에만 있던 기능을 직접 import하면 번들러(Rolldown)가 그 기능을 첫 묶음에서 따로 떼어 내 첫 화면 JS가 커진다(home·payment를 import했을 때 약 2.3 kB). 그래서 그런 조각은 라우트 표(`routes.tsx`)가 만들어 props로 넘기고, 합주실 쪽은 미리보기 화면과 가짜 방을 기능 안의 지연 묶음(`rooms/dev/RoomsPreview`)에 두고 `loadRoomsPreview`로 받는다(방 만들기·내 합주실이 지연 묶음이 되면서 rooms 묶음은 어차피 나뉜다 — 합쳐서 재면 줄었다).
 
 ### 방 만들기·내 합주실·방 설정 (UI 개편 3단계 b)
@@ -439,7 +440,9 @@ index.html <head> 맨 앞  인라인 스크립트(vite/themeBoot.ts가 빌드 �
 main.tsx                  getThemeController().start() — 같은 값을 다시 적용하고 변경을 따라가기 시작한다
 shared/lib/theme          ThemeController(React 밖): 해석 · 저장 · 구독 · <html data-theme> · <meta name="theme-color">
 shared/lib/useTheme       화면이 구독하는 훅(useSyncExternalStore)
-features/profile          '테마 변경' 탭(ThemeSection): 시스템 설정 · 다크 · 라이트
+shared/ui/theme           ThemeChoices(고르기 부품 — 라디오 묶음, 모양 buttons·segments·list) · themeChoiceInfo(이름·아이콘, 첫 화면 묶음용)
+features/profile          '테마 변경' 탭(ThemeSection): ThemeChoices buttons
+app/shell                 넓은 머리글의 테마 팝업(ThemeMenu — list), 좁은 머리글 메뉴 패널의 테마 한 줄(segments). 로그인과 상관없이
 tokens.css                :root,[data-theme='dark'] / [data-theme='light'] — 토큰 값과 color-scheme
 ```
 
@@ -448,8 +451,10 @@ tokens.css                :root,[data-theme='dark'] / [data-theme='light'] — �
 - **따라가기**: 시스템 설정 변경(`prefers-color-scheme`)은 고른 값이 '시스템 설정'일 때만, 다른 탭·창의 변경은 `storage` 이벤트로 따라간다. 바뀌면 구독자(프로필의 고른 표시)에게 알린다.
 - **색 구성**: 테마 블록이 `color-scheme`을 같이 걸어 스크롤바·네이티브 입력 부품(파일·재생 막대)·자동 완성이 테마를 따른다. 주소창 색(`theme-color`)은 그 테마의 `--ui-bg`(`THEME_COLOR` — `tokens.test.ts`가 대조).
 - **다크 전용으로 두는 것**: 악보(`ScoreDisplay`)는 어느 테마에서나 흰 종이다(의도).
-- **로그인 전에는 고를 수 없다**: 테마 고르기는 프로필에만 있고 프로필은 로그인해야 열린다. 로그인 전·웹 관람자는 시스템 설정을 따른다(다른 진입점은 사용자 결정).
-- 시험: `shared/lib/theme.test.ts`(해석·저장·구독·시스템 변경·다른 탭·저장소 막힘), `vite/themeBoot.test.ts`(첫 그리기 스크립트 = 컨트롤러 규칙), `features/profile/Profile.test.tsx`(고르기), `e2e/theme`(앱 묶음을 붙잡아 둔 채의 첫 그리기 — 웹·가짜 Tauri·저장소 막힘, 시스템 변경, 새로고침 뒤의 고른 표시, 다른 탭 — chromium·webkit), `e2e/contrast`(미리보기 화면 전부의 글자·아이콘·막대 대비, 다크·라이트). e2e는 색 구성을 다크로 못 박는다(`playwright.config.ts` `colorScheme`) — 실행 기계의 기본값에 기대지 않는다.
+- **고르는 곳은 셋이다**(로그인 전에도): 넓은 머리글의 테마 팝업, 좁은 머리글 메뉴 패널의 테마 한 줄, 프로필의 '테마 변경' 탭. 셋 다 `ThemeChoices` 하나를 모양만 바꿔 쓴다(위 "앱 틀").
+- **고르기는 라디오 묶음이다**(P2-42 ⑨에서 정함): 셋 중 하나만 고르므로 눌린 버튼 셋(`aria-pressed`)이 아니라 `role="radiogroup"` + `role="radio"`·`aria-checked` — 화면 낭독기가 "3개 중 n번째, 선택됨"으로 읽는다. Tab은 묶음에 한 번 들어온다(고른 항목만 `tabIndex=0`), 화살표(←↑ 이전 · →↓ 다음, 끝에서 처음으로)·Home·End는 옮기며 바로 고른다(라디오의 규칙). 고른 것은 색만이 아니라 굵은 글자와 체크(buttons·list)·테두리(segments)로도 보인다.
+- **주소창 색도 첫 그리기 전에**(P2-42 ④): 첫 그리기 스크립트는 index.html의 `<meta name="theme-color">` 바로 뒤에 들어가 `data-theme`와 그 meta의 색을 같이 정한다(meta가 없거나 여럿이면 빌드가 멈춘다). 전에는 라이트 사용자가 앱 묶음이 돌 때까지 어두운 주소창을 봤다.
+- 시험: `shared/lib/theme.test.ts`(해석·저장·구독·시스템 변경·다른 탭·저장소 막힘), `vite/themeBoot.test.ts`(첫 그리기 스크립트 = 컨트롤러 규칙, 주소창 색, 넣는 자리), `shared/ui/theme/ThemeChoices.test.tsx`(라디오 역할·Tab 자리·화살표·Home·End·autoFocus), `app/shell/SiteHeader.test.tsx`(테마 팝업 여닫기·포커스, 메뉴 패널의 한 줄, 좁아질 때), `features/profile/Profile.test.tsx`(고르기), `e2e/theme`(앱 묶음을 붙잡아 둔 채의 첫 그리기와 주소창 색 — 웹·가짜 Tauri·저장소 막힘, 시스템 변경, 새로고침 뒤의 고른 표시, 다른 탭 — chromium·webkit), `e2e/shell`(로그인 전 마우스로 고르기·새로고침, 키보드, Esc·바깥 누르기, 머리글·메뉴·프로필이 같은 값, 320~900px 메뉴 한 줄·901~1280px 긴 이메일 한 줄, 팝업 기준 이미지), `e2e/mobile-layout`(메뉴 한 줄 손가락 누르기 — webkit-iphone), `e2e/contrast`(미리보기 화면 전부의 글자·아이콘·막대 대비, 다크·라이트). e2e는 색 구성을 다크로 못 박는다(`playwright.config.ts` `colorScheme`) — 실행 기계의 기본값에 기대지 않는다.
 
 ## 6. 경계 규칙과 강제
 

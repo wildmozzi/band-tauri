@@ -116,10 +116,10 @@ it('지연 조각을 받기 전: 메뉴 버튼·테마 버튼이 대신 서 있�
   }
   // 누르고 있는 동안 조각이 와도 버튼을 바꾸지 않는다(바뀌면 그 누름의 click이 사라진다)
   fireEvent.pointerDown(themePlaceholder)
-  await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+  // 조각이 왔다 — 누르지 않은 머리글은 받는 대로 바뀐다. 누르고 있는 쪽은 그대로다
+  await waitFor(() => expect(narrow.getByRole('button', { name: '메뉴' })).not.toBe(menuPlaceholder))
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
   expect(wide.getByRole('button', { name: '테마' })).toBe(themePlaceholder)
-  // 누르지 않은 머리글은 받는 대로 바뀐다
-  expect(narrow.getByRole('button', { name: '메뉴' })).not.toBe(menuPlaceholder)
   fireEvent.pointerUp(themePlaceholder)
   fireEvent.click(themePlaceholder)
   await waitFor(() => expect(wide.getByRole('button', { name: '테마' }).getAttribute('aria-expanded')).toBe('true'))
@@ -213,7 +213,7 @@ describe('넓은 머리글: 테마 팝업', () => {
     const popup = themePopup()
     expect(popup.getAttribute('role')).toBe('dialog')
     expect(popup.getAttribute('aria-label')).toBe('테마')
-    const group = within(popup).getByRole('radiogroup', { name: '화면 테마' })
+    const group = within(popup).getByRole('radiogroup', { name: '테마' })
     expect(radios(group).map((r) => r.textContent)).toEqual(THEMES)
     expect(checked(group)).toEqual(['시스템 설정'])
     expect(document.activeElement).toBe(within(group).getByRole('radio', { name: '시스템 설정' }))

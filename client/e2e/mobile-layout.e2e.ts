@@ -10,7 +10,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 import { ALICE, BOB, BOB_COMMENT, DRUM_POST, GUITAR_POST, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
-import { genreButton, menuButton, menuLinks, openSiteMenu, roomRow, roomRows, signInForm, siteHeader, siteMenu } from './screens'
+import { chosenTheme, genreButton, headerPartsReady, menuButton, menuLinks, openSiteMenu, roomRow, roomRows, signInForm, siteHeader, siteMenu, themeChoice } from './screens'
 import type { MockBackend } from './mocks'
 import { installFakeRecorder } from './fakeRecorder'
 import { expect, test } from './test'
@@ -91,6 +91,7 @@ test.describe('좁은 화면: 관람 화면', () => {
     await page.setViewportSize(PHONES[0])
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
     await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
+    await headerPartsReady(page)
     await eachViewport(page, NARROW, async () => {
       expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
       await expect(page.getByTestId('broadcast-status')).toBeInViewport()
@@ -346,6 +347,7 @@ test.describe('좁은 화면: 합주실 목록', () => {
     const header = siteHeader(page)
     const panel = siteMenu(page)
     const headerHeight = async () => (await header.boundingBox())!.height
+    await headerPartsReady(page)
     // 예전 머리글은 휴대폰에서 두세 줄(158~227px)이라 합주실 채팅을 화면 밖으로 밀었다
     await eachViewport(page, [...PHONES, { width: 320, height: 640 }], async () => {
       expect(await headerHeight(), '머리글 높이').toBeLessThanOrEqual(56)
@@ -817,6 +819,39 @@ test.describe('좁은 화면: 실제 누름 (#275 재리뷰 H-1)', () => {
       await signIn.waitFor()
       await press(page, await centerOf(signIn), touch)
       await expect(signInForm(page), how).toBeVisible()
+    }
+  })
+
+  test('메뉴 패널의 테마 한 줄: 누른 그 자리의 테마가 바로 적용되고 메뉴는 열린 채다, 새로고침해도 남는다 (로그인 전)', async ({ page, hasTouch }) => {
+    for (const touch of inputs(hasTouch)) {
+      const how = touch ? '터치' : '마우스'
+      await page.setViewportSize({ width: 390, height: 780 })
+      await page.goto('/rooms')
+      await expect(roomRows(page).first()).toBeVisible()
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+      await press(page, await centerOf(menuButton(page)), touch)
+      const row = siteMenu(page).getByRole('radiogroup', { name: '테마' })
+      await row.waitFor()
+      await expect(chosenTheme(row)).toHaveText(['시스템 설정'])
+      await expectTouchTargets(row.getByRole('radio'), '메뉴의 테마 고르기')
+      await row.scrollIntoViewIfNeeded()
+      await press(page, await centerOf(themeChoice(row, '라이트')), touch)
+      await expect(page.locator('html'), how).toHaveAttribute('data-theme', 'light')
+      await expect(chosenTheme(row)).toHaveText(['라이트'])
+      await expect(siteMenu(page), `${how}: 골라도 메뉴는 열린 채`).toBeVisible()
+      await press(page, await centerOf(themeChoice(row, '다크')), touch)
+      await expect(page.locator('html'), how).toHaveAttribute('data-theme', 'dark')
+      await press(page, await centerOf(themeChoice(row, '라이트')), touch)
+      await page.reload()
+      await expect(roomRows(page).first()).toBeVisible()
+      await expect(page.locator('html'), `${how}: 새로고침 뒤`).toHaveAttribute('data-theme', 'light')
+      await press(page, await centerOf(menuButton(page)), touch)
+      const again = siteMenu(page).getByRole('radiogroup', { name: '테마' })
+      await expect(chosenTheme(again)).toHaveText(['라이트'])
+      // 다음 입력 방식을 위해 시스템 설정(다크)으로 되돌린다
+      await again.scrollIntoViewIfNeeded()
+      await press(page, await centerOf(themeChoice(again, '시스템 설정')), touch)
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     }
   })
 

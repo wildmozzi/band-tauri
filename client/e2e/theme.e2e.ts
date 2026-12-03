@@ -128,13 +128,13 @@ test.describe('시스템 설정 따르기', () => {
 })
 
 test.describe('프로필에서 고르기', () => {
-  const choice = (page: Page, name: string) => page.getByRole('group', { name: '화면 테마' }).getByRole('button', { name, exact: true })
+  const choice = (page: Page, name: string) => page.getByRole('radiogroup', { name: '화면 테마' }).getByRole('radio', { name, exact: true })
   async function openThemeTab(page: Page) {
     await page.goto('/profile?tab=theme')
     await expect(page.getByRole('heading', { level: 2, name: '테마 변경' })).toBeVisible()
   }
   const expectChosen = async (page: Page, name: string) => {
-    for (const each of ['시스템 설정', '다크', '라이트']) await expect(choice(page, each)).toHaveAttribute('aria-pressed', String(each === name))
+    for (const each of ['시스템 설정', '다크', '라이트']) await expect(choice(page, each)).toHaveAttribute('aria-checked', String(each === name))
   }
 
   test('고르면 바로 바뀌고, 새로고침해도 남고, 고른 표시가 맞다. 시스템 설정으로 되돌릴 수 있다', async ({ page, mock }) => {

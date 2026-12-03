@@ -6,7 +6,21 @@
  */
 import type { Page } from '@playwright/test'
 import { ALICE, ROCK_ROOM } from './fixtures'
-import { menuButton, menuLinks, openSiteMenu, roomLink, roomRow, roomRows, siteFooter, siteHeader, siteMenu } from './screens'
+import {
+  chosenTheme,
+  menuButton,
+  menuLinks,
+  openSiteMenu,
+  roomLink,
+  roomRow,
+  roomRows,
+  siteFooter,
+  siteHeader,
+  siteMenu,
+  themeButton,
+  themeChoice,
+  themePopup,
+} from './screens'
 import { expect, test } from './test'
 
 const PC = { width: 1200, height: 700 }
@@ -19,6 +33,8 @@ const THEMES = [
 const SHOT = { maxDiffPixelRatio: 0.001 } as const
 
 const preview = (page: Page) => page.getByTestId('shell-preview')
+/** 넓은 머리글이 빠듯한 폭(901~1100px)을 보려는 긴 이메일 — 1100px 이하에서는 이메일을 숨긴다 */
+const LONG_EMAIL_USER = { ...ALICE, email: 'alexandra.very-long-mailbox-name@e2e-long-domain.test' }
 
 async function open(page: Page, query: string) {
   await page.goto(`/dev/shell?${query}`)
@@ -55,6 +71,17 @@ test.describe('시각 기준', () => {
           await page.setViewportSize(viewport)
           await open(page, `screen=rooms&user=member&theme=${theme.id}`)
           await expect(siteHeader(page)).toHaveScreenshot(`header-member-${theme.id}-${size}.png`, SHOT)
+        })
+
+        // 넓은 머리글의 테마 팝업(로그인 전): 오디오 설정 앞 테마 버튼 아래 세 줄, 지금 고른 것(시스템 설정)에 체크와 포커스
+        test(`머리글: 테마 팝업 (${theme.id}, ${size})`, async ({ page }) => {
+          await page.setViewportSize(viewport)
+          await open(page, `screen=rooms&user=guest&theme=${theme.id}`)
+          await themeButton(page).click()
+          await expect(themePopup(page)).toBeVisible()
+          await page.mouse.move(0, 0)
+          await expect(themeChoice(themePopup(page), '시스템 설정')).toBeFocused()
+          await expect(page).toHaveScreenshot(`header-theme-open-${theme.id}-${size}.png`, { ...SHOT, clip: { x: 0, y: 0, width: viewport.width, height: 200 } })
         })
       }
     }
@@ -189,16 +216,25 @@ test.describe('실제 화면의 앱 틀', () => {
     await expect(current).toHaveText(['홈'])
   })
 
-  test('넓은 머리글(901px~)은 로그인한 사용자의 항목까지 한 줄에 들어간다', async ({ page, mock }) => {
-    await mock.loginAs(ALICE)
+  test('넓은 머리글(901px~)은 로그인한 사용자(긴 이메일)의 항목과 테마 버튼까지 한 줄에 들어간다', async ({ page, mock }) => {
+    await mock.loginAs(LONG_EMAIL_USER)
     await page.goto('/rooms')
     await expect(roomRow(page, ROCK_ROOM.title)).toBeVisible()
+    await expect(siteHeader(page).getByRole('button', { name: '로그아웃' })).toBeVisible()
     for (const width of [901, 1024, 1100, 1280]) {
       await page.setViewportSize({ width, height: 700 })
       await expect(menuButton(page)).toHaveCount(0)
       const header = (await siteHeader(page).boundingBox())!
       expect(header.height, `머리글 높이 ${width}`).toBeLessThanOrEqual(56)
-      for (const item of [siteHeader(page).getByRole('link', { name: '프로필' }), siteHeader(page).getByRole('button', { name: '로그아웃' }), menuLinks(page).filter({ hasText: '노래방(데모)' })]) {
+      const items = [
+        themeButton(page),
+        siteHeader(page).getByRole('button', { name: '오디오 설정' }),
+        siteHeader(page).getByRole('link', { name: '프로필' }),
+        siteHeader(page).getByRole('button', { name: '로그아웃' }),
+        menuLinks(page).filter({ hasText: '노래방(데모)' }),
+      ]
+      if (width > 1100) items.push(siteHeader(page).getByText(LONG_EMAIL_USER.email, { exact: true }))
+      for (const item of items) {
         await expect(item, `${width}px`).toBeInViewport({ ratio: 1 })
       }
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
@@ -211,11 +247,11 @@ test.describe('실제 화면의 앱 틀', () => {
     await page.goto('/')
     await expect(page.getByRole('heading', { level: 1, name: '온라인 합주실' })).toBeVisible()
     const order: string[] = []
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < 10; i++) {
       await page.keyboard.press('Tab')
       order.push(await page.evaluate(() => (document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent ?? '').trim()))
     }
-    expect(order).toEqual(['IndigoMuseWeb', '홈', '합주실', '녹음', 'Mix Lab', '커뮤니티', '노래방(데모)', '오디오 설정', '로그인'])
+    expect(order).toEqual(['IndigoMuseWeb', '홈', '합주실', '녹음', 'Mix Lab', '커뮤니티', '노래방(데모)', '테마', '오디오 설정', '로그인'])
     const outline = await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)
     expect(outline).toBe('solid')
   })
@@ -242,5 +278,122 @@ test.describe('실제 화면의 앱 틀', () => {
     await page.mouse.click(enter.x + enter.width / 2, enter.y + enter.height / 2)
     await expect(page).toHaveURL(new RegExp(`/rooms/${ROCK_ROOM.id}$`))
     await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
+  })
+})
+
+test.describe('테마 고르기: 로그인하지 않아도 머리글에서 (P2-42)', () => {
+  const html = (page: Page) => page.locator('html')
+  const radiogroupIn = (scope: ReturnType<typeof siteMenu>) => scope.getByRole('radiogroup')
+
+  test('넓은 머리글: 마우스로 골라 바로 바뀌고 새로고침해도 남는다. Esc·바깥 누르기로 닫히고 포커스는 테마 버튼으로', async ({ page }) => {
+    await page.setViewportSize(PC)
+    await page.goto('/')
+    await expect(page.getByRole('heading', { level: 1, name: '온라인 합주실' })).toBeVisible()
+    await expect(html(page)).toHaveAttribute('data-theme', 'dark')
+    // 로그인 전에도 오디오 설정 바로 앞에 있다
+    await expect(siteHeader(page).getByRole('link', { name: '로그인' })).toBeVisible()
+    await themeButton(page).click()
+    const popup = themePopup(page)
+    await expect(popup).toBeVisible()
+    await expect(popup.getByRole('radio')).toHaveText(['시스템 설정', '다크', '라이트'])
+    await expect(chosenTheme(popup)).toHaveText(['시스템 설정'])
+    await expect(themeChoice(popup, '시스템 설정')).toBeFocused()
+
+    await themeChoice(popup, '라이트').click()
+    await expect(html(page)).toHaveAttribute('data-theme', 'light')
+    await expect(chosenTheme(popup)).toHaveText(['라이트'])
+    await expect(popup, '고른 뒤에도 열려 있다').toBeVisible()
+
+    await page.keyboard.press('Escape')
+    await expect(popup).toHaveCount(0)
+    await expect(themeButton(page)).toBeFocused()
+
+    await themeButton(page).click()
+    await expect(popup).toBeVisible()
+    // 본문 왼쪽의 빈 곳(본문 폭 1040px 바깥)
+    await page.mouse.click(20, 400)
+    await expect(popup).toHaveCount(0)
+    await expect(themeButton(page)).toBeFocused()
+
+    await page.reload()
+    await expect(page.getByRole('heading', { level: 1, name: '온라인 합주실' })).toBeVisible()
+    await expect(html(page)).toHaveAttribute('data-theme', 'light')
+    expect(await page.evaluate(() => localStorage.getItem('band.theme'))).toBe('light')
+    await themeButton(page).click()
+    await expect(chosenTheme(themePopup(page))).toHaveText(['라이트'])
+  })
+
+  test('넓은 머리글: 키보드로 열면 고른 항목에 포커스, 화살표로 옮기며 고르고 Esc로 닫으면 버튼으로 돌아온다', async ({ page }) => {
+    await page.setViewportSize(PC)
+    await page.goto('/')
+    await expect(page.getByRole('heading', { level: 1, name: '온라인 합주실' })).toBeVisible()
+    await themeButton(page).focus()
+    await page.keyboard.press('Enter')
+    const popup = themePopup(page)
+    await expect(themeChoice(popup, '시스템 설정')).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(themeChoice(popup, '다크')).toBeFocused()
+    await expect(chosenTheme(popup)).toHaveText(['다크'])
+    await page.keyboard.press('ArrowDown')
+    await expect(html(page)).toHaveAttribute('data-theme', 'light')
+    await page.keyboard.press('ArrowDown')
+    await expect(chosenTheme(popup), '끝에서 처음으로 돈다').toHaveText(['시스템 설정'])
+    // 묶음 안의 Tab 자리는 고른 항목 하나 — Tab은 팝업 밖으로 나가 팝업을 닫는다
+    await page.keyboard.press('Escape')
+    await expect(popup).toHaveCount(0)
+    await expect(themeButton(page)).toBeFocused()
+  })
+
+  test('머리글 팝업·메뉴 패널·프로필 탭이 같은 값을 보이고 서로 바로 따라온다', async ({ page, mock }) => {
+    await mock.loginAs(ALICE)
+    await page.setViewportSize(PC)
+    await page.goto('/profile?tab=theme')
+    const profile = page.getByRole('radiogroup', { name: '화면 테마' })
+    await expect(profile).toBeVisible()
+    await themeButton(page).click()
+    const popup = themePopup(page)
+    await themeChoice(popup, '라이트').click()
+    await expect(chosenTheme(profile)).toHaveText(['라이트'])
+    // 프로필에서 고르면 팝업(닫혔다 다시 연)도 그 값이다
+    await themeChoice(profile, '다크').click()
+    await expect(popup).toHaveCount(0)
+    await themeButton(page).click()
+    await expect(chosenTheme(popup)).toHaveText(['다크'])
+    await page.keyboard.press('Escape')
+
+    // 좁은 머리글의 메뉴 패널: 같은 값, 고르면 프로필이 따라오고 메뉴는 열린 채다
+    await page.setViewportSize(PHONE)
+    await openSiteMenu(page)
+    const row = siteMenu(page).getByRole('radiogroup', { name: '테마' })
+    await expect(chosenTheme(row)).toHaveText(['다크'])
+    await themeChoice(row, '시스템 설정').click()
+    await expect(chosenTheme(profile)).toHaveText(['시스템 설정'])
+    await expect(siteMenu(page)).toBeVisible()
+    await expect(html(page)).toHaveAttribute('data-theme', 'dark')
+  })
+
+  test('좁은 머리글(320~900px): 메뉴 패널의 테마 한 줄은 셋이 화면 안에 보이고 44px, 가로로 넘치지 않는다', async ({ page }) => {
+    await page.goto('/rooms')
+    await expect(roomRows(page).first()).toBeVisible()
+    for (const width of [320, 360, 390, 768, 900]) {
+      await page.setViewportSize({ width, height: 700 })
+      await expect(themeButton(page), `${width}px — 줄에는 테마 버튼이 없다`).toHaveCount(0)
+      await openSiteMenu(page)
+      const row = radiogroupIn(siteMenu(page))
+      await row.scrollIntoViewIfNeeded()
+      for (const choice of await row.getByRole('radio').all()) {
+        await expect(choice, `${width}px`).toBeInViewport({ ratio: 1 })
+        const box = (await choice.boundingBox())!
+        expect(box.height, `${width}px 높이`).toBeGreaterThanOrEqual(44)
+        expect(box.width, `${width}px 폭`).toBeGreaterThanOrEqual(44)
+      }
+      // 글자가 잘리지 않는다
+      for (const choice of await row.getByRole('radio').all()) {
+        expect(await choice.evaluate((el) => { const label = el.querySelector('span')!; return label.scrollWidth <= label.clientWidth }), `${width}px 글자 잘림`).toBe(true)
+      }
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+      expect(overflow, `가로 넘침 ${width}`).toBeLessThanOrEqual(0)
+      await page.keyboard.press('Escape')
+    }
   })
 })

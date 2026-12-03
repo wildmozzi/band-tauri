@@ -51,7 +51,7 @@ const loadHeaderParts = () =>
 
 /**
  * 머리글의 지연 조각(headerParts). 머리글이 처음 그려질 때 받기 시작하고, 받으면 다시 그린다.
- * 받기 전·받기 실패 동안은 같은 모양의 버튼(메뉴·테마)이 대신 서 있다 — 누르면 다시 받고, 받는 대로 열린 채로 그려진다.
+ * 받기 전·받기 실패 동안은 같은 모양의 버튼(메뉴·테마, data-placeholder — e2e가 바뀌기를 기다린다)이 대신 서 있다 — 누르면 다시 받고, 받는 대로 열린 채로 그려진다.
  * 대신 선 버튼을 누르고 있는 동안에는 바꾸지 않는다(holding): 누르는 사이 버튼이 바뀌면 그 누름(click)이 사라진다
  */
 function useHeaderParts() {
@@ -193,6 +193,7 @@ export function SiteHeader({ account, plan, compact, nativeApp = false, theme, o
                 aria-label="메뉴"
                 aria-haspopup="dialog"
                 aria-expanded={false}
+                data-placeholder=""
                 onPointerDown={holdPlaceholder}
                 onClick={() => {
                   setMenuWanted(true)
@@ -221,6 +222,7 @@ export function SiteHeader({ account, plan, compact, nativeApp = false, theme, o
                   aria-label="테마"
                   aria-haspopup="dialog"
                   aria-expanded={false}
+                  data-placeholder=""
                   onPointerDown={holdPlaceholder}
                   onClick={() => {
                     setThemeWanted(true)

@@ -28,7 +28,7 @@ export function ThemeMenu({ open, onOpenChange, preference, onChange, className 
       className={className}
       trigger={(props) => <IconButton {...props} touch icon={THEME_CHOICE_INFO[preference].icon} aria-label="테마" />}
     >
-      <ThemeChoices layout="list" value={preference} onChange={onChange} aria-label="화면 테마" autoFocus />
+      <ThemeChoices layout="list" value={preference} onChange={onChange} aria-label="테마" autoFocus />
     </Popover>
   )
 }
