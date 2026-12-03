@@ -314,9 +314,12 @@ describe('폭이 바뀌어 머리글 버튼이 사라질 때의 포커스 (#287 
 
   it('머리글에서 빈 곳으로 놓은 포커스(body)는 다시 가져오지 않는다', async () => {
     const { rerender } = show()
+    // jsdom은 아무것도 그리지 않는다(getClientRects가 늘 비었다) — 그려진 버튼에서 놓은 것으로 둔다
+    const rects = vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([new DOMRect(0, 0, 32, 32)] as unknown as DOMRectList)
     themeButton().focus()
     themeButton().blur()
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    rects.mockRestore()
     rerender(at({ compact: true }))
     expect(document.activeElement).toBe(document.body)
   })

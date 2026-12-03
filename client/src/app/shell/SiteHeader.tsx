@@ -84,7 +84,7 @@ function useHeaderParts() {
  * - 지연 조각이 와서 대신 선 버튼(메뉴·테마)이 진짜 버튼으로 바뀌는 때 — 그 버튼에 포커스가 있었으면 바뀐 버튼으로
  * - 900px을 넘나들어 열린 팝업·메뉴와 그 버튼이 사라지는 때 — 그 폭의 버튼(좁으면 메뉴, 넓으면 테마)으로
  * 포커스가 머리글 안에 있다가 갈 곳 없이(body) 빠진 때만 옮긴다 — 다른 곳으로 간 포커스나 사용자가 바깥 빈 곳을 눌러 놓은 포커스는 건드리지 않는다.
- * 사라진 요소에서 나간 것인지는 blur 뒤에 그 요소가 아직 문서에 있는지로 가린다(브라우저마다 사라지는 요소의 blur를 보내기도 안 보내기도 한다).
+ * 사라진 요소에서 나간 것인지는 blur 뒤에 그 요소가 아직 문서에 그려져 있는지로 가린다(브라우저마다 사라지는 요소의 blur를 보내기도 안 보내기도 한다).
  */
 function useKeepHeaderFocus(headerRef: { readonly current: HTMLElement | null }, trigger: string, changed: unknown) {
   const inside = useRef(false)
@@ -99,7 +99,9 @@ function useKeepHeaderFocus(headerRef: { readonly current: HTMLElement | null },
     }
     const from = e.target as Element
     setTimeout(() => {
-      if (from.isConnected && !headerRef.current?.contains(document.activeElement)) inside.current = false
+      // 숨겨진 요소도 사라진 것으로 본다: 900px 이하에서는 CSS가 JS보다 먼저 넓은 줄을 숨겨(display: none) 브라우저가 그 포커스를 놓는다
+      const gone = !from.isConnected || from.getClientRects().length === 0
+      if (!gone && !headerRef.current?.contains(document.activeElement)) inside.current = false
     })
   }
   useLayoutEffect(() => {
