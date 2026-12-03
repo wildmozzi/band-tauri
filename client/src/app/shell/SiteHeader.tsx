@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { Avatar, Icon, IconButton, UiButton, uiButtonClass, uiFocusRing, uiText } from '../../shared/ui/kit/core'
 import { cx } from '../../shared/ui/cx'
 import { SERVICE_NAME } from '../../shared/lib/brand'
+import type { ThemePreference } from '../../shared/lib/theme'
+import { THEME_CHOICE_INFO } from '../../shared/ui/theme/themeChoiceInfo'
 import { isCurrentNav, NAV_LINKS } from './navLinks'
-import type { SiteMenu as SiteMenuComponent } from './SiteMenu'
 import styles from './SiteHeader.module.css'
 
 export interface SiteHeaderAccount {
@@ -22,6 +23,8 @@ export interface SiteHeaderProps {
   compact: boolean
   /** 데스크톱 앱 안: 서비스 이름 옆의 "Web" 표시를 뺀다 */
   nativeApp?: boolean
+  /** 테마 고르기(로그인과 상관없이 늘 있다). 지금 고른 값과 바꾸는 함수 — 실제 앱은 useTheme, 미리보기는 자기 값 */
+  theme: { preference: ThemePreference; onChange: (preference: ThemePreference) => void }
   onOpenAudioSettings: () => void
   onSignOut: () => void
 }
@@ -40,25 +43,26 @@ function useReportHeight(ref: { readonly current: HTMLElement | null }) {
   }, [ref])
 }
 
-let siteMenu: typeof SiteMenuComponent | null = null
-/** 메뉴 조각을 받는다(이미 받았으면 바로). 실패하면 다음 호출이 다시 받는다 */
-const loadSiteMenu = () =>
-  siteMenu ? Promise.resolve(siteMenu) : import('./SiteMenu').then((m) => (siteMenu = m.SiteMenu))
+type HeaderParts = typeof import('./headerParts')
+let headerParts: HeaderParts | null = null
+/** 머리글의 지연 조각(메뉴·테마 팝업·메뉴 안의 테마 고르기)을 받는다(이미 받았으면 바로). 실패하면 다음 호출이 다시 받는다 */
+const loadHeaderParts = () =>
+  headerParts ? Promise.resolve(headerParts) : import('./headerParts').then((m) => (headerParts = m))
 
 /**
- * 좁은 머리글의 메뉴 조각(지연, SiteMenu). enabled면 바로 받기 시작하고, 받으면 다시 그린다.
- * 받기 전·받기 실패 동안은 같은 모양의 버튼이 대신 서 있다 — 누르면 다시 받고, 받는 대로 열린 채로 그려진다.
+ * 머리글의 지연 조각(headerParts). 머리글이 처음 그려질 때 받기 시작하고, 받으면 다시 그린다.
+ * 받기 전·받기 실패 동안은 같은 모양의 버튼(메뉴·테마)이 대신 서 있다 — 누르면 다시 받고, 받는 대로 열린 채로 그려진다.
  * 대신 선 버튼을 누르고 있는 동안에는 바꾸지 않는다(holding): 누르는 사이 버튼이 바뀌면 그 누름(click)이 사라진다
  */
-function useSiteMenu(enabled: boolean) {
+function useHeaderParts() {
   const [, setLoads] = useState(0)
   const [holding, setHolding] = useState(false)
   const load = useCallback(() => {
-    loadSiteMenu().then(() => setLoads((n) => n + 1), (error: unknown) => console.error('[SiteHeader] 메뉴를 불러오지 못했습니다:', error))
+    loadHeaderParts().then(() => setLoads((n) => n + 1), (error: unknown) => console.error('[SiteHeader] 머리글 조각을 불러오지 못했습니다:', error))
   }, [])
   useEffect(() => {
-    if (enabled && !siteMenu) load()
-  }, [enabled, load])
+    if (!headerParts) load()
+  }, [load])
   // 손을 떼면(어디서든) 그 누름의 click까지 지나간 뒤에 놓는다 — mouseup과 click은 같은 작업 안에서 잇달아 온다
   useEffect(() => {
     if (!holding) return
@@ -72,34 +76,41 @@ function useSiteMenu(enabled: boolean) {
       document.removeEventListener('pointercancel', release, true)
     }
   }, [holding])
-  return { SiteMenu: holding ? null : siteMenu, load, hold: () => setHolding(true) }
+  return { parts: holding ? null : headerParts, load, hold: () => setHolding(true) }
 }
 
 /**
- * 사이트 머리글(웹·데스크톱 앱 공통) 한 줄(52px): 서비스 이름 · 주 메뉴 · 오디오 설정 · 로그인 또는 계정.
- * 그리기만 한다 — 로그인 상태·오디오 설정 창·좁은 폭·앱 안인지는 Navigation이 넘긴다.
- * 좁은 머리글(compact)은 서비스 이름 · 메뉴 버튼이다: 주 메뉴·오디오 설정·계정 항목(또는 로그인)을 버튼 아래 패널(kit Popover) 하나에 모은다.
+ * 사이트 머리글(웹·데스크톱 앱 공통) 한 줄(52px): 서비스 이름 · 주 메뉴 · 테마 · 오디오 설정 · 로그인 또는 계정.
+ * 그리기만 한다 — 로그인 상태·테마·오디오 설정 창·좁은 폭·앱 안인지는 Navigation이 넘긴다.
+ * 좁은 머리글(compact)은 서비스 이름 · 메뉴 버튼이다: 주 메뉴·오디오 설정·테마·계정 항목(또는 로그인)을 버튼 아래 패널(kit Popover) 하나에 모은다.
+ * 테마는 로그인 전에도 고른다: 넓은 머리글은 오디오 설정 옆 테마 버튼의 작은 팝업(ThemeMenu), 좁은 머리글은 메뉴 패널 안의 한 줄(셋이 바로 보인다).
  */
-export function SiteHeader({ account, plan, compact, nativeApp = false, onOpenAudioSettings, onSignOut }: SiteHeaderProps) {
+export function SiteHeader({ account, plan, compact, nativeApp = false, theme, onOpenAudioSettings, onSignOut }: SiteHeaderProps) {
   const { pathname } = useLocation()
   const headerRef = useRef<HTMLElement | null>(null)
   const [menuWanted, setMenuWanted] = useState(false)
   // 넓어지면 메뉴는 닫힌다 — 다시 좁아져도 닫힌 채다
   if (menuWanted && !compact) setMenuWanted(false)
   const menuOpen = menuWanted && compact
-  const { SiteMenu, load: loadMenu, hold: holdPlaceholder } = useSiteMenu(compact)
-  // 화면을 옮기면 메뉴를 닫는다 — 그 화면에 돌아와도 닫혀 있다
+  // 테마 팝업은 넓은 머리글에만 있다 — 좁아지면 닫힌다
+  const [themeWanted, setThemeWanted] = useState(false)
+  if (themeWanted && compact) setThemeWanted(false)
+  const { parts, load: loadParts, hold: holdPlaceholder } = useHeaderParts()
+  const themeLabelId = useId()
+  // 화면을 옮기면 메뉴·팝업을 닫는다 — 그 화면에 돌아와도 닫혀 있다
   const [seenPath, setSeenPath] = useState(pathname)
   if (seenPath !== pathname) {
     setSeenPath(pathname)
     setMenuWanted(false)
+    setThemeWanted(false)
   }
   useReportHeight(headerRef)
 
   // 메뉴 안의 링크·버튼을 고르면 닫는다 — 지금 화면으로 가는 링크는 경로가 바뀌지 않아도 닫힌다.
-  // 닫히며 포커스는 메뉴 버튼으로 돌아간다(Popover). 오디오 설정 창은 그 버튼을 돌아올 자리로 기억한다
+  // 닫히며 포커스는 메뉴 버튼으로 돌아간다(Popover). 오디오 설정 창은 그 버튼을 돌아올 자리로 기억한다.
+  // 테마 고르기(라디오)는 닫지 않는다 — 바뀐 화면을 보고 다시 고를 수 있다
   const onMenuClick = (e: MouseEvent) => {
-    if ((e.target as Element).closest('a, button')) setMenuWanted(false)
+    if ((e.target as Element).closest('a, button:not([role="radio"])')) setMenuWanted(false)
   }
 
   const navList = (
@@ -138,8 +149,8 @@ export function SiteHeader({ account, plan, compact, nativeApp = false, onOpenAu
         </Link>
         {compact ? (
           <div className={styles.actions}>
-            {SiteMenu ? (
-              <SiteMenu open={menuOpen} onOpenChange={setMenuWanted} className={styles.menuPanel}>
+            {parts ? (
+              <parts.SiteMenu open={menuOpen} onOpenChange={setMenuWanted} className={styles.menuPanel}>
                 <div className={styles.menuBody} onClick={onMenuClick}>
                   {navList}
                   <div className={styles.menuGroup}>
@@ -147,6 +158,13 @@ export function SiteHeader({ account, plan, compact, nativeApp = false, onOpenAu
                       <Icon name="settings" />
                       오디오 설정
                     </button>
+                    <div className={styles.menuTheme}>
+                      <span id={themeLabelId} className={styles.menuThemeLabel}>
+                        <Icon name={THEME_CHOICE_INFO[theme.preference].icon} />
+                        테마
+                      </span>
+                      <parts.ThemeChoices layout="segments" value={theme.preference} onChange={theme.onChange} aria-labelledby={themeLabelId} />
+                    </div>
                   </div>
                   <div className={styles.menuGroup}>
                     {account ? (
@@ -166,7 +184,7 @@ export function SiteHeader({ account, plan, compact, nativeApp = false, onOpenAu
                     )}
                   </div>
                 </div>
-              </SiteMenu>
+              </parts.SiteMenu>
             ) : (
               // 메뉴 조각을 받기 전: 같은 모양의 버튼. 누른 것은 기억했다가 받는 대로 연다
               <IconButton
@@ -178,7 +196,7 @@ export function SiteHeader({ account, plan, compact, nativeApp = false, onOpenAu
                 onPointerDown={holdPlaceholder}
                 onClick={() => {
                   setMenuWanted(true)
-                  loadMenu()
+                  loadParts()
                 }}
               />
             )}
@@ -187,6 +205,29 @@ export function SiteHeader({ account, plan, compact, nativeApp = false, onOpenAu
           <>
             {navList}
             <div className={cx(styles.actions, styles.wideActions)}>
+              {parts ? (
+                <parts.ThemeMenu
+                  open={themeWanted}
+                  onOpenChange={setThemeWanted}
+                  preference={theme.preference}
+                  onChange={theme.onChange}
+                  className={styles.themePanel}
+                />
+              ) : (
+                // 테마 팝업 조각을 받기 전: 같은 모양의 버튼. 누른 것은 기억했다가 받는 대로 연다
+                <IconButton
+                  touch
+                  icon={THEME_CHOICE_INFO[theme.preference].icon}
+                  aria-label="테마"
+                  aria-haspopup="dialog"
+                  aria-expanded={false}
+                  onPointerDown={holdPlaceholder}
+                  onClick={() => {
+                    setThemeWanted(true)
+                    loadParts()
+                  }}
+                />
+              )}
               <IconButton touch icon="settings" aria-label="오디오 설정" onClick={onOpenAudioSettings} />
               {!account ? (
                 signIn

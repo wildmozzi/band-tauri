@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-// 사이트 머리글: 메뉴 목적지, 로그인·계정 영역, 좁은 머리글의 메뉴 버튼과 패널 여닫기, 앱 안의 "Web" 표시 — 역할·이름으로 찾는다
-import { act } from 'react'
+// 사이트 머리글: 메뉴 목적지, 로그인·계정 영역, 테마 고르기(넓은 머리글의 팝업·메뉴 패널의 한 줄), 좁은 머리글의 메뉴 버튼과 패널 여닫기,
+// 앱 안의 "Web" 표시 — 역할·이름으로 찾는다
+import { act, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Link, MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
+import type { ThemePreference } from '../../shared/lib/theme'
 import { ROUTE_TABLE } from '../routeTable'
 import { isCurrentNav, NAV_LINKS } from './navLinks'
 import { SiteHeader, type SiteHeaderProps } from './SiteHeader'
@@ -21,6 +23,28 @@ const MENU = [
 ]
 const onOpenAudioSettings = vi.fn()
 const onSignOut = vi.fn()
+const onThemeChange = vi.fn()
+const THEMES = ['시스템 설정', '다크', '라이트']
+
+/** 테마 값을 가진 머리글(실제 앱에서는 Navigation이 useTheme으로 준다) — 고르면 그 값으로 다시 그린다 */
+function Header(props: Partial<SiteHeaderProps>) {
+  const [preference, setPreference] = useState<ThemePreference>('system')
+  const onChange = (next: ThemePreference) => {
+    onThemeChange(next)
+    setPreference(next)
+  }
+  return (
+    <SiteHeader
+      account={null}
+      plan={<Link to="/pricing">무료 플랜</Link>}
+      compact={false}
+      theme={{ preference, onChange }}
+      onOpenAudioSettings={onOpenAudioSettings}
+      onSignOut={onSignOut}
+      {...props}
+    />
+  )
+}
 
 function Where() {
   const navigate = useNavigate()
@@ -35,9 +59,10 @@ function Where() {
 function show(props: Partial<SiteHeaderProps> = {}, at = '/rooms') {
   onOpenAudioSettings.mockClear()
   onSignOut.mockClear()
+  onThemeChange.mockClear()
   return render(
     <MemoryRouter initialEntries={[at]}>
-      <SiteHeader account={null} plan={<Link to="/pricing">무료 플랜</Link>} compact={false} onOpenAudioSettings={onOpenAudioSettings} onSignOut={onSignOut} {...props} />
+      <Header {...props} />
       <Where />
     </MemoryRouter>,
   )
@@ -59,6 +84,48 @@ async function openMenu() {
   await waitFor(() => expect(isOpen()).toBe(true))
 }
 const current = (links: HTMLElement[]) => links.filter((a) => a.getAttribute('aria-current') === 'page').map((a) => a.textContent)
+/** 넓은 머리글의 테마 버튼과 그 팝업 */
+const themeButton = () => bar().getByRole('button', { name: '테마' })
+const themePopup = () => document.getElementById(themeButton().getAttribute('aria-controls')!)!
+const themeOpen = () => themeButton().getAttribute('aria-expanded') === 'true'
+async function openThemePopup() {
+  fireEvent.click(themeButton())
+  await waitFor(() => expect(themeOpen()).toBe(true))
+}
+/** 라디오 묶음의 항목 이름과 고른 것 */
+const radios = (group: HTMLElement) => within(group).getAllByRole('radio')
+const checked = (group: HTMLElement) => radios(group).filter((r) => r.getAttribute('aria-checked') === 'true').map((r) => r.textContent)
+/** 버튼 안 선 아이콘의 모양(path d) — 아이콘이 바뀌었는지 본다 */
+const iconOf = (el: HTMLElement) => el.querySelector('svg')!.innerHTML
+
+// 이 파일의 첫 시험이다 — 머리글의 지연 조각(메뉴·테마 팝업)을 아직 받지 않았다(조각은 모듈에 한 번 받아 둔다).
+// 받기 전에는 두 버튼 다 같은 모양의 대신 선 버튼이고, 누른 것은 받는 대로 열린다(메뉴·테마가 같은 useHeaderParts를 쓴다 — 누름은 테마 버튼으로 본다)
+it('지연 조각을 받기 전: 메뉴 버튼·테마 버튼이 대신 서 있고, 누른 테마 버튼은 받는 대로 열린다', async () => {
+  render(
+    <MemoryRouter initialEntries={['/rooms']}>
+      <Header compact />
+      <Header />
+    </MemoryRouter>,
+  )
+  const [narrow, wide] = screen.getAllByRole('navigation', { name: '주요 메뉴' }).map((nav) => within(nav))
+  const menuPlaceholder = narrow.getByRole('button', { name: '메뉴' })
+  const themePlaceholder = wide.getByRole('button', { name: '테마' })
+  for (const placeholder of [menuPlaceholder, themePlaceholder]) {
+    expect(placeholder.getAttribute('aria-expanded')).toBe('false')
+    expect(placeholder.getAttribute('aria-haspopup')).toBe('dialog')
+  }
+  // 누르고 있는 동안 조각이 와도 버튼을 바꾸지 않는다(바뀌면 그 누름의 click이 사라진다)
+  fireEvent.pointerDown(themePlaceholder)
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+  expect(wide.getByRole('button', { name: '테마' })).toBe(themePlaceholder)
+  // 누르지 않은 머리글은 받는 대로 바뀐다
+  expect(narrow.getByRole('button', { name: '메뉴' })).not.toBe(menuPlaceholder)
+  fireEvent.pointerUp(themePlaceholder)
+  fireEvent.click(themePlaceholder)
+  await waitFor(() => expect(wide.getByRole('button', { name: '테마' }).getAttribute('aria-expanded')).toBe('true'))
+  expect(wide.getByRole('dialog', { name: '테마' }).contains(document.activeElement)).toBe(true)
+  cleanup()
+})
 
 describe('메뉴 목록', () => {
   it('모든 목적지가 라우트 표에 있다', () => {
@@ -102,6 +169,14 @@ describe('넓은 머리글', () => {
     expect(current(menuLinks())).toEqual(['커뮤니티'])
   })
 
+  it.each([
+    ['로그인 전', null, ['테마', '오디오 설정']],
+    ['로그인 후', ACCOUNT, ['테마', '오디오 설정', '로그아웃']],
+  ])('테마 버튼은 오디오 설정 바로 앞에 있다 (%s)', (_, account, buttons) => {
+    show({ account })
+    expect(bar().getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(buttons)
+  })
+
   it('서비스 이름은 홈으로, 오디오 설정 버튼은 창을 연다', () => {
     show()
     fireEvent.click(bar().getByRole('button', { name: '오디오 설정' }))
@@ -131,23 +206,79 @@ describe('넓은 머리글', () => {
   })
 })
 
-describe('좁은 머리글: 메뉴 버튼', () => {
-  // 이 파일의 첫 좁은 머리글 시험이다 — 메뉴 조각을 아직 받지 않았다
-  it('메뉴 조각을 받기 전에 누른 것도 받는 대로 열린다', async () => {
-    show({ compact: true })
-    const placeholder = menuButton()
-    expect(placeholder.getAttribute('aria-expanded')).toBe('false')
-    expect(placeholder.getAttribute('aria-haspopup')).toBe('dialog')
-    // 누르고 있는 동안 조각이 와도 버튼을 바꾸지 않는다(바뀌면 그 누름의 click이 사라진다)
-    fireEvent.pointerDown(placeholder)
-    await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
-    expect(menuButton()).toBe(placeholder)
-    fireEvent.pointerUp(placeholder)
-    fireEvent.click(placeholder)
-    await waitFor(() => expect(isOpen()).toBe(true))
-    expect(panelEl().contains(document.activeElement)).toBe(true)
+describe('넓은 머리글: 테마 팝업', () => {
+  it.each([null, ACCOUNT])('테마 버튼을 누르면 작은 팝업에 셋이 있고 지금 고른 것에 포커스가 있다 (계정 %o)', async (account) => {
+    show({ account })
+    await openThemePopup()
+    const popup = themePopup()
+    expect(popup.getAttribute('role')).toBe('dialog')
+    expect(popup.getAttribute('aria-label')).toBe('테마')
+    const group = within(popup).getByRole('radiogroup', { name: '화면 테마' })
+    expect(radios(group).map((r) => r.textContent)).toEqual(THEMES)
+    expect(checked(group)).toEqual(['시스템 설정'])
+    expect(document.activeElement).toBe(within(group).getByRole('radio', { name: '시스템 설정' }))
   })
 
+  it('고르면 바로 바뀌고 팝업은 열린 채다. 버튼의 아이콘이 고른 테마로 바뀐다', async () => {
+    show()
+    const before = iconOf(themeButton())
+    await openThemePopup()
+    const group = within(themePopup()).getByRole('radiogroup')
+    fireEvent.click(within(group).getByRole('radio', { name: '라이트' }))
+    expect(onThemeChange).toHaveBeenLastCalledWith('light')
+    expect(checked(group)).toEqual(['라이트'])
+    expect(themeOpen()).toBe(true)
+    expect(iconOf(themeButton())).not.toBe(before)
+    // 화살표로 옮기면 그 항목을 고른다
+    fireEvent.keyDown(document.activeElement ?? group, { key: 'ArrowUp' })
+    expect(onThemeChange).toHaveBeenCalledTimes(2)
+  })
+
+  it('Esc로 닫으면 포커스가 테마 버튼으로 돌아온다', async () => {
+    show()
+    await openThemePopup()
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(themeOpen()).toBe(false)
+    expect(banner().queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(themeButton())
+  })
+
+  it('바깥을 누르면 닫히고, 팝업 안을 누르면 그대로다. 버튼을 다시 누르면 닫힌다', async () => {
+    show()
+    await openThemePopup()
+    fireEvent.pointerDown(within(themePopup()).getByRole('radio', { name: '다크' }))
+    expect(themeOpen()).toBe(true)
+    fireEvent.pointerDown(screen.getByTestId('where'))
+    expect(themeOpen()).toBe(false)
+    await openThemePopup()
+    fireEvent.click(themeButton())
+    expect(themeOpen()).toBe(false)
+  })
+
+  it('화면을 옮기면 닫힌다', async () => {
+    show()
+    await openThemePopup()
+    fireEvent.click(screen.getByRole('button', { name: '다른 화면으로' }))
+    expect(themeOpen()).toBe(false)
+  })
+
+  it('좁아지면 테마 팝업은 사라지고 메뉴 패널 안에서 같은 값을 보인다', async () => {
+    const { rerender } = show()
+    await openThemePopup()
+    fireEvent.click(within(themePopup()).getByRole('radio', { name: '다크' }))
+    rerender(
+      <MemoryRouter initialEntries={['/rooms']}>
+        <Header compact />
+      </MemoryRouter>,
+    )
+    expect(banner().queryByRole('dialog')).toBeNull()
+    expect(bar().queryByRole('button', { name: '테마' })).toBeNull()
+    await openMenu()
+    expect(checked(panel().getByRole('radiogroup', { name: '테마' }))).toEqual(['다크'])
+  })
+})
+
+describe('좁은 머리글: 메뉴 버튼', () => {
   it('메뉴 조각을 받은 뒤에는 대신 선 버튼이 진짜 버튼으로 바뀐다(누르고 있지 않을 때)', async () => {
     show({ compact: true })
     await openMenu()
@@ -189,6 +320,7 @@ describe('좁은 머리글: 메뉴 버튼', () => {
     expect(menuLinks(panel()).map((a) => [a.textContent, a.getAttribute('href')])).toEqual(MENU)
     expect(current(menuLinks(panel()))).toEqual(['합주실'])
     expect(panel().getAllByRole('button').map((b) => b.textContent)).toEqual(['오디오 설정'])
+    expect(radios(panel().getByRole('radiogroup', { name: '테마' })).map((r) => r.textContent)).toEqual(THEMES)
     expect(panel().getByRole('link', { name: '로그인' }).getAttribute('href')).toBe('/auth')
     expect(panel().queryByRole('button', { name: '로그아웃' })).toBeNull()
     expect(panel().queryByRole('link', { name: '프로필' })).toBeNull()
@@ -205,6 +337,21 @@ describe('좁은 머리글: 메뉴 버튼', () => {
       ['무료 플랜', '/pricing'],
     ])
     expect(panel().getAllByRole('button').map((b) => b.textContent)).toEqual(['오디오 설정', '로그아웃'])
+    expect(radios(panel().getByRole('radiogroup', { name: '테마' })).map((r) => r.textContent)).toEqual(THEMES)
+  })
+
+  it('테마 한 줄: 셋이 바로 보이고, 고르면 바뀌고 메뉴는 열린 채다(포커스도 그 자리)', async () => {
+    show({ compact: true })
+    await openMenu()
+    const group = panel().getByRole('radiogroup', { name: '테마' })
+    expect(checked(group)).toEqual(['시스템 설정'])
+    const light = within(group).getByRole('radio', { name: '라이트' })
+    light.focus()
+    fireEvent.click(light)
+    expect(onThemeChange).toHaveBeenLastCalledWith('light')
+    expect(isOpen()).toBe(true)
+    expect(checked(panel().getByRole('radiogroup', { name: '테마' }))).toEqual(['라이트'])
+    expect(document.activeElement).toBe(light)
   })
 
   it.each(MENU)('메뉴의 "%s"를 고르면 그 주소로 가고 닫히며, 포커스는 메뉴 버튼으로 돌아온다', async (name, to) => {
@@ -312,7 +459,7 @@ describe('좁은 머리글: 메뉴 버튼', () => {
     await openMenu()
     rerender(
       <MemoryRouter initialEntries={['/rooms']}>
-        <SiteHeader account={ACCOUNT} compact={false} onOpenAudioSettings={onOpenAudioSettings} onSignOut={onSignOut} />
+        <Header account={ACCOUNT} compact={false} />
       </MemoryRouter>,
     )
     expect(banner().queryByRole('button', { name: '메뉴' })).toBeNull()
@@ -322,7 +469,7 @@ describe('좁은 머리글: 메뉴 버튼', () => {
     // 다시 좁아져도 닫힌 채다
     rerender(
       <MemoryRouter initialEntries={['/rooms']}>
-        <SiteHeader account={ACCOUNT} compact onOpenAudioSettings={onOpenAudioSettings} onSignOut={onSignOut} />
+        <Header account={ACCOUNT} compact />
       </MemoryRouter>,
     )
     expect(isOpen()).toBe(false)

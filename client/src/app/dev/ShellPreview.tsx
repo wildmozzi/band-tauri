@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ComponentType, type ReactNode } from 'react'
+import { lazy, Suspense, useState, type ComponentType, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { loadAuthPreview } from '../../features/auth'
 // 타입만 — 결제 기능(첫 묶음)을 이 묶음에서 import하지 않는다(이유는 ShellPreviewProps)
@@ -6,6 +6,7 @@ import type { PaymentPreviewProps } from '../../features/payment'
 import { loadRoomsPreview } from '../../features/rooms'
 import { loadSettingsPreview } from '../../features/settings'
 import { useHideAppChrome } from '../../shared/lib/appChrome'
+import type { ThemePreference } from '../../shared/lib/theme'
 import { NotFound } from '../NotFound'
 import { AppFrame } from '../shell/AppFrame'
 import { SiteHeader } from '../shell/SiteHeader'
@@ -106,7 +107,7 @@ export interface ShellPreviewProps {
  * ?theme=dark(기본) | light
  * ?app=desktop — 데스크톱 앱 안의 머리글(서비스 이름 옆 "Web" 표시 없음)
  * 실제 앱 틀은 숨기고(appChrome) 테마를 건 컨테이너 안에 같은 틀을 다시 그린다 — 미리보기의 테마는 주소가 정하고 실제 테마(시스템 설정·고른 값)와 따로다.
- * 머리글의 로그아웃·오디오 설정은 아무 일도 하지 않는다. 창 폭을 900px 아래로 줄이면 좁은 머리글(메뉴 버튼)이 된다.
+ * 머리글의 로그아웃·오디오 설정은 아무 일도 하지 않고, 테마 고르기는 고른 표시만 바꾼다(처음은 시스템 설정). 창 폭을 900px 아래로 줄이면 좁은 머리글(메뉴 버튼)이 된다.
  */
 export function ShellPreview({ planBadge, home, homeMember, paymentPreview: PaymentPreview }: ShellPreviewProps) {
   const [params] = useSearchParams()
@@ -119,6 +120,8 @@ export function ShellPreview({ planBadge, home, homeMember, paymentPreview: Paym
   const audio = pick(AUDIO, 'audio')
   const update = pick(UPDATES, 'update')
   const compact = useCompactHeader()
+  // 머리글의 테마 고르기는 이 미리보기 안의 값만 바꾼다(고른 표시만 — 미리보기의 테마는 주소의 ?theme=이 정한다)
+  const [themeChoice, setThemeChoice] = useState<ThemePreference>('system')
   useHideAppChrome()
 
   return (
@@ -126,7 +129,7 @@ export function ShellPreview({ planBadge, home, homeMember, paymentPreview: Paym
       <AppFrame
         nested
         header={
-          <SiteHeader account={signedIn ? ACCOUNT : null} plan={planBadge} compact={compact} nativeApp={params.get('app') === 'desktop'} onOpenAudioSettings={nothing} onSignOut={nothing} />
+          <SiteHeader account={signedIn ? ACCOUNT : null} plan={planBadge} compact={compact} nativeApp={params.get('app') === 'desktop'} theme={{ preference: themeChoice, onChange: setThemeChoice }} onOpenAudioSettings={nothing} onSignOut={nothing} />
         }
       >
         <Suspense fallback={null}>

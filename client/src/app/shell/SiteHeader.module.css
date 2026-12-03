@@ -1,7 +1,7 @@
 /*
  * 사이트 머리글. 어느 폭에서나 한 줄 52px(테두리 포함).
- * 넓은 머리글: 이름 · 주 메뉴 · 오디오 설정 · 계정. 좁은 머리글(useCompactHeader, 900px 이하): 이름 · 메뉴 버튼 —
- * 주 메뉴·오디오 설정·계정 항목은 버튼 아래에 뜨는 패널(kit Popover) 하나에 있다. 패널은 본문 위에 떠서 페이지를 밀지 않는다.
+ * 넓은 머리글: 이름 · 주 메뉴 · 테마 · 오디오 설정 · 계정. 좁은 머리글(useCompactHeader, 900px 이하): 이름 · 메뉴 버튼 —
+ * 주 메뉴·오디오 설정·테마·계정 항목은 버튼 아래에 뜨는 패널(kit Popover) 하나에 있다. 패널은 본문 위에 떠서 페이지를 밀지 않는다.
  * 화면 위에 붙어 있다가(sticky) 휴대폰(폭 480px 이하)에서는 본문과 함께 스크롤된다 — 작은 화면을 계속 가리지 않는다.
  */
 .header {
@@ -120,6 +120,12 @@
   text-overflow: ellipsis;
 }
 
+/* ===== 넓은 머리글의 테마 팝업: 테마 버튼 아래 오른쪽에 맞춰 뜨는 세 줄 ===== */
+.header .themePanel {
+  min-width: 176px;
+  padding: 6px;
+}
+
 /* ===== 좁은 머리글의 메뉴 패널: 메뉴 버튼 아래 오른쪽에 맞춰 뜬다 ===== */
 
 /*
@@ -199,6 +205,23 @@
   color: var(--ui-text-faint);
   font-size: var(--ui-fs-md);
   text-overflow: ellipsis;
+}
+
+/* 테마 한 줄: 이름(지금 고른 값의 아이콘) 아래 셋이 바로 보인다(누르는 자리 44px — ThemeChoices segments) */
+.menuTheme {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 2px;
+}
+
+.menuThemeLabel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 12px;
+  color: var(--ui-text-sub);
 }
 
 /* 요금제 이름표: 다른 줄과 같은 왼쪽 선에 둔다(이름표가 스스로 누르는 자리를 갖는다) */
