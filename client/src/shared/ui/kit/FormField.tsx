@@ -69,7 +69,17 @@ export interface FormGroupProps {
   hint?: ReactNode
   layout?: FieldLayout
   className?: string
-  children: ReactNode
+  /**
+   * 묶을 조작들. 함수로 주면 안의 조작이 스스로 묶음이다(라디오 묶음 등): 바깥은 묶음 역할 없이 모양만 그리고,
+   * 이름·설명 id를 그 조작에 넘긴다 — 같은 이름의 묶음이 두 겹이 되지 않는다
+   */
+  children: ReactNode | ((names: GroupNameProps) => ReactNode)
+}
+
+/** FormGroup이 스스로 묶음인 조작에 넘기는 이름·설명 */
+export interface GroupNameProps {
+  'aria-labelledby': string
+  'aria-describedby': string | undefined
 }
 
 /** 조작 여럿(고르기 버튼·자리 수·스위치)을 한 이름으로 묶는다(role="group") */
@@ -77,6 +87,8 @@ export function FormGroup({ label, hint, layout = 'stack', className, children }
   const id = useId()
   const labelId = `${id}label`
   const hintId = `${id}hint`
+  const describedBy = hint != null ? hintId : undefined
+  const controls = typeof children === 'function' ? children({ 'aria-labelledby': labelId, 'aria-describedby': describedBy }) : children
   const hintLine = hint != null && (
     <p id={hintId} className={styles.hint}>
       {hint}
@@ -85,16 +97,14 @@ export function FormGroup({ label, hint, layout = 'stack', className, children }
   return (
     <div
       className={cx(base.text, styles.field, LAYOUT[layout], className)}
-      role="group"
-      aria-labelledby={labelId}
-      aria-describedby={hint != null ? hintId : undefined}
+      {...(typeof children === 'function' ? {} : { role: 'group', 'aria-labelledby': labelId, 'aria-describedby': describedBy })}
     >
       <span id={labelId} className={styles.label}>
         {label}
       </span>
       <Controls layout={layout}>
         {layout === 'stack' && hintLine}
-        {children}
+        {controls}
         {layout === 'row' && hintLine}
       </Controls>
     </div>

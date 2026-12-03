@@ -12,7 +12,7 @@ export interface SiteMenuProps {
 
 /**
  * 좁은 머리글의 메뉴 버튼과 그 아래 패널(kit Popover — 포커스 이동·Esc·바깥 누르기·Tab으로 나가기·버튼 다시 누르기로 닫기).
- * 지연 조각이다: 넓은 화면(대부분의 PC)은 받지 않고, 좁은 머리글이 처음 그려질 때 받는다(SiteHeader의 useSiteMenu) — 첫 화면 JS에 Popover를 싣지 않는다.
+ * 지연 조각이다(headerParts — 머리글이 처음 그려질 때 SiteHeader의 useHeaderParts가 받는다) — 첫 화면 JS에 Popover를 싣지 않는다.
  */
 export function SiteMenu({ open, onOpenChange, className, children }: SiteMenuProps) {
   return (

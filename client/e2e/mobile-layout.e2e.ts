@@ -10,7 +10,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 import { ALICE, BOB, BOB_COMMENT, DRUM_POST, GUITAR_POST, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
-import { genreButton, menuButton, menuLinks, openSiteMenu, roomRow, roomRows, signInForm, siteHeader, siteMenu } from './screens'
+import { chosenTheme, genreButton, headerPartsReady, menuButton, menuLinks, openSiteMenu, roomRow, roomRows, signInForm, siteHeader, siteMenu, themeChoice } from './screens'
 import type { MockBackend } from './mocks'
 import { installFakeRecorder } from './fakeRecorder'
 import { expect, test } from './test'
@@ -91,6 +91,7 @@ test.describe('좁은 화면: 관람 화면', () => {
     await page.setViewportSize(PHONES[0])
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
     await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
+    await headerPartsReady(page)
     await eachViewport(page, NARROW, async () => {
       expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
       await expect(page.getByTestId('broadcast-status')).toBeInViewport()
@@ -346,6 +347,7 @@ test.describe('좁은 화면: 합주실 목록', () => {
     const header = siteHeader(page)
     const panel = siteMenu(page)
     const headerHeight = async () => (await header.boundingBox())!.height
+    await headerPartsReady(page)
     // 예전 머리글은 휴대폰에서 두세 줄(158~227px)이라 합주실 채팅을 화면 밖으로 밀었다
     await eachViewport(page, [...PHONES, { width: 320, height: 640 }], async () => {
       expect(await headerHeight(), '머리글 높이').toBeLessThanOrEqual(56)
@@ -687,11 +689,13 @@ test.describe('좁은 화면: 옆으로 미는 장르 줄과 메뉴 패널 (#275
     // 가장 낮은 화면(568×320)에서 패널 끝의 로그아웃까지 패널 안에서 밀어 누른다 — 페이지는 움직이지 않는다
     await page.setViewportSize({ width: 568, height: 320 })
     await openSiteMenu(page)
-    expect(await panel.evaluate(el => el.scrollHeight > el.clientHeight), '낮은 화면에서는 패널이 스크롤된다').toBe(true)
+    // 패널 안쪽(첫 자식)이 스크롤된다 — 아래 끝의 "더 있음" 표시가 패널 바닥에 붙어 있게(#287 리뷰 M-2)
+    expect(await panel.evaluate(el => { const s = el.firstElementChild!; return s.scrollHeight > s.clientHeight }), '낮은 화면에서는 패널이 스크롤된다').toBe(true)
+    await expect(panel.getByTestId('menu-more'), '아래에 더 있음 표시').toBeVisible()
     const scrollY = await page.evaluate(() => window.scrollY)
     const signOut = panel.getByRole('button', { name: '로그아웃' })
     await signOut.scrollIntoViewIfNeeded()
-    expect(await panel.evaluate(el => el.scrollTop), '패널 안에서 밀었다').toBeGreaterThan(0)
+    expect(await panel.evaluate(el => el.firstElementChild!.scrollTop), '패널 안에서 밀었다').toBeGreaterThan(0)
     expect(await page.evaluate(() => window.scrollY), '페이지는 그대로').toBe(scrollY)
     await expect(signOut).toBeInViewport({ ratio: 1 })
     await signOut.click()
@@ -817,6 +821,66 @@ test.describe('좁은 화면: 실제 누름 (#275 재리뷰 H-1)', () => {
       await signIn.waitFor()
       await press(page, await centerOf(signIn), touch)
       await expect(signInForm(page), how).toBeVisible()
+    }
+  })
+
+  test('메뉴 패널의 테마 한 줄: 누른 그 자리의 테마가 바로 적용되고 메뉴는 열린 채다, 새로고침해도 남는다 (로그인 전)', async ({ page, hasTouch }) => {
+    // 로그인 전이면 첫 화면 2초 뒤 로그인 화면을 미리 받는다(useAuthScreenPreload). 받는 도중 새로고침하면 WebKit은 끊긴 모듈 받기를
+    // page error로 낸다(#287 리뷰 L-1) — 오류를 무시하지 않고, 그 받기가 끝나고 조용해진 뒤에 새로고침한다
+    const authChunk = /\/assets\/Auth-[^/]+\.js$/
+    let seen = 0
+    let pending = 0
+    let lastChange = Date.now()
+    page.on('request', (r) => {
+      if (!authChunk.test(r.url())) return
+      seen++
+      pending++
+      lastChange = Date.now()
+    })
+    const finished = (r: { url(): string }) => {
+      if (!authChunk.test(r.url())) return
+      pending--
+      lastChange = Date.now()
+    }
+    page.on('requestfinished', finished)
+    page.on('requestfailed', finished)
+    /** 이 문서의 미리 받기가 끝나고 0.5초 조용할 때까지 기다린 뒤, 다음 문서를 위해 센 것을 비운다 */
+    const authPreloadSettled = async () => {
+      await expect.poll(() => seen > 0 && pending === 0 && Date.now() - lastChange > 500, { timeout: 15_000, message: '로그인 화면 미리 받기가 끝났다' }).toBe(true)
+      seen = 0
+    }
+    for (const touch of inputs(hasTouch)) {
+      const how = touch ? '터치' : '마우스'
+      await page.setViewportSize({ width: 390, height: 780 })
+      await page.goto('/rooms')
+      await expect(roomRows(page).first()).toBeVisible()
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+      await press(page, await centerOf(menuButton(page)), touch)
+      const row = siteMenu(page).getByRole('radiogroup', { name: '테마' })
+      await row.waitFor()
+      await expect(chosenTheme(row)).toHaveText(['시스템 설정'])
+      await expectTouchTargets(row.getByRole('radio'), '메뉴의 테마 고르기')
+      await row.scrollIntoViewIfNeeded()
+      await press(page, await centerOf(themeChoice(row, '라이트')), touch)
+      await expect(page.locator('html'), how).toHaveAttribute('data-theme', 'light')
+      await expect(chosenTheme(row)).toHaveText(['라이트'])
+      await expect(siteMenu(page), `${how}: 골라도 메뉴는 열린 채`).toBeVisible()
+      await press(page, await centerOf(themeChoice(row, '다크')), touch)
+      await expect(page.locator('html'), how).toHaveAttribute('data-theme', 'dark')
+      await press(page, await centerOf(themeChoice(row, '라이트')), touch)
+      await authPreloadSettled()
+      await page.reload()
+      await expect(roomRows(page).first()).toBeVisible()
+      await expect(page.locator('html'), `${how}: 새로고침 뒤`).toHaveAttribute('data-theme', 'light')
+      await press(page, await centerOf(menuButton(page)), touch)
+      const again = siteMenu(page).getByRole('radiogroup', { name: '테마' })
+      await expect(chosenTheme(again)).toHaveText(['라이트'])
+      // 다음 입력 방식을 위해 시스템 설정(다크)으로 되돌린다
+      await again.scrollIntoViewIfNeeded()
+      await press(page, await centerOf(themeChoice(again, '시스템 설정')), touch)
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+      // 다음 입력 방식의 이동(goto)도 미리 받기를 끊지 않게
+      await authPreloadSettled()
     }
   })
 
@@ -994,8 +1058,11 @@ test.describe('좁은 화면: 메뉴 패널의 포커스 (#275 재리뷰 M-5·L-
     await expect(roomRows(page).first()).toBeVisible()
     const header = siteHeader(page)
     await openSiteMenu(page)
+    // 패널의 마지막 Tab 자리는 맨 아래 테마 줄의 고른 항목이다(#287 리뷰 M-2 — 테마 줄이 계정 항목 뒤로): 로그아웃 → 테마 → 패널 밖
     const signOut = header.getByRole('button', { name: '로그아웃' })
     await signOut.focus()
+    await page.keyboard.press('Tab')
+    await expect(siteMenu(page).getByRole('radio', { name: '시스템 설정' })).toBeFocused()
     await page.keyboard.press('Tab')
     await expect(signOut).toHaveCount(0)
     await expect(menuButton(page)).toHaveAttribute('aria-expanded', 'false')

@@ -1,0 +1,128 @@
+/*
+ * 테마 고르기(ThemeChoices) 세 모양. 고른 항목은 kit의 선택 모양(--ui-sel-bg·--ui-sel-ink, 굵은 글자)에
+ * 체크 표시(buttons·list)나 테두리(segments)를 더한다 — 색만으로 알리지 않는다. 누르는 자리는 폭 768px 이하에서 44px(segments는 늘 44px).
+ */
+.group {
+  display: flex;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: var(--ui-control-md);
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-md);
+  background: transparent;
+  color: var(--ui-text-sub);
+  font: inherit;
+  font-size: var(--ui-fs-md);
+  font-weight: var(--ui-weight-regular);
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.choice:hover {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+}
+
+.choice:active {
+  background: var(--ui-active);
+}
+
+.choice[aria-checked='true'],
+.choice[aria-checked='true']:hover {
+  background: var(--ui-sel-bg);
+  color: var(--ui-sel-ink);
+  font-weight: var(--ui-weight-bold);
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ===== buttons: 같은 폭 버튼 셋(프로필). 휴대폰 폭에서는 세로로 쌓는다 ===== */
+.buttons {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.buttons .choice {
+  justify-content: center;
+  border-color: var(--ui-edge-strong);
+  color: var(--ui-text);
+}
+
+.buttons .choice[aria-checked='true'] {
+  border-color: transparent;
+}
+
+@media (max-width: 480px) {
+  .buttons {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ===== segments: 한 줄에 셋, 글자만(좁은 머리글의 메뉴 패널 — 288px 안에 들어간다). 메뉴의 다른 줄처럼 어느 폭에서나 44px ===== */
+.segments {
+  gap: 4px;
+}
+
+.segments .choice {
+  flex: 1 1 0;
+  justify-content: center;
+  min-height: var(--ui-control-touch);
+  padding: 0 6px;
+}
+
+.segments .choice[aria-checked='true'] {
+  border-color: var(--ui-sel-ink);
+}
+
+/* ===== list: 세로 줄(넓은 머리글의 테마 팝업). 아이콘 · 이름 · 고른 표시(끝) ===== */
+.list {
+  flex-direction: column;
+  gap: 2px;
+}
+
+.list .choice {
+  width: 100%;
+  padding: 0 10px;
+  text-align: left;
+}
+
+.mark {
+  margin-left: auto;
+}
+
+@media (max-width: 768px) {
+  .choice {
+    min-height: var(--ui-control-touch);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .choice {
+    transition: none;
+  }
+}
+
+/* 고대비 모드: 색으로 가르던 고른 항목을 시스템 강조색으로 */
+@media (forced-colors: active) {
+  .choice[aria-checked='true'],
+  .choice[aria-checked='true']:hover {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+}
