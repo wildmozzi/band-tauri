@@ -823,6 +823,30 @@ test.describe('좁은 화면: 실제 누름 (#275 재리뷰 H-1)', () => {
   })
 
   test('메뉴 패널의 테마 한 줄: 누른 그 자리의 테마가 바로 적용되고 메뉴는 열린 채다, 새로고침해도 남는다 (로그인 전)', async ({ page, hasTouch }) => {
+    // 로그인 전이면 첫 화면 2초 뒤 로그인 화면을 미리 받는다(useAuthScreenPreload). 받는 도중 새로고침하면 WebKit은 끊긴 모듈 받기를
+    // page error로 낸다(#287 리뷰 L-1) — 오류를 무시하지 않고, 그 받기가 끝나고 조용해진 뒤에 새로고침한다
+    const authChunk = /\/assets\/Auth-[^/]+\.js$/
+    let seen = 0
+    let pending = 0
+    let lastChange = Date.now()
+    page.on('request', (r) => {
+      if (!authChunk.test(r.url())) return
+      seen++
+      pending++
+      lastChange = Date.now()
+    })
+    const finished = (r: { url(): string }) => {
+      if (!authChunk.test(r.url())) return
+      pending--
+      lastChange = Date.now()
+    }
+    page.on('requestfinished', finished)
+    page.on('requestfailed', finished)
+    /** 이 문서의 미리 받기가 끝나고 0.5초 조용할 때까지 기다린 뒤, 다음 문서를 위해 센 것을 비운다 */
+    const authPreloadSettled = async () => {
+      await expect.poll(() => seen > 0 && pending === 0 && Date.now() - lastChange > 500, { timeout: 15_000, message: '로그인 화면 미리 받기가 끝났다' }).toBe(true)
+      seen = 0
+    }
     for (const touch of inputs(hasTouch)) {
       const how = touch ? '터치' : '마우스'
       await page.setViewportSize({ width: 390, height: 780 })
@@ -842,6 +866,7 @@ test.describe('좁은 화면: 실제 누름 (#275 재리뷰 H-1)', () => {
       await press(page, await centerOf(themeChoice(row, '다크')), touch)
       await expect(page.locator('html'), how).toHaveAttribute('data-theme', 'dark')
       await press(page, await centerOf(themeChoice(row, '라이트')), touch)
+      await authPreloadSettled()
       await page.reload()
       await expect(roomRows(page).first()).toBeVisible()
       await expect(page.locator('html'), `${how}: 새로고침 뒤`).toHaveAttribute('data-theme', 'light')
@@ -852,6 +877,8 @@ test.describe('좁은 화면: 실제 누름 (#275 재리뷰 H-1)', () => {
       await again.scrollIntoViewIfNeeded()
       await press(page, await centerOf(themeChoice(again, '시스템 설정')), touch)
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+      // 다음 입력 방식의 이동(goto)도 미리 받기를 끊지 않게
+      await authPreloadSettled()
     }
   })
 

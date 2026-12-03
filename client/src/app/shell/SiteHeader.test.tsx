@@ -278,6 +278,50 @@ describe('넓은 머리글: 테마 팝업', () => {
   })
 })
 
+describe('폭이 바뀌어 머리글 버튼이 사라질 때의 포커스 (#287 리뷰 L-2)', () => {
+  const at = (props: Partial<SiteHeaderProps>) => (
+    <MemoryRouter initialEntries={['/rooms']}>
+      <Header {...props} />
+      <Where />
+    </MemoryRouter>
+  )
+
+  it('테마 팝업 안에 있던 포커스는 좁아지면 메뉴 버튼으로 간다', async () => {
+    const { rerender } = show()
+    await openThemePopup()
+    expect(themePopup().contains(document.activeElement)).toBe(true)
+    rerender(at({ compact: true }))
+    expect(document.activeElement).toBe(menuButton())
+  })
+
+  it('메뉴 패널 안에 있던 포커스는 넓어지면 테마 버튼으로 간다', async () => {
+    const { rerender } = show({ compact: true })
+    await openMenu()
+    expect(panelEl().contains(document.activeElement)).toBe(true)
+    rerender(at({}))
+    expect(document.activeElement).toBe(themeButton())
+  })
+
+  it('머리글 밖에 있던 포커스는 건드리지 않는다', async () => {
+    const { rerender } = show()
+    const outside = screen.getByRole('button', { name: '뒤로' })
+    outside.focus()
+    rerender(at({ compact: true }))
+    expect(document.activeElement).toBe(outside)
+    rerender(at({}))
+    expect(document.activeElement).toBe(outside)
+  })
+
+  it('머리글에서 빈 곳으로 놓은 포커스(body)는 다시 가져오지 않는다', async () => {
+    const { rerender } = show()
+    themeButton().focus()
+    themeButton().blur()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    rerender(at({ compact: true }))
+    expect(document.activeElement).toBe(document.body)
+  })
+})
+
 describe('좁은 머리글: 메뉴 버튼', () => {
   it('메뉴 조각을 받은 뒤에는 대신 선 버튼이 진짜 버튼으로 바뀐다(누르고 있지 않을 때)', async () => {
     show({ compact: true })

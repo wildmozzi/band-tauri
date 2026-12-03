@@ -134,19 +134,47 @@
  * 둘 다 패널 위에 그려지므로 겹치면 패널의 끝 항목이 가려진다. 바깥(미니 플레이어 포함)을 누르면 패널이 닫히고 그 누름은 그대로 간다.
  */
 .header .menuPanel {
+  display: flex;
+  flex-direction: column;
   width: min(288px, calc(100vw - 16px));
   max-width: none;
   max-height: calc(100vh - 64px - max(96px, var(--ui-bottom-notice, 0px) + 80px));
   max-height: calc(100dvh - 64px - max(96px, var(--ui-bottom-notice, 0px) + 80px));
-  padding: 6px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  padding: 0;
+  overflow: hidden;
   white-space: nowrap;
 }
 
+/* 스크롤은 패널이 아니라 이 안에서 한다 — 아래 끝의 "더 있음" 표시(menuMore)가 패널 바닥에 붙어 있게 */
 .menuBody {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
+  min-height: 0;
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 아래에 가려진 항목이 있을 때: 패널 바닥을 패널 바탕색으로 흐리고 아래 화살표를 둔다(누르기는 그대로 아래 항목에 간다) */
+.menuMore {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 36px;
+  padding-bottom: 2px;
+  border-radius: 0 0 var(--ui-radius-md) var(--ui-radius-md);
+  background: linear-gradient(to bottom, transparent, var(--ui-raised) 70%);
+  color: var(--ui-text-sub);
+  pointer-events: none;
+}
+
+.menuMoreIcon {
+  transform: rotate(-90deg);
 }
 
 .menuLinks {
@@ -207,11 +235,8 @@
   text-overflow: ellipsis;
 }
 
-/* 테마 한 줄: 이름(지금 고른 값의 아이콘) 아래 셋이 바로 보인다(누르는 자리 44px — ThemeChoices segments) */
+/* 테마 한 줄(패널 맨 아래): 이름(지금 고른 값의 아이콘) 아래 셋이 바로 보인다(누르는 자리 44px — ThemeChoices segments) */
 .menuTheme {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
   padding-bottom: 2px;
 }
 

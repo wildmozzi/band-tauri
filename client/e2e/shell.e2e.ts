@@ -8,6 +8,7 @@ import type { Page } from '@playwright/test'
 import { ALICE, ROCK_ROOM } from './fixtures'
 import {
   chosenTheme,
+  headerPartsReady,
   menuButton,
   menuLinks,
   openSiteMenu,
@@ -246,6 +247,8 @@ test.describe('실제 화면의 앱 틀', () => {
     await page.setViewportSize(PC)
     await page.goto('/')
     await expect(page.getByRole('heading', { level: 1, name: '온라인 합주실' })).toBeVisible()
+    // 순서를 보는 시험이다 — 대신 선 버튼이 바뀌는 순간(아래 "조각을 붙잡은 채" 시험이 본다)과 겹치지 않게
+    await headerPartsReady(page)
     const order: string[] = []
     for (let i = 0; i < 10; i++) {
       await page.keyboard.press('Tab')
@@ -327,6 +330,7 @@ test.describe('테마 고르기: 로그인하지 않아도 머리글에서 (P2-4
     await page.setViewportSize(PC)
     await page.goto('/')
     await expect(page.getByRole('heading', { level: 1, name: '온라인 합주실' })).toBeVisible()
+    await headerPartsReady(page)
     await themeButton(page).focus()
     await page.keyboard.press('Enter')
     const popup = themePopup(page)
@@ -395,5 +399,147 @@ test.describe('테마 고르기: 로그인하지 않아도 머리글에서 (P2-4
       expect(overflow, `가로 넘침 ${width}`).toBeLessThanOrEqual(0)
       await page.keyboard.press('Escape')
     }
+  })
+})
+
+/** 머리글의 지연 조각(headerParts)을 붙잡아 둔다 — 돌려받은 함수를 부르면 풀린다. 그동안 머리글에는 대신 선 버튼(data-placeholder)이 있다 */
+async function holdHeaderParts(page: Page): Promise<() => void> {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  await page.route(/\/assets\/headerParts-[^/]+\.js$/, async (route) => {
+    await gate
+    await route.fallback()
+  })
+  return release
+}
+
+test.describe('지연 조각을 붙잡은 채: 대신 선 버튼의 포커스와 누름 (#287 리뷰 M-1)', () => {
+  const placeholder = (page: Page) => siteHeader(page).locator('[data-placeholder]')
+  const CASES = [
+    { name: '넓은 머리글의 테마 버튼', viewport: PC, button: themeButton, popup: themePopup },
+    { name: '좁은 머리글의 메뉴 버튼', viewport: PHONE, button: menuButton, popup: siteMenu },
+  ] as const
+
+  for (const { name, viewport, button, popup } of CASES) {
+    test(`${name}: 키보드 포커스가 있는 채 조각이 오면 포커스는 바뀐 진짜 버튼에 있다(열리지는 않는다)`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      const release = await holdHeaderParts(page)
+      await page.goto('/rooms')
+      await expect(roomRows(page).first()).toBeVisible()
+      await expect(placeholder(page)).toHaveCount(1)
+      // 키보드로 그 버튼까지 간다(서비스 이름부터 Tab)
+      await siteHeader(page).getByRole('link', { name: /^IndigoMuse/ }).focus()
+      for (let i = 0; i < 10 && !(await button(page).evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab')
+      await expect(button(page)).toBeFocused()
+      release()
+      await headerPartsReady(page)
+      await expect(button(page)).toBeFocused()
+      await expect(button(page)).toHaveAttribute('aria-expanded', 'false')
+      await expect(popup(page)).toHaveCount(0)
+      // 진짜 버튼이다: Enter로 열린다
+      await page.keyboard.press('Enter')
+      await expect(popup(page)).toBeVisible()
+    })
+
+    test(`${name}: 받기 전에 마우스로 누른 것은 받는 대로 열리고 포커스는 팝업 안에 있다`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      const release = await holdHeaderParts(page)
+      await page.goto('/rooms')
+      await expect(roomRows(page).first()).toBeVisible()
+      await expect(placeholder(page)).toHaveCount(1)
+      await button(page).click()
+      await expect(popup(page)).toHaveCount(0)
+      release()
+      await expect(popup(page)).toBeVisible()
+      await expect.poll(() => popup(page).evaluate((el) => el.contains(document.activeElement))).toBe(true)
+    })
+
+    test(`${name}: 받기 전에 Enter로 누른 것도 받는 대로 열린다`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      const release = await holdHeaderParts(page)
+      await page.goto('/rooms')
+      await expect(roomRows(page).first()).toBeVisible()
+      await expect(placeholder(page)).toHaveCount(1)
+      await button(page).focus()
+      await page.keyboard.press('Enter')
+      release()
+      await expect(popup(page)).toBeVisible()
+      await expect.poll(() => popup(page).evaluate((el) => el.contains(document.activeElement))).toBe(true)
+    })
+  }
+
+  test('폭이 900px을 넘나들면 열린 팝업·메뉴 안의 포커스는 그 폭의 버튼으로 간다 (#287 리뷰 L-2)', async ({ page }) => {
+    await page.setViewportSize(PC)
+    await page.goto('/rooms')
+    await expect(roomRows(page).first()).toBeVisible()
+    await headerPartsReady(page)
+    await themeButton(page).click()
+    await expect(themePopup(page)).toBeVisible()
+    await page.setViewportSize(PHONE)
+    await expect(menuButton(page)).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(siteMenu(page)).toBeVisible()
+    await page.setViewportSize(PC)
+    await expect(themeButton(page)).toBeFocused()
+  })
+})
+
+test.describe('낮은 화면(320×568)의 메뉴 패널: 로그인·로그아웃에 닿는다 (#287 리뷰 M-2)', () => {
+  const more = (page: Page) => siteMenu(page).getByTestId('menu-more')
+
+  test('로그인 전: 로그인이 스크롤 없이 보이고, 아래의 테마 줄은 "더 있음" 표시를 보고 내려 누른다', async ({ page }) => {
+    await page.setViewportSize(PHONE_SMALL)
+    await page.goto('/rooms')
+    await expect(roomRows(page).first()).toBeVisible()
+    await openSiteMenu(page)
+    const signIn = siteMenu(page).getByRole('link', { name: '로그인' })
+    await expect(signIn).toBeInViewport({ ratio: 1 })
+    // 패널 안에서 보이는 자리인지(패널 바닥보다 위)
+    const panel = (await siteMenu(page).boundingBox())!
+    const box = (await signIn.boundingBox())!
+    expect(box.y + box.height, '로그인이 패널 안에 보인다').toBeLessThanOrEqual(panel.y + panel.height)
+    // 테마 줄이 패널보다 아래로 넘치면 "더 있음" 표시가 보이고, 끝까지 내리면 사라진다
+    const light = themeChoice(siteMenu(page).getByRole('radiogroup', { name: '테마' }), '라이트')
+    const lightBox = (await light.boundingBox())!
+    if (lightBox.y + lightBox.height > panel.y + panel.height) {
+      await expect(more(page)).toBeVisible()
+      await page.mouse.move(panel.x + panel.width / 2, panel.y + panel.height / 2)
+      await page.mouse.wheel(0, 400)
+      await expect(more(page)).toHaveCount(0)
+    } else {
+      await expect(more(page)).toHaveCount(0)
+    }
+    await light.click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    // 진짜 누르기로 로그인
+    await page.mouse.move(panel.x + panel.width / 2, panel.y + panel.height / 2)
+    await page.mouse.wheel(0, -1000)
+    await expect(signIn).toBeInViewport({ ratio: 1 })
+    const at = (await signIn.boundingBox())!
+    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
+    await expect(page).toHaveURL(/\/auth$/)
+  })
+
+  test('로그인 후: 로그아웃은 패널 바닥의 "더 있음" 표시를 보고 내려 누른다(마우스 휠), 끝까지 내리면 표시가 사라진다', async ({ page, mock }) => {
+    await mock.loginAs(ALICE)
+    await page.setViewportSize(PHONE_SMALL)
+    await page.goto('/rooms')
+    await expect(roomRows(page).first()).toBeVisible()
+    await openSiteMenu(page)
+    const signOut = siteMenu(page).getByRole('button', { name: '로그아웃' })
+    await signOut.waitFor()
+    const panel = (await siteMenu(page).boundingBox())!
+    const hidden = (await signOut.boundingBox())!
+    expect(hidden.y + hidden.height, '320×568에서는 로그아웃이 처음에 가려져 있다(이 시험의 전제)').toBeGreaterThan(panel.y + panel.height)
+    await expect(more(page)).toBeVisible()
+    await page.mouse.move(panel.x + panel.width / 2, panel.y + panel.height / 2)
+    await page.mouse.wheel(0, 1000)
+    await expect(more(page)).toHaveCount(0)
+    const box = (await signOut.boundingBox())!
+    expect(box.y + box.height, '내리면 로그아웃이 패널 안에 보인다').toBeLessThanOrEqual(panel.y + panel.height)
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(siteHeader(page).getByRole('button', { name: '메뉴' })).toHaveAttribute('aria-expanded', 'false')
+    await openSiteMenu(page)
+    await expect(siteMenu(page).getByRole('link', { name: '로그인' })).toBeVisible()
   })
 })

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { Avatar, Icon, IconButton, UiButton, uiButtonClass, uiFocusRing, uiText } from '../../shared/ui/kit/core'
 import { cx } from '../../shared/ui/cx'
@@ -80,6 +80,63 @@ function useHeaderParts() {
 }
 
 /**
+ * 머리글 안에 있던 키보드 포커스를 머리글 버튼이 바뀌거나 사라질 때 잃지 않게 한다(#287 리뷰 M-1·L-2):
+ * - 지연 조각이 와서 대신 선 버튼(메뉴·테마)이 진짜 버튼으로 바뀌는 때 — 그 버튼에 포커스가 있었으면 바뀐 버튼으로
+ * - 900px을 넘나들어 열린 팝업·메뉴와 그 버튼이 사라지는 때 — 그 폭의 버튼(좁으면 메뉴, 넓으면 테마)으로
+ * 포커스가 머리글 안에 있다가 갈 곳 없이(body) 빠진 때만 옮긴다 — 다른 곳으로 간 포커스나 사용자가 바깥 빈 곳을 눌러 놓은 포커스는 건드리지 않는다.
+ * 사라진 요소에서 나간 것인지는 blur 뒤에 그 요소가 아직 문서에 있는지로 가린다(브라우저마다 사라지는 요소의 blur를 보내기도 안 보내기도 한다).
+ */
+function useKeepHeaderFocus(headerRef: { readonly current: HTMLElement | null }, trigger: string, changed: unknown) {
+  const inside = useRef(false)
+  const onFocus = () => {
+    inside.current = true
+  }
+  const onBlur = (e: FocusEvent) => {
+    const to = e.relatedTarget as Node | null
+    if (to) {
+      inside.current = !!headerRef.current?.contains(to)
+      return
+    }
+    const from = e.target as Element
+    setTimeout(() => {
+      if (from.isConnected && !headerRef.current?.contains(document.activeElement)) inside.current = false
+    })
+  }
+  useLayoutEffect(() => {
+    if (!inside.current) return
+    const active = document.activeElement
+    if (active && active !== document.body) return
+    headerRef.current?.querySelector<HTMLElement>(`button[aria-label="${trigger}"]`)?.focus({ preventScroll: true })
+  }, [headerRef, trigger, changed])
+  return { onFocus, onBlur }
+}
+
+/**
+ * 좁은 머리글 메뉴 패널의 "아래에 더 있음" 표시(#287 리뷰 M-2): 패널이 화면보다 길면 안에서 스크롤되는데, 항목 경계에서 딱 끝나면
+ * 더 있는 줄 모른다. 아래에 가려진 것이 있는 동안 패널 아래 끝을 흐리고 아래 화살표를 둔다(끝까지 내리면 사라진다)
+ */
+function useMoreBelow() {
+  const [el, setEl] = useState<HTMLElement | null>(null)
+  const [more, setMore] = useState(false)
+  const check = useCallback(() => {
+    if (el) setMore(el.scrollHeight - el.scrollTop - el.clientHeight > 1)
+  }, [el])
+  useLayoutEffect(() => {
+    if (!el) return
+    // ResizeObserver는 지켜보기 시작할 때 한 번 부르므로 처음 값도 여기서 정해진다
+    window.addEventListener('resize', check)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(check)
+    observer?.observe(el)
+    for (const child of Array.from(el.children)) observer?.observe(child)
+    return () => {
+      window.removeEventListener('resize', check)
+      observer?.disconnect()
+    }
+  }, [el, check])
+  return [setEl, check, more] as const
+}
+
+/**
  * 사이트 머리글(웹·데스크톱 앱 공통) 한 줄(52px): 서비스 이름 · 주 메뉴 · 테마 · 오디오 설정 · 로그인 또는 계정.
  * 그리기만 한다 — 로그인 상태·테마·오디오 설정 창·좁은 폭·앱 안인지는 Navigation이 넘긴다.
  * 좁은 머리글(compact)은 서비스 이름 · 메뉴 버튼이다: 주 메뉴·오디오 설정·테마·계정 항목(또는 로그인)을 버튼 아래 패널(kit Popover) 하나에 모은다.
@@ -105,6 +162,9 @@ export function SiteHeader({ account, plan, compact, nativeApp = false, theme, o
     setThemeWanted(false)
   }
   useReportHeight(headerRef)
+  // 바뀐 대신 선 버튼(parts), 넘나든 폭(compact) — 잃은 포커스를 그 폭의 버튼으로
+  const keepFocus = useKeepHeaderFocus(headerRef, compact ? '메뉴' : '테마', `${compact}${parts ? 1 : 0}`)
+  const [setMenuBody, onMenuScroll, menuMore] = useMoreBelow()
 
   // 메뉴 안의 링크·버튼을 고르면 닫는다 — 지금 화면으로 가는 링크는 경로가 바뀌지 않아도 닫힌다.
   // 닫히며 포커스는 메뉴 버튼으로 돌아간다(Popover). 오디오 설정 창은 그 버튼을 돌아올 자리로 기억한다.
@@ -136,7 +196,7 @@ export function SiteHeader({ account, plan, compact, nativeApp = false, theme, o
   )
 
   return (
-    <header ref={headerRef} className={cx(uiText, styles.header)} data-testid="app-header">
+    <header ref={headerRef} className={cx(uiText, styles.header)} data-testid="app-header" onFocus={keepFocus.onFocus} onBlur={keepFocus.onBlur}>
       <nav aria-label="주요 메뉴" className={styles.bar}>
         <Link to="/" className={cx(uiFocusRing, styles.brand)}>
           <span className={styles.mark} aria-hidden="true">
@@ -151,20 +211,13 @@ export function SiteHeader({ account, plan, compact, nativeApp = false, theme, o
           <div className={styles.actions}>
             {parts ? (
               <parts.SiteMenu open={menuOpen} onOpenChange={setMenuWanted} className={styles.menuPanel}>
-                <div className={styles.menuBody} onClick={onMenuClick}>
+                <div ref={setMenuBody} className={styles.menuBody} onClick={onMenuClick} onScroll={onMenuScroll}>
                   {navList}
                   <div className={styles.menuGroup}>
                     <button type="button" className={cx(uiFocusRing, styles.menuItem)} onClick={onOpenAudioSettings}>
                       <Icon name="settings" />
                       오디오 설정
                     </button>
-                    <div className={styles.menuTheme}>
-                      <span id={themeLabelId} className={styles.menuThemeLabel}>
-                        <Icon name={THEME_CHOICE_INFO[theme.preference].icon} />
-                        테마
-                      </span>
-                      <parts.ThemeChoices layout="segments" value={theme.preference} onChange={theme.onChange} aria-labelledby={themeLabelId} />
-                    </div>
                   </div>
                   <div className={styles.menuGroup}>
                     {account ? (
@@ -183,7 +236,20 @@ export function SiteHeader({ account, plan, compact, nativeApp = false, theme, o
                       signIn
                     )}
                   </div>
+                  {/* 테마는 맨 아래 — 로그인·계정 항목이 먼저 보인다(낮은 화면에서는 패널 안에서 내려 본다) */}
+                  <div className={cx(styles.menuGroup, styles.menuTheme)}>
+                    <span id={themeLabelId} className={styles.menuThemeLabel}>
+                      <Icon name={THEME_CHOICE_INFO[theme.preference].icon} />
+                      테마
+                    </span>
+                    <parts.ThemeChoices layout="segments" value={theme.preference} onChange={theme.onChange} aria-labelledby={themeLabelId} />
+                  </div>
                 </div>
+                {menuMore && (
+                  <div className={styles.menuMore} data-testid="menu-more" aria-hidden="true">
+                    <Icon name="back" className={styles.menuMoreIcon} />
+                  </div>
+                )}
               </parts.SiteMenu>
             ) : (
               // 메뉴 조각을 받기 전: 같은 모양의 버튼. 누른 것은 기억했다가 받는 대로 연다
