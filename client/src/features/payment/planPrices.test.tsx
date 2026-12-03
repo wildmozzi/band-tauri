@@ -33,6 +33,10 @@ describe('parsePlanPrices', () => {
     ['소수', body(2900.5)],
     ['NaN', body(Number.NaN)],
     ['가격 없음', body(null)],
+    // 유료 요금제의 0원은 잘못된 가격표다 — "₩0 결제하기"를 내놓지 않는다
+    ['유료 요금제가 0원', body(0)],
+    ['Pro가 0원', body(2900, 0)],
+    ['무료가 0원이 아님', { plans: { free: { price: 100 }, standard: { price: 2900 }, pro: { price: 6900 } } }],
   ])('%s → null (일부만 믿지 않는다)', (_name, value) => {
     expect(parsePlanPrices(value)).toBeNull()
   })
@@ -100,6 +104,24 @@ describe('usePlanPrices', () => {
     h.getPlans.mockResolvedValue(body())
     fireEvent.click(screen.getAllByRole('button', { name: 'retry' })[0])
     await waitFor(() => expect(states()).toEqual(['ready 2900/6900', 'ready 2900/6900']))
+  })
+
+  // 오프라인이면 TanStack Query가 요청을 멈춰 두어(paused) 끝없이 받는 중이 된다 — 바로 시도해 실패로 끝나야 안내와 다시 시도가 보인다
+  it('오프라인이어도 멈춰 두지 않고 시도한다 → 실패하면 failed, 다시 시도하면 받는다', async () => {
+    const offline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    window.dispatchEvent(new Event('offline'))
+    try {
+      h.getPlans.mockRejectedValue(new TypeError('Failed to fetch'))
+      show()
+      await waitFor(() => expect(states()).toEqual(['failed', 'failed']))
+      expect(h.getPlans).toHaveBeenCalled()
+      h.getPlans.mockResolvedValue(body())
+      fireEvent.click(screen.getAllByRole('button', { name: 'retry' })[0])
+      await waitFor(() => expect(states()).toEqual(['ready 2900/6900', 'ready 2900/6900']))
+    } finally {
+      offline.mockRestore()
+      window.dispatchEvent(new Event('online'))
+    }
   })
 
   it('다시 받게 하면 새 가격으로 바뀐다', async () => {

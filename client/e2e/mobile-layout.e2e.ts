@@ -1139,4 +1139,59 @@ test.describe('좁은 화면: 결제 주요 버튼을 진짜로 누른다 (UI �
     }
     expect(mock.api.callsTo('POST', '/api/payment/orders').map((c) => c.body)).toEqual(ways.map(() => ({ planType: 'standard' })))
   })
+
+  // 무료로 내리기 확인 창과 결과 안내(#288 리뷰 M-4): 누른 버튼은 카드 맨 아래에 있다 — 거절 이유도 결과 안내도 그 자리에서 보여야 한다
+  test('무료로 내리기: 확인 창이 화면 안에 들어오고, 거절 이유는 창 안에, 결과 안내는 보이는 곳에 뜨며 포커스가 안내로 간다', async ({ page, mock, hasTouch, consoleErrors }) => {
+    consoleErrors.allow(/status of 503.*\/api\/payment\/change-plan/)
+    mock.api.setSubscriptions(ALICE.id, 'pro')
+    const succeed = mock.api.handler('POST /api/payment/change-plan')
+    let fail = true
+    mock.api.on('POST /api/payment/change-plan', (call, route) =>
+      fail
+        ? route.fulfill({
+            status: 503,
+            headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ success: false, error: '결제 시스템을 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.' }),
+          })
+        : succeed(call, route),
+    )
+    await mock.loginAs(ALICE)
+    await page.setViewportSize(PHONES[0])
+    await page.goto('/pricing')
+    const proCard = page.getByRole('article', { name: 'Pro 플랜' })
+    await expect(proCard.getByRole('button', { name: '현재 플랜' })).toBeDisabled()
+
+    await tapOrPress(page, page.getByRole('button', { name: '무료로 시작하기' }), hasTouch)
+    const dialog = page.getByRole('dialog', { name: '무료 플랜으로 변경할까요?' })
+    await expect(dialog).toBeVisible()
+    // 창이 화면 폭 안에 있고, 누르는 것이 44px 이상이다
+    const box = (await dialog.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(PHONES[0].width)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+    for (const button of await dialog.getByRole('button').all()) {
+      const b = (await button.boundingBox())!
+      expect(Math.min(b.width, b.height), await button.innerText()).toBeGreaterThanOrEqual(44)
+    }
+
+    // 거절: 창이 닫히지 않고 그 안에 이유가 보인다
+    await tapOrPress(page, dialog.getByRole('button', { name: '무료 플랜으로 변경' }), hasTouch)
+    await expect(dialog.getByRole('alert')).toContainText('결제 시스템을 일시적으로 사용할 수 없습니다.')
+    await expect(dialog.getByRole('alert')).toBeInViewport()
+    await expect(dialog.getByRole('button', { name: '다시 시도' })).toBeInViewport()
+
+    // 다시 시도 → 결과 안내가 보이는 곳에 뜨고 포커스가 그리로 간다
+    fail = false
+    await tapOrPress(page, dialog.getByRole('button', { name: '다시 시도' }), hasTouch)
+    const done = page.getByRole('status').filter({ hasText: '지금 요금제는 무료 플랜입니다.' })
+    await expect(done).toBeInViewport()
+    await expect(dialog).toHaveCount(0)
+    expect(await done.evaluate((notice) => document.activeElement !== document.body && document.activeElement!.contains(notice))).toBe(true)
+    const close = done.getByRole('button', { name: '닫기' })
+    expect(Math.min(...Object.values(await close.evaluate((b) => ({ w: b.getBoundingClientRect().width, h: b.getBoundingClientRect().height }))))).toBeGreaterThanOrEqual(44)
+    await tapOrPress(page, close, hasTouch)
+    await expect(done).toHaveCount(0)
+    await expect(page.getByRole('article', { name: '무료 플랜' }).getByRole('button', { name: '현재 플랜' })).toBeDisabled()
+    expect(mock.api.callsTo('POST', '/api/payment/change-plan')).toHaveLength(2)
+  })
 })

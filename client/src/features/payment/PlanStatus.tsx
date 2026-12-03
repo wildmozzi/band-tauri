@@ -11,16 +11,20 @@ const PLAN_INFO = {
   pro: { name: 'Pro', badge: '프리미엄' },
 } satisfies Record<UserPlan, { name: string; badge: string }>
 
+/** 요금제를 모를 때(서버 답 전·답을 받지 못함) 요금제 이름 자리에 적는 글 — 무료로 적지 않는다 */
+const UNKNOWN = { loading: '요금제 확인 중', failed: '요금제 확인 안 됨' }
+
 /** 유료 요금제만 강조색으로 보인다 */
-const toneOf = (plan: UserPlan) => (plan === 'free' ? 'neutral' : 'accent')
+const toneOf = (plan: UserPlan | null) => (plan === null || plan === 'free' ? 'neutral' : 'accent')
 
 /**
  * 내 요금제 표시. compact는 머리글에 놓는 이름표(요금제 화면으로 가는 링크),
  * 기본은 요금제 이름과 한도를 적은 카드(홈).
  */
 export function PlanStatus({ compact = false }: { compact?: boolean }) {
-  const { userPlan, planLimits } = usePremium()
-  const plan = PLAN_INFO[userPlan]
+  const { userPlan, planStatus, planLimits } = usePremium()
+  const unknown = UNKNOWN[planStatus === 'failed' ? 'failed' : 'loading']
+  const plan = userPlan ? PLAN_INFO[userPlan] : { name: unknown, badge: '확인 필요' }
 
   if (compact) {
     return (
@@ -35,7 +39,7 @@ export function PlanStatus({ compact = false }: { compact?: boolean }) {
       <div className={styles.head}>
         <Tag tone={toneOf(userPlan)}>{plan.badge}</Tag>
         <h3 className={styles.name}>{plan.name}</h3>
-        {userPlan !== 'pro' && (
+        {userPlan !== null && userPlan !== 'pro' && (
           <Link to="/pricing" className={cx(uiFocusRing, styles.upgrade)}>
             업그레이드
           </Link>

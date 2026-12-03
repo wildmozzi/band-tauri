@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { Icon, Notice, Panel, Tag, UiButton, uiFocusRing, uiText } from '../../../shared/ui/kit'
 import { cx } from '../../../shared/ui/cx'
 import { MAX_PERFORMERS } from '../../../native/engineApi'
@@ -37,28 +37,48 @@ const STEPS = [
   { title: '언제든 변경 가능', lines: ['플랜 업그레이드/다운그레이드 자유', '기존 데이터 유지 보장'] },
 ]
 
-/** 무료로 내리기의 결과: 됐으면 안내, 안 됐으면 실패 이유(요금제는 그대로) */
+/** 무료로 내리기 요청 뒤의 안내: info = 서버가 무료라고 답함, warn = 아직 유료이거나 확인하지 못함 */
 export interface PlanChangeNotice {
-  ok: boolean
+  tone: 'info' | 'warn'
   message: string
 }
 
+/**
+ * 내 요금제를 아는 정도.
+ * guest = 로그인 전(현재 플랜 없음, 세 버튼 모두 켜짐) · ready = 서버가 답함(그 카드가 "현재 플랜"이고 꺼짐) ·
+ * loading·failed = 서버 답을 기다리는 중·받지 못함 — 현재 플랜을 표시하지 않고 세 버튼을 모두 끈다(이유는 버튼 아래)
+ */
+export type MyPlan =
+  | { status: 'guest' }
+  | { status: 'ready'; current: UserPlan }
+  | { status: 'loading' }
+  | { status: 'failed'; retry: () => void }
+
+/** 요금제를 몰라 버튼이 꺼져 있을 때 버튼 아래에 적는 이유 */
+const UNKNOWN_PLAN_REASON = { loading: '내 요금제를 확인하는 중입니다.', failed: '내 요금제를 확인하지 못했습니다.' }
+
 export interface PricingViewProps {
-  /** 지금 요금제 — 그 카드의 버튼은 "현재 플랜"이고 꺼진다. 로그인 전(null)에는 현재 플랜이 없어 세 버튼이 모두 켜진다 */
-  currentPlan: UserPlan | null
+  myPlan: MyPlan
   /** 서버 가격표 — 받는 중·못 받았을 때는 가격 자리에 줄표, 못 받았으면 다시 시도 안내 */
   prices: PlanPricesState
   onSelect: (plan: UserPlan) => void
-  /** 요금제를 바꾸는 중 — 요금제 버튼이 꺼진다 */
-  busy?: boolean
   planChange?: PlanChangeNotice | null
+  onDismissPlanChange?: () => void
 }
 
 /**
  * 요금제 화면의 모양: 소개, 유료 전용 기능이 없다는 안내, 요금제 카드 셋, 비교표, 자주 묻는 질문, 시작하기.
- * 그리기만 한다 — 버튼이 무엇을 하는지(로그인 화면·결제 화면·무료 변경)는 Pricing이 정한다.
+ * 요금제 변경 결과·가격표 실패·요금제 확인 실패 안내는 화면 아래에 떠 있다 — 휴대폰에서 누른 자리(카드 맨 아래)에서도 보이고, 카드를 밀지 않는다.
+ * 그리기만 한다 — 버튼이 무엇을 하는지(로그인 화면·결제 화면·무료로 내리기)는 Pricing이 정한다.
  */
-export function PricingView({ currentPlan, prices, onSelect, busy = false, planChange = null }: PricingViewProps) {
+export function PricingView({ myPlan, prices, onSelect, planChange = null, onDismissPlanChange }: PricingViewProps) {
+  const unknownReason = myPlan.status === 'loading' || myPlan.status === 'failed' ? UNKNOWN_PLAN_REASON[myPlan.status] : null
+  // 결과 안내가 뜨면 포커스를 그리로 옮긴다 — 확인 창이 닫히며 돌아갈 버튼이 꺼졌을 수 있다(body로 빠지지 않게)
+  const planChangeRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (planChange) planChangeRef.current?.focus()
+  }, [planChange])
+
   return (
     <div className={cx(uiText, styles.page)}>
       <header className={styles.hero}>
@@ -71,16 +91,25 @@ export function PricingView({ currentPlan, prices, onSelect, busy = false, planC
         {NO_PAID_ONLY_NOTICE}
       </Notice>
 
-      <div className={styles.planArea}>
-        {planChange && (
-          <Notice tone={planChange.ok ? 'info' : 'bad'} role={planChange.ok ? 'status' : 'alert'}>
-            {planChange.message}
-          </Notice>
-        )}
+      <div className={styles.plans} aria-busy={prices.status === 'loading' || myPlan.status === 'loading'}>
+        {PLAN_CARDS.map((plan) => (
+          <PlanCardView
+            key={plan.id}
+            plan={plan}
+            price={priceLabel(prices, plan.id)}
+            current={myPlan.status === 'ready' && myPlan.current === plan.id}
+            unavailable={unknownReason}
+            onSelect={onSelect}
+          />
+        ))}
+      </div>
+
+      <div className={styles.floating}>
         {prices.status === 'failed' && (
           <Notice
             tone="warn"
             role="alert"
+            className={styles.floatingNotice}
             actions={
               <UiButton touch size="sm" onClick={prices.retry}>
                 다시 시도
@@ -90,11 +119,36 @@ export function PricingView({ currentPlan, prices, onSelect, busy = false, planC
             요금제 가격을 불러오지 못했습니다.
           </Notice>
         )}
-        <div className={styles.plans} aria-busy={prices.status === 'loading'}>
-          {PLAN_CARDS.map((plan) => (
-            <PlanCardView key={plan.id} plan={plan} price={priceLabel(prices, plan.id)} current={currentPlan === plan.id} disabled={busy} onSelect={onSelect} />
-          ))}
-        </div>
+        {myPlan.status === 'failed' && (
+          <Notice
+            tone="warn"
+            role="alert"
+            className={styles.floatingNotice}
+            actions={
+              <UiButton touch size="sm" onClick={myPlan.retry}>
+                다시 확인
+              </UiButton>
+            }
+          >
+            내 요금제를 확인하지 못해 요금제를 바꿀 수 없습니다.
+          </Notice>
+        )}
+        {planChange && (
+          <div ref={planChangeRef} tabIndex={-1} className={cx(uiFocusRing, styles.floatingFocus)}>
+            <Notice
+              tone={planChange.tone}
+              role={planChange.tone === 'info' ? 'status' : 'alert'}
+              className={styles.floatingNotice}
+              actions={
+                <UiButton touch size="sm" onClick={onDismissPlanChange}>
+                  닫기
+                </UiButton>
+              }
+            >
+              {planChange.message}
+            </Notice>
+          </div>
+        )}
       </div>
 
       <Comparison />
@@ -136,11 +190,12 @@ interface PlanCardViewProps {
   /** 보이는 월 가격 */
   price: string
   current: boolean
-  disabled: boolean
+  /** 지금은 고를 수 없는 이유(내 요금제를 모름) — 버튼이 꺼지고 버튼 아래에 이 글이 보인다 */
+  unavailable: string | null
   onSelect: (plan: UserPlan) => void
 }
 
-function PlanCardView({ plan, price, current, disabled, onSelect }: PlanCardViewProps) {
+function PlanCardView({ plan, price, current, unavailable, onSelect }: PlanCardViewProps) {
   const titleId = useId()
   return (
     <Panel as="article" aria-labelledby={titleId} className={cx(styles.card, current && styles.current)}>
@@ -170,10 +225,10 @@ function PlanCardView({ plan, price, current, disabled, onSelect }: PlanCardView
       </div>
 
       <div className={styles.cardFoot}>
-        <UiButton touch variant={current ? 'secondary' : 'primary'} className={styles.select} disabled={current || disabled} onClick={() => onSelect(plan.id)}>
+        <UiButton touch variant={current ? 'secondary' : 'primary'} className={styles.select} disabled={current || unavailable !== null} onClick={() => onSelect(plan.id)}>
           {current ? '현재 플랜' : plan.start}
         </UiButton>
-        <p className={styles.note}>{plan.note}</p>
+        <p className={styles.note}>{unavailable ?? plan.note}</p>
       </div>
     </Panel>
   )

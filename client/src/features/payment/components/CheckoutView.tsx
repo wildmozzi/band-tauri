@@ -39,29 +39,27 @@ export function CheckoutFrame({ children }: { children: ReactNode }) {
 }
 
 /**
- * 가격표를 아직 못 받아 결제를 시작할 수 없을 때 결제 화면 자리에 놓는 안내: 받는 중이거나, 못 받았으면(onRetry) 다시 시도 · 요금제로 돌아가기.
- * 금액을 모르는 채로는 결제 버튼을 보이지 않는다.
+ * 결제를 시작할 수 없을 때 결제 화면 자리에 놓는 안내 — 가격표나 내 요금제를 받는 중이거나(onRetry 없음), 받지 못했다(onRetry).
+ * 금액·요금제를 모르는 채로는 결제 버튼을 보이지 않는다. 어느 경우든 요금제 화면으로 나갈 수 있다(받는 중이 길어져도 갇히지 않게).
  */
-export function CheckoutUnavailable({ onRetry }: { onRetry?: () => void }) {
+export function CheckoutUnavailable({ children, onRetry }: { children: ReactNode; onRetry?: () => void }) {
   return (
     <CheckoutFrame>
-      {onRetry ? (
-        <div className={styles.unavailable}>
-          <Notice tone="bad" role="alert">
-            요금제 가격을 불러오지 못해 결제를 진행할 수 없습니다.
-          </Notice>
-          <div className={styles.unavailableActions}>
+      <div className={styles.unavailable}>
+        <Notice tone={onRetry ? 'bad' : 'info'} role={onRetry ? 'alert' : 'status'}>
+          {children}
+        </Notice>
+        <div className={styles.unavailableActions}>
+          {onRetry && (
             <UiButton touch variant="primary" onClick={onRetry}>
               다시 시도
             </UiButton>
-            <Link to="/pricing" className={uiButtonClass({ touch: true })}>
-              요금제로 돌아가기
-            </Link>
-          </div>
+          )}
+          <Link to="/pricing" className={uiButtonClass({ touch: true })}>
+            요금제로 돌아가기
+          </Link>
         </div>
-      ) : (
-        <Notice role="status">요금제 정보를 불러오는 중...</Notice>
-      )}
+      </div>
     </CheckoutFrame>
   )
 }

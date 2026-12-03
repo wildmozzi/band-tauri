@@ -10,17 +10,18 @@ interface PremiumProviderProps {
 export function PremiumProvider({ children }: PremiumProviderProps) {
   const { user } = useAuth()
   // 요금제는 서버가 정한다 — 여기에는 요금제를 직접 바꾸는 함수가 없다(useUserPlan)
-  const { userPlan, refreshPlan, downgradeToFree } = useUserPlan(user?.id ?? null)
+  const { userPlan, planStatus, refreshPlan, downgradeToFree } = useUserPlan(user?.id ?? null)
   const [premiumModal, setPremiumModal] = useState({
     isOpen: false,
     feature: '',
     requiredPlan: 'standard' as 'standard' | 'pro'
   })
 
-  const planLimits = PLAN_LIMITS[userPlan]
+  // 한도는 세 요금제가 같다 — 요금제를 모를 때는 무료의 한도를 보인다
+  const planLimits = PLAN_LIMITS[userPlan ?? 'free']
 
   const checkFeatureAccess = (_feature: string, requiredPlan: 'standard' | 'pro'): boolean => {
-    if (userPlan === 'free') return false
+    if (userPlan === null || userPlan === 'free') return false
     if (requiredPlan === 'standard') return userPlan === 'standard' || userPlan === 'pro'
     if (requiredPlan === 'pro') return userPlan === 'pro'
     return false
@@ -49,6 +50,7 @@ export function PremiumProvider({ children }: PremiumProviderProps) {
   return (
     <PremiumContext.Provider value={{
       userPlan,
+      planStatus,
       refreshPlan,
       downgradeToFree,
       planLimits,

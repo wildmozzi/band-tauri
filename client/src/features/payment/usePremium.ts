@@ -32,7 +32,9 @@ export const PLAN_LIMITS: Record<UserPlan, FeatureLimit> = {
 }
 
 export interface PremiumContextType {
-  userPlan: UserPlan
+  /** 지금 요금제. 로그인 사용자의 요금제를 아직 모르면 null(planStatus가 loading·failed) */
+  userPlan: UserPlanState['userPlan']
+  planStatus: UserPlanState['planStatus']
   /** 서버에 요금제를 다시 묻는다(결제 완료 뒤) */
   refreshPlan: UserPlanState['refreshPlan']
   /** 서버에서 구독을 해지해 무료로 내린다 */

@@ -6,6 +6,7 @@ import { paymentApi } from './paymentApi'
 import { SERVICE_NAME } from '../../shared/lib/brand'
 import { isPaidPlan, PLAN_NAMES } from './plans'
 import { usePlanPrices, useRefreshPlanPrices } from './planPrices'
+import { usePremium } from './usePremium'
 import { CheckoutFrame, CheckoutUnavailable, CheckoutView, type CheckoutPlan } from './components/CheckoutView'
 
 /** 로그인 확인 중에도 결제 화면 배치를 유지한다 */
@@ -15,6 +16,7 @@ export function Payment() {
   const { user, gate } = useRequireAuth({ wrapChecking: inPaymentPage })
   const [searchParams] = useSearchParams()
 
+  const { planStatus, refreshPlan } = usePremium()
   const prices = usePlanPrices()
   const refreshPrices = useRefreshPlanPrices()
 
@@ -32,9 +34,16 @@ export function Payment() {
   // 로그인 상태로 결제 URL을 직접 열었을 때 결제 화면에 도달하지 못한다 (P3-12 ⑩, 공통 가드 P3-10f)
   if (gate) return gate
 
+  // 내 요금제를 서버에서 받기 전에는 결제를 시작하지 않는다 — 이미 유료인 사용자가 답을 기다리는 사이 또 결제하지 않게
+  if (planStatus === 'loading') return <CheckoutUnavailable>내 요금제를 확인하는 중...</CheckoutUnavailable>
+  if (planStatus === 'failed') {
+    return <CheckoutUnavailable onRetry={() => void refreshPlan()}>내 요금제를 확인하지 못해 결제를 진행할 수 없습니다.</CheckoutUnavailable>
+  }
+
   // 금액은 서버 가격표로만 보인다 — 받기 전에는 결제 버튼을 내놓지 않는다
-  if (prices.status !== 'ready') {
-    return <CheckoutUnavailable onRetry={prices.status === 'failed' ? prices.retry : undefined} />
+  if (prices.status === 'loading') return <CheckoutUnavailable>요금제 정보를 불러오는 중...</CheckoutUnavailable>
+  if (prices.status === 'failed') {
+    return <CheckoutUnavailable onRetry={prices.retry}>요금제 가격을 불러오지 못해 결제를 진행할 수 없습니다.</CheckoutUnavailable>
   }
 
   const plan: CheckoutPlan = { id: planType, name: PLAN_NAMES[planType], price: prices.prices[planType], period: '월' }

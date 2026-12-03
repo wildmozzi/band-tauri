@@ -9,7 +9,7 @@ import type { PaymentResponse } from './paymentApi'
 
 const h = vi.hoisted(() => ({
   auth: { user: { id: 'u1' } as { id: string } | null, loading: false },
-  refreshPlan: vi.fn(async () => {}),
+  refreshPlan: vi.fn(async () => true),
   confirmPayment: vi.fn<(p: unknown) => Promise<PaymentResponse>>(),
   getOrderStatus: vi.fn<(id: string) => Promise<OrderStatusResult>>(),
 }))
@@ -45,7 +45,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   localStorage.clear()
   h.auth = { user: { id: 'u1' }, loading: false }
-  h.refreshPlan.mockClear()
+  h.refreshPlan.mockReset().mockResolvedValue(true)
   h.confirmPayment.mockReset()
   h.getOrderStatus.mockReset()
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -103,6 +103,52 @@ describe('PaymentSuccess', () => {
     expect(h.confirmPayment.mock.calls[0][0]).toMatchObject({ amount: 3300 })
     expect(screen.getByText('₩3,300/월')).toBeTruthy()
     expect(screen.queryByText('₩2,900/월')).toBeNull()
+  })
+
+  // 예전에는 조회 경로에서도 주소의 amount를 그대로 보였다(amount=1 → "결제 금액 ₩1/월"). 조회 경로는 서버가 금액을 대조하지 않는다
+  it('조회로 완료된 결제는 서버 주문의 금액을 보인다 — 주소의 금액이 아니다', async () => {
+    h.confirmPayment.mockResolvedValue({ success: false, httpStatus: 503 })
+    h.getOrderStatus.mockResolvedValue({ httpStatus: 200, status: 'paid', amount: 2900 })
+    show('?paymentKey=pk_1&orderId=order_1&amount=1&planType=standard')
+    await act(async () => {})
+    await flush()
+    expect(heading('결제가 완료되었습니다!')).toBeTruthy()
+    expect(screen.getByText('₩2,900/월')).toBeTruthy()
+    expect(screen.queryByText('₩1/월')).toBeNull()
+  })
+
+  it('조회 응답에 금액이 없으면 결제 금액 줄을 보이지 않는다(주소의 값으로 채우지 않는다)', async () => {
+    h.confirmPayment.mockResolvedValue({ success: false, httpStatus: 503 })
+    h.getOrderStatus.mockResolvedValue({ httpStatus: 200, status: 'paid' })
+    show('?paymentKey=pk_1&orderId=order_1&amount=1&planType=standard')
+    await act(async () => {})
+    await flush()
+    expect(heading('결제가 완료되었습니다!')).toBeTruthy()
+    expect(screen.queryByText('결제 금액')).toBeNull()
+    expect(document.body.textContent).not.toContain('₩1')
+  })
+
+  // 결제 직후 구독 조회가 실패하면: 결제는 됐다고 알리고 요금제 표시를 다시 받게 한다(조용히 넘어가지 않는다)
+  it('결제는 됐는데 요금제를 다시 받지 못하면 그 사실과 다시 시도를 보이고, 누르면 다시 묻는다. 받으면 안내가 사라진다', async () => {
+    h.confirmPayment.mockResolvedValue({ success: true, httpStatus: 200 })
+    h.refreshPlan.mockResolvedValue(false)
+    show()
+    await act(async () => {})
+    expect(heading('결제가 완료되었습니다!')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('결제는 완료됐습니다. 화면의 요금제 표시를 새로 고치지 못했습니다.')
+    h.refreshPlan.mockResolvedValue(true)
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '다시 시도' })))
+    expect(h.refreshPlan).toHaveBeenCalledTimes(2)
+    expect(h.confirmPayment).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('요금제를 다시 받으면 완료 화면에 경고가 없다', async () => {
+    h.confirmPayment.mockResolvedValue({ success: true, httpStatus: 200 })
+    show()
+    await act(async () => {})
+    expect(heading('결제가 완료되었습니다!')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it.each(['constructor', 'toString', '__proto__', 'free'])('planType=%s 는 결제 정보로 치지 않는다 — 승인을 보내지 않는다', (plan) => {

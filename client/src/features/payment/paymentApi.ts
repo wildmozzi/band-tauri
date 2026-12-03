@@ -59,9 +59,9 @@ export interface UserSubscription {
   error?: string
 }
 
-/** 무료로 내리기의 답: 성공이면 서버가 정한 요금제 */
+/** 무료로 내리기 요청의 답: 받아들여졌는지만. 지금 요금제는 구독 조회로 다시 확인한다(응답의 newPlan은 서버가 고정 값으로 답한다) */
 export type PlanChangeResponse =
-  | { success: true; newPlan: UserPlan }
+  | { success: true }
   | { success: false; error: string }
 
 /** 응답 본문 JSON (본문이 JSON이 아니면 빈 객체 — 프록시 오류 페이지 등) */
@@ -104,10 +104,11 @@ class PaymentApi {
         headers: await authHeaders(),
       })
       const data = await jsonOrEmpty(response)
-      const order = data.order as { status?: OrderStatus } | undefined
+      const order = data.order as { status?: OrderStatus; amount?: unknown } | undefined
       return {
         httpStatus: response.status,
         status: response.ok ? order?.status : undefined,
+        amount: response.ok && typeof order?.amount === 'number' && Number.isInteger(order.amount) ? order.amount : undefined,
         error: typeof data.error === 'string' ? data.error : undefined,
       }
     } catch {
@@ -144,33 +145,6 @@ class PaymentApi {
     }
   }
 
-  // 결제 취소
-  async cancelPayment(paymentKey: string, userId: string, cancelReason?: string): Promise<PaymentResponse> {
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/payment/cancel`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(await authHeaders()),
-        },
-        body: JSON.stringify({
-          paymentKey,
-          userId,
-          cancelReason
-        }),
-      })
-
-      const data = await response.json()
-      return data
-    } catch (error) {
-      console.error('Payment cancellation failed:', error)
-      return {
-        success: false,
-        error: '결제 취소 요청에 실패했습니다.'
-      }
-    }
-  }
-
   // 내 구독 정보 조회 (누구의 구독인지는 서버가 토큰으로 정한다)
   async getUserSubscription(): Promise<UserSubscription> {
     try {
@@ -191,7 +165,7 @@ class PaymentApi {
     }
   }
 
-  // 무료 플랜으로 변경 = 구독 해지. 유료 플랜은 결제(confirm)로만 바뀐다 — 서버가 답한 요금제를 돌려준다
+  // 무료 플랜으로 변경 = 구독 해지 요청. 유료 플랜은 결제(confirm)로만 바뀐다
   async downgradeToFree(): Promise<PlanChangeResponse> {
     try {
       const response = await fetch(`${API_BASE_URL}/api/payment/change-plan`, {
@@ -203,10 +177,10 @@ class PaymentApi {
         body: JSON.stringify({ newPlan: 'free' }),
       })
       const data = await jsonOrEmpty(response)
-      if (!response.ok || data.success !== true || !isUserPlan(data.newPlan)) {
+      if (!response.ok || data.success !== true) {
         return { success: false, error: typeof data.error === 'string' ? data.error : '플랜 변경에 실패했습니다. 잠시 후 다시 시도해 주세요.' }
       }
-      return { success: true, newPlan: data.newPlan }
+      return { success: true }
     } catch (error) {
       console.error('Plan change failed:', error)
       return {

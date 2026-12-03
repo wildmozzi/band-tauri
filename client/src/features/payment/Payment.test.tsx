@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import type { CreateOrderResponse } from './paymentApi'
 import type { PlanPricesState } from './planPrices'
+import type { PlanStatus } from './useUserPlan'
 
 const h = vi.hoisted(() => ({
   user: { id: 'u1', email: 'doyun@example.com' } as { id: string; email?: string } | null,
@@ -13,6 +14,8 @@ const h = vi.hoisted(() => ({
   requestPayment: vi.fn<(req: unknown) => Promise<void>>(),
   prices: { status: 'loading' } as PlanPricesState,
   refreshPrices: vi.fn(),
+  planStatus: 'ready' as PlanStatus,
+  refreshPlan: vi.fn(async () => true),
 }))
 vi.mock('../auth', () => ({
   useRequireAuth: () => (h.user ? { user: h.user, gate: null } : { user: null, gate: <p>로그인 확인 중</p> }),
@@ -24,6 +27,7 @@ vi.mock('./planPrices', async (original) => ({
   usePlanPrices: () => h.prices,
   useRefreshPlanPrices: () => h.refreshPrices,
 }))
+vi.mock('./usePremium', () => ({ usePremium: () => ({ planStatus: h.planStatus, refreshPlan: h.refreshPlan }) }))
 vi.mock('./tossPayments', () => ({ tossPaymentsService: { requestPayment: h.requestPayment } }))
 
 import { SERVICE_NAME } from '../../shared/lib/brand'
@@ -58,6 +62,8 @@ beforeEach(() => {
   h.requestPayment.mockReset().mockResolvedValue()
   h.prices = { status: 'ready', prices: { free: 0, standard: 2900, pro: 6900 } }
   h.refreshPrices.mockReset()
+  h.planStatus = 'ready'
+  h.refreshPlan.mockClear()
   alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
@@ -121,12 +127,35 @@ describe('Payment 결제 버튼 → 주문·결제창', () => {
     expect(payButton().disabled).toBe(false)
   })
 
-  it('가격표를 받는 중이면 결제 버튼 없이 받는 중 안내만 보인다', () => {
+  it('가격표를 받는 중이면 결제 버튼 없이 받는 중 안내와 요금제로 돌아가기만 보인다(받는 중이 길어져도 갇히지 않는다)', () => {
     h.prices = { status: 'loading' }
     show('/payment?plan=standard')
     expect(screen.getByRole('status').textContent).toContain('요금제 정보를 불러오는 중')
-    expect(screen.queryByRole('button', { name: /결제하기/ })).toBeNull()
+    expect(screen.queryByRole('button')).toBeNull()
     expect(document.body.textContent).not.toContain('₩')
+    fireEvent.click(screen.getByRole('link', { name: '요금제로 돌아가기' }))
+    expect(where()).toBe('/pricing')
+  })
+
+  // 이미 유료인 사용자가 서버 답을 기다리는 사이(또는 답을 못 받았을 때) 같은 요금제를 또 결제하지 않게
+  it('내 요금제를 확인하는 중이면 결제 버튼 없이 안내와 요금제로 돌아가기만 보인다', () => {
+    h.planStatus = 'loading'
+    show('/payment?plan=pro')
+    expect(screen.getByRole('status').textContent).toContain('내 요금제를 확인하는 중')
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.getByRole('link', { name: '요금제로 돌아가기' }).getAttribute('href')).toBe('/pricing')
+  })
+
+  it('내 요금제를 확인하지 못했으면 결제 버튼 없이 안내 · 다시 시도(서버에 다시 묻는다) · 요금제로 돌아가기', () => {
+    h.planStatus = 'failed'
+    show('/payment?plan=pro')
+    expect(screen.getByRole('alert').textContent).toContain('내 요금제를 확인하지 못해 결제를 진행할 수 없습니다.')
+    expect(screen.queryByRole('button', { name: /결제하기/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(h.refreshPlan).toHaveBeenCalledTimes(1)
+    expect(h.createOrder).not.toHaveBeenCalled()
+    expect(screen.getByRole('link', { name: '요금제로 돌아가기' }).getAttribute('href')).toBe('/pricing')
   })
 
   it('가격표를 못 받으면 결제 버튼 없이 안내 · 다시 시도 · 요금제로 돌아가기', () => {

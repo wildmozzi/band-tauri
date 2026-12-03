@@ -16,9 +16,11 @@ export type PlanPricesState =
   | { status: 'ready'; prices: PlanPrices }
   | { status: 'failed'; retry: () => void }
 
-const isPrice = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0
+/** 무료는 0원, 유료는 1원 이상의 정수여야 가격으로 친다 — 유료 요금제의 0원은 잘못된 가격표다("₩0 결제하기"를 내놓지 않는다) */
+const isPriceOf = (plan: UserPlan, value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && (plan === 'free' ? value === 0 : value > 0)
 
-/** GET /plans 응답에서 가격만 꺼낸다. 요금제가 하나라도 빠졌거나 값이 금액이 아니면 null(일부만 믿지 않는다) */
+/** GET /plans 응답에서 가격만 꺼낸다. 요금제가 하나라도 빠졌거나 값이 그 요금제의 금액이 아니면 null(일부만 믿지 않는다) */
 export function parsePlanPrices(body: unknown): PlanPrices | null {
   const plans = (body as { plans?: unknown } | null)?.plans
   if (!plans || typeof plans !== 'object') return null
@@ -26,7 +28,7 @@ export function parsePlanPrices(body: unknown): PlanPrices | null {
   for (const plan of USER_PLANS) {
     const entry = Object.prototype.hasOwnProperty.call(plans, plan) ? (plans as Record<UserPlan, unknown>)[plan] : null
     const price = (entry as { price?: unknown } | null)?.price
-    if (!isPrice(price)) return null
+    if (!isPriceOf(plan, price)) return null
     prices[plan] = price
   }
   return prices
@@ -56,6 +58,8 @@ export function usePlanPrices(): PlanPricesState {
     queryKey: PLAN_PRICES_QUERY_KEY,
     queryFn: fetchPlanPrices,
     staleTime: 5 * 60_000,
+    // 오프라인이어도 멈춰 두지 않고 바로 시도한다 — 실패로 끝나야 안내와 다시 시도가 보인다(멈춰 두면 끝없이 받는 중)
+    networkMode: 'always',
   })
   if (query.data) return { status: 'ready', prices: query.data }
   if (query.isError) return { status: 'failed', retry: () => void query.refetch() }

@@ -6,7 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
 const h = vi.hoisted(() => ({
   user: null as Record<string, unknown> | null,
-  plan: 'free',
+  plan: 'free' as string | null,
   save: vi.fn<(v: unknown) => Promise<void>>(),
   saving: false,
   upload: vi.fn<(f: File) => Promise<string>>(),
@@ -22,6 +22,7 @@ vi.mock('../auth', () => ({
 }))
 vi.mock('../payment', async () => ({
   ...(await vi.importActual<typeof import('../payment/planFeatures')>('../payment/planFeatures')),
+  ...(await vi.importActual<typeof import('../payment/plans')>('../payment/plans')),
   usePremium: () => ({ userPlan: h.plan }),
 }))
 vi.mock('../../shared/lib/supabaseClient', () => ({ isSupabaseConfigured: () => true }))
@@ -313,6 +314,19 @@ describe('요금제', () => {
     expect(panel.queryByRole('heading', { name: '구독 정보' })).toBeNull()
     expect(panel.getAllByRole('link')).toHaveLength(1)
     fireEvent.click(panel.getByRole('link', { name: '요금제 업그레이드' }))
+    expect(where()).toBe('/pricing')
+  })
+
+  // 서버 답을 받지 못했으면 '무료 플랜'이라고 적지 않는다
+  it('요금제를 모르면: "확인 안 됨"과 요금제 보기 링크만 있다', () => {
+    h.plan = null
+    show('/profile?tab=plan')
+    const panel = within(screen.getByRole('tabpanel'))
+    expect(panel.getByText('확인 안 됨')).toBeTruthy()
+    expect(panel.getByText(/^지금 요금제를 확인하지 못했습니다./)).toBeTruthy()
+    expect(panel.queryByText(/이용 중입니다/)).toBeNull()
+    expect(panel.queryByRole('heading', { name: '구독 정보' })).toBeNull()
+    fireEvent.click(panel.getByRole('link', { name: '요금제 보기' }))
     expect(where()).toBe('/pricing')
   })
 

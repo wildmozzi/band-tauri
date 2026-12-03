@@ -80,7 +80,7 @@ describe('backoff', () => {
 describe('runPaymentFlow', () => {
   it('confirm 200 → paid without polling', async () => {
     const h = harness({})
-    expect(await runPaymentFlow(PARAMS, h.deps)).toEqual({ kind: 'paid', planType: 'pro' })
+    expect(await runPaymentFlow(PARAMS, h.deps)).toEqual({ kind: 'paid', planType: 'pro', amount: 6900 })
     expect(h.statusCalls).toEqual([])
     expect(h.checkingCount()).toBe(0)
   })
@@ -103,7 +103,7 @@ describe('runPaymentFlow', () => {
       ],
     })
     const r = await runPaymentFlow(PARAMS, h.deps)
-    expect(r).toEqual({ kind: 'paid', planType: 'pro' })
+    expect(r).toEqual({ kind: 'paid', planType: 'pro', amount: null })
     expect(h.checkingCount()).toBe(1)
     expect(h.sleeps).toEqual(POLL_DELAYS_MS.slice(0, 5))
     expect(h.statusCalls.every(id => id === PARAMS.orderId)).toBe(true)
@@ -129,11 +129,17 @@ describe('runPaymentFlow', () => {
     expect(h.checkingCount()).toBe(1)
   })
 
+  // 조회 경로는 서버가 요청 금액을 대조하지 않는다 — 금액은 서버 주문의 값만 쓰고, 없으면 모른다(null). 주소에서 온 값(PARAMS.amount)을 쓰지 않는다
+  it('503 → poll paid: amount is the server order amount, not the request amount', async () => {
+    const h = harness({ confirm: [{ httpStatus: 503, success: false }], statuses: [{ httpStatus: 200, status: 'paid', amount: 2900 }] })
+    expect(await runPaymentFlow({ ...PARAMS, amount: 1 }, h.deps)).toEqual({ kind: 'paid', planType: 'pro', amount: 2900 })
+  })
+
   it('reload while checking: restores and polls without re-sending confirm', async () => {
     const storage = new MemoryStorage()
     storage.setItem(CHECKING_STORAGE_KEY, JSON.stringify({ ...PARAMS, startedAt: T0 }))
     const h = harness({ storage, statuses: [{ httpStatus: 200, status: 'processing' }, { httpStatus: 200, status: 'paid' }] })
-    expect(await runPaymentFlow(PARAMS, h.deps)).toEqual({ kind: 'paid', planType: 'pro' })
+    expect(await runPaymentFlow(PARAMS, h.deps)).toEqual({ kind: 'paid', planType: 'pro', amount: null })
     expect(h.confirms).toHaveLength(0)
     expect(h.checkingCount()).toBe(1)
     expect(storage.getItem(CHECKING_STORAGE_KEY)).toBeNull()
@@ -180,7 +186,7 @@ describe('pollOrder final states', () => {
       confirm: [{ httpStatus: 200, success: true }],
       statuses: [{ httpStatus: 200, status: 'created' }],
     })
-    expect(await pollOrder({ ...PARAMS, startedAt: T0 }, h.deps)).toEqual({ kind: 'paid', planType: 'pro' })
+    expect(await pollOrder({ ...PARAMS, startedAt: T0 }, h.deps)).toEqual({ kind: 'paid', planType: 'pro', amount: 6900 })
     expect(h.confirms).toEqual([PARAMS])
   })
 

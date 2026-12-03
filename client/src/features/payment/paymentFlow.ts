@@ -8,7 +8,7 @@
  * 3) 그 밖의 실패(400·404·409·410 등)는 확정 실패
  */
 
-import type { PaidPlan } from './plans'
+import { isPaidPlan, type PaidPlan } from './plans'
 
 /** 서버 주문 상태 (server/src/services/paymentOrderService.ts의 OrderStatus와 같다) */
 export type OrderStatus = 'created' | 'processing' | 'paid' | 'failed' | 'cancelled' | 'expired'
@@ -31,6 +31,8 @@ export interface OrderStatusResult {
   /** HTTP 상태. 응답을 못 받았으면 0 */
   httpStatus: number
   status?: OrderStatus
+  /** 서버 주문의 금액(조회 응답에 있을 때) */
+  amount?: number
   error?: string
 }
 
@@ -54,7 +56,8 @@ export interface PaymentFlowDeps {
 }
 
 export type PaymentFlowResult =
-  | { kind: 'paid'; planType: PaidPlan }
+  /** amount = 서버가 확인한 결제 금액. 승인 경로는 서버가 주문과 대조한 요청 금액, 조회 경로는 서버 주문의 금액(응답에 없으면 null — 주소의 값을 믿지 않는다) */
+  | { kind: 'paid'; planType: PaidPlan; amount: number | null }
   | { kind: 'failed'; error: string }
   /** 확인 시간 초과 — 결제는 서버 재조정 작업이 마무리한다. 다시 확인 가능 */
   | { kind: 'timeout' }
@@ -94,8 +97,7 @@ export function loadChecking(storage: KeyValueStorage | null | undefined, now: n
     const raw = storage.getItem(CHECKING_STORAGE_KEY)
     if (!raw) return null
     const s = JSON.parse(raw) as Partial<CheckingState>
-    if (typeof s.orderId !== 'string' || typeof s.paymentKey !== 'string' || typeof s.amount !== 'number' ||
-      (s.planType !== 'standard' && s.planType !== 'pro')) return null
+    if (typeof s.orderId !== 'string' || typeof s.paymentKey !== 'string' || typeof s.amount !== 'number' || !isPaidPlan(s.planType)) return null
     const startedAt = Number(s.startedAt) || 0
     if (now - startedAt > CHECKING_STATE_MAX_AGE_MS) {
       clearChecking(storage)
@@ -138,7 +140,7 @@ export async function runPaymentFlow(params: ConfirmParams, deps: PaymentFlowDep
   const r = await deps.confirm(pickParams(params))
   if (r.success) {
     clearChecking(deps.storage)
-    return { kind: 'paid', planType: params.planType }
+    return { kind: 'paid', planType: params.planType, amount: params.amount }
   }
   if (isUncertainConfirm(r.httpStatus)) {
     const state: CheckingState = { ...pickParams(params), startedAt: deps.now() }
@@ -182,7 +184,7 @@ export async function pollOrder(state: CheckingState, deps: PaymentFlowDeps): Pr
     switch (s.status) {
       case 'paid':
         clearChecking(deps.storage)
-        return { kind: 'paid', planType: state.planType }
+        return { kind: 'paid', planType: state.planType, amount: s.amount ?? null }
       case 'failed':
       case 'cancelled':
       case 'expired':
@@ -195,7 +197,7 @@ export async function pollOrder(state: CheckingState, deps: PaymentFlowDeps): Pr
         const c = await deps.confirm(pickParams(state))
         if (c.success) {
           clearChecking(deps.storage)
-          return { kind: 'paid', planType: state.planType }
+          return { kind: 'paid', planType: state.planType, amount: state.amount }
         }
         if (c.httpStatus === 401 || c.httpStatus === 403) return { kind: 'unauthorized' }
         if (!isUncertainConfirm(c.httpStatus)) {

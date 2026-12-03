@@ -26,8 +26,8 @@ const PLAN_NAMES: Record<Plan, string> = { free: '무료 플랜', standard: 'Sta
 export class FakeApi {
   readonly calls: ApiCall[] = []
   private handlers = new Map<string, ApiHandler>()
-  /** 사용자별 요금제(서버 DB 역할). 없으면 무료 */
-  private plans = new Map<string, Plan>()
+  /** 사용자별 활성 구독(서버 DB 역할, 맨 뒤가 가장 새것). 없으면 무료. 실제 서버처럼 한 사용자에게 여럿일 수 있다(Standard → Pro로 올린 사용자) */
+  private subscriptions = new Map<string, Array<'standard' | 'pro'>>()
   private prices = { ...PLAN_PRICES }
 
   constructor(private readonly violations: Violations, private readonly db: MemoryPostgrest) {
@@ -80,16 +80,17 @@ export class FakeApi {
     )
     this.on('GET /api/payment/subscription', (call, route) =>
       call.userId
-        ? fulfillJson(route, 200, { success: true, user: { id: call.userId, planType: this.plans.get(call.userId) ?? 'free' } })
+        ? fulfillJson(route, 200, { success: true, user: { id: call.userId, planType: this.subscriptions.get(call.userId)?.at(-1) ?? 'free' } })
         : fulfillJson(route, 401, { success: false, error: '로그인이 필요합니다.' }),
     )
-    // 무료로 내리기(구독 해지): 토큰의 사용자만 바꾼다. 유료로는 못 바꾼다(server/src/routes/payment.ts)
+    // 무료로 내리기(구독 해지): 토큰의 사용자만 바꾼다. 유료로는 못 바꾼다(server/src/routes/payment.ts).
+    // 실제 서버와 같게 가장 새 활성 구독 하나만 해지하고, 남은 구독이 있어도 newPlan: 'free'로 답한다
     this.on('POST /api/payment/change-plan', (call, route) => {
       if (!call.userId) return fulfillJson(route, 401, { success: false, error: '로그인이 필요합니다.' })
       if ((call.body as { newPlan?: string } | undefined)?.newPlan !== 'free') {
         return fulfillJson(route, 403, { success: false, error: '유료 플랜은 결제를 통해서만 변경할 수 있습니다.' })
       }
-      this.plans.set(call.userId, 'free')
+      this.subscriptions.get(call.userId)?.pop()
       return fulfillJson(route, 200, { success: true, message: '플랜이 변경되었습니다.', newPlan: 'free' })
     })
     this.on('POST /api/payment/orders', (call, route) => {
@@ -116,9 +117,9 @@ export class FakeApi {
     this.handlers.set(key, handler)
   }
 
-  /** 서버 DB에 있는 이 사용자의 요금제를 정한다 */
-  setPlan(userId: string, plan: Plan) {
-    this.plans.set(userId, plan)
+  /** 서버 DB에 있는 이 사용자의 활성 구독을 정한다(오래된 것부터 — 맨 뒤가 지금 요금제). 주지 않으면 무료 */
+  setSubscriptions(userId: string, ...plans: Array<'standard' | 'pro'>) {
+    this.subscriptions.set(userId, plans)
   }
 
   /** 서버 가격표를 바꾼다(가격표와 주문 금액이 같이 바뀐다) */

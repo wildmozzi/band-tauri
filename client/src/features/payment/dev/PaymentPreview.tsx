@@ -56,7 +56,7 @@ export function PaymentPreview({ screen, plan, pay, result, fail, premium }: Pay
 
   return (
     <>
-      {screen === 'pricing' && <PricingView currentPlan={plan} prices={READY_PRICES} onSelect={nothing} />}
+      {screen === 'pricing' && <PricingView myPlan={{ status: 'ready', current: plan }} prices={READY_PRICES} onSelect={nothing} />}
       {screen === 'payment' && (
         <CheckoutView plan={checkoutPlan(paid)} agreed={agreed} onAgreedChange={setAgreed} processing={pay === 'processing'} onPay={nothing} />
       )}
