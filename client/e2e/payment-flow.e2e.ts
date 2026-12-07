@@ -347,3 +347,23 @@ test.describe('가격은 서버 가격표', () => {
     await expect(page.getByRole('alert')).toHaveCount(0)
   })
 })
+
+// #288 재리뷰 R-1: 서버는 이미 구독 중인지 보지 않고 주문을 발급한다 — 같은 요금제의 결제 화면은 결제 버튼을 내놓지 않는다
+test.describe('이미 이용 중인 요금제는 또 결제하지 않는다', () => {
+  test('Pro 사용자가 /payment?plan=pro를 열면 결제 버튼 없이 안내와 요금제로 돌아가기만 있다 — 다른 요금제는 결제 화면이 나온다', async ({ page, mock }) => {
+    mock.api.setSubscriptions(ALICE.id, 'pro')
+    await mock.loginAs(ALICE)
+    await page.goto('/payment?plan=pro')
+    await expect(page.getByRole('status').filter({ hasText: '이미 이용 중인 요금제입니다.' })).toBeVisible()
+    await expect(planBadge(page)).toHaveText('Pro')
+    await expect(page.getByRole('button', { name: /결제하기/ })).toHaveCount(0)
+    await expect(page.getByRole('checkbox')).toHaveCount(0)
+    expect(mock.api.callsTo('POST', '/api/payment/orders')).toHaveLength(0)
+
+    await press(page, page.getByRole('link', { name: '요금제로 돌아가기' }))
+    await expect(page).toHaveURL(/\/pricing$/)
+    await press(page, page.getByRole('button', { name: 'Standard 시작하기' }))
+    await expect(page).toHaveURL(/\/payment\?plan=standard$/)
+    await expect(page.getByRole('button', { name: /결제하기/ })).toBeVisible()
+  })
+})

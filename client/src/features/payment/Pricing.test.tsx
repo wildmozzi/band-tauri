@@ -236,11 +236,38 @@ describe('Pricing 무료로 내리기 (서버에서 해지)', () => {
   })
 
   it('요청은 성공했는데 요금제를 다시 읽지 못하면: 무료가 됐다고 하지 않고 확인하지 못했다고 알린다', async () => {
-    h.downgradeToFree.mockResolvedValue({ outcome: 'unverified' })
+    // 실제 훅과 같게: 다시 읽지 못하면 요금제는 모르는 상태(failed)가 된다
+    h.downgradeToFree.mockImplementation(async () => {
+      h.planStatus = 'failed'
+      h.plan = null
+      return { outcome: 'unverified' }
+    })
     show()
     await downgrade()
-    expect(screen.getByRole('alert').textContent).toContain('요청은 처리됐지만 지금 요금제를 확인하지 못했습니다.')
+    expect(screen.getAllByRole('alert').map((n) => n.textContent).join('|')).toContain('요청은 처리됐지만 지금 요금제를 확인하지 못했습니다.')
     expect(document.body.textContent).not.toContain('지금 요금제는 무료 플랜입니다.')
+  })
+
+  it('확인하지 못했다는 안내는 요금제를 다시 받으면(다시 확인) 사라진다', async () => {
+    h.downgradeToFree.mockImplementation(async () => {
+      h.planStatus = 'failed'
+      h.plan = null
+      return { outcome: 'unverified' }
+    })
+    const view = show()
+    await downgrade()
+    expect(screen.getByText(/지금 요금제를 확인하지 못했습니다\. 요금제를 다시 확인해 주세요\./)).toBeTruthy()
+    h.planStatus = 'ready'
+    h.plan = 'free'
+    view.rerender(
+      <MemoryRouter initialEntries={['/pricing']}>
+        <Routes>
+          <Route path="/pricing" element={<Pricing />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(screen.queryByText(/요청은 처리됐지만/)).toBeNull()
+    expect(button('현재 플랜').disabled).toBe(true)
   })
 
   it('서버가 거절하면 확인 창이 닫히지 않고 그 안에 이유(role=alert)와 "다시 시도"가 보인다 — 다시 누르면 다시 보낸다', async () => {

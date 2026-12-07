@@ -16,7 +16,7 @@ export function Payment() {
   const { user, gate } = useRequireAuth({ wrapChecking: inPaymentPage })
   const [searchParams] = useSearchParams()
 
-  const { planStatus, refreshPlan } = usePremium()
+  const { userPlan, planStatus, refreshPlan } = usePremium()
   const prices = usePlanPrices()
   const refreshPrices = useRefreshPlanPrices()
 
@@ -39,6 +39,9 @@ export function Payment() {
   if (planStatus === 'failed') {
     return <CheckoutUnavailable onRetry={() => void refreshPlan()}>내 요금제를 확인하지 못해 결제를 진행할 수 없습니다.</CheckoutUnavailable>
   }
+
+  // 지금 쓰는 요금제는 또 결제하지 않는다(결제 완료 화면에서 뒤로가기, 주소로 바로 열기) — 서버는 이미 구독 중인지 보지 않고 주문을 발급한다
+  if (userPlan === planType) return <CheckoutUnavailable>이미 이용 중인 요금제입니다.</CheckoutUnavailable>
 
   // 금액은 서버 가격표로만 보인다 — 받기 전에는 결제 버튼을 내놓지 않는다
   if (prices.status === 'loading') return <CheckoutUnavailable>요금제 정보를 불러오는 중...</CheckoutUnavailable>

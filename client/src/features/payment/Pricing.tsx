@@ -23,6 +23,9 @@ export function Pricing() {
   const navigate = useNavigate()
   const [downgrade, setDowngrade] = useState<Downgrade>(null)
   const [planChange, setPlanChange] = useState<PlanChangeNotice | null>(null)
+  // "확인하지 못했습니다" 안내는 요금제를 다시 받으면(다시 확인) 사실이 아니다 — 그때부터 보이지 않는다
+  const [unverified, setUnverified] = useState(false)
+  const shownPlanChange = unverified && planStatus === 'ready' ? null : planChange
 
   const myPlan: MyPlan = !user
     ? { status: 'guest' }
@@ -59,12 +62,13 @@ export function Pricing() {
       return
     }
     setDowngrade(null)
+    setUnverified(result.outcome === 'unverified')
     setPlanChange(planChangeNotice(result))
   }
 
   return (
     <>
-      <PricingView myPlan={myPlan} prices={prices} planChange={planChange} onDismissPlanChange={() => setPlanChange(null)} onSelect={handlePlanSelect} />
+      <PricingView myPlan={myPlan} prices={prices} planChange={shownPlanChange} onDismissPlanChange={() => setPlanChange(null)} onSelect={handlePlanSelect} />
       {downgrade && (
         <DowngradeConfirmDialog sending={downgrade.sending} error={downgrade.error} onConfirm={confirmDowngrade} onCancel={() => setDowngrade(null)} />
       )}

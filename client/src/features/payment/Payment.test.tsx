@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   prices: { status: 'loading' } as PlanPricesState,
   refreshPrices: vi.fn(),
   planStatus: 'ready' as PlanStatus,
+  plan: 'free' as 'free' | 'standard' | 'pro' | null,
   refreshPlan: vi.fn(async () => true),
 }))
 vi.mock('../auth', () => ({
@@ -27,7 +28,7 @@ vi.mock('./planPrices', async (original) => ({
   usePlanPrices: () => h.prices,
   useRefreshPlanPrices: () => h.refreshPrices,
 }))
-vi.mock('./usePremium', () => ({ usePremium: () => ({ planStatus: h.planStatus, refreshPlan: h.refreshPlan }) }))
+vi.mock('./usePremium', () => ({ usePremium: () => ({ userPlan: h.plan, planStatus: h.planStatus, refreshPlan: h.refreshPlan }) }))
 vi.mock('./tossPayments', () => ({ tossPaymentsService: { requestPayment: h.requestPayment } }))
 
 import { SERVICE_NAME } from '../../shared/lib/brand'
@@ -63,6 +64,7 @@ beforeEach(() => {
   h.prices = { status: 'ready', prices: { free: 0, standard: 2900, pro: 6900 } }
   h.refreshPrices.mockReset()
   h.planStatus = 'ready'
+  h.plan = 'free'
   h.refreshPlan.mockClear()
   alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -145,6 +147,26 @@ describe('Payment 결제 버튼 → 주문·결제창', () => {
     expect(screen.queryByRole('button')).toBeNull()
     expect(screen.queryByRole('checkbox')).toBeNull()
     expect(screen.getByRole('link', { name: '요금제로 돌아가기' }).getAttribute('href')).toBe('/pricing')
+  })
+
+  // 결제 완료 화면에서 뒤로가기, 또는 주소로 바로 열기 — 서버는 이미 구독 중인지 보지 않고 주문을 발급하므로 화면이 막는다(#288 재리뷰 R-1)
+  it.each(['standard', 'pro'] as const)('지금 요금제(%s)와 같은 요금제의 결제 화면: 결제 버튼·약관 없이 이미 이용 중이라는 안내와 요금제로 돌아가기만 있다', (plan) => {
+    h.plan = plan
+    show(`/payment?plan=${plan}`)
+    expect(screen.getByRole('status').textContent).toContain('이미 이용 중인 요금제입니다.')
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(document.body.textContent).not.toContain('결제하기')
+    expect(h.createOrder).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('link', { name: '요금제로 돌아가기' }))
+    expect(where()).toBe('/pricing')
+  })
+
+  it('다른 유료 요금제(Standard 사용자의 Pro)는 결제할 수 있다', () => {
+    h.plan = 'standard'
+    show('/payment?plan=pro')
+    expect(screen.getByRole('button', { name: /결제하기/ })).toBeTruthy()
+    expect(document.body.textContent).not.toContain('이미 이용 중인 요금제입니다.')
   })
 
   it('내 요금제를 확인하지 못했으면 결제 버튼 없이 안내 · 다시 시도(서버에 다시 묻는다) · 요금제로 돌아가기', () => {
