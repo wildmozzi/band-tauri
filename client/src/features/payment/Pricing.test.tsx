@@ -1,16 +1,27 @@
 // @vitest-environment jsdom
-// 요금제 화면: 버튼마다 가는 곳(로그인 전·후)과 무료 플랜 변경 — 모양이 바뀌어도 같은 동작인지 역할·이름으로 본다
+// 요금제 화면: 버튼마다 가는 곳(로그인 전·후), 내 요금제를 모를 때, 무료로 내리기(확인 → 서버 → 서버가 답한 요금제로 안내), 서버 가격표 — 역할·이름으로 본다
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import type { PlanPricesState } from './planPrices'
+import type { DowngradeResult, PlanStatus } from './useUserPlan'
 
 const h = vi.hoisted(() => ({
   user: null as { id: string; email: string } | null,
-  plan: 'free' as 'free' | 'standard' | 'pro',
-  setUserPlan: vi.fn(),
+  plan: 'free' as 'free' | 'standard' | 'pro' | null,
+  planStatus: 'ready' as PlanStatus,
+  refreshPlan: vi.fn(async () => true),
+  downgradeToFree: vi.fn<() => Promise<DowngradeResult>>(),
+  prices: { status: 'loading' } as PlanPricesState,
 }))
 vi.mock('../auth', () => ({ useAuth: () => ({ user: h.user }) }))
-vi.mock('./usePremium', () => ({ usePremium: () => ({ userPlan: h.plan, setUserPlan: h.setUserPlan }) }))
+vi.mock('./usePremium', () => ({
+  usePremium: () => ({ userPlan: h.plan, planStatus: h.planStatus, refreshPlan: h.refreshPlan, downgradeToFree: h.downgradeToFree }),
+}))
+vi.mock('./planPrices', async (original) => ({
+  ...(await original<typeof import('./planPrices')>()),
+  usePlanPrices: () => h.prices,
+}))
 
 import { Pricing } from './Pricing'
 
@@ -31,12 +42,24 @@ const show = () =>
   )
 const where = () => screen.getByTestId('where').textContent
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
+const card = (name: string) => screen.getByRole('article', { name })
+const START = ['무료로 시작하기', 'Standard 시작하기', 'Pro 시작하기']
+const confirmDialog = () => screen.getByRole('dialog', { name: '무료 플랜으로 변경할까요?' })
+const confirmButton = () => within(confirmDialog()).getByRole<HTMLButtonElement>('button', { name: /^무료 플랜으로 변경$|^다시 시도$|요청하는 중/ })
+/** 무료로 시작하기 → 확인 */
+const downgrade = async () => {
+  fireEvent.click(button('무료로 시작하기'))
+  await act(async () => fireEvent.click(confirmButton()))
+}
 let alertSpy: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   h.user = null
   h.plan = 'free'
-  h.setUserPlan.mockReset()
+  h.planStatus = 'ready'
+  h.refreshPlan.mockClear()
+  h.downgradeToFree.mockReset().mockResolvedValue({ outcome: 'free' })
+  h.prices = { status: 'ready', prices: { free: 0, standard: 2900, pro: 6900 } }
   alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
 })
 afterEach(() => {
@@ -46,16 +69,26 @@ afterEach(() => {
 
 describe('Pricing 버튼 → 동작', () => {
   it.each([
-    ['무료로 시작하기', 'free'],
     ['Standard 시작하기', 'standard'],
     ['Pro 시작하기', 'pro'],
   ] as const)('로그인 전: "%s"는 로그인 화면으로, 돌아올 곳은 /payment?plan=%s', (name, plan) => {
-    // 로그인 전에는 요금제가 무료로 보이지만(현재 플랜 표시) 로그인 전 판단이 먼저다 — 무료 버튼이 꺼져 있으므로 standard 사용자로 둔다
-    h.plan = plan === 'free' ? 'standard' : 'free'
     show()
     fireEvent.click(button(name))
     expect(where()).toBe(`/auth|/payment?plan=${plan}`)
-    expect(h.setUserPlan).not.toHaveBeenCalled()
+    expect(h.downgradeToFree).not.toHaveBeenCalled()
+    expect(alertSpy).not.toHaveBeenCalled()
+  })
+
+  // 예전에는 로그인 전에도 무료 카드가 "현재 플랜"(꺼짐)이라 이 길에 닿을 수 없었다
+  it('로그인 전: 현재 플랜 표시가 없고 "무료로 시작하기"가 켜져 있으며, 누르면 로그인 화면으로(돌아올 곳 없음 = 기본 도착지)', () => {
+    show()
+    expect(screen.queryByRole('button', { name: '현재 플랜' })).toBeNull()
+    const free = button('무료로 시작하기')
+    expect(free.disabled).toBe(false)
+    fireEvent.click(free)
+    expect(where()).toBe('/auth|')
+    expect(h.downgradeToFree).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(alertSpy).not.toHaveBeenCalled()
   })
 
@@ -67,18 +100,7 @@ describe('Pricing 버튼 → 동작', () => {
     show()
     fireEvent.click(button(name))
     expect(where()).toBe(`/payment?plan=${plan}|`)
-    expect(h.setUserPlan).not.toHaveBeenCalled()
-  })
-
-  it('로그인: 유료 사용자가 "무료로 시작하기"를 누르면 setUserPlan("free") + 알림, 이동 없음', () => {
-    h.user = { id: 'u1', email: 'a@b.c' }
-    h.plan = 'pro'
-    show()
-    fireEvent.click(button('무료로 시작하기'))
-    expect(h.setUserPlan).toHaveBeenCalledTimes(1)
-    expect(h.setUserPlan).toHaveBeenCalledWith('free')
-    expect(alertSpy).toHaveBeenCalledWith('무료 플랜으로 변경되었습니다.')
-    expect(where()).toBe('/pricing|')
+    expect(h.downgradeToFree).not.toHaveBeenCalled()
   })
 
   it.each(['free', 'standard', 'pro'] as const)('지금 요금제(%s)의 버튼은 "현재 플랜"이고 꺼져 있다, 나머지 둘은 켜져 있다', (plan) => {
@@ -89,8 +111,235 @@ describe('Pricing 버튼 → 동작', () => {
     expect(current.disabled).toBe(true)
     fireEvent.click(current)
     expect(where()).toBe('/pricing|')
-    expect(h.setUserPlan).not.toHaveBeenCalled()
+    expect(h.downgradeToFree).not.toHaveBeenCalled()
     const others = { free: ['Standard 시작하기', 'Pro 시작하기'], standard: ['무료로 시작하기', 'Pro 시작하기'], pro: ['무료로 시작하기', 'Standard 시작하기'] }[plan]
     for (const name of others) expect(button(name).disabled).toBe(false)
+  })
+})
+
+// 예전에는 서버 답 전·실패 때 '무료'로 쳐서, 유료 사용자에게 무료가 "현재 플랜"이고 자기 요금제의 "시작하기"가 켜져 있었다(같은 요금제를 또 결제)
+describe('Pricing 내 요금제를 모를 때', () => {
+  beforeEach(() => {
+    h.user = { id: 'u1', email: 'a@b.c' }
+  })
+
+  it.each([
+    ['loading', null, '내 요금제를 확인하는 중입니다.'],
+    // 기다리는 동안 저장해 둔 값이 있어도 현재 플랜으로 표시하지 않는다
+    ['loading', 'free', '내 요금제를 확인하는 중입니다.'],
+    ['failed', null, '내 요금제를 확인하지 못했습니다.'],
+  ] as const)('%s(보이는 값 %s): 현재 플랜 표시가 없고 세 버튼이 모두 꺼져 있으며 버튼 아래에 이유가 있다', (status, plan, reason) => {
+    h.planStatus = status
+    h.plan = plan
+    show()
+    expect(screen.queryByRole('button', { name: '현재 플랜' })).toBeNull()
+    for (const name of START) {
+      expect(button(name).disabled).toBe(true)
+      fireEvent.click(button(name))
+    }
+    expect(where()).toBe('/pricing|')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    for (const name of ['무료 플랜', 'Standard 플랜', 'Pro 플랜']) expect(card(name).textContent).toContain(reason)
+  })
+
+  it('못 받았으면 안내와 "다시 확인"이 있고, 누르면 서버에 다시 묻는다. 기다리는 중에는 안내가 없다', () => {
+    h.planStatus = 'failed'
+    h.plan = null
+    const view = show()
+    expect(screen.getByRole('alert').textContent).toContain('내 요금제를 확인하지 못해 요금제를 바꿀 수 없습니다.')
+    fireEvent.click(button('다시 확인'))
+    expect(h.refreshPlan).toHaveBeenCalledTimes(1)
+    view.unmount()
+    h.planStatus = 'loading'
+    show()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('button', { name: '다시 확인' })).toBeNull()
+  })
+})
+
+describe('Pricing 무료로 내리기 (서버에서 해지)', () => {
+  beforeEach(() => {
+    h.user = { id: 'u1', email: 'a@b.c' }
+    h.plan = 'pro'
+  })
+
+  it('"무료로 시작하기"는 바로 바꾸지 않고 확인을 묻는다 — 취소하면 서버에 보내지 않는다', () => {
+    show()
+    fireEvent.click(button('무료로 시작하기'))
+    expect(confirmDialog().textContent).toContain('유료 구독 해지를 요청합니다.')
+    expect(h.downgradeToFree).not.toHaveBeenCalled()
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: '취소' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(h.downgradeToFree).not.toHaveBeenCalled()
+    expect(where()).toBe('/pricing|')
+  })
+
+  it('확인 창은 하는 일만 말한다 — 해지가 끝났다거나 환불을 받을 수 있다는 말이 없다', () => {
+    show()
+    fireEvent.click(button('무료로 시작하기'))
+    const text = confirmDialog().textContent ?? ''
+    expect(text).toContain('이 변경은 결제를 취소하거나 환불하지 않습니다.')
+    for (const claim of ['바로 해지', '해지됩니다', '자동으로 환불', '환불 보장', '환불받']) expect(text).not.toContain(claim)
+  })
+
+  it('확인하면 서버에 한 번 보내고, 보내는 동안 버튼이 꺼지고 닫히지 않는다', async () => {
+    let resolve!: (r: DowngradeResult) => void
+    h.downgradeToFree.mockReturnValue(new Promise((r) => (resolve = r)))
+    show()
+    fireEvent.click(button('무료로 시작하기'))
+    fireEvent.click(confirmButton())
+    expect(h.downgradeToFree).toHaveBeenCalledTimes(1)
+    expect(confirmButton().disabled).toBe(true)
+    expect(confirmButton().textContent).toBe('요청하는 중...')
+    expect(within(confirmDialog()).getByRole<HTMLButtonElement>('button', { name: '취소' }).disabled).toBe(true)
+    fireEvent.click(confirmButton())
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(confirmDialog()).toBeTruthy()
+    expect(h.downgradeToFree).toHaveBeenCalledTimes(1)
+    await act(async () => resolve({ outcome: 'free' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('서버가 무료라고 답하면: 화면 안 안내(role=status)에 지금 요금제, 포커스가 안내로 — alert 없음, 이동 없음', async () => {
+    show()
+    await downgrade()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    const notice = screen.getByRole('status')
+    expect(notice.textContent).toContain('지금 요금제는 무료 플랜입니다.')
+    // 확인 창이 닫히며 돌아갈 버튼은 꺼질 수 있다 — 포커스가 body로 빠지지 않고 안내에 있다
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement?.contains(notice)).toBe(true)
+    expect(alertSpy).not.toHaveBeenCalled()
+    expect(where()).toBe('/pricing|')
+    // 닫기
+    fireEvent.click(button('닫기'))
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  // 서버의 해지 응답은 늘 무료라고 답하지만, 구독이 둘이면(Standard → Pro) 하나만 해지돼 여전히 유료다 — 그때 "무료로 변경됨"이라 하면 거짓이다
+  it('요청은 성공했는데 서버가 여전히 유료라고 답하면: 무료가 됐다고 하지 않고 지금 요금제와 다시 시도를 알린다(role=alert)', async () => {
+    h.downgradeToFree.mockResolvedValue({ outcome: 'still-paid', plan: 'standard' })
+    show()
+    await downgrade()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    const notice = screen.getByRole('alert')
+    expect(notice.textContent).toContain('남은 구독이 있어 지금 요금제는 Standard 플랜입니다.')
+    expect(notice.textContent).toContain('다시 시도해 주세요.')
+    expect(document.body.textContent).not.toContain('지금 요금제는 무료 플랜입니다.')
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(document.activeElement?.contains(notice)).toBe(true)
+
+    // 다시 시도하면 앞 안내는 지워진다
+    fireEvent.click(button('무료로 시작하기'))
+    expect(confirmDialog()).toBeTruthy()
+    expect(screen.queryByText(/남은 구독이 있어/)).toBeNull()
+  })
+
+  it('요청은 성공했는데 요금제를 다시 읽지 못하면: 무료가 됐다고 하지 않고 확인하지 못했다고 알린다', async () => {
+    // 실제 훅과 같게: 다시 읽지 못하면 요금제는 모르는 상태(failed)가 된다
+    h.downgradeToFree.mockImplementation(async () => {
+      h.planStatus = 'failed'
+      h.plan = null
+      return { outcome: 'unverified' }
+    })
+    show()
+    await downgrade()
+    expect(screen.getAllByRole('alert').map((n) => n.textContent).join('|')).toContain('요청은 처리됐지만 지금 요금제를 확인하지 못했습니다.')
+    expect(document.body.textContent).not.toContain('지금 요금제는 무료 플랜입니다.')
+  })
+
+  it('확인하지 못했다는 안내는 요금제를 다시 받으면(다시 확인) 사라진다', async () => {
+    h.downgradeToFree.mockImplementation(async () => {
+      h.planStatus = 'failed'
+      h.plan = null
+      return { outcome: 'unverified' }
+    })
+    const view = show()
+    await downgrade()
+    expect(screen.getByText(/지금 요금제를 확인하지 못했습니다\. 요금제를 다시 확인해 주세요\./)).toBeTruthy()
+    h.planStatus = 'ready'
+    h.plan = 'free'
+    view.rerender(
+      <MemoryRouter initialEntries={['/pricing']}>
+        <Routes>
+          <Route path="/pricing" element={<Pricing />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    expect(screen.queryByText(/요청은 처리됐지만/)).toBeNull()
+    expect(button('현재 플랜').disabled).toBe(true)
+  })
+
+  it('서버가 거절하면 확인 창이 닫히지 않고 그 안에 이유(role=alert)와 "다시 시도"가 보인다 — 다시 누르면 다시 보낸다', async () => {
+    h.downgradeToFree.mockResolvedValueOnce({ outcome: 'rejected', error: '결제 시스템을 일시적으로 사용할 수 없습니다.' })
+    show()
+    await downgrade()
+    expect(within(confirmDialog()).getByRole('alert').textContent).toBe('결제 시스템을 일시적으로 사용할 수 없습니다.')
+    expect(confirmButton().textContent).toBe('다시 시도')
+    expect(confirmButton().disabled).toBe(false)
+    expect(alertSpy).not.toHaveBeenCalled()
+    // 요금제는 서버 답으로만 바뀐다 — 실패했으니 Pro가 여전히 현재 플랜이다
+    expect(within(card('Pro 플랜')).getByRole<HTMLButtonElement>('button', { name: '현재 플랜', hidden: true }).disabled).toBe(true)
+
+    await act(async () => fireEvent.click(confirmButton()))
+    expect(h.downgradeToFree).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('status').textContent).toContain('지금 요금제는 무료 플랜입니다.')
+  })
+
+  it('거절된 뒤 취소하고 다시 열면 앞 이유가 남아 있지 않다', async () => {
+    h.downgradeToFree.mockResolvedValueOnce({ outcome: 'rejected', error: '요청이 너무 많습니다.' })
+    show()
+    await downgrade()
+    fireEvent.click(within(confirmDialog()).getByRole('button', { name: '취소' }))
+    fireEvent.click(button('무료로 시작하기'))
+    expect(within(confirmDialog()).queryByRole('alert')).toBeNull()
+    expect(confirmButton().textContent).toBe('무료 플랜으로 변경')
+  })
+})
+
+describe('Pricing 가격 (서버 가격표)', () => {
+  it('카드의 가격은 서버 가격표 값이다', () => {
+    show()
+    expect(card('무료 플랜').textContent).toContain('₩0/월')
+    expect(card('Standard 플랜').textContent).toContain('₩2,900/월')
+    expect(card('Pro 플랜').textContent).toContain('₩6,900/월')
+  })
+
+  it('서버 가격이 바뀌면 화면도 그 값을 보인다(화면에 적어 둔 가격이 없다)', () => {
+    h.prices = { status: 'ready', prices: { free: 0, standard: 3300, pro: 12000 } }
+    show()
+    expect(card('Standard 플랜').textContent).toContain('₩3,300/월')
+    expect(card('Pro 플랜').textContent).toContain('₩12,000/월')
+    expect(document.body.textContent).not.toContain('2,900')
+  })
+
+  it('받는 중에는 가격 자리가 줄표이고 버튼은 쓸 수 있다', () => {
+    h.prices = { status: 'loading' }
+    show()
+    expect(card('Standard 플랜').textContent).toContain('—/월')
+    expect(document.body.textContent).not.toContain('₩')
+    expect(button('Standard 시작하기').disabled).toBe(false)
+  })
+
+  it('못 받으면 안내와 다시 시도가 보이고, 가격 자리는 줄표다', () => {
+    const retry = vi.fn()
+    h.prices = { status: 'failed', retry }
+    show()
+    expect(screen.getByRole('alert').textContent).toContain('요금제 가격을 불러오지 못했습니다.')
+    expect(card('Pro 플랜').textContent).toContain('—/월')
+    fireEvent.click(button('다시 시도'))
+    expect(retry).toHaveBeenCalledTimes(1)
+  })
+
+  // 안내가 카드 위에 끼어들면 받는 중 → 실패, 다시 시도 때마다 카드가 밀린다
+  it('안내는 카드 셋 앞에 끼어들지 않는다(카드 자리가 밀리지 않는다)', () => {
+    h.prices = { status: 'failed', retry: () => {} }
+    show()
+    const cards = card('무료 플랜').parentElement!
+    const notice = screen.getByRole('alert')
+    expect(cards.contains(notice)).toBe(false)
+    expect(cards.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(cards.previousElementSibling?.getAttribute('data-testid')).toBe('pricing-notice')
   })
 })

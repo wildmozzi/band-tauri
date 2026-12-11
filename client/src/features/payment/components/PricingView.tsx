@@ -1,26 +1,24 @@
-import { useId, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { Icon, Notice, Panel, Tag, UiButton, uiFocusRing, uiText } from '../../../shared/ui/kit'
 import { cx } from '../../../shared/ui/cx'
 import { MAX_PERFORMERS } from '../../../native/engineApi'
-import { ALL_PLAN_FEATURES, NO_PAID_ONLY_NOTICE, PLAN_COMPARISON, type PaidPlan } from '../planFeatures'
-import type { UserPlan } from '../usePremium'
+import { ALL_PLAN_FEATURES, NO_PAID_ONLY_NOTICE, PLAN_COMPARISON } from '../planFeatures'
+import { priceLabel, type PlanPricesState } from '../planPrices'
+import { PLAN_NAMES, type UserPlan } from '../plans'
 import { IncludedFeatures, PlannedFeatures } from './PlanFeatures'
 import styles from './PricingView.module.css'
 
 interface PlanCard {
   id: UserPlan
-  name: string
   subtitle: string
-  /** 보이는 월 가격(서버 가격표 PLAN_PRICES와 같다) */
-  price: string
   start: string
   note: string
 }
 
 const PLAN_CARDS: readonly PlanCard[] = [
-  { id: 'free', name: '무료 플랜', subtitle: '체험용', price: '₩0', start: '무료로 시작하기', note: '처음 온라인 합주를 시도하는 분께 추천' },
-  { id: 'standard', name: 'Standard 플랜', subtitle: '가성비 최적', price: '₩2,900', start: 'Standard 시작하기', note: '녹음 보관·공유 기능 준비 중' },
-  { id: 'pro', name: 'Pro 플랜', subtitle: '크루·밴드용', price: '₩6,900', start: 'Pro 시작하기', note: '밴드 관리·예약 기능 준비 중' },
+  { id: 'free', subtitle: '체험용', start: '무료로 시작하기', note: '처음 온라인 합주를 시도하는 분께 추천' },
+  { id: 'standard', subtitle: '가성비 최적', start: 'Standard 시작하기', note: '녹음 보관·공유 기능 준비 중' },
+  { id: 'pro', subtitle: '크루·밴드용', start: 'Pro 시작하기', note: '밴드 관리·예약 기능 준비 중' },
 ]
 
 const FAQ = [
@@ -39,17 +37,48 @@ const STEPS = [
   { title: '언제든 변경 가능', lines: ['플랜 업그레이드/다운그레이드 자유', '기존 데이터 유지 보장'] },
 ]
 
+/** 무료로 내리기 요청 뒤의 안내: info = 서버가 무료라고 답함, warn = 아직 유료이거나 확인하지 못함 */
+export interface PlanChangeNotice {
+  tone: 'info' | 'warn'
+  message: string
+}
+
+/**
+ * 내 요금제를 아는 정도.
+ * guest = 로그인 전(현재 플랜 없음, 세 버튼 모두 켜짐) · ready = 서버가 답함(그 카드가 "현재 플랜"이고 꺼짐) ·
+ * loading·failed = 서버 답을 기다리는 중·받지 못함 — 현재 플랜을 표시하지 않고 세 버튼을 모두 끈다(이유는 버튼 아래)
+ */
+export type MyPlan =
+  | { status: 'guest' }
+  | { status: 'ready'; current: UserPlan }
+  | { status: 'loading' }
+  | { status: 'failed'; retry: () => void }
+
+/** 요금제를 몰라 버튼이 꺼져 있을 때 버튼 아래에 적는 이유 */
+const UNKNOWN_PLAN_REASON = { loading: '내 요금제를 확인하는 중입니다.', failed: '내 요금제를 확인하지 못했습니다.' }
+
 export interface PricingViewProps {
-  /** 지금 요금제(로그인 전에는 무료) — 그 카드의 버튼은 "현재 플랜"이고 꺼진다 */
-  userPlan: UserPlan
+  myPlan: MyPlan
+  /** 서버 가격표 — 받는 중·못 받았을 때는 가격 자리에 줄표, 못 받았으면 다시 시도 안내 */
+  prices: PlanPricesState
   onSelect: (plan: UserPlan) => void
+  planChange?: PlanChangeNotice | null
+  onDismissPlanChange?: () => void
 }
 
 /**
  * 요금제 화면의 모양: 소개, 유료 전용 기능이 없다는 안내, 요금제 카드 셋, 비교표, 자주 묻는 질문, 시작하기.
- * 그리기만 한다 — 버튼이 무엇을 하는지(로그인 화면·결제 화면·무료 변경)는 Pricing이 정한다.
+ * 요금제 변경 결과·가격표 실패·요금제 확인 실패 안내는 화면 아래에 떠 있다 — 휴대폰에서 누른 자리(카드 맨 아래)에서도 보이고, 카드를 밀지 않는다.
+ * 그리기만 한다 — 버튼이 무엇을 하는지(로그인 화면·결제 화면·무료로 내리기)는 Pricing이 정한다.
  */
-export function PricingView({ userPlan, onSelect }: PricingViewProps) {
+export function PricingView({ myPlan, prices, onSelect, planChange = null, onDismissPlanChange }: PricingViewProps) {
+  const unknownReason = myPlan.status === 'loading' || myPlan.status === 'failed' ? UNKNOWN_PLAN_REASON[myPlan.status] : null
+  // 결과 안내가 뜨면 포커스를 그리로 옮긴다 — 확인 창이 닫히며 돌아갈 버튼이 꺼졌을 수 있다(body로 빠지지 않게)
+  const planChangeRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (planChange) planChangeRef.current?.focus()
+  }, [planChange])
+
   return (
     <div className={cx(uiText, styles.page)}>
       <header className={styles.hero}>
@@ -62,10 +91,64 @@ export function PricingView({ userPlan, onSelect }: PricingViewProps) {
         {NO_PAID_ONLY_NOTICE}
       </Notice>
 
-      <div className={styles.plans}>
+      <div className={styles.plans} aria-busy={prices.status === 'loading' || myPlan.status === 'loading'}>
         {PLAN_CARDS.map((plan) => (
-          <PlanCardView key={plan.id} plan={plan} current={userPlan === plan.id} onSelect={onSelect} />
+          <PlanCardView
+            key={plan.id}
+            plan={plan}
+            price={priceLabel(prices, plan.id)}
+            current={myPlan.status === 'ready' && myPlan.current === plan.id}
+            unavailable={unknownReason}
+            onSelect={onSelect}
+          />
         ))}
+      </div>
+
+      <div className={styles.floating}>
+        {prices.status === 'failed' && (
+          <Notice
+            tone="warn"
+            role="alert"
+            className={styles.floatingNotice}
+            actions={
+              <UiButton touch size="sm" onClick={prices.retry}>
+                다시 시도
+              </UiButton>
+            }
+          >
+            요금제 가격을 불러오지 못했습니다.
+          </Notice>
+        )}
+        {myPlan.status === 'failed' && (
+          <Notice
+            tone="warn"
+            role="alert"
+            className={styles.floatingNotice}
+            actions={
+              <UiButton touch size="sm" onClick={myPlan.retry}>
+                다시 확인
+              </UiButton>
+            }
+          >
+            내 요금제를 확인하지 못해 요금제를 바꿀 수 없습니다.
+          </Notice>
+        )}
+        {planChange && (
+          <div ref={planChangeRef} tabIndex={-1} className={cx(uiFocusRing, styles.floatingFocus)}>
+            <Notice
+              tone={planChange.tone}
+              role={planChange.tone === 'info' ? 'status' : 'alert'}
+              className={styles.floatingNotice}
+              actions={
+                <UiButton touch size="sm" onClick={onDismissPlanChange}>
+                  닫기
+                </UiButton>
+              }
+            >
+              {planChange.message}
+            </Notice>
+          </div>
+        )}
       </div>
 
       <Comparison />
@@ -102,20 +185,30 @@ export function PricingView({ userPlan, onSelect }: PricingViewProps) {
   )
 }
 
-function PlanCardView({ plan, current, onSelect }: { plan: PlanCard; current: boolean; onSelect: (plan: UserPlan) => void }) {
+interface PlanCardViewProps {
+  plan: PlanCard
+  /** 보이는 월 가격 */
+  price: string
+  current: boolean
+  /** 지금은 고를 수 없는 이유(내 요금제를 모름) — 버튼이 꺼지고 버튼 아래에 이 글이 보인다 */
+  unavailable: string | null
+  onSelect: (plan: UserPlan) => void
+}
+
+function PlanCardView({ plan, price, current, unavailable, onSelect }: PlanCardViewProps) {
   const titleId = useId()
   return (
     <Panel as="article" aria-labelledby={titleId} className={cx(styles.card, current && styles.current)}>
       <div className={styles.cardHead}>
         <div className={styles.cardTitleRow}>
           <h2 id={titleId} className={styles.cardTitle}>
-            {plan.name}
+            {PLAN_NAMES[plan.id]}
           </h2>
           {plan.id === 'standard' && <Tag tone="accent">추천</Tag>}
         </div>
         <p className={styles.subtitle}>{plan.subtitle}</p>
         <p className={styles.price}>
-          <span className={styles.amount}>{plan.price}</span>
+          <span className={styles.amount}>{price}</span>
           <span className={styles.period}>/월</span>
         </p>
       </div>
@@ -126,16 +219,16 @@ function PlanCardView({ plan, current, onSelect }: { plan: PlanCard; current: bo
         ) : (
           <>
             <IncludedFeatures title="주요 기능" items={['무료 플랜의 모든 기능']} />
-            <PlannedFeatures plan={plan.id as PaidPlan} />
+            <PlannedFeatures plan={plan.id} />
           </>
         )}
       </div>
 
       <div className={styles.cardFoot}>
-        <UiButton touch variant={current ? 'secondary' : 'primary'} className={styles.select} disabled={current} onClick={() => onSelect(plan.id)}>
+        <UiButton touch variant={current ? 'secondary' : 'primary'} className={styles.select} disabled={current || unavailable !== null} onClick={() => onSelect(plan.id)}>
           {current ? '현재 플랜' : plan.start}
         </UiButton>
-        <p className={styles.note}>{plan.note}</p>
+        <p className={styles.note}>{unavailable ?? plan.note}</p>
       </div>
     </Panel>
   )

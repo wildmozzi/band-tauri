@@ -1,6 +1,7 @@
 import { useId } from 'react'
 import { Icon } from '../../../shared/ui/kit'
-import { PLANNED_NOTICE, plannedFeaturesFor, type PaidPlan } from '../planFeatures'
+import { PLANNED_NOTICE, plannedFeaturesFor } from '../planFeatures'
+import type { PaidPlan } from '../plans'
 import styles from './PlanFeatures.module.css'
 
 type HeadingLevel = 'h2' | 'h3'

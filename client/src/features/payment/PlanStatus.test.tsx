@@ -5,13 +5,14 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import tagStyles from '../../shared/ui/kit/Tag.module.css'
 import { PlanStatus } from './PlanStatus'
-import { PremiumContext, PLAN_LIMITS, type PremiumContextType, type UserPlan } from './usePremium'
+import type { UserPlan } from './plans'
+import { PremiumContext, PLAN_LIMITS, type PremiumContextType } from './usePremium'
 
 function Where() {
   return <span data-testid="where">{useLocation().pathname}</span>
 }
-function show(plan: UserPlan, compact = false) {
-  const premium = { userPlan: plan, planLimits: PLAN_LIMITS[plan] } as PremiumContextType
+function show(plan: UserPlan | null, compact = false, planStatus: PremiumContextType['planStatus'] = plan ? 'ready' : 'loading') {
+  const premium = { userPlan: plan, planStatus, planLimits: PLAN_LIMITS[plan ?? 'free'] } as PremiumContextType
   return render(
     <MemoryRouter initialEntries={['/']}>
       <PremiumContext.Provider value={premium}>
@@ -56,6 +57,26 @@ describe('PlanStatus', () => {
     ])
     fireEvent.click(screen.getByRole('link', { name: '업그레이드' }))
     expect(where()).toBe('/pricing')
+  })
+
+  // 서버 답 전·답을 받지 못했을 때 '무료 플랜'이라고 적지 않는다
+  it.each([
+    ['loading', '요금제 확인 중'],
+    ['failed', '요금제 확인 안 됨'],
+  ] as const)('요금제를 모르면(%s) 이름표는 "%s"(강조색 아님)이고 요금제 화면 링크다', (status, name) => {
+    show(null, true, status)
+    const link = screen.getByRole('link', { name })
+    expect(link.firstElementChild!.classList.contains(tagStyles.accent)).toBe(false)
+    expect(document.body.textContent).not.toContain('무료')
+    fireEvent.click(link)
+    expect(where()).toBe('/pricing')
+  })
+
+  it('요금제를 모르면 카드에 요금제 이름 대신 확인 상태를 적고 업그레이드 링크가 없다', () => {
+    show(null, false, 'failed')
+    expect(screen.getByRole('heading', { level: 3, name: '요금제 확인 안 됨' })).toBeTruthy()
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(document.body.textContent).not.toContain('무료')
   })
 
   it('가장 높은 요금제에는 업그레이드 링크가 없다', () => {

@@ -46,6 +46,31 @@
   margin-top: -24px;
 }
 
+/* 떠 있는 안내(요금제 변경 결과, 가격표·요금제 확인 실패): 화면 아래 가운데 — 카드를 밀지 않고, 누른 자리에서도 보인다 */
+.floating {
+  position: fixed;
+  z-index: 900;
+  right: 16px;
+  bottom: 24px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  max-width: 560px;
+  margin: 0 auto;
+  pointer-events: none;
+}
+
+.floatingNotice {
+  box-shadow: var(--ui-shadow);
+  pointer-events: auto;
+}
+
+.floatingFocus {
+  border-radius: var(--ui-radius-sm);
+}
+
 .plans {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

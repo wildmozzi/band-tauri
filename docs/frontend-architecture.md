@@ -372,18 +372,24 @@ MixLab    ─ useMixLab(트랙 값·프리셋)                          → comp
 `features/payment` 아래에는 옛 CSS가 없다(`Pricing.css`·`Payment.css`·`PremiumModal.css`·전역 `paymentGlobal.css`를 지웠다).
 
 ```
-Pricing        ─ 버튼마다 할 일(로그인 화면·결제 화면·무료 변경)       → components/PricingView        카드 셋 · 비교표 · 자주 묻는 질문 · 시작하기
+Pricing        ─ 버튼마다 할 일(로그인 화면·결제 화면·무료로 내리기)   → components/PricingView        카드 셋 · 비교표 · 자주 묻는 질문 · 시작하기
+                                                                        components/DowngradeConfirmDialog  무료로 내리기 전 확인(kit Dialog)
 Payment        ─ 로그인 가드 · 약관 동의 · createOrder → 토스 결제창 → components/CheckoutView       고른 요금제 | 결제 정보 · Checkbox · 결제 버튼
 PaymentSuccess ─ 승인·조회 흐름(paymentFlow) → 보이는 상태 하나       → components/PaymentSuccessView (ResultLayout)
 PaymentFail    ─ 실패 코드 → 문구                                     → components/PaymentFailView    (ResultLayout · SupportContact)
-PremiumModal   ─ 고른 플랜 · 업그레이드가 가는 곳(늘 그려짐, 첫 묶음)  → components/PremiumDialogView  kit Dialog — 열 때 받는다(preloadable)
+PremiumModal   ─ 열렸는지만 본다(늘 그려짐, 첫 묶음) → PremiumDialog(열 때 받는다 — 고른 플랜 · 가격표 · 업그레이드가 가는 곳) → components/PremiumDialogView  kit Dialog
 ```
 
-- **모양과 동작을 나눈다**: 결제 요청의 순서와 값(`createOrder(plan)` → `tossPaymentsService.requestPayment({...})`), 승인·조회(`paymentFlow`), 버튼이 가는 곳은 그대로 화면 컴포넌트(`Pricing`·`Payment`·`PaymentSuccess`·`PaymentFail`·`PremiumModal`)에 있고, `components/*`는 받은 상태와 함수로 그리기만 한다. 버튼 → 요청 연결은 `Pricing.test`·`Payment.test`·`PaymentSuccess.test`·`PaymentFail.test`·`PremiumModal.test`가 고정한다(UI 개편 전 옛 화면에서 먼저 통과시킨 시험).
+- **모양과 동작을 나눈다**: 결제 요청의 순서와 값(`createOrder(plan)` → `tossPaymentsService.requestPayment({...})`), 승인·조회(`paymentFlow`), 버튼이 가는 곳은 그대로 화면 컴포넌트(`Pricing`·`Payment`·`PaymentSuccess`·`PaymentFail`·`PremiumDialog`)에 있고, `components/*`는 받은 상태와 함수로 그리기만 한다. 버튼 → 요청 연결은 `Pricing.test`·`Payment.test`·`PaymentSuccess.test`·`PaymentFail.test`·`PremiumModal.test`가 고정한다(UI 개편 전 옛 화면에서 먼저 통과시킨 시험).
+- **요금제의 기준은 서버(DB)다** (`useUserPlan`): 화면에는 요금제를 직접 바꾸는 함수가 없다. `usePremium()`은 `userPlan`·`planStatus`와 서버를 거치는 두 가지 — `refreshPlan()`(다시 묻기, 결제 완료 뒤·실패 뒤 다시 확인)·`downgradeToFree()`(서버에 해지 요청) — 만 준다. 로그아웃하면 무료, 사용자가 바뀌면 그 사용자의 값만 쓰고 앞 요청의 늦은 답은 버린다(로그아웃·전환에서도 요청 번호가 오른다).
+- **요금제를 모르는 상태가 있다** (#288 리뷰 뒤): `planStatus`는 `ready`·`loading`(서버 답 전)·`failed`(답을 못 받음)이고, 모르면 무료로 치지 않는다. `loading` 동안 `userPlan`은 저장소(`userPlan_<id>`)의 값(없으면 `null`)이라 이름표·한도는 그 값으로 그리지만, `failed`면 `null`이다(이름표 "요금제 확인 안 됨", 한도·기능 검사는 무료 기준). 요금제 화면은 `ready`가 아니면 "현재 플랜" 표시 없이 세 버튼을 끄고 이유를 적으며(`failed`는 다시 확인), 결제 화면은 결제 버튼을 내놓지 않는다 — 저장 값이 없는 유료 사용자가 답을 기다리는 사이 같은 요금제를 또 결제하지 못하게. 요금제를 아는 상태에서도 지금 요금제와 같은 요금제의 결제 화면(`/payment?plan=<지금 요금제>` — 완료 화면에서 뒤로가기, 주소로 바로 열기)은 "이미 이용 중인 요금제입니다." 안내와 요금제로 돌아가기만 둔다(서버는 이미 구독 중인지 보지 않고 주문을 발급한다).
+- **무료로 내리기는 해지 응답을 믿지 않는다**: 서버의 `POST /change-plan`은 가장 새 구독 하나만 해지하고 늘 `newPlan: 'free'`로 답한다(구독이 둘이면 여전히 유료). 그래서 요청이 성공하면 `GET /subscription`을 다시 물어 그 답으로 알린다 — `DowngradeResult`: `free` · `still-paid`(지금 요금제와 다시 시도 안내) · `unverified`(다시 읽지 못함) · `rejected`(확인 창 안에 이유, 그 자리에서 다시 시도). 결과·실패 안내는 화면 아래에 떠 있는 자리(`PricingView`의 `.floating`)에 그려 카드를 밀지 않고 휴대폰에서도 보이며, 결과 안내가 뜨면 포커스가 그리로 간다.
+- **요금제 이름은 `plans.ts`에서 검사한다**: 주소(`?plan=`)·저장소·서버 응답에서 온 글자는 `isPaidPlan`·`isUserPlan`을 거친 뒤에만 객체의 키로 쓴다(`객체[값]`으로 바로 찾으면 `constructor`·`toString`이 통과한다). 화면 이름은 `PLAN_NAMES`.
+- **가격은 화면에 적지 않는다** (`planPrices.ts`): 서버 가격표(`GET /api/payment/plans` = 서버 `PLAN_PRICES`)를 받아 보인다(TanStack Query, 5분). 받는 중·못 받았을 때 요금제 화면은 가격 자리에 줄표(+ 다시 시도 안내), 결제 화면은 결제 버튼을 내놓지 않고 안내·다시 시도·요금제로 돌아가기만 둔다. 오프라인에서도 요청을 멈춰 두지 않는다(`networkMode: 'always'` — 멈춰 두면 끝없이 받는 중). 유료 요금제의 0원·음수·소수는 가격으로 치지 않는다(못 받은 것). 결제 완료 화면의 금액은 서버가 승인한 금액(조회로 끝난 결제는 서버 주문의 금액, 없으면 줄을 뺀다 — 주소의 값을 쓰지 않는다)이고, 결제 뒤 요금제를 다시 받지 못하면 그 사실과 다시 시도를 보인다. 보인 금액과 주문 금액이 다르면 결제창을 열지 않는다. 고정 가격은 미리보기(`dev/PaymentPreview`)와 e2e 가짜 서버에만 있다.
 - 결제 완료 화면의 상태는 하나의 값(`PaymentSuccessViewState` — no-params·login·confirming·checking·unauthorized·timeout·failed·paid)이다. 고르는 순서는 옛 화면의 if 순서 그대로다.
 - 결과 화면(완료·실패·확인 중·안내)은 `ResultLayout` 하나(표시 아이콘 · h1 · 내용 · 버튼 줄 · 문의). 화면을 옮기는 것은 링크(`ResultLink`), 이 화면에서 할 일(다시 확인하기)은 버튼(`ResultButton`).
-- 프리미엄 안내는 앱 전체가 늘 그리므로 모양(kit `Dialog`)을 열 때 받는다(`shared/lib/preloadable` — 못 받으면 화면 아래 안내·다시 시도). 바로 import하면 kit 전체 입구가 첫 화면 JS에 실린다.
-- 미리보기 `/dev/shell?screen=pricing&plan=free|standard|pro`, `?screen=payment&pay=idle|agreed|processing`, `?screen=payment-success&result=…`, `?screen=payment-fail&fail=info|none`, `?dialog=premium`(`&theme=light`). 결제 기능의 공개 API는 첫 묶음이라 앱 틀 미리보기 묶음이 import하지 않는다 — `routes.tsx`가 미리보기 조각(`loadPaymentPreview`)의 lazy 컴포넌트를 만들어 넘긴다. 기준 이미지·배치·진짜 누르기: `e2e/payment-screens`, 결제 흐름 `e2e/payment-stems`, 손가락 누르기 `e2e/mobile-layout`(webkit-iphone).
+- 프리미엄 안내는 앱 전체가 늘 그리므로 안쪽(`PremiumDialog` — 고른 플랜·가격표·kit `Dialog`)을 열 때 받는다(`shared/lib/preloadable` — 못 받으면 화면 아래 안내·다시 시도). 바로 import하면 kit 전체 입구와 가격표 코드가 첫 화면 JS에 실린다. 열릴 때마다 새로 만들어져 고른 플랜이 그때의 `requiredPlan`에서 시작한다. 지금 `showPremiumModal`을 부르는 곳은 없다(요금제로 막는 기능이 없다).
+- 미리보기 `/dev/shell?screen=pricing&plan=free|standard|pro`, `?screen=payment&pay=idle|agreed|processing`, `?screen=payment-success&result=…`, `?screen=payment-fail&fail=info|none`, `?dialog=premium`(`&theme=light`). 결제 기능의 공개 API는 첫 묶음이라 앱 틀 미리보기 묶음이 import하지 않는다 — `routes.tsx`가 미리보기 조각(`loadPaymentPreview`)의 lazy 컴포넌트를 만들어 넘긴다. 기준 이미지·배치·진짜 누르기: `e2e/payment-screens`, 결제 흐름 `e2e/payment-stems`, 무료로 내리기·요금제 값 검사·손님 무료 흐름·서버 가격표 `e2e/payment-flow`, 손가락 누르기 `e2e/mobile-layout`(webkit-iphone).
 
 ### 지연 조각 받기 실패
 
