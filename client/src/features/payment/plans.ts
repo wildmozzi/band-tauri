@@ -25,3 +25,14 @@ export const PLAN_NAMES = {
   standard: 'Standard 플랜',
   pro: 'Pro 플랜',
 } as const satisfies Record<UserPlan, string>
+
+/**
+ * 한 번 결제로 쓰는 기간 — 서버는 결제 한 번에 그 요금제를 30일 열고, 자동결제(정기 결제)는 없다.
+ * 화면은 "매월 자동결제"·"/월"·"다음 결제일"처럼 서버가 하지 않는 일을 말하지 않는다.
+ * TODO(P2-43): 정기 결제를 붙이면 이 기간·문구와 결제 안내를 함께 바꾼다
+ */
+export const PLAN_TERM_DAYS = 30
+/** 가격 뒤에 붙이는 기간: '₩2,900' + ' / 30일' */
+export const PLAN_PERIOD_SUFFIX = ` / ${PLAN_TERM_DAYS}일`
+/** 결제 주기 칸에 적는 글 */
+export const PLAN_TERM_LABEL = `${PLAN_TERM_DAYS}일 이용 (자동결제 없음)`

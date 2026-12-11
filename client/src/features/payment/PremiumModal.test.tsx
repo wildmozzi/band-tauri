@@ -89,14 +89,22 @@ describe('PremiumModal', () => {
   it('가격은 서버 가격표 값이고, 아직 모르면 줄표다', async () => {
     h.prices = { status: 'ready', prices: { free: 0, standard: 3300, pro: 9900 } }
     await show('standard')
-    expect(dialog().textContent).toContain('₩3,300/월')
+    expect(dialog().textContent).toContain('₩3,300 / 30일')
     fireEvent.click(screen.getByRole('button', { name: 'Pro' }))
-    expect(dialog().textContent).toContain('₩9,900/월')
+    expect(dialog().textContent).toContain('₩9,900 / 30일')
     cleanup()
     h.prices = { status: 'loading' }
     await show('standard')
-    expect(dialog().textContent).toContain('—/월')
+    expect(dialog().textContent).toContain('— / 30일')
     expect(dialog().textContent).not.toContain('₩')
+  })
+
+  it('혜택 문구는 서버가 하는 일만 말한다: 자동결제 없음·30일 이용, 변경 자유·데이터 보장을 약속하지 않는다', async () => {
+    await show('standard')
+    const text = dialog().textContent ?? ''
+    expect(text).toContain('자동결제 없음')
+    expect(text).toContain('한 번 결제하면 30일 동안 이용')
+    for (const claim of ['자동결제됩니다', '매월', '/월', '다음 결제일', '환불 보장', '언제든', '데이터 보장', '데이터 유지']) expect(text).not.toContain(claim)
   })
 
   it('기능 이름과 고른 플랜(처음은 requiredPlan)의 가격·준비 중 기능을 보인다', async () => {

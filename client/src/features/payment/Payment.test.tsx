@@ -256,6 +256,16 @@ describe('Payment 결제 버튼 → 주문·결제창', () => {
     expect(screen.queryByRole('checkbox')).toBeNull()
   })
 
+  // 서버는 결제 한 번에 30일을 열고 자동결제·환불 정책이 없다 — 하지 않는 일을 약속하지 않는다(P2-43)
+  it('결제 정보·결제 안내는 서버가 하는 일만 말한다: 30일 이용, 자동결제 없음', () => {
+    show('/payment?plan=standard')
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('₩2,900 / 30일')
+    expect(text).toContain('결제 주기30일 이용 (자동결제 없음)')
+    expect(text).toContain('한 번 결제하면 30일 동안 이용할 수 있습니다. 자동결제(정기 결제)는 없습니다.')
+    for (const claim of ['자동결제됩니다', '매월', '/월', '다음 결제일', '환불 보장', '언제든', '데이터 보장', '데이터 유지']) expect(text).not.toContain(claim)
+  })
+
   it('뒤로가기는 요금제 화면으로', () => {
     show('/payment?plan=standard')
     fireEvent.click(screen.getByText(/뒤로가기/))

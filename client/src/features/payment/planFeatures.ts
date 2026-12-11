@@ -23,6 +23,7 @@ export const ALL_PLAN_FEATURES: readonly string[] = [
   '프로필 편집 (사진·소개·SNS)',
 ]
 
+// TODO(P2-43): 요금제로 열리는 기능(플랜 제한)을 만들면 이 안내와 비교표를 실제 제한에 맞춘다
 /** 현재 유료 플랜에만 열리는 기능이 없다는 안내 */
 export const NO_PAID_ONLY_NOTICE = '지금은 유료 플랜에만 열리는 기능이 없습니다. 모든 기능을 무료 플랜과 똑같이 쓸 수 있습니다.'
 

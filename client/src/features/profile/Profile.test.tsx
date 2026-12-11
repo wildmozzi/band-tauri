@@ -343,8 +343,8 @@ describe('요금제', () => {
     expect(panel.getByText(new RegExp(`^${name}을 이용 중입니다`))).toBeTruthy()
     expect(panel.getByText(/준비 중:/).textContent).toContain(planned)
     expect(panel.getAllByRole('term').map((dt) => [dt.textContent, dt.nextElementSibling?.textContent])).toEqual([
-      ['결제 주기', '월간 구독'],
-      ['다음 결제일', '-'],
+      ['결제 주기', '30일 이용 (자동결제 없음)'],
+      ['이용 기한', '-'],
       ['결제 수단', '등록된 결제 수단 없음'],
     ])
     for (const link of ['요금제 변경', '결제 수단 관리']) expect(panel.getByRole('link', { name: link }).getAttribute('href')).toBe('/pricing')

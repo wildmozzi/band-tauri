@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { Dialog, Icon, UiButton, uiButtonClass } from '../../../shared/ui/kit'
-import { PAID_PLANS, PLAN_NAMES, type PaidPlan } from '../plans'
+import { PAID_PLANS, PLAN_NAMES, PLAN_PERIOD_SUFFIX, PLAN_TERM_DAYS, type PaidPlan } from '../plans'
 import { IncludedFeatures, PlannedFeatures } from './PlanFeatures'
 import styles from './PremiumDialogView.module.css'
 
@@ -11,7 +11,7 @@ export interface PremiumDialogViewProps {
   /** 막힌 기능 이름 */
   feature: string
   selectedPlan: PaidPlan
-  /** 고른 플랜의 보이는 월 가격(서버 가격표 — 아직 모르면 줄표) */
+  /** 고른 플랜의 보이는 가격(결제 한 번 = 30일, 서버 가격표 — 아직 모르면 줄표) */
   price: string
   onSelectPlan: (plan: PaidPlan) => void
   onUpgrade: () => void
@@ -56,7 +56,7 @@ export function PremiumDialogView({ feature, selectedPlan, price, onSelectPlan, 
         <h3 className={styles.planName}>{PLAN_NAMES[selectedPlan]}</h3>
         <p className={styles.price}>
           <span className={styles.amount}>{price}</span>
-          <span className={styles.period}>/월</span>
+          <span className={styles.period}>{PLAN_PERIOD_SUFFIX}</span>
         </p>
       </div>
 
@@ -68,15 +68,15 @@ export function PremiumDialogView({ feature, selectedPlan, price, onSelectPlan, 
         <li className={styles.benefit}>
           <Icon name="swap" className={styles.benefitIcon} />
           <span>
-            <strong className={styles.benefitTitle}>언제든 변경 가능</strong>
-            <span className={styles.benefitText}>플랜 업그레이드/다운그레이드 자유</span>
+            <strong className={styles.benefitTitle}>자동결제 없음</strong>
+            <span className={styles.benefitText}>한 번 결제하면 {PLAN_TERM_DAYS}일 동안 이용</span>
           </span>
         </li>
         <li className={styles.benefit}>
           <Icon name="folder" className={styles.benefitIcon} />
           <span>
-            <strong className={styles.benefitTitle}>데이터 보장</strong>
-            <span className={styles.benefitText}>기존 녹음 파일과 설정 유지</span>
+            <strong className={styles.benefitTitle}>녹음은 내 기기에</strong>
+            <span className={styles.benefitText}>요금제와 상관없이 녹음 파일은 내 기기에 저장</span>
           </span>
         </li>
       </ul>

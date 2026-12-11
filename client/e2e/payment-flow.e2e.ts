@@ -222,7 +222,7 @@ test.describe('요금제는 서버가 기준', () => {
     // 로그아웃은 홈으로 간다 — 새로고침 없이 뒤로가기로 요금제 화면에 돌아온다(앱 상태가 그대로 남는 길)
     await page.goBack()
     await expect(page).toHaveURL(/\/pricing$/)
-    await expect(card(page, 'Pro 플랜')).toContainText('₩6,900/월')
+    await expect(card(page, 'Pro 플랜')).toContainText('₩6,900 / 30일')
     await expect(page.getByRole('button', { name: '현재 플랜' })).toHaveCount(0)
     for (const name of ['무료로 시작하기', 'Standard 시작하기', 'Pro 시작하기']) await expect(page.getByRole('button', { name })).toBeEnabled()
   })
@@ -236,7 +236,7 @@ test.describe('주소의 요금제 값', () => {
       await page.goto(`/payment?plan=${plan}`)
       await expect(page).toHaveURL(/\/pricing$/)
       await expect(page.getByRole('heading', { level: 1, name: '합주의 새로운 경험을 시작하세요' })).toBeVisible()
-      await expect(card(page, 'Standard 플랜')).toContainText('₩2,900/월')
+      await expect(card(page, 'Standard 플랜')).toContainText('₩2,900 / 30일')
       expect(mock.api.callsTo('POST', '/api/payment/orders')).toHaveLength(0)
     })
   }
@@ -267,9 +267,9 @@ test.describe('가격은 서버 가격표', () => {
     mock.api.setPlanPrices({ standard: 3300, pro: 9900 })
     mock.api.on('POST /api/payment/confirm', (_call, route) => route.fulfill({ status: 200, headers: CORS_JSON, body: JSON.stringify({ success: true }) }))
     await openPricingAs(page, mock)
-    await expect(card(page, '무료 플랜')).toContainText('₩0/월')
-    await expect(card(page, 'Standard 플랜')).toContainText('₩3,300/월')
-    await expect(card(page, 'Pro 플랜')).toContainText('₩9,900/월')
+    await expect(card(page, '무료 플랜')).toContainText('₩0 / 30일')
+    await expect(card(page, 'Standard 플랜')).toContainText('₩3,300 / 30일')
+    await expect(card(page, 'Pro 플랜')).toContainText('₩9,900 / 30일')
     await expect(page.getByRole('main')).not.toContainText('2,900')
 
     await press(page, page.getByRole('button', { name: 'Standard 시작하기' }))
@@ -281,7 +281,7 @@ test.describe('가격은 서버 가격표', () => {
     // 결제창(스텁)에는 서버 주문 금액, 완료 화면에는 서버가 승인한 금액
     await expect(page).toHaveURL(/\/payment\/success\?planType=standard&paymentKey=pk_e2e_test&orderId=order_e2e_standard_1&amount=3300$/)
     await expect(page.getByRole('heading', { name: '결제가 완료되었습니다!' })).toBeVisible()
-    await expect(page.getByRole('main')).toContainText('결제 금액₩3,300/월')
+    await expect(page.getByRole('main')).toContainText('결제 금액₩3,300 / 30일')
     expect(mock.api.callsTo('POST', '/api/payment/confirm')[0]).toMatchObject({ body: { amount: 3300, planType: 'standard' } })
     // 가격표는 요금제 → 결제 화면으로 넘어가도 한 번만 받는다
     expect(mock.api.callsTo('GET', '/api/payment/plans')).toHaveLength(1)
@@ -303,11 +303,11 @@ test.describe('가격은 서버 가격표', () => {
     await press(page, page.getByRole('link', { name: '요금제로 돌아가기' }))
     await expect(page).toHaveURL(/\/pricing$/)
     await expect(page.getByRole('alert').filter({ hasText: '요금제 가격을 불러오지 못했습니다.' })).toBeVisible()
-    await expect(card(page, 'Pro 플랜')).toContainText('—/월')
+    await expect(card(page, 'Pro 플랜')).toContainText('— / 30일')
 
     fail = false
     await press(page, page.getByRole('button', { name: '다시 시도' }))
-    await expect(card(page, 'Pro 플랜')).toContainText('₩6,900/월')
+    await expect(card(page, 'Pro 플랜')).toContainText('₩6,900 / 30일')
     await expect(page.getByRole('alert')).toHaveCount(0)
     expect(mock.api.callsTo('POST', '/api/payment/orders')).toHaveLength(0)
   })
@@ -343,7 +343,7 @@ test.describe('가격은 서버 가격표', () => {
     offline = false
     const retry = page.getByRole('alert').filter({ hasText: '요금제 가격을 불러오지 못했습니다.' }).getByRole('button', { name: '다시 시도' })
     await retry.click({ timeout: 2_000 }).catch(() => {})
-    await expect(card(page, 'Standard 플랜')).toContainText('₩2,900/월')
+    await expect(card(page, 'Standard 플랜')).toContainText('₩2,900 / 30일')
     await expect(page.getByRole('alert')).toHaveCount(0)
   })
 })

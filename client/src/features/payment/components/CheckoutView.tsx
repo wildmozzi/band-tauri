@@ -4,7 +4,7 @@ import { Checkbox, Icon, Notice, Panel, UiButton, uiButtonClass, uiText } from '
 import { cx } from '../../../shared/ui/cx'
 import { NO_PAID_ONLY_NOTICE } from '../planFeatures'
 import { formatWon } from '../planPrices'
-import type { PaidPlan } from '../plans'
+import { PLAN_PERIOD_SUFFIX, PLAN_TERM_DAYS, PLAN_TERM_LABEL, type PaidPlan } from '../plans'
 import { IncludedFeatures, PlannedFeatures } from './PlanFeatures'
 import styles from './CheckoutView.module.css'
 
@@ -13,7 +13,6 @@ export interface CheckoutPlan {
   id: PaidPlan
   name: string
   price: number
-  period: string
 }
 
 export interface CheckoutViewProps {
@@ -28,9 +27,9 @@ export interface CheckoutViewProps {
 const NOTES = [
   '결제 버튼을 클릭하면 토스페이먼츠 결제 화면으로 이동합니다.',
   '다양한 결제 방법(카드, 계좌이체, 간편결제 등)을 선택할 수 있습니다.',
-  '매월 같은 날짜에 자동으로 결제됩니다.',
-  '언제든지 플랜을 변경하거나 해지할 수 있습니다.',
-  '7일 무조건 환불 보장 정책을 제공합니다.',
+  `한 번 결제하면 ${PLAN_TERM_DAYS}일 동안 이용할 수 있습니다. 자동결제(정기 결제)는 없습니다.`,
+  // TODO(P2-43): 환불 정책이 정해지면 여기서 안내하고 그 문서로 잇는다 — 지금은 환불을 약속하지 않는다
+  '결제한 요금제와 이용 상태는 프로필의 요금제 탭에서 확인할 수 있습니다.',
 ]
 
 /** 결제 화면의 바깥 틀 — 로그인 확인 중 표시도 같은 틀 안에 놓는다(배치가 튀지 않게) */
@@ -88,7 +87,7 @@ export function CheckoutView({ plan, agreed, onAgreedChange, processing, onPay }
           </h2>
           <p className={styles.price}>
             <span className={styles.amount}>{price}</span>
-            <span className={styles.period}>/{plan.period}</span>
+            <span className={styles.period}>{PLAN_PERIOD_SUFFIX}</span>
           </p>
           <div className={styles.features}>
             <IncludedFeatures title="포함된 기능" items={['무료 플랜의 모든 기능']} notice={NO_PAID_ONLY_NOTICE} />
@@ -103,12 +102,13 @@ export function CheckoutView({ plan, agreed, onAgreedChange, processing, onPay }
           <dl className={styles.rows}>
             <Row label="플랜">{plan.name}</Row>
             <Row label="결제 금액">{price}</Row>
-            <Row label="결제 주기">매월 자동결제</Row>
+            <Row label="결제 주기">{PLAN_TERM_LABEL}</Row>
             <Row label="총 결제 금액" total>
               {price}
             </Row>
           </dl>
 
+          {/* TODO(P2-43): 이용약관·개인정보처리방침 문서가 아직 없다 — 문서를 만들면 두 낱말을 그 문서로 잇는다 */}
           <Checkbox touch checked={agreed} onChange={onAgreedChange} className={styles.agree}>
             이용약관 및 개인정보처리방침에 동의합니다.
           </Checkbox>

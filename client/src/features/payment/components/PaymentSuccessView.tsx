@@ -1,7 +1,7 @@
 import { Notice, UiButton } from '../../../shared/ui/kit'
 import { ALL_PLAN_FEATURES, NO_PAID_ONLY_NOTICE } from '../planFeatures'
 import { formatWon } from '../planPrices'
-import type { PaidPlan } from '../plans'
+import { PLAN_PERIOD_SUFFIX, PLAN_TERM_DAYS, PLAN_TERM_LABEL, type PaidPlan } from '../plans'
 import { IncludedFeatures, PlannedFeatures } from './PlanFeatures'
 import { ResultButton, ResultEmphasis, ResultLayout, ResultLink, ResultRows, ResultText } from './ResultLayout'
 import { SupportContact } from './SupportContact'
@@ -21,7 +21,7 @@ export type PaymentSuccessViewState =
   | { kind: 'timeout' }
   | { kind: 'failed'; error: string }
   /** price = 서버가 확인한 결제 금액(모르면 null — 그 줄을 보이지 않는다), planRefreshFailed = 결제는 됐지만 요금제 표시를 서버에서 다시 받지 못함 */
-  | { kind: 'paid'; planType: PaidPlan; planName: string; price: number | null; nextBillingDate: string; planRefreshFailed?: boolean }
+  | { kind: 'paid'; planType: PaidPlan; planName: string; price: number | null; planRefreshFailed?: boolean }
 
 const NO_DOUBLE_PAY = '중복 결제되지 않으니 다시 결제하지 마세요.'
 
@@ -160,7 +160,7 @@ export function PaymentSuccessView({ state, onRecheck, onRetryPlan }: PaymentSuc
           footer={<SupportContact />}
         >
           <ResultText>
-            <ResultEmphasis>{state.planName}</ResultEmphasis>을 성공적으로 구독하셨습니다.
+            <ResultEmphasis>{state.planName}</ResultEmphasis>을 결제하셨습니다. 결제일부터 {PLAN_TERM_DAYS}일 동안 이용할 수 있습니다.
           </ResultText>
           {state.planRefreshFailed && (
             <Notice
@@ -176,11 +176,11 @@ export function PaymentSuccessView({ state, onRecheck, onRetryPlan }: PaymentSuc
             </Notice>
           )}
           <ResultRows
-            label="구독 내역"
+            label="결제 내역"
             rows={[
-              { label: '구독 플랜', value: state.planName },
-              ...(state.price === null ? [] : [{ label: '결제 금액', value: `${formatWon(state.price)}/월` }]),
-              { label: '다음 결제일', value: state.nextBillingDate },
+              { label: '요금제', value: state.planName },
+              ...(state.price === null ? [] : [{ label: '결제 금액', value: `${formatWon(state.price)}${PLAN_PERIOD_SUFFIX}` }]),
+              { label: '이용 기간', value: `결제일부터 ${PLAN_TERM_LABEL}` },
             ]}
           />
           {/* P3-12a: 요금제로 열리는 기능이 아직 없다 — 실제와 다른 혜택(인원·클라우드·자동 믹싱 등)을 보이지 않는다 */}

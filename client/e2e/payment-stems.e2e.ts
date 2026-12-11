@@ -57,7 +57,7 @@ test.describe('결제', () => {
 
     // 조회: processing → paid (폴링 2초 + 4초)
     await expect(page.getByRole('heading', { name: '결제가 완료되었습니다!' })).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByRole('main')).toContainText('구독 플랜Standard 플랜')
+    await expect(page.getByRole('main')).toContainText('요금제Standard 플랜')
     expect(await page.evaluate(() => localStorage.getItem('bandspace.payment.checking'))).toBeNull()
 
     // 서버 호출 순서와 본인 확인

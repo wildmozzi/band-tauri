@@ -125,7 +125,6 @@ export function PaymentSuccess() {
       planName: PLAN_NAMES[result.planType],
       price: result.amount,
       planRefreshFailed,
-      nextBillingDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString(),
     }
   }
 
