@@ -20,6 +20,7 @@
 | 6 | **012** + post-images 버킷 INSERT 정책 제거(한 묶음) | P3-10e, P3-10b | 중간 |
 | 7 | (독립) **013**(방 정원 CHECK 2~20) | P3-10g | 쉬움 |
 | 8 | (독립) **015**(사용자당 활성 구독 하나) — 007 뒤 아무 때나, 서버 배포와 순서 무관 | PR #288 H-1 | 쉬움(인덱스 먼저 지우기) |
+| 9 | (독립) **016**(요금제 변경 규칙: 업그레이드 크레딧·연장·예약) — 015 뒤, 서버 배포와 순서 무관(권장: 서버 먼저) | P2-43 ⑧ | 중간(예약 행이 0일 때만) |
 
 왜 이 순서인가:
 - **3단계 서버 배포 순간부터 구버전 데스크톱은 합주를 못 한다(첫 컷오버 한정, 가장 큰 단절).** 새 서버 시그널링은 `auth` 메시지의 JWT(`accessToken`)로 신원을 정하고(server/src/signaling/auth.ts), 없으면 익명 관람자로만 받는다(연주 요청·연주 시작·엔진 시그널링 불가). `origin/main` 데스크톱에는 `accessToken` 전송이 없다. 게다가 **`origin/main` 데스크톱에는 자동 업데이터가 없다** → 기다려도 사라지지 않고, 참여자가 새 설치본을 **직접** 받아 설치해야 한다.
@@ -46,7 +47,8 @@
      NOT has_column_privilege('anon', 'public.profiles', 'email', 'SELECT') AS m011,
      NOT has_table_privilege('authenticated', 'public.posts', 'INSERT') AS m012,
      EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'rooms_max_participants_range') AS m013,
-     to_regclass('public.uq_subscriptions_one_active_per_user') IS NOT NULL AS m015;
+     to_regclass('public.uq_subscriptions_one_active_per_user') IS NOT NULL AS m015,
+     to_regprocedure('public.subscription_state(uuid)') IS NOT NULL AS m016;
    ```
    `true`인 단계는 건너뛴다(모두 재실행 안전하지만 불필요한 잠금을 피한다). m011은 대표 지표(profiles.email)만 본다 — 5단계 확인 쿼리 ①~④가 정확하다.
 2. [ ] 각 마이그레이션의 **실행 전 점검**을 미리 돌려 결과를 기록한다(README "010 실행 전 점검", "013 실행 전 확인").
@@ -208,8 +210,20 @@ README "015" 절의 체크리스트가 원본이다. 요약:
 4. 되돌리기(**인덱스 먼저**): `DROP INDEX IF EXISTS public.uq_subscriptions_one_active_per_user;` → 007의 `record_confirmed_payment` 블록 재실행 → `ALTER FUNCTION public.record_confirmed_payment(uuid, text, text, text, integer, integer) SET search_path = public, pg_temp;` → `NOTIFY pgrst, 'reload schema';`. 함수만 되돌리고 인덱스를 남기면 유료 → 유료 변경이 `23505`(자동 환불)가 된다. 정리된 구독 행은 되돌리지 않는다. 꼭 필요하면 인덱스를 지운 뒤 파일 머리 "되돌리기 5"(⑤로 표시한 행 중 그 뒤 안 바뀌었고 남긴 구독이 아직 활성인 사용자만).
 5. 011을 015 **뒤에** 다시 실행해도 된다(011 파일을 읽어 확인 — 자동 시험은 없다. 011은 `record_confirmed_payment`의 search_path·권한을 같은 값으로 다시 설정할 뿐이다. `cancel_active_subscriptions`는 011 목록에 없지만 015가 직접 고정했다).
 
+## 9. 016 — 요금제 변경 규칙 (P2-43 ⑧, 독립)
+
+8단계(015) 뒤. **서버 배포와 순서 무관** — 새 서버는 016 전 DB에서 예전 방식(같은 요금제 409, 다른 유료 요금제는 가격표 금액으로 바로 대체)으로 돌고, 예전 서버는 016 뒤 DB에서 그대로 동작한다(함수 시그니처 동일, 주문의 `change_kind` NULL = 015 동작). 근거: `server/test/migration-016.test.ts`가 두 조합과 "서버가 도는 중에 적용", 되돌리기를 실제 Postgres(PGlite)에서 실행한다. 권장은 서버 먼저 → 016.
+
+README "016" 절이 원본이다. 요약:
+
+0. [ ] **배포 순서: 서버 → 웹 → 016.** 웹은 서버의 `GET /api/payment/quote`를 쓰므로 서버가 먼저다(`main` push 한 번에 fly·Vercel이 함께 나가면 잠깐 웹이 앞설 수 있다 — 그동안 웹은 404를 받고 #291 전처럼 가격표 금액 결제로 동작한다. 결제는 막히지 않는다).
+1. [ ] 결제가 없는 시간에. 파일 머리 "실행 전 확인" ⓐⓑⓒⓓ(ⓓ = 만료 전 미결 주문 0: `SELECT count(*) FROM public.payment_orders WHERE expires_at > now() AND confirm_attempted_at IS NULL;` — 0이 아니면 30분 뒤 다시). 백업은 필요 없다(기존 행의 값을 바꾸지 않는다).
+2. [ ] `016_plan_change_rules.sql` 파일 전체 실행(한 트랜잭션, `lock_timeout 5s`, 재실행 안전).
+3. [ ] 확인 쿼리 ①~⑦(파일 머리, 함수 6개). 요금제 화면에서 유료 테스트 계정이 "30일 연장"·"지금 업그레이드"를 보는지.
+4. 되돌리기: 예약 행(`status = 'scheduled'`)이 0인지 먼저 확인 → 파일 머리 "되돌리기" 2~6. 예약이 남은 채 함수만 되돌리면 그 예약은 시작되지 않는다.
+
 ## 끝난 뒤
 
-- [ ] 0단계 쿼리를 다시 돌려 m007~m015가 모두 true인지.
+- [ ] 0단계 쿼리를 다시 돌려 m007~m016이 모두 true인지.
 - [ ] `pg_dump --schema-only`로 스키마를 다시 떠서 1단계 파일과 비교(의도한 차이만인지).
 - [ ] 백로그 반영(코디네이터): P3-5a·P3-5d·P3-5e·P3-10e·P3-10g(013)·P0-8 상태와 실행 일시, 확인 쿼리 결과 요약.

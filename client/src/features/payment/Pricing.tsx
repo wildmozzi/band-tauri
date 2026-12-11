@@ -4,6 +4,7 @@ import { useAuth } from '../auth'
 import { usePremium } from './usePremium'
 import { usePlanPrices } from './planPrices'
 import { PLAN_NAMES, type UserPlan } from './plans'
+import { cardOffers, scheduledSummary, usePlanChange, useRefreshPlanChange } from './planChange'
 import type { DowngradeResult } from './useUserPlan'
 import { DowngradeConfirmDialog } from './components/DowngradeConfirmDialog'
 import { PricingView, type MyPlan, type PlanChangeNotice } from './components/PricingView'
@@ -15,12 +16,16 @@ type Downgrade = { sending: boolean; error: string | null } | null
  * 요금제 화면: 버튼마다 할 일(로그인 화면·결제 화면·무료로 내리기)을 정하고 모양은 PricingView가 그린다.
  * 무료로 내리기는 확인을 받은 뒤 서버에 해지를 요청하고, 결과는 서버에 요금제를 다시 물어 그 답대로만 알린다.
  * 내 요금제를 서버에서 아직 받지 못했으면 현재 플랜을 표시하지 않고 버튼을 막는다(같은 요금제를 또 결제하지 않게).
+ * 유료 사용자의 카드는 서버 견적(usePlanChange)대로 그린다 — 상위는 "지금 업그레이드"(크레딧 차감 금액), 같은 요금제는 "30일 연장",
+ * 하위 유료는 "예약". 금액·시작일은 서버가 계산한 값만 보이고, 견적을 받기 전에는 유료 사용자의 버튼을 켜지 않는다.
  */
 export function Pricing() {
   const { user } = useAuth()
   const { userPlan, planStatus, refreshPlan, downgradeToFree } = usePremium()
   const prices = usePlanPrices()
   const navigate = useNavigate()
+  const change = usePlanChange(user && planStatus === 'ready' ? user.id : null, userPlan)
+  const refreshChange = useRefreshPlanChange()
   const [downgrade, setDowngrade] = useState<Downgrade>(null)
   const [planChange, setPlanChange] = useState<PlanChangeNotice | null>(null)
   // "확인하지 못했습니다" 안내는 요금제를 다시 받으면(다시 확인) 사실이 아니다 — 그때부터 보이지 않는다
@@ -62,13 +67,23 @@ export function Pricing() {
       return
     }
     setDowngrade(null)
+    void refreshChange()
     setUnverified(result.outcome === 'unverified')
     setPlanChange(planChangeNotice(result))
   }
 
   return (
     <>
-      <PricingView myPlan={myPlan} prices={prices} planChange={shownPlanChange} onDismissPlanChange={() => setPlanChange(null)} onSelect={handlePlanSelect} />
+      <PricingView
+        myPlan={myPlan}
+        prices={prices}
+        planChange={shownPlanChange}
+        onDismissPlanChange={() => setPlanChange(null)}
+        onSelect={handlePlanSelect}
+        offers={myPlan.status === 'ready' ? cardOffers(myPlan.current, change) : undefined}
+        scheduled={change.status === 'ready' && change.info.scheduled ? `예약된 이용권이 있습니다: ${scheduledSummary(change.info.scheduled)}` : null}
+        onRetryOffers={myPlan.status === 'ready' && change.status === 'failed' ? change.retry : null}
+      />
       {downgrade && (
         <DowngradeConfirmDialog sending={downgrade.sending} error={downgrade.error} onConfirm={confirmDowngrade} onCancel={() => setDowngrade(null)} />
       )}

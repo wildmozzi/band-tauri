@@ -9,6 +9,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { ALICE } from './fixtures'
 import { signInForm, siteHeader } from './screens'
+import type { MockBackend } from './mocks'
 import { expect, test } from './test'
 
 /** 마우스를 내렸다 올린다(진짜 누르기) */
@@ -36,7 +37,7 @@ test.describe('무료로 내리기', () => {
     mock.api.setSubscriptions(ALICE.id, 'pro')
     await openPricingAs(page, mock)
     await expect(planBadge(page)).toHaveText('Pro')
-    await expect(card(page, 'Pro 플랜').getByRole('button', { name: '현재 플랜' })).toBeDisabled()
+    await expect(card(page, 'Pro 플랜').getByRole('button', { name: '30일 연장' })).toBeEnabled()
 
     // 취소하면 서버에 보내지 않는다
     await press(page, page.getByRole('button', { name: '무료로 시작하기' }))
@@ -100,7 +101,7 @@ test.describe('무료로 내리기', () => {
     await expect(confirmDialog(page).getByRole('alert')).toHaveText('결제 시스템을 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.')
     await expect(confirmDialog(page).getByRole('alert')).toBeInViewport()
     await expect(planBadge(page)).toHaveText('Standard')
-    await expect(card(page, 'Standard 플랜').getByRole('button', { name: '현재 플랜' })).toBeDisabled()
+    await expect(card(page, 'Standard 플랜').getByRole('button', { name: '30일 연장' })).toBeEnabled()
     expect(await page.evaluate((id) => localStorage.getItem(`userPlan_${id}`), ALICE.id)).toBe('standard')
     expect(alerts).toBe(0)
 
@@ -128,7 +129,7 @@ test.describe('무료로 내리기', () => {
     await expect(page.getByRole('main')).not.toContainText('지금 요금제는 무료 플랜입니다.')
     await expect(page.getByRole('status')).toHaveCount(0)
     await expect(planBadge(page)).toHaveText('Standard')
-    await expect(card(page, 'Standard 플랜').getByRole('button', { name: '현재 플랜' })).toBeDisabled()
+    await expect(card(page, 'Standard 플랜').getByRole('button', { name: '30일 연장' })).toBeEnabled()
     expect(await page.evaluate((id) => localStorage.getItem(`userPlan_${id}`), ALICE.id)).toBe('standard')
 
     // 화면이 말한 그대로다: 새로고침해도 Standard
@@ -175,8 +176,8 @@ test.describe('요금제는 서버가 기준', () => {
 
     release()
     await expect(planBadge(page)).toHaveText('Pro')
-    await expect(card(page, 'Pro 플랜').getByRole('button', { name: '현재 플랜' })).toBeDisabled()
-    await expect(page.getByRole('button', { name: 'Standard 시작하기' })).toBeEnabled()
+    await expect(card(page, 'Pro 플랜').getByRole('button', { name: '30일 연장' })).toBeEnabled()
+    await expect(page.getByRole('button', { name: 'Standard 예약' })).toBeEnabled()
     expect(mock.api.callsTo('POST', '/api/payment/orders')).toHaveLength(0)
   })
 
@@ -200,7 +201,7 @@ test.describe('요금제는 서버가 기준', () => {
     fail = false
     await press(page, failed.getByRole('button', { name: '다시 확인' }))
     await expect(planBadge(page)).toHaveText('Standard')
-    await expect(card(page, 'Standard 플랜').getByRole('button', { name: '현재 플랜' })).toBeDisabled()
+    await expect(card(page, 'Standard 플랜').getByRole('button', { name: '30일 연장' })).toBeEnabled()
     await expect(page.getByRole('alert')).toHaveCount(0)
   })
 
@@ -215,7 +216,7 @@ test.describe('요금제는 서버가 기준', () => {
   test('로그아웃하면 앞 사용자의 요금제가 남지 않는다 — 현재 플랜 표시가 없고 세 버튼이 모두 켜진다', async ({ page, mock }) => {
     mock.api.setSubscriptions(ALICE.id, 'pro')
     await openPricingAs(page, mock)
-    await expect(card(page, 'Pro 플랜').getByRole('button', { name: '현재 플랜' })).toBeDisabled()
+    await expect(card(page, 'Pro 플랜').getByRole('button', { name: '30일 연장' })).toBeEnabled()
 
     await press(page, page.getByRole('button', { name: '로그아웃' }))
     await expect(siteHeader(page).getByRole('link', { name: '로그인' })).toBeVisible()
@@ -267,7 +268,8 @@ test.describe('가격은 서버 가격표', () => {
     mock.api.setPlanPrices({ standard: 3300, pro: 9900 })
     mock.api.on('POST /api/payment/confirm', (_call, route) => route.fulfill({ status: 200, headers: CORS_JSON, body: JSON.stringify({ success: true }) }))
     await openPricingAs(page, mock)
-    await expect(card(page, '무료 플랜')).toContainText('₩0 / 30일')
+    await expect(card(page, '무료 플랜')).toContainText('₩0')
+    await expect(card(page, '무료 플랜')).not.toContainText('/ 30일')
     await expect(card(page, 'Standard 플랜')).toContainText('₩3,300 / 30일')
     await expect(card(page, 'Pro 플랜')).toContainText('₩9,900 / 30일')
     await expect(page.getByRole('main')).not.toContainText('2,900')
@@ -348,22 +350,138 @@ test.describe('가격은 서버 가격표', () => {
   })
 })
 
-// #288 재리뷰 R-1: 서버는 이미 구독 중인지 보지 않고 주문을 발급한다 — 같은 요금제의 결제 화면은 결제 버튼을 내놓지 않는다
-test.describe('이미 이용 중인 요금제는 또 결제하지 않는다', () => {
-  test('Pro 사용자가 /payment?plan=pro를 열면 결제 버튼 없이 안내와 요금제로 돌아가기만 있다 — 다른 요금제는 결제 화면이 나온다', async ({ page, mock }) => {
-    mock.api.setSubscriptions(ALICE.id, 'pro')
-    await mock.loginAs(ALICE)
-    await page.goto('/payment?plan=pro')
-    await expect(page.getByRole('status').filter({ hasText: '이미 이용 중인 요금제입니다.' })).toBeVisible()
-    await expect(planBadge(page)).toHaveText('Pro')
-    await expect(page.getByRole('button', { name: /결제하기/ })).toHaveCount(0)
-    await expect(page.getByRole('checkbox')).toHaveCount(0)
-    expect(mock.api.callsTo('POST', '/api/payment/orders')).toHaveLength(0)
+// 요금제 변경 규칙(P2-43 ⑧): 금액·크레딧·시작일은 서버 견적 그대로 보이고, 결제창에는 서버 주문 금액이 간다
+test.describe('요금제 변경', () => {
+  /**
+   * 약관에 동의하고 결제 버튼을 누른다 → 토스 결제창(스텁)이 서버 주문 금액으로 완료 화면에 돌아온다 → 승인에 보낸 금액.
+   * subscription = 승인 응답에 담는 이용권(예약이면 status 'scheduled')
+   */
+  const pay = async (page: Page, mock: MockBackend, label: string, subscription?: Record<string, string>) => {
+    mock.api.on('POST /api/payment/confirm', (_call, route) => route.fulfill({ status: 200, headers: CORS_JSON, body: JSON.stringify({ success: true, subscription }) }))
+    await page.getByRole('checkbox', { name: /동의합니다/ }).check()
+    await press(page, page.getByRole('button', { name: label }))
+    await expect(page.getByRole('heading', { level: 1, name: '결제가 완료되었습니다!' })).toBeVisible()
+    return (mock.api.callsTo('POST', '/api/payment/confirm')[0].body as { amount: number }).amount
+  }
+  const LATER = { status: 'scheduled', startDate: '2026-12-25T03:00:00.000Z', endDate: '2027-01-24T03:00:00.000Z' }
 
-    await press(page, page.getByRole('link', { name: '요금제로 돌아가기' }))
-    await expect(page).toHaveURL(/\/pricing$/)
-    await press(page, page.getByRole('button', { name: 'Standard 시작하기' }))
+  // 리뷰 M2: 웹이 서버보다 먼저 배포된 동안 — 서버에 GET /quote가 없다(404). #291 전처럼 가격표 금액으로 결제한다
+  test('예전 서버(견적 주소 없음 404): 무료 사용자의 결제가 막히지 않는다 — 가격표 금액으로 결제', async ({ page, mock, consoleErrors }) => {
+    consoleErrors.allow(/status of 404.*\/api\/payment\/quote/)
+    mock.api.on('GET /api/payment/quote', (_call, route) => route.fulfill({ status: 404, headers: CORS_JSON, body: JSON.stringify({ error: 'Not Found' }) }))
+    await openPricingAs(page, mock)
+    await expect(card(page, '무료 플랜').getByRole('button', { name: '현재 플랜' })).toBeDisabled()
+    await press(page, card(page, 'Pro 플랜').getByRole('button'))
+    await expect(page).toHaveURL(/\/payment\?plan=pro$/)
+    const main = page.getByRole('main')
+    await expect(main).toContainText('총 결제 금액₩6,900')
+    await expect(main).not.toContainText('크레딧')
+    expect(await pay(page, mock, '₩6,900 결제하기')).toBe(6900)
+    expect(mock.api.callsTo('GET', '/api/payment/quote').length).toBeGreaterThan(0)
+  })
+
+  test('Standard → Pro 업그레이드: 카드와 결제 화면에 크레딧 차감 금액, 결제창에는 서버 주문 금액(₩5,450)', async ({ page, mock }) => {
+    mock.api.setSubscriptions(ALICE.id, 'standard')
+    await openPricingAs(page, mock)
+    await expect(card(page, 'Standard 플랜').getByText('현재 플랜')).toBeVisible()
+    await expect(card(page, 'Pro 플랜')).toContainText('지금 업그레이드: ₩5,450 (남은 기간 크레딧 ₩1,450 차감), 오늘부터 30일.')
+    await press(page, page.getByRole('button', { name: '지금 업그레이드' }))
+    await expect(page).toHaveURL(/\/payment\?plan=pro$/)
+    const main = page.getByRole('main')
+    await expect(main).toContainText('요금제 가격₩6,900')
+    await expect(main).toContainText('남은 기간 크레딧−₩1,450')
+    await expect(main).toContainText('총 결제 금액₩5,450')
+    expect(await pay(page, mock, '₩5,450 결제하기')).toBe(5450)
+    await expect(page).toHaveURL(/amount=5450$/)
+    await expect(page.getByRole('main')).toContainText('결제일부터 30일 동안 이용할 수 있습니다.')
+    expect(mock.api.callsTo('POST', '/api/payment/orders').map((c) => c.body)).toEqual([{ planType: 'pro' }])
+  })
+
+  test('같은 요금제는 연장: Pro 사용자의 "30일 연장" → 가격표 금액, 지금 기간이 끝난 뒤 시작', async ({ page, mock }) => {
+    mock.api.setSubscriptions(ALICE.id, 'pro')
+    await openPricingAs(page, mock)
+    await expect(card(page, 'Pro 플랜')).toContainText(/연장: ₩6,900, 지금 기간이 끝나는 \d+\/\d+부터 30일\./)
+    await press(page, card(page, 'Pro 플랜').getByRole('button', { name: '30일 연장' }))
+    await expect(page).toHaveURL(/\/payment\?plan=pro$/)
+    await expect(page.getByTestId('checkout-change')).toContainText(/연장: ₩6,900/)
+    await expect(page.getByRole('main')).toContainText(/이용 기간\d+\/\d+부터 30일 \(\d+\/\d+까지\)/)
+    await expect(page.getByRole('main')).not.toContainText('이미 이용 중인 요금제입니다.')
+    expect(await pay(page, mock, '₩6,900 결제하기', LATER)).toBe(6900)
+    await expect(page.getByRole('main')).toContainText('Pro 플랜을 예약했습니다. 지금 이용 기간이 끝나는 2026. 12. 25.부터 30일 동안 이용할 수 있습니다.')
+  })
+
+  test('하위 요금제는 예약: Pro 사용자의 "Standard 예약" → 현재 기간이 끝난 뒤 시작', async ({ page, mock }) => {
+    mock.api.setSubscriptions(ALICE.id, 'pro')
+    await openPricingAs(page, mock)
+    await expect(card(page, 'Standard 플랜')).toContainText(/예약: ₩2,900, 현재 기간이 끝나는 \d+\/\d+부터 Standard 30일\./)
+    await press(page, page.getByRole('button', { name: 'Standard 예약' }))
     await expect(page).toHaveURL(/\/payment\?plan=standard$/)
-    await expect(page.getByRole('button', { name: /결제하기/ })).toBeVisible()
+    await expect(page.getByTestId('checkout-change')).toContainText(/예약: ₩2,900/)
+    expect(await pay(page, mock, '₩2,900 결제하기', LATER)).toBe(2900)
+    await expect(page.getByRole('main')).toContainText('Standard 플랜을 예약했습니다.')
+    await expect(page.getByRole('main')).toContainText('이용 기간2026. 12. 25. ~ 2027. 1. 24. (자동결제 없음)')
+  })
+
+  test('예약이 있으면: 요금제 화면에 예약 안내, 연장·예약·무료로 내리기는 꺼짐 → 프로필에서 예약 취소(전액 환불) → 다시 켜진다', async ({ page, mock }) => {
+    mock.api.setSubscriptions(ALICE.id, 'pro')
+    mock.api.setScheduled(ALICE.id, 'standard')
+    await openPricingAs(page, mock)
+    await expect(page.getByTestId('pricing-scheduled')).toContainText(/예약된 이용권이 있습니다: Standard 플랜 · /)
+    await expect(page.getByRole('button', { name: '30일 연장' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Standard 예약' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: '무료로 시작하기' })).toBeDisabled()
+    await expect(card(page, '무료 플랜')).toContainText('예약된 이용권을 먼저 취소해야 무료 플랜으로 바꿀 수 있습니다.')
+    // 주소로 바로 열어도 결제 버튼을 내놓지 않는다
+    await page.goto('/payment?plan=pro')
+    await expect(page.getByRole('status').filter({ hasText: '이미 예약된 이용권이 있습니다.' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /결제하기/ })).toHaveCount(0)
+
+    await page.goto('/profile?tab=plan')
+    const section = page.getByRole('region', { name: '예약된 이용권' })
+    await expect(section).toContainText(/Standard 플랜 · .*부터 30일 .* · 결제 금액 ₩2,900/)
+    // 확인 창에서 "예약 유지"를 누르면 서버에 보내지 않는다
+    await press(page, section.getByRole('button', { name: '예약 취소 (전액 환불)' }))
+    const dialog = page.getByRole('dialog', { name: '예약을 취소할까요?' })
+    await press(page, dialog.getByRole('button', { name: '예약 유지' }))
+    await expect(dialog).toHaveCount(0)
+    expect(mock.api.callsTo('POST', '/api/payment/scheduled/cancel')).toHaveLength(0)
+
+    await press(page, section.getByRole('button', { name: '예약 취소 (전액 환불)' }))
+    await press(page, dialog.getByRole('button', { name: '예약 취소', exact: true }))
+    await expect(page.getByTestId('scheduled-cancelled')).toContainText('예약을 취소했습니다. 결제 금액은 전액 환불됩니다.')
+    await expect(section).toHaveCount(0)
+    const calls = mock.api.callsTo('POST', '/api/payment/scheduled/cancel')
+    expect(calls).toHaveLength(1)
+    expect(calls[0].userId).toBe(ALICE.id)
+    await expect(planBadge(page)).toHaveText('Pro')
+
+    await page.goto('/pricing')
+    await expect(page.getByTestId('pricing-scheduled')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Standard 예약' })).toBeEnabled()
+    await expect(page.getByRole('button', { name: '무료로 시작하기' })).toBeEnabled()
+  })
+
+  test('프로필 요금제 탭: 이용 기한은 서버가 답한 날짜다', async ({ page, mock }) => {
+    mock.api.setSubscriptions(ALICE.id, 'standard')
+    await mock.loginAs(ALICE)
+    await page.goto('/profile?tab=plan')
+    await expect(page.getByRole('tabpanel')).toContainText(/이용 기한\d{4}\. \d+\. \d+\.까지/)
+    await expect(page.getByRole('region', { name: '예약된 이용권' })).toHaveCount(0)
+  })
+
+  test('견적을 받지 못하면 유료 사용자의 버튼은 꺼지고 다시 시도가 있다 — 다시 받으면 켜진다', async ({ page, mock, consoleErrors }) => {
+    consoleErrors.allow(/Failed to load resource/)
+    mock.api.setSubscriptions(ALICE.id, 'pro')
+    const ok = mock.api.handler('GET /api/payment/quote')
+    let fail = true
+    mock.api.on('GET /api/payment/quote', (call, route) => (fail ? route.fulfill({ status: 500, headers: CORS_JSON, body: '{"success":false}' }) : ok(call, route)))
+    await openPricingAs(page, mock)
+    const warn = page.getByRole('alert').filter({ hasText: '요금제 변경 정보를 불러오지 못해 요금제를 바꿀 수 없습니다.' })
+    await expect(warn).toBeVisible()
+    await expect(page.getByRole('button', { name: '무료로 시작하기' })).toBeDisabled()
+    fail = false
+    await press(page, warn.getByRole('button', { name: '다시 시도' }))
+    await expect(page.getByRole('button', { name: '30일 연장' })).toBeEnabled()
+    await expect(warn).toHaveCount(0)
   })
 })

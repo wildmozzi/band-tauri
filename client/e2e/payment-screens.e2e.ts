@@ -86,7 +86,9 @@ test.describe('모양 (미리보기)', () => {
     await page.setViewportSize(PC)
     for (const plan of ['free', 'pro']) {
       await openPricing(page, `&plan=${plan}`)
-      await expect(page.getByRole('button', { name: '현재 플랜' })).toBeDisabled()
+      // 무료는 "현재 플랜"(꺼짐), 유료는 이름표 + "30일 연장"(서버 견적)
+      if (plan === 'free') await expect(page.getByRole('button', { name: '현재 플랜' })).toBeDisabled()
+      else await expect(page.getByRole('button', { name: '30일 연장' })).toBeEnabled()
       // 카드 셋(지금 요금제의 테두리·버튼)
       await expect(page.getByRole('article', { name: '무료 플랜' }).locator('..')).toHaveScreenshot(`pricing-plan-${plan}-dark-pc.png`, SHOT)
     }
@@ -94,6 +96,34 @@ test.describe('모양 (미리보기)', () => {
       await openCheckout(page, `&pay=${pay}&plan=pro`)
       await expect(page.getByRole('main')).toHaveScreenshot(`payment-${pay}-dark-pc.png`, SHOT)
     }
+  })
+
+  // 요금제 변경 규칙(P2-43 ⑧): 예약이 있는 요금제 화면, 업그레이드·예약 결제, 예약 결제의 완료
+  for (const theme of THEMES) {
+    test(`요금제 변경: 예약이 있는 요금제 화면, 업그레이드 결제, 예약 결제와 완료 (${theme}, pc)`, async ({ page }) => {
+      await page.setViewportSize(PC)
+      await openPricing(page, `&plan=pro&change=scheduled&theme=${theme}`)
+      await expect(page.getByTestId('pricing-scheduled')).toBeVisible()
+      await expect(page.getByRole('button', { name: '30일 연장' })).toBeDisabled()
+      await expect(page).toHaveScreenshot(`pricing-scheduled-${theme}-pc.png`, { ...SHOT, fullPage: true })
+      await openCheckout(page, `&change=upgrade&pay=agreed&theme=${theme}`)
+      await expect(page.getByRole('button', { name: '₩5,450 결제하기' })).toBeEnabled()
+      await expect(page.getByRole('main')).toHaveScreenshot(`payment-upgrade-${theme}-pc.png`, SHOT)
+      await openCheckout(page, `&change=downgrade&pay=agreed&theme=${theme}`)
+      await expect(page.getByRole('main')).toHaveScreenshot(`payment-downgrade-${theme}-pc.png`, SHOT)
+      await openSuccess(page, `&change=downgrade&theme=${theme}`, '결제가 완료되었습니다!')
+      await expect(page.getByRole('main')).toHaveScreenshot(`payment-success-scheduled-${theme}-pc.png`, SHOT)
+    })
+  }
+
+  test('요금제 변경: 휴대폰에서 예약이 있는 요금제 화면과 업그레이드 결제 (dark, phone)', async ({ page }) => {
+    await page.setViewportSize(SIZES.phone)
+    await openPricing(page, '&plan=pro&change=scheduled')
+    await expect(page).toHaveScreenshot('pricing-scheduled-dark-phone.png', { ...SHOT, fullPage: true })
+    expect(await overflowX(page)).toBeLessThanOrEqual(0)
+    await openCheckout(page, '&change=upgrade&pay=agreed')
+    await expect(page).toHaveScreenshot('payment-upgrade-dark-phone.png', { ...SHOT, fullPage: true })
+    expect(await overflowX(page)).toBeLessThanOrEqual(0)
   })
 
   test('결제 완료의 상태: 정보 없음·로그인 전·처리 중·확인 중·로그인 만료·지연·실패, 실패 화면의 정보 없음 (dark, pc)', async ({ page }) => {

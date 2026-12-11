@@ -3,7 +3,7 @@ import { PLAN_PRICES } from '../types/payment'
 import { requireAuth } from '../lib/auth'
 import { StoreUnavailableError } from '../repositories/errors'
 import { ServiceError } from '../services/errors'
-import { getDefaultSubscriptionService, type SubscriptionService } from '../services/subscriptionService'
+import { getDefaultSubscriptionService, scheduledPassView, userSubscriptionView, type SubscriptionService } from '../services/subscriptionService'
 import { createDefaultPaymentOrderService, type PaymentOrderService } from '../services/paymentOrderService'
 import { cancelPaymentBody, changePlanBody, confirmPaymentBody, createOrderBody, orderIdParams } from './schemas'
 
@@ -12,8 +12,11 @@ import { cancelPaymentBody, changePlanBody, confirmPaymentBody, createOrderBody,
  * - /plans 를 제외한 모든 라우트는 Authorization: Bearer <Supabase access token> 필수
  * - userId는 서버가 토큰으로 결정한다. body/URL의 userId는 무시한다.
  * - orderId는 서버가 발급한다(POST /orders). confirm은 본인 주문이고 플랜·금액이 주문과 같을 때만 진행한다.
- * - 결제 금액은 서버의 PLAN_PRICES로만 결정한다(body의 amount는 주문과 대조만 한다).
- * - 지금 이용 중인 요금제와 같은 요금제의 주문은 409(ALREADY_SUBSCRIBED). 무료로 변경의 답은 해지 뒤 실제 상태다.
+ * - 결제 금액은 서버가 가격표(PLAN_PRICES)와 요금제 변경 규칙(services/planChange.ts)으로만 결정한다
+ *   (body의 amount는 주문과 대조만 한다). GET /quote는 그 계산을 화면에 보여 주기 위한 것이고, 주문을 만들 때 다시 계산한다.
+ * - 요금제 변경(016): 상위 = 지금부터 새 30일·남은 기간 크레딧 차감 / 같은 요금제 = 지금 기간 뒤 30일 연장 /
+ *   하위 유료 = 지금 기간 뒤 시작하는 예약. 예약은 하나이고 시작 전 취소(POST /scheduled/cancel)는 전액 환불이다.
+ * - 무료로 변경의 답은 해지 뒤 실제 상태다. 예약된 이용권이 있으면 409(SCHEDULED_EXISTS) — 예약을 먼저 취소한다.
  * - 결제 저장소(DB)를 쓸 수 없으면 503.
  */
 
@@ -76,6 +79,18 @@ export function createPaymentRouter(
 
   // 이하 전부 인증 필요
   router.use(requireAuth)
+
+  // 요금제별 견적: 지금 상태(활성·예약)에서 각 유료 요금제를 고르면 얼마를 내고 언제부터 쓰는지. 금액은 전부 서버 계산
+  router.get('/quote', async (_req, res) => {
+    try {
+      const quotes = await orders.getQuotes(res.locals.userId as string)
+      res.json({ success: true, ...quotes })
+    } catch (error) {
+      if (sendServiceError(res, error)) return
+      console.error('Quote error:', error)
+      res.status(500).json({ success: false, error: '요금제 변경 정보를 불러오는 중 오류가 발생했습니다.' })
+    }
+  })
 
   // 결제 주문 발급: orderId·금액은 서버가 정한다. 클라이언트는 이 orderId로만 토스 결제창을 연다
   router.post('/orders', async (req, res) => {
@@ -164,11 +179,23 @@ export function createPaymentRouter(
     }
   })
 
-  // 내 구독 정보 조회
+  // 예약된(아직 시작하지 않은) 이용권 취소 = 전액 환불
+  router.post('/scheduled/cancel', async (_req, res) => {
+    try {
+      await service.cancelScheduled(res.locals.userId as string, '예약 취소(사용자 요청)')
+      res.json({ success: true, message: '예약을 취소했습니다. 결제 금액은 전액 환불됩니다.' })
+    } catch (error) {
+      if (sendServiceError(res, error)) return
+      console.error('Scheduled cancellation error:', error)
+      res.status(500).json({ success: false, error: '예약 취소 중 오류가 발생했습니다.' })
+    }
+  })
+
+  // 내 구독 정보 조회. user의 형태는 그대로이고, 예약된 이용권은 옆에 scheduled로 붙인다(없으면 null)
   async function sendSubscription(userId: string, res: Response) {
     try {
-      const user = await service.getUserSubscription(userId)
-      res.json({ success: true, user })
+      const state = await service.getPlanState(userId)
+      res.json({ success: true, user: userSubscriptionView(userId, state.current), scheduled: scheduledPassView(state.scheduled) })
     } catch (error) {
       if (sendServiceError(res, error)) return
       console.error('Subscription lookup error:', error)

@@ -6,9 +6,12 @@ import { StoreUnavailableError, toRepositoryError } from './errors'
  * subscriptions / payments 테이블 접근 (docs/migrations/007_subscriptions.sql, 015_single_active_subscription.sql).
  * 쓰기는 service_role로만 가능하다(RLS). 결제+구독 기록과 취소는 DB 함수로 한 트랜잭션에서 처리한다.
  * 015 뒤로는 사용자당 활성 구독이 하나다(새 결제가 앞 구독을 대체, 유니크 인덱스). 이 코드는 015 전 DB에서도 동작한다.
+ * 016 뒤로는 요금제 변경 규칙(업그레이드·연장·예약)을 DB 함수가 주문(payment_orders.change_kind)대로 적용한다
+ * (docs/migrations/016_plan_change_rules.sql). 016 전 DB에서는 getSubscriptionState가 null이고 예전 방식으로 동작한다.
  */
 
-export type SubscriptionStatus = 'active' | 'cancelled' | 'expired'
+/** scheduled: 결제는 됐고 아직 시작하지 않은 이용권(016) */
+export type SubscriptionStatus = 'active' | 'cancelled' | 'expired' | 'scheduled'
 export type PaidPlan = Exclude<UserPlan, 'free'>
 
 export interface SubscriptionRecord {
@@ -22,6 +25,8 @@ export interface SubscriptionRecord {
   amount: number
   createdAt: Date
   updatedAt: Date
+  /** 환불(결제 취소)이 진행 중이라는 표시(016). 있으면 이 구독 위에서 요금제를 바꾸지 않는다 */
+  cancelRequestedAt?: Date | null
 }
 
 export interface PaymentRecord {
@@ -72,20 +77,34 @@ export interface SubscriptionRepository {
    * 승인된 결제와 구독을 한 트랜잭션으로 기록한다 (pending 행이 있으면 confirmed로 전환).
    * 같은 사용자의 같은 결제가 이미 있으면 기존 구독을 돌려준다(멱등). 다른 사용자의 결제면 ConflictError.
    * 015 뒤: 같은 트랜잭션에서 그 사용자의 다른 활성 구독을 끝낸다(대체). 015 전 DB는 끝내지 않는다.
+   * 016 뒤: 주문의 change_kind대로 — 연장·하위 예약은 'scheduled' 구독을 돌려준다. 주문을 만들 때와 요금제 상태가
+   * 달라졌으면 PlanStateError(아무것도 남기지 않는다).
    */
   recordConfirmedPayment(input: RecordPaymentInput): Promise<SubscriptionRecord>
   findSubscriptionById(id: string): Promise<SubscriptionRecord | null>
+  /**
+   * 지금의 활성 구독과 예약된 구독(016). 기간이 지난 활성 구독을 정리하고 시작할 예약을 활성으로 올린 뒤의 상태다.
+   * DB에 함수가 없으면(016 미적용) null — 호출자가 findActiveSubscription으로 읽고 예전 방식으로 동작한다.
+   */
+  getSubscriptionState(userId: string): Promise<{ current: SubscriptionRecord | null; scheduled: SubscriptionRecord | null } | null>
   /** 현재 유효한(active, end_date > now) 가장 최근 구독. 여러 개면 created_at, 그다음 id가 큰 것 (항상 같은 답) */
   findActiveSubscription(userId: string, now: Date): Promise<SubscriptionRecord | null>
   /**
    * 구독을 cancelled로 바꾼다. paymentCancelled면 연결된 결제도 cancelled로(같은 트랜잭션).
-   * active가 아니었으면 false.
+   * active가 아니었으면 false. 016 뒤로는 scheduled(예약)도 취소한다.
    */
   cancelSubscription(subscriptionId: string, opts: { paymentCancelled: boolean; reason: string | null }): Promise<boolean>
+  /**
+   * 환불 진행 표시를 남기거나(cancelling = true) 지운다(false) — 사용자 잠금 안에서(016, mark_subscription_cancel).
+   * true로 부를 때: 그 구독이 아직 active·scheduled면 표시하고 true, 이미 끝났으면 false(환불하지 않는다).
+   * DB에 함수가 없으면(016 미적용) null — 호출자는 표시 없이 예전 방식으로 진행한다(016 전에는 크레딧이 없다).
+   */
+  markSubscriptionCancel(subscriptionId: string, cancelling: boolean): Promise<boolean | null>
   /**
    * 사용자의 활성 구독을 전부 해지한다(한 트랜잭션, 결제는 취소 표시하지 않음 — 무료로 내리기).
    * cancelled: 해지한 수, remaining: 해지 뒤에도 남은 유효 활성 구독 수(0이어야 한다).
    * DB에 함수가 없으면(015 미적용) null — 호출자가 예전 방식(하나씩 해지)으로 처리한다.
+   * 016 뒤: 예약된 구독이 있으면 PlanStateError(scheduled_exists) — 아무것도 해지하지 않는다.
    */
   cancelActiveSubscriptions(userId: string): Promise<{ cancelled: number; remaining: number } | null>
   /** 기간이 지난 active 구독을 expired로. 바뀐 개수 */
@@ -103,6 +122,7 @@ interface SubscriptionRow {
   amount: number
   created_at: string
   updated_at: string
+  cancel_requested_at?: string | null
 }
 
 interface PaymentRow {
@@ -130,6 +150,7 @@ export function subscriptionFromRow(r: SubscriptionRow): SubscriptionRecord {
     amount: r.amount,
     createdAt: new Date(r.created_at),
     updatedAt: new Date(r.updated_at),
+    cancelRequestedAt: r.cancel_requested_at ? new Date(r.cancel_requested_at) : null,
   }
 }
 
@@ -247,6 +268,20 @@ export function createSupabaseSubscriptionRepository(supabase: SupabaseClient): 
       return data ? subscriptionFromRow(data as SubscriptionRow) : null
     },
 
+    async getSubscriptionState(userId) {
+      const { data, error } = await supabase.rpc('subscription_state', { p_user_id: userId })
+      if (error) {
+        // 함수가 없다 = 016 미적용(또는 PostgREST 스키마 캐시 갱신 전). 장애가 아니다 — 예전 방식으로 동작한다
+        if (error.code && FUNCTION_MISSING_CODES.has(error.code)) return null
+        fail(error, 'subscription_state')
+      }
+      const rows = ((data ?? []) as SubscriptionRow[]).map(subscriptionFromRow)
+      return {
+        current: rows.find(r => r.status === 'active') ?? null,
+        scheduled: rows.find(r => r.status === 'scheduled') ?? null,
+      }
+    },
+
     async findActiveSubscription(userId, now) {
       const { data, error } = await supabase
         .from('subscriptions')
@@ -269,6 +304,15 @@ export function createSupabaseSubscriptionRepository(supabase: SupabaseClient): 
         p_reason: opts.reason,
       })
       if (error) fail(error, 'cancel_subscription')
+      return data === true
+    },
+
+    async markSubscriptionCancel(subscriptionId, cancelling) {
+      const { data, error } = await supabase.rpc('mark_subscription_cancel', { p_subscription_id: subscriptionId, p_cancelling: cancelling })
+      if (error) {
+        if (error.code && FUNCTION_MISSING_CODES.has(error.code)) return null
+        fail(error, 'mark_subscription_cancel')
+      }
       return data === true
     },
 
@@ -313,8 +357,10 @@ export function createUnavailableSubscriptionRepository(reason = 'Supabase가 �
     markPaymentForManualReview: unavailable,
     recordConfirmedPayment: unavailable,
     findSubscriptionById: unavailable,
+    getSubscriptionState: unavailable,
     findActiveSubscription: unavailable,
     cancelSubscription: unavailable,
+    markSubscriptionCancel: unavailable,
     cancelActiveSubscriptions: unavailable,
     expireDueSubscriptions: unavailable,
   }
