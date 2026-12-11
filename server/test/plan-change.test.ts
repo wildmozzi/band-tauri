@@ -10,6 +10,7 @@ import { SubscriptionService, PLAN_STATE_REFUNDED_MESSAGE, type PaymentGateway }
 import { PaymentOrderService, PLAN_STATE_CHANGED_MESSAGE } from '../src/services/paymentOrderService'
 import {
   quotePlanChange, upgradeCharge, FREE_BLOCKED_BY_SCHEDULED_MESSAGE, SCHEDULED_EXISTS_MESSAGE, type PlanState,
+  CANCEL_IN_PROGRESS_MESSAGE,
 } from '../src/services/planChange'
 import { ServiceError } from '../src/services/errors'
 import { PlanStateError } from '../src/repositories/errors'
@@ -125,6 +126,8 @@ function setup(shape: '015' | '016' = '016') {
   let lookup: TossPaymentLookup | 'throw' = 'throw'
   /** 토스 승인 호출 중에 한 번 실행 (겹친 결제 재현) */
   let onConfirm: (() => Promise<void>) | null = null
+  /** 토스 취소(환불) 호출 중에 한 번 실행 (환불과 겹친 결제 재현) */
+  let onCancel: (() => Promise<void>) | null = null
   const gateway: PaymentGateway = {
     async confirmPayment(k, o, a) {
       calls.confirm.push([k, o, a])
@@ -135,6 +138,9 @@ function setup(shape: '015' | '016' = '016') {
     },
     async cancelPayment(k, r) {
       calls.cancel.push([k, r])
+      const hook = onCancel
+      onCancel = null
+      if (hook) await hook()
       return cancelOk ? { success: true, paymentKey: k } : { success: false, error: 'cancel failed' }
     },
     async lookupPayment() {
@@ -162,6 +168,7 @@ function setup(shape: '015' | '016' = '016') {
     setCancelOk: (ok: boolean) => { cancelOk = ok },
     setLookup: (l: TossPaymentLookup | 'throw') => { lookup = l },
     setOnConfirm: (f: () => Promise<void>) => { onConfirm = f },
+    setOnCancel: (f: () => Promise<void>) => { onCancel = f },
     rows: (user = 'u1') => subRepo.subscriptions.filter(s => s.userId === user).map(s => [s.planType, s.status]),
   }
 }
@@ -283,8 +290,10 @@ describe('규칙 4: 예약은 사용자당 하나, 시작 전 취소 = 전액 �
     assert.deepEqual(t.calls.cancel, [], 'the active pass is never refunded by this path')
     await t.buy('u1', 'pro')
     t.setCancelOk(false)
+    t.setLookup({ found: true, payment: { paymentKey: 'pk2', orderId: 'o', status: 'DONE', totalAmount: 6900 } })
     await rejectsWith(t.subs.cancelScheduled('u1', 'x'), 400)
     assert.deepEqual(t.rows(), [['pro', 'active'], ['pro', 'scheduled']])
+    assert.equal(t.subRepo.subscriptions[1].cancelRequestedAt, null, 'the refund mark is cleared when Toss refused')
   })
 
   it('a scheduled row whose start time has passed (store did not promote it) is never refunded: 409 ALREADY_STARTED', async () => {
@@ -541,6 +550,151 @@ describe('겹친 결제: 토스 승인 중에 상태가 바뀌면 기록하지 �
     assert.deepEqual(await t.subs.reconcilePendingPayments(), { recorded: 0, discarded: 1, unresolved: 0, manualReview: 0 })
     assert.deepEqual(t.calls.cancel.map(c => c[0]), ['pk_ext'])
     assert.equal(t.subRepo.payments.some(p => p.paymentKey === 'pk_ext'), false)
+    assert.deepEqual(t.rows(), [['pro', 'active'], ['standard', 'scheduled']])
+  })
+})
+
+// PR #291 리뷰 H1: 쓰던 이용권의 환불(/cancel)과 업그레이드 승인이 겹치면 크레딧을 쓰고 환불도 받았다.
+// 환불은 토스를 부르기 전에 그 구독에 "환불 진행 중" 표시를 남기고(사용자 잠금 안), 표시된 구독 위의 변경은 기록되지 않는다
+describe('환불 취소와 요금제 변경이 겹칠 때: 크레딧과 환불 중 하나만 (리뷰 H1)', () => {
+  /** Standard 활성(2,900원 결제) + 그 위에서 만든 Pro 업그레이드 주문 */
+  async function standardWithUpgradeOrder() {
+    const t = setup()
+    const std = await t.buy('u1', 'standard')
+    const up = await t.orders.createOrder('u1', 'pro')
+    assert.deepEqual([up.kind, up.amount, up.credit], ['upgrade', 4000, 2900])
+    const confirmUpgrade = () => t.orders.confirm('u1', { paymentKey: 'pk_up', orderId: up.orderId, planType: 'pro', amount: up.amount })
+    /** 토스에 실제로 남은 돈: 승인된 금액 합 − 환불된 결제의 금액 합 */
+    const net = () => {
+      const paid = new Map(t.calls.confirm.map(([k, , a]) => [k, a]))
+      return [...paid.values()].reduce((a, b) => a + b, 0) - [...new Set(t.calls.cancel.map(c => c[0]))].reduce((a, k) => a + (paid.get(k) ?? 0), 0)
+    }
+    return { t, std, up, confirmUpgrade, net }
+  }
+
+  it("the reviewer's scenario — the upgrade is confirmed while Toss is refunding the Standard pass: the upgrade is refused before Toss, only the refund happens", async () => {
+    const { t, confirmUpgrade, net } = await standardWithUpgradeOrder()
+    let upgrade: unknown = 'not run'
+    t.setOnCancel(async () => { upgrade = await confirmUpgrade().then(() => 'recorded', (e: ServiceError) => [e.status, e.body.code]) })
+    await t.subs.cancelPayment('u1', undefined, '사용자 취소')
+    assert.deepEqual(upgrade, [409, 'PLAN_STATE_CHANGED'])
+    assert.deepEqual(t.calls.confirm.map(c => c[0]), ['pk1'], 'the upgrade never reached Toss')
+    assert.deepEqual(t.calls.cancel.map(c => c[0]), ['pk1'])
+    assert.deepEqual(t.rows(), [['standard', 'cancelled']])
+    assert.equal(net(), 0, 'paid 2,900, refunded 2,900, holds nothing')
+    assert.equal((await t.subs.getUserSubscription('u1')).planType, 'free')
+  })
+
+  it('the upgrade is already approved at Toss when the refund is marked: the store refuses to record it → that payment is refunded too', async () => {
+    const { t, std, confirmUpgrade, net } = await standardWithUpgradeOrder()
+    // 업그레이드가 승인 전 검사를 통과하고 토스에 가 있는 동안 /cancel이 표시 단계까지 간다
+    t.setOnConfirm(async () => { assert.equal(await t.subRepo.markSubscriptionCancel(std.subscription.id, true), true) })
+    await rejectsWith(confirmUpgrade(), 409, 'PLAN_STATE_CHANGED', PLAN_STATE_REFUNDED_MESSAGE)
+    assert.deepEqual(t.calls.cancel.map(c => c[0]), ['pk_up'], 'the upgrade payment was cancelled at Toss')
+    assert.deepEqual(t.rows(), [['standard', 'active']])
+    // 그 뒤 /cancel이 마저 끝난다
+    await t.subs.cancelPayment('u1', undefined, '사용자 취소')
+    assert.deepEqual(t.rows(), [['standard', 'cancelled']])
+    assert.equal(net(), 0)
+  })
+
+  it('the upgrade was recorded first: the pass is gone when the refund tries to mark it → 409, nothing is refunded', async () => {
+    const { t, confirmUpgrade, net } = await standardWithUpgradeOrder()
+    // /cancel이 "Standard가 활성"을 읽은 뒤, 표시하기 전에 업그레이드가 끝까지 기록된다
+    const mark = t.subRepo.markSubscriptionCancel.bind(t.subRepo)
+    t.subRepo.markSubscriptionCancel = async (id, cancelling) => {
+      t.subRepo.markSubscriptionCancel = mark
+      await confirmUpgrade()
+      return mark(id, cancelling)
+    }
+    await rejectsWith(t.subs.cancelPayment('u1', undefined, '사용자 취소'), 409, 'PLAN_STATE_CHANGED')
+    assert.deepEqual(t.calls.cancel, [], 'Toss refund was never called')
+    assert.deepEqual(t.rows(), [['standard', 'cancelled'], ['pro', 'active']])
+    assert.equal(net(), 6900, 'paid 2,900 + 4,000, holds Pro')
+  })
+
+  it('while the refund is in progress no change is quoted or ordered on that pass (409 CANCEL_IN_PROGRESS)', async () => {
+    const { t, std } = await standardWithUpgradeOrder()
+    await t.subRepo.markSubscriptionCancel(std.subscription.id, true)
+    const { quotes } = await t.orders.getQuotes('u1')
+    assert.deepEqual([quotes.pro.available, quotes.pro.code, quotes.standard.available, quotes.standard.code], [false, 'CANCEL_IN_PROGRESS', false, 'CANCEL_IN_PROGRESS'])
+    assert.equal(quotes.pro.reason, CANCEL_IN_PROGRESS_MESSAGE)
+    await rejectsWith(t.orders.createOrder('u1', 'pro'), 409, 'CANCEL_IN_PROGRESS')
+    await rejectsWith(t.orders.createOrder('u1', 'standard'), 409, 'CANCEL_IN_PROGRESS')
+  })
+
+  it('Toss refuses the refund (payment still DONE) → 400, the mark is cleared and the upgrade works again', async () => {
+    const { t, confirmUpgrade } = await standardWithUpgradeOrder()
+    t.setCancelOk(false)
+    t.setLookup({ found: true, payment: { paymentKey: 'pk1', orderId: 'o', status: 'DONE', totalAmount: 2900 } })
+    await rejectsWith(t.subs.cancelPayment('u1', undefined, 'x'), 400)
+    assert.equal(t.subRepo.subscriptions[0].cancelRequestedAt, null)
+    assert.equal((await confirmUpgrade()).planType, 'pro')
+  })
+
+  it('refund result unknown (cancel failed, lookup failed) → 503, the mark stays: the pass is still active but its credit cannot be used; retrying the cancel finishes it', async () => {
+    const { t, confirmUpgrade } = await standardWithUpgradeOrder()
+    t.setCancelOk(false) // 조회는 기본이 실패(throw)
+    await rejectsWith(t.subs.cancelPayment('u1', undefined, 'x'), 503, 'CANCEL_UNCERTAIN')
+    assert.deepEqual(t.rows(), [['standard', 'active']])
+    assert.ok(t.subRepo.subscriptions[0].cancelRequestedAt)
+    await rejectsWith(confirmUpgrade(), 409, 'PLAN_STATE_CHANGED')
+    assert.deepEqual(t.calls.confirm.map(c => c[0]), ['pk1'], 'the upgrade never reached Toss')
+    // 다시 요청: 토스 취소는 멱등(이미 취소됐으면 성공으로 답한다) → 마저 끝난다
+    t.setCancelOk(true)
+    await t.subs.cancelPayment('u1', undefined, 'x')
+    assert.deepEqual(t.rows(), [['standard', 'cancelled']])
+    assert.equal(t.subRepo.payments[0].status, 'cancelled')
+  })
+
+  it('cancel call failed but Toss shows the payment CANCELED → treated as refunded: the pass is cancelled', async () => {
+    const { t } = await standardWithUpgradeOrder()
+    t.setCancelOk(false)
+    t.setLookup({ found: true, payment: { paymentKey: 'pk1', orderId: 'o', status: 'CANCELED', totalAmount: 2900 } })
+    await t.subs.cancelPayment('u1', undefined, 'x')
+    assert.deepEqual(t.rows(), [['standard', 'cancelled']])
+  })
+
+  it('the marked pass ended another way before the refund finished (downgraded to free): the refund is still recorded on the payment', async () => {
+    const { t } = await standardWithUpgradeOrder()
+    t.setOnCancel(async () => { await t.subs.downgradeToFree('u1') })
+    await t.subs.cancelPayment('u1', undefined, 'x')
+    assert.deepEqual(t.rows(), [['standard', 'cancelled']])
+    assert.equal(t.subRepo.payments[0].status, 'cancelled')
+  })
+
+  it('016 전 DB(표시 함수 없음): 예전 순서 그대로 환불·취소한다', async () => {
+    const t = setup('015')
+    await t.buy('u1', 'standard')
+    await t.subs.cancelPayment('u1', undefined, 'x')
+    assert.deepEqual(t.calls.cancel.map(c => c[0]), ['pk1'])
+    assert.deepEqual(t.rows(), [['standard', 'cancelled']])
+  })
+})
+
+// 리뷰 L1: 승인 전 검사의 두 조건을 따로 본다(DB가 다시 막기 전에, 토스에 가지 않고 409)
+describe('승인 전 검사의 두 조건 (리뷰 L1)', () => {
+  it('same kind is still possible but on another pass (cancelled and bought again) → 409 before Toss', async () => {
+    const t = setup()
+    await t.buy('u1', 'standard')
+    const up = await t.orders.createOrder('u1', 'pro')
+    await t.subs.cancelPayment('u1', undefined, 'x')
+    await t.buy('u1', 'standard')
+    assert.equal((await t.orders.getQuotes('u1')).quotes.pro.kind, 'upgrade', 'an upgrade is still what a fresh quote offers')
+    const before = t.calls.confirm.length
+    await rejectsWith(t.orders.confirm('u1', { paymentKey: 'pk_up', orderId: up.orderId, planType: 'pro', amount: up.amount }), 409, 'PLAN_STATE_CHANGED', PLAN_STATE_CHANGED_MESSAGE)
+    assert.equal(t.calls.confirm.length, before, 'Toss was not asked')
+  })
+
+  it('same pass but the change is no longer possible (a pass got scheduled after the extension order) → 409 before Toss', async () => {
+    const t = setup()
+    await t.buy('u1', 'pro')
+    const ext = await t.orders.createOrder('u1', 'pro')
+    const down = await t.orders.createOrder('u1', 'standard')
+    await t.orders.confirm('u1', { paymentKey: 'pk_down', orderId: down.orderId, planType: 'standard', amount: down.amount })
+    const before = t.calls.confirm.length
+    await rejectsWith(t.orders.confirm('u1', { paymentKey: 'pk_ext', orderId: ext.orderId, planType: 'pro', amount: ext.amount }), 409, 'PLAN_STATE_CHANGED', PLAN_STATE_CHANGED_MESSAGE)
+    assert.equal(t.calls.confirm.length, before, 'Toss was not asked')
     assert.deepEqual(t.rows(), [['pro', 'active'], ['standard', 'scheduled']])
   })
 })

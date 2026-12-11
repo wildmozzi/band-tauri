@@ -104,3 +104,23 @@ describe('getOrderStatus', () => {
     expect((await paymentApi.getOrderStatus('order_1')).amount).toBeUndefined()
   })
 })
+
+describe('getPlanQuotes', () => {
+  it('GET /quote 를 토큰으로 묻고 본문을 그대로 돌려준다', async () => {
+    fetchMock.mockResolvedValue(json(200, { success: true, quotes: {} }))
+    expect(await paymentApi.getPlanQuotes()).toEqual({ success: true, quotes: {} })
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('https://api.test/api/payment/quote')
+    expect(init?.headers).toMatchObject({ Authorization: 'Bearer token-a' })
+  })
+
+  it('404(서버에 이 주소가 없다 — 예전 서버)는 던지지 않고 null', async () => {
+    fetchMock.mockResolvedValue(new Response('<pre>Cannot GET /api/payment/quote</pre>', { status: 404 }))
+    expect(await paymentApi.getPlanQuotes()).toBeNull()
+  })
+
+  it.each([401, 500, 503])('%i 는 던진다(화면은 다시 시도를 보인다)', async (status) => {
+    fetchMock.mockResolvedValue(json(status, { success: false }))
+    await expect(paymentApi.getPlanQuotes()).rejects.toThrow(String(status))
+  })
+})

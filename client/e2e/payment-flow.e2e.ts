@@ -365,6 +365,21 @@ test.describe('요금제 변경', () => {
   }
   const LATER = { status: 'scheduled', startDate: '2026-12-25T03:00:00.000Z', endDate: '2027-01-24T03:00:00.000Z' }
 
+  // 리뷰 M2: 웹이 서버보다 먼저 배포된 동안 — 서버에 GET /quote가 없다(404). #291 전처럼 가격표 금액으로 결제한다
+  test('예전 서버(견적 주소 없음 404): 무료 사용자의 결제가 막히지 않는다 — 가격표 금액으로 결제', async ({ page, mock, consoleErrors }) => {
+    consoleErrors.allow(/status of 404.*\/api\/payment\/quote/)
+    mock.api.on('GET /api/payment/quote', (_call, route) => route.fulfill({ status: 404, headers: CORS_JSON, body: JSON.stringify({ error: 'Not Found' }) }))
+    await openPricingAs(page, mock)
+    await expect(card(page, '무료 플랜').getByRole('button', { name: '현재 플랜' })).toBeDisabled()
+    await press(page, card(page, 'Pro 플랜').getByRole('button'))
+    await expect(page).toHaveURL(/\/payment\?plan=pro$/)
+    const main = page.getByRole('main')
+    await expect(main).toContainText('총 결제 금액₩6,900')
+    await expect(main).not.toContainText('크레딧')
+    expect(await pay(page, mock, '₩6,900 결제하기')).toBe(6900)
+    expect(mock.api.callsTo('GET', '/api/payment/quote').length).toBeGreaterThan(0)
+  })
+
   test('Standard → Pro 업그레이드: 카드와 결제 화면에 크레딧 차감 금액, 결제창에는 서버 주문 금액(₩5,450)', async ({ page, mock }) => {
     mock.api.setSubscriptions(ALICE.id, 'standard')
     await openPricingAs(page, mock)
@@ -373,7 +388,7 @@ test.describe('요금제 변경', () => {
     await press(page, page.getByRole('button', { name: '지금 업그레이드' }))
     await expect(page).toHaveURL(/\/payment\?plan=pro$/)
     const main = page.getByRole('main')
-    await expect(main).toContainText('결제 금액₩6,900')
+    await expect(main).toContainText('요금제 가격₩6,900')
     await expect(main).toContainText('남은 기간 크레딧−₩1,450')
     await expect(main).toContainText('총 결제 금액₩5,450')
     expect(await pay(page, mock, '₩5,450 결제하기')).toBe(5450)

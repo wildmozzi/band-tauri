@@ -81,7 +81,7 @@ npm run dev
 - `POST /api/payment/scheduled/cancel` - 예약된(아직 시작하지 않은) 이용권 취소 = 전액 환불. 예약이 없으면 404(`NO_SCHEDULED`), 이미 시작했으면 409(`ALREADY_STARTED`)
 - `GET /api/payment/orders/:orderId` - 본인 주문 상태 (`created | processing | paid | failed | cancelled | expired`). 남의 주문·없는 주문은 404
 - `POST /api/payment/confirm` `{ paymentKey, orderId, amount, planType }` - 결제 승인. 본인 주문이고 플랜·금액이 주문과 같을 때만 진행 (없는/남의 주문 404, 불일치 400, 만료 410). 주문을 만든 뒤 요금제 상태가 바뀌었으면 409(`PLAN_STATE_CHANGED`) — 토스 승인 전이면 결제되지 않고, 승인 뒤에 걸리면 서버가 그 결제를 자동 취소(환불)한다. 답의 `subscription.status`가 `scheduled`면 지금 기간이 끝난 뒤 시작하는 예약이다. 503이면 결과 미확정 → 클라이언트는 '결제 확인 중' 화면에서 주문 상태를 지수 백오프로 조회
-- `POST /api/payment/cancel` - 결제 취소
+- `POST /api/payment/cancel` - 결제 취소(전액 환불). 순서: 그 구독에 환불 진행 표시(DB, 016) → 토스 취소 → 구독·결제 행 취소. 표시가 있는 동안 그 구독 위의 요금제 변경은 거절된다(견적·주문 409 `CANCEL_IN_PROGRESS`, 이미 승인된 결제는 자동 환불) — 크레딧과 환불을 둘 다 받지 못한다. 그 사이 구독이 끝났으면(겹친 업그레이드 등) 환불 없이 409 `PLAN_STATE_CHANGED`. 토스가 거절하면 400(표시 해제), 결과를 모르면 503 `CANCEL_UNCERTAIN`(표시 유지 — 다시 요청하면 마저 끝난다)
 - `GET /api/payment/subscription/:userId` - 구독 정보 조회
 - `POST /api/payment/change-plan` - 플랜 변경(`newPlan: "free"`만 — 활성 구독을 **전부** 해지, 환불 없음. 예약된 이용권이 있으면 409 `SCHEDULED_EXISTS` — 예약을 먼저 취소). 답의 `newPlan`은 해지 뒤 다시 읽은 실제 상태다. 해지 뒤에도 유료면 409(`currentPlan`). 사용자당 활성 구독은 하나다: 새 결제가 승인되면 앞 구독은 끝난다(`docs/migrations/015_single_active_subscription.sql`)
 - `GET /api/payment/plans` - 플랜 정보 조회

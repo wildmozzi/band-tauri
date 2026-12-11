@@ -173,7 +173,7 @@ describe('Payment 결제 버튼 → 주문·결제창', () => {
     h.createOrder.mockResolvedValue({ success: true, order: { orderId: 'order_pro_1', planType: 'pro', amount: 5450, expiresAt: '2026-12-11T00:00:00Z', kind: 'upgrade', credit: 1450 } })
     show('/payment?plan=pro')
     expect(screen.getByTestId('checkout-change').textContent).toBe('지금 업그레이드: ₩5,450 (남은 기간 크레딧 ₩1,450 차감), 오늘부터 30일.')
-    expect(rowValue('결제 금액')).toBe('₩6,900')
+    expect(rowValue('요금제 가격')).toBe('₩6,900')
     expect(rowValue('남은 기간 크레딧')).toBe('−₩1,450')
     expect(rowValue('총 결제 금액')).toBe('₩5,450')
     expect(rowValue('이용 기간')).toMatch(/^오늘부터 30일 \(\d+\/\d+까지\)$/)
@@ -227,6 +227,41 @@ describe('Payment 결제 버튼 → 주문·결제창', () => {
     expect(h.createOrder).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('link', { name: '요금제로 돌아가기' }))
     expect(where()).toBe('/pricing')
+  })
+
+  // 리뷰 M2: 웹이 서버보다 먼저 배포된 동안(서버에 GET /quote 없음) 결제가 막히지 않는다 — #291 전과 같이 동작
+  it('서버가 견적을 모르면(예전 서버): 무료 사용자는 가격표 금액으로 결제한다 — 변경 안내·크레딧 줄 없음', async () => {
+    h.change = () => ({ status: 'unsupported' })
+    h.createOrder.mockResolvedValue(order('pro', 6900))
+    show('/payment?plan=pro')
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(document.body.textContent).not.toContain('크레딧')
+    fireEvent.click(agree())
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '₩6,900 결제하기' })))
+    expect(h.requestPayment.mock.calls[0][0]).toMatchObject({ amount: 6900, orderId: 'order_pro_1' })
+  })
+
+  it('서버가 견적을 모르면: 다른 유료 요금제도 가격표 금액으로 결제하고, 주문 금액이 다르면 결제창을 열지 않는다', async () => {
+    h.plan = 'standard'
+    h.change = () => ({ status: 'unsupported' })
+    h.createOrder.mockResolvedValue(order('pro', 5450))
+    show('/payment?plan=pro')
+    fireEvent.click(agree())
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '₩6,900 결제하기' })))
+    expect(h.requestPayment).not.toHaveBeenCalled()
+    expect(alertSpy).toHaveBeenCalledTimes(1)
+    h.createOrder.mockResolvedValue(order('pro', 6900))
+    await act(async () => fireEvent.click(payButton()))
+    expect(h.requestPayment.mock.calls[0][0]).toMatchObject({ amount: 6900 })
+  })
+
+  it('서버가 견적을 모르면: 지금 쓰는 요금제는 또 결제하지 않는다("이미 이용 중")', () => {
+    h.plan = 'pro'
+    h.change = () => ({ status: 'unsupported' })
+    show('/payment?plan=pro')
+    expect(screen.getByRole('status').textContent).toContain('이미 이용 중인 요금제입니다.')
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(h.createOrder).not.toHaveBeenCalled()
   })
 
   it('견적을 받는 중이면 결제 버튼 없이 안내만 보인다', () => {

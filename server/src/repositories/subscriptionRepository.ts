@@ -25,6 +25,8 @@ export interface SubscriptionRecord {
   amount: number
   createdAt: Date
   updatedAt: Date
+  /** 환불(결제 취소)이 진행 중이라는 표시(016). 있으면 이 구독 위에서 요금제를 바꾸지 않는다 */
+  cancelRequestedAt?: Date | null
 }
 
 export interface PaymentRecord {
@@ -93,6 +95,12 @@ export interface SubscriptionRepository {
    */
   cancelSubscription(subscriptionId: string, opts: { paymentCancelled: boolean; reason: string | null }): Promise<boolean>
   /**
+   * 환불 진행 표시를 남기거나(cancelling = true) 지운다(false) — 사용자 잠금 안에서(016, mark_subscription_cancel).
+   * true로 부를 때: 그 구독이 아직 active·scheduled면 표시하고 true, 이미 끝났으면 false(환불하지 않는다).
+   * DB에 함수가 없으면(016 미적용) null — 호출자는 표시 없이 예전 방식으로 진행한다(016 전에는 크레딧이 없다).
+   */
+  markSubscriptionCancel(subscriptionId: string, cancelling: boolean): Promise<boolean | null>
+  /**
    * 사용자의 활성 구독을 전부 해지한다(한 트랜잭션, 결제는 취소 표시하지 않음 — 무료로 내리기).
    * cancelled: 해지한 수, remaining: 해지 뒤에도 남은 유효 활성 구독 수(0이어야 한다).
    * DB에 함수가 없으면(015 미적용) null — 호출자가 예전 방식(하나씩 해지)으로 처리한다.
@@ -114,6 +122,7 @@ interface SubscriptionRow {
   amount: number
   created_at: string
   updated_at: string
+  cancel_requested_at?: string | null
 }
 
 interface PaymentRow {
@@ -141,6 +150,7 @@ export function subscriptionFromRow(r: SubscriptionRow): SubscriptionRecord {
     amount: r.amount,
     createdAt: new Date(r.created_at),
     updatedAt: new Date(r.updated_at),
+    cancelRequestedAt: r.cancel_requested_at ? new Date(r.cancel_requested_at) : null,
   }
 }
 
@@ -297,6 +307,15 @@ export function createSupabaseSubscriptionRepository(supabase: SupabaseClient): 
       return data === true
     },
 
+    async markSubscriptionCancel(subscriptionId, cancelling) {
+      const { data, error } = await supabase.rpc('mark_subscription_cancel', { p_subscription_id: subscriptionId, p_cancelling: cancelling })
+      if (error) {
+        if (error.code && FUNCTION_MISSING_CODES.has(error.code)) return null
+        fail(error, 'mark_subscription_cancel')
+      }
+      return data === true
+    },
+
     async cancelActiveSubscriptions(userId) {
       const { data, error } = await supabase.rpc('cancel_active_subscriptions', { p_user_id: userId })
       if (error) {
@@ -341,6 +360,7 @@ export function createUnavailableSubscriptionRepository(reason = 'Supabase가 �
     getSubscriptionState: unavailable,
     findActiveSubscription: unavailable,
     cancelSubscription: unavailable,
+    markSubscriptionCancel: unavailable,
     cancelActiveSubscriptions: unavailable,
     expireDueSubscriptions: unavailable,
   }

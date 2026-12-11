@@ -447,11 +447,27 @@ export class SubscriptionService {
     await this.refundAndCancel(userId, scheduled, reason)
   }
 
-  /** 토스 취소(환불) → 구독·결제 행 취소. 토스 취소가 실패하면 아무것도 바꾸지 않는다 */
+  /**
+   * 환불 진행 표시(DB) → 토스 취소(환불) → 구독·결제 행 취소.
+   *
+   * 표시를 먼저 남기는 이유(PR #291 리뷰 H1): 환불과 업그레이드 승인이 겹치면 업그레이드는 이 구독의 남은 기간을
+   * 크레딧으로 쓰고, 환불은 그 구독의 결제를 돌려준다 — 둘 다 되면 돈이 두 번 나간다. 표시는 사용자 잠금 안에서 남고
+   * record_confirmed_payment가 표시된 구독 위의 변경을 거절(BS017 → 그 결제 자동 환불)하므로 둘 중 하나만 된다:
+   *  - 업그레이드가 먼저 기록됐으면 이 구독은 이미 끝났다 → 표시 실패 → 환불하지 않는다(409).
+   *  - 표시가 먼저면 업그레이드는 승인 전 검사(409) 또는 기록 단계(자동 환불)에서 막힌다.
+   * 토스가 환불을 거절하면 표시를 지운다. 결과를 모르면(타임아웃 뒤 조회도 실패) 표시를 남긴 채 503 — 구독은 그대로이고
+   * 요금제 변경만 막힌다. 다시 요청하면 토스 취소가 멱등이라 마저 끝난다(서버가 표시 뒤에 죽었을 때도 같다).
+   * 016 전 DB에는 표시가 없다(markSubscriptionCancel = null) — 크레딧도 없으므로 예전 순서 그대로 진행한다.
+   */
   private async refundAndCancel(userId: string, subscription: SubscriptionRecord, reason: string): Promise<void> {
     const paymentKey = subscription.paymentKey as string
+    const marked = await this.repo.markSubscriptionCancel(subscription.id, true)
+    if (marked === false) {
+      // 조회와 표시 사이에 이 구독이 끝났다(겹친 업그레이드·해지·만료) → 환불하지 않는다
+      throw new ServiceError(409, { success: false, error: '요금제 상태가 바뀌어 취소할 수 없습니다. 요금제를 다시 확인해 주세요.', code: 'PLAN_STATE_CHANGED' })
+    }
     const cancelResult = await this.gateway.cancelPayment(paymentKey, reason)
-    if (!cancelResult.success) {
+    if (!cancelResult.success && !(marked && (await this.refundedAtGateway(userId, subscription, paymentKey)))) {
       throw new ServiceError(400, { ...cancelResult, success: false })
     }
 
@@ -478,6 +494,25 @@ export class SubscriptionService {
       errMessage(lastError),
     )
     throw new ServiceError(500, { success: false, error: '구독 취소에 실패했습니다.' })
+  }
+
+  /**
+   * 토스 취소가 실패로 돌아왔을 때(표시를 남긴 뒤): 실제로 환불됐는지 조회해 정한다.
+   *  - 환불됨(CANCELED) → true (호출자가 DB 반영을 마저 한다)
+   *  - 환불 안 됨 → 표시를 지우고 false (호출자가 400)
+   *  - 모름(조회 실패) → 표시를 남긴 채 503. 표시를 지우면 "환불된 구독의 크레딧"을 쓸 수 있게 된다
+   */
+  private async refundedAtGateway(userId: string, subscription: SubscriptionRecord, paymentKey: string): Promise<boolean> {
+    let look: TossPaymentLookup
+    try {
+      look = await this.gateway.lookupPayment(paymentKey)
+    } catch (err) {
+      console.error(`[PAYMENT][RECONCILE] 환불 결과 미확정 — 환불 진행 표시 유지 (userId=${userId} subscriptionId=${subscription.id} paymentKey=${paymentKey}):`, errMessage(err))
+      throw new ServiceError(503, { success: false, error: '결제 취소 결과를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.', code: 'CANCEL_UNCERTAIN' })
+    }
+    if (look.found && (look.payment.status === 'CANCELED' || look.payment.status === 'PARTIAL_CANCELED')) return true
+    await this.repo.markSubscriptionCancel(subscription.id, false)
+    return false
   }
 
   /**

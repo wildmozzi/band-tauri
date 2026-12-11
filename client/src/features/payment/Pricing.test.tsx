@@ -378,6 +378,17 @@ describe('Pricing 요금제 변경 (서버 견적)', () => {
     expect(retry).toHaveBeenCalledTimes(1)
   })
 
+  it('서버가 견적을 모르면(예전 서버) #291 전과 같다: 자기 카드는 "현재 플랜"으로 꺼지고, 다른 유료 요금제는 결제 화면으로 — 다시 시도 안내 없음', () => {
+    h.plan = 'standard'
+    h.change = () => ({ status: 'unsupported' })
+    show()
+    expect(button('현재 플랜').disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull()
+    expect(card('Pro 플랜').textContent).not.toContain('업그레이드')
+    fireEvent.click(within(card('Pro 플랜')).getByRole('button'))
+    expect(where()).toBe('/payment?plan=pro|')
+  })
+
   it('무료 사용자는 견적과 상관없이 기본 버튼이다(받는 중이어도 켜져 있다)', () => {
     h.change = () => ({ status: 'loading' })
     show()
@@ -396,6 +407,12 @@ describe('Pricing 요금제 변경 (서버 견적)', () => {
     expect(button('Pro로 변경').disabled).toBe(false)
     expect(button('30일 연장').disabled).toBe(true)
     expect(card('Standard 플랜').textContent).toContain('이미 이용 중인 요금제입니다.')
+  })
+
+  it('자주 묻는 질문: 같은 요금제 연장은 현재 기간이 끝나는 때부터 이어진다고 말한다("다음 날"이 아니다)', () => {
+    show()
+    expect(document.body.textContent).toContain('현재 기간이 끝나는 때부터 30일이 이어집니다')
+    expect(document.body.textContent).not.toContain('다음 날')
   })
 
   it('무료로 내린 뒤에는 견적을 다시 받는다', async () => {

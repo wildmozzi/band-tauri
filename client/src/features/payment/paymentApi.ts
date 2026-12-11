@@ -200,9 +200,11 @@ class PaymentApi {
   }
 
   // 요금제 변경 견적(지금 상태에서 각 유료 요금제를 고르면 얼마를 내고 언제부터 쓰는지). 응답 본문을 그대로 돌려준다 —
-  // 검사는 planChange.ts. 못 받으면 던진다
-  async getPlanQuotes(): Promise<unknown> {
+  // 검사는 planChange.ts. 못 받으면 던진다. 서버에 이 주소가 없으면(404 — 웹이 서버보다 먼저 배포된 동안의 예전 서버) null:
+  // 화면은 견적 없이 예전 방식(가격표 금액의 새 결제)으로 동작한다
+  async getPlanQuotes(): Promise<unknown | null> {
     const response = await fetch(`${API_BASE_URL}/api/payment/quote`, { headers: await authHeaders() })
+    if (response.status === 404) return null
     if (!response.ok) throw new Error(`요금제 변경 정보 조회 실패 (${response.status})`)
     return response.json()
   }

@@ -37,8 +37,16 @@
 --      (무료로 내리기는 예약을 먼저 취소해야 한다 — 돈이 걸린 예약을 조용히 버리지 않는다).
 --   8) cancel_subscription (시그니처 그대로): 'scheduled' 행도 취소한다(예약 취소·환불). 사용자 잠금을 잡고, 끝에 4)를 한다
 --      (활성 구독을 환불 취소했는데 예약이 있으면 예약이 지금 시작한다).
+--   9) 환불 취소와 요금제 변경이 겹치지 않게 (PR #291 리뷰 H1): subscriptions.cancel_requested_at (NULL 허용) +
+--      mark_subscription_cancel(p_subscription_id, p_cancelling) (신규). 서버는 토스 환불을 부르기 **전에** 이 함수로
+--      그 구독에 "환불 진행 중" 표시를 남기고(사용자 잠금 안, active·scheduled일 때만 TRUE), 6)은 지금의 활성 구독에
+--      표시가 있으면 BS017로 거절한다 → 환불과 겹친 업그레이드는 기록되지 않고 자동 환불된다(크레딧과 환불을 둘 다 받지 못한다).
+--      토스가 환불을 거절하면 표시를 지운다(p_cancelling = FALSE). 표시는 저절로 풀리지 않는다: 표시 뒤 서버가 죽으면
+--      구독은 그대로 활성이고(환불이 됐든 안 됐든 잃는 것 없음) 요금제 변경만 막힌다 — 결제 취소를 다시 요청하면
+--      토스 취소가 멱등이라 마저 끝난다. 8)은 표시가 있는 구독이 그 사이 다른 경로로 끝났어도(무료로 내리기·만료)
+--      결제 행을 취소로 맞추고 TRUE를 돌려준다(환불은 이미 나갔다).
 --
--- 동시성: 다섯 함수 모두 015와 같은 사용자별 advisory lock (715, hashtext(user_id))을 맨 앞에서 잡는다 →
+-- 동시성: 여섯 함수 모두 015와 같은 사용자별 advisory lock (715, hashtext(user_id))을 맨 앞에서 잡는다 →
 --   같은 사용자의 읽기(올리기)·기록·해지·취소가 한 줄로 선다. 뒤에 온 기록은 앞 기록이 커밋한 상태를 보고 판단한다:
 --   업그레이드 둘이 겹치면 둘째는 BS017(환불), 연장과 예약이 겹치면 둘째는 BS016(환불). 유니크 인덱스 둘은 그 위의 안전망이다.
 --   잠금 순서: advisory lock(사용자) → payments 행(주문) → subscriptions 행.
@@ -59,6 +67,10 @@
 --    WHERE conrelid = 'public.subscriptions'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%status%';
 --   -- ⓒ 진행 중인 결제(pending)가 없다 → 0 (있으면 끝나기를 기다린다 — 실행 순간에 겹친 승인은 새 본문으로 기록된다)
 --   SELECT count(*) FROM public.payments WHERE status = 'pending';
+--   -- ⓓ 만료 전 미결 주문이 없다 → 0 (PR #291 리뷰 L5). 016 전에 발급된 주문은 change_kind가 없어 승인 전 상태 검사를
+--   --    건너뛴다 — 남아 있으면 적용 뒤 새 규칙으로 업그레이드한 사용자가 그 주문까지 결제해 한 번 더 대체될 수 있다.
+--   --    0이 아니면 주문 만료(발급 30분)까지 기다렸다가 다시 확인한다.
+--   SELECT count(*) FROM public.payment_orders WHERE expires_at > now() AND confirm_attempted_at IS NULL;
 --
 -- 백업: 필요 없다 — 이 파일은 기존 행의 값을 바꾸지 않는다(제약·인덱스·컬럼·함수만 추가·교체).
 --   함수 본문은 015·007 파일에 그대로 있어 되돌릴 수 있다.
@@ -74,7 +86,7 @@
 --   SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
 --    WHERE table_schema = 'public' AND table_name = 'payment_orders'
 --      AND column_name IN ('change_kind', 'base_subscription_id', 'credit_amount');
---   -- ④ 함수 5개: search_path 고정, anon·authenticated 실행 불가, service_role 실행 가능
+--   -- ④ 함수 6개: search_path 고정, anon·authenticated 실행 불가, service_role 실행 가능
 --   SELECT p.oid::regprocedure AS fn, p.proconfig,
 --          has_function_privilege('anon', p.oid, 'EXECUTE') AS anon,
 --          has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated,
@@ -82,14 +94,17 @@
 --     FROM pg_proc p
 --    WHERE p.pronamespace = 'public'::regnamespace
 --      AND p.proname IN ('record_confirmed_payment', 'cancel_active_subscriptions', 'cancel_subscription',
---                        'subscription_state', 'promote_scheduled_subscription');
---   -- 기대: 5행, proconfig = {search_path=public, pg_temp}, anon = false, authenticated = false, service_role = true
+--                        'subscription_state', 'promote_scheduled_subscription', 'mark_subscription_cancel');
+--   -- 기대: 6행, proconfig = {search_path=public, pg_temp}, anon = false, authenticated = false, service_role = true
 --   -- ⑤ 새 본문이 들어갔는지 → true
 --   SELECT pg_get_functiondef('public.record_confirmed_payment(uuid, text, text, text, integer, integer)'::regprocedure)
 --          LIKE '%change_kind%' AS m016_function;
 --   -- ⑥ 활성 둘·예약 둘인 사용자 → 0
 --   SELECT count(*) FROM (SELECT user_id, status FROM public.subscriptions WHERE status IN ('active', 'scheduled')
 --                          GROUP BY user_id, status HAVING count(*) > 1) d;
+--   -- ⑦ 환불 진행 표시 컬럼 → 1행
+--   SELECT column_name FROM information_schema.columns
+--    WHERE table_schema = 'public' AND table_name = 'subscriptions' AND column_name = 'cancel_requested_at';
 --
 -- 되돌리기 (순서 중요):
 --   1) 예약 행이 없어야 한다 → 0. 있으면 먼저 처리한다(사용자에게 환불: 토스에서 그 payment_key 취소 뒤
@@ -101,6 +116,9 @@
 --      ALTER FUNCTION public.cancel_subscription(uuid, boolean, text) SET search_path = public, pg_temp;
 --   3) DROP FUNCTION IF EXISTS public.subscription_state(uuid);
 --      DROP FUNCTION IF EXISTS public.promote_scheduled_subscription(uuid);
+--      DROP FUNCTION IF EXISTS public.mark_subscription_cancel(uuid, boolean);
+--      (cancel_requested_at 컬럼은 남겨도 된다 — NULL 허용이라 어느 서버도 영향이 없다. 지우려면
+--       ALTER TABLE public.subscriptions DROP COLUMN IF EXISTS cancel_requested_at; — subscription_state를 지운 뒤에.)
 --      (새 서버는 subscription_state가 없으면 예전 방식으로 동작한다.)
 --   4) DROP INDEX IF EXISTS public.uq_subscriptions_one_scheduled_per_user;
 --      ALTER TABLE public.subscriptions DROP CONSTRAINT IF EXISTS subscriptions_status_check;
@@ -147,6 +165,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_subscriptions_one_scheduled_per_user
 
 COMMENT ON INDEX public.uq_subscriptions_one_scheduled_per_user IS
   '사용자당 예약(아직 시작하지 않은 이용권)은 하나 (016)';
+
+-- 환불 진행 표시 (리뷰 H1): 토스 환불을 부르기 전에 남긴다. 표시가 있는 구독 위에서는 요금제 변경을 기록하지 않는다
+ALTER TABLE public.subscriptions ADD COLUMN IF NOT EXISTS cancel_requested_at TIMESTAMPTZ;
+COMMENT ON COLUMN public.subscriptions.cancel_requested_at IS
+  '환불(결제 취소) 진행 표시 (016). 서버가 토스 환불 전에 남기고, 토스가 거절하면 지운다';
 
 -- -----------------------------------------------------
 -- 3. payment_orders: 주문을 만들 때의 판단
@@ -291,6 +314,11 @@ BEGIN
       RAISE EXCEPTION 'plan_state_changed: active subscription differs from the one the order was priced against (order_id=%)', p_order_id
         USING ERRCODE = 'BS017';
     END IF;
+    -- 그 구독이 환불되는 중이면 그 위에 쌓지 않는다 (크레딧을 쓰고 환불도 받는 것을 막는다 — 리뷰 H1)
+    IF v_cur.id IS NOT NULL AND v_cur.cancel_requested_at IS NOT NULL THEN
+      RAISE EXCEPTION 'plan_state_changed: the active subscription is being refunded (order_id=%)', p_order_id
+        USING ERRCODE = 'BS017';
+    END IF;
   END IF;
 
   IF v_order.change_kind IN ('extend', 'downgrade') THEN
@@ -389,6 +417,7 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_user UUID;
+  v_refunding BOOLEAN;
 BEGIN
   SELECT user_id INTO v_user FROM public.subscriptions WHERE id = p_subscription_id;
   IF NOT FOUND THEN
@@ -402,6 +431,15 @@ BEGIN
    WHERE id = p_subscription_id AND status IN ('active', 'scheduled');
 
   IF NOT FOUND THEN
+    -- 환불 진행 표시가 있는 구독이 그 사이 다른 경로로 끝났다(무료로 내리기·만료·예전 방식의 대체):
+    -- 환불은 이미 나갔으니 결제 행만 취소로 맞춘다. 표시가 없으면 007과 같이 FALSE
+    SELECT cancel_requested_at IS NOT NULL INTO v_refunding FROM public.subscriptions WHERE id = p_subscription_id;
+    IF p_cancel_payment AND v_refunding THEN
+      UPDATE public.payments
+         SET status = 'cancelled', cancel_reason = p_reason, cancelled_at = NOW(), updated_at = NOW()
+       WHERE subscription_id = p_subscription_id AND status = 'confirmed';
+      RETURN TRUE;
+    END IF;
     RETURN FALSE;
   END IF;
 
@@ -417,17 +455,55 @@ BEGIN
 END;
 $$;
 
+-- -----------------------------------------------------
+-- 9. mark_subscription_cancel: 환불 진행 표시를 남기거나(p_cancelling = TRUE) 지운다(FALSE) — 사용자 잠금 안에서
+--    TRUE: 그 구독이 아직 active·scheduled일 때만 표시하고 TRUE. 이미 끝났으면(겹친 업그레이드가 먼저 기록됨 등) FALSE
+--          → 서버는 환불하지 않는다. 이미 표시돼 있어도 TRUE(다시 시도 — 토스 취소는 멱등이다).
+--    FALSE: 표시를 지운다(토스가 환불을 거절했을 때). 지웠으면 TRUE.
+-- -----------------------------------------------------
+CREATE OR REPLACE FUNCTION public.mark_subscription_cancel(p_subscription_id UUID, p_cancelling BOOLEAN)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_user UUID;
+BEGIN
+  SELECT user_id INTO v_user FROM public.subscriptions WHERE id = p_subscription_id;
+  IF NOT FOUND THEN
+    RETURN FALSE;
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(715, hashtext(v_user::text));
+
+  IF p_cancelling THEN
+    PERFORM public.promote_scheduled_subscription(v_user);
+    UPDATE public.subscriptions
+       SET cancel_requested_at = COALESCE(cancel_requested_at, NOW()), updated_at = NOW()
+     WHERE id = p_subscription_id AND status IN ('active', 'scheduled');
+  ELSE
+    UPDATE public.subscriptions
+       SET cancel_requested_at = NULL, updated_at = NOW()
+     WHERE id = p_subscription_id AND cancel_requested_at IS NOT NULL;
+  END IF;
+
+  RETURN FOUND;
+END;
+$$;
+
 -- 함수는 서버(service_role)만 실행 (Supabase 기본 권한이 새 함수에 anon/authenticated EXECUTE를 붙인다 → 명시적으로 회수)
 REVOKE ALL ON FUNCTION public.promote_scheduled_subscription(UUID) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.subscription_state(UUID) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.record_confirmed_payment(UUID, TEXT, TEXT, TEXT, INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.cancel_active_subscriptions(UUID) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.cancel_subscription(UUID, BOOLEAN, TEXT) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.mark_subscription_cancel(UUID, BOOLEAN) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.promote_scheduled_subscription(UUID) TO service_role;
 GRANT EXECUTE ON FUNCTION public.subscription_state(UUID) TO service_role;
 GRANT EXECUTE ON FUNCTION public.record_confirmed_payment(UUID, TEXT, TEXT, TEXT, INTEGER, INTEGER) TO service_role;
 GRANT EXECUTE ON FUNCTION public.cancel_active_subscriptions(UUID) TO service_role;
 GRANT EXECUTE ON FUNCTION public.cancel_subscription(UUID, BOOLEAN, TEXT) TO service_role;
+GRANT EXECUTE ON FUNCTION public.mark_subscription_cancel(UUID, BOOLEAN) TO service_role;
 
 COMMIT;
 

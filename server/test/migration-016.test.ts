@@ -154,9 +154,13 @@ describe('migration 016 SQL on real Postgres (PGlite)', () => {
     })
     const before = await snapshot()
     await db.exec(M016)
-    assert.deepEqual(await snapshot(), before)
+    // 016이 더한 컬럼(환불 진행 표시)은 기존 행에서 비어 있다 — 그 밖의 값은 그대로
+    const after = await snapshot()
+    assert.deepEqual(after.subs.map(s => (s as { cancel_requested_at: unknown }).cancel_requested_at), before.subs.map(() => null))
+    const withMark = { ...before, subs: before.subs.map(s => ({ ...(s as object), cancel_requested_at: null })) }
+    assert.deepEqual(after, withMark)
     await db.exec(M016)
-    assert.deepEqual(await snapshot(), before, 're-running is safe')
+    assert.deepEqual(await snapshot(), withMark, 're-running is safe')
     const order = (await db.query<{ change_kind: string | null; base_subscription_id: string | null; credit_amount: number }>(
       `SELECT change_kind, base_subscription_id, credit_amount FROM public.payment_orders WHERE order_id = 'ord-pre016'`)).rows[0]
     assert.deepEqual(order, { change_kind: null, base_subscription_id: null, credit_amount: 0 })
@@ -200,9 +204,9 @@ describe('migration 016 SQL on real Postgres (PGlite)', () => {
              has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role
         FROM pg_proc p
        WHERE p.pronamespace = 'public'::regnamespace
-         AND p.proname IN ('record_confirmed_payment', 'cancel_active_subscriptions', 'cancel_subscription', 'subscription_state', 'promote_scheduled_subscription')
+         AND p.proname IN ('record_confirmed_payment', 'cancel_active_subscriptions', 'cancel_subscription', 'subscription_state', 'promote_scheduled_subscription', 'mark_subscription_cancel')
        ORDER BY p.proname`)).rows
-    assert.deepEqual(rows.map(r => r.fn), ['cancel_active_subscriptions', 'cancel_subscription', 'promote_scheduled_subscription', 'record_confirmed_payment', 'subscription_state'])
+    assert.deepEqual(rows.map(r => r.fn), ['cancel_active_subscriptions', 'cancel_subscription', 'mark_subscription_cancel', 'promote_scheduled_subscription', 'record_confirmed_payment', 'subscription_state'])
     for (const r of rows) {
       assert.deepEqual(r.proconfig, ['search_path=public, pg_temp'], r.fn)
       assert.deepEqual([r.anon, r.authenticated, r.service_role, r.secdef], [false, false, true, false], r.fn)
@@ -210,6 +214,7 @@ describe('migration 016 SQL on real Postgres (PGlite)', () => {
     for (const role of ['anon', 'authenticated'] as const) {
       await rejectsCode(as(db, role, `SELECT * FROM public.subscription_state('${U(1)}')`), '42501')
       await rejectsCode(as(db, role, `SELECT public.promote_scheduled_subscription('${U(1)}')`), '42501')
+      await rejectsCode(as(db, role, `SELECT public.mark_subscription_cancel('${before016.id}', true)`), '42501')
       await rejectsCode(as(db, role, `SELECT public.cancel_subscription('${before016.id}', true, 'evil')`), '42501')
       await rejectsCode(as(db, role, `SELECT public.record_confirmed_payment('${U(1)}', 'evil-order', 'evil', 'pro', 0, 3650)`), '42501')
     }
@@ -308,6 +313,47 @@ describe('migration 016 SQL on real Postgres (PGlite)', () => {
     await age(db, U(7), '31 days')
     await rejectsCode(record(db, U(7), 'ord-u7-ext', 'pk-u7-ext', 'standard', 2900), 'BS017')
     assert.deepEqual(await shape(db, U(7)), [['standard', 'active']], 'the whole call rolled back, including the expiry it had applied')
+  })
+
+  // PR #291 리뷰 H1: 환불(토스 취소)과 업그레이드 승인이 겹치면 크레딧을 쓰고 환불도 받았다
+  it('a pass marked "refund in progress" cannot be built on: upgrade and extension are refused (BS017), nothing recorded; clearing the mark allows them again', async () => {
+    const std = await buy(db, U(18), 'u18-new', 'standard', 'new')
+    await mkOrder(db, U(18), 'ord-u18-up', 'pro', 5450, 'upgrade', std.id, 1450)
+    await mkOrder(db, U(18), 'ord-u18-ext', 'standard', 2900, 'extend', std.id)
+    const mark = async (id: string, on: boolean) =>
+      (await as<{ ok: boolean }>(db, 'service_role', 'SELECT public.mark_subscription_cancel($1, $2) AS ok', [id, on])).rows[0].ok
+    assert.equal(await mark(std.id, true), true)
+    const marked = (await stateOf(db, U(18)))[0] as SubRow & { cancel_requested_at: Date | null }
+    assert.ok(marked.cancel_requested_at, 'subscription_state shows the mark to the server')
+    assert.equal(await mark(std.id, true), true, 'marking again is allowed (retry)')
+    const before = await subsOf(db, U(18))
+    await rejectsCode(record(db, U(18), 'ord-u18-up', 'pk-u18-up', 'pro', 5450), 'BS017')
+    await rejectsCode(record(db, U(18), 'ord-u18-ext', 'pk-u18-ext', 'standard', 2900), 'BS017')
+    assert.deepEqual(await subsOf(db, U(18)), before)
+    assert.deepEqual([await paymentStatus(db, 'ord-u18-up'), await paymentStatus(db, 'ord-u18-ext')], [undefined, undefined])
+    // 토스가 환불을 거절 → 표시를 지우면 다시 된다
+    assert.equal(await mark(std.id, false), true)
+    assert.equal(await mark(std.id, false), false, 'nothing to clear')
+    await record(db, U(18), 'ord-u18-up', 'pk-u18-up', 'pro', 5450)
+    assert.deepEqual(await shape(db, U(18)), [['standard', 'cancelled'], ['pro', 'active']])
+    // 이미 끝난 구독(업그레이드가 먼저 기록됨)에는 표시할 수 없다 → 서버는 환불하지 않는다
+    assert.equal(await mark(std.id, true), false)
+    assert.equal(await mark('00000000-0000-4000-8000-00000000dead', true), false)
+  })
+
+  it('a marked pass that ended another way before the refund finished: cancel_subscription still records the refund on its payment', async () => {
+    const std = await buy(db, U(19), 'u19-new', 'standard', 'new')
+    await as(db, 'service_role', 'SELECT public.mark_subscription_cancel($1, true)', [std.id])
+    await as(db, 'service_role', 'SELECT * FROM public.cancel_active_subscriptions($1)', [U(19)])
+    assert.deepEqual([await shape(db, U(19)), await paymentStatus(db, 'ord-u19-new')], [[['standard', 'cancelled']], 'confirmed'])
+    const ok = (await as<{ ok: boolean }>(db, 'service_role', 'SELECT public.cancel_subscription($1, true, $2) AS ok', [std.id, '환불'])).rows[0].ok
+    assert.equal(ok, true)
+    assert.equal(await paymentStatus(db, 'ord-u19-new'), 'cancelled')
+    // 표시가 없는 끝난 구독은 007과 같이 FALSE (결제 행을 건드리지 않는다)
+    const other = await buy(db, U(19), 'u19-again', 'standard', 'new')
+    await as(db, 'service_role', 'SELECT * FROM public.cancel_active_subscriptions($1)', [U(19)])
+    const no = (await as<{ ok: boolean }>(db, 'service_role', 'SELECT public.cancel_subscription($1, true, $2) AS ok', [other.id, '환불'])).rows[0].ok
+    assert.deepEqual([no, await paymentStatus(db, 'ord-u19-again')], [false, 'confirmed'])
   })
 
   it('the payment must match its order: another amount, plan or user → 23505, nothing recorded', async () => {
@@ -527,6 +573,9 @@ function okGateway() {
   const gateway: PaymentGateway = {
     async confirmPayment(k, o, a) {
       calls.confirm.push([k, o, a])
+      const hook = hooks.confirm
+      hooks.confirm = null
+      if (hook) await hook()
       const b = barrier
       if (b) {
         await new Promise<void>((resolve) => {
@@ -536,10 +585,18 @@ function okGateway() {
       }
       return { success: true, paymentKey: k, orderId: o }
     },
-    async cancelPayment(k) { calls.cancel.push(k); return { success: true, paymentKey: k } },
+    async cancelPayment(k) {
+      calls.cancel.push(k)
+      const hook = hooks.cancel
+      hooks.cancel = null
+      if (hook) await hook()
+      return { success: true, paymentKey: k }
+    },
     async lookupPayment() { throw new Error('lookup not expected') },
   }
-  return { gateway, calls, holdUntil: (need: number) => { barrier = { need, waiting: [] } } }
+  /** 토스 승인·취소 호출 중에 한 번 실행할 일 (겹친 요청 재현) */
+  const hooks = { confirm: null as null | (() => Promise<void>), cancel: null as null | (() => Promise<void>) }
+  return { gateway, calls, hooks, holdUntil: (need: number) => { barrier = { need, waiting: [] } } }
 }
 
 /**
@@ -781,6 +838,69 @@ for (const dbShape of ['015 only (016 not applied yet)', '016 applied'] as const
       assert.deepEqual(statuses, ['confirmed', 'confirmed'], 'the refunded payment left no row (pending removed)')
       assert.equal(await plan(U(5)), 'pro')
     })
+
+    if (migrated) {
+      // PR #291 리뷰 H1의 순서 그대로: /cancel이 토스에서 Standard를 환불하는 동안 업그레이드 승인이 끝까지 간다
+      it('refund of the current pass overlapping an upgrade confirm: the user gets the refund OR the credit, never both', async () => {
+        const std = await buyHttp(U(20), 'standard')
+        const up = (await order(U(20), 'pro')).body.order
+        // 방금 산 Standard라 크레딧이 거의 전부다(지나간 몇 ms만큼 10원 단위로 줄 수 있다)
+        assert.equal(up.kind, 'upgrade')
+        assert.ok(up.credit >= 2890 && up.amount + up.credit === 6900, JSON.stringify(up))
+        const toss = gw.calls.confirm.length
+        const refunds = gw.calls.cancel.length
+        let upgrade: Awaited<ReturnType<typeof confirm>> | null = null
+        gw.hooks.cancel = async () => { upgrade = await confirm(U(20), up.orderId, 'pro', up.amount) }
+        const cancel = await post('/api/payment/cancel', {}, U(20))
+        assert.equal(cancel.status, 200)
+        assert.deepEqual([upgrade!.status, upgrade!.body.code], [409, 'PLAN_STATE_CHANGED'])
+        assert.equal(gw.calls.confirm.length, toss, 'the upgrade was refused before Toss')
+        assert.deepEqual(gw.calls.cancel.slice(refunds), [std.paymentKey])
+        assert.deepEqual(await shape(db, U(20)), [['standard', 'cancelled']])
+        assert.equal(await plan(U(20)), 'free')
+      })
+
+      it('the upgrade is already approved at Toss when the refund marks the pass: the database refuses it (BS017) → the upgrade payment is refunded, the pass stays until its own refund', async () => {
+        const std = await buyHttp(U(21), 'standard')
+        const up = (await order(U(21), 'pro')).body.order
+        const refunds = gw.calls.cancel.length
+        gw.hooks.confirm = async () => {
+          await as(db, 'service_role', 'SELECT public.mark_subscription_cancel($1, true)', [std.subscription.id])
+        }
+        const r = await confirm(U(21), up.orderId, 'pro', up.amount)
+        assert.deepEqual([r.status, r.body.code, r.body.error], [409, 'PLAN_STATE_CHANGED', PLAN_STATE_REFUNDED_MESSAGE])
+        assert.deepEqual(gw.calls.cancel.slice(refunds), [r.paymentKey])
+        assert.deepEqual(await shape(db, U(21)), [['standard', 'active']])
+        // 표시가 있는 동안: 견적은 거절, 주문도 409
+        const q = await get('/api/payment/quote', U(21))
+        assert.deepEqual([q.quotes.pro.available, q.quotes.pro.code, q.quotes.standard.available], [false, 'CANCEL_IN_PROGRESS', false])
+        assert.equal((await order(U(21), 'pro')).status, 409)
+        // /cancel이 마저 끝난다
+        assert.equal((await post('/api/payment/cancel', {}, U(21))).status, 200)
+        assert.deepEqual([await shape(db, U(21)), await plan(U(21))], [[['standard', 'cancelled']], 'free'])
+      })
+
+      it('the upgrade was recorded first: /cancel of the old pass finds it gone → 409, Toss refund is not called', async () => {
+        const std = await buyHttp(U(22), 'standard')
+        await buyHttp(U(22), 'pro')
+        const refunds = gw.calls.cancel.length
+        // /cancel이 Standard를 읽은 뒤에 업그레이드가 기록된 상황: 표시 단계가 거절한다
+        const repo = createSupabaseSubscriptionRepository(pgliteSupabase(db))
+        assert.equal(await repo.markSubscriptionCancel(std.subscription.id, true), false)
+        assert.equal(gw.calls.cancel.length, refunds)
+        assert.equal(await plan(U(22)), 'pro')
+      })
+    } else {
+      it('without 016 there is no refund mark: /cancel refunds and cancels in the old order (no credit exists to double-spend)', async () => {
+        const repo = createSupabaseSubscriptionRepository(pgliteSupabase(db))
+        const std = await buyHttp(U(20), 'standard')
+        assert.equal(await repo.markSubscriptionCancel(std.subscription.id, true), null)
+        const refunds = gw.calls.cancel.length
+        assert.equal((await post('/api/payment/cancel', {}, U(20))).status, 200)
+        assert.deepEqual(gw.calls.cancel.slice(refunds), [std.paymentKey])
+        assert.equal(await plan(U(20)), 'free')
+      })
+    }
 
     it('an order made before the state changed is refused at confirm, before Toss (409 PLAN_STATE_CHANGED)', async () => {
       await buyHttp(U(6), 'standard')

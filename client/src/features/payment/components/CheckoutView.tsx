@@ -115,7 +115,7 @@ export function CheckoutView({ plan, agreed, onAgreedChange, processing, onPay }
           )}
           <dl className={styles.rows}>
             <Row label="플랜">{plan.name}</Row>
-            <Row label="결제 금액">{price}</Row>
+            <Row label="요금제 가격">{price}</Row>
             {quote && quote.credit > 0 && <Row label="남은 기간 크레딧">−{formatWon(quote.credit)}</Row>}
             <Row label="결제 주기">{PLAN_TERM_LABEL}</Row>
             {quote && <Row label="이용 기간">{quotePeriod(quote)}</Row>}

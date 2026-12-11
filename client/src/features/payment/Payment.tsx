@@ -55,11 +55,15 @@ export function Payment() {
   if (change.status === 'failed') {
     return <CheckoutUnavailable onRetry={change.retry}>요금제 변경 정보를 불러오지 못해 결제를 진행할 수 없습니다.</CheckoutUnavailable>
   }
-  const quote = change.info.quotes[planType]
+  // 서버가 견적을 모르면(예전 서버 — 웹이 먼저 배포된 동안) 예전 방식: 지금 요금제는 또 결제하지 않고, 그 밖에는 가격표 금액의 새 결제
+  const quote = change.status === 'ready' ? change.info.quotes[planType] : null
+  if (!quote && userPlan === planType) return <CheckoutUnavailable>이미 이용 중인 요금제입니다.</CheckoutUnavailable>
   // 서버가 받지 않는 변경(예약이 이미 있음 등)은 이유를 그대로 보인다
-  if (!quote.available) return <CheckoutUnavailable>{quote.reason ?? '지금은 이 요금제로 바꿀 수 없습니다.'}</CheckoutUnavailable>
+  if (quote && !quote.available) return <CheckoutUnavailable>{quote.reason ?? '지금은 이 요금제로 바꿀 수 없습니다.'}</CheckoutUnavailable>
 
-  const plan: CheckoutPlan = { id: planType, name: PLAN_NAMES[planType], price: prices.prices[planType], quote }
+  const plan: CheckoutPlan = { id: planType, name: PLAN_NAMES[planType], price: prices.prices[planType], ...(quote ? { quote } : {}) }
+  /** 화면에 보인 결제 금액 */
+  const shownAmount = quote ? quote.amount : plan.price
 
   const handlePayment = async () => {
     if (!agreementChecked) {
@@ -83,7 +87,7 @@ export function Payment() {
       const { orderId, amount } = created.order
       // 화면에 보인 금액과 주문 금액이 다르면 결제창을 열지 않고 새 금액을 다시 받는다. 주문 금액은 서버가 주문을 만들 때 다시 계산한다 —
       // 가격표가 바뀌었거나, 업그레이드 크레딧이 그 사이 줄었거나, 요금제 상태가 바뀐 경우다
-      if (amount !== quote.amount) {
+      if (amount !== shownAmount) {
         refreshPrices()
         void refreshChange()
         throw new Error(

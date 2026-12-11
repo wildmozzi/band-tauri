@@ -355,9 +355,12 @@ DELETE FROM public.subscriptions WHERE user_id = :'uid' AND payment_key IN ('rac
 - 크레딧은 **남은 시간(ms) 비례**, `cur`의 **가격표 금액** 기준(실제 낸 금액이 아니라), 남은 시간은 0~30일로 자른다. 계산은 서버(`server/src/services/planChange.ts`)가 주문을 만들 때 하고 주문에 잠근다(`payment_orders.change_kind`·`base_subscription_id`·`credit_amount`). 승인 때 금액은 주문 금액과 같아야 한다.
 - **예약이 활성이 되는 때**: 읽을 때 올린다. 서버의 모든 요금제 읽기가 `subscription_state(user)`이고, 이 함수가 사용자 잠금을 잡고 기간이 지난 활성 구독을 `expired`로, 예약을 `active`로 바꾼다(`promote_scheduled_subscription`). 그래서 주기 작업이 늦어도 답은 늘 맞고, 활성 구독은 언제나 하나다(015 인덱스 그대로). `cur`가 제 기한에 끝났으면 예약의 기간은 그대로(빈틈 없음), 일찍 끝났으면(환불 취소) 지금으로 당긴다.
 - **주문 때와 상태가 달라졌으면 기록하지 않는다**: 지금의 활성 구독이 주문의 `base_subscription_id`와 다르면 `BS017`, 연장·예약인데 예약이 이미 있으면 `BS016`. 서버는 승인 전에 한 번 확인하고(409 `PLAN_STATE_CHANGED`, 토스에 가지 않음), 토스 승인 뒤에 걸리면 그 결제를 자동 취소(환불)한다. 같은 상태에서 만든 주문 두 개(업그레이드 둘, 연장 + 예약)가 동시에 승인돼도 하나만 남는다.
+- **환불 취소(`POST /api/payment/cancel`·예약 취소)와 요금제 변경은 겹치지 않는다** (PR #291 리뷰 H1 — 겹치면 쓰던 이용권의 크레딧을 쓰고 그 이용권의 환불도 받았다). 순서는 **표시 → 토스 환불 → 행 취소**: 서버는 토스를 부르기 전에 `mark_subscription_cancel(id, true)`로 그 구독에 `cancel_requested_at`을 남기고(사용자 잠금 안, 구독이 아직 `active`·`scheduled`일 때만 — 이미 끝났으면 환불하지 않고 409 `PLAN_STATE_CHANGED`), `record_confirmed_payment`는 표시된 구독 위의 변경을 `BS017`로 거절한다(그 결제는 자동 환불). 표시가 있는 동안 견적·주문은 409 `CANCEL_IN_PROGRESS`. 토스가 환불을 거절하면(조회로 확인) 표시를 지우고 400, 결과를 모르면 표시를 남긴 채 503 `CANCEL_UNCERTAIN`. **표시는 저절로 풀리지 않는다**: 표시 뒤 서버가 죽거나 503이면 구독은 그대로 활성이고(환불이 됐든 안 됐든 잃는 돈·이용권 없음) 요금제 변경만 막힌다 — 사용자가 결제 취소를 다시 요청하면 토스 취소가 멱등이라 마저 끝난다. 오래 남은 표시 찾기: `SELECT id, user_id, cancel_requested_at FROM public.subscriptions WHERE cancel_requested_at IS NOT NULL AND status IN ('active','scheduled');` → 토스에서 그 결제가 취소됐으면 `SELECT public.cancel_subscription('<id>', true, '환불 마무리');`, 아니면 `SELECT public.mark_subscription_cancel('<id>', false);`.
 - 새 이용권을 환불해도 앞서 대체된 이용권은 되살리지 않는다(다음 작업).
 
-### 서버 배포와의 순서 (무관)
+### 배포 순서: 서버 → 웹 → 016
+
+웹은 서버의 `GET /api/payment/quote`를 쓴다. **서버를 먼저 배포한다.** 웹이 먼저 나가도(서버가 404) 웹은 #291 전처럼 동작한다 — 무료 사용자·다른 유료 요금제는 가격표 금액으로 결제, 지금 요금제는 "현재 플랜"으로 꺼짐(`client` `PlanChangeState = 'unsupported'`, 시험: `Payment.test.tsx`·`Pricing.test.tsx`·`payment-flow.e2e.ts`). 016과 서버의 순서는 무관하다:
 
 | 조합 | 동작 |
 |---|---|
@@ -370,14 +373,14 @@ DELETE FROM public.subscriptions WHERE user_id = :'uid' AND payment_key IN ('rac
 
 ### 실행 체크리스트
 
-1. [ ] 결제가 없는 시간에. 파일 머리 "실행 전 확인" ⓐ(015 적용 = true) ⓑ(status CHECK) ⓒ(pending 결제 0).
+1. [ ] 결제가 없는 시간에. 파일 머리 "실행 전 확인" ⓐ(015 적용 = true) ⓑ(status CHECK) ⓒ(pending 결제 0) ⓓ(**만료 전 미결 주문 0** — `SELECT count(*) FROM public.payment_orders WHERE expires_at > now() AND confirm_attempted_at IS NULL;` 0이 아니면 30분 기다렸다 다시. 016 전에 발급된 주문은 승인 전 상태 검사를 건너뛴다).
 2. [ ] `016_plan_change_rules.sql` 파일 전체 실행. `lock_timeout`(5초)으로 실패하면 전체 롤백이니 다시 실행. `psql`이면 `-v ON_ERROR_STOP=1`.
-3. [ ] 확인 쿼리(파일 머리 ①~⑥): CHECK에 `scheduled`, 인덱스 2행, 주문 컬럼 3개, 함수 5개 `anon=false / authenticated=false / service_role=true` + `search_path` 고정, `m016_function = true`, 활성 둘·예약 둘인 사용자 0.
+3. [ ] 확인 쿼리(파일 머리 ①~⑦): CHECK에 `scheduled`, 인덱스 2행, 주문 컬럼 3개, 함수 6개(`mark_subscription_cancel` 포함) `anon=false / authenticated=false / service_role=true` + `search_path` 고정, `m016_function = true`, 활성 둘·예약 둘인 사용자 0, `subscriptions.cancel_requested_at` 컬럼 1행.
 4. [ ] 서버 로그에 `subscription_state` 관련 오류가 없는지, 요금제 화면에서 유료 테스트 계정의 카드가 "30일 연장"·"지금 업그레이드"로 보이는지.
 
 ### 016 되돌리기 (순서 중요)
 
-파일 머리 "되돌리기" 1~6. 요점: **예약 행이 0이어야 한다**(있으면 환불·취소하거나 시작할 때까지 기다린다) → 015 파일 전체 재실행 + 007의 `cancel_subscription` 블록 재실행(+ `search_path` 고정) → `subscription_state`·`promote_scheduled_subscription` 삭제 → 예약 인덱스 삭제 + CHECK를 세 값으로 → `NOTIFY pgrst, 'reload schema';`. 주문 컬럼은 남겨도 된다. `migration-016.test.ts`가 되돌린 뒤 새 서버가 예전 방식으로 도는 것을 실행한다.
+파일 머리 "되돌리기" 1~6. 요점: **예약 행이 0이어야 한다**(있으면 환불·취소하거나 시작할 때까지 기다린다) → 015 파일 전체 재실행 + 007의 `cancel_subscription` 블록 재실행(+ `search_path` 고정) → `subscription_state`·`promote_scheduled_subscription`·`mark_subscription_cancel` 삭제 → 예약 인덱스 삭제 + CHECK를 세 값으로 → `NOTIFY pgrst, 'reload schema';`. 주문 컬럼은 남겨도 된다. `migration-016.test.ts`가 되돌린 뒤 새 서버가 예전 방식으로 도는 것을 실행한다.
 
 ### 동시 승인 직접 확인 (선택, 연습용 DB에서만)
 

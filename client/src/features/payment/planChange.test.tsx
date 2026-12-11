@@ -139,6 +139,11 @@ describe('cardOffers', () => {
     expect(cardOffers('pro', { status: 'off' })).toBeUndefined()
   })
 
+  it('서버가 견적을 모르면(예전 서버) 유료 사용자도 기본 모습이다 — 지금 요금제는 꺼지고 나머지는 켜진다', () => {
+    expect(cardOffers('pro', { status: 'unsupported' })).toBeUndefined()
+    expect(cardOffers('standard', { status: 'unsupported' })).toBeUndefined()
+  })
+
   it('받은 견적이 지금 요금제와 어긋나면 쓰지 않는다(곧 새 견적이 온다)', () => {
     expect(cardOffers('pro', { status: 'ready', info: planChangeFixture('standard') })).toBeUndefined()
   })
@@ -203,6 +208,13 @@ describe('usePlanChange', () => {
     h.getPlanQuotes.mockResolvedValue(body())
     fireEvent.click(screen.getByRole('button', { name: 'retry' }))
     await waitFor(() => expect(state()).toBe('ready:5450'))
+  })
+
+  it('서버에 견적 주소가 없으면(404 → null) 실패가 아니라 unsupported다', async () => {
+    h.getPlanQuotes.mockResolvedValue(null)
+    show()
+    await waitFor(() => expect(state()).toBe('unsupported'))
+    expect(h.getPlanQuotes).toHaveBeenCalledTimes(1)
   })
 
   it('다시 받게 하면(결제·취소 뒤) 새 금액으로 바뀐다', async () => {

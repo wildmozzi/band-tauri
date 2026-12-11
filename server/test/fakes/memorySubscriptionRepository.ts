@@ -152,6 +152,8 @@ export class MemorySubscriptionRepository implements SubscriptionRepository {
         throw new ConflictError('payment does not match its order', '23505')
       }
       if ((cur?.id ?? null) !== order.baseSubscriptionId) throw new PlanStateError('plan_state_changed', 'state_changed', 'BS017')
+      // 그 구독이 환불되는 중이면 그 위에 쌓지 않는다 (016 — 리뷰 H1)
+      if (cur?.cancelRequestedAt) throw new PlanStateError('plan_state_changed', 'state_changed', 'BS017')
     }
 
     if (kind === 'extend' || kind === 'downgrade') {
@@ -189,12 +191,35 @@ export class MemorySubscriptionRepository implements SubscriptionRepository {
   async cancelSubscription(subscriptionId: string, opts: { paymentCancelled: boolean; reason: string | null }) {
     const cancellable = this.shape === '016' ? ['active', 'scheduled'] : ['active']
     const sub = this.subscriptions.find(s => s.id === subscriptionId && cancellable.includes(s.status))
-    if (!sub) return false
+    if (!sub) {
+      // 환불 진행 표시가 있는 구독이 다른 경로로 끝났다: 결제 행만 취소로 맞춘다 (016)
+      const ended = this.subscriptions.find(s => s.id === subscriptionId)
+      if (this.shape === '016' && opts.paymentCancelled && ended?.cancelRequestedAt) {
+        for (const p of this.payments) if (p.subscriptionId === ended.id && p.status === 'confirmed') p.status = 'cancelled'
+        return true
+      }
+      return false
+    }
     sub.status = 'cancelled'
     if (opts.paymentCancelled) {
       for (const p of this.payments) if (p.subscriptionId === sub.id && p.status === 'confirmed') p.status = 'cancelled'
     }
     if (this.shape === '016') this.promote(sub.userId)
+    return true
+  }
+
+  async markSubscriptionCancel(subscriptionId: string, cancelling: boolean) {
+    if (this.shape !== '016') return null
+    const sub = this.subscriptions.find(s => s.id === subscriptionId)
+    if (!sub) return false
+    if (!cancelling) {
+      const had = !!sub.cancelRequestedAt
+      sub.cancelRequestedAt = null
+      return had
+    }
+    this.promote(sub.userId)
+    if (sub.status !== 'active' && sub.status !== 'scheduled') return false
+    sub.cancelRequestedAt ??= this.now()
     return true
   }
 

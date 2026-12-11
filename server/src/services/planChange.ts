@@ -25,9 +25,10 @@ export type OrderChangeKind = 'new' | 'upgrade' | 'extend' | 'downgrade'
 /** 화면·응답에 보이는 변경 종류. replace = 016 전 DB에서의 바로 대체 */
 export type PlanChangeKind = OrderChangeKind | 'replace'
 
-export type PlanChangeRefusal = 'ALREADY_SUBSCRIBED' | 'SCHEDULED_EXISTS'
+export type PlanChangeRefusal = 'ALREADY_SUBSCRIBED' | 'SCHEDULED_EXISTS' | 'CANCEL_IN_PROGRESS'
 
 export const SCHEDULED_EXISTS_MESSAGE = '이미 예약된 이용권이 있습니다. 예약을 취소(전액 환불)한 뒤 다시 시도해 주세요.'
+export const CANCEL_IN_PROGRESS_MESSAGE = '이용권 환불(결제 취소)이 진행 중이라 요금제를 바꿀 수 없습니다. 잠시 후 다시 확인해 주세요.'
 export const FREE_BLOCKED_BY_SCHEDULED_MESSAGE = '예약된 이용권이 있어 무료 플랜으로 바꿀 수 없습니다. 예약을 먼저 취소(전액 환불)해 주세요.'
 
 /** 지금의 구독 상태. legacy = DB에 016이 없다(예약 없음, 예전 방식으로만 동작) */
@@ -97,6 +98,14 @@ export function quotePlanChange(
     return cur.planType === planType
       ? { ...quote, available: false, code: 'ALREADY_SUBSCRIBED', reason: '이미 이용 중인 요금제입니다.' }
       : quote
+  }
+
+  // 지금 이용권이 환불되는 중이면 그 위에 아무것도 쌓지 않는다 (크레딧을 쓰고 환불도 받는 것을 막는다 — DB도 BS017로 막는다)
+  if (cur.cancelRequestedAt) {
+    return {
+      planType, kind: planRank(planType) > planRank(cur.planType) ? 'upgrade' : planType === cur.planType ? 'extend' : 'downgrade',
+      available: false, code: 'CANCEL_IN_PROGRESS', reason: CANCEL_IN_PROGRESS_MESSAGE, price, amount: price, credit: 0, ...immediate,
+    }
   }
 
   if (planRank(planType) > planRank(cur.planType)) {

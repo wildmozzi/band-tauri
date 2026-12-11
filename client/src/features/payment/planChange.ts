@@ -174,10 +174,15 @@ export function scheduledSummary(pass: ScheduledPass): string {
   return `${PLAN_NAMES[pass.planType]} · ${formatDate(pass.startDate)}부터 ${PLAN_TERM_DAYS}일 (${formatDate(pass.endDate)}까지)`
 }
 
-/** 화면이 그리는 견적 상태: off = 묻지 않음(로그인 전·결제 서버 없음) · 받는 중 · 받음 · 못 받음(다시 시도) */
+/**
+ * 화면이 그리는 견적 상태: off = 묻지 않음(로그인 전·결제 서버 없음) · 받는 중 · 받음 · 못 받음(다시 시도) ·
+ * unsupported = 서버가 견적을 모른다(예전 서버) — 화면은 견적 없이 예전 방식으로 동작한다:
+ * 지금 요금제는 다시 사지 못하고, 다른 유료 요금제는 가격표 금액으로 결제한다
+ */
 export type PlanChangeState =
   | { status: 'off' }
   | { status: 'loading' }
+  | { status: 'unsupported' }
   | { status: 'ready'; info: PlanChangeInfo }
   | { status: 'failed'; retry: () => void }
 
@@ -200,7 +205,7 @@ const FREE_START = '무료로 시작하기'
  * 유료 사용자는 견적을 받기 전·받지 못했을 때 버튼을 켜지 않는다 — 무엇이 얼마에 일어나는지 모르는 채로 누르지 않게.
  */
 export function cardOffers(current: UserPlan, change: PlanChangeState): Partial<Record<UserPlan, CardOffer>> | undefined {
-  if (current === 'free' || change.status === 'off') return undefined
+  if (current === 'free' || change.status === 'off' || change.status === 'unsupported') return undefined
   if (change.status !== 'ready') {
     const note = change.status === 'loading' ? '요금제 변경 정보를 확인하는 중입니다.' : '요금제 변경 정보를 불러오지 못했습니다.'
     const waiting = (label: string): CardOffer => ({ label, note, disabled: true })
@@ -223,8 +228,11 @@ export function cardOffers(current: UserPlan, change: PlanChangeState): Partial<
   return offers
 }
 
-async function fetchPlanChange(): Promise<PlanChangeInfo> {
-  const info = parsePlanChangeInfo(await paymentApi.getPlanQuotes())
+/** null = 서버에 견적 주소가 없다(예전 서버) */
+async function fetchPlanChange(): Promise<PlanChangeInfo | null> {
+  const body = await paymentApi.getPlanQuotes()
+  if (body === null) return null
+  const info = parsePlanChangeInfo(body)
   if (!info) throw new Error('요금제 변경 정보 응답이 올바르지 않습니다.')
   return info
 }
@@ -249,6 +257,7 @@ export function usePlanChange(userId: string | null, plan: UserPlan | null): Pla
   })
   if (!enabled) return { status: 'off' }
   if (query.data) return { status: 'ready', info: query.data }
+  if (query.data === null) return { status: 'unsupported' }
   if (query.isError) return { status: 'failed', retry: () => void query.refetch() }
   return { status: 'loading' }
 }
