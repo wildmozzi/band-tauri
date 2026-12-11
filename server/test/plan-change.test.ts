@@ -287,6 +287,18 @@ describe('규칙 4: 예약은 사용자당 하나, 시작 전 취소 = 전액 �
     assert.deepEqual(t.rows(), [['pro', 'active'], ['pro', 'scheduled']])
   })
 
+  it('a scheduled row whose start time has passed (store did not promote it) is never refunded: 409 ALREADY_STARTED', async () => {
+    const t = setup()
+    await t.buy('u1', 'pro')
+    await t.buy('u1', 'standard')
+    // 저장소가 올리지 않은 채로 시작 시각이 지난 예약 행을 답한다(있어서는 안 되는 상태 — 그래도 환불하지 않는다)
+    const state = await t.subRepo.getSubscriptionState('u1')
+    t.advance(PERIOD)
+    t.subRepo.getSubscriptionState = async () => state
+    await rejectsWith(t.subs.cancelScheduled('u1', 'x'), 409, 'ALREADY_STARTED')
+    assert.deepEqual(t.calls.cancel, [])
+  })
+
   it('once it has started it is no longer "scheduled": cancel-scheduled finds nothing and refunds nothing', async () => {
     const t = setup()
     await t.buy('u1', 'pro')
@@ -374,6 +386,16 @@ describe('규칙 6: 무료로 내리기 — 예약이 있으면 받지 않는다
     assert.equal((await t.orders.getQuotes('u1')).freeDowngrade.available, true)
     assert.deepEqual(await t.subs.downgradeToFree('u1'), { id: 'u1', planType: 'free', subscription: null })
     assert.deepEqual(t.rows(), [['pro', 'cancelled'], ['standard', 'cancelled']])
+  })
+
+  it('the service refuses before touching the store (the store check is only the second layer)', async () => {
+    const t = setup()
+    await t.buy('u1', 'pro')
+    await t.buy('u1', 'standard')
+    let storeCalls = 0
+    t.subRepo.cancelActiveSubscriptions = async () => { storeCalls++; return 0 }
+    await rejectsWith(t.subs.downgradeToFree('u1'), 409, 'SCHEDULED_EXISTS')
+    assert.equal(storeCalls, 0)
   })
 
   it('a pass gets scheduled between the check and the cancel (store refuses) → same 409, not a 500', async () => {

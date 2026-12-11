@@ -129,6 +129,10 @@ test.describe('모양 (미리보기)', () => {
       await openProfile(page, `&tab=plan&plan=${plan}`)
       await expect(panel).toHaveScreenshot(`profile-plan-${plan}-dark-pc.png`, SHOT)
     }
+    // 예약된 이용권(P2-43 ⑧): 구독 정보 아래의 구역과 예약 취소 버튼
+    await openProfile(page, '&tab=plan&plan=pro&change=scheduled')
+    await expect(panel.getByRole('button', { name: '예약 취소 (전액 환불)' })).toBeVisible()
+    await expect(panel).toHaveScreenshot('profile-plan-scheduled-dark-pc.png', SHOT)
     await openProfile(page, '&busy=saving')
     await expect(panel).toHaveScreenshot('profile-saving-dark-pc.png', SHOT)
     await openProfile(page, '&busy=uploading')

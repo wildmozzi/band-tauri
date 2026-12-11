@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import type { PlanChangeState } from './planChange'
 import type { PlanPricesState } from './planPrices'
 import type { DowngradeResult, PlanStatus } from './useUserPlan'
 
@@ -13,6 +14,13 @@ const h = vi.hoisted(() => ({
   refreshPlan: vi.fn(async () => true),
   downgradeToFree: vi.fn<() => Promise<DowngradeResult>>(),
   prices: { status: 'loading' } as PlanPricesState,
+  change: (() => ({ status: 'off' })) as () => PlanChangeState,
+  refreshChange: vi.fn(async () => {}),
+}))
+vi.mock('./planChange', async (original) => ({
+  ...(await original<typeof import('./planChange')>()),
+  usePlanChange: (userId: string | null, plan: string | null) => (userId && plan ? h.change() : { status: 'off' }),
+  useRefreshPlanChange: () => h.refreshChange,
 }))
 vi.mock('../auth', () => ({ useAuth: () => ({ user: h.user }) }))
 vi.mock('./usePremium', () => ({
@@ -23,6 +31,7 @@ vi.mock('./planPrices', async (original) => ({
   usePlanPrices: () => h.prices,
 }))
 
+import { FIXTURE_SCHEDULED, planChangeFixture, SCHEDULED_EXISTS_REASON } from './dev/planChangeFixtures'
 import { Pricing } from './Pricing'
 
 /** 지금 주소와 넘겨받은 state.from */
@@ -60,6 +69,9 @@ beforeEach(() => {
   h.refreshPlan.mockClear()
   h.downgradeToFree.mockReset().mockResolvedValue({ outcome: 'free' })
   h.prices = { status: 'ready', prices: { free: 0, standard: 2900, pro: 6900 } }
+  // 서버 견적은 지금 요금제(15일 남음)에 맞춘 값이다 — 시험마다 바꿀 수 있다
+  h.change = () => ({ status: 'ready', info: planChangeFixture(h.plan ?? 'free') })
+  h.refreshChange.mockClear()
   alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
 })
 afterEach(() => {
@@ -103,17 +115,15 @@ describe('Pricing 버튼 → 동작', () => {
     expect(h.downgradeToFree).not.toHaveBeenCalled()
   })
 
-  it.each(['free', 'standard', 'pro'] as const)('지금 요금제(%s)의 버튼은 "현재 플랜"이고 꺼져 있다, 나머지 둘은 켜져 있다', (plan) => {
+  it('무료 사용자: 무료 카드의 버튼은 "현재 플랜"이고 꺼져 있다, 나머지 둘은 켜져 있다', () => {
     h.user = { id: 'u1', email: 'a@b.c' }
-    h.plan = plan
     show()
     const current = button('현재 플랜')
     expect(current.disabled).toBe(true)
     fireEvent.click(current)
     expect(where()).toBe('/pricing|')
     expect(h.downgradeToFree).not.toHaveBeenCalled()
-    const others = { free: ['Standard 시작하기', 'Pro 시작하기'], standard: ['무료로 시작하기', 'Pro 시작하기'], pro: ['무료로 시작하기', 'Standard 시작하기'] }[plan]
-    for (const name of others) expect(button(name).disabled).toBe(false)
+    for (const name of ['Standard 시작하기', 'Pro 시작하기']) expect(button(name).disabled).toBe(false)
   })
 })
 
@@ -279,7 +289,7 @@ describe('Pricing 무료로 내리기 (서버에서 해지)', () => {
     expect(confirmButton().disabled).toBe(false)
     expect(alertSpy).not.toHaveBeenCalled()
     // 요금제는 서버 답으로만 바뀐다 — 실패했으니 Pro가 여전히 현재 플랜이다
-    expect(within(card('Pro 플랜')).getByRole<HTMLButtonElement>('button', { name: '현재 플랜', hidden: true }).disabled).toBe(true)
+    expect(within(card('Pro 플랜')).getByText('현재 플랜')).toBeTruthy()
 
     await act(async () => fireEvent.click(confirmButton()))
     expect(h.downgradeToFree).toHaveBeenCalledTimes(2)
@@ -299,6 +309,103 @@ describe('Pricing 무료로 내리기 (서버에서 해지)', () => {
 })
 
 // 서버는 결제 한 번에 30일을 열고 자동결제가 없다. 요금제 바꾸기 규칙은 뒤에 들어온다 — 자주 묻는 질문·시작하기가 그와 어긋나는 약속을 하지 않는다(P2-43)
+// 요금제 변경 규칙: 카드마다 누르면 일어나는 일을 서버 견적 그대로 보인다(금액·크레딧·시작일을 화면이 계산하지 않는다)
+describe('Pricing 요금제 변경 (서버 견적)', () => {
+  beforeEach(() => {
+    h.user = { id: 'u1', email: 'a@b.c' }
+  })
+
+  it('Standard 사용자: 자기 카드는 "현재 플랜" 이름표와 "30일 연장", Pro는 "지금 업그레이드"(크레딧 차감 금액)', () => {
+    h.plan = 'standard'
+    show()
+    expect(within(card('Standard 플랜')).getByText('현재 플랜')).toBeTruthy()
+    expect(card('Standard 플랜').textContent).toMatch(/연장: ₩2,900, 지금 기간이 끝나는 \d+\/\d+부터 30일\./)
+    expect(card('Pro 플랜').textContent).toContain('지금 업그레이드: ₩5,450 (남은 기간 크레딧 ₩1,450 차감), 오늘부터 30일.')
+    expect(screen.queryByRole('button', { name: '현재 플랜' })).toBeNull()
+    fireEvent.click(button('30일 연장'))
+    expect(where()).toBe('/payment?plan=standard|')
+  })
+
+  it('Standard 사용자: "지금 업그레이드"는 Pro 결제 화면으로', () => {
+    h.plan = 'standard'
+    show()
+    fireEvent.click(button('지금 업그레이드'))
+    expect(where()).toBe('/payment?plan=pro|')
+  })
+
+  it('Pro 사용자: Standard는 "Standard 예약"(현재 기간이 끝난 뒤 시작), 자기 카드는 "30일 연장"', () => {
+    h.plan = 'pro'
+    show()
+    expect(card('Standard 플랜').textContent).toMatch(/예약: ₩2,900, 현재 기간이 끝나는 \d+\/\d+부터 Standard 30일\./)
+    expect(button('30일 연장').disabled).toBe(false)
+    expect(screen.queryByTestId('pricing-scheduled')).toBeNull()
+    fireEvent.click(button('Standard 예약'))
+    expect(where()).toBe('/payment?plan=standard|')
+  })
+
+  it('예약이 이미 있으면: 예약 안내가 보이고, 연장·하위 예약·무료로 내리기는 꺼져 있으며 이유가 적힌다 — 업그레이드는 된다', () => {
+    h.plan = 'standard'
+    h.change = () => ({ status: 'ready', info: planChangeFixture('standard', { scheduled: FIXTURE_SCHEDULED }) })
+    show()
+    expect(screen.getByTestId('pricing-scheduled').textContent).toMatch(/예약된 이용권이 있습니다: Standard 플랜 · \d{4}\. \d+\. \d+\.부터 30일/)
+    expect(screen.getByRole('link', { name: '예약 확인·취소' }).getAttribute('href')).toBe('/profile?tab=plan')
+    expect(button('30일 연장').disabled).toBe(true)
+    expect(card('Standard 플랜').textContent).toContain(SCHEDULED_EXISTS_REASON)
+    expect(button('무료로 시작하기').disabled).toBe(true)
+    expect(card('무료 플랜').textContent).toContain('예약된 이용권을 먼저 취소해야 무료 플랜으로 바꿀 수 있습니다.')
+    fireEvent.click(button('무료로 시작하기'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(button('지금 업그레이드').disabled).toBe(false)
+    expect(card('Pro 플랜').textContent).toMatch(/예약된 이용권은 \d+\/\d+부터로 옮겨집니다\./)
+  })
+
+  it('견적을 받는 중이면 유료 사용자의 세 버튼이 꺼져 있다(무엇이 얼마에 일어나는지 모르는 채로 누르지 않게)', () => {
+    h.plan = 'pro'
+    h.change = () => ({ status: 'loading' })
+    show()
+    expect(screen.getAllByRole<HTMLButtonElement>('button').filter((b) => !b.disabled)).toEqual([])
+    expect(card('Pro 플랜').textContent).toContain('요금제 변경 정보를 확인하는 중입니다.')
+  })
+
+  it('견적을 받지 못했으면 버튼이 꺼지고 안내와 "다시 시도"가 보인다', () => {
+    const retry = vi.fn()
+    h.plan = 'pro'
+    h.change = () => ({ status: 'failed', retry })
+    show()
+    expect(button('무료로 시작하기').disabled).toBe(true)
+    expect(screen.getByRole('alert').textContent).toContain('요금제 변경 정보를 불러오지 못해 요금제를 바꿀 수 없습니다.')
+    fireEvent.click(button('다시 시도'))
+    expect(retry).toHaveBeenCalledTimes(1)
+  })
+
+  it('무료 사용자는 견적과 상관없이 기본 버튼이다(받는 중이어도 켜져 있다)', () => {
+    h.change = () => ({ status: 'loading' })
+    show()
+    for (const name of ['Standard 시작하기', 'Pro 시작하기']) expect(button(name).disabled).toBe(false)
+    for (const name of ['무료 플랜', 'Standard 플랜', 'Pro 플랜']) expect(card(name).textContent).not.toMatch(/지금 업그레이드|연장:|예약:|확인하는 중/)
+  })
+
+  it('서버 DB가 새 규칙 전이면(replace): 가격표 금액으로 바로 바뀌고 남은 기간이 사라진다고 알린다', () => {
+    h.plan = 'standard'
+    const info = planChangeFixture('standard')
+    info.quotes.pro = { ...info.quotes.pro, kind: 'replace', amount: 6900, credit: 0 }
+    info.quotes.standard = { ...info.quotes.standard, available: false, reason: '이미 이용 중인 요금제입니다.' }
+    h.change = () => ({ status: 'ready', info })
+    show()
+    expect(card('Pro 플랜').textContent).toContain('지금 변경: ₩6,900, 오늘부터 30일. 지금 이용권의 남은 기간은 사라집니다.')
+    expect(button('Pro로 변경').disabled).toBe(false)
+    expect(button('30일 연장').disabled).toBe(true)
+    expect(card('Standard 플랜').textContent).toContain('이미 이용 중인 요금제입니다.')
+  })
+
+  it('무료로 내린 뒤에는 견적을 다시 받는다', async () => {
+    h.plan = 'pro'
+    show()
+    await downgrade()
+    expect(h.refreshChange).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('Pricing 문구 (서버가 하는 일만)', () => {
   it('자주 묻는 질문·시작하기는 자동결제 없음·30일 이용을 말하고, 변경 자유·데이터 보장을 약속하지 않는다', () => {
     show()
@@ -313,7 +420,8 @@ describe('Pricing 문구 (서버가 하는 일만)', () => {
 describe('Pricing 가격 (서버 가격표)', () => {
   it('카드의 가격은 서버 가격표 값이다', () => {
     show()
-    expect(card('무료 플랜').textContent).toContain('₩0 / 30일')
+    // 무료 플랜은 기간이 없다 — "/ 30일"을 붙이지 않는다
+    expect(within(card('무료 플랜')).getByText('₩0').parentElement?.textContent).toBe('₩0')
     expect(card('Standard 플랜').textContent).toContain('₩2,900 / 30일')
     expect(card('Pro 플랜').textContent).toContain('₩6,900 / 30일')
   })

@@ -76,12 +76,14 @@ npm run dev
 
 ### 결제 관련 API
 (모두 `Authorization: Bearer <Supabase access token>` 필요, `/plans` 제외. DB 마이그레이션 007·009 필요)
-- `POST /api/payment/orders` `{ planType }` - 결제 주문 발급. 서버가 orderId·금액(서버 가격표)·만료(30분)를 정하고 사용자에 묶는다. 토스 결제창은 이 orderId로만 연다. 사용자당 분당 5개·동시 미결 10개를 넘으면 429. **지금 이용 중인 요금제와 같은 요금제면 409**(`code: "ALREADY_SUBSCRIBED"`, `currentPlan`) — 다른 유료 요금제로의 변경은 허용. 결제 시도 없이 만료된 주문은 만료 24시간 뒤 서버가 지운다
+- `POST /api/payment/orders` `{ planType }` - 결제 주문 발급. 서버가 orderId·금액(서버 가격표)·만료(30분)를 정하고 사용자에 묶는다. 토스 결제창은 이 orderId로만 연다. 사용자당 분당 5개·동시 미결 10개를 넘으면 429. 금액은 요금제 변경 규칙으로 서버가 계산해 주문에 잠근다(상위 = 크레딧 차감, 같은 요금제 = 연장 예약, 하위 유료 = 예약 — `docs/migrations/README.md` "016"). 답의 `order`에 `kind`(`new|upgrade|extend|downgrade|replace`)·`credit`·`startsAt`·`endsAt`가 있다. 받을 수 없는 변경은 409(`code: "SCHEDULED_EXISTS"` — 예약이 이미 있음. DB에 016이 없을 때 같은 요금제는 `"ALREADY_SUBSCRIBED"`). 결제 시도 없이 만료된 주문은 만료 24시간 뒤 서버가 지운다
+- `GET /api/payment/quote` - 요금제 변경 견적: 지금 상태에서 각 유료 요금제를 고르면 일어나는 일(`quotes.standard|pro`: `kind`·`available`·`reason`·`price`·`amount`·`credit`·`startsAt`·`endsAt`), 지금 구독(`user`), 예약된 이용권(`scheduled`), 무료로 내릴 수 있는지(`freeDowngrade.available`). 화면은 이 값만 보인다(스스로 계산하지 않는다)
+- `POST /api/payment/scheduled/cancel` - 예약된(아직 시작하지 않은) 이용권 취소 = 전액 환불. 예약이 없으면 404(`NO_SCHEDULED`), 이미 시작했으면 409(`ALREADY_STARTED`)
 - `GET /api/payment/orders/:orderId` - 본인 주문 상태 (`created | processing | paid | failed | cancelled | expired`). 남의 주문·없는 주문은 404
-- `POST /api/payment/confirm` `{ paymentKey, orderId, amount, planType }` - 결제 승인. 본인 주문이고 플랜·금액이 주문과 같을 때만 진행 (없는/남의 주문 404, 불일치 400, 만료 410). 503이면 결과 미확정 → 클라이언트는 '결제 확인 중' 화면에서 주문 상태를 지수 백오프로 조회
+- `POST /api/payment/confirm` `{ paymentKey, orderId, amount, planType }` - 결제 승인. 본인 주문이고 플랜·금액이 주문과 같을 때만 진행 (없는/남의 주문 404, 불일치 400, 만료 410). 주문을 만든 뒤 요금제 상태가 바뀌었으면 409(`PLAN_STATE_CHANGED`) — 토스 승인 전이면 결제되지 않고, 승인 뒤에 걸리면 서버가 그 결제를 자동 취소(환불)한다. 답의 `subscription.status`가 `scheduled`면 지금 기간이 끝난 뒤 시작하는 예약이다. 503이면 결과 미확정 → 클라이언트는 '결제 확인 중' 화면에서 주문 상태를 지수 백오프로 조회
 - `POST /api/payment/cancel` - 결제 취소
 - `GET /api/payment/subscription/:userId` - 구독 정보 조회
-- `POST /api/payment/change-plan` - 플랜 변경(`newPlan: "free"`만 — 활성 구독을 **전부** 해지, 환불 없음). 답의 `newPlan`은 해지 뒤 다시 읽은 실제 상태다. 해지 뒤에도 유료면 409(`currentPlan`). 사용자당 활성 구독은 하나다: 새 결제가 승인되면 앞 구독은 끝난다(`docs/migrations/015_single_active_subscription.sql`)
+- `POST /api/payment/change-plan` - 플랜 변경(`newPlan: "free"`만 — 활성 구독을 **전부** 해지, 환불 없음. 예약된 이용권이 있으면 409 `SCHEDULED_EXISTS` — 예약을 먼저 취소). 답의 `newPlan`은 해지 뒤 다시 읽은 실제 상태다. 해지 뒤에도 유료면 409(`currentPlan`). 사용자당 활성 구독은 하나다: 새 결제가 승인되면 앞 구독은 끝난다(`docs/migrations/015_single_active_subscription.sql`)
 - `GET /api/payment/plans` - 플랜 정보 조회
 
 ## 테스트 방법

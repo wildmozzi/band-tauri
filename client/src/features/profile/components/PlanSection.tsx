@@ -1,22 +1,30 @@
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Panel, Tag, uiButtonClass } from '../../../shared/ui/kit'
+import { formatDate } from '../../payment/account'
 import { ALL_PLAN_FEATURES, NO_PAID_ONLY_NOTICE, PLAN_NAMES, PLAN_TERM_LABEL, PLANNED_NOTICE, plannedFeaturesFor, type usePremium } from '../../payment'
 import styles from './PlanSection.module.css'
 
 /** 지금 요금제. 서버에서 아직 받지 못했으면 null */
 export type PlanId = ReturnType<typeof usePremium>['userPlan']
 
-/** 구독 정보 — 아직 서버에서 받지 않는 고정 값이다. 자동결제는 없고 결제 한 번 = 30일 이용이다 */
-// TODO(P2-43): 이용 기한을 서버에서 받아 '-' 대신 날짜를 보인다
-const SUBSCRIPTION = [
-  { label: '결제 주기', value: PLAN_TERM_LABEL },
-  { label: '이용 기한', value: '-' },
-  { label: '결제 수단', value: '등록된 결제 수단 없음' },
-]
+export interface PlanSectionProps {
+  plan: PlanId
+  /** 지금 이용권이 끝나는 시각(서버 값, ISO). 아직 모르면 null — '-'로 적는다 */
+  endsAt?: string | null
+  /** 구독 정보 아래에 놓는 구역(예약된 이용권 — features/payment의 ScheduledPass) */
+  extra?: ReactNode
+}
 
-/** '요금제' 탭: 지금 요금제와 쓸 수 있는 기능, (유료면) 구독 정보 */
-export function PlanSection({ plan }: { plan: PlanId }) {
+/** '요금제' 탭: 지금 요금제와 쓸 수 있는 기능, (유료면) 구독 정보와 예약된 이용권 */
+export function PlanSection({ plan, endsAt = null, extra }: PlanSectionProps) {
   const paid = plan !== null && plan !== 'free'
+  // 자동결제는 없고 결제 한 번 = 30일 이용이다. 이용 기한은 서버가 답한 날짜만 적는다
+  const SUBSCRIPTION = [
+    { label: '결제 주기', value: PLAN_TERM_LABEL },
+    { label: '이용 기한', value: endsAt ? `${formatDate(endsAt)}까지` : '-' },
+    { label: '결제 수단', value: '등록된 결제 수단 없음' },
+  ]
   return (
     <div className={styles.sections}>
       <Panel as="section" className={styles.section} aria-labelledby="profile-plan">
@@ -62,6 +70,8 @@ export function PlanSection({ plan }: { plan: PlanId }) {
           </Link>
         </Panel>
       )}
+
+      {extra}
     </div>
   )
 }

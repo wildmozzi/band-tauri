@@ -91,7 +91,7 @@ describe('getPlans', () => {
 describe('getOrderStatus', () => {
   it('서버 주문의 상태와 금액을 돌려준다', async () => {
     fetchMock.mockResolvedValue(json(200, { success: true, order: { orderId: 'order_1', planType: 'pro', amount: 6900, status: 'paid' } }))
-    expect(await paymentApi.getOrderStatus('order_1')).toEqual({ httpStatus: 200, status: 'paid', amount: 6900, error: undefined })
+    expect(await paymentApi.getOrderStatus('order_1')).toEqual({ httpStatus: 200, status: 'paid', amount: 6900, pass: null, error: undefined })
     expect(fetchMock.mock.calls[0][0]).toBe('https://api.test/api/payment/orders/order_1')
   })
 

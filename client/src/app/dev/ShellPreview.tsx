@@ -37,6 +37,7 @@ const RECORDINGS = ['idle', 'recording', 'preview', 'error'] as const
 const PAY = ['idle', 'agreed', 'processing'] as const
 const RESULTS = ['paid', 'no-params', 'login', 'confirming', 'checking', 'unauthorized', 'timeout', 'failed'] as const
 const FAILS = ['info', 'none'] as const
+const CHANGES = ['none', 'upgrade', 'extend', 'downgrade', 'scheduled'] as const
 const PAYMENT_SCREENS = ['pricing', 'payment', 'payment-success', 'payment-fail'] as const
 const THEMES = ['dark', 'light'] as const
 const ACCOUNT = { email: 'doyun@example.com', photoUrl: null }
@@ -137,7 +138,7 @@ export function ShellPreview({ planBadge, home, homeMember, paymentPreview: Paym
           {screen === 'rooms' && <RoomListPreview list={list} signedIn={signedIn} />}
           {screen === 'create-room' && <CreateRoomPreview fails={pick(CREATE_RESULTS, 'create') === 'fails'} />}
           {screen === 'auth' && <AuthPreview state={pick(AUTH_STATES, 'auth')} />}
-          {screen === 'profile' && <ProfilePreview initialTab={pick(PROFILE_TABS, 'tab')} plan={pick(PLANS, 'plan')} busy={pick(BUSY, 'busy')} />}
+          {screen === 'profile' && <ProfilePreview initialTab={pick(PROFILE_TABS, 'tab')} plan={pick(PLANS, 'plan')} busy={pick(BUSY, 'busy')} scheduled={pick(CHANGES, 'change') === 'scheduled'} />}
           {screen === 'audio-settings' && <AudioSettingsPreview state={audio} layout="page" update={update} />}
           {screen === 'community' && <CommunityListPreview list={list} />}
           {screen === 'post' && <PostDetailPreview state={pick(POST_STATES, 'post')} user={user} deleteOpen={dialog === 'delete-post'} />}
@@ -163,6 +164,7 @@ export function ShellPreview({ planBadge, home, homeMember, paymentPreview: Paym
               pay={pick(PAY, 'pay')}
               result={pick(RESULTS, 'result')}
               fail={pick(FAILS, 'fail')}
+              change={pick(CHANGES, 'change')}
               premium={dialog === 'premium'}
             />
           )}

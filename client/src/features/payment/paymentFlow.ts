@@ -20,11 +20,31 @@ export interface ConfirmParams {
   planType: PaidPlan
 }
 
+/**
+ * 결제로 생긴 이용권의 기간(서버 답). scheduled = 지금 기간이 끝난 뒤 시작하는 예약(같은 요금제 연장·하위 요금제)
+ */
+export interface PaidPass {
+  scheduled: boolean
+  startDate: string
+  endDate: string
+}
+
+/** 서버 응답의 subscription({ status, startDate, endDate })에서 이용권 기간을 꺼낸다. 없거나 어긋나면 null */
+export function parsePaidPass(value: unknown): PaidPass | null {
+  if (typeof value !== 'object' || value === null) return null
+  const { status, startDate, endDate } = value as Record<string, unknown>
+  if (typeof status !== 'string' || typeof startDate !== 'string' || typeof endDate !== 'string') return null
+  if (Number.isNaN(Date.parse(startDate)) || Number.isNaN(Date.parse(endDate))) return null
+  return { scheduled: status === 'scheduled', startDate, endDate }
+}
+
 export interface ConfirmOutcome {
   /** HTTP 상태. 응답을 못 받았으면(네트워크 오류) 0 */
   httpStatus: number
   success: boolean
   error?: string
+  /** 승인된 이용권의 기간(응답에 있을 때) */
+  pass?: PaidPass | null
 }
 
 export interface OrderStatusResult {
@@ -33,6 +53,8 @@ export interface OrderStatusResult {
   status?: OrderStatus
   /** 서버 주문의 금액(조회 응답에 있을 때) */
   amount?: number
+  /** 결제된 이용권의 기간(paid 응답에 있을 때) */
+  pass?: PaidPass | null
   error?: string
 }
 
@@ -57,7 +79,8 @@ export interface PaymentFlowDeps {
 
 export type PaymentFlowResult =
   /** amount = 서버가 확인한 결제 금액. 승인 경로는 서버가 주문과 대조한 요청 금액, 조회 경로는 서버 주문의 금액(응답에 없으면 null — 주소의 값을 믿지 않는다) */
-  | { kind: 'paid'; planType: PaidPlan; amount: number | null }
+  /** pass = 서버가 답한 이용권 기간(예약인지 포함). 응답에 없으면 null */
+  | { kind: 'paid'; planType: PaidPlan; amount: number | null; pass: PaidPass | null }
   | { kind: 'failed'; error: string }
   /** 확인 시간 초과 — 결제는 서버 재조정 작업이 마무리한다. 다시 확인 가능 */
   | { kind: 'timeout' }
@@ -140,7 +163,7 @@ export async function runPaymentFlow(params: ConfirmParams, deps: PaymentFlowDep
   const r = await deps.confirm(pickParams(params))
   if (r.success) {
     clearChecking(deps.storage)
-    return { kind: 'paid', planType: params.planType, amount: params.amount }
+    return { kind: 'paid', planType: params.planType, amount: params.amount, pass: r.pass ?? null }
   }
   if (isUncertainConfirm(r.httpStatus)) {
     const state: CheckingState = { ...pickParams(params), startedAt: deps.now() }
@@ -184,7 +207,7 @@ export async function pollOrder(state: CheckingState, deps: PaymentFlowDeps): Pr
     switch (s.status) {
       case 'paid':
         clearChecking(deps.storage)
-        return { kind: 'paid', planType: state.planType, amount: s.amount ?? null }
+        return { kind: 'paid', planType: state.planType, amount: s.amount ?? null, pass: s.pass ?? null }
       case 'failed':
       case 'cancelled':
       case 'expired':
@@ -197,7 +220,7 @@ export async function pollOrder(state: CheckingState, deps: PaymentFlowDeps): Pr
         const c = await deps.confirm(pickParams(state))
         if (c.success) {
           clearChecking(deps.storage)
-          return { kind: 'paid', planType: state.planType, amount: state.amount }
+          return { kind: 'paid', planType: state.planType, amount: state.amount, pass: c.pass ?? null }
         }
         if (c.httpStatus === 401 || c.httpStatus === 403) return { kind: 'unauthorized' }
         if (!isUncertainConfirm(c.httpStatus)) {
