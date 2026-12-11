@@ -13,6 +13,7 @@ import { cancelPaymentBody, changePlanBody, confirmPaymentBody, createOrderBody,
  * - userId는 서버가 토큰으로 결정한다. body/URL의 userId는 무시한다.
  * - orderId는 서버가 발급한다(POST /orders). confirm은 본인 주문이고 플랜·금액이 주문과 같을 때만 진행한다.
  * - 결제 금액은 서버의 PLAN_PRICES로만 결정한다(body의 amount는 주문과 대조만 한다).
+ * - 지금 이용 중인 요금제와 같은 요금제의 주문은 409(ALREADY_SUBSCRIBED). 무료로 변경의 답은 해지 뒤 실제 상태다.
  * - 결제 저장소(DB)를 쓸 수 없으면 503.
  */
 
@@ -204,11 +205,22 @@ export function createPaymentRouter(
       })
     }
     try {
-      await service.downgradeToFree(res.locals.userId as string)
+      const userId = res.locals.userId as string
+      // 답은 해지 뒤 다시 읽은 실제 상태다 (고정 값으로 답하지 않는다)
+      const user = await service.downgradeToFree(userId)
+      if (user.planType !== 'free') {
+        // 해지와 겹쳐 새 결제가 기록됐거나 해지가 끝나지 않았다 → "무료로 변경됨"이라고 답하지 않는다
+        console.error(`[PAYMENT] 무료로 변경 요청 뒤에도 유료 (userId=${userId} plan=${user.planType})`)
+        return res.status(409).json({
+          success: false,
+          error: '구독이 아직 남아 있습니다. 잠시 후 다시 시도해 주세요.',
+          currentPlan: user.planType
+        })
+      }
       res.json({
         success: true,
         message: '플랜이 변경되었습니다.',
-        newPlan: 'free'
+        newPlan: user.planType
       })
     } catch (error) {
       if (sendServiceError(res, error)) return

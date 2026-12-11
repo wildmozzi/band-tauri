@@ -9,6 +9,7 @@ import { ServiceError } from '../src/services/errors'
 import { ConflictError, RepositoryError, StoreUnavailableError } from '../src/repositories/errors'
 import type { PaymentResponse, TossPaymentLookup } from '../src/types/payment'
 import { MemorySubscriptionRepository } from './fakes/memorySubscriptionRepository'
+import { createUnavailableSubscriptionRepository } from '../src/repositories/subscriptionRepository'
 
 interface GatewayOpts {
   /** 회차별 confirm 응답 (마지막 값 반복). 기본: 승인 */
@@ -450,6 +451,47 @@ describe('SubscriptionService.cancelPayment', () => {
     await svc.cancelPayment('u1', undefined, 'r')
     assert.equal(n, 2)
     assert.equal(repo.subscriptions[0].status, 'cancelled')
+  })
+})
+
+describe('활성 구독은 하나 (PR #288 리뷰 H-1)', () => {
+  it('upgrade supersedes the previous subscription: exactly one active, the new plan', async () => {
+    const repo = new MemorySubscriptionRepository()
+    const svc = new SubscriptionService(repo, gateway().g, opts)
+    await svc.confirmPayment('u1', 'pk1', 'o1', 'standard')
+    await svc.confirmPayment('u1', 'pk2', 'o2', 'pro')
+    assert.deepEqual(repo.subscriptions.map(s => [s.planType, s.status]), [['standard', 'cancelled'], ['pro', 'active']])
+    assert.equal((await svc.getUserSubscription('u1')).planType, 'pro')
+    assert.deepEqual(repo.payments.map(p => p.status), ['confirmed', 'confirmed'], 'no refund')
+  })
+
+  for (const shape of ['007', '015'] as const) {
+    it(`downgrade after an upgrade returns the real state: free, nothing active (DB shape ${shape})`, async () => {
+      const repo = new MemorySubscriptionRepository(undefined, shape)
+      const svc = new SubscriptionService(repo, gateway().g, opts)
+      await svc.confirmPayment('u1', 'pk1', 'o1', 'standard')
+      await svc.confirmPayment('u1', 'pk2', 'o2', 'pro')
+      await svc.confirmPayment('u2', 'pk3', 'o3', 'pro')
+      assert.equal(repo.subscriptions.filter(s => s.userId === 'u1' && s.status === 'active').length, shape === '007' ? 2 : 1)
+      const view = await svc.downgradeToFree('u1')
+      assert.deepEqual(view, { id: 'u1', planType: 'free', subscription: null })
+      assert.equal(repo.subscriptions.filter(s => s.userId === 'u1' && s.status === 'active').length, 0)
+      assert.equal((await svc.getUserSubscription('u2')).planType, 'pro', 'other users untouched')
+      assert.deepEqual(await svc.downgradeToFree('nobody'), { id: 'nobody', planType: 'free', subscription: null })
+    })
+  }
+
+  it('downgrade reports what is actually left: if a subscription survives, the view is not free', async () => {
+    const repo = new MemorySubscriptionRepository()
+    const svc = new SubscriptionService(repo, gateway().g, opts)
+    await svc.confirmPayment('u1', 'pk1', 'o1', 'pro')
+    repo.cancelActiveSubscriptions = async () => ({ cancelled: 0, remaining: 1 }) // 해지가 아무것도 못 한 경우
+    assert.equal((await svc.downgradeToFree('u1')).planType, 'pro')
+  })
+
+  it('store unavailable during downgrade → StoreUnavailableError (not treated as "function missing")', async () => {
+    const svc = new SubscriptionService(createUnavailableSubscriptionRepository(), gateway().g, opts)
+    await assert.rejects(svc.downgradeToFree('u1'), StoreUnavailableError)
   })
 })
 

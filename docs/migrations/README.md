@@ -1,6 +1,6 @@
 # Database Migration Guide
 
-> 운영 반영(007~013)의 전체 순서·백업·확인·되돌리기는 [../DEPLOY-CUTOVER.md](../DEPLOY-CUTOVER.md)에 한데 모았다. 아래 각 절은 마이그레이션별 세부 점검의 원본이다.
+> 운영 반영(007~015)의 전체 순서·백업·확인·되돌리기는 [../DEPLOY-CUTOVER.md](../DEPLOY-CUTOVER.md)에 한데 모았다. 아래 각 절은 마이그레이션별 세부 점검의 원본이다.
 
 ## 📝 마이그레이션 실행 방법
 
@@ -256,6 +256,88 @@ UPDATE public.posts p
   ```
 - 버킷: `DELETE FROM storage.buckets WHERE id = 'avatars';` — 객체가 남아 있으면 실패하므로 대시보드(Storage)에서 먼저 비운다. 비우면 사용자 사진이 사라지고 `app_metadata.profile_photo_url`은 깨진 URL이 된다(표시는 깨진 이미지).
 
+## 💳 015: 사용자당 활성 구독 하나 (PR #288 리뷰 H-1)
+
+`015_single_active_subscription.sql` — **운영 실행은 사람 승인 후**. 007 다음이면 언제든(011과 순서 무관 — 015가 자기 함수의 `search_path`·권한을 직접 고정한다). 한 트랜잭션, 재실행 안전.
+
+고치는 문제: 007의 `record_confirmed_payment`가 새 구독을 넣을 때 기존 활성 구독을 끝내지 않아 Standard → Pro 뒤 활성 구독이 2개였다. 무료로 내리면 최신 1개만 해지돼, "무료로 변경되었습니다" 뒤 새로고침하면 다시 유료였다.
+
+015가 하는 일(자세한 설명·표시 규칙은 파일 머리 주석):
+- `record_confirmed_payment`(시그니처 그대로): 새 구독을 넣기 전에 같은 트랜잭션에서 그 사용자의 다른 활성 구독을 끝낸다. 기간이 남은 것은 `cancelled` + `cancelled_at`(= 새 구독의 `start_date`), 기간이 지난 것은 `expired`. 결제 행(`payments`)은 `confirmed` 그대로(환불 없음). **새 컬럼·새 상태값 없음.**
+- `cancel_active_subscriptions(p_user_id)`(신규, 서버 전용): 활성 구독 전부 해지 + (해지한 수, 남은 수) 반환. 무료로 내리기가 쓴다.
+- 기존 중복 정리: 사용자당 가장 최근 활성 구독 하나만 남긴다(사용자가 보던 요금제 그대로). 건수를 NOTICE로 출력한다.
+- 부분 유니크 인덱스 `uq_subscriptions_one_active_per_user (user_id) WHERE status = 'active'`.
+- 동시성: 두 함수가 사용자별 advisory lock으로 한 줄로 선다. 인덱스는 그 밖의 경로(수동 SQL 등)를 막는 안전망이다.
+
+### 서버 배포와의 순서 — 무관
+
+| 조합 | 동작 |
+|---|---|
+| 새 서버 + 015 전 DB | 무료로 내리기: 함수가 없으면(`PGRST202`) 예전 `cancel_subscription`으로 활성 구독이 없어질 때까지 하나씩 해지 → 실제로 무료. 유료 → 유료 변경은 여전히 중복 활성 구독을 만든다(015가 고친다) |
+| 예전 서버 + 015 뒤 DB | 시그니처가 같아 그대로 동작. 활성 구독이 하나뿐이라 예전의 "최신 1개 해지"도 완전한 해지가 된다 |
+| 새 서버 + 015 뒤 DB | 목표 상태 |
+
+`server/test/migration-015.test.ts`가 세 조합과 "서버가 도는 중에 015 적용"을 실제 Postgres(PGlite)에서 실행한다. 권장 순서는 **서버 먼저, 그다음 015**(서버만으로 H-1 증상이 사라지고, 015가 중복 자체를 없앤다)이지만 반대여도 깨지는 것은 없다.
+
+### 실행 체크리스트
+
+1. [ ] 결제가 없는 시간에 한다(실행 순간 진행 중이던 승인은 자동 환불 + "다시 시도" 안내가 될 수 있다 — 파일 머리 "인덱스가 위험한 경로").
+2. [ ] 실행 전 확인(읽기만) — 정리될 대상을 미리 본다:
+   ```sql
+   SELECT user_id, count(*) AS active, array_agg(plan_type ORDER BY created_at) AS plans
+     FROM public.subscriptions WHERE status = 'active' GROUP BY user_id HAVING count(*) > 1;
+   ```
+   같이 볼 것 — 예전 버그로 "무료로 내렸는데 옛 유료 구독이 남은" 사용자. 활성 구독이 하나뿐이라 015의 정리 대상이 **아니다**(계속 유료로 보인다. 돈은 낸 구독이라 손해는 아니다). 결과를 기록해 두고 처리는 따로 정한다:
+   ```sql
+   SELECT a.user_id, a.id, a.plan_type, a.end_date FROM public.subscriptions a
+    WHERE a.status = 'active' AND EXISTS (SELECT 1 FROM public.subscriptions c
+      WHERE c.user_id = a.user_id AND c.status = 'cancelled' AND c.created_at > a.created_at);
+   ```
+3. [ ] 백업(파일 머리 "실행 전" — 중복 사용자의 활성 행만, `BEGIN; … COMMIT;` 한 덩어리로). 되돌릴 일이 없다고 판단되면 `DROP TABLE public._backup_015_subscriptions;`
+4. [ ] `015_single_active_subscription.sql` 파일 전체 실행. Messages에 `015: 활성 구독이 2개 이상이던 사용자 N명 — 끝낸 구독 M건(...), 정리 뒤 중복 사용자 0명`이 나온다(Supabase SQL Editor는 NOTICE를 안 보여 줄 수 있다 — 건수는 2번 조회와 5번 ①로 확인한다). `lock_timeout`(5초)으로 실패하면 전체 롤백이니 다시 실행. `psql`로 실행하면 `-v ON_ERROR_STOP=1`을 붙인다(없으면 중간에 실패해도 마지막 "마이그레이션 완료!"가 찍힌다).
+5. [ ] 확인 쿼리(파일 머리 ①~④): 중복 사용자 0, 인덱스 1행, 함수 `anon=false / authenticated=false / service_role=true` + `search_path` 고정, `m015_function = true`. 백업을 만들었으면 **바로 이어서** ⑤(정리가 끝낸 행에 `repaired_at` 표시) — 기대: 표시된 행 수 = 끝낸 구독 수, `repaired_at` 값 한 가지.
+6. [ ] (선택) 앱에서: 테스트 계정으로 Standard → Pro 결제 뒤 `SELECT plan_type, status, cancelled_at FROM public.subscriptions WHERE user_id = '<id>' ORDER BY created_at;` → `standard/cancelled`, `pro/active`. 무료로 내리면 `active` 0행.
+
+### 015 되돌리기 (순서 중요)
+
+파일 머리 "되돌리기"가 원본이다. **인덱스를 먼저 지운다** — 함수만 007로 되돌리고 인덱스를 남기면 유료 → 유료 변경이 전부 `23505`(자동 환불)가 된다.
+```sql
+DROP INDEX IF EXISTS public.uq_subscriptions_one_active_per_user;
+-- 그다음 007_subscriptions.sql의 "4. record_confirmed_payment" 블록을 다시 실행하고:
+ALTER FUNCTION public.record_confirmed_payment(uuid, text, text, text, integer, integer) SET search_path = public, pg_temp;
+NOTIFY pgrst, 'reload schema';
+```
+`cancel_active_subscriptions`는 남겨도 된다(새 서버는 있으면 쓰고, 없으면 예전 방식). 정리로 끝낸 구독은 보통 되살릴 필요가 없다(사용자가 보는 요금제가 같다). 꼭 필요하면 파일 머리 "되돌리기 5"를 **인덱스를 지운 뒤에** 실행한다. 되살리는 범위는 좁다: 실행 직후 ⑤로 표시한 행 중 그 뒤 아무도 바꾸지 않았고(`updated_at` = 표시 시각), 그 사용자에게 015가 남긴 구독이 아직 활성인 경우만. 015 뒤 사용자가 무료로 내렸거나 새 결제로 바꿨으면 그 선택이 남는다(`server/test/migration-015.test.ts`가 실행한다).
+
+### 동시 승인 직접 확인 (선택, 연습용 DB에서만 — 자동 시험이 못 하는 부분)
+
+자동 시험(PGlite)은 연결이 하나라 두 트랜잭션이 실제로 겹치는 경우를 실행하지 못한다. 연습용 DB(007 + 015 적용)에 `psql` 창 두 개로:
+```sql
+-- 준비(한 번): 실제 auth.users에 있는 테스트 사용자 id를 쓴다
+\set uid '<테스트 사용자 uuid>'
+
+-- 창 A
+BEGIN;
+SELECT plan_type, status FROM public.record_confirmed_payment(:'uid', 'race_order_a1', 'race_key_a1', 'standard', 2900, 30);
+-- (커밋하지 않고 둔다)
+
+-- 창 B — 창 A가 끝날 때까지 여기서 멈춰 있어야 한다(사용자별 advisory lock)
+BEGIN;
+SELECT plan_type, status FROM public.record_confirmed_payment(:'uid', 'race_order_b1', 'race_key_b1', 'pro', 6900, 30);
+
+-- 창 A
+COMMIT;
+-- 창 B: 이제 결과가 나온다
+COMMIT;
+
+-- 확인: active는 1행(pro), standard는 cancelled
+SELECT plan_type, status, cancelled_at FROM public.subscriptions WHERE user_id = :'uid' ORDER BY created_at;
+
+-- 정리
+DELETE FROM public.payments WHERE order_id IN ('race_order_a1', 'race_order_b1');
+DELETE FROM public.subscriptions WHERE user_id = :'uid' AND payment_key IN ('race_key_a1', 'race_key_b1');
+```
+
 ## 🔄 롤백 (필요시)
 
 마이그레이션을 되돌려야 하는 경우:
@@ -301,6 +383,7 @@ DROP TABLE IF EXISTS posts CASCADE;
 - [ ] RLS 정책 확인
 - [ ] Realtime 활성화 확인
 - [ ] 013_room_capacity_check.sql 실행 (사람 승인, 위 "013" 절)
+- [ ] 015_single_active_subscription.sql 실행 (사람 승인, 위 "015" 절)
 
 ---
 
