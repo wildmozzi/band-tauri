@@ -287,9 +287,15 @@ UPDATE public.posts p
    SELECT user_id, count(*) AS active, array_agg(plan_type ORDER BY created_at) AS plans
      FROM public.subscriptions WHERE status = 'active' GROUP BY user_id HAVING count(*) > 1;
    ```
-3. [ ] 백업(파일 머리 "실행 전"의 `_backup_015_subscriptions` 3줄). 확인이 끝나면 `DROP TABLE public._backup_015_subscriptions;`
-4. [ ] `015_single_active_subscription.sql` 파일 전체 실행. Messages에 `015: 활성 구독이 2개 이상이던 사용자 N명 — 끝낸 구독 M건(...), 정리 뒤 중복 사용자 0명`이 나온다. `lock_timeout`(5초)으로 실패하면 전체 롤백이니 다시 실행.
-5. [ ] 확인 쿼리(파일 머리 ①~④): 중복 사용자 0, 인덱스 1행, 함수 `anon=false / authenticated=false / service_role=true` + `search_path` 고정, `m015_function = true`.
+   같이 볼 것 — 예전 버그로 "무료로 내렸는데 옛 유료 구독이 남은" 사용자. 활성 구독이 하나뿐이라 015의 정리 대상이 **아니다**(계속 유료로 보인다. 돈은 낸 구독이라 손해는 아니다). 결과를 기록해 두고 처리는 따로 정한다:
+   ```sql
+   SELECT a.user_id, a.id, a.plan_type, a.end_date FROM public.subscriptions a
+    WHERE a.status = 'active' AND EXISTS (SELECT 1 FROM public.subscriptions c
+      WHERE c.user_id = a.user_id AND c.status = 'cancelled' AND c.created_at > a.created_at);
+   ```
+3. [ ] 백업(파일 머리 "실행 전" — 중복 사용자의 활성 행만, `BEGIN; … COMMIT;` 한 덩어리로). 되돌릴 일이 없다고 판단되면 `DROP TABLE public._backup_015_subscriptions;`
+4. [ ] `015_single_active_subscription.sql` 파일 전체 실행. Messages에 `015: 활성 구독이 2개 이상이던 사용자 N명 — 끝낸 구독 M건(...), 정리 뒤 중복 사용자 0명`이 나온다(Supabase SQL Editor는 NOTICE를 안 보여 줄 수 있다 — 건수는 2번 조회와 5번 ①로 확인한다). `lock_timeout`(5초)으로 실패하면 전체 롤백이니 다시 실행. `psql`로 실행하면 `-v ON_ERROR_STOP=1`을 붙인다(없으면 중간에 실패해도 마지막 "마이그레이션 완료!"가 찍힌다).
+5. [ ] 확인 쿼리(파일 머리 ①~④): 중복 사용자 0, 인덱스 1행, 함수 `anon=false / authenticated=false / service_role=true` + `search_path` 고정, `m015_function = true`. 백업을 만들었으면 **바로 이어서** ⑤(정리가 끝낸 행에 `repaired_at` 표시) — 기대: 표시된 행 수 = 끝낸 구독 수, `repaired_at` 값 한 가지.
 6. [ ] (선택) 앱에서: 테스트 계정으로 Standard → Pro 결제 뒤 `SELECT plan_type, status, cancelled_at FROM public.subscriptions WHERE user_id = '<id>' ORDER BY created_at;` → `standard/cancelled`, `pro/active`. 무료로 내리면 `active` 0행.
 
 ### 015 되돌리기 (순서 중요)
@@ -301,7 +307,7 @@ DROP INDEX IF EXISTS public.uq_subscriptions_one_active_per_user;
 ALTER FUNCTION public.record_confirmed_payment(uuid, text, text, text, integer, integer) SET search_path = public, pg_temp;
 NOTIFY pgrst, 'reload schema';
 ```
-`cancel_active_subscriptions`는 남겨도 된다(새 서버는 있으면 쓰고, 없으면 예전 방식). 정리로 끝낸 구독은 보통 되살릴 필요가 없다(사용자가 보는 요금제가 같다) — 필요하면 백업 테이블로(파일 머리 5).
+`cancel_active_subscriptions`는 남겨도 된다(새 서버는 있으면 쓰고, 없으면 예전 방식). 정리로 끝낸 구독은 보통 되살릴 필요가 없다(사용자가 보는 요금제가 같다). 꼭 필요하면 파일 머리 "되돌리기 5"를 **인덱스를 지운 뒤에** 실행한다. 되살리는 범위는 좁다: 실행 직후 ⑤로 표시한 행 중 그 뒤 아무도 바꾸지 않았고(`updated_at` = 표시 시각), 그 사용자에게 015가 남긴 구독이 아직 활성인 경우만. 015 뒤 사용자가 무료로 내렸거나 새 결제로 바꿨으면 그 선택이 남는다(`server/test/migration-015.test.ts`가 실행한다).
 
 ### 동시 승인 직접 확인 (선택, 연습용 DB에서만 — 자동 시험이 못 하는 부분)
 

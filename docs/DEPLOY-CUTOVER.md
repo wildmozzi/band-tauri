@@ -187,8 +187,8 @@ README "012" 절의 체크리스트가 원본이다(실행 전 조건 1~4 → �
 
 README "015" 절의 체크리스트가 원본이다. 요약:
 
-1. [ ] 결제가 없는 시간에. 실행 전 중복 대상 조회(README 2) + 백업 테이블(`_backup_015_subscriptions`, 파일 머리).
-2. [ ] `015_single_active_subscription.sql` 파일 전체 실행(한 트랜잭션, `lock_timeout 5s`, 재실행 안전). NOTICE에 정리 건수.
+1. [ ] 결제가 없는 시간에. 실행 전 조회(README 2 — 중복 대상 + 옛 유료 구독이 남은 사용자) + 백업 테이블(`_backup_015_subscriptions`, 파일 머리, `BEGIN; … COMMIT;` 한 덩어리).
+2. [ ] `015_single_active_subscription.sql` 파일 전체 실행(한 트랜잭션, `lock_timeout 5s`, 재실행 안전). NOTICE에 정리 건수(SQL Editor에선 안 보일 수 있다). 백업을 만들었으면 바로 이어서 파일 머리 ⑤(정리한 행 표시).
 3. [ ] 확인:
    ```sql
    -- ① 활성 구독이 2개 이상인 사용자 → 0
@@ -205,7 +205,7 @@ README "015" 절의 체크리스트가 원본이다. 요약:
     WHERE p.pronamespace = 'public'::regnamespace
       AND p.proname IN ('record_confirmed_payment', 'cancel_active_subscriptions', 'cancel_subscription');
    ```
-4. 되돌리기(**인덱스 먼저**): `DROP INDEX IF EXISTS public.uq_subscriptions_one_active_per_user;` → 007의 `record_confirmed_payment` 블록 재실행 → `ALTER FUNCTION public.record_confirmed_payment(uuid, text, text, text, integer, integer) SET search_path = public, pg_temp;` → `NOTIFY pgrst, 'reload schema';`. 함수만 되돌리고 인덱스를 남기면 유료 → 유료 변경이 `23505`(자동 환불)가 된다. 정리된 구독 행은 되돌리지 않는다(필요하면 백업 테이블로 — 파일 머리).
+4. 되돌리기(**인덱스 먼저**): `DROP INDEX IF EXISTS public.uq_subscriptions_one_active_per_user;` → 007의 `record_confirmed_payment` 블록 재실행 → `ALTER FUNCTION public.record_confirmed_payment(uuid, text, text, text, integer, integer) SET search_path = public, pg_temp;` → `NOTIFY pgrst, 'reload schema';`. 함수만 되돌리고 인덱스를 남기면 유료 → 유료 변경이 `23505`(자동 환불)가 된다. 정리된 구독 행은 되돌리지 않는다. 꼭 필요하면 인덱스를 지운 뒤 파일 머리 "되돌리기 5"(⑤로 표시한 행 중 그 뒤 안 바뀌었고 남긴 구독이 아직 활성인 사용자만).
 5. 011을 015 **뒤에** 다시 실행해도 된다(011 파일을 읽어 확인 — 자동 시험은 없다. 011은 `record_confirmed_payment`의 search_path·권한을 같은 값으로 다시 설정할 뿐이다. `cancel_active_subscriptions`는 011 목록에 없지만 015가 직접 고정했다).
 
 ## 끝난 뒤

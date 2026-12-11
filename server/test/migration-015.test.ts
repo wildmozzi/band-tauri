@@ -86,6 +86,23 @@ const rawSub = async (db: PGlite, user: string, plan: string, startOffset: strin
      VALUES ($1, $2, 'active', 2900, NOW() + $3::interval, NOW() + $4::interval, NOW() + $3::interval) RETURNING id`,
     [user, plan, startOffset, endOffset])).rows[0].id
 
+/**
+ * 파일 머리 주석의 SQL 블록을 그대로 꺼낸다(문서와 시험이 어긋나지 않게).
+ * `marker`가 든 줄 다음부터 `prefix`로 시작하는 줄을 모아 prefix를 떼어 낸다.
+ */
+function headerSql(marker: string, prefix: string): string {
+  const lines = M015.split(/\r?\n/)
+  const at = lines.findIndex(l => l.includes(marker))
+  assert.ok(at >= 0, `015 header has "${marker}"`)
+  const out: string[] = []
+  for (const l of lines.slice(at + 1)) {
+    if (!l.startsWith(prefix)) break
+    out.push(l.slice(prefix.length))
+  }
+  assert.ok(out.length > 0, `015 header has SQL after "${marker}"`)
+  return out.join('\n')
+}
+
 async function rejectsCode(p: Promise<unknown>, code: string) {
   await assert.rejects(p, (e: any) => e?.code === code)
 }
@@ -284,6 +301,59 @@ describe('migration 015 SQL on real Postgres (PGlite)', () => {
     assert.match(idx[0].indexdef, /UNIQUE INDEX .* \(user_id\) WHERE \(status = 'active'/)
     const body = (await db.query<{ ok: boolean }>(`SELECT pg_get_functiondef('public.record_confirmed_payment(uuid, text, text, text, integer, integer)'::regprocedure) LIKE '%pg_advisory_xact_lock%' AS ok`)).rows[0].ok
     assert.equal(body, true)
+  })
+
+  it('documented backup + rollback step 5 revives only rows the repair ended and nobody touched since', async () => {
+    const BACKUP = headerSql('한 트랜잭션으로 실행한다', '--   ')
+    const MARK = headerSql('repaired_at 값은 한 가지', '--   ')
+    const RESTORE = headerSql('그 선택을 따른다)', '--      ')
+    assert.match(BACKUP, /^BEGIN;[\s\S]*COMMIT;$/, 'backup runs as one transaction')
+    const rb = await newDb()
+    try {
+      // 015 전: 중복 사용자 셋(U1·U2·U4), 단일 구독 사용자(U3)
+      const old = new Map<string, SubRow>()
+      for (const u of [U1, U2, U4]) {
+        old.set(u, await record(rb, u, `o-${u}-std`, `pk-${u}-std`, 'standard', 2900))
+        await rb.exec(`UPDATE public.subscriptions SET created_at = created_at - interval '1 hour', start_date = start_date - interval '1 hour' WHERE user_id = '${u}'`)
+        await record(rb, u, `o-${u}-pro`, `pk-${u}-pro`, 'pro', 6900)
+      }
+      await record(rb, U3, 'o-u3', 'pk-u3', 'standard', 2900)
+
+      await rb.exec(BACKUP)
+      const backedUp = (await rb.query<{ user_id: string }>('SELECT user_id FROM public._backup_015_subscriptions')).rows
+      assert.equal(backedUp.length, 6, 'only the active rows of users with duplicates')
+      assert.ok(!backedUp.some(r => r.user_id === U3))
+      assert.equal(await as(rb, 'authenticated', 'SELECT 1 FROM public._backup_015_subscriptions').then(() => 'read', (e: any) => e?.code), '42501')
+
+      await rb.exec(M015)
+      await rb.exec(MARK)
+      const marks = (await rb.query<{ repaired_at: Date | null; n: number }>(
+        'SELECT repaired_at, count(*)::int AS n FROM public._backup_015_subscriptions GROUP BY repaired_at ORDER BY repaired_at NULLS FIRST')).rows
+      assert.deepEqual(marks.map(m => [m.repaired_at === null, Number(m.n)]), [[true, 3], [false, 3]], 'three ended rows, one timestamp')
+
+      // 015 뒤 사용자들의 선택: U2는 무료로 내림, U4는 Standard를 새로 결제(Pro가 대체됨). U1은 그대로.
+      await as(rb, 'service_role', 'SELECT * FROM public.cancel_active_subscriptions($1)', [U2])
+      await record(rb, U4, 'o-u4-std2', 'pk-u4-std2', 'standard', 2900)
+      // 다른 트랜잭션에서 생긴 변경이라 시각이 다르다(PGlite는 한 연결이라 시각을 직접 벌린다)
+      await rb.exec(`UPDATE public.subscriptions SET updated_at = updated_at + interval '1 day'
+                      WHERE status <> 'active' AND id NOT IN (SELECT id FROM public._backup_015_subscriptions WHERE repaired_at IS NOT NULL)`)
+
+      // 인덱스를 지우기 전에는 실패한다(문서대로: 인덱스 먼저)
+      await rejectsCode(rb.exec(RESTORE), '23505')
+      await rb.exec('DROP INDEX IF EXISTS public.uq_subscriptions_one_active_per_user')
+      await rb.exec(RESTORE)
+
+      const statusOf = async (id: string) => (await rb.query<{ status: string }>('SELECT status FROM public.subscriptions WHERE id = $1', [id])).rows[0].status
+      assert.equal(await statusOf(old.get(U1)!.id), 'active', 'U1: the ended Standard is back (pre-015 state)')
+      assert.equal(await activeCount(rb, U1), 2)
+      assert.equal(await statusOf(old.get(U2)!.id), 'cancelled', 'U2 downgraded after 015 — not revived')
+      assert.equal(await activeCount(rb, U2), 0)
+      assert.equal(await statusOf(old.get(U4)!.id), 'cancelled', 'U4 bought a new plan after 015 — not revived')
+      assert.equal(await activeCount(rb, U4), 1)
+      assert.equal(await activeCount(rb, U3), 1)
+    } finally {
+      await rb.close()
+    }
   })
 
   it('documented rollback order works: drop the index, restore the 007 function → old behaviour, new server still downgrades fully', async () => {

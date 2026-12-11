@@ -47,11 +47,18 @@
 --   예전 서버는 015 뒤에도 동작한다(시그니처가 같고 cancel_subscription이 그대로다).
 --   server/test/migration-015.test.ts가 두 조합을 실제 Postgres(PGlite)에서 실행한다.
 --
--- 실행 전 (권장): 정리 대상 백업
+-- 실행 전 (권장): 정리 대상 백업 — 활성 구독이 2개 이상인 사용자의 활성 행만(남길 것·끝낼 것 모두).
+-- 한 트랜잭션으로 실행한다(나눠 실행하면 CREATE와 RLS 사이에 Supabase 기본 권한으로 anon/authenticated가 읽을 수 있다):
+--   BEGIN;
 --   CREATE TABLE public._backup_015_subscriptions AS
---     SELECT * FROM public.subscriptions WHERE status = 'active';
+--     SELECT * FROM public.subscriptions
+--      WHERE status = 'active'
+--        AND user_id IN (SELECT user_id FROM public.subscriptions WHERE status = 'active'
+--                         GROUP BY user_id HAVING count(*) > 1);
+--   ALTER TABLE public._backup_015_subscriptions ADD COLUMN repaired_at TIMESTAMPTZ;  -- 실행 직후 ⑤가 채운다
 --   ALTER TABLE public._backup_015_subscriptions ENABLE ROW LEVEL SECURITY;  -- 정책 없음 = 클라이언트는 못 읽는다
 --   REVOKE ALL ON public._backup_015_subscriptions FROM anon, authenticated;
+--   COMMIT;
 --
 -- 확인 쿼리 (실행 후):
 --   -- ① 활성 구독이 2개 이상인 사용자 → 0
@@ -72,6 +79,12 @@
 --   -- ④ 새 본문이 들어갔는지 → true
 --   SELECT pg_get_functiondef('public.record_confirmed_payment(uuid, text, text, text, integer, integer)'::regprocedure)
 --          LIKE '%pg_advisory_xact_lock%' AS m015_function;
+--   -- ⑤ (백업을 만들었으면) 이 파일 실행 **직후에** 정리가 끝낸 행에 표시를 남긴다 — 되돌리기 5번이 이 표시만 되살린다.
+--   --    정리는 끝낸 행 모두에 같은 updated_at(이 파일의 트랜잭션 시작 시각)을 쓴다. 기대: 끝낸 구독 수와 같은 행 수,
+--   --    repaired_at 값은 한 가지. 늦게 실행하면 그사이 사용자가 바꾼 행까지 표시될 수 있다.
+--   UPDATE public._backup_015_subscriptions b SET repaired_at = s.updated_at
+--     FROM public.subscriptions s WHERE s.id = b.id AND s.status <> 'active' AND b.repaired_at IS NULL;
+--   SELECT repaired_at, count(*) FROM public._backup_015_subscriptions GROUP BY repaired_at;
 --
 -- 대체 내역 조회 (필요할 때):
 --   SELECT old.id AS replaced, old.plan_type AS old_plan, new.id AS replaced_by, new.plan_type AS new_plan, old.cancelled_at
@@ -88,9 +101,20 @@
 --   3) (선택) DROP FUNCTION IF EXISTS public.cancel_active_subscriptions(uuid);
 --      새 서버는 이 함수가 없으면 예전 방식으로 해지하므로 지워도, 남겨도 된다.
 --   4) NOTIFY pgrst, 'reload schema';
---   5) 정리로 끝낸 구독을 되살려야 할 때만(보통 필요 없다 — 사용자가 보는 요금제는 정리 전후가 같다):
---      UPDATE public.subscriptions s SET status = 'active', cancelled_at = NULL, updated_at = NOW()
---        FROM public._backup_015_subscriptions b WHERE b.id = s.id AND s.status <> 'active';
+--   5) 정리로 끝낸 구독을 되살려야 할 때만(보통 필요 없다 — 사용자가 보는 요금제는 정리 전후가 같다).
+--      반드시 1)로 인덱스를 지운 뒤에(남아 있으면 23505로 전체 실패), 확인 쿼리 ⑤로 표시를 남겼을 때만.
+--      되살리는 것은 "정리가 끝낸 그대로인 행"뿐이다: ⑤의 표시가 있고 updated_at이 그 표시와 같으며(그 뒤 아무도 안 바꿨다),
+--      그 사용자에게 정리가 남긴 행이 아직 활성일 때(그 뒤 사용자가 무료로 내렸거나 새 결제로 바꿨으면 그 선택을 따른다).
+--      UPDATE public.subscriptions s
+--         SET status = 'active', cancelled_at = b.cancelled_at, updated_at = NOW()
+--        FROM public._backup_015_subscriptions b
+--       WHERE b.id = s.id
+--         AND b.repaired_at IS NOT NULL
+--         AND s.status <> 'active'
+--         AND s.updated_at = b.repaired_at
+--         AND EXISTS (SELECT 1 FROM public._backup_015_subscriptions k
+--                       JOIN public.subscriptions ks ON ks.id = k.id
+--                      WHERE k.user_id = b.user_id AND k.repaired_at IS NULL AND ks.status = 'active');
 --   되돌리면 중복 활성 구독이 다시 생길 수 있다. 새 서버는 그 상태에서도 무료로 내리기가 전부 해지한다.
 -- =====================================================
 
