@@ -96,8 +96,9 @@ async function buy(db: PGlite, user: string, tag: string, plan: 'standard' | 'pr
   return record(db, user, `ord-${tag}`, `pk-${tag}`, plan, paid)
 }
 
+// 같은 ms에 만들어진 행은 created_at이 같다 — 끝난 행을 앞에, 예약을 맨 뒤에 둬 순서를 고정한다(id는 무작위)
 const subsOf = async (db: PGlite, user: string) =>
-  (await db.query<SubRow>('SELECT * FROM public.subscriptions WHERE user_id = $1 ORDER BY created_at, start_date, id', [user])).rows
+  (await db.query<SubRow>(`SELECT * FROM public.subscriptions WHERE user_id = $1 ORDER BY created_at, start_date, (status IN ('active', 'scheduled')), (status = 'scheduled'), id`, [user])).rows
 const activeOf = async (db: PGlite, user: string) =>
   (await db.query<SubRow>(`SELECT * FROM public.subscriptions WHERE user_id = $1 AND status = 'active'`, [user])).rows[0] as SubRow | undefined
 const countOf = async (db: PGlite, user: string, status: string) =>
