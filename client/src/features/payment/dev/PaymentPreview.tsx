@@ -31,7 +31,7 @@ const nothing = () => {}
 /** 미리보기의 고정 가격표(서버 없이 그린다) */
 const PRICES = { free: 0, standard: 2900, pro: 6900 }
 const READY_PRICES: PlanPricesState = { status: 'ready', prices: PRICES }
-const checkoutPlan = (plan: PaidPlan): CheckoutPlan => ({ id: plan, name: PLAN_NAMES[plan], price: PRICES[plan], period: '월' })
+const checkoutPlan = (plan: PaidPlan): CheckoutPlan => ({ id: plan, name: PLAN_NAMES[plan], price: PRICES[plan] })
 
 /** 띄어쓰기 없는 50자 주문번호 — 좁은 화면에서 넘치지 않는지 기준 이미지·배치 시험이 본다 */
 export const LONG_ORDER_ID = 'order_20261202_standard_7f3a9c1e5b2d4f6a8c0e1b3d5f'
@@ -43,7 +43,7 @@ function successState(kind: PreviewResult, plan: PaidPlan): PaymentSuccessViewSt
     case 'failed':
       return { kind, error: '결제 금액이 주문 금액과 다릅니다. 결제를 처음부터 다시 진행해 주세요.' }
     case 'paid':
-      return { kind, planType: plan, planName: PLAN_NAMES[plan], price: PRICES[plan], nextBillingDate: '2027. 1. 1.' }
+      return { kind, planType: plan, planName: PLAN_NAMES[plan], price: PRICES[plan] }
     default:
       return { kind }
   }

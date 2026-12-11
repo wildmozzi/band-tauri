@@ -49,7 +49,7 @@ export function Payment() {
     return <CheckoutUnavailable onRetry={prices.retry}>요금제 가격을 불러오지 못해 결제를 진행할 수 없습니다.</CheckoutUnavailable>
   }
 
-  const plan: CheckoutPlan = { id: planType, name: PLAN_NAMES[planType], price: prices.prices[planType], period: '월' }
+  const plan: CheckoutPlan = { id: planType, name: PLAN_NAMES[planType], price: prices.prices[planType] }
 
   const handlePayment = async () => {
     if (!agreementChecked) {

@@ -35,6 +35,7 @@ export function PremiumProvider({ children }: PremiumProviderProps) {
     return !checkFeatureAccess(feature, requiredPlan)
   }
 
+  // TODO(P2-43): 지금은 이 대화상자를 여는 곳이 없다 — 요금제로 막는 기능이 생기면 그 자리에서 연다
   const showPremiumModal = (feature: string, requiredPlan: 'standard' | 'pro') => {
     setPremiumModal({
       isOpen: true,

@@ -298,26 +298,38 @@ describe('Pricing 무료로 내리기 (서버에서 해지)', () => {
   })
 })
 
+// 서버는 결제 한 번에 30일을 열고 자동결제가 없다. 요금제 바꾸기 규칙은 뒤에 들어온다 — 자주 묻는 질문·시작하기가 그와 어긋나는 약속을 하지 않는다(P2-43)
+describe('Pricing 문구 (서버가 하는 일만)', () => {
+  it('자주 묻는 질문·시작하기는 자동결제 없음·30일 이용을 말하고, 변경 자유·데이터 보장을 약속하지 않는다', () => {
+    show()
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('자동으로 결제되나요?')
+    expect(text).toContain('아니요. 자동결제(정기 결제)는 없습니다. 한 번 결제하면 30일 동안 이용할 수 있고, 계속 쓰려면 다시 결제하면 됩니다.')
+    expect(screen.getByRole('heading', { name: '결제하고 30일 이용' })).toBeTruthy()
+    for (const claim of ['자동결제됩니다', '매월', '/월', '다음 결제일', '환불 보장', '언제든', '데이터 보장', '데이터 유지', '데이터는 유지']) expect(text).not.toContain(claim)
+  })
+})
+
 describe('Pricing 가격 (서버 가격표)', () => {
   it('카드의 가격은 서버 가격표 값이다', () => {
     show()
-    expect(card('무료 플랜').textContent).toContain('₩0/월')
-    expect(card('Standard 플랜').textContent).toContain('₩2,900/월')
-    expect(card('Pro 플랜').textContent).toContain('₩6,900/월')
+    expect(card('무료 플랜').textContent).toContain('₩0 / 30일')
+    expect(card('Standard 플랜').textContent).toContain('₩2,900 / 30일')
+    expect(card('Pro 플랜').textContent).toContain('₩6,900 / 30일')
   })
 
   it('서버 가격이 바뀌면 화면도 그 값을 보인다(화면에 적어 둔 가격이 없다)', () => {
     h.prices = { status: 'ready', prices: { free: 0, standard: 3300, pro: 12000 } }
     show()
-    expect(card('Standard 플랜').textContent).toContain('₩3,300/월')
-    expect(card('Pro 플랜').textContent).toContain('₩12,000/월')
+    expect(card('Standard 플랜').textContent).toContain('₩3,300 / 30일')
+    expect(card('Pro 플랜').textContent).toContain('₩12,000 / 30일')
     expect(document.body.textContent).not.toContain('2,900')
   })
 
   it('받는 중에는 가격 자리가 줄표이고 버튼은 쓸 수 있다', () => {
     h.prices = { status: 'loading' }
     show()
-    expect(card('Standard 플랜').textContent).toContain('—/월')
+    expect(card('Standard 플랜').textContent).toContain('— / 30일')
     expect(document.body.textContent).not.toContain('₩')
     expect(button('Standard 시작하기').disabled).toBe(false)
   })
@@ -327,7 +339,7 @@ describe('Pricing 가격 (서버 가격표)', () => {
     h.prices = { status: 'failed', retry }
     show()
     expect(screen.getByRole('alert').textContent).toContain('요금제 가격을 불러오지 못했습니다.')
-    expect(card('Pro 플랜').textContent).toContain('—/월')
+    expect(card('Pro 플랜').textContent).toContain('— / 30일')
     fireEvent.click(button('다시 시도'))
     expect(retry).toHaveBeenCalledTimes(1)
   })

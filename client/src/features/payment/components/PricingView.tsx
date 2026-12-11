@@ -4,7 +4,7 @@ import { cx } from '../../../shared/ui/cx'
 import { MAX_PERFORMERS } from '../../../native/engineApi'
 import { ALL_PLAN_FEATURES, NO_PAID_ONLY_NOTICE, PLAN_COMPARISON } from '../planFeatures'
 import { priceLabel, type PlanPricesState } from '../planPrices'
-import { PLAN_NAMES, type UserPlan } from '../plans'
+import { PLAN_NAMES, PLAN_PERIOD_SUFFIX, PLAN_TERM_DAYS, type UserPlan } from '../plans'
 import { IncludedFeatures, PlannedFeatures } from './PlanFeatures'
 import styles from './PricingView.module.css'
 
@@ -21,9 +21,13 @@ const PLAN_CARDS: readonly PlanCard[] = [
   { id: 'pro', subtitle: '크루·밴드용', start: 'Pro 시작하기', note: '밴드 관리·예약 기능 준비 중' },
 ]
 
+// TODO(P2-43): 요금제 바꾸기 규칙(올리기·같은 요금제 연장·내리기 예약)이 들어오면 첫 답을 그 규칙대로 구체화한다 — 그 전까지는 규칙과 어긋나지 않게 중립으로 둔다
 const FAQ = [
-  { q: '플랜을 중간에 변경할 수 있나요?', a: '네, 언제든 업그레이드/다운그레이드 가능합니다. 기존 데이터는 유지됩니다.' },
-  { q: '무료 플랜에서 Pro로 바로 업그레이드 가능한가요?', a: '네, 가능합니다. Standard를 거치지 않고 바로 Pro 플랜으로 변경할 수 있습니다.' },
+  {
+    q: '자동으로 결제되나요?',
+    a: `아니요. 자동결제(정기 결제)는 없습니다. 한 번 결제하면 ${PLAN_TERM_DAYS}일 동안 이용할 수 있고, 계속 쓰려면 다시 결제하면 됩니다.`,
+  },
+  { q: '무료 플랜에서 Pro로 바로 업그레이드 가능한가요?', a: '네, 가능합니다. Standard를 거치지 않고 바로 Pro 플랜을 결제할 수 있습니다.' },
   {
     q: '녹음 파일이 삭제되면 복구할 수 있나요?',
     a: '아니요. 녹음은 지금 내 기기에만 저장되고 서버에 보관하지 않으므로, 삭제한 파일은 복구할 수 없습니다. 클라우드 저장은 준비 중입니다.',
@@ -34,7 +38,7 @@ const FAQ = [
 const STEPS = [
   { title: '무료로 체험', lines: ['회원가입 후 바로 합주 시작', `최대 ${MAX_PERFORMERS}명까지 함께 연주 가능`] },
   { title: '필요에 맞는 플랜 선택', lines: ['가끔 합주 → Standard', '정기 밴드 활동 → Pro'] },
-  { title: '언제든 변경 가능', lines: ['플랜 업그레이드/다운그레이드 자유', '기존 데이터 유지 보장'] },
+  { title: `결제하고 ${PLAN_TERM_DAYS}일 이용`, lines: ['자동결제 없이 한 번씩 결제', '계속 쓰려면 다시 결제'] },
 ]
 
 /** 무료로 내리기 요청 뒤의 안내: info = 서버가 무료라고 답함, warn = 아직 유료이거나 확인하지 못함 */
@@ -187,7 +191,7 @@ export function PricingView({ myPlan, prices, onSelect, planChange = null, onDis
 
 interface PlanCardViewProps {
   plan: PlanCard
-  /** 보이는 월 가격 */
+  /** 보이는 가격(결제 한 번 = 30일) */
   price: string
   current: boolean
   /** 지금은 고를 수 없는 이유(내 요금제를 모름) — 버튼이 꺼지고 버튼 아래에 이 글이 보인다 */
@@ -209,7 +213,7 @@ function PlanCardView({ plan, price, current, unavailable, onSelect }: PlanCardV
         <p className={styles.subtitle}>{plan.subtitle}</p>
         <p className={styles.price}>
           <span className={styles.amount}>{price}</span>
-          <span className={styles.period}>/월</span>
+          <span className={styles.period}>{PLAN_PERIOD_SUFFIX}</span>
         </p>
       </div>
 

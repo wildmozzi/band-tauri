@@ -91,7 +91,10 @@ describe('PaymentSuccess', () => {
     expect(h.refreshPlan).toHaveBeenCalledTimes(1)
     expect(heading('결제가 완료되었습니다!')).toBeTruthy()
     expect(screen.getAllByText('Standard 플랜').length).toBeGreaterThan(0)
-    expect(screen.getByText('₩2,900/월')).toBeTruthy()
+    expect(screen.getByText('₩2,900 / 30일')).toBeTruthy()
+    // 자동결제가 없으므로 다음 결제일 대신 이용 기간을 적는다
+    expect(screen.getByText('결제일부터 30일 이용 (자동결제 없음)')).toBeTruthy()
+    expect(screen.queryByText('다음 결제일')).toBeNull()
     expect(link('합주실 만들기').getAttribute('href')).toBe('/rooms')
     expect(link('홈으로 가기').getAttribute('href')).toBe('/')
   })
@@ -101,11 +104,11 @@ describe('PaymentSuccess', () => {
     show('?paymentKey=pk_1&orderId=order_1&amount=3300&planType=standard')
     await act(async () => {})
     expect(h.confirmPayment.mock.calls[0][0]).toMatchObject({ amount: 3300 })
-    expect(screen.getByText('₩3,300/월')).toBeTruthy()
-    expect(screen.queryByText('₩2,900/월')).toBeNull()
+    expect(screen.getByText('₩3,300 / 30일')).toBeTruthy()
+    expect(screen.queryByText('₩2,900 / 30일')).toBeNull()
   })
 
-  // 예전에는 조회 경로에서도 주소의 amount를 그대로 보였다(amount=1 → "결제 금액 ₩1/월"). 조회 경로는 서버가 금액을 대조하지 않는다
+  // 예전에는 조회 경로에서도 주소의 amount를 그대로 보였다(amount=1 → "결제 금액 ₩1 / 30일"). 조회 경로는 서버가 금액을 대조하지 않는다
   it('조회로 완료된 결제는 서버 주문의 금액을 보인다 — 주소의 금액이 아니다', async () => {
     h.confirmPayment.mockResolvedValue({ success: false, httpStatus: 503 })
     h.getOrderStatus.mockResolvedValue({ httpStatus: 200, status: 'paid', amount: 2900 })
@@ -113,8 +116,8 @@ describe('PaymentSuccess', () => {
     await act(async () => {})
     await flush()
     expect(heading('결제가 완료되었습니다!')).toBeTruthy()
-    expect(screen.getByText('₩2,900/월')).toBeTruthy()
-    expect(screen.queryByText('₩1/월')).toBeNull()
+    expect(screen.getByText('₩2,900 / 30일')).toBeTruthy()
+    expect(screen.queryByText('₩1 / 30일')).toBeNull()
   })
 
   it('조회 응답에 금액이 없으면 결제 금액 줄을 보이지 않는다(주소의 값으로 채우지 않는다)', async () => {
