@@ -50,8 +50,9 @@ before(async () => {
   const { PaymentOrderService } = await import('../src/services/paymentOrderService')
   const { MemorySubscriptionRepository } = await import('./fakes/memorySubscriptionRepository')
   const { MemoryPaymentOrderRepository } = await import('./fakes/memoryPaymentOrderRepository')
-  const subscriptionService = new SubscriptionService(new MemorySubscriptionRepository(), paymentService, { retryDelaysMs: [] })
   orderRepo = new MemoryPaymentOrderRepository()
+  // 016 모양: 구독 저장소가 주문의 change_kind대로 기록한다(실제 SQL은 migration-016.test.ts)
+  const subscriptionService = new SubscriptionService(new MemorySubscriptionRepository(undefined, '016', orderRepo), paymentService, { retryDelaysMs: [] })
   const paymentOrderService = new PaymentOrderService(orderRepo, subscriptionService)
   const { createApp } = await import('../src/app')
   server = createApp({ subscriptionService, paymentOrderService, rateLimits: false }).listen(0)
@@ -241,9 +242,10 @@ describe('change-plan', () => {
 
 describe('change-plan to free answers from the real state (PR #288 리뷰 H-1)', () => {
   it('after Standard → Pro: one request → newPlan free, and /subscription agrees', async () => {
-    for (const [planType, amount] of [['standard', 2900], ['pro', 6900]] as const) {
+    for (const planType of ['standard', 'pro'] as const) {
+      // Pro는 업그레이드라 주문 금액이 가격표보다 낮다(남은 기간 크레딧) — 금액은 주문이 정한 값을 그대로 보낸다
       const o = await newOrder('h1_upgrader', planType)
-      const r = await post('/api/payment/confirm', { paymentKey: `pk_h1_upgrader_${planType}`, orderId: o.orderId, planType, amount }, bearer('h1_upgrader'))
+      const r = await post('/api/payment/confirm', { paymentKey: `pk_h1_upgrader_${planType}`, orderId: o.orderId, planType, amount: o.amount }, bearer('h1_upgrader'))
       assert.equal(r.status, 200)
     }
     const r = await post('/api/payment/change-plan', { newPlan: 'free' }, bearer('h1_upgrader'))
@@ -281,13 +283,14 @@ describe('change-plan to free answers from the real state (PR #288 리뷰 H-1)',
     }
   })
 
-  it('an order for the plan already held → 409 ALREADY_SUBSCRIBED', async () => {
+  it('an order for the plan already held is an extension now (201, full price, starts when the current pass ends)', async () => {
     const o = await newOrder('h1_same', 'standard')
-    await post('/api/payment/confirm', { paymentKey: 'pk_h1_same', orderId: o.orderId, planType: 'standard', amount: 2900 }, bearer('h1_same'))
+    const first = await (await post('/api/payment/confirm', { paymentKey: 'pk_h1_same', orderId: o.orderId, planType: 'standard', amount: 2900 }, bearer('h1_same'))).json() as any
     const r = await post('/api/payment/orders', { planType: 'standard' }, bearer('h1_same'))
-    assert.equal(r.status, 409)
-    assert.deepEqual(await r.json(), { success: false, error: '이미 이용 중인 요금제입니다.', code: 'ALREADY_SUBSCRIBED', currentPlan: 'standard' })
-    assert.equal((await post('/api/payment/orders', { planType: 'pro' }, bearer('h1_same'))).status, 201)
+    assert.equal(r.status, 201)
+    const order = ((await r.json()) as any).order
+    assert.deepEqual([order.kind, order.amount, order.credit], ['extend', 2900, 0])
+    assert.equal(order.startsAt, first.subscription.endDate)
   })
 })
 

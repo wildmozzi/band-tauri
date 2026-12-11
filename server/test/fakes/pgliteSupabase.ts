@@ -2,8 +2,8 @@ import type { PGlite } from '@electric-sql/pglite'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 /**
- * 테스트 전용: supabase-js 중 subscriptionRepository가 쓰는 부분만 PGlite(실제 Postgres)에 연결한다.
- * from().select/insert/update/delete + eq/gt/lt/lte/order/limit/maybeSingle, rpc().
+ * 테스트 전용: supabase-js 중 subscriptionRepository·paymentOrderRepository가 쓰는 부분만 PGlite(실제 Postgres)에 연결한다.
+ * from().select/insert/update/delete + eq/gt/gte/lt/lte/is/order/limit/maybeSingle, select(…, { count, head }), rpc().
  * 모든 호출은 지정한 역할(기본 service_role — 서버와 같은 권한)로 실행한다.
  *
  * PostgREST와 맞춘 점:
@@ -11,7 +11,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
  *  - timestamptz는 ISO 문자열로 돌려준다.
  *  - 스칼라 반환 함수는 값 하나로, 행/테이블 반환 함수는 행 배열로 돌려준다.
  */
-type Res = { data: unknown; error: { message: string; code?: string } | null }
+type Res = { data: unknown; error: { message: string; code?: string } | null; count?: number | null }
 type Filter = [col: string, op: string, value: unknown]
 
 const ident = (s: string) => {
@@ -47,6 +47,7 @@ export function pgliteSupabase(db: PGlite, role = 'service_role'): SupabaseClien
     let values: Record<string, unknown> = {}
     let returning = false
     let single = false
+    let countOnly = false
     let limit: number | null = null
     const filters: Filter[] = []
     const orders: string[] = []
@@ -66,7 +67,7 @@ export function pgliteSupabase(db: PGlite, role = 'service_role'): SupabaseClien
       } else {
         sql = `SELECT * FROM ${t}`
       }
-      if (filters.length) sql += ` WHERE ${filters.map(([c, o, v]) => `${ident(c)} ${o} ${p(v)}`).join(' AND ')}`
+      if (filters.length) sql += ` WHERE ${filters.map(([c, o, v]) => (o === 'IS NULL' ? `${ident(c)} IS NULL` : `${ident(c)} ${o} ${p(v)}`)).join(' AND ')}`
       if (op === 'select') {
         if (orders.length) sql += ` ORDER BY ${orders.join(', ')}`
         if (limit !== null) sql += ` LIMIT ${limit}`
@@ -76,6 +77,7 @@ export function pgliteSupabase(db: PGlite, role = 'service_role'): SupabaseClien
       const r = await run(sql, params)
       if (r.error) return r
       const rows = r.data as Record<string, unknown>[]
+      if (countOnly) return { data: null, error: null, count: rows.length }
       if (op !== 'select' && !returning) return { data: null, error: null }
       if (!single) return { data: rows, error: null }
       if (rows.length > 1) return { data: null, error: { message: 'JSON object requested, multiple (or no) rows returned', code: 'PGRST116' } }
@@ -83,12 +85,18 @@ export function pgliteSupabase(db: PGlite, role = 'service_role'): SupabaseClien
     }
 
     const q = {
-      select(_cols = '*') { if (op !== 'select') returning = true; return q },
+      select(_cols = '*', opts: { count?: string; head?: boolean } = {}) {
+        if (op !== 'select') returning = true
+        else if (opts.head) countOnly = true
+        return q
+      },
       insert(v: Record<string, unknown>) { op = 'insert'; values = v; return q },
       update(v: Record<string, unknown>) { op = 'update'; values = v; return q },
       delete() { op = 'delete'; return q },
       eq(c: string, v: unknown) { filters.push([c, '=', v]); return q },
       gt(c: string, v: unknown) { filters.push([c, '>', v]); return q },
+      gte(c: string, v: unknown) { filters.push([c, '>=', v]); return q },
+      is(c: string, v: null) { if (v !== null) throw new Error('pgliteSupabase: is() supports null only'); filters.push([c, 'IS NULL', null]); return q },
       lt(c: string, v: unknown) { filters.push([c, '<', v]); return q },
       lte(c: string, v: unknown) { filters.push([c, '<=', v]); return q },
       order(c: string, o: { ascending?: boolean } = {}) { orders.push(`${ident(c)} ${o.ascending === false ? 'DESC' : 'ASC'}`); return q },

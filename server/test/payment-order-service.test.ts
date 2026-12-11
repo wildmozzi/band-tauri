@@ -14,7 +14,7 @@ import type { PaymentResponse, TossPaymentLookup } from '../src/types/payment'
 import { MemorySubscriptionRepository } from './fakes/memorySubscriptionRepository'
 import { MemoryPaymentOrderRepository } from './fakes/memoryPaymentOrderRepository'
 
-function setup(initialConfirm: PaymentResponse = { success: true, outcome: 'approved' }) {
+function setup(initialConfirm: PaymentResponse = { success: true, outcome: 'approved' }, shape: '015' | '016' = '016') {
   let confirm = initialConfirm
   /** 토스 승인 호출 중에 실행 (경쟁 재현용) */
   let onConfirm: (() => Promise<void>) | null = null
@@ -39,8 +39,8 @@ function setup(initialConfirm: PaymentResponse = { success: true, outcome: 'appr
       return lookup
     },
   }
-  const subRepo = new MemorySubscriptionRepository(clock)
   const orderRepo = new MemoryPaymentOrderRepository()
+  const subRepo = new MemorySubscriptionRepository(clock, shape, orderRepo)
   const subs = new SubscriptionService(subRepo, g, { retryDelaysMs: [], now: clock })
   const svc = new PaymentOrderService(orderRepo, subs, { now: clock })
   return {
@@ -56,9 +56,9 @@ async function rejectsWith(p: Promise<unknown>, status: number) {
   await assert.rejects(p, (e: unknown) => e instanceof ServiceError && e.status === status)
 }
 
-describe('같은 요금제 주문 거부 (활성 구독 하나 — PR #288 리뷰 H-1·M-2)', () => {
+describe('016 전 DB: 같은 요금제 주문 거부 (활성 구독 하나 — PR #288 리뷰 H-1·M-2). 016 뒤의 규칙은 plan-change.test.ts', () => {
   it('already on that plan → 409 ALREADY_SUBSCRIBED, no order row; another plan is allowed', async () => {
-    const t = setup()
+    const t = setup(undefined, '015')
     const o = await t.svc.createOrder('u1', 'standard')
     await t.svc.confirm('u1', { paymentKey: 'pk1', orderId: o.orderId, planType: 'standard', amount: 2900 })
     const before = t.orderRepo.orders.length
@@ -70,7 +70,7 @@ describe('같은 요금제 주문 거부 (활성 구독 하나 — PR #288 리�
   })
 
   it('free user, and a user whose plan has ended (downgraded / expired), can order it', async () => {
-    const t = setup()
+    const t = setup(undefined, '015')
     const o = await t.svc.createOrder('u1', 'pro')
     await t.svc.confirm('u1', { paymentKey: 'pk1', orderId: o.orderId, planType: 'pro', amount: 6900 })
     await rejectsWith(t.svc.createOrder('u1', 'pro'), 409)
@@ -79,7 +79,7 @@ describe('같은 요금제 주문 거부 (활성 구독 하나 — PR #288 리�
   })
 
   it('a pending (not yet recorded) payment does not block: only a recorded active subscription does', async () => {
-    const t = setup({ success: false, outcome: 'unknown', error: 'timeout' })
+    const t = setup({ success: false, outcome: 'unknown', error: 'timeout' }, '015')
     const o = await t.svc.createOrder('u1', 'pro')
     await rejectsWith(t.svc.confirm('u1', { paymentKey: 'pk1', orderId: o.orderId, planType: 'pro', amount: 6900 }), 503)
     await t.svc.createOrder('u1', 'pro')

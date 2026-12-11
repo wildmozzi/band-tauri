@@ -1,6 +1,6 @@
 import { PLAN_PRICES, PaymentResponse, TossPaymentLookup } from '../types/payment'
 import { supabaseAdmin } from '../lib/supabase'
-import { ConflictError, StoreUnavailableError } from '../repositories/errors'
+import { ConflictError, PlanStateError, StoreUnavailableError } from '../repositories/errors'
 import {
   createSupabaseSubscriptionRepository,
   createUnavailableSubscriptionRepository,
@@ -12,6 +12,7 @@ import {
 } from '../repositories/subscriptionRepository'
 import { paymentService } from './paymentService'
 import { ServiceError } from './errors'
+import { FREE_BLOCKED_BY_SCHEDULED_MESSAGE, type PlanState } from './planChange'
 
 /** 구독 기간 (일) */
 export const SUBSCRIPTION_PERIOD_DAYS = 30
@@ -51,6 +52,28 @@ export interface UserSubscriptionView {
   } | null
 }
 
+/** 예약된(아직 시작하지 않은) 이용권 — GET /subscription·/quote 응답의 scheduled */
+export interface ScheduledPassView {
+  id: string
+  planType: PaidPlan
+  startDate: Date
+  endDate: Date
+  amount: number
+}
+
+export function userSubscriptionView(userId: string, sub: SubscriptionRecord | null): UserSubscriptionView {
+  if (!sub) return { id: userId, planType: 'free', subscription: null }
+  return {
+    id: userId,
+    planType: sub.planType,
+    subscription: { id: sub.id, status: sub.status, startDate: sub.startDate, endDate: sub.endDate, amount: sub.amount },
+  }
+}
+
+export function scheduledPassView(sub: SubscriptionRecord | null): ScheduledPassView | null {
+  return sub ? { id: sub.id, planType: sub.planType, startDate: sub.startDate, endDate: sub.endDate, amount: sub.amount } : null
+}
+
 export interface ReconcileResult {
   recorded: number
   discarded: number
@@ -80,6 +103,8 @@ const MAX_LEGACY_CANCELS = 20
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 const PENDING_MESSAGE = '결제 결과를 확인하고 있습니다. 잠시 후 구독 정보를 다시 확인해 주세요.'
+/** 승인 뒤 기록하려는데 요금제 상태가 주문 때와 달라져 결제를 자동 취소했을 때 */
+export const PLAN_STATE_REFUNDED_MESSAGE = '결제하는 사이 요금제 상태가 바뀌어 결제를 자동 취소했습니다. 요금제를 확인한 뒤 다시 시도해 주세요.'
 
 /**
  * 결제/구독 업무 로직.
@@ -90,6 +115,9 @@ const PENDING_MESSAGE = '결제 결과를 확인하고 있습니다. 잠시 후 
  * - paymentKey/orderId는 DB 유니크 키 → 같은 요청 재전송은 기존 구독을 돌려준다(멱등).
  * - 저장소를 쓸 수 없으면(StoreUnavailableError) 결제를 승인하지 않는다.
  * - 사용자당 활성 구독은 하나다: 새 결제 기록이 앞 구독을 대체한다(DB 함수, 015). 무료로 내리면 전부 해지한다.
+ * - 요금제 변경 규칙(016): 업그레이드는 바로 대체, 같은 요금제·하위 요금제는 지금 기간이 끝난 뒤 시작하는 예약(하나).
+ *   기록은 DB 함수가 주문대로 하고, 주문 때와 요금제 상태가 달라졌으면 받지 않는다(PlanStateError → 결제 자동 취소).
+ *   요금제 읽기는 getPlanState 하나로 한다(DB가 읽으면서 예약을 활성으로 올린다).
  */
 export class SubscriptionService {
   private readonly retryDelaysMs: number[]
@@ -217,6 +245,9 @@ export class SubscriptionService {
     }
     console.error(`[PAYMENT][COMPENSATE] 자동 취소 완료 (${ctx})`)
     await this.discardPending(intent.orderId)
+    if (lastError instanceof PlanStateError) {
+      throw new ServiceError(409, { success: false, error: PLAN_STATE_REFUNDED_MESSAGE, code: 'PLAN_STATE_CHANGED' })
+    }
     throw new ServiceError(lastError instanceof StoreUnavailableError ? 503 : 500, {
       success: false,
       error: '결제 기록에 실패해 결제를 자동 취소했습니다. 잠시 후 다시 시도해 주세요.',
@@ -290,6 +321,8 @@ export class SubscriptionService {
       }
     } catch (err) {
       console.error(`[PAYMENT][RECONCILE] 처리 실패 (${ctxOf(intent)}):`, errMessage(err))
+      // 승인은 됐지만 요금제 상태가 주문 때와 달라 기록할 수 없다 → 다시 해도 같다. 결제를 취소(환불)하고 정리한다
+      if (err instanceof PlanStateError && await this.refundUnrecordable(intent)) return 'discarded'
     }
     const age = now.getTime() - row.createdAt.getTime()
     try {
@@ -307,6 +340,20 @@ export class SubscriptionService {
       console.error(`[PAYMENT][RECONCILE] 보류 처리 실패 (${ctxOf(intent)}):`, errMessage(err))
     }
     return 'unresolved'
+  }
+
+  /** 기록할 수 없는 승인 결제를 취소(환불)하고 pending 행을 지운다. 취소가 안 되면 false(다음 회차·수동 확인으로 남는다) */
+  private async refundUnrecordable(intent: PaymentIntent): Promise<boolean> {
+    const cancel = await this.gateway.cancelPayment(intent.paymentKey, '요금제 상태 변경으로 자동 취소').catch(
+      (e): PaymentResponse => ({ success: false, error: errMessage(e) }),
+    )
+    if (!cancel.success) {
+      console.error(`[PAYMENT][CRITICAL] 기록할 수 없는 결제의 자동 취소 실패 — 수동 조치 필요 (${ctxOf(intent)}): ${cancel.error}`)
+      return false
+    }
+    console.error(`[PAYMENT][COMPENSATE] 요금제 상태 변경으로 자동 취소 완료 (${ctxOf(intent)})`)
+    await this.discardPending(intent.orderId)
+    return true
   }
 
   async findSubscription(id: string): Promise<SubscriptionRecord | null> {
@@ -368,21 +415,42 @@ export class SubscriptionService {
 
   /** 멱등 재요청인데 구독이 이미 해지/만료됐으면 성공으로 보이지 않게 409 (L2) */
   private activeOrConflict(sub: SubscriptionRecord): SubscriptionRecord {
-    if (sub.status === 'active' && sub.endDate > this.now()) return sub
+    // 예약된 이용권(아직 시작 전)도 유효한 결과다
+    if ((sub.status === 'active' || sub.status === 'scheduled') && sub.endDate > this.now()) return sub
     throw new ServiceError(409, { success: false, error: '이미 처리된 결제입니다. 해당 구독은 현재 활성 상태가 아닙니다.' })
   }
 
   /** 본인의 활성 구독 결제 취소 */
   async cancelPayment(userId: string, paymentKey: string | undefined, reason: string): Promise<void> {
-    const subscription = await this.repo.findActiveSubscription(userId, this.now())
+    const subscription = (await this.getPlanState(userId)).current
     if (!subscription || !subscription.paymentKey) {
       throw new ServiceError(404, { success: false, error: '활성 구독을 찾을 수 없습니다.' })
     }
     if (paymentKey !== undefined && paymentKey !== subscription.paymentKey) {
       throw new ServiceError(403, { success: false, error: '본인의 결제만 취소할 수 있습니다.' })
     }
+    await this.refundAndCancel(userId, subscription, reason)
+  }
 
-    const cancelResult = await this.gateway.cancelPayment(subscription.paymentKey, reason)
+  /**
+   * 예약된(아직 시작하지 않은) 이용권 취소 = 전액 환불(토스 취소) + 예약 행 취소.
+   * 시작한 이용권은 여기서 취소하지 않는다(조회와 취소 사이에 시작됐으면 409).
+   */
+  async cancelScheduled(userId: string, reason: string): Promise<void> {
+    const scheduled = (await this.getPlanState(userId)).scheduled
+    if (!scheduled || !scheduled.paymentKey) {
+      throw new ServiceError(404, { success: false, error: '예약된 이용권이 없습니다.', code: 'NO_SCHEDULED' })
+    }
+    if (scheduled.startDate <= this.now()) {
+      throw new ServiceError(409, { success: false, error: '예약된 이용권이 이미 시작됐습니다. 요금제를 다시 확인해 주세요.', code: 'ALREADY_STARTED' })
+    }
+    await this.refundAndCancel(userId, scheduled, reason)
+  }
+
+  /** 토스 취소(환불) → 구독·결제 행 취소. 토스 취소가 실패하면 아무것도 바꾸지 않는다 */
+  private async refundAndCancel(userId: string, subscription: SubscriptionRecord, reason: string): Promise<void> {
+    const paymentKey = subscription.paymentKey as string
+    const cancelResult = await this.gateway.cancelPayment(paymentKey, reason)
     if (!cancelResult.success) {
       throw new ServiceError(400, { ...cancelResult, success: false })
     }
@@ -406,36 +474,42 @@ export class SubscriptionService {
     }
     // 토스 취소는 이미 됐다 → 환불은 정상. DB만 수동 반영하면 된다
     console.error(
-      `[PAYMENT][RECONCILE] 토스 취소 성공, DB 반영 실패 — 수동 반영 필요 (userId=${userId} subscriptionId=${subscription.id} paymentKey=${subscription.paymentKey}):`,
+      `[PAYMENT][RECONCILE] 토스 취소 성공, DB 반영 실패 — 수동 반영 필요 (userId=${userId} subscriptionId=${subscription.id} paymentKey=${paymentKey}):`,
       errMessage(lastError),
     )
     throw new ServiceError(500, { success: false, error: '구독 취소에 실패했습니다.' })
   }
 
+  /**
+   * 지금의 구독 상태(활성·예약). 요금제를 읽는 모든 곳이 이것을 쓴다 — DB가 읽으면서 기간이 지난 구독을 정리하고
+   * 시작할 예약을 활성으로 올린다(016). 016 전 DB면 legacy: 활성 구독만 읽고 예약은 없다.
+   */
+  async getPlanState(userId: string): Promise<PlanState> {
+    const state = await this.repo.getSubscriptionState(userId)
+    if (state) return { ...state, legacy: false }
+    return { current: await this.repo.findActiveSubscription(userId, this.now()), scheduled: null, legacy: true }
+  }
+
   /** 현재 플랜과 활성 구독 */
   async getUserSubscription(userId: string): Promise<UserSubscriptionView> {
-    const sub = await this.repo.findActiveSubscription(userId, this.now())
-    if (!sub) return { id: userId, planType: 'free', subscription: null }
-    return {
-      id: userId,
-      planType: sub.planType,
-      subscription: {
-        id: sub.id,
-        status: sub.status,
-        startDate: sub.startDate,
-        endDate: sub.endDate,
-        amount: sub.amount,
-      },
-    }
+    return userSubscriptionView(userId, (await this.getPlanState(userId)).current)
   }
 
   /**
    * 무료 플랜으로 변경 = 활성 구독을 전부 해지 (환불 없음 — 기존 동작).
    * 해지 뒤의 실제 상태를 다시 읽어 돌려준다 — 호출자는 이 값으로 답한다(고정 값 'free'로 답하지 않는다).
    * 015 전 DB(전부 해지 함수 없음)에서는 활성 구독이 없어질 때까지 하나씩 해지한다 — 그 DB에는 중복 활성 구독이 있을 수 있다.
+   * 예약된 이용권이 있으면 받지 않는다(409 SCHEDULED_EXISTS) — 돈이 걸린 예약을 조용히 버리거나 몰래 환불하지 않는다.
+   * 사용자가 예약을 먼저 취소(전액 환불)한 뒤 내린다. DB 함수도 같은 검사를 잠금 안에서 한다(016).
    */
   async downgradeToFree(userId: string): Promise<UserSubscriptionView> {
-    const result = await this.repo.cancelActiveSubscriptions(userId)
+    const blocked = () => new ServiceError(409, { success: false, error: FREE_BLOCKED_BY_SCHEDULED_MESSAGE, code: 'SCHEDULED_EXISTS' })
+    if ((await this.getPlanState(userId)).scheduled) throw blocked()
+    const result = await this.repo.cancelActiveSubscriptions(userId).catch((err) => {
+      // 검사와 해지 사이에 예약이 생겼다(연장 결제가 겹침)
+      if (err instanceof PlanStateError) throw blocked()
+      throw err
+    })
     if (result === null) {
       await this.cancelActiveOneByOne(userId)
     } else if (result.remaining > 0) {
