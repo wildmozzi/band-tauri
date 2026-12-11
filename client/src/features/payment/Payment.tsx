@@ -4,23 +4,10 @@ import { useRequireAuth } from '../auth'
 import { tossPaymentsService } from './tossPayments'
 import { paymentApi } from './paymentApi'
 import { SERVICE_NAME } from '../../shared/lib/brand'
-import { CheckoutFrame, CheckoutView, type CheckoutPlan } from './components/CheckoutView'
-
-/** 가격은 서버 PLAN_PRICES와 같다. 기능 문구는 planFeatures.ts (P3-12a: 유료 전용 기능은 아직 없다) */
-const PLAN_INFO: Record<string, CheckoutPlan> = {
-  standard: {
-    id: 'standard',
-    name: 'Standard 플랜',
-    price: 2900,
-    period: '월'
-  },
-  pro: {
-    id: 'pro',
-    name: 'Pro 플랜',
-    price: 6900,
-    period: '월'
-  }
-}
+import { isPaidPlan, PLAN_NAMES } from './plans'
+import { usePlanPrices, useRefreshPlanPrices } from './planPrices'
+import { usePremium } from './usePremium'
+import { CheckoutFrame, CheckoutUnavailable, CheckoutView, type CheckoutPlan } from './components/CheckoutView'
 
 /** 로그인 확인 중에도 결제 화면 배치를 유지한다 */
 const inPaymentPage = (checking: ReactElement) => <CheckoutFrame>{checking}</CheckoutFrame>
@@ -29,12 +16,17 @@ export function Payment() {
   const { user, gate } = useRequireAuth({ wrapChecking: inPaymentPage })
   const [searchParams] = useSearchParams()
 
-  const planType = searchParams.get('plan') as 'standard' | 'pro'
+  const { userPlan, planStatus, refreshPlan } = usePremium()
+  const prices = usePlanPrices()
+  const refreshPrices = useRefreshPlanPrices()
+
+  const planType = searchParams.get('plan')
   const [isProcessing, setIsProcessing] = useState(false)
   const [agreementChecked, setAgreementChecked] = useState(false)
 
-  // 유효한 플랜인지 체크 (렌더 중 navigate() 대신 <Navigate> — P3-12 ⑥)
-  if (!planType || !PLAN_INFO[planType]) {
+  // 유효한 플랜인지 체크 (렌더 중 navigate() 대신 <Navigate> — P3-12 ⑥). 주소의 값은 요금제 목록과 대조한다 —
+  // 객체에서 바로 찾으면 ?plan=constructor 같은 물려받은 키가 통과해 화면이 깨진다
+  if (!isPaidPlan(planType)) {
     return <Navigate to="/pricing" replace />
   }
 
@@ -42,7 +34,22 @@ export function Payment() {
   // 로그인 상태로 결제 URL을 직접 열었을 때 결제 화면에 도달하지 못한다 (P3-12 ⑩, 공통 가드 P3-10f)
   if (gate) return gate
 
-  const plan = PLAN_INFO[planType]
+  // 내 요금제를 서버에서 받기 전에는 결제를 시작하지 않는다 — 이미 유료인 사용자가 답을 기다리는 사이 또 결제하지 않게
+  if (planStatus === 'loading') return <CheckoutUnavailable>내 요금제를 확인하는 중...</CheckoutUnavailable>
+  if (planStatus === 'failed') {
+    return <CheckoutUnavailable onRetry={() => void refreshPlan()}>내 요금제를 확인하지 못해 결제를 진행할 수 없습니다.</CheckoutUnavailable>
+  }
+
+  // 지금 쓰는 요금제는 또 결제하지 않는다(결제 완료 화면에서 뒤로가기, 주소로 바로 열기) — 서버는 이미 구독 중인지 보지 않고 주문을 발급한다
+  if (userPlan === planType) return <CheckoutUnavailable>이미 이용 중인 요금제입니다.</CheckoutUnavailable>
+
+  // 금액은 서버 가격표로만 보인다 — 받기 전에는 결제 버튼을 내놓지 않는다
+  if (prices.status === 'loading') return <CheckoutUnavailable>요금제 정보를 불러오는 중...</CheckoutUnavailable>
+  if (prices.status === 'failed') {
+    return <CheckoutUnavailable onRetry={prices.retry}>요금제 가격을 불러오지 못해 결제를 진행할 수 없습니다.</CheckoutUnavailable>
+  }
+
+  const plan: CheckoutPlan = { id: planType, name: PLAN_NAMES[planType], price: prices.prices[planType], period: '월' }
 
   const handlePayment = async () => {
     if (!agreementChecked) {
@@ -64,6 +71,11 @@ export function Payment() {
         throw new Error(created.error || '주문 생성에 실패했습니다. 다시 시도해주세요.')
       }
       const { orderId, amount } = created.order
+      // 화면에 보인 금액과 주문 금액이 다르면(가격표를 받은 뒤 가격이 바뀜) 결제창을 열지 않고 새 가격을 다시 받는다
+      if (amount !== plan.price) {
+        refreshPrices()
+        throw new Error('요금제 가격이 변경되었습니다. 새 가격을 확인한 뒤 다시 결제해 주세요.')
+      }
 
       // 결제 요청 데이터 (토스가 successUrl에 paymentKey·orderId·amount를 붙여 돌려준다)
       const paymentRequest = {

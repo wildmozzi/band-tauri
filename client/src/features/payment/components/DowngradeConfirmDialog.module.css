@@ -1,0 +1,10 @@
+/* 확인 글과 (거절됐을 때의) 이유 */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.text {
+  margin: 0;
+}

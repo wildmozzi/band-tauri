@@ -243,6 +243,47 @@ test.describe('실제 화면의 앱 틀', () => {
     }
   })
 
+  // 요금제를 모를 때의 이름표("요금제 확인 중"·"요금제 확인 안 됨")는 요금제 이름보다 길다 — 테마 버튼이 생긴 빠듯한 폭에서도 한 줄이어야 한다
+  for (const [state, badge] of [
+    ['기다리는 중', '요금제 확인 중'],
+    ['못 받음', '요금제 확인 안 됨'],
+  ] as const) {
+    test(`넓은 머리글(901~1100px): 요금제를 모를 때(${state})의 이름표 "${badge}"도 한 줄에 들어간다`, async ({ page, mock, consoleErrors }) => {
+      consoleErrors.allow(/status of 500.*\/api\/payment\/subscription/)
+      mock.api.on('GET /api/payment/subscription', (_call, route) =>
+        state === '못 받음'
+          ? route.fulfill({ status: 500, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' }, body: JSON.stringify({ success: false, error: '오류' }) })
+          : new Promise<void>(() => {}),
+      )
+      await mock.loginAs(LONG_EMAIL_USER)
+      await page.goto('/rooms')
+      await expect(roomRow(page, ROCK_ROOM.title)).toBeVisible()
+      const planBadge = siteHeader(page).locator('a[href="/pricing"]')
+      await expect(planBadge).toHaveText(badge)
+      for (const width of [901, 960, 1024, 1100]) {
+        await page.setViewportSize({ width, height: 700 })
+        await expect(menuButton(page)).toHaveCount(0)
+        expect((await siteHeader(page).boundingBox())!.height, `머리글 높이 ${width}`).toBeLessThanOrEqual(56)
+        // 이름표 글자가 줄바꿈되거나 잘리지 않는다
+        const fit = await planBadge.evaluate((el) => ({ clipped: el.scrollWidth > el.clientWidth, height: el.getBoundingClientRect().height }))
+        expect(fit.clipped, `이름표 잘림 ${width}`).toBe(false)
+        expect(fit.height, `이름표 한 줄 ${width}`).toBeLessThanOrEqual(44)
+        for (const item of [
+          planBadge,
+          themeButton(page),
+          siteHeader(page).getByRole('button', { name: '오디오 설정' }),
+          siteHeader(page).getByRole('link', { name: '프로필' }),
+          siteHeader(page).getByRole('button', { name: '로그아웃' }),
+          menuLinks(page).filter({ hasText: '노래방(데모)' }),
+        ]) {
+          await expect(item, `${width}px`).toBeInViewport({ ratio: 1 })
+        }
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+        expect(overflow, `가로 넘침 ${width}`).toBeLessThanOrEqual(0)
+      }
+    })
+  }
+
   test('키보드: 머리글은 서비스 이름 → 메뉴 → 오디오 설정 → 로그인 순서이고 포커스 선이 보인다', async ({ page }) => {
     await page.setViewportSize(PC)
     await page.goto('/')

@@ -1,4 +1,7 @@
-import { ALL_PLAN_FEATURES, NO_PAID_ONLY_NOTICE, type PaidPlan } from '../planFeatures'
+import { Notice, UiButton } from '../../../shared/ui/kit'
+import { ALL_PLAN_FEATURES, NO_PAID_ONLY_NOTICE } from '../planFeatures'
+import { formatWon } from '../planPrices'
+import type { PaidPlan } from '../plans'
 import { IncludedFeatures, PlannedFeatures } from './PlanFeatures'
 import { ResultButton, ResultEmphasis, ResultLayout, ResultLink, ResultRows, ResultText } from './ResultLayout'
 import { SupportContact } from './SupportContact'
@@ -17,12 +20,20 @@ export type PaymentSuccessViewState =
   | { kind: 'unauthorized' }
   | { kind: 'timeout' }
   | { kind: 'failed'; error: string }
-  | { kind: 'paid'; planType: PaidPlan; planName: string; price: number; nextBillingDate: string }
+  /** price = 서버가 확인한 결제 금액(모르면 null — 그 줄을 보이지 않는다), planRefreshFailed = 결제는 됐지만 요금제 표시를 서버에서 다시 받지 못함 */
+  | { kind: 'paid'; planType: PaidPlan; planName: string; price: number | null; nextBillingDate: string; planRefreshFailed?: boolean }
 
 const NO_DOUBLE_PAY = '중복 결제되지 않으니 다시 결제하지 마세요.'
 
-/** 결제 완료 화면의 모양. 그리기만 한다 — "다시 확인하기"가 무엇을 하는지는 PaymentSuccess가 정한다 */
-export function PaymentSuccessView({ state, onRecheck }: { state: PaymentSuccessViewState; onRecheck: () => void }) {
+export interface PaymentSuccessViewProps {
+  state: PaymentSuccessViewState
+  onRecheck: () => void
+  /** 결제 완료 뒤 요금제 표시를 다시 받는다(planRefreshFailed일 때의 버튼) */
+  onRetryPlan?: () => void
+}
+
+/** 결제 완료 화면의 모양. 그리기만 한다 — "다시 확인하기"·"다시 시도"가 무엇을 하는지는 PaymentSuccess가 정한다 */
+export function PaymentSuccessView({ state, onRecheck, onRetryPlan }: PaymentSuccessViewProps) {
   const recheck = (primary: boolean) => (
     <ResultButton primary={primary} onClick={onRecheck}>
       다시 확인하기
@@ -151,11 +162,24 @@ export function PaymentSuccessView({ state, onRecheck }: { state: PaymentSuccess
           <ResultText>
             <ResultEmphasis>{state.planName}</ResultEmphasis>을 성공적으로 구독하셨습니다.
           </ResultText>
+          {state.planRefreshFailed && (
+            <Notice
+              tone="warn"
+              role="alert"
+              actions={
+                <UiButton touch size="sm" onClick={onRetryPlan}>
+                  다시 시도
+                </UiButton>
+              }
+            >
+              결제는 완료됐습니다. 화면의 요금제 표시를 새로 고치지 못했습니다.
+            </Notice>
+          )}
           <ResultRows
             label="구독 내역"
             rows={[
               { label: '구독 플랜', value: state.planName },
-              { label: '결제 금액', value: `₩${state.price.toLocaleString()}/월` },
+              ...(state.price === null ? [] : [{ label: '결제 금액', value: `${formatWon(state.price)}/월` }]),
               { label: '다음 결제일', value: state.nextBillingDate },
             ]}
           />

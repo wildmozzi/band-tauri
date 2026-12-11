@@ -5,6 +5,7 @@ export { PlanStatus } from './PlanStatus'
 export { PremiumProvider } from './PremiumContext'
 export { PremiumModal } from './PremiumModal'
 export { ALL_PLAN_FEATURES, NO_PAID_ONLY_NOTICE, PLANNED_NOTICE, plannedFeaturesFor } from './planFeatures'
+export { PLAN_NAMES } from './plans'
 export { usePremium } from './usePremium'
 export type { PaymentPreviewProps } from './dev/PaymentPreview'
 /** 결제 화면 미리보기(/dev/shell). 조건을 여기 직접 쓴다 — 운영 빌드에 미리보기 묶음이 생기지 않게 */

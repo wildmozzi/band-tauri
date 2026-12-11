@@ -3,9 +3,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import type { PlanPricesState } from './planPrices'
 
-const h = vi.hoisted(() => ({ user: null as { id: string } | null }))
+const h = vi.hoisted(() => ({
+  user: null as { id: string } | null,
+  prices: { status: 'loading' } as PlanPricesState,
+  /** 가격표를 읽은 횟수 — 닫혀 있을 때는 받지 않는다 */
+  priceReads: 0,
+}))
 vi.mock('../auth', () => ({ useAuth: () => ({ user: h.user }) }))
+vi.mock('./planPrices', async (original) => ({
+  ...(await original<typeof import('./planPrices')>()),
+  usePlanPrices: () => {
+    h.priceReads++
+    return h.prices
+  },
+}))
 
 import { PremiumModal } from './PremiumModal'
 
@@ -14,32 +27,76 @@ function Where() {
   return <span data-testid="where">{`${pathname}${search}|${(state as { from?: string } | null)?.from ?? ''}`}</span>
 }
 const onClose = vi.fn()
+const tree = (requiredPlan: 'standard' | 'pro', isOpen: boolean) => (
+  <MemoryRouter initialEntries={['/rooms']}>
+    <Routes>
+      <Route path="*" element={<PremiumModal isOpen={isOpen} onClose={onClose} feature="녹음 클라우드 저장" requiredPlan={requiredPlan} />} />
+    </Routes>
+    <Where />
+  </MemoryRouter>
+)
+let view: ReturnType<typeof render>
 const show = async (requiredPlan: 'standard' | 'pro', isOpen = true) => {
-  render(
-    <MemoryRouter initialEntries={['/rooms']}>
-      <Routes>
-        <Route path="*" element={<PremiumModal isOpen={isOpen} onClose={onClose} feature="녹음 클라우드 저장" requiredPlan={requiredPlan} />} />
-      </Routes>
-      <Where />
-    </MemoryRouter>,
-  )
+  view = render(tree(requiredPlan, isOpen))
   // 대화상자 조각(열 때 받는다)을 기다린다
   if (isOpen) await screen.findByRole('dialog', {}, { timeout: 5_000 })
   else await act(async () => {})
+}
+/** 앱이 하듯 같은 자리에서 닫았다가(isOpen=false) 다른 요금제로 다시 연다 */
+const reopen = async (requiredPlan: 'standard' | 'pro') => {
+  view.rerender(tree(requiredPlan, false))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  view.rerender(tree(requiredPlan, true))
+  await screen.findByRole('dialog', {}, { timeout: 5_000 })
 }
 const where = () => screen.getByTestId('where').textContent
 const dialog = () => screen.getByRole('dialog', { name: '프리미엄 기능입니다' })
 
 beforeEach(() => {
   h.user = null
+  h.prices = { status: 'ready', prices: { free: 0, standard: 2900, pro: 6900 } }
+  h.priceReads = 0
   onClose.mockReset()
 })
 afterEach(cleanup)
 
 describe('PremiumModal', () => {
-  it('닫혀 있으면 아무것도 그리지 않는다', async () => {
+  it('닫혀 있으면 아무것도 그리지 않고 가격표도 받지 않는다', async () => {
     await show('standard', false)
     expect(screen.queryByRole('dialog')).toBeNull()
+    expect(h.priceReads).toBe(0)
+  })
+
+  // 예전에는 처음 열 때의 값이 남아, Standard로 열었다 닫고 Pro 기능에서 다시 열어도 Standard가 골라져 있었다
+  it('다시 열면 그때의 requiredPlan에서 시작한다(앞서 열었을 때 고른 플랜이 남지 않는다)', async () => {
+    h.user = { id: 'u1' }
+    await show('standard')
+    expect(screen.getByRole('button', { name: 'Standard로 업그레이드' })).toBeTruthy()
+    await reopen('pro')
+    expect(screen.getByRole('button', { name: 'Pro' }).getAttribute('aria-pressed')).toBe('true')
+    expect(dialog().textContent).toContain('₩6,900')
+    fireEvent.click(screen.getByRole('button', { name: 'Pro로 업그레이드' }))
+    expect(where()).toBe('/payment?plan=pro|')
+
+    // 안에서 다른 플랜을 골랐다가 닫아도, 다음에는 다시 requiredPlan이다
+    await reopen('pro')
+    fireEvent.click(screen.getByRole('button', { name: 'Standard' }))
+    expect(screen.getByRole('button', { name: 'Standard로 업그레이드' })).toBeTruthy()
+    await reopen('pro')
+    expect(screen.getByRole('button', { name: 'Pro로 업그레이드' })).toBeTruthy()
+  })
+
+  it('가격은 서버 가격표 값이고, 아직 모르면 줄표다', async () => {
+    h.prices = { status: 'ready', prices: { free: 0, standard: 3300, pro: 9900 } }
+    await show('standard')
+    expect(dialog().textContent).toContain('₩3,300/월')
+    fireEvent.click(screen.getByRole('button', { name: 'Pro' }))
+    expect(dialog().textContent).toContain('₩9,900/월')
+    cleanup()
+    h.prices = { status: 'loading' }
+    await show('standard')
+    expect(dialog().textContent).toContain('—/월')
+    expect(dialog().textContent).not.toContain('₩')
   })
 
   it('기능 이름과 고른 플랜(처음은 requiredPlan)의 가격·준비 중 기능을 보인다', async () => {
