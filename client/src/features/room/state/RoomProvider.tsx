@@ -12,7 +12,7 @@
  * 결정사항(docs/overhaul/native-engine-design.md): 연주자는 앱 전용, 웹은 관람만. 앱 연주자끼리는 WebRTC를 쓰지 않는다.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useAuth } from '../../auth'
+import { isSigningOutHere, useAuth } from '../../auth'
 import { useAudioSettings } from '../../settings'
 import { forgetRoomPassword, rememberRoomPassword } from '../../rooms'
 import { useNativeSession } from '../../../native/useNativeSession'
@@ -122,6 +122,11 @@ export function RoomProvider({ children }: { children: ReactNode }) {
    * - none: 보내지 않음 (첫 연결의 입장 join은 joinRoom이 보낸다)
    */
   const joinOnReadyRef = useRef<'none' | 'rejoin' | 'fresh'>('none')
+  /**
+   * 방 조회가 "없음"이라고 한 방(P2-34 ①) — 세션을 끝내기 전에 보낸 join의 서버 답을 기다린다. room-not-found면 떠나고,
+   * room-state면(방이 있다) 세션을 그대로 둔다. 조회의 0건만으로는 끝내지 않는다(조회와 서버가 다르게 볼 수 있다)
+   */
+  const goneCheckRef = useRef<string | null>(null)
 
   const buildJoinMessage = (isRejoin: boolean): SignalPayload | null => {
     const c = store.getSnapshot().connection
@@ -152,7 +157,12 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     onMessage: (p) => onMessageRef.current(p),
     onClosed: () => onClosedRef.current(),
     onGaveUp: () => onGaveUpRef.current(),
-    onIdentityLost: () => actionsRef.current?.leaveRoom(),
+    onIdentityLost: (cause) => {
+      const wasInRoom = store.getSnapshot().connection.currentRoomId !== null
+      actionsRef.current?.leaveRoom()
+      // 왜 나왔는지 알린다(P2-34 ⑤) — 로그인 만료·다른 탭의 로그아웃·계정 전환. 이 탭에서 고른 로그아웃은 사용자가 이미 안다
+      if (wasInRoom && !(cause === 'signed-out' && isSigningOutHere())) store.patch('local', { sessionEnded: cause })
+    },
     isInRoom: () => store.getSnapshot().connection.currentRoomId !== null,
     getJoinMessage: () => buildJoinMessageRef.current(false),
     getRoomId: () => store.getSnapshot().connection.currentRoomId,
@@ -284,6 +294,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         return
       }
       sendMsg({ type: 'leave' })
+      goneCheckRef.current = null
       roomPasswordRef.current = null
       joinOnReadyRef.current = 'none'
       shownFallbackNoticesRef.current.clear()
@@ -376,6 +387,9 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         }
         roomPasswordRef.current = password || null
         rejoiningRef.current = false
+        goneCheckRef.current = null
+        // 새로 들어가면 앞 세션이 끝난 이유(로그인 만료 등)의 안내는 내린다
+        if (store.getSnapshot().local.sessionEnded) store.patch('local', { sessionEnded: null })
         // 새 입장 = 새 세션: 폴백 알림을 다시 띄운다
         shownFallbackNoticesRef.current.clear()
         // 음소거(마스터·내 입력)는 앞 방에서 이어지지 않는다(사용자 결정 2026-12-01). 볼륨·모니터·클릭 설정은 그대로.
@@ -411,6 +425,26 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         store.patch('connection', { joinFeedback: '룸 입장 시도 중...' })
       },
       leaveRoom,
+      /**
+       * 방 조회가 이 방이 없다고 했다(P2-34 ①): 바로 떠나지 않고 join을 다시 보내 서버 답으로 정한다 — room-not-found면 떠나고(onMessage),
+       * room-state면 세션을 그대로 둔다. 재연결 중이면 ready 때 나가는 rejoin이 같은 답을 받는다. 연결을 포기했거나(gave-up) 밀려났으면
+       * 서버에 물을 길이 없고 서버 세션도 이미 끝났으므로 바로 떠난다. 응답을 기다리는 동안은 재연결 rejoin처럼 다룬다 —
+       * 방 조회 일시 실패(room-unavailable)는 화면을 바꾸지 않고 조용히 다시 묻는다
+       */
+      confirmRoomGone: (roomId) => {
+        const c = conn()
+        if (c.currentRoomId !== roomId || goneCheckRef.current === roomId) return
+        if (c.signalStatus === 'gave-up' || c.signalStatus === 'replaced') {
+          leaveRoom()
+          return
+        }
+        goneCheckRef.current = roomId
+        if (!d().isOpen()) return
+        rejoiningRef.current = true
+        clearBusyRetry()
+        const join = buildJoinMessageRef.current(true)
+        if (join) d().send(join)
+      },
       /** 방 밖에서 시그널링 연결이 없으면 다시 연다 (연결(시도)이 살아 있으면 아무것도 하지 않는다) */
       ensureSignaling: () => {
         if (conn().currentRoomId) return
@@ -666,6 +700,20 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     const self = clientIdRef.current
     const from = typeof p.from === 'string' ? p.from : null
     if (from && from === self) return
+
+    // 방 조회가 "없음"이라고 해 보낸 join의 답(P2-34 ①): 서버가 없다고 하면 떠나고, room-state면 방이 있으니 그대로 둔다
+    const goneCheck = goneCheckRef.current
+    if (goneCheck !== null) {
+      if (p.type === 'room-state') goneCheckRef.current = null
+      else if (p.type === 'error' && p.code === 'room-not-found') {
+        goneCheckRef.current = null
+        if (store.getSnapshot().connection.currentRoomId === goneCheck) {
+          console.log('[ROOM] 서버도 방이 없다고 함 — 퇴장:', goneCheck.slice(0, 8))
+          actions.leaveRoom()
+          return
+        }
+      }
+    }
 
     // 서버가 관람 중계(offer·ice-candidate)를 속도 제한으로 버렸다: 방송을 늦춰 보내고 answer가 없는 관람자에게 다시 offer
     if (p.type === 'error' && p.code === 'rate-limited' && (p.rejectedType === 'offer' || p.rejectedType === 'ice-candidate')) {

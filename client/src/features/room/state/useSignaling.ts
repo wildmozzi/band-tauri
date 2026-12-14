@@ -67,8 +67,11 @@ export interface SignalingHandlers {
   onClosed: () => void
   /** 재연결 예산을 다 써서 포기했거나 다른 창·기기에 밀려남 (이때 엔진을 멈춘다. 그 전 단절 구간에서는 엔진 유지) */
   onGaveUp?: () => void
-  /** 로그인 신원이 사라지거나 바뀜: 곧 이 연결을 버린다. 그 전에 방을 떠난다(leave 전송·엔진 정지) */
-  onIdentityLost?: () => void
+  /**
+   * 로그인 신원이 사라지거나 바뀜: 곧 이 연결을 버린다. 그 전에 방을 떠난다(leave 전송·엔진 정지).
+   * cause: signed-out = 로그인이 없어짐(이 탭의 로그아웃, 다른 탭의 로그아웃, 세션 만료·갱신 실패), switched = 다른 계정으로 바뀜
+   */
+  onIdentityLost?: (cause: IdentityLostCause) => void
   /** 방에 있는지 (재연결 판단용) */
   isInRoom: () => boolean
   /** auth-required로 거부된 join을 다시 보내기 위한 현재 join 메시지 */
@@ -76,6 +79,8 @@ export interface SignalingHandlers {
   /** 지금 방 id (익명 세션 재개 요청의 resumeRoomId, P2-18c). 없으면 익명 재개를 요청하지 않는다 */
   getRoomId?: () => string | null
 }
+
+export type IdentityLostCause = 'signed-out' | 'switched'
 
 export interface Signaling {
   clientIdRef: React.MutableRefObject<string | null>
@@ -147,7 +152,7 @@ export function useSignaling(handlers: SignalingHandlers, store: RoomSessionStor
       authUserIdRef.current = next
       if (prev && prev !== next) {
         // 새 사용자 토큰을 옛 연결에 보내지 않는다
-        handlersRef.current.onIdentityLost?.()
+        handlersRef.current.onIdentityLost?.(next === null ? 'signed-out' : 'switched')
         dropIdentityRef.current()
         return
       }

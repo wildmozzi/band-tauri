@@ -22,7 +22,8 @@ const sb = vi.hoisted(() => {
 })
 vi.mock('../../shared/lib/supabaseClient', () => ({ supabase: sb.client, isSupabaseConfigured: () => true }))
 
-import { authApi, isUserAgnosticKey, resetUserScopedCache, shouldResetUserCache, useResetQueryCacheOnUserChange } from './queries'
+import { authApi, isSigningOutHere, isUserAgnosticKey, resetUserScopedCache, shouldResetUserCache, useResetQueryCacheOnUserChange } from './queries'
+import { signOutOtherDevices } from './index'
 import { AuthProvider } from './AuthContext'
 import { useAuth } from './useAuth'
 
@@ -220,5 +221,31 @@ describe('authApi', () => {
     const sub = sb.client.auth.onAuthStateChange.mock.results[0].value.data.subscription
     off()
     expect(sub.unsubscribe).toHaveBeenCalled()
+  })
+})
+
+describe('로그아웃 범위 (P2-34 ④)', () => {
+  it('보통 로그아웃은 이 기기만(local), 처리하는 동안 isSigningOutHere가 true', async () => {
+    let during = false
+    sb.client.auth.signOut.mockImplementationOnce(async () => {
+      during = isSigningOutHere()
+      return { error: null }
+    })
+    await authApi.signOut()
+    expect(sb.client.auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+    expect(during).toBe(true)
+    expect(isSigningOutHere()).toBe(false)
+  })
+
+  it('실패해도 isSigningOutHere는 풀린다', async () => {
+    sb.client.auth.signOut.mockImplementationOnce(async () => ({ error: new Error('x') }))
+    await expect(authApi.signOut()).rejects.toThrow('x')
+    expect(isSigningOutHere()).toBe(false)
+  })
+
+  it('다른 기기에서 모두 로그아웃은 others — 이 기기는 그대로', async () => {
+    await signOutOtherDevices()
+    expect(sb.client.auth.signOut).toHaveBeenCalledWith({ scope: 'others' })
+    expect(isSigningOutHere()).toBe(false)
   })
 })

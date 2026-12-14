@@ -30,6 +30,8 @@ export interface RoomActions {
   /** 거부된 입장(정원 초과 등)을 다시 시도 */
   retryJoin: () => void
   leaveRoom: () => void
+  /** 방 조회가 이 방이 없다고 했다: join을 다시 보내 서버가 없다고 하면 떠난다(방이 있으면 세션 유지 — P2-34 ①) */
+  confirmRoomGone: (roomId: string) => void
   /** 재연결 포기(gave-up)·다른 창에 밀려남(replaced) 뒤 새로고침 없이 시그널링을 다시 열고 같은 방에 새로 입장 */
   reenterRoom: () => void
   /** 방 밖에서 시그널링 연결이 없으면 다시 연다 (방에 들어가려는데 끊겨 있을 때) */
@@ -195,6 +197,7 @@ export function useRoomConnection() {
     submitRoomPassword: actions.submitRoomPassword,
     retryJoin: actions.retryJoin,
     leaveRoom: actions.leaveRoom,
+    confirmRoomGone: actions.confirmRoomGone,
     ensureSignaling: actions.ensureSignaling,
   }
 }
@@ -227,6 +230,15 @@ export function useAudioFallbackNotice(): { notice: string | null; dismiss: () =
   const { store } = useRoomRuntime()
   const { notice } = useRoomSelector(store, selectAudioFallback)
   return { notice, dismiss: () => store.patch('local', { audioFallbackNotice: null }) }
+}
+
+const selectSessionEnded = (s: RoomSnapshot) => ({ cause: s.local.sessionEnded })
+
+/** 로그인이 없어지거나 바뀌어 방에서 나왔다는 안내(없으면 null)와 닫기 — SessionEndedNotice (P2-34 ⑤) */
+export function useSessionEndedNotice(): { cause: 'signed-out' | 'switched' | null; dismiss: () => void } {
+  const { store } = useRoomRuntime()
+  const { cause } = useRoomSelector(store, selectSessionEnded)
+  return { cause, dismiss: () => store.patch('local', { sessionEnded: null }) }
 }
 
 /** 공유 메트로놈과 내 클릭 볼륨 */
