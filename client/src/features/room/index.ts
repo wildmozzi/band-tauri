@@ -3,6 +3,8 @@ export { RoomDetail } from './RoomDetail'
 export { FloatingMiniPlayer } from './components/FloatingMiniPlayer'
 export { SessionEndedNotice } from './components/SessionEndedNotice'
 export { RoomProvider } from './state/RoomProvider'
+export { useUndownloadedRecordingCount } from './state/roomHooks'
+export { SignOutConfirm } from './components/signOut/signOutConfirmLoader'
 export { preloadDesktopRoom } from './components/desktop/desktopRoomLoader'
 /** 데스크톱 앱 합주실 미리보기(개발 서버·e2e 빌드의 /dev/room에서만 부른다 — 운영 빌드에는 묶음이 생기지 않는다) */
 export const loadRoomPreview = () => import('./dev/RoomPreview')

@@ -46,7 +46,7 @@ export function SpectatorRoom({
   const { peerInstruments } = useRoomPerform()
   const { resumeAllAudioContexts } = useRoomMixer()
   const { hostActionError, dismissHostActionError, requestNotice, dismissRequestNotice } = useRoomRequests()
-  const { recordings, deleteRecording } = useRoomRecordings()
+  const { recordings, deleteRecording, markRecordingDownloaded } = useRoomRecordings()
   const settings = useRoomSettingsForm(room, room.id, user?.id, isHost)
   const { handleSyncParticipants, handleDeleteRoom } = useRoomHostActions({ roomId: room.id, userId: user?.id, isHost, peerCount: peers.length, leaveRoom })
   const { copyNotice, copyText } = useCopyNotice()
@@ -200,7 +200,7 @@ export function SpectatorRoom({
         />
       )}
       {settings.showRoomSettings && <RoomSettingsModal room={room} form={settings} />}
-      {dialog === 'recordings' && <RecordingsModal recordings={recordings} onDelete={deleteRecording} onClose={closeDialog} />}
+      {dialog === 'recordings' && <RecordingsModal recordings={recordings} onDelete={deleteRecording} onDownloaded={markRecordingDownloaded} onClose={closeDialog} />}
     </>
   )
 }

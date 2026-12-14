@@ -3,11 +3,13 @@
  * ⑤ 이 탭에서 고르지 않은 로그아웃(다른 탭의 로그아웃 — 만료와 같은 경로: 이 탭의 signOut 밖에서 온 SIGNED_OUT)으로 방에서 나오면 이유를 알린다.
  *    이 탭에서 고른 로그아웃은 알리지 않는다.
  * ④ 보통 로그아웃은 이 기기만(scope=local). 프로필의 '다른 기기에서 모두 로그아웃'은 scope=others이고 이 기기는 로그인을 유지한다.
+ * ③ 로그아웃은 기억한 방 비밀번호를 지우고, 내려받지 않은 방송 녹음이 있으면 먼저 묻는다(녹음 목록에서 내려받고 돌아올 수 있다).
  * 요소는 역할·이름으로만 찾는다.
  */
 import type { Page, Request } from '@playwright/test'
 import { ALICE, BOB, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
 import type { MockBackend } from './mocks'
+import { negotiate } from './mocks/viewerRtc'
 import { expect, test } from './test'
 
 const roomTitle = (page: Page) => page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })
@@ -126,5 +128,85 @@ test.describe('다른 기기에서 모두 로그아웃 (P2-34 ④)', () => {
     await expect(section(page).getByRole('alert')).toHaveCount(0)
     await dialog(page).getByRole('button', { name: '모두 로그아웃' }).click()
     await expect(section(page).getByRole('status')).toContainText('다른 기기에서 모두 로그아웃했습니다')
+  })
+})
+
+test.describe('로그아웃 전 확인: 내려받지 않은 방송 녹음 (P2-34 ③)', () => {
+  const header = (page: Page) => page.getByRole('banner')
+  const confirm = (page: Page) => page.getByRole('dialog', { name: '로그아웃할까요?' })
+  const recordingsDialog = (page: Page) => page.getByRole('dialog', { name: '녹음 목록' })
+
+  /** MediaRecorder 흉내: 멈추면 1바이트 덩어리 하나(소리는 없다 — 녹음 목록에 하나 생기는지만 본다) */
+  async function fakeRecorder(page: Page) {
+    await page.addInitScript(() => {
+      class FakeRecorder {
+        static isTypeSupported = () => true
+        mimeType = 'audio/webm'
+        state: 'inactive' | 'recording' = 'inactive'
+        ondataavailable: ((e: { data: Blob }) => void) | null = null
+        onstop: (() => void) | null = null
+        start() { this.state = 'recording' }
+        stop() {
+          if (this.state !== 'recording') return
+          this.state = 'inactive'
+          this.ondataavailable?.({ data: new Blob(['x'], { type: 'audio/webm' }) })
+          this.onstop?.()
+        }
+      }
+      Object.defineProperty(window, 'MediaRecorder', { configurable: true, value: FakeRecorder })
+    })
+  }
+
+  /** 방송을 듣다가 녹음 하나를 남긴다 */
+  async function recordOnce(page: Page, mock: MockBackend) {
+    await fakeRecorder(page)
+    await mock.loginAs(BOB)
+    await enterRoom(page, mock)
+    await negotiate(page, mock)
+    await expect(page.getByTestId('broadcast-status')).toHaveAttribute('data-status', 'live')
+    await page.getByRole('button', { name: '녹음', exact: true }).click()
+    await page.getByRole('button', { name: '녹음 중지' }).click()
+    await expect(page.getByRole('button', { name: '녹음 목록 (1)' })).toBeVisible()
+  }
+
+  test('묻고, 취소하면 방에 남는다 — 목록에서 내려받고 돌아오면 다시 세고, 로그아웃하면 비밀번호를 지운다', async ({ page, mock }) => {
+    await recordOnce(page, mock)
+    await page.evaluate(() => sessionStorage.setItem('band:room-pw:other-room', 'pw'))
+    const requests = recordRequests(page)
+
+    await header(page).getByRole('button', { name: '로그아웃', exact: true }).click()
+    await expect(confirm(page)).toContainText('내려받지 않은 녹음 1개')
+    await confirm(page).getByRole('button', { name: '취소' }).click()
+    await expect(confirm(page)).toHaveCount(0)
+    await expect(roomTitle(page)).toBeVisible()
+    expect(logoutRequests(requests)).toHaveLength(0)
+
+    await header(page).getByRole('button', { name: '로그아웃', exact: true }).click()
+    await confirm(page).getByRole('button', { name: '녹음 목록 보기' }).click()
+    const download = page.waitForEvent('download')
+    await recordingsDialog(page).getByRole('button', { name: /녹음 내려받기$/ }).click()
+    expect((await download).suggestedFilename()).toMatch(/^recording_\d{8}_\d{4}\.webm$/)
+    await expect(recordingsDialog(page)).toContainText('내려받음')
+    await recordingsDialog(page).getByRole('button', { name: '닫기' }).click()
+    await expect(confirm(page)).toContainText('녹음을 모두 내려받았습니다')
+
+    await confirm(page).getByRole('button', { name: '로그아웃', exact: true }).click()
+    await expect(page.getByRole('heading', { level: 1, name: '온라인 합주실' })).toBeVisible()
+    await expect.poll(() => mock.signaling.messages('leave').length).toBe(1)
+    expect(logoutRequests(requests).map(scopeOf)).toEqual(['local'])
+    expect(await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('band:room-pw:')))).toEqual([])
+  })
+
+  test('녹음을 모두 내려받았으면 묻지 않는다', async ({ page, mock }) => {
+    await recordOnce(page, mock)
+    await page.getByRole('button', { name: '녹음 목록 (1)' }).click()
+    const download = page.waitForEvent('download')
+    await recordingsDialog(page).getByRole('button', { name: /녹음 내려받기$/ }).click()
+    await download
+    await recordingsDialog(page).getByRole('button', { name: '닫기' }).click()
+
+    await header(page).getByRole('button', { name: '로그아웃', exact: true }).click()
+    await expect(page.getByRole('heading', { level: 1, name: '온라인 합주실' })).toBeVisible()
+    await expect(confirm(page)).toHaveCount(0)
   })
 })

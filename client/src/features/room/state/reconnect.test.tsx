@@ -509,6 +509,17 @@ describe('로그아웃·계정 전환 (PR #268)', () => {
     expect(store.getSnapshot().local.sessionEnded).toBeNull()
   })
 
+  it('어느 경로의 로그아웃이든 기억한 방 비밀번호를 지운다 (P2-34 ③)', async () => {
+    await emit('INITIAL_SESSION', 'u1')
+    await enterRoom()
+    sessionStorage.setItem('band:room-pw:r1', 'pw-1')
+    sessionStorage.setItem('band:room-pw:r9', 'pw-9')
+    h.auth.anonymous = true
+    await emit('SIGNED_OUT', null) // 다른 탭·만료 (이 탭의 signOut 밖)
+    expect(sessionStorage.getItem('band:room-pw:r1')).toBeNull()
+    expect(sessionStorage.getItem('band:room-pw:r9')).toBeNull()
+  })
+
   it('이 탭의 로그아웃·방 밖에서의 로그아웃은 안내하지 않는다, 계정 전환은 switched', async () => {
     await emit('INITIAL_SESSION', 'u1')
     await enterRoom()

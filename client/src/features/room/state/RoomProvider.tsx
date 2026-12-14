@@ -14,7 +14,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { isSigningOutHere, useAuth } from '../../auth'
 import { useAudioSettings } from '../../settings'
-import { forgetRoomPassword, rememberRoomPassword } from '../../rooms'
+import { forgetAllRoomPasswords, forgetRoomPassword, rememberRoomPassword } from '../../rooms'
 import { useNativeSession } from '../../../native/useNativeSession'
 import {
   browserMetronomePrefsStorage,
@@ -160,6 +160,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     onIdentityLost: (cause) => {
       const wasInRoom = store.getSnapshot().connection.currentRoomId !== null
       actionsRef.current?.leaveRoom()
+      // 기억한 방 비밀번호는 그 계정의 것이다(P2-34 ③) — 어느 경로의 로그아웃·계정 전환이든 지운다(leaveRoom이 메모리 사본도 비운다)
+      forgetAllRoomPasswords()
       // 왜 나왔는지 알린다(P2-34 ⑤) — 로그인 만료·다른 탭의 로그아웃·계정 전환. 이 탭에서 고른 로그아웃은 사용자가 이미 안다
       if (wasInRoom && !(cause === 'signed-out' && isSigningOutHere())) store.patch('local', { sessionEnded: cause })
     },
@@ -572,6 +574,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       startRecording: () => void d().recording.startRecording(),
       stopRecording: () => d().recording.stopRecording(),
       deleteRecording: (id) => d().recording.deleteRecording(id),
+      markRecordingDownloaded: (id) => d().recording.markDownloaded(id),
 
       enterMiniPlayerMode: () => {
         if (!conn().currentRoomId) return

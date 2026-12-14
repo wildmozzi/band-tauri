@@ -6,6 +6,7 @@ import { roomKeys } from '../../rooms'
 import { DesktopRoom } from '../components/desktop/desktopRoomLoader'
 import { FloatingMiniPlayer } from '../components/FloatingMiniPlayer'
 import { SessionEndedNotice } from '../components/SessionEndedNotice'
+import { SignOutConfirm } from '../components/signOut/signOutConfirmLoader'
 import { RecordingsModal, RoomInfoModal, RoomSettingsModal } from '../components/spectator/lazyParts'
 import { SpectatorRoom } from '../components/spectator/SpectatorRoom'
 import { useRoomSettingsForm } from '../hooks/useRoomSettingsForm'
@@ -34,6 +35,9 @@ function previewActions(store: RoomSessionStore): RoomActions {
     setMetronomeVolume: (metronomeVolume, metronomeMuted) => store.patch('local', { metronomeVolume, metronomeMuted }),
     sendChatMessage: (message) =>
       store.update((s) => ({ chat: [...s.chat, { id: `chat-${s.chat.length}`, peerId: s.connection.clientId ?? 'me', nickname: s.connection.nickname, message, timestamp: 0 }] })),
+    deleteRecording: (id) => store.patch('recording', (r) => ({ recordings: r.recordings.filter((x) => x.id !== id) })),
+    markRecordingDownloaded: (id) =>
+      store.patch('recording', (r) => ({ recordings: r.recordings.map((x) => (x.id === id ? { ...x, downloaded: true } : x)) })),
   }
   const nothing = () => {}
   return new Proxy(wired, { get: (target, key) => target[key as keyof RoomActions] ?? nothing }) as RoomActions
@@ -41,7 +45,7 @@ function previewActions(store: RoomSessionStore): RoomActions {
 
 const THEMES = ['dark', 'light'] as const
 const ENDED = ['signed-out', 'switched'] as const
-const DIALOGS = ['info', 'settings', 'recordings', 'instrument', 'instrument-change'] as const
+const DIALOGS = ['info', 'settings', 'recordings', 'instrument', 'instrument-change', 'signout'] as const
 type PreviewDialog = (typeof DIALOGS)[number]
 
 // 악기 대화상자는 앱에서는 합주실 화면 묶음에 들어 있다 — 여기서 정적으로 import하면 그 묶음이 갈라지므로 따로 받는다
@@ -84,6 +88,9 @@ function DialogPreview({ dialog, isHost }: { dialog: PreviewDialog; isHost: bool
       return <InstrumentSelectModal slots={PREVIEW_ROOM.instrument_slots} getInstrumentUsage={usage} onSelect={nothing} onClose={nothing} />
     case 'instrument-change':
       return <InstrumentChangeModal slots={PREVIEW_ROOM.instrument_slots} myInstrument="vocal" getInstrumentUsage={usage} onRequest={nothing} onClose={nothing} />
+    case 'signout':
+      // 머리글의 로그아웃을 눌렀을 때(녹음 둘 중 하나는 내려받지 않음 — 목록 보기로 내려받으면 다시 센다)
+      return <SignOutConfirm onConfirm={nothing} onCancel={nothing} />
   }
 }
 
@@ -92,7 +99,7 @@ function DialogPreview({ dialog, isHost }: { dialog: PreviewDialog; isHost: bool
  * 데스크톱 앱 화면: ?view=performer(기본: 연주 중인 방장, 참여 요청이 온 모습) | member(연주 중인 일반 연주자) | viewer(앱에서 관람 중)
  * 웹 관람 화면: ?view=web(관람자) | web-host(웹으로 들어온 방장, 참여 요청이 온 모습) — 창을 1200×700(PC)·390×780(휴대폰)으로 본다
  * 미니 플레이어: ?view=mini(웹에서 관람하다 나간 모습) | mini-performer(앱에서 연주하다 나갔고 재연결 중) — 빈 바탕 위에 미니 플레이어만 그린다
- * 대화상자: ?dialog=info | settings | recordings | instrument | instrument-change — 고른 화면 위에 그 대화상자를 열어 둔다
+ * 대화상자: ?dialog=info | settings | recordings | instrument | instrument-change | signout(로그아웃 전 확인, P2-34 ③) — 고른 화면 위에 그 대화상자를 열어 둔다
  * 로그인이 끝나 나옴 안내(P2-34 ⑤): ?ended=signed-out | switched — 빈 바탕 위에 그 안내만 그린다
  * ?theme=dark(기본) | light — 테마는 이 화면의 바깥 컨테이너에만 건다(웹 화면 위아래의 사이트 머리글·바닥글은 실제 테마를 따른다).
  */
@@ -109,8 +116,10 @@ export function RoomPreview() {
     qc.setQueryData(roomKeys.detail(PREVIEW_ROOM.id), PREVIEW_ROOM)
     const state = previewRoomState(view)
     const store = new RoomSessionStore(ended ? { ...state, local: { ...state.local, sessionEnded: ended } } : state)
+    // 로그아웃 전 확인: 녹음 둘(하나는 이미 내려받음)
+    if (dialog === 'signout') store.patch('recording', { recordings: [PREVIEW_RECORDINGS[0], { ...PREVIEW_RECORDINGS[1], downloaded: true }] })
     return { store, actions: previewActions(store) }
-  }, [view, ended, qc])
+  }, [view, ended, dialog, qc])
 
   return (
     <div data-theme={theme} data-testid="room-preview">

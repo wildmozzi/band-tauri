@@ -170,3 +170,20 @@ export function forgetRoomPassword(roomId: string, s: StorageLike | null = stora
     // 무시
   }
 }
+
+type ListableStorage = Pick<Storage, 'key' | 'length' | 'removeItem'>
+
+/** 기억한 방 비밀번호를 모두 지운다 — 로그아웃(어느 경로든)·계정 전환 때 (P2-34 ③) */
+export function forgetAllRoomPasswords(s: ListableStorage | null = storage() as ListableStorage | null): void {
+  try {
+    if (!s) return
+    const keys: string[] = []
+    for (let i = 0; i < s.length; i++) {
+      const k = s.key(i)
+      if (k?.startsWith(STORAGE_PREFIX)) keys.push(k)
+    }
+    for (const k of keys) s.removeItem(k)
+  } catch {
+    // 무시
+  }
+}

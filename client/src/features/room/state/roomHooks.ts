@@ -78,6 +78,8 @@ export interface RoomActions {
   startRecording: () => void
   stopRecording: () => void
   deleteRecording: (id: string) => void
+  /** 녹음 목록의 내려받기를 눌렀다 (로그아웃 확인이 셀 때 뺀다, P2-34 ③) */
+  markRecordingDownloaded: (id: string) => void
 
   enterMiniPlayerMode: () => void
   exitMiniPlayerMode: () => void
@@ -346,7 +348,15 @@ export function useRoomRequests() {
 export function useRoomRecordings() {
   const { store, actions } = useRoomRuntime()
   const recordings = useRoomSelector(store, selectRecordings)
-  return { recordings, deleteRecording: actions.deleteRecording }
+  return { recordings, deleteRecording: actions.deleteRecording, markRecordingDownloaded: actions.markRecordingDownloaded }
+}
+
+const selectUndownloadedCount = (s: RoomSnapshot) => s.recording.recordings.filter((r) => !r.downloaded).length
+
+/** 이 페이지 메모리에만 있고 아직 내려받지 않은 녹음 수 (로그아웃 확인, P2-34 ③). 엔진 녹음은 디스크에 바로 저장되므로 셀 것이 없다 */
+export function useUndownloadedRecordingCount(): number {
+  const { store } = useRoomRuntime()
+  return useRoomSelector(store, selectUndownloadedCount)
 }
 
 /** 브라우저 녹음(MediaRecorder): 상태·목록·시간. 녹음 중에는 1초마다 다시 그린다 — 목록만 필요하면 useRoomRecordings */

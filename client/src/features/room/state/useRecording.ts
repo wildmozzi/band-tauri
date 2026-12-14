@@ -13,6 +13,8 @@ export interface Recording {
   timestamp: number
   duration: number
   mimeType: string
+  /** 내려받기를 누른 적이 있다 — 로그아웃 확인(P2-34 ③)이 아직 안 받은 녹음만 센다 */
+  downloaded?: boolean
 }
 
 export interface RecordingSource {
@@ -118,10 +120,14 @@ export function useRecording(resolveSource: () => Promise<RecordingSource | null
     })
   }, [setRecordings])
 
+  const markDownloaded = useCallback((id: string) => {
+    setRecordings((prev) => (prev.some((r) => r.id === id && !r.downloaded) ? prev.map((r) => (r.id === id ? { ...r, downloaded: true } : r)) : prev))
+  }, [setRecordings])
+
   useEffect(() => () => {
     clearTimer()
     recorderRef.current?.stop()
   }, [])
 
-  return { startRecording, stopRecording, deleteRecording }
+  return { startRecording, stopRecording, deleteRecording, markDownloaded }
 }

@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import {
   describeJoinError,
+  forgetAllRoomPasswords,
   forgetRoomPassword,
   inviteLink,
   isRetryableJoinError,
@@ -167,5 +169,18 @@ describe('세션 비밀번호 기억', () => {
     expect(recallRoomPassword('a', broken)).toBeNull()
     expect(() => forgetRoomPassword('a', broken)).not.toThrow()
     expect(recallRoomPassword('a', null)).toBeNull()
+    expect(() => forgetAllRoomPasswords({ get length(): number { throw new Error('denied') }, key: () => null, removeItem: () => {} })).not.toThrow()
+    expect(() => forgetAllRoomPasswords(null)).not.toThrow()
+  })
+  it('로그아웃 때 기억한 방 비밀번호만 모두 지운다 (P2-34 ③)', () => {
+    sessionStorage.clear()
+    rememberRoomPassword('a', 'pw-a')
+    rememberRoomPassword('b', 'pw-b')
+    sessionStorage.setItem('other', 'keep')
+    forgetAllRoomPasswords()
+    expect(recallRoomPassword('a')).toBeNull()
+    expect(recallRoomPassword('b')).toBeNull()
+    expect(sessionStorage.getItem('other')).toBe('keep')
+    sessionStorage.clear()
   })
 })
