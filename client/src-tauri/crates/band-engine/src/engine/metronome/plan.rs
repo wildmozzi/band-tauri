@@ -14,6 +14,16 @@ pub(crate) const MAX_BEATS_PER_BAR: u32 = 16;
 /// 캐시가 없으면 조회 1회) → 따르는 앱 → 엔진 커맨드다. 근거와 수치는 설계 1.4절 "시작 여유".
 /// 앱(`metronomeLogic.ts`의 `METRONOME_START_LEAD_MS`)이 같은 값으로 끝나는 시각·녹음 시작 시각을 잰다 — 같이 바꾼다.
 pub(crate) const DEFAULT_START_LEAD_US: f64 = 1_000_000.0;
+/// 박 단위(박자표 분모, P2-31 ③): 4분음표 또는 8분음표. BPM은 언제나 클릭 하나(= 박 단위 음표 하나)의 빠르기다.
+pub(crate) const BEAT_UNITS: [u32; 2] = [4, 8];
+/// 클릭 세기(P2-31, `click::encode`의 아래 2비트): 보통 박.
+pub(crate) const LEVEL_NORMAL: u8 = 0;
+/// 클릭 세기: 묶음 첫 박(/8 박자의 둘째 강조 — 6/8의 4박 등).
+pub(crate) const LEVEL_GROUP: u8 = 1;
+/// 클릭 세기: 마디 첫 박.
+pub(crate) const LEVEL_DOWNBEAT: u8 = 2;
+/// 클릭 소리 수(`ClickSound::ALL`).
+pub(crate) const CLICK_SOUNDS: usize = ClickSound::ALL.len();
 /// 울릴 마디 수(`bars`) 상한(P2-29 ①).
 pub(crate) const MAX_BARS: u32 = 999;
 /// 루프백 보정값 `offsetMs`로 받을 수 있는 범위(ms). 측정 오차로 음수가 나올 수 있다.
@@ -38,6 +48,30 @@ pub struct MetronomeConfig {
     /// 기준 피어(방장 엔진의 peerId). 없으면 내 엔진이 기준(방장).
     #[serde(default)]
     pub ref_peer_id: Option<String>,
+    /// 박 단위(박자표 분모 4 또는 8, P2-31 ③). 없으면 4. 클릭 수·시각은 바꾸지 않고 강조 자리만 바꾼다(`MetronomePlan::click_level`).
+    #[serde(default)]
+    pub beat_unit: Option<u32>,
+}
+
+/// 클릭 소리(P2-31 ②, 로컬 설정 `engine_set_metronome_sound`). 엔진이 합성한다(샘플 파일 없음).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ClickSound {
+    /// 사인 버스트 "삐"(전부터 쓰던 소리, 기본).
+    Beep,
+    /// 우드블록.
+    Wood,
+    /// 림(테 치기).
+    Rim,
+}
+
+impl ClickSound {
+    /// 번호 순서(`MixControls::click_sound` 값 = 이 배열의 위치, `click::sound_waves`의 번호).
+    pub(crate) const ALL: [ClickSound; 3] = [ClickSound::Beep, ClickSound::Wood, ClickSound::Rim];
+
+    pub(crate) fn index(self) -> u8 {
+        self as u8
+    }
 }
 
 /// 적용된 계획(`engine_set_metronome` 반환값, 방장이 시그널링으로 알리는 값).
@@ -51,6 +85,9 @@ pub struct MetronomePlan {
     /// 울릴 마디 수. `None`이면 계속 울린다. 옛 앱과 같은 모양을 지키려고 `None`이면 직렬화하지 않는다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bars: Option<u32>,
+    /// 박 단위(4 또는 8, P2-31 ③). 4면 직렬화하지 않는다(옛 모양 그대로).
+    #[serde(skip_serializing_if = "is_quarter")]
+    pub beat_unit: u32,
     /// 공유 문자열: 복제가 참조 수 증가 하나다(할당 없음) — 제어 쪽 `stats()`의 계획 락 구간과 워커의 계획 복사(#143 리뷰 L-4).
     /// 직렬화는 문자열 그대로(serde `rc`).
     pub ref_peer_id: Option<Arc<str>>,
@@ -58,7 +95,23 @@ pub struct MetronomePlan {
 
 impl Default for MetronomePlan {
     fn default() -> Self {
-        Self { running: false, bpm: 120.0, beats_per_bar: 4, start_us: 0.0, bars: None, ref_peer_id: None }
+        Self { running: false, bpm: 120.0, beats_per_bar: 4, start_us: 0.0, bars: None, beat_unit: 4, ref_peer_id: None }
+    }
+}
+
+fn is_quarter(u: &u32) -> bool {
+    *u == 4
+}
+
+/// 박자 `beats`/8에서 박 `i`(마디 안 0부터)가 묶음 첫 박인가(P2-31 ③). 3으로 나뉘면 3박씩(6/8 = 1·4, 12/8 = 1·4·7·10),
+/// 아니면 2박씩이고 홀수면 마지막 묶음이 3박(5/8 = 2+3, 7/8 = 2+2+3).
+pub(crate) fn is_group_start(i: u32, beats: u32) -> bool {
+    if beats.is_multiple_of(3) {
+        i.is_multiple_of(3)
+    } else if beats % 2 == 1 && beats >= 5 {
+        i.is_multiple_of(2) && i + 3 <= beats
+    } else {
+        i.is_multiple_of(2)
     }
 }
 
@@ -71,6 +124,10 @@ impl MetronomePlan {
         if !(1..=MAX_BEATS_PER_BAR).contains(&c.beats_per_bar) {
             return Err(format!("박자는 1..{MAX_BEATS_PER_BAR}이어야 합니다"));
         }
+        let beat_unit = c.beat_unit.unwrap_or(4);
+        if !BEAT_UNITS.contains(&beat_unit) {
+            return Err("박 단위는 4 또는 8이어야 합니다".into());
+        }
         if c.bars.is_some_and(|b| !(1..=MAX_BARS).contains(&b)) {
             return Err(format!("마디 수는 1..{MAX_BARS}이어야 합니다"));
         }
@@ -81,12 +138,25 @@ impl MetronomePlan {
             (None, None) => now_us + DEFAULT_START_LEAD_US,
             (None, Some(_)) => return Err("기준 피어를 따를 때는 startUs가 필요합니다".into()),
         };
-        Ok(Self { running: c.running, bpm: c.bpm, beats_per_bar: c.beats_per_bar, start_us, bars: c.bars, ref_peer_id })
+        Ok(Self { running: c.running, bpm: c.bpm, beats_per_bar: c.beats_per_bar, start_us, bars: c.bars, beat_unit, ref_peer_id })
     }
 
     /// 울릴 박 수 상한(`bars × beats_per_bar`). 박 번호가 이 이상이면 이 계획에 없는 박이다. `None` = 끝없음.
     pub(crate) fn beat_limit(&self) -> Option<u64> {
         self.bars.map(|b| b as u64 * self.beats_per_bar as u64)
+    }
+
+    /// 박 `k`(박 0부터)의 클릭 세기(`click::LEVEL_*`): 마디 첫 박, /8 박자의 묶음 첫 박, 보통 박.
+    pub(crate) fn click_level(&self, k: u64) -> u8 {
+        let bpb = self.beats_per_bar.max(1);
+        let i = (k % bpb as u64) as u32;
+        if i == 0 {
+            LEVEL_DOWNBEAT
+        } else if self.beat_unit == 8 && is_group_start(i, bpb) {
+            LEVEL_GROUP
+        } else {
+            LEVEL_NORMAL
+        }
     }
 
     pub fn period_us(&self) -> f64 {
@@ -103,6 +173,8 @@ pub struct MetronomeStats {
     pub synced: bool,
     pub(crate) bpm: f64,
     pub(crate) beats_per_bar: u32,
+    /// 박 단위(4 또는 8, P2-31 ③).
+    pub(crate) beat_unit: u32,
     pub(crate) start_us: f64,
     /// 울릴 마디 수(P2-29 ①). null = 계속 울림.
     pub bars: Option<u32>,
@@ -184,6 +256,7 @@ mod tests {
             start_us: s,
             bars: None,
             ref_peer_id: r.map(String::from),
+            beat_unit: None,
         };
         assert!(MetronomePlan::from_config(c(10.0, 4, None, None), 0.0).is_err());
         assert!(MetronomePlan::from_config(c(f64::NAN, 4, None, None), 0.0).is_err());
@@ -201,6 +274,37 @@ mod tests {
         assert_eq!(bars(None).unwrap().beat_limit(), None);
         assert_eq!(bars(Some(2)).unwrap().beat_limit(), Some(6));
         assert_eq!(bars(Some(MAX_BARS)).unwrap().bars, Some(MAX_BARS));
+    }
+
+    /// P2-31 ③: 박 단위 4/8. 없으면 4, 그 밖은 거부. /8은 묶음 첫 박을 둘째 세기로 울린다(클릭 수·시각은 같다).
+    #[test]
+    fn beat_unit_and_click_levels() {
+        let cfg = |b: u32, u: Option<u32>| MetronomeConfig { running: true, bpm: 120.0, beats_per_bar: b, start_us: None, bars: None, ref_peer_id: None, beat_unit: u };
+        assert_eq!(MetronomePlan::from_config(cfg(4, None), 0.0).unwrap().beat_unit, 4);
+        assert!(MetronomePlan::from_config(cfg(6, Some(2)), 0.0).is_err());
+        assert!(MetronomePlan::from_config(cfg(6, Some(16)), 0.0).is_err());
+        let levels = |b: u32, u: u32| {
+            let p = MetronomePlan::from_config(cfg(b, Some(u)), 0.0).unwrap();
+            (0..b as u64 * 2).map(|k| p.click_level(k)).collect::<Vec<_>>()
+        };
+        let pattern = |s: &str| s.bytes().map(|c| c - b'0').collect::<Vec<_>>();
+        assert_eq!(levels(4, 4), pattern("20002000"));
+        assert_eq!(levels(6, 4), pattern("200000200000"), "6/4는 강박만");
+        assert_eq!(levels(6, 8), pattern("200100200100"), "6/8 = 1·4");
+        assert_eq!(levels(12, 8), pattern("200100100100200100100100"));
+        assert_eq!(levels(9, 8), pattern("200100100200100100"));
+        assert_eq!(levels(7, 8), pattern("20101002010100"), "7/8 = 2+2+3");
+        assert_eq!(levels(5, 8), pattern("2010020100"), "5/8 = 2+3");
+        assert_eq!(levels(2, 8), pattern("2020"));
+        assert_eq!(levels(1, 8), pattern("22"));
+        // 계약: 4면 싣지 않고(옛 모양), 8이면 싣는다
+        let p = MetronomePlan::from_config(cfg(6, Some(8)), 0.0).unwrap();
+        assert_eq!(serde_json::to_value(&p).unwrap()["beatUnit"], serde_json::json!(8));
+        let c: MetronomeConfig = serde_json::from_value(serde_json::json!({ "running": true, "bpm": 120, "beatsPerBar": 6, "beatUnit": 8 })).unwrap();
+        assert_eq!(c.beat_unit, Some(8));
+        let s: ClickSound = serde_json::from_value(serde_json::json!("wood")).unwrap();
+        assert_eq!(s, ClickSound::Wood);
+        assert_eq!(ClickSound::ALL.map(ClickSound::index), [0, 1, 2]);
     }
 
     /// 옛 앱이 보낸 설정(`bars` 없음)은 그대로 받는다(끝없이 울림).

@@ -40,6 +40,20 @@
   background: var(--ui-accent);
 }
 
+/* /8 박자의 묶음 첫 박(6/8의 4박 등): 마디 첫 박보다 옅게 */
+.group {
+  background: var(--ui-accent);
+  opacity: 0.45;
+}
+
+/* 팝업 안: 내 클릭 소리 고르기와 첫 박 강조 */
+.sound {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
 .settings {
   display: flex;
   flex-wrap: wrap;
@@ -79,6 +93,11 @@
   color: var(--ui-text-sub);
 }
 
+.clickButtons {
+  display: flex;
+  gap: 2px;
+}
+
 /* 글 안에 놓이는 버튼: 줄 높이를 밀지 않게 여백을 뺀다 */
 .link {
   margin: 0 -4px;
@@ -90,7 +109,8 @@
     border: 1px solid CanvasText;
   }
 
-  .downbeat {
+  .downbeat,
+  .group {
     forced-color-adjust: none;
     background: Highlight;
   }

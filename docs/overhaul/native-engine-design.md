@@ -171,8 +171,12 @@
   - 앱 재시작 뒤에는 앱이 저장해 둔 값을 `engine_set_loopback_offset`으로 다시 넣는다(엔진 시작 뒤에만 가능, null = 키와 무관하게 슬롯 해제).
   - 워커만 읽는다(뮤텍스, 반복마다). 출력 콜백 경로는 바뀌지 않는다(클릭 프레임 계산만 이동).
   - **콜백 공백**(PR #34 M3): `DeviceClock`은 2초 창 최솟값 외에 0.15초 짧은 창 최솟값을 본다. 짧은 창 전체가 긴 창보다 3ms 넘게 떠 있으면 공백(장치 일시 중단·스트림 재시작·긴 xrun)으로 보고 창을 리셋한다. 공백 뒤 0.15~0.3초 안에 재수렴한다(이전에는 최대 2초 동안 공백만큼 늦은 클릭). 워커 기상 지연 스파이크는 같은 짧은 창의 다른 관측이 최솟값을 끌어내려 리셋을 일으키지 않는다.
-- 워커는 다음 클릭 하나를 `ClickShared::next`(원자 u64 = `프레임 << 1 | 강박`)에 올린다(CAS). 콜백이 가져가면 다음 박을 올린다.
-  - 이미 지난 박(늦게 받은 시작, 새 BPM)은 건너뛰고 다음 박부터 낸다. 강박 = 마디 첫 박(k mod 박자 = 0).
+- 워커는 다음 클릭 하나를 `ClickShared::next`(원자 u64 = `프레임 << 2 | 세기`)에 올린다(CAS). 콜백이 가져가면 다음 박을 올린다.
+  - 이미 지난 박(늦게 받은 시작, 새 BPM)은 건너뛰고 다음 박부터 낸다. 세기(P2-31) 3단: 강박 = 마디 첫 박(k mod 박자 = 0), 묶음 첫 박 = `beatUnit` 8일 때 마디 안 묶음의 첫 박, 나머지 보통.
+- **박자표 분모**(P2-31, 선택 필드 `beatUnit` 4 | 8, 없으면 4): **BPM은 언제나 클릭 하나(= 분모 음표 하나)의 빠르기**다 — 6/8 120은 8분음표 클릭 6개를 분당 120개 빠르기로, 마디 첫 박과 4박을 강조한다.
+  - 묶음: 박 수가 3으로 나뉘면 3박씩(6/8 = 1·4, 9/8 = 1·4·7, 12/8 = 1·4·7·10), 아니면 2박씩이고 홀수면 마지막 묶음이 3박(5/8 = 2+3, 7/8 = 2+2+3). /4는 지금처럼 마디 첫 박만 강조한다.
+  - 왜 이렇게 정했나: 박 시각(`start + k·60/bpm`)·마디 수 제한(`bars × beatsPerBar`)·카운트인·끝 알림 계산이 분모와 무관해 그대로다. 그래서 `beatUnit`을 모르는 옛 앱·옛 서버도 **같은 시각에 같은 수의 클릭**을 울리고 강조만 마디 첫 박 하나다(제일 무난한 실패 모양). 점 4분음표를 박으로 세는 방식(6/8 = 클릭 2개)은 옛 앱과 클릭 수·간격이 달라지고, 7/8처럼 묶음이 고르지 않은 박자는 나타낼 수 없으며, 느린 6/8에 필요한 8분음표 클릭도 없다.
+  - 계획·통계 직렬화: 계획(커맨드 반환)은 8일 때만 `beatUnit`을 싣고(옛 모양 그대로), 통계에는 늘 싣는다. 4·8 말고는 에러.
   - 시간축이 없으면(기준 피어 표본 없음, `synced=false`) 클릭을 내지 않는다.
 - **정한 마디만 울리기**(P2-29, 선택 필드 `bars` 1..999): 계획에 `bars`가 있으면 박 0부터 `bars × beatsPerBar`개만 울리고 엔진이 스스로 멈춘다(카운트인 용도). 없으면 지금까지처럼 끝없이 울린다.
   - 박 번호는 공통 시간축의 `startUs` 기준이므로 모든 엔진이 **같은 박에서** 멈춘다. 멈추는 데 시그널링이 필요 없다(정지 알림이 늦거나 빠져도 박 수는 같다).
@@ -205,14 +209,18 @@
   - 전에는: 가드 너머 클릭이 5ms 넘게 늦어지면 무조건 뺐고(콜백 공백 규칙이 시계 점프에도 걸림), 가드 안 클릭은 시계가 50ms 뛰어도 옛 자리에 울렸으며, 세대가 바뀔 때는 박 자리 ±1ms 밖이면 거둬 곧 울릴 박이 빠졌다. 시험: `tests/metronome.rs`의 `clock_step_near_beat_neither_drops_nor_doubles`(점프 ±0.5·2·10·50ms × 박 앞 1~100ms × 같은 세대/세대 변경, 208경우 — 옛 코드 32경우 위반)와 `stage_ref_peer_change_with_clock_error_neither_drops_nor_doubles`(실제 `MetronomeStage`, 기준 피어 변경 + 새 기준 시계 오차, 117경우 — 옛 코드 26경우 위반), #176 리뷰 반영 뒤 30·120·300BPM 432경우, `time_signature_change_with_clock_step_keeps_beats_and_new_accents`(4→3 + 점프 77경우, 강박 확인), `tempo_change_rings_new_downbeat_or_counts_it`(120→120·120→100·120→90·100→120·240→60·300·30·30→120 × 시그널링 0·80·150·250ms × 적용 시각 40곳 = 1,280경우, 새 박 0이 강박으로 울리거나 셈 — #176 첫 판 293경우·develop 45경우 위반). 온셋 검출이 80ms 안 클릭을 하나로 합치므로 울린 클릭 수(`clicks`) = 온셋 수도 확인한다(리뷰 M-2).
 
 **클릭 생성**(출력 콜백, `ClickRt`)
-- 파형: 48kHz로 미리 계산한 30ms 사인 버스트(강박 1760Hz·0.6, 약박 1100Hz·0.45, 1ms 상승 + 6ms 감쇠)다. 장치 레이트로는 보폭 `48000/레이트`(원자값)와 선형 보간으로 읽는다.
+- 파형: 48kHz로 미리 계산한 30ms 파형. 소리 3가지 × 세기 3단(보통·묶음 첫 박·강박)을 `ClickRt::new`(엔진 시작, RT 밖)에서 모두 합성해 둔다(약 52KB, 샘플 파일 없음 — P2-31). 장치 레이트로는 보폭 `48000/레이트`(원자값)와 선형 보간으로 읽는다.
+  - `beep`(기본, 전과 같음): 사인 버스트, 1ms 상승 + 6ms 감쇠. 보통 1100Hz·0.45, 묶음 1400Hz·0.52, 강박 1760Hz·0.6.
+  - `wood`(우드블록): 감쇠 12ms 기본음 + 2.76배 부분음(감쇠 4ms) — 보통 880Hz·0.5, 묶음 1050Hz·0.58, 강박 1250Hz·0.66.
+  - `rim`(림): 고역 통과한 짧은 잡음(1.5ms 감쇠, 고정 시드 LCG) + 고음 공명(5ms 감쇠) — 보통 1700Hz·0.4, 묶음 1950Hz·0.47, 강박 2300Hz·0.55.
+  - 어느 소리로·강조할지는 로컬 설정(`MixControls::click_sound`·`click_accent` 원자값, `engine_set_metronome_sound`)이라 콜백이 클릭을 **시작할 때** 읽는다(울리는 중인 클릭은 그 파형대로 끝난다). 강조를 끄면 모든 박이 보통 세기 파형이다. 계획·시그널링에는 없다(각자 취향).
 - 콜백 시작에 `next`를 한 번 읽는다. 이번 콜백 범위에 걸리면 CAS로 가져가 그 프레임부터 샘플 정확도로 울린다.
   - 이미 지났으면 파형 남은 부분부터 울리고(남은 부분의 시각은 정확), 다 지났으면 버린다. 둘 다 `lateClicks`로 센다.
   - 루프백 측정 자극이 장치 출력을 대신하는 동안에는 걸린 클릭을 소비만 하고 `clicks`에 세지 않는다.
   - 할당·락·시스템콜·로그 없음.
 - 섞는 곳: 버스(게인·팬 적용 후) + 클릭 × 클릭 볼륨 → 마스터 → soft clip → 장치. 클릭도 마스터 게인을 타고(마스터 0이면 클릭도 안 들림), `outputLevel`은 장치로 나가는 소리라 클릭이 포함된다(의도).
   - **믹스 탭(관람 방송·녹음)과 측정 자극에는 들어가지 않는다**(설정 없음, 항상 제외).
-- 클릭 볼륨·뮤트는 로컬 전용이다(`engine_set_metronome_gain`, 기본 0.8). `MixControls`에 있어 엔진 재시작 간에도 유지된다.
+- 클릭 볼륨·뮤트는 로컬 전용이다(`engine_set_metronome_gain`, 기본 0.8). 클릭 소리·첫 박 강조도 로컬 전용이다(`engine_set_metronome_sound`, 기본 `beep`·켬, P2-31). 둘 다 `MixControls`에 있어 엔진 재시작 간에도 유지된다.
 
 **정확도**(`tests/metronome.rs`, 가상 시간 2피어 시뮬레이션, 실제 `OutputRt`·`CallbackTracker`·`ClockSync`·`BeatScheduler` 사용. 기준 피어 변경은 실제 `MetronomeStage`를 시험 입구 `testing::engine::worker::MetronomeStageProbe`(피어 표 복사본·`Peer.clock_estimate` 경로)로 돌린다)
 - 시스템 시계 ±200ppm, 장치 클럭 별도 어긋남, 서로 다른 레이트·버퍼(48k/128 ↔ 44.1k/441, 96k/256), 편도 큐잉 지수분포, 대칭 RTT 계단(3 → 15 → 4ms) 조건에서 같은 박의 귀 도착 시각 차 **최대 0.84ms**(수락 기준 ≤ 2ms)다. 늦은 클릭 0, 믹스 탭 클릭 0이다.
@@ -499,8 +507,9 @@ interface RecordTrack { kind: 'local' | 'peer' | 'mix'; name: string; file: stri
 interface RecordSummary { folder: string; format: RecordFormat; sampleRate: number; channels: number; durationSec: number; bytes: number; droppedFrames: number; startedAtMs: number; tracks: RecordTrack[]; error: string | null; markers: number; markersFile: string | null }  // markers·markersFile: P2-4a(1.5절 "마커 사이드카")
 interface RecordMarker { kind: 'conceal' | 'drop' | 'underrun'; start: number; end: number; startSec: number; endSec: number; frames: number; events: number }  // markers.json 구간(녹음 시작 기준 프레임)
 interface RecordMarkersFile { sampleRate: number; mergeGapFrames: number; accuracyFrames: number; lostEvents: number; overflowEvents?: number; tracks: { file: string; name: string; kind: RecordTrack['kind']; peerId: string | null; markers: RecordMarker[] }[] }
-interface MetronomeConfig { running: boolean; bpm: number; beatsPerBar: number; startUs?: number | null; refPeerId?: string | null; bars?: number | null }  // bpm 20..300, beatsPerBar 1..16, startUs = 기준 엔진 시계 µs, bars 1..999(P2-29, 없으면 계속 울림)
-interface MetronomePlan { running: boolean; bpm: number; beatsPerBar: number; startUs: number; refPeerId: string | null; bars?: number | null }  // bars는 정한 마디만 울리는 계획에만 있다(커맨드 반환에는 없으면 빠지고, 통계에는 null)
+interface MetronomeConfig { running: boolean; bpm: number; beatsPerBar: number; startUs?: number | null; refPeerId?: string | null; bars?: number | null; beatUnit?: 4 | 8 | null }  // bpm 20..300, beatsPerBar 1..16, startUs = 기준 엔진 시계 µs, bars 1..999(P2-29, 없으면 계속 울림), beatUnit 박자표 분모(P2-31, 없으면 4 — BPM은 클릭 하나의 빠르기)
+interface MetronomePlan { running: boolean; bpm: number; beatsPerBar: number; startUs: number; refPeerId: string | null; bars?: number | null; beatUnit?: 4 | 8 }  // bars는 정한 마디만 울리는 계획에만 있다(커맨드 반환에는 없으면 빠지고, 통계에는 null). beatUnit은 커맨드 반환에는 8일 때만, 통계에는 늘 있다
+type MetronomeClickSound = 'beep' | 'wood' | 'rim'  // engine_set_metronome_sound(P2-31)
 interface MetronomeStats extends MetronomePlan { finished: boolean; synced: boolean; clockOffsetMs: number | null; clockRttMs: number | null; driftPpm: number | null; beat: number | null; clicks: number; lateClicks: number; skippedClicks: number; shiftedClicks: number; outputLatencyMs: number | null; outputLatencySource: 'driver' | 'loopback' | null; refClockUnsupported: boolean; clockExtrapolationMs: number | null }
 ```
 
@@ -523,6 +532,7 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
 | `engine_set_master_gain` | `{ gain: number }` | `null` |
 | `engine_set_metronome` | `{ metronome: MetronomeConfig }` | `MetronomePlan` — 공유 메트로놈(P2-3, 1.4절). 방장은 `refPeerId` 없이 부른다(`startUs`를 비우면 지금 + 1초 — 1.4절 "시작 여유 1초", 반환한 `startUs`를 방에 알린다). 다른 연주자는 `refPeerId` = 방장 엔진 peerId, `startUs` = 방장이 알린 값으로 부른다(그때 `startUs` 필수). 기준 피어가 아직 없거나 시계 표본이 없으면 `synced=false`로 기다린다. 네트워크 없는 엔진(테스트 모드)은 `refPeerId` 없이만 된다(혼자 연습). `bars`(1..999, P2-29)를 주면 박 0부터 그 마디 수만 울리고 스스로 멈춘다(범위 밖이면 에러, 없거나 null이면 계속 울림 — 옛 앱의 호출 모양 그대로). 다시 부르면 새 계획으로 바로 바뀐다 — 올려 둔 클릭은 새 계획의 가장 가까운 박(박 간격 1/4 안)이면 그 박의 새 자리로 옮기거나 최대 약 20ms 어긋난 채 울리고(강박 여부는 새 계획대로), 아니면 울리지 않는다. 같은 계획을 다시 넣거나 기준 피어를 바꿔도 박이 빠지거나 두 번 울리지 않는다(새 자리가 이미 20ms 넘게 지났거나 마지막 클릭과 100ms 안인 박만 빼고 `skippedClicks`, 1.4절 "시계 추정이 뛸 때") |
 | `engine_set_metronome_gain` | `{ gain: number, muted: boolean }` | `null` — 클릭 볼륨(0..4, 기본 0.8)·뮤트. 내 장치 출력에만 적용(믹스 탭·방송·녹음에는 클릭이 없음), 엔진 재시작 간 유지 |
+| `engine_set_metronome_sound` | `{ sound: MetronomeClickSound, accent: boolean }` | `null` — 내 클릭 소리(`beep` 기본·`wood`·`rim`)와 첫 박 강조(끄면 모든 박이 같은 세기, P2-31). 로컬 전용(계획·시그널링에 없음), 다음 클릭부터, 엔진 재시작 간 유지. 모르는 소리 이름은 에러 |
 | `engine_set_loopback_offset` | `{ offsetMs: number \| null }` | `null` — 메트로놈 숨은 출력 지연 보정용 루프백 보정값(PR #34 M2(a), 1.4절). `offsetMs` = `engine_measure_loopback` 결과의 `offsetMs`(-50..200, 밖이면 오류). 실행 중인 엔진에 적용하고(엔진이 없으면 오류) 그 장치 구성(1.4절 키)에 묶어 기억한다(같은 구성으로 다시 시작하는 엔진에도 적용). null = 해제. 루프백 측정이 `ok`면 엔진이 같은 일을 자동으로 하므로, 앱 재시작 뒤 저장값을 다시 넣거나 끌 때 쓴다. 드라이버가 출력 지연을 보고하면 드라이버 값이 우선 |
 | `engine_stats` | — | `EngineStats` |
 | `engine_record_folder` | — | `string` — 현재 녹음 저장 폴더(고른 폴더, 없으면 음악 폴더/`Band Recordings`). 1.5절 |
@@ -709,12 +719,14 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
   - 알려진 한계: 내려진 사람의 릴레이 토큰은 회수하지 않는다(갱신만 막힘, 최대 120초 뒤 만료). 그동안 릴레이 대역·슬롯만 쓰고, 다른 엔진은 `engine_remove_peer`로 그 피어 키를 지웠으므로 소리는 섞이지 않는다. `free_join` 방에서는 승인이 필요 없어 내려진 뒤 곧바로 다시 연주할 수 있다(재참여 쿨다운은 후속).
   - 방장 화면: 연주자 행의 "관람자로 내리기" → 같은 행의 확인 단계("내리기"/"취소") 뒤에만 보낸다.
 - 중계 시 서버가 `from`을 붙인다(클라이언트가 보낸 `from`은 무시).
-- **공유 메트로놈**(P2-3, 1.4절): `metronome` `{ state: { running, bpm, beatsPerBar, startUs, bars? } }`.
+- **공유 메트로놈**(P2-3, 1.4절): `metronome` `{ state: { running, bpm, beatsPerBar, startUs, bars?, beatUnit? } }`.
+  - **`beatUnit`**(P2-31, 선택, 4 | 8): 박자표 분모. 서버는 8이면 그대로 중계·기억하고, 없거나 null이거나 4면 싣지 않는다(옛 모양 그대로). 그 밖의 값은 `metronome-invalid`.
+    - BPM·`beatsPerBar`는 그대로 클릭 수·빠르기라(1.4절 "박자표 분모"), 옛 서버(필드를 빼고 중계)·옛 따르는 앱(모르는 필드 무시)은 같은 박을 마디 첫 박만 강조해 울리고 화면에는 n/4로 보인다.
   - **`bars`**(P2-29, 선택, 정수 1..999): 정한 마디만 울리는 계획. 서버는 있으면 검증해 그대로 중계·기억하고(늦은 입장 재전송에도 실림), 없거나 null이면 필드를 싣지 않는다(옛 모양 그대로). 범위 밖·정수 아님은 `metronome-invalid`.
     - 서버는 마디가 끝나는 시각을 모른다(엔진 시계 기준). 그래서 방장 앱이 마지막 박 + 반 박 뒤에 `running: false`를 한 번 보내 서버가 기억한 상태를 지운다(아래 6절). 그 전에 들어온 연주자는 `bars`가 실린 계획을 받아 남은 박만 울린다.
     - **호환**: ① 옛 서버 + 새 앱 — 옛 서버는 `bars`를 빼고 중계한다. 따르는 쪽은 끝없는 계획으로 울리다가 방장 앱의 `running: false`로 멈춘다. ② 새 서버 + 옛 따르는 앱 — 모르는 `bars`를 무시하고 같은 식으로 멈춘다. 두 경우 모두 정지 알림이 마지막 박 뒤 반 박 안에 닿으면 정확히 N마디, 늦으면 그만큼 박이 더 울린다(120BPM이면 250ms 여유). ③ 옛 방장 앱 — `bars`를 보내지 않으므로 지금까지와 같다.
   - 서버 검증: 보낸 사람이 인증된 연주자이고, 엔진을 켰고(`native-descriptor`를 보낸 상태), **방장**이어야 한다. 방장 여부는 DB `rooms.host_id`로 다시 확인한다(방 정보 캐시 최대 2초, PR #53 M1). DB 조회가 실패하면 마지막으로 읽은 값으로 권한만 판단하고 이양 판단(정지)은 하지 않는다.
-  - 값 범위는 bpm 20..300, beatsPerBar 정수 1..16, startUs 0..2^53이다.
+  - 값 범위는 bpm 20..300, beatsPerBar 정수 1..16, startUs 0..2^53, beatUnit 4·8이다.
   - 실패하면 보낸 사람에게 `error` `{ code: 'metronome-host-only' | 'metronome-invalid' }`를 보낸다.
   - 통과하면 같은 방의 다른 연주자에게 `metronome { from, state }`로 중계한다(관람자 제외). `from` = 방장 clientId = 방장 엔진 peerId다.
   - 서버는 방마다 켜진 상태 하나를 기억한다(켠 연결 clientId + 그때의 DB 방장 userId). 연주자가 `native-descriptor`를 보내면(엔진 시작·재시작, 늦은 입장) 그 연주자에게 현재 상태를 다시 보낸다.
@@ -748,6 +760,8 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
     - 앱의 `METRONOME_START_LEAD_MS`(1000)는 엔진 `DEFAULT_START_LEAD_US`와 같아야 한다(타이머 계산에만 쓴다 — 클릭 시각은 엔진이 정한다).
   - 방장이 사라지면(`native-leave`·퇴장·연주 중단) 끈다. `metronome-host-only`/`metronome-invalid` 에러를 받으면 내 클릭도 끄고 안내한다(방송은 유지).
   - 클릭 볼륨·뮤트는 각자 `engine_set_metronome_gain`이다. 클릭은 방송·녹음(믹스 탭)에 들어가지 않는다.
+  - 박자(P2-31): 방장 칸에 흔한 박자 단추(2/4·3/4·4/4·5/4·6/8·7/8·12/8)와 "다른 박자" 목록(1..16 × /4·/8). /8이면 `beatUnit: 8`을 엔진·`metronome`에 싣는다(엔진이 돌려준 계획에 있을 때만 알린다). 박 칸은 강박·묶음 첫 박을 칠한다.
+  - 클릭 소리·첫 박 강조(P2-31)는 각자 `engine_set_metronome_sound`다. 사용자별로 localStorage(`band.metronomeSound.<userId|guest>`, `{ sound, accent }`)에 저장하고, 볼륨과 같이 앱 시작·로그인 사용자 변경 때 화면과 엔진에 한 번 밀어 넣는다. 깨진 값은 기본(`beep`, 강조 켬). 옛 엔진은 커맨드가 없어 실패하고(무시) 전 소리 그대로다.
     - 사용자별로 localStorage(`band.metronomeGain.<userId|guest>`, `{ volume 0..1, muted }`)에 저장해 방을 다시 들어와도·앱을 다시 켜도 유지한다(PR #36 L5). 앱 시작·로그인 사용자 변경 때 저장값을 화면과 엔진에 한 번 밀어 넣어 둘이 어긋나지 않게 한다. 저장소가 막혔거나 값이 깨졌으면 기본값(0.8, 소리 켬)으로 동작한다.
 - 합주 녹음(P2-4, `client/src/native/recordLogic.ts`, UI `features/room/components/desktop/EngineRecording.tsx`, 합주실 왼쪽 칸 아래): 앱 연주자는 엔진 멀티트랙 녹음을 쓴다(관람자는 기존 방송 믹스 MediaRecorder).
   - 시작: `engine_record_start({ name: "YYYY-MM-DD HH.MM.SS 방 제목"(지역 시각), localName: "나", trackNames: { oderId: 닉네임 }, includeMix })`. 엔진 peerId가 `oderId`라 그대로 트랙 이름 키가 된다. 엔진이 꺼져 있으면 버튼을 막는다. 녹음 중에 연주자 목록(닉네임)이 바뀌면 `engine_record_set_track_names`로 더한다(녹음 중 들어온 연주자도 닉네임 트랙, PR #49 M1).

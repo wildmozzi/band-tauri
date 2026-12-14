@@ -133,7 +133,7 @@ class FakeEngine implements EngineBackend {
       }
       this.metronomeConfigs.push(c)
       // 엔진처럼 bars는 있을 때만 싣는다
-      return { running: c.running, bpm: c.bpm, beatsPerBar: c.beatsPerBar, startUs: c.startUs ?? 777_000, refPeerId: c.refPeerId ?? null, ...(c.bars ? { bars: c.bars } : {}) }
+      return { running: c.running, bpm: c.bpm, beatsPerBar: c.beatsPerBar, startUs: c.startUs ?? 777_000, refPeerId: c.refPeerId ?? null, ...(c.bars ? { bars: c.bars } : {}), ...(c.beatUnit === 8 ? { beatUnit: 8 as const } : {}) }
     })
   }
   /** 통계의 메트로놈 조각(P2-29: finished) */
@@ -1100,6 +1100,32 @@ describe('PerformSession 공유 메트로놈 (P2-3)', () => {
     expect(order.lastIndexOf('metronome')).toBeGreaterThan(order.indexOf('native-descriptor'))
     expect(last(engine.metronomeConfigs)).toEqual({ running: true, bpm: 90, beatsPerBar: 3 })
     expect(session.getState().metronome).toEqual({ running: true, bpm: 90, beatsPerBar: 3, leaderId: null, planId: expect.any(Number) })
+  })
+
+  it('박 단위 8(P2-31): 방장은 엔진·방에 beatUnit을 싣고 재시작에도 잇는다, 따르는 쪽은 그대로 적용한다', async () => {
+    const { session, start, sent, engine } = setup({ others: ['B'] })
+    await start()
+    await session.setHostMetronome(true, 120, 6, null, 8)
+    expect(last(engine.metronomeConfigs)).toEqual({ running: true, bpm: 120, beatsPerBar: 6, beatUnit: 8 })
+    expect(last(sent)).toEqual({ type: 'metronome', state: { running: true, bpm: 120, beatsPerBar: 6, startUs: 777_000, beatUnit: 8 } })
+    expect(session.getState().metronome).toMatchObject({ beatsPerBar: 6, beatUnit: 8 })
+    // 4는 옛 모양 그대로(싣지 않음)
+    await session.setHostMetronome(true, 120, 4, null, 4)
+    expect(last(engine.metronomeConfigs)).toEqual({ running: true, bpm: 120, beatsPerBar: 4 })
+    expect(last(sent)).toEqual({ type: 'metronome', state: { running: true, bpm: 120, beatsPerBar: 4, startUs: 777_000 } })
+    // 엔진 재시작 뒤 새 박 0도 같은 박자표
+    await session.setHostMetronome(true, 120, 12, null, 8)
+    sent.length = 0
+    session.handleSignal({ type: 'error', code: 'ssrc-conflict', message: 'x' })
+    for (let i = 0; i < 8; i++) await flush()
+    expect(last(sent.filter((m) => m.type === 'metronome'))).toEqual({ type: 'metronome', state: { running: true, bpm: 120, beatsPerBar: 12, startUs: 777_000, beatUnit: 8 } })
+
+    const f = setup({ others: ['H'] })
+    await f.start()
+    f.session.handleSignal({ type: 'metronome', from: 'H', state: { ...state, beatsPerBar: 7, beatUnit: 8 } })
+    await flush()
+    expect(last(f.engine.metronomeConfigs)).toEqual({ ...state, beatsPerBar: 7, beatUnit: 8, refPeerId: 'H' })
+    expect(f.session.getState().metronome).toMatchObject({ beatsPerBar: 7, beatUnit: 8, leaderId: 'H' })
   })
 
   it('따르는 쪽 엔진 재시작은 방장 메트로놈을 건드리지 않는다', async () => {

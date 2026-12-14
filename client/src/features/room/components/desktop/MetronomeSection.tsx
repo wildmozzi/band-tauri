@@ -1,11 +1,38 @@
-import { Checkbox, Icon, IconButton, NumberField, Select, Slider, UiButton, type SelectOption } from '../../../../shared/ui/kit'
+import { useState } from 'react'
+import { Checkbox, Icon, IconButton, NumberField, Popover, Select, Slider, UiButton, type SelectOption } from '../../../../shared/ui/kit'
 import { cx } from '../../../../shared/ui/cx'
 import { METRONOME_MAX_BEATS } from '../../../../native/metronomeLogic'
+import { COMMON_METERS, meterLabel } from '../../../../native/metronomeMeter'
+import type { MetronomeBeatUnit, MetronomeClickSound } from '../../../../native/engineApi'
 import { OPEN_LATENCY_MEASURE_EVENT } from '../../../../native/loopbackOffsetStore'
 import { useMetronomeControls } from '../../hooks/useMetronomeControls'
 import styles from './MetronomeSection.module.css'
 
-const BEAT_OPTIONS: SelectOption<string>[] = Array.from({ length: METRONOME_MAX_BEATS }, (_, i) => ({ value: String(i + 1), label: `${i + 1}/4` }))
+const COMMON_METER_VALUES = new Set(COMMON_METERS.map((m) => meterLabel(m.beats, m.unit)))
+
+/**
+ * 박자 목록(P2-31): 흔한 박자(2/4·3/4·4/4·5/4·6/8·7/8·12/8)를 맨 위에 두어 바로 고르고, 구분선 아래에 나머지(1/4..16/4, 1/8..16/8).
+ * 왼쪽 칸이 좁아(188px) 단추 줄 대신 목록 하나로 둔다 — 칸 높이가 늘지 않게.
+ */
+const METER_OPTIONS: SelectOption<string>[] = [
+  ...COMMON_METERS.map((m) => ({
+    value: meterLabel(m.beats, m.unit),
+    label: meterLabel(m.beats, m.unit),
+  })),
+  { value: '-', label: '──', disabled: true },
+  ...([4, 8] as const).flatMap((u) =>
+    Array.from({ length: METRONOME_MAX_BEATS }, (_, i) => `${i + 1}/${u}`)
+      .filter((v) => !COMMON_METER_VALUES.has(v))
+      .map((v) => ({ value: v, label: v })),
+  ),
+]
+
+function parseMeter(v: string): { beats: number; unit: MetronomeBeatUnit } {
+  const [b, u] = v.split('/').map(Number)
+  return { beats: b, unit: u === 8 ? 8 : 4 }
+}
+
+const LEVEL_CLASS = [undefined, styles.group, styles.downbeat] as const
 
 /**
  * 왼쪽 칸의 공유 메트로놈(P2-3): 빠르기·박자, 방장의 시작/정지·값 고치기, 내 클릭 크기(나만), 출력 지연 보정 안내.
@@ -13,20 +40,22 @@ const BEAT_OPTIONS: SelectOption<string>[] = Array.from({ length: METRONOME_MAX_
  */
 export function MetronomeSection({ isHost }: { isHost: boolean }) {
   const m = useMetronomeControls()
+  const [soundOpen, setSoundOpen] = useState(false)
 
   return (
     <section className={styles.metronome} aria-label="공유 메트로놈">
       <p className={styles.tempo} title="각자 지연을 보정한 클릭을 로컬에서 들려줍니다. 관람 방송·녹음에는 들어가지 않습니다.">
         <span className={styles.bpm}>{m.shownBpm}</span>
         <span className={styles.unit}>
-          BPM, {m.shownBeats}/4{m.shownBars ? `, ${m.shownBars}마디만` : ''}
+          BPM, {meterLabel(m.shownBeats, m.shownBeatUnit)}
+          {m.shownBars ? `, ${m.shownBars}마디만` : ''}
         </span>
       </p>
 
-      {/* 박 수만큼의 칸. 켜져 있으면 첫 박 칸을 강조한다(지금 몇 번째 박인지는 표시하지 않는다) */}
-      <div className={styles.beats} aria-hidden="true">
-        {Array.from({ length: m.shownBeats }, (_, i) => (
-          <span key={i} className={cx(styles.beat, m.running && i === 0 && styles.downbeat)} />
+      {/* 박 수만큼의 칸. 켜져 있으면 강조하는 박(마디 첫 박, /8 묶음 첫 박)을 칠한다(지금 몇 번째 박인지는 표시하지 않는다) */}
+      <div className={styles.beats} aria-hidden="true" data-testid="metronome-beats">
+        {m.shownLevels.map((level, i) => (
+          <span key={i} className={cx(styles.beat, m.running && LEVEL_CLASS[level])} data-level={level} />
         ))}
       </div>
 
@@ -43,7 +72,17 @@ export function MetronomeSection({ isHost }: { isHost: boolean }) {
           </UiButton>
           <div className={styles.settings}>
             <NumberField label="빠르기(BPM)" value={m.bpm} onChange={m.setBpm} min={m.bpmRange.min} max={m.bpmRange.max} unit="BPM" />
-            <Select label="박자" size="sm" value={String(m.beats)} onChange={(v) => m.setBeats(Number(v))} options={BEAT_OPTIONS} />
+            <Select
+              label="박자"
+              size="sm"
+              value={meterLabel(m.beats, m.beatUnit)}
+              title="/8 박자는 BPM이 8분음표(클릭 하나)의 빠르기입니다. 6/8·12/8은 3박씩, 5/8·7/8은 2·3박 묶음의 첫 박을 강조합니다."
+              onChange={(v) => {
+                const next = parseMeter(v)
+                m.setMeter(next.beats, next.unit)
+              }}
+              options={METER_OPTIONS}
+            />
             <div className={styles.barLimit}>
               <Checkbox checked={m.limitBars} onChange={m.setLimitBars}>
                 <span title="켜면 정한 마디만 울리고 멈춥니다(카운트인). 끄면 계속 울립니다.">정한 마디만 울리기</span>
@@ -70,22 +109,33 @@ export function MetronomeSection({ isHost }: { isHost: boolean }) {
       )}
 
       <div className={styles.click}>
-        <span className={styles.clickLabel}>클릭 크기 (나만)</span>
-        <IconButton
-          size="sm"
-          icon={m.muted ? 'mute' : 'volume'}
-          pressed={m.muted}
-          aria-label="클릭 소리 끄기 (나만)"
-          onClick={m.toggleMuted}
-        />
-        <Slider
-          label="클릭 크기"
-          cap="bar"
-          tone="neutral"
-          value={m.volume}
-          onChange={m.setVolume}
-          valueText={`${Math.round(m.volume * 100)}%`}
-        />
+        <span className={styles.clickLabel}>클릭 (나만)</span>
+        <span className={styles.clickButtons}>
+          <Popover
+            open={soundOpen}
+            onOpenChange={setSoundOpen}
+            label="클릭 소리 (나만)"
+            side="top"
+            align="end"
+            trigger={(p) => <IconButton {...p} size="sm" icon="settings" aria-label="클릭 소리 (나만)" />}
+          >
+            {/* 내 클릭 소리·첫 박 강조(P2-31) — 각자 취향. 엔진이 합성하고 관람 방송·녹음에는 들어가지 않는다 */}
+            <div className={styles.sound}>
+              <Select
+                label="클릭 소리"
+                size="sm"
+                value={m.sound}
+                onChange={(v) => m.setSound(v)}
+                options={m.soundOptions as readonly SelectOption<MetronomeClickSound>[]}
+              />
+              <Checkbox checked={m.accent} onChange={m.setAccent}>
+                <span title="끄면 모든 박을 같은 소리로 들려줍니다(나만).">첫 박 강조</span>
+              </Checkbox>
+            </div>
+          </Popover>
+          <IconButton size="sm" icon={m.muted ? 'mute' : 'volume'} pressed={m.muted} aria-label="클릭 소리 끄기 (나만)" onClick={m.toggleMuted} />
+        </span>
+        <Slider label="클릭 크기" cap="bar" tone="neutral" value={m.volume} onChange={m.setVolume} valueText={`${Math.round(m.volume * 100)}%`} />
       </div>
 
       {m.latency && (
@@ -94,12 +144,7 @@ export function MetronomeSection({ isHost }: { isHost: boolean }) {
           {m.latency.needsMeasure && (
             <>
               {' — '}루프백 측정을 하면 클릭이 더 정확해집니다(연주를 멈춘 뒤).{' '}
-              <UiButton
-                variant="ghost"
-                size="sm"
-                className={styles.link}
-                onClick={() => window.dispatchEvent(new CustomEvent(OPEN_LATENCY_MEASURE_EVENT))}
-              >
+              <UiButton variant="ghost" size="sm" className={styles.link} onClick={() => window.dispatchEvent(new CustomEvent(OPEN_LATENCY_MEASURE_EVENT))}>
                 지연 측정 열기
               </UiButton>
             </>

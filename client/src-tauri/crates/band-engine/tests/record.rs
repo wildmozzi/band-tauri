@@ -182,7 +182,7 @@ fn metronome_clicks_never_reach_recorded_tracks() {
     let dev = FakeBackend::silence(48_000);
     let sink = dev.sink.clone();
     let e = Engine::start(config(128, 2.5), Arc::new(dev), Arc::new(MixControls::default()), None).unwrap();
-    let metro = |running: bool, bars: Option<u32>| MetronomeConfig { running, bpm: 300.0, beats_per_bar: 4, start_us: Some(e.now_us() + 100_000.0), bars, ref_peer_id: None };
+    let metro = |running: bool, bars: Option<u32>| MetronomeConfig { running, bpm: 300.0, beats_per_bar: 4, start_us: Some(e.now_us() + 100_000.0), bars, beat_unit: None, ref_peer_id: None };
     let record = |tag: &str, bars: Option<u32>, ms: u64| {
         let c0 = e.stats().metronome.clicks;
         e.set_metronome(metro(true, bars)).unwrap();

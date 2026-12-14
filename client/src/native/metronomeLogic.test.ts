@@ -4,7 +4,11 @@ import {
   DEFAULT_METRONOME_VOLUME,
   METRONOME_START_LEAD_MS,
   clampBars,
+  clampBeatUnit,
   clampBeats,
+  loadMetronomeSound,
+  metronomeSoundKey,
+  saveMetronomeSound,
   clampBpm,
   followConfig,
   countInRecordDelayMs,
@@ -16,6 +20,7 @@ import {
   saveMetronomeGain,
   stoppedConfig,
 } from './metronomeLogic'
+import { beatLevels, meterLabel } from './metronomeMeter'
 
 describe('metronomeLogic', () => {
   const state = { running: true, bpm: 90, beatsPerBar: 4, startUs: 12 }
@@ -113,5 +118,60 @@ describe('클릭 볼륨·뮤트 영속 (PR #36 L5)', () => {
     }
     expect(loadMetronomeGain(broken, 'u')).toEqual({ volume: DEFAULT_METRONOME_VOLUME, muted: false })
     expect(saveMetronomeGain(broken, 'u', { volume: 0.2, muted: false })).toBe(false)
+  })
+})
+
+describe('박자표·클릭 소리 (P2-31)', () => {
+  const memStorage = () => {
+    const m = new Map<string, string>()
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), m }
+  }
+  const signal = (state: Record<string, unknown>) =>
+    parseMetronomeSignal({ type: 'metronome', from: 'H', state: { running: true, bpm: 120, beatsPerBar: 6, startUs: 1, ...state } })
+
+  it('beatUnit: 8만 싣고, 없음·null·4는 4, 그 밖은 버린다(서버와 같다)', () => {
+    expect(signal({ beatUnit: 8 })?.state.beatUnit).toBe(8)
+    for (const u of [undefined, null, 4]) expect(signal({ beatUnit: u })?.state).not.toHaveProperty('beatUnit')
+    for (const u of [2, 16, '8', 8.5]) expect(signal({ beatUnit: u })).toBeNull()
+    expect(followConfig('H', { running: true, bpm: 120, beatsPerBar: 6, startUs: 1, beatUnit: 8 })).toEqual({
+      running: true,
+      bpm: 120,
+      beatsPerBar: 6,
+      startUs: 1,
+      refPeerId: 'H',
+      beatUnit: 8,
+    })
+    expect(followConfig('H', { running: true, bpm: 120, beatsPerBar: 4, startUs: 1 })).not.toHaveProperty('beatUnit')
+    expect(clampBeatUnit(8)).toBe(8)
+    expect(clampBeatUnit(3)).toBe(4)
+    expect(meterLabel(12, 8)).toBe('12/8')
+    expect(meterLabel(3, undefined)).toBe('3/4')
+  })
+
+  it('박마다 강조(엔진 click_level과 같은 규칙)', () => {
+    const p = (b: number, u: 4 | 8) => beatLevels(b, u).join('')
+    expect(p(4, 4)).toBe('2000')
+    expect(p(6, 4)).toBe('200000')
+    expect(p(6, 8)).toBe('200100')
+    expect(p(12, 8)).toBe('200100100100')
+    expect(p(9, 8)).toBe('200100100')
+    expect(p(7, 8)).toBe('2010100')
+    expect(p(5, 8)).toBe('20100')
+    expect(p(2, 8)).toBe('20')
+    expect(p(1, 8)).toBe('2')
+  })
+
+  it('클릭 소리·첫 박 강조는 사용자별로 저장하고, 깨진 값은 기본(삐, 강조 켬)', () => {
+    const s = memStorage()
+    expect(loadMetronomeSound(s, 'u1')).toEqual({ sound: 'beep', accent: true })
+    expect(saveMetronomeSound(s, 'u1', { sound: 'rim', accent: false })).toBe(true)
+    expect(loadMetronomeSound(s, 'u1')).toEqual({ sound: 'rim', accent: false })
+    expect(loadMetronomeSound(s, 'u2')).toEqual({ sound: 'beep', accent: true })
+    s.m.set(metronomeSoundKey('u3'), JSON.stringify({ sound: 'gong', accent: 'no' }))
+    expect(loadMetronomeSound(s, 'u3')).toEqual({ sound: 'beep', accent: true })
+    s.m.set(metronomeSoundKey('u4'), '{')
+    expect(loadMetronomeSound(s, 'u4')).toEqual({ sound: 'beep', accent: true })
+    expect(loadMetronomeSound(null, 'u1')).toEqual({ sound: 'beep', accent: true })
+    expect(saveMetronomeSound(null, 'u1', { sound: 'wood', accent: true })).toBe(false)
   })
 })

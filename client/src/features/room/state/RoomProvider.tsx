@@ -20,8 +20,10 @@ import {
   browserMetronomePrefsStorage,
   clampMetronomeVolume,
   loadMetronomeGain,
+  loadMetronomeSound,
   metronomeErrorFromCode,
   saveMetronomeGain,
+  saveMetronomeSound,
 } from '../../../native/metronomeLogic'
 import { createMixBridge } from '../../../native/runtimeLoader'
 import { isEngineDescriptorErrorCode } from '../../../native/performSignals'
@@ -30,8 +32,10 @@ import {
   engineErrorMessage,
   engineSetMasterGain,
   engineSetMetronomeGain,
+  engineSetMetronomeSound,
   engineSetMonitor,
   isNativeApp,
+  type MetronomeClickSound,
 } from '../../../native/engineApi'
 import { setUpdaterInRoom } from '../../../native/updaterGate'
 import { appendChat, makeChatId } from './chatModel'
@@ -89,10 +93,11 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   const [store] = useState(() => {
     const base = initialRoomState()
     const gain = loadMetronomeGain(browserMetronomePrefsStorage(), user?.id)
+    const sound = loadMetronomeSound(browserMetronomePrefsStorage(), user?.id)
     return new RoomSessionStore({
       ...base,
       connection: { ...base.connection, nickname },
-      local: { ...base.local, metronomeVolume: gain.volume, metronomeMuted: gain.muted },
+      local: { ...base.local, metronomeVolume: gain.volume, metronomeMuted: gain.muted, metronomeSound: sound.sound, metronomeAccent: sound.accent },
     })
   })
   useLayoutEffect(() => {
@@ -384,6 +389,14 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       }
     }
 
+    /** 클릭 소리·첫 박 강조(P2-31)를 화면 상태와 엔진에 적용한다. 볼륨처럼 엔진 재시작 간 유지되므로 연주 중이 아니어도 보낸다 */
+    const applyMetronomeSound = (sound: MetronomeClickSound, accent: boolean) => {
+      store.patch('local', { metronomeSound: sound, metronomeAccent: accent })
+      if (isNativeApp()) {
+        engineSetMetronomeSound(sound, accent).catch((err) => console.warn('[Native] 메트로놈 소리 실패:', engineErrorMessage(err)))
+      }
+    }
+
     return {
       joinRoom: (roomId, isHost, password) => {
         if (!d().isOpen()) {
@@ -500,12 +513,16 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         s.setInputMuted(!s.getState().inputMuted)
       },
 
-      setHostMetronome: (on, bpm, beatsPerBar, bars) => d().session.setHostMetronome(on, bpm, beatsPerBar, bars),
-      setHostMetronomePlan: (on, bpm, beatsPerBar, bars) => d().session.setHostMetronomePlan(on, bpm, beatsPerBar, bars),
+      setHostMetronome: (on, bpm, beatsPerBar, bars, beatUnit) => d().session.setHostMetronome(on, bpm, beatsPerBar, bars, beatUnit),
+      setHostMetronomePlan: (on, bpm, beatsPerBar, bars, beatUnit) => d().session.setHostMetronomePlan(on, bpm, beatsPerBar, bars, beatUnit),
       setMetronomeVolume: (volume, muted) => {
         const v = clampMetronomeVolume(volume)
         applyMetronomeGain(v, muted)
         saveMetronomeGain(browserMetronomePrefsStorage(), userIdRef.current, { volume: v, muted })
+      },
+      setMetronomeSound: (sound, accent) => {
+        applyMetronomeSound(sound, accent)
+        saveMetronomeSound(browserMetronomePrefsStorage(), userIdRef.current, { sound, accent })
       },
 
       setMixVolume: (peerId, volume) => d().mixer.setMixVolume(peerId, volume),
@@ -840,6 +857,11 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     store.patch('local', { metronomeVolume: prefs.volume, metronomeMuted: prefs.muted })
     if (isNativeApp()) {
       engineSetMetronomeGain(prefs.volume, prefs.muted).catch((err) => console.warn('[Native] 메트로놈 볼륨 실패:', engineErrorMessage(err)))
+    }
+    const sound = loadMetronomeSound(browserMetronomePrefsStorage(), user?.id)
+    store.patch('local', { metronomeSound: sound.sound, metronomeAccent: sound.accent })
+    if (isNativeApp()) {
+      engineSetMetronomeSound(sound.sound, sound.accent).catch((err) => console.warn('[Native] 메트로놈 소리 실패:', engineErrorMessage(err)))
     }
   }, [user?.id, store])
 
