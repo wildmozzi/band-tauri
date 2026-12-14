@@ -684,6 +684,17 @@ for (const dbShape of ['015 only (016 not applied yet)', '016 applied'] as const
         assert.deepEqual([r.status, ((await r.json()) as any).newPlan], [200, 'free'])
       })
 
+      // 권장 배포 순서(서버 → 016)에서 실제로 지나가는 구간: 표시 함수가 없다. 아래 시험이 016을 적용하기 전에 실행한다
+      it('without 016 there is no refund mark: /cancel refunds and cancels in the old order (no credit exists to double-spend)', async () => {
+        const repo = createSupabaseSubscriptionRepository(pgliteSupabase(db))
+        const std = await buyHttp(U(20), 'standard')
+        assert.equal(await repo.markSubscriptionCancel(std.subscription.id, true), null)
+        const refunds = gw.calls.cancel.length
+        assert.equal((await post('/api/payment/cancel', {}, U(20))).status, 200)
+        assert.deepEqual(gw.calls.cancel.slice(refunds), [std.paymentKey])
+        assert.equal(await plan(U(20)), 'free')
+      })
+
       it('applying 016 under the running server: an order issued before it is still recorded the old way; the next one follows the new rules', async () => {
         await buyHttp(U(2), 'standard')
         const before016 = await order(U(2), 'pro') // 예전 방식의 주문(가격표 금액, 종류 없음)
@@ -890,16 +901,6 @@ for (const dbShape of ['015 only (016 not applied yet)', '016 applied'] as const
         assert.equal(await repo.markSubscriptionCancel(std.subscription.id, true), false)
         assert.equal(gw.calls.cancel.length, refunds)
         assert.equal(await plan(U(22)), 'pro')
-      })
-    } else {
-      it('without 016 there is no refund mark: /cancel refunds and cancels in the old order (no credit exists to double-spend)', async () => {
-        const repo = createSupabaseSubscriptionRepository(pgliteSupabase(db))
-        const std = await buyHttp(U(20), 'standard')
-        assert.equal(await repo.markSubscriptionCancel(std.subscription.id, true), null)
-        const refunds = gw.calls.cancel.length
-        assert.equal((await post('/api/payment/cancel', {}, U(20))).status, 200)
-        assert.deepEqual(gw.calls.cancel.slice(refunds), [std.paymentKey])
-        assert.equal(await plan(U(20)), 'free')
       })
     }
 
