@@ -3,7 +3,7 @@
  * 각 훅은 스토어에서 자기 조각만 구독하고(useRoomSelector), 명령은 RoomProvider가 한 번 만든 안정 객체에서 꺼낸다.
  * 조각이 그대로면 그 훅을 쓰는 컴포넌트는 다시 그리지 않는다.
  */
-import { createContext, useContext, useEffect, useMemo } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo } from 'react'
 import { isNativeApp, type EngineStats, type PeerStats } from '../../../native/engineApi'
 import type { FirstAudioSummary } from '../../../native/firstAudio'
 import type { RoomSessionStore, RoomSnapshot } from './roomSessionStore'
@@ -43,7 +43,8 @@ export interface RoomActions {
   toggleInputMuted: () => void
 
   /** 방장: 시작(또는 BPM·박자 변경)·정지. 엔진이 돌 때만 */
-  setHostMetronome: (running: boolean, bpm: number, beatsPerBar: number) => Promise<boolean>
+  /** `bars`(P2-29)를 주면 그 마디만 울리고 멈춘다(없으면 계속) */
+  setHostMetronome: (running: boolean, bpm: number, beatsPerBar: number, bars?: number | null) => Promise<boolean>
   /** 내 클릭 볼륨(0..1)·뮤트 — 내 귀에만, 방송·녹음에는 클릭이 없다 */
   setMetronomeVolume: (volume: number, muted: boolean) => void
 
@@ -123,6 +124,8 @@ const selectMetronome = (s: RoomSnapshot) => ({
   metronome: s.derived.metronome,
   metronomeVolume: s.local.metronomeVolume,
   metronomeMuted: s.local.metronomeMuted,
+  /** 방장이 메트로놈 칸에서 고른 빠르기·박자(아직 없으면 null) */
+  metronomeDraft: s.local.metronomeDraft,
 })
 
 export interface RoomTelemetry {
@@ -233,7 +236,13 @@ export function useAudioFallbackNotice(): { notice: string | null; dismiss: () =
 export function useRoomMetronome() {
   const { store, actions } = useRoomRuntime()
   const m = useRoomSelector(store, selectMetronome)
-  return { ...m, setHostMetronome: actions.setHostMetronome, setMetronomeVolume: actions.setMetronomeVolume }
+  // 같은 값이면 저장소를 건드리지 않는다(다시 그리지 않게). 효과에서 부르므로 참조를 고정한다
+  const setMetronomeDraft = useCallback(
+    (bpm: number, beats: number) =>
+      store.patch('local', (l) => (l.metronomeDraft?.bpm === bpm && l.metronomeDraft.beats === beats ? {} : { metronomeDraft: { bpm, beats } })),
+    [store],
+  )
+  return { ...m, setHostMetronome: actions.setHostMetronome, setMetronomeVolume: actions.setMetronomeVolume, setMetronomeDraft }
 }
 
 /**

@@ -15,6 +15,14 @@
   gap: 6px;
 }
 
+/* 녹음 전 카운트인(방장): 켬/끔, 마디 수, 녹음 중 클릭 — 좁으면 아래로 */
+.countIn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
 .folder {
   display: flex;
   align-items: center;

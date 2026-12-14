@@ -14,6 +14,35 @@ export function isRecordFormat(v: unknown): v is RecordFormat {
   return RECORD_FORMATS.some((f) => f.value === v)
 }
 
+/**
+ * 녹음 전 카운트인 설정(P2-29 ②, 방장만). 메트로놈 칸의 "정한 마디만 울리기"와는 별개다 — 빠르기·박자만 메트로놈 칸의 값을 쓴다.
+ * - enabled: 녹음 버튼을 누르면 메트로놈 카운트인 뒤 녹음을 시작한다
+ * - bars: 카운트인 마디 수(기본 1)
+ * - clickDuring: 녹음 중에도 클릭을 계속 울린다(클릭은 어느 경우에도 녹음 파일·방송에 들어가지 않는다)
+ */
+export interface CountInPrefs {
+  enabled: boolean
+  bars: number
+  clickDuring: boolean
+}
+
+export const COUNT_IN_MAX_BARS = 16
+export const DEFAULT_COUNT_IN: CountInPrefs = { enabled: false, bars: 1, clickDuring: false }
+
+/** 저장값(localStorage JSON) → 설정. 깨졌거나 범위 밖이면 그 칸만 기본값 */
+export function parseCountInPrefs(raw: string | null): CountInPrefs {
+  if (!raw) return DEFAULT_COUNT_IN
+  try {
+    const v = JSON.parse(raw) as unknown
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return DEFAULT_COUNT_IN
+    const { enabled, bars, clickDuring } = v as Record<string, unknown>
+    const validBars = typeof bars === 'number' && Number.isInteger(bars) && bars >= 1 && bars <= COUNT_IN_MAX_BARS
+    return { enabled: enabled === true, bars: validBars ? bars : DEFAULT_COUNT_IN.bars, clickDuring: clickDuring === true }
+  } catch {
+    return DEFAULT_COUNT_IN
+  }
+}
+
 /** 바이트 → "12.3 MB" (1000 단위, 디스크 표기와 같게) */
 export function formatBytes(n: number): string {
   if (!Number.isFinite(n) || n < 0) return '0 B'

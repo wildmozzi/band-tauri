@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
+  COUNT_IN_PREROLL_MS,
   DEFAULT_METRONOME_VOLUME,
+  METRONOME_START_LEAD_MS,
+  clampBars,
   clampBeats,
   clampBpm,
   followConfig,
+  countInRecordDelayMs,
   loadMetronomeGain,
+  metronomeEndDelayMs,
   metronomeErrorFromCode,
   metronomeGainKey,
   parseMetronomeSignal,
@@ -33,6 +38,34 @@ describe('metronomeLogic', () => {
     expect(clampBeats(0)).toBe(1)
     expect(followConfig('h', state)).toEqual({ ...state, refPeerId: 'h' })
     expect(stoppedConfig(500, 3)).toEqual({ running: false, bpm: 300, beatsPerBar: 3 })
+  })
+
+  it('마디 수 제한(P2-29): bars는 선택 — 없으면 옛 모양 그대로, 범위 밖이면 버린다', () => {
+    const limited = { ...state, bars: 2 }
+    expect(parseMetronomeSignal({ type: 'metronome', from: 'h', state: limited })).toEqual({ from: 'h', state: limited })
+    // 옛 방장·옛 서버: bars 없음(null 포함) → 결과에도 없다
+    expect(parseMetronomeSignal({ type: 'metronome', from: 'h', state: { ...state, bars: null } })).toEqual({ from: 'h', state })
+    for (const bars of [0, -1, 1.5, 1000, '2', true]) {
+      expect(parseMetronomeSignal({ type: 'metronome', from: 'h', state: { ...state, bars } })).toBeNull()
+    }
+    expect(followConfig('h', limited)).toEqual({ ...limited, refPeerId: 'h' })
+    expect('bars' in followConfig('h', state)).toBe(false)
+    expect(clampBars(0)).toBe(1)
+    expect(clampBars(5000)).toBe(999)
+    expect(clampBars(Number.NaN)).toBe(1)
+    expect(clampBars(2.4)).toBe(2)
+  })
+
+  it('끝 알림·카운트인 뒤 녹음 시작 시각(엔진 시작 여유 1초 기준)', () => {
+    expect(METRONOME_START_LEAD_MS).toBe(1000)
+    // 120BPM 4/4 2마디 = 8박(500ms 간격): 마지막 박(3500ms)에서 반 박 뒤
+    expect(metronomeEndDelayMs(120, 4, 2)).toBe(1000 + 3500 + 250)
+    // 카운트인 1마디 뒤 첫 박(1000 + 2000ms)보다 앞머리 여유만큼 먼저
+    expect(countInRecordDelayMs(120, 4, 1)).toBe(3000 - COUNT_IN_PREROLL_MS)
+    // 빠른 템포: 앞머리 여유는 박 간격의 절반까지(300BPM = 200ms 간격 → 100ms)
+    expect(countInRecordDelayMs(300, 4, 1)).toBe(1000 + 800 - 100)
+    // 범위 밖 값은 고정해서 쓴다
+    expect(metronomeEndDelayMs(120, 4, 0)).toBe(metronomeEndDelayMs(120, 4, 1))
   })
 
   it('에러 코드', () => {

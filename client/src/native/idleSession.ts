@@ -88,7 +88,7 @@ export class IdlePerformSession implements PerformSessionApi {
       if (!msg) return true
       this.remoteMetronome = msg
       this.setState({
-        metronome: msg.state.running ? { running: true, bpm: msg.state.bpm, beatsPerBar: msg.state.beatsPerBar, leaderId: msg.from } : null,
+        metronome: msg.state.running ? { running: true, bpm: msg.state.bpm, beatsPerBar: msg.state.beatsPerBar, leaderId: msg.from, ...(msg.state.bars ? { bars: msg.state.bars } : {}) } : null,
       })
       return true
     }

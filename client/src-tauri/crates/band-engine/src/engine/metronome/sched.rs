@@ -35,6 +35,10 @@ pub struct MetroReport {
     pub bpm: f64,
     pub beats_per_bar: u32,
     pub start_us: f64,
+    /// 울릴 마디 수(P2-29 ①). `None` = 계속 울림.
+    pub bars: Option<u32>,
+    /// 마디 수 제한이 있는 계획의 박을 다 울렸다(`BeatScheduler::finished`).
+    pub finished: bool,
     pub clock_offset_ms: Option<f64>,
     pub clock_rtt_ms: Option<f64>,
     pub drift_ppm: Option<f64>,
@@ -46,7 +50,7 @@ pub struct MetroReport {
 }
 
 /// `MetroReport` 칸 수.
-const REPORT_WORDS: usize = 10;
+const REPORT_WORDS: usize = 11;
 
 // 칸 1의 비트: 아래 32비트 = 플래그, 위 32비트 = `beats_per_bar`.
 const F_RUNNING: u64 = 1 << 0;
@@ -60,6 +64,7 @@ const F_OUT_LAT: u64 = 1 << 7;
 const F_EXTRAP: u64 = 1 << 8;
 const F_SRC_DRIVER: u64 = 1 << 9;
 const F_SRC_LOOPBACK: u64 = 1 << 10;
+const F_FINISHED: u64 = 1 << 11;
 
 impl MetroReport {
     /// 전부 0인 칸은 `MetroReport::default()`다(워커가 한 번도 내기 전의 상태 = 전과 같은 `MetronomeStats::default()`).
@@ -74,6 +79,7 @@ impl MetroReport {
             | bit(self.beat.is_some(), F_BEAT)
             | bit(self.output_latency_ms.is_some(), F_OUT_LAT)
             | bit(self.clock_extrapolation_ms.is_some(), F_EXTRAP)
+            | bit(self.finished, F_FINISHED)
             | match self.output_latency_source {
                 Some(OutputLatencySource::Driver) => F_SRC_DRIVER,
                 Some(OutputLatencySource::Loopback) => F_SRC_LOOPBACK,
@@ -91,6 +97,8 @@ impl MetroReport {
             self.beat.unwrap_or(0),
             f(self.output_latency_ms),
             f(self.clock_extrapolation_ms),
+            // 0 = 제한 없음(유효한 마디 수는 1 이상)
+            self.bars.unwrap_or(0) as u64,
         ]
     }
 
@@ -105,6 +113,8 @@ impl MetroReport {
             bpm: f64::from_bits(w[2]),
             beats_per_bar: (fl >> 32) as u32,
             start_us: f64::from_bits(w[3]),
+            bars: (w[10] != 0).then_some(w[10] as u32),
+            finished: on(F_FINISHED),
             clock_offset_ms: f(F_OFFSET, 4),
             clock_rtt_ms: f(F_RTT, 5),
             drift_ppm: f(F_DRIFT, 6),
@@ -239,6 +249,8 @@ impl MetronomeCtl {
             bpm: r.bpm,
             beats_per_bar: r.beats_per_bar,
             start_us: r.start_us,
+            bars: r.bars,
+            finished: r.finished,
             ref_peer_id,
             clock_offset_ms: r.clock_offset_ms,
             clock_rtt_ms: r.clock_rtt_ms,
@@ -286,6 +298,7 @@ impl MetronomeRt {
         m.bpm = src.bpm;
         m.beats_per_bar = src.beats_per_bar;
         m.start_us = src.start_us;
+        m.bars = src.bars;
         m.ref_peer_id.clone_from(&src.ref_peer_id); // `Arc` 참조 수(옛 값의 마지막 참조였다면 여기서 해제)
     }
 
@@ -362,11 +375,19 @@ pub struct BeatScheduler {
     last_beat: Option<u64>,
     /// 마지막으로 콜백이 가져간 클릭: (귀 시각(내 시계 µs), 강박). 세대가 바뀌어도 남는다(박 번호와 달리 시각은 계획과 무관).
     last_click: Option<(f64, bool)>,
+    /// 마디 수 제한(`MetronomePlan::bars`)이 있는 계획에서 울릴 박이 더 없다(P2-29 ①).
+    finished: bool,
 }
 
 impl BeatScheduler {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 마디 수 제한이 있는 계획의 박을 다 울렸다 — 마지막 박을 콜백이 가져갔거나, 계획을 늦게 받아 울릴 박이 남지 않았다.
+    /// 제한이 없거나, 멈췄거나, 시간축이 없으면 false.
+    pub fn finished(&self) -> bool {
+        self.finished
     }
 
     fn withdraw(&mut self, sh: &ClickShared) {
@@ -499,9 +520,11 @@ impl BeatScheduler {
         if regen {
             self.gen = gen;
             self.last_beat = None;
+            self.finished = false;
         }
         let (true, Some(offset)) = (plan.running, offset_us) else {
             self.withdraw(sh);
+            self.finished = false;
             return None;
         };
         if clock.dev_now_us <= 0.0 || clock.rate <= 0.0 {
@@ -518,12 +541,24 @@ impl BeatScheduler {
         }
         let period = plan.period_us();
         let bpb = plan.beats_per_bar as u64;
+        // 마디 수 제한(P2-29 ①): 박 번호가 이 이상이면 이 계획에 없는 박이다.
+        let limit = plan.beat_limit();
         let beat_frame = |k: u64| clock.frame_for(plan.start_us + k as f64 * period - offset).round();
         let guard = clock.guard();
         let t_guard_ref = clock.ear_time_us(guard) + offset;
         let k_min = ((t_guard_ref - plan.start_us) / period).ceil().max(0.0) as u64;
         if regen {
             self.adopt_pending(plan, offset, clock, sh);
+            // 올려 둔 클릭이 새 계획의 마디 수 제한 너머 박이 됐으면 거둔다(새 계획에 없는 박). 그 사이 콜백이 가져갔으면 시각만 남긴다.
+            if let (Some(l), Some((k, raw))) = (limit, self.pending) {
+                if k >= l {
+                    if sh.next.compare_exchange(raw, NO_CLICK, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
+                        self.pending = None;
+                    } else {
+                        self.taken(k, raw, clock, false);
+                    }
+                }
+            }
             self.match_last_click(plan, offset);
             // 올려 둔 클릭이 새 계획의 박 k가 됐어도, 그보다 앞에 아직 울릴 수 있는 새 박이 있으면(템포 변경·재시작의 새 박 0이
             // 옛 박 사이에 옴) 거두고 그 박부터 고른다 — 아니면 새 박 0이 셈 없이 사라진다(#176 리뷰 H-1).
@@ -544,16 +579,23 @@ impl BeatScheduler {
             }
         }
         // 다음 박: 지난 박 다음, 지금 올려도 늦지 않은 첫 박(0 이상). 마지막 클릭과 `MIN_GAP_S` 안인 박은 빼고 센다.
+        // 마디 수 제한에 닿으면 올리지 않는다(끝) — 빼고 세는 박도 제한 안의 박만이다.
         let mut k = self.last_beat.map_or(k_min, |l| (l + 1).max(k_min));
         let not_before = self.not_before_us();
-        let mut f = beat_frame(k);
-        while f < guard || clock.ear_time_us(f) < not_before {
+        let f = loop {
+            if limit.is_some_and(|l| k >= l) {
+                self.finished = true;
+                return None;
+            }
+            let f = beat_frame(k);
+            if f >= guard && clock.ear_time_us(f) >= not_before {
+                break f;
+            }
             if f >= guard {
                 self.skip(k, sh);
             }
             k += 1;
-            f = beat_frame(k);
-        }
+        };
         let v = encode(f as u64, k.is_multiple_of(bpb));
         if sh.next.compare_exchange(NO_CLICK, v, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
             self.pending = Some((k, v));
@@ -574,7 +616,7 @@ mod tests {
     }
 
     fn plan(bpm: f64, start: f64) -> MetronomePlan {
-        MetronomePlan { running: true, bpm, beats_per_bar: 4, start_us: start, ref_peer_id: None }
+        MetronomePlan { running: true, bpm, beats_per_bar: 4, start_us: start, bars: None, ref_peer_id: None }
     }
 
     #[test]
@@ -669,6 +711,8 @@ mod tests {
             bpm: 133.5,
             beats_per_bar: 7,
             start_us: 1.25e9,
+            bars: Some(999),
+            finished: true,
             clock_offset_ms: Some(-41.5),
             clock_rtt_ms: Some(0.0),
             drift_ppm: Some(-12.25),
@@ -684,6 +728,79 @@ mod tests {
         // Some(0.0)과 None은 구분된다
         let none = MetroReport { clock_offset_ms: None, ..full };
         assert_ne!(MetroReport::unpack(&none.pack()), MetroReport { clock_offset_ms: Some(0.0), ..full });
+        let endless = MetroReport { bars: None, finished: false, ..full };
+        assert_eq!(MetroReport::unpack(&endless.pack()), endless);
+    }
+
+    /// P2-29 ①: 마디 수 제한 — `bars × 박자`박만 올리고 끝난다. 끝난 뒤에는 클릭을 올리지 않고 `finished`가 선다.
+    #[test]
+    fn bar_limit_publishes_exactly_n_bars_then_finishes() {
+        let sh = ClickShared::default();
+        let mut s = BeatScheduler::new();
+        let mut c = clock(48_000);
+        let p = MetronomePlan { beats_per_bar: 3, bars: Some(2), ..plan(120.0, c.ear_time_us(c.played as f64) + 100_000.0) };
+        let mut accents = Vec::new();
+        for k in 0..6u64 {
+            assert_eq!(s.tick(1, &p, Some(0.0), &c, &sh), Some(k));
+            assert!(!s.finished());
+            accents.push(decode(sh.next.load(Ordering::Relaxed)).1);
+            sh.next.store(NO_CLICK, Ordering::Release); // 콜백이 가져감
+            // 다음 박 직전까지 시간이 흐른다
+            c = OutClock { played: c.played + 24_000, dev_now_us: c.dev_now_us + 500_000.0, ..c };
+        }
+        assert_eq!(accents, [true, false, false, true, false, false]);
+        assert_eq!(s.tick(1, &p, Some(0.0), &c, &sh), None);
+        assert!(s.finished());
+        assert_eq!(sh.next.load(Ordering::Relaxed), NO_CLICK);
+        assert_eq!(sh.skipped.load(Ordering::Relaxed), 0, "제한 너머 박은 뺀 박으로 세지 않는다");
+        // 같은 계획 재전송(늦은 참가자에게 다시 보낸 것과 같다): 다시 울리지 않는다
+        assert_eq!(s.tick(2, &p, Some(0.0), &c, &sh), None);
+        assert!(s.finished());
+        // 제한을 풀면(끝없음) 이어서 울린다
+        let endless = MetronomePlan { bars: None, ..p.clone() };
+        assert!(s.tick(3, &endless, Some(0.0), &c, &sh).is_some());
+        assert!(!s.finished());
+        // 멈추면 finished도 내린다
+        let stopped = MetronomePlan { running: false, ..p.clone() };
+        assert_eq!(s.tick(4, &stopped, Some(0.0), &c, &sh), None);
+        assert!(!s.finished());
+    }
+
+    /// 늦게 받은 제한 계획: 남은 박만 울리고, 다 지났으면 하나도 울리지 않고 끝난 것으로 본다. 시간축이 없으면 끝났다고 하지 않는다.
+    #[test]
+    fn bar_limit_late_plan_rings_only_remaining_beats() {
+        let sh = ClickShared::default();
+        let mut s = BeatScheduler::new();
+        let c = clock(480_000);
+        // 박 0이 1.2초 전(120BPM → 박 0·1·2는 지남), 2마디 × 2박 = 4박 → 박 3만 남는다
+        let p = MetronomePlan { beats_per_bar: 2, bars: Some(2), ..plan(120.0, c.ear_time_us(c.played as f64) - 1_200_000.0) };
+        assert_eq!(s.tick(1, &p, None, &c, &sh), None);
+        assert!(!s.finished(), "시계를 모르면 끝났는지도 모른다");
+        assert_eq!(s.tick(1, &p, Some(0.0), &c, &sh), Some(3));
+        sh.next.store(NO_CLICK, Ordering::Release);
+        assert_eq!(s.tick(1, &p, Some(0.0), &c, &sh), None);
+        assert!(s.finished());
+        // 다 지난 계획
+        let mut s = BeatScheduler::new();
+        let past = MetronomePlan { start_us: p.start_us - 10_000_000.0, ..p.clone() };
+        assert_eq!(s.tick(1, &past, Some(0.0), &c, &sh), None);
+        assert!(s.finished());
+        assert_eq!(sh.next.load(Ordering::Relaxed), NO_CLICK);
+    }
+
+    /// 올려 둔 클릭이 새 계획에서 제한 너머 박이 되면 거둔다(끝없이 울리던 것을 "지금까지만"으로 바꾼 경우).
+    #[test]
+    fn regen_withdraws_pending_click_beyond_new_bar_limit() {
+        let sh = ClickShared::default();
+        let mut s = BeatScheduler::new();
+        let c = clock(48_000);
+        // 박 4가 가드 3ms 뒤
+        let p = plan(120.0, c.ear_time_us(c.guard()) + 3000.0 - 2_000_000.0);
+        assert_eq!(s.tick(1, &p, Some(0.0), &c, &sh), Some(4));
+        let limited = MetronomePlan { bars: Some(1), ..p.clone() };
+        assert_eq!(s.tick(2, &limited, Some(0.0), &c, &sh), None);
+        assert_eq!(sh.next.load(Ordering::Relaxed), NO_CLICK);
+        assert!(s.finished());
     }
 
     /// 계획: 세대가 같으면 건드리지 않고, 바뀌면 복사한다. 제어 스레드가 락을 쥐고 있으면 **기다리지 않고** 옛 계획으로 돈다.

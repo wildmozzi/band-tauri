@@ -229,7 +229,7 @@ pub async fn engine_set_master_gain(state: State<'_, EngineState>, gain: f32) ->
     Ok(())
 }
 
-/// 공유 메트로놈 계획(P2-3). 방장은 `refPeerId` 없이(시작 시각을 비우면 지금 + 300ms), 다른 연주자는
+/// 공유 메트로놈 계획(P2-3). 방장은 `refPeerId` 없이(시작 시각을 비우면 지금 + 1초), 다른 연주자는
 /// 방장 엔진 peerId와 방장이 알린 `startUs`로 부른다. 적용된 계획을 돌려준다(방장은 이것을 방에 알린다).
 #[tauri::command]
 pub async fn engine_set_metronome(state: State<'_, EngineState>, metronome: MetronomeConfig) -> Result<MetronomePlan, String> {

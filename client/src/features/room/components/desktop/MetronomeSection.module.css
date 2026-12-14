@@ -47,6 +47,15 @@
   gap: 6px;
 }
 
+/* 정한 마디만 울리기: 체크와 마디 수가 한 줄(좁으면 아래로) */
+.barLimit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  width: 100%;
+}
+
 .hint {
   margin: 0;
   color: var(--ui-text-sub);

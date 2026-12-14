@@ -98,7 +98,7 @@ export function DesktopRoom({
           {isPerforming ? <MetronomeSection isHost={isHost} /> : <p className={styles.sideHint}>연주에 참여하면 메트로놈과 멀티트랙 녹음을 쓸 수 있어요.</p>}
           {/* 녹음: 연주 중이면 엔진 멀티트랙(P2-4), 관람 중이면 듣고 있는 방송 믹스 */}
           {isPerforming ? (
-            <EngineRecording peers={otherPerformers} roomTitle={room.title} />
+            <EngineRecording peers={otherPerformers} roomTitle={room.title} isHost={isHost} />
           ) : (
             <BroadcastRecording onOpenRecordings={() => setDialog('recordings')} />
           )}

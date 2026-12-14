@@ -81,9 +81,19 @@ export interface LocalSlice {
   /** 내 클릭 볼륨·뮤트(내 귀에만) */
   metronomeVolume: number
   metronomeMuted: boolean
+  /**
+   * 방장이 메트로놈 칸에서 고르는 값(시작 전·적용 전 포함). 녹음 칸의 카운트인이 같은 빠르기·박자를 쓴다(메트로놈은 하나, P2-29).
+   * 칸이 아직 한 번도 뜨지 않았으면 null(기본값 120·4/4)
+   */
+  metronomeDraft: MetronomeDraft | null
   broadcastViewerCount: number
   /** 서버가 내 채팅을 chat-login-required로 거절했다(익명 연결, P2-14c) — 입력창 대신 로그인 안내. room-state(재입장·재연결)에서 풀린다 */
   chatLoginRequired: boolean
+}
+
+export interface MetronomeDraft {
+  bpm: number
+  beats: number
 }
 
 export interface RoomState {
@@ -175,6 +185,7 @@ export function initialRoomState(over: Partial<RoomState> = {}): RoomState {
       monitorGain: 1,
       metronomeVolume: 1,
       metronomeMuted: false,
+      metronomeDraft: null,
       broadcastViewerCount: 0,
       chatLoginRequired: false,
     },

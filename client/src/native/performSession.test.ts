@@ -125,13 +125,16 @@ class FakeEngine implements EngineBackend {
   setMetronome(c: MetronomeConfig) {
     return this.track(`metro:${c.running}:${c.refPeerId ?? 'self'}`, async () => {
       this.metronomeConfigs.push(c)
-      return { running: c.running, bpm: c.bpm, beatsPerBar: c.beatsPerBar, startUs: c.startUs ?? 777_000, refPeerId: c.refPeerId ?? null }
+      // 엔진처럼 bars는 있을 때만 싣는다
+      return { running: c.running, bpm: c.bpm, beatsPerBar: c.beatsPerBar, startUs: c.startUs ?? 777_000, refPeerId: c.refPeerId ?? null, ...(c.bars ? { bars: c.bars } : {}) }
     })
   }
+  /** 통계의 메트로놈 조각(P2-29: finished) */
+  metroStats: EngineStats['metronome'] = undefined
   stats() {
     return this.track('stats', async () => {
       if (this.holdStats) await new Promise<void>((r) => { this.releaseStats = r })
-      return { ...stats(this.statsRunning), relay: this.relayStats, peers: this.peerStats, deviceLost: this.deviceLost, deviceReset: this.deviceReset, streamFailed: this.streamFailed }
+      return { ...stats(this.statsRunning), relay: this.relayStats, peers: this.peerStats, deviceLost: this.deviceLost, deviceReset: this.deviceReset, streamFailed: this.streamFailed, metronome: this.metroStats }
     })
   }
 }
@@ -1111,5 +1114,137 @@ describe('PerformSession 공유 메트로놈 (P2-3)', () => {
     expect(last(engine.metronomeConfigs)).toMatchObject({ running: false })
     expect(session.getState()).toMatchObject({ metronome: null, error: '메트로놈은 방장만 조작할 수 있습니다.' })
     expect(session.getState().phase).toBe('running')
+  })
+})
+
+describe('PerformSession 정한 마디만 울리기 (P2-29)', () => {
+  // 300BPM 1박자 1마디: 끝 알림 = 시작 여유 1000ms + (1 − 0.5) × 200ms = 1100ms 뒤
+  const END_MS = 1100
+  const metros = (sent: SignalOut[]) => sent.filter((m) => m.type === 'metronome')
+
+  it('방장: bars를 엔진과 방에 알리고, 마지막 박 뒤에 스스로 정지를 알린다', async () => {
+    vi.useFakeTimers()
+    try {
+      const { session, start, sent, engine } = setup({ others: ['B'] })
+      await start()
+      expect(await session.setHostMetronome(true, 300, 1, 1)).toBe(true)
+      expect(engine.metronomeConfigs[0]).toEqual({ running: true, bpm: 300, beatsPerBar: 1, bars: 1 })
+      expect(last(sent)).toEqual({ type: 'metronome', state: { running: true, bpm: 300, beatsPerBar: 1, startUs: 777_000, bars: 1 } })
+      expect(session.getState().metronome).toEqual({ running: true, bpm: 300, beatsPerBar: 1, leaderId: null, bars: 1 })
+      await vi.advanceTimersByTimeAsync(END_MS - 10)
+      expect(metros(sent)).toHaveLength(1)
+      expect(session.getState().metronome?.running).toBe(true)
+      await vi.advanceTimersByTimeAsync(20)
+      // 정지: bars 없는 옛 모양 그대로(옛 앱·옛 서버도 이 알림으로 멈춘다)
+      expect(last(metros(sent))).toEqual({ type: 'metronome', state: { running: false, bpm: 300, beatsPerBar: 1, startUs: 777_000 } })
+      expect(last(engine.metronomeConfigs)).toEqual({ running: false, bpm: 300, beatsPerBar: 1 })
+      expect(session.getState().metronome).toBeNull()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(metros(sent)).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('방장: 끝나기 전에 다시 켜거나 끄면 앞 계획의 정지 알림은 나가지 않는다', async () => {
+    vi.useFakeTimers()
+    try {
+      const { session, start, sent } = setup()
+      await start()
+      await session.setHostMetronome(true, 300, 1, 1)
+      await vi.advanceTimersByTimeAsync(500)
+      // 계속 울리는 계획으로 바꿈: 정지 알림 없음
+      await session.setHostMetronome(true, 300, 1)
+      expect(last(sent)).toEqual({ type: 'metronome', state: { running: true, bpm: 300, beatsPerBar: 1, startUs: 777_000 } })
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(metros(sent)).toHaveLength(2)
+      expect(session.getState().metronome?.running).toBe(true)
+      // 제한 계획을 켰다가 바로 끔: 정지는 한 번만
+      await session.setHostMetronome(true, 300, 1, 2)
+      await session.setHostMetronome(false, 300, 1)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(metros(sent)).toHaveLength(4)
+      // 연주를 멈추면 타이머도 지운다
+      await session.setHostMetronome(true, 300, 1, 1)
+      await session.stop()
+      const n = sent.length
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(sent).toHaveLength(n)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('방장: 서버가 거부하면 끝 알림도 지운다', async () => {
+    vi.useFakeTimers()
+    try {
+      const { session, start, sent } = setup()
+      await start()
+      await session.setHostMetronome(true, 300, 1, 1)
+      session.handleSignal({ type: 'error', code: 'metronome-host-only' })
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(metros(sent)).toHaveLength(1)
+      expect(session.getState().metronome).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('방장 엔진 재시작: 정한 마디만 울리던 계획(카운트인)은 새 엔진에서 다시 켜지 않는다', async () => {
+    const { session, start, sent, engine } = setup({ others: ['B'] })
+    await start()
+    await session.setHostMetronome(true, 90, 3, 2)
+    sent.length = 0
+    session.handleSignal({ type: 'error', code: 'ssrc-conflict', message: 'x' })
+    for (let i = 0; i < 8; i++) await flush()
+    expect(session.getState().phase).toBe('running')
+    // 정지만 알리고(옛 엔진 시계의 계획) 다시 켜지 않는다
+    expect(metros(sent)).toEqual([{ type: 'metronome', state: { running: false, bpm: 90, beatsPerBar: 3, startUs: 0 } }])
+    expect(engine.metronomeConfigs).toHaveLength(1)
+    expect(session.getState().metronome ?? null).toBeNull()
+    await session.stop()
+  })
+
+  it('따르는 쪽: bars를 엔진에 넘기고, 엔진이 다 울렸다고 하면 화면에서 내린다', async () => {
+    const { session, start, engine, sent } = setup({ others: ['H'] })
+    await start()
+    const state = { running: true, bpm: 100, beatsPerBar: 3, startUs: 5_000_000, bars: 2 }
+    session.handleSignal({ type: 'metronome', from: 'H', state })
+    await flush()
+    expect(engine.metronomeConfigs).toEqual([{ ...state, refPeerId: 'H' }])
+    expect(session.getState().metronome).toEqual({ running: true, bpm: 100, beatsPerBar: 3, leaderId: 'H', bars: 2 })
+    const report = { ...state, refPeerId: 'H', synced: true } as NonNullable<EngineStats['metronome']>
+    // 아직 울리는 중, 다른 계획(옛 통계)의 finished는 무시
+    engine.metroStats = { ...report, finished: false }
+    await session.pollStats()
+    engine.metroStats = { ...report, startUs: 1, finished: true }
+    await session.pollStats()
+    expect(session.getState().metronome?.running).toBe(true)
+    // 이 계획을 다 울림
+    engine.metroStats = { ...report, finished: true }
+    await session.pollStats()
+    expect(session.getState().metronome).toBeNull()
+    // 따르는 쪽은 아무것도 알리지 않는다(방장만 메트로놈을 조작한다)
+    expect(metros(sent)).toHaveLength(0)
+    // 방장의 정지 알림이 뒤에 와도 그대로
+    session.handleSignal({ type: 'metronome', from: 'H', state: { ...state, running: false } })
+    expect(session.getState().metronome).toBeNull()
+  })
+
+  it('옛 방장·옛 서버(bars 없음): 끝없는 계획으로 따르고 finished를 보지 않는다, 잘못된 bars는 버린다', async () => {
+    const { session, start, engine } = setup({ others: ['H'] })
+    await start()
+    const state = { running: true, bpm: 100, beatsPerBar: 3, startUs: 5_000_000 }
+    session.handleSignal({ type: 'metronome', from: 'H', state })
+    await flush()
+    expect(engine.metronomeConfigs).toEqual([{ ...state, refPeerId: 'H' }])
+    expect(session.getState().metronome).toEqual({ running: true, bpm: 100, beatsPerBar: 3, leaderId: 'H' })
+    engine.metroStats = { ...state, refPeerId: 'H', synced: true, finished: true } as NonNullable<EngineStats['metronome']>
+    await session.pollStats()
+    expect(session.getState().metronome?.running).toBe(true)
+    for (const bars of [0, 1.5, 1000, '2']) session.handleSignal({ type: 'metronome', from: 'H', state: { ...state, bpm: 60, bars } })
+    await flush()
+    expect(engine.metronomeConfigs).toHaveLength(1)
+    expect(session.getState().metronome?.bpm).toBe(100)
   })
 })

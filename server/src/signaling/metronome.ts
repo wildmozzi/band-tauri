@@ -5,15 +5,24 @@ import { isAuthenticated, isPerformer, send, type Registry } from './registry'
 import type { RoomMetaStore } from './roomMeta'
 import type { Client, WsDeps, WsLimits } from './types'
 
-/** 클라이언트가 보낸 메트로놈 계획 검증(엔진 계약과 같은 범위: bpm 20..300, 박자 1..16) */
+/** 울릴 마디 수 상한(엔진 `MAX_BARS`와 같다) */
+const METRONOME_MAX_BARS = 999
+
+/**
+ * 클라이언트가 보낸 메트로놈 계획 검증(엔진 계약과 같은 범위: bpm 20..300, 박자 1..16, 마디 수 1..999).
+ * `bars`(P2-29)는 선택이다: 없거나 null이면 계속 울리는 계획(옛 앱)이고 결과에도 넣지 않는다 — 옛 앱끼리의 중계 모양이 그대로다.
+ * 있는데 범위 밖이면 계획 전체를 거부한다(정한 마디만 울리려던 것을 끝없이 울리게 바꿔 중계하지 않는다)
+ */
 export function parseMetronomeState(v: unknown): MetronomeState | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null
-  const { running, bpm, beatsPerBar, startUs } = v as Record<string, unknown>
+  const { running, bpm, beatsPerBar, startUs, bars } = v as Record<string, unknown>
   if (typeof running !== 'boolean') return null
   if (typeof bpm !== 'number' || !Number.isFinite(bpm) || bpm < 20 || bpm > 300) return null
   if (typeof beatsPerBar !== 'number' || !Number.isInteger(beatsPerBar) || beatsPerBar < 1 || beatsPerBar > 16) return null
   if (typeof startUs !== 'number' || !Number.isFinite(startUs) || startUs < 0 || startUs > Number.MAX_SAFE_INTEGER) return null
-  return { running, bpm, beatsPerBar, startUs }
+  if (bars === undefined || bars === null) return { running, bpm, beatsPerBar, startUs }
+  if (typeof bars !== 'number' || !Number.isInteger(bars) || bars < 1 || bars > METRONOME_MAX_BARS) return null
+  return { running, bpm, beatsPerBar, startUs, bars }
 }
 
 /** 이양으로 메트로놈을 껐다는 알림. 보낼 때마다 새 객체를 만든다(S2까지는 모듈 전역 공유 객체 — #89 리뷰 L). 내용은 같다 */

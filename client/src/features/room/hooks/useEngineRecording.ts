@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useRoomPerform, useRoomEngineStats } from '../state/roomHooks'
+import { useRoomPerform, useRoomEngineStats, useRoomMetronome } from '../state/roomHooks'
 import { pickRecordStats } from '../state/engineStatsPicks'
 import {
   engineRecordFolder,
@@ -10,9 +10,29 @@ import {
   engineErrorMessage,
 } from '../../../native/engineApi'
 import type { RecordFormat, RecordStats } from '../../../native/engineApi'
-import { buildRecordOptions, isRecordFormat, recordStatusLine, recordSummaryLine, recordWarning, trackNameMap } from '../../../native/recordLogic'
+import {
+  buildRecordOptions,
+  isRecordFormat,
+  parseCountInPrefs,
+  recordStatusLine,
+  recordSummaryLine,
+  recordWarning,
+  trackNameMap,
+  COUNT_IN_MAX_BARS,
+  type CountInPrefs,
+} from '../../../native/recordLogic'
+import { DEFAULT_METRONOME_BEATS, DEFAULT_METRONOME_BPM, countInRecordDelayMs } from '../../../native/metronomeLogic'
 
 const FORMAT_KEY = 'band.recordFormat'
+const COUNT_IN_KEY = 'band.recordCountIn'
+
+function loadCountIn(): CountInPrefs {
+  try {
+    return parseCountInPrefs(localStorage.getItem(COUNT_IN_KEY))
+  } catch {
+    return parseCountInPrefs(null)
+  }
+}
 
 function loadFormat(): RecordFormat {
   try {
@@ -33,9 +53,14 @@ export interface RecordingPeer {
 /**
  * 합주 녹음(P2-4, 데스크톱 앱 연주자) 조작 상태. 엔진이 트랙별 WAV/FLAC(내 입력, 연주자별, 선택: 믹스)을 저장 폴더에 쓴다.
  * 상태(시간·용량·트랙 수·버림)는 엔진 통계(`EngineStats.recording`)에서 읽는다. 메트로놈 클릭은 녹음되지 않는다.
+ *
+ * 녹음 전 카운트인(P2-29 ②): **방장**이 켜 두고 녹음 버튼을 누르면 메트로놈(하나뿐인 공유 메트로놈, 빠르기·박자는 메트로놈 칸의 값)을
+ * 카운트인 마디만큼 울린 뒤 녹음을 시작한다 — 카운트인은 모든 연주자에게 들린다. "녹음 중에도 클릭"이면 계속 울리고 녹음을 멈출 때
+ * 같이 멈춘다. 방장이 아닌 연주자는 이 설정이 없고, 누르면 메트로놈을 건드리지 않고 바로 자기 PC에 녹음한다.
  */
-export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | null | undefined) {
+export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | null | undefined, isHost = false) {
   const { isPerforming } = useRoomPerform()
+  const { metronome, metronomeDraft, setHostMetronome } = useRoomMetronome()
   // 녹음 통계만 구독: 녹음하지 않을 때(null)는 통계 틱에 다시 그리지 않는다
   const polled = useRoomEngineStats(pickRecordStats)
   // 시작 응답(다음 통계 폴링 전까지 녹음 중으로 보이게)과 내가 정지한 세션 폴더(정지 전에 출발한 폴링 응답이
@@ -56,6 +81,33 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
   // 내가 정지하지 않았는데 녹음이 사라지면(엔진 정지·장치 분리) 엔진이 이미 마무리했다
   const lastFolderRef = useRef<string | null>(null)
   const stoppingRef = useRef(false)
+  // 카운트인(방장): 설정, 세는 중인지, 녹음 시작 타이머, 이 녹음이 메트로놈을 켰는지(멈출 때 같이 끈다)
+  const [countIn, setCountInState] = useState<CountInPrefs>(loadCountIn)
+  const [countingIn, setCountingIn] = useState(false)
+  const countInTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const startedMetronomeRef = useRef(false)
+  const countInOn = isHost && countIn.enabled
+  // 메트로놈 칸에서 고른 값(켜져 있으면 방의 값과 같다). 칸을 한 번도 안 건드렸으면 기본값
+  const tempo = { bpm: metronomeDraft?.bpm ?? metronome?.bpm ?? DEFAULT_METRONOME_BPM, beats: metronomeDraft?.beats ?? metronome?.beatsPerBar ?? DEFAULT_METRONOME_BEATS }
+  const hostingMetronome = metronome?.running === true && metronome.leaderId === null
+
+  const clearCountInTimer = () => {
+    if (countInTimerRef.current) clearTimeout(countInTimerRef.current)
+    countInTimerRef.current = null
+  }
+  useEffect(() => clearCountInTimer, [])
+  // 내가 켠 메트로놈이 끝났으면(정한 마디를 다 울림·정지) 더는 이 녹음의 것이 아니다 — 뒤에 방장이 따로 켠 메트로놈을 녹음 정지가 끄지 않게
+  useEffect(() => {
+    if (!hostingMetronome) startedMetronomeRef.current = false
+  }, [hostingMetronome])
+  // 세는 중에 엔진이 꺼지면(연주 중단·장치 문제) 녹음을 시작하지 않는다: 화면은 바로, 타이머는 효과에서 지운다
+  if (countingIn && !isPerforming) setCountingIn(false)
+  useEffect(() => {
+    if (isPerforming) return
+    if (countInTimerRef.current) clearTimeout(countInTimerRef.current)
+    countInTimerRef.current = null
+    startedMetronomeRef.current = false
+  }, [isPerforming])
 
   useEffect(() => {
     engineRecordFolder().then(setFolder).catch(() => setFolder(null))
@@ -90,6 +142,36 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
     lastFolderRef.current = null
   }, [rec])
 
+  /** 카운트인을 건 뒤 녹음: 메트로놈을 켜고(모두에게 들린다) 카운트인이 끝나는 박 바로 앞에서 녹음을 시작한다 */
+  const startWithCountIn = async () => {
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    // "녹음 중에도 클릭"이면 계속 울리는 계획, 아니면 카운트인 마디만 울리고 멈추는 계획
+    const ok = await setHostMetronome(true, tempo.bpm, tempo.beats, countIn.clickDuring ? null : countIn.bars).catch(() => false)
+    setBusy(false)
+    if (!ok) {
+      setError('카운트인(메트로놈)을 시작하지 못해 녹음하지 않았습니다.')
+      return
+    }
+    startedMetronomeRef.current = true
+    setCountingIn(true)
+    clearCountInTimer()
+    countInTimerRef.current = setTimeout(() => {
+      countInTimerRef.current = null
+      setCountingIn(false)
+      void start()
+    }, countInRecordDelayMs(tempo.bpm, tempo.beats, countIn.bars))
+  }
+
+  /** 세는 중에 버튼을 다시 누름: 녹음하지 않고 카운트인 메트로놈도 끈다 */
+  const cancelCountIn = () => {
+    clearCountInTimer()
+    setCountingIn(false)
+    if (startedMetronomeRef.current) void setHostMetronome(false, tempo.bpm, tempo.beats).catch(() => false)
+    startedMetronomeRef.current = false
+  }
+
   const start = async () => {
     setBusy(true)
     setError(null)
@@ -101,9 +183,16 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
       sentNamesRef.current = namesKey // 시작 옵션에 이미 넣었다
     } catch (e) {
       setError(`녹음을 시작할 수 없습니다: ${engineErrorMessage(e)}`)
+      stopOwnMetronome()
     } finally {
       setBusy(false)
     }
+  }
+
+  /** 이 녹음의 카운트인이 켠 메트로놈이 아직 울리고 있으면("녹음 중에도 클릭") 끈다. 정한 마디만 울린 계획은 이미 스스로 끝났다 */
+  const stopOwnMetronome = () => {
+    if (startedMetronomeRef.current) void setHostMetronome(false, tempo.bpm, tempo.beats).catch(() => false)
+    startedMetronomeRef.current = false
   }
 
   const stop = async () => {
@@ -125,6 +214,17 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
       lastFolderRef.current = null
       stoppingRef.current = false
       setBusy(false)
+      stopOwnMetronome()
+    }
+  }
+
+  const setCountIn = (patch: Partial<CountInPrefs>) => {
+    const next = { ...countIn, ...patch }
+    setCountInState(next)
+    try {
+      localStorage.setItem(COUNT_IN_KEY, JSON.stringify(next))
+    } catch {
+      // 저장 못 해도 이번 선택은 쓴다
     }
   }
 
@@ -155,12 +255,26 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
     recording,
     /** 녹음 중이면 "1:05 · 37.0 MB · 3트랙" */
     statusLine: rec ? recordStatusLine(rec) : null,
-    /** 시작할 수 있는가(엔진이 켜져 있어야 한다). 정지는 언제나 */
-    canToggle: !busy && (recording || isPerforming),
+    /** 시작할 수 있는가(엔진이 켜져 있어야 한다). 정지·카운트인 취소는 언제나 */
+    canToggle: !busy && (recording || countingIn || isPerforming),
     engineOff: !isPerforming,
-    toggle: () => void (recording ? stop() : start()),
-    /** 녹음 중·처리 중에는 옵션을 바꿀 수 없다 */
-    optionsLocked: recording || busy,
+    toggle: () => {
+      if (recording) void stop()
+      else if (countingIn) cancelCountIn()
+      else if (countInOn) void startWithCountIn()
+      else void start()
+    },
+    /** 녹음 중·카운트인 중·처리 중에는 옵션을 바꿀 수 없다 */
+    optionsLocked: recording || countingIn || busy,
+    /** 카운트인 설정은 방장에게만 보인다(다른 연주자는 누르면 바로 자기 PC에 녹음) */
+    canCountIn: isHost,
+    countIn,
+    setCountIn,
+    countInMaxBars: COUNT_IN_MAX_BARS,
+    /** 카운트인을 세는 중(녹음 시작 전) */
+    countingIn,
+    /** 세는 중이면 "카운트인 2마디 · 92 BPM 4/4" */
+    countInLine: countingIn ? `카운트인 ${countIn.bars}마디 · ${tempo.bpm} BPM ${tempo.beats}/4` : null,
     includeMix,
     setIncludeMix,
     format: rec?.format ?? format,

@@ -10,7 +10,7 @@ import type { Page } from '@playwright/test'
 import type { DeviceInfo, EngineStats, PeerStats } from '../src/native/engineApi'
 import { ALICE, BOB, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
 import type { MockBackend } from './mocks'
-import { installFakeTauri } from './mocks/tauri'
+import { installFakeTauri, setTauriResponse, tauriCallArgs } from './mocks/tauri'
 import { expect, test } from './test'
 
 const SHOT = { maxDiffPixelRatio: 0.001 } as const
@@ -295,6 +295,93 @@ test.describe('동작 (가짜 Tauri)', () => {
     await strip.getByRole('button', { name: '음소거' }).click()
     await expect(strip.getByRole('button', { name: '음소거', pressed: true })).toBeVisible()
     await expect(strip.getByRole('slider', { name: `${remote.nickname} 음량` })).toBeDisabled()
+  })
+
+  test('방장: 메트로놈을 정한 마디만 울리게 켜면 엔진과 방에 마디 수가 간다 (P2-29)', async ({ page, mock }) => {
+    await installFakeTauri(page, { ...ENGINE, engine_set_metronome: { running: true, bpm: 120, beatsPerBar: 4, startUs: 5_000_000, refPeerId: null, bars: 2 } })
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [remote] })
+    await enterRoom(page, mock, ALICE)
+    await startPerforming(page, mock)
+    const metronome = page.getByRole('region', { name: '공유 메트로놈' })
+    // 기본은 계속 울림: 마디 수 칸이 없다
+    await expect(metronome.getByRole('checkbox', { name: '정한 마디만 울리기' })).not.toBeChecked()
+    await expect(metronome.getByRole('spinbutton', { name: '울릴 마디 수' })).toHaveCount(0)
+    await metronome.getByText('정한 마디만 울리기').click()
+    const bars = metronome.getByRole('spinbutton', { name: '울릴 마디 수' })
+    await expect(bars).toHaveValue('1')
+    await bars.fill('2')
+    await metronome.getByRole('button', { name: '메트로놈 시작' }).click()
+    await expect.poll(() => mock.signaling.messages('metronome').length).toBe(1)
+    expect(await tauriCallArgs(page, 'engine_set_metronome')).toEqual([{ metronome: { running: true, bpm: 120, beatsPerBar: 4, bars: 2 } }])
+    expect(mock.signaling.messages('metronome')[0]).toMatchObject({ state: { running: true, bpm: 120, beatsPerBar: 4, startUs: 5_000_000, bars: 2 } })
+    await expect(metronome.getByText('BPM, 4/4, 2마디만')).toBeVisible()
+    // 정한 마디를 다 울리면(시작 여유 1초 + 8박 − 반 박 = 4.75초 뒤) 스스로 정지를 알리고 화면도 멈춘다
+    await expect.poll(() => mock.signaling.messages('metronome').length, { timeout: 10_000 }).toBe(2)
+    // (가짜 엔진은 늘 같은 계획을 돌려주므로 정지인지는 엔진에 넘긴 설정으로 본다 — 정지는 bars 없는 옛 모양)
+    expect((await tauriCallArgs(page, 'engine_set_metronome'))[1]).toEqual({ metronome: { running: false, bpm: 120, beatsPerBar: 4 } })
+    await expect(metronome.getByRole('button', { name: '메트로놈 시작' })).toBeVisible()
+  })
+
+  test('방장: 녹음 전 카운트인을 켜면 1마디를 세고 녹음을 시작하고, 세는 중에는 취소할 수 있다 (P2-29)', async ({ page, mock }) => {
+    const recording = { folder: 'C:\\Music\\Band Recordings\\s', format: 'wav24', sampleRate: 48000, durationSec: 0, bytes: 0, tracks: 2, droppedFrames: 0, error: null }
+    await installFakeTauri(page, {
+      ...ENGINE,
+      engine_record_folder: 'C:\\Music\\Band Recordings',
+      engine_record_start: recording,
+      // 300BPM 4/4: 카운트인 1마디 뒤 녹음 시작까지 1.7초(시작 여유 1초 + 4박 × 0.2초 − 앞머리 0.1초)
+      engine_set_metronome: { running: true, bpm: 300, beatsPerBar: 4, startUs: 5_000_000, refPeerId: null, bars: 1 },
+    })
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [remote] })
+    await enterRoom(page, mock, ALICE)
+    await startPerforming(page, mock)
+    const metronome = page.getByRole('region', { name: '공유 메트로놈' })
+    await metronome.getByRole('spinbutton', { name: '빠르기(BPM)' }).fill('300')
+
+    const countIn = page.getByRole('group', { name: '녹음 전 카운트인' })
+    await expect(countIn.getByRole('checkbox', { name: '녹음 전 카운트인' })).not.toBeChecked()
+    await countIn.getByText('녹음 전 카운트인').click()
+    await expect(countIn.getByRole('spinbutton', { name: '카운트인 마디 수' })).toHaveValue('1')
+    await expect(countIn.getByRole('checkbox', { name: '녹음 중에도 클릭' })).not.toBeChecked()
+
+    // 세는 중 취소: 메트로놈을 끄고 녹음하지 않는다
+    await page.getByRole('button', { name: '멀티트랙 녹음' }).click()
+    await page.getByRole('button', { name: '카운트인 취소' }).click()
+    await expect(page.getByRole('button', { name: '멀티트랙 녹음' })).toBeVisible()
+    await expect.poll(() => mock.signaling.messages('metronome').length).toBe(2)
+    expect((await tauriCallArgs(page, 'engine_set_metronome'))[1]).toEqual({ metronome: { running: false, bpm: 300, beatsPerBar: 4 } })
+    await page.waitForTimeout(2200)
+    expect(await tauriCallArgs(page, 'engine_record_start')).toHaveLength(0)
+
+    // 다시: 메트로놈 칸의 빠르기·박자로 1마디만 울리는 계획 → 끝나기 직전에 녹음 시작
+    await page.getByRole('button', { name: '멀티트랙 녹음' }).click()
+    await expect(page.getByRole('status').filter({ hasText: '카운트인 1마디' })).toBeVisible()
+    expect(await tauriCallArgs(page, 'engine_record_start')).toHaveLength(0)
+    await expect.poll(() => tauriCallArgs(page, 'engine_record_start').then((calls) => calls.length)).toBe(1)
+    await setTauriResponse(page, 'engine_stats', { ...stats, recording })
+    await expect(page.getByRole('button', { name: '녹음 정지' })).toBeVisible()
+    const configs = (await tauriCallArgs(page, 'engine_set_metronome')) as { metronome: Record<string, unknown> }[]
+    expect(configs.filter((c) => c.metronome.running).map((c) => c.metronome)).toEqual([
+      { running: true, bpm: 300, beatsPerBar: 4, bars: 1 },
+      { running: true, bpm: 300, beatsPerBar: 4, bars: 1 },
+    ])
+    expect(mock.signaling.messages('metronome')[2]).toMatchObject({ state: { running: true, bpm: 300, beatsPerBar: 4, bars: 1 } })
+  })
+
+  test('방장이 아닌 연주자: 카운트인·마디 수 설정이 없고, 녹음은 메트로놈을 건드리지 않고 바로 시작한다 (P2-29)', async ({ page, mock }) => {
+    const recording = { folder: 'C:\\Music\\Band Recordings\\s', format: 'wav24', sampleRate: 48000, durationSec: 0, bytes: 0, tracks: 2, droppedFrames: 0, error: null }
+    await installFakeTauri(page, { ...ENGINE, engine_record_folder: 'C:\\Music\\Band Recordings', engine_record_start: recording })
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [remote] })
+    await enterRoom(page, mock)
+    await startPerforming(page, mock)
+    await expect(page.getByRole('region', { name: '공유 메트로놈' })).toBeVisible()
+    await expect(page.getByRole('checkbox', { name: '정한 마디만 울리기' })).toHaveCount(0)
+    await expect(page.getByRole('group', { name: '녹음 전 카운트인' })).toHaveCount(0)
+    await setTauriResponse(page, 'engine_stats', { ...stats, recording })
+    await page.getByRole('button', { name: '멀티트랙 녹음' }).click()
+    await expect(page.getByRole('button', { name: '녹음 정지' })).toBeVisible()
+    expect(await tauriCallArgs(page, 'engine_record_start')).toHaveLength(1)
+    expect(await tauriCallArgs(page, 'engine_set_metronome')).toHaveLength(0)
+    expect(mock.signaling.messages('metronome')).toHaveLength(0)
   })
 
   test('앱에서 관람 중에도 채팅을 주고받는다', async ({ page, mock }) => {

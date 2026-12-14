@@ -517,7 +517,7 @@ export interface RecordMarkersFile {
 }
 
 /**
- * 공유 메트로놈 계획(P2-3, 설계 1.4절). 방장은 refPeerId 없이 부르고(startUs를 비우면 지금 + 300ms),
+ * 공유 메트로놈 계획(P2-3, 설계 1.4절). 방장은 refPeerId 없이 부르고(startUs를 비우면 지금 + 1초),
  * 다른 연주자는 방장 엔진 peerId와 방장이 알린 startUs로 부른다. startUs는 기준 엔진 시계(µs).
  */
 export interface MetronomeConfig {
@@ -528,6 +528,8 @@ export interface MetronomeConfig {
   beatsPerBar: number
   startUs?: number | null
   refPeerId?: string | null
+  /** 울릴 마디 수(1..999, P2-29). 박 0부터 그 마디만 울리고 멈춘다. 없으면 계속 울린다 */
+  bars?: number | null
 }
 
 /** `engine_set_metronome`이 적용한 계획. 방장은 이 값을 방에 알린다. */
@@ -537,9 +539,13 @@ export interface MetronomePlan {
   beatsPerBar: number
   startUs: number
   refPeerId: string | null
+  /** 울릴 마디 수. 제한이 없으면 계획에는 없고(옛 모양 그대로) 통계에는 null */
+  bars?: number | null
 }
 
 export interface MetronomeStats extends MetronomePlan {
+  /** 마디 수 제한이 있는 계획의 박을 다 울렸다(늦게 받아 남은 박이 없을 때도). 옛 엔진이면 없음 */
+  finished?: boolean
   /** 시간축이 잡힘(방장이거나 기준 피어 시계 표본 있음). false면 클릭을 내지 않는다 */
   synced: boolean
   /** 기준 피어 시계 − 내 시계(ms). 방장이면 0 */

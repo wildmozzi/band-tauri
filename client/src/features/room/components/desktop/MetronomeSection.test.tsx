@@ -101,3 +101,61 @@ describe('MetronomeSection 조작 권한', () => {
     expect(room.setMetronomeVolume).toHaveBeenLastCalledWith(0.7, true)
   })
 })
+
+describe('MetronomeSection 정한 마디만 울리기 (P2-29)', () => {
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+    room.metronome = null
+  })
+
+  it('끄면(기본) 계속 울리고, 켜면 기본 1마디 — 고친 마디 수로 시작한다', async () => {
+    room.engineStats = null
+    render(<MetronomeSection isHost />)
+    // 누른 뒤 처리 중(버튼 잠김)이 풀릴 때까지 기다린다
+    const pressStart = async () => {
+      const button = screen.getByRole('button', { name: '메트로놈 시작' }) as HTMLButtonElement
+      fireEvent.click(button)
+      await vi.waitFor(() => expect(button.disabled).toBe(false))
+    }
+    const limit = screen.getByRole('checkbox', { name: '정한 마디만 울리기' }) as HTMLInputElement
+    expect(limit.checked).toBe(false)
+    expect(screen.queryByRole('spinbutton', { name: '울릴 마디 수' })).toBeNull()
+    await pressStart()
+    expect(room.setHostMetronome).toHaveBeenLastCalledWith(true, 120, 4)
+
+    fireEvent.click(limit)
+    const bars = screen.getByRole('spinbutton', { name: '울릴 마디 수' }) as HTMLInputElement
+    expect(bars.value).toBe('1')
+    await pressStart()
+    expect(room.setHostMetronome).toHaveBeenLastCalledWith(true, 120, 4, 1)
+    fireEvent.change(bars, { target: { value: '4' } })
+    await pressStart()
+    expect(room.setHostMetronome).toHaveBeenLastCalledWith(true, 120, 4, 4)
+    // 비우면 마지막 값으로 돌아간다(끝없이 울리게 하려면 체크를 끈다)
+    fireEvent.change(bars, { target: { value: '' } })
+    fireEvent.blur(bars)
+    expect(bars.value).toBe('4')
+    fireEvent.click(limit)
+    await pressStart()
+    expect(room.setHostMetronome).toHaveBeenLastCalledWith(true, 120, 4)
+  })
+
+  it('정한 마디만 울리는 중이면 마디 수를 보이고(따르는 쪽도), 방장 칸은 그 값을 따른다', () => {
+    room.engineStats = null
+    room.metronome = { running: true, bpm: 92, beatsPerBar: 3, leaderId: 'h', bars: 2 } as never
+    render(<MetronomeSection isHost={false} />)
+    expect(screen.getByText('BPM, 3/4, 2마디만')).toBeTruthy()
+    expect(screen.queryByRole('checkbox', { name: '정한 마디만 울리기' })).toBeNull()
+    cleanup()
+    room.metronome = { running: true, bpm: 92, beatsPerBar: 3, leaderId: null, bars: 2 } as never
+    render(<MetronomeSection isHost />)
+    expect((screen.getByRole('checkbox', { name: '정한 마디만 울리기' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('spinbutton', { name: '울릴 마디 수' }) as HTMLInputElement).value).toBe('2')
+    // 값을 고치면 "적용"이 뜨고 새 마디 수로 다시 시작한다
+    expect(screen.queryByRole('button', { name: '적용' })).toBeNull()
+    fireEvent.change(screen.getByRole('spinbutton', { name: '울릴 마디 수' }), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: '적용' }))
+    expect(room.setHostMetronome).toHaveBeenLastCalledWith(true, 92, 3, 3)
+  })
+})

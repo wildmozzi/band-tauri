@@ -5,7 +5,9 @@ import {
   formatBytes,
   formatRecordTime,
   isRecordFormat,
+  parseCountInPrefs,
   recordSessionName,
+  DEFAULT_COUNT_IN,
   recordStatusLine,
   recordSummaryLine,
   recordWarning,
@@ -21,6 +23,21 @@ const stats: RecordStats = {
   droppedFrames: 0,
   error: null,
 }
+
+describe('녹음 전 카운트인 설정 (P2-29)', () => {
+  it('기본은 끔 · 1마디 · 녹음 중 클릭 끔', () => {
+    expect(DEFAULT_COUNT_IN).toEqual({ enabled: false, bars: 1, clickDuring: false })
+    expect(parseCountInPrefs(null)).toEqual(DEFAULT_COUNT_IN)
+  })
+
+  it('저장값을 읽고, 깨졌거나 범위 밖인 칸은 기본값으로', () => {
+    expect(parseCountInPrefs(JSON.stringify({ enabled: true, bars: 4, clickDuring: true }))).toEqual({ enabled: true, bars: 4, clickDuring: true })
+    expect(parseCountInPrefs(JSON.stringify({ enabled: 'yes', bars: 0, clickDuring: 1 }))).toEqual(DEFAULT_COUNT_IN)
+    expect(parseCountInPrefs(JSON.stringify({ enabled: true, bars: 17 }))).toEqual({ enabled: true, bars: 1, clickDuring: false })
+    expect(parseCountInPrefs('{깨짐')).toEqual(DEFAULT_COUNT_IN)
+    expect(parseCountInPrefs('[1]')).toEqual(DEFAULT_COUNT_IN)
+  })
+})
 
 describe('recordLogic', () => {
   it('formatBytes', () => {

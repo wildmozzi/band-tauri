@@ -24,11 +24,13 @@ pub(super) struct MetronomeStage {
     plan: (u64, MetronomePlan),
     stats_at: u64,
     stats_gen: u64,
+    /// 마지막 보고에 실은 `finished`(바뀌면 0.1초를 기다리지 않고 바로 알린다 — 앱이 "끝남"을 늦지 않게 본다).
+    stats_finished: bool,
 }
 
 impl MetronomeStage {
     pub(super) fn new(rt: MetronomeRt) -> Self {
-        Self { rt, beats: BeatScheduler::new(), plan: (0, MetronomePlan::default()), stats_at: 0, stats_gen: 0 }
+        Self { rt, beats: BeatScheduler::new(), plan: (0, MetronomePlan::default()), stats_at: 0, stats_gen: 0, stats_finished: false }
     }
 
     /// 반복마다, `FeedTiming`을 만든 뒤·피어 공급 앞. `peers` = 피어 표 복사본(네트워크가 없으면 None).
@@ -71,9 +73,11 @@ impl MetronomeStage {
         let extra_out_us = hidden.map_or(0.0, |h| h.0);
         let clock = OutClock { dev_now_us: t.dev_now_us as f64, played: t.played, rate, burst: t.out_burst as u64, extra_out_us };
         let beat = self.beats.tick(gen, plan, offset, &clock, self.rt.click());
-        if t.wall_us.saturating_sub(self.stats_at) >= 100_000 || gen != self.stats_gen {
+        let finished = self.beats.finished();
+        if t.wall_us.saturating_sub(self.stats_at) >= 100_000 || gen != self.stats_gen || finished != self.stats_finished {
             self.stats_at = t.wall_us;
             self.stats_gen = gen;
+            self.stats_finished = finished;
             let report = MetroReport {
                 applied_gen: gen,
                 running: plan.running,
@@ -81,6 +85,8 @@ impl MetronomeStage {
                 bpm: plan.bpm,
                 beats_per_bar: plan.beats_per_bar,
                 start_us: plan.start_us,
+                bars: plan.bars,
+                finished,
                 clock_offset_ms: offset.map(|o| o / 1000.0),
                 clock_rtt_ms: est.map(|e| e.rtt_us / 1000.0),
                 drift_ppm: est.map(|e| e.drift_ppm),

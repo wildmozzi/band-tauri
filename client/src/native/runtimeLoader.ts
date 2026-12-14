@@ -103,7 +103,7 @@ export class DeferredPerformSession implements PerformSessionApi {
   welcome(clientId: string, resumed: boolean): Promise<void> { return this.current.welcome(clientId, resumed) }
   setPeerGain(peerId: string, gain: number, muted: boolean, pan?: number): void { this.current.setPeerGain(peerId, gain, muted, pan) }
   setInputMuted(muted: boolean): void { this.current.setInputMuted(muted) }
-  setHostMetronome(running: boolean, bpm: number, beatsPerBar: number): Promise<boolean> { return this.current.setHostMetronome(running, bpm, beatsPerBar) }
+  setHostMetronome(running: boolean, bpm: number, beatsPerBar: number, bars?: number | null): Promise<boolean> { return this.current.setHostMetronome(running, bpm, beatsPerBar, bars) }
   pollStats(): Promise<void> { return this.current.pollStats() }
   dispose(): void { this.current.dispose() }
 }

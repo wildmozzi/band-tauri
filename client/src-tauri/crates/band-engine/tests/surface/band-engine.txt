@@ -161,10 +161,12 @@ engine/metronome/mod.rs	use	OutClock
 engine/metronome/mod.rs	use	OutputLatencySource
 engine/metronome/mod.rs	use	measured_hidden_out_us
 engine/metronome/plan.rs	enum	OutputLatencySource
+engine/metronome/plan.rs	field	bars
 engine/metronome/plan.rs	field	beats_per_bar
 engine/metronome/plan.rs	field	bpm
 engine/metronome/plan.rs	field	clicks
 engine/metronome/plan.rs	field	clock_offset_ms
+engine/metronome/plan.rs	field	finished
 engine/metronome/plan.rs	field	late_clicks
 engine/metronome/plan.rs	field	output_latency_ms
 engine/metronome/plan.rs	field	output_latency_source
@@ -178,6 +180,7 @@ engine/metronome/plan.rs	struct	MetronomeConfig
 engine/metronome/plan.rs	struct	MetronomePlan
 engine/metronome/plan.rs	struct	MetronomeStats
 engine/metronome/sched.rs	field	applied_gen
+engine/metronome/sched.rs	field	bars
 engine/metronome/sched.rs	field	beat
 engine/metronome/sched.rs	field	beats_per_bar
 engine/metronome/sched.rs	field	bpm
@@ -188,6 +191,7 @@ engine/metronome/sched.rs	field	clock_rtt_ms
 engine/metronome/sched.rs	field	dev_now_us
 engine/metronome/sched.rs	field	drift_ppm
 engine/metronome/sched.rs	field	extra_out_us
+engine/metronome/sched.rs	field	finished
 engine/metronome/sched.rs	field	output_latency_ms
 engine/metronome/sched.rs	field	output_latency_source
 engine/metronome/sched.rs	field	played
@@ -196,6 +200,7 @@ engine/metronome/sched.rs	field	ref_clock_unsupported
 engine/metronome/sched.rs	field	running
 engine/metronome/sched.rs	field	start_us
 engine/metronome/sched.rs	field	synced
+engine/metronome/sched.rs	method	finished
 engine/metronome/sched.rs	method	new
 engine/metronome/sched.rs	method	pair
 engine/metronome/sched.rs	method	publish
