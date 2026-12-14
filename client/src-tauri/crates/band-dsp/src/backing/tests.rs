@@ -839,7 +839,7 @@ fn encoder_output_decodes_in_place() {
 /// 비트 단위 일치는 요구하지 않는다(pre-roll은 디코더 상태를 수렴시킬 뿐이다).
 ///
 /// 실측(2026-12-15, 이 fixture들의 seek 137~338회 가운데 최악, 첫 20 ms RMS / 그 뒤 RMS / 최대 절대 오차):
-/// pre-roll 80 ms −31.7 dBFS / −44.1 dBFS / 0.071 — 한도 밖. 160 ms −52.2 / −65.1 / 0.0063. **240 ms −75.4 / −88.8 / 0.00036.**
+/// pre-roll 80 ms −31.7 dBFS / −44.1 dBFS / 0.071(`app-stereo` 하나만 잼) — 한도 밖. 160 ms −52.2 / −65.1 / 0.0063. **240 ms −75.4 / −88.8 / 0.00036.**
 /// 320 ms −100.5 / −114.0 / 0.00002. 80 ms마다 약 24 dB씩 준다(CELT 밴드 에너지 예측이 20 ms 프레임마다 절반씩 수렴).
 #[test]
 fn seek_matches_sequential_decode() {
