@@ -34,6 +34,8 @@ pub struct MetroReport {
     pub synced: bool,
     pub bpm: f64,
     pub beats_per_bar: u32,
+    /// 박 단위(4 또는 8, P2-31 ③). 0이면(한 번도 내기 전) 4로 본다.
+    pub beat_unit: u32,
     pub start_us: f64,
     /// 울릴 마디 수(P2-29 ①). `None` = 계속 울림.
     pub bars: Option<u32>,
@@ -52,7 +54,7 @@ pub struct MetroReport {
 /// `MetroReport` 칸 수.
 const REPORT_WORDS: usize = 11;
 
-// 칸 1의 비트: 아래 32비트 = 플래그, 위 32비트 = `beats_per_bar`.
+// 칸 1의 비트: 아래 32비트 = 플래그, 위 32비트 = `beats_per_bar`. 칸 10: 아래 32비트 = `bars`(0 = 없음), 위 32비트 = `beat_unit`.
 const F_RUNNING: u64 = 1 << 0;
 const F_SYNCED: u64 = 1 << 1;
 const F_UNSUPPORTED: u64 = 1 << 2;
@@ -98,7 +100,7 @@ impl MetroReport {
             f(self.output_latency_ms),
             f(self.clock_extrapolation_ms),
             // 0 = 제한 없음(유효한 마디 수는 1 이상)
-            self.bars.unwrap_or(0) as u64,
+            self.bars.unwrap_or(0) as u64 | (self.beat_unit as u64) << 32,
         ]
     }
 
@@ -113,7 +115,8 @@ impl MetroReport {
             bpm: f64::from_bits(w[2]),
             beats_per_bar: (fl >> 32) as u32,
             start_us: f64::from_bits(w[3]),
-            bars: (w[10] != 0).then_some(w[10] as u32),
+            bars: (w[10] as u32 != 0).then_some(w[10] as u32),
+            beat_unit: (w[10] >> 32) as u32,
             finished: on(F_FINISHED),
             clock_offset_ms: f(F_OFFSET, 4),
             clock_rtt_ms: f(F_RTT, 5),
@@ -248,6 +251,7 @@ impl MetronomeCtl {
             synced: r.synced,
             bpm: r.bpm,
             beats_per_bar: r.beats_per_bar,
+            beat_unit: if r.beat_unit == 0 { 4 } else { r.beat_unit },
             start_us: r.start_us,
             bars: r.bars,
             finished: r.finished,
@@ -299,6 +303,7 @@ impl MetronomeRt {
         m.beats_per_bar = src.beats_per_bar;
         m.start_us = src.start_us;
         m.bars = src.bars;
+        m.beat_unit = src.beat_unit;
         m.ref_peer_id.clone_from(&src.ref_peer_id); // `Arc` 참조 수(옛 값의 마지막 참조였다면 여기서 해제)
     }
 
@@ -373,8 +378,8 @@ pub struct BeatScheduler {
     /// 올려 둔 클릭을 새 자리에서 어긋나게 울리기로 하고 이미 `shifted`에 셌다(박마다 한 번).
     pending_shifted: bool,
     last_beat: Option<u64>,
-    /// 마지막으로 콜백이 가져간 클릭: (귀 시각(내 시계 µs), 강박). 세대가 바뀌어도 남는다(박 번호와 달리 시각은 계획과 무관).
-    last_click: Option<(f64, bool)>,
+    /// 마지막으로 콜백이 가져간 클릭: (귀 시각(내 시계 µs), 세기 `click::LEVEL_*`). 세대가 바뀌어도 남는다(박 번호와 달리 시각은 계획과 무관).
+    last_click: Option<(f64, u8)>,
     /// 마디 수 제한(`MetronomePlan::bars`)이 있는 계획에서 울릴 박이 더 없다(P2-29 ①).
     finished: bool,
 }
@@ -402,8 +407,8 @@ impl BeatScheduler {
         if numbered {
             self.last_beat = Some(k);
         }
-        let (frame, accent) = decode(raw);
-        self.last_click = Some((clock.ear_time_us(frame as f64), accent));
+        let (frame, level) = decode(raw);
+        self.last_click = Some((clock.ear_time_us(frame as f64), level));
     }
 
     /// 다음 클릭이 이 귀 시각(내 시계 µs)보다 앞이면 이중 클릭이다(마지막 클릭 + `MIN_GAP_S`).
@@ -443,25 +448,26 @@ impl BeatScheduler {
         }
     }
 
-    /// 세대가 바뀐 반복: 마지막 클릭이 새 계획의 박 k와 **같은 박**(새 자리에서 `MAX_SHIFT_S` 안, 새 박이 강박이면 클릭도 강박)이면 그 박은
+    /// 세대가 바뀐 반복: 마지막 클릭이 새 계획의 박 k와 **같은 박**(새 자리에서 `MAX_SHIFT_S` 안, 클릭 세기가 새 박의 세기 이상 —
+    /// 새 박이 강박이면 클릭도 강박)이면 그 박은
     /// 이미 울렸다(`last_beat = k`, 다시 울리지 않고 세지도 않음). 아니면 지난 박 번호는 없다. 시각만 가까운 새 계획의 다른 박
     /// (템포 변경·재시작의 새 박 0)은 같은 박이 아니다 — 마지막 클릭과 `MIN_GAP_S` 안이면 빼고 센다(#176 리뷰 H-1).
     fn match_last_click(&mut self, plan: &MetronomePlan, offset: f64) {
         self.last_beat = None;
-        let Some((t, accent)) = self.last_click else {
+        let Some((t, level)) = self.last_click else {
             return;
         };
         let period = plan.period_us();
         let k = ((t + offset - plan.start_us) / period).round();
         if k >= 0.0
             && (plan.start_us + k * period - offset - t).abs() <= MAX_SHIFT_S * 1e6
-            && (accent || !(k as u64).is_multiple_of(plan.beats_per_bar as u64))
+            && level >= plan.click_level(k as u64)
         {
             self.last_beat = Some(k as u64);
         }
     }
 
-    /// 올려 둔 박 `k`(아직 콜백이 가져가지 않음)를 지금 시계·계획의 자리 `new`(장치 프레임)와 강박 `want`로 맞춘다.
+    /// 올려 둔 박 `k`(아직 콜백이 가져가지 않음)를 지금 시계·계획의 자리 `new`(장치 프레임)와 세기 `want`로 맞춘다.
     /// 반환: 아직 올려 둔 박이 있다(없으면 호출자가 다음 박을 고른다).
     ///
     /// 가드(`OutClock::guard`) 너머로는 언제든 옮길 수 있다: 다음 콜백 2개가 가져가지 않는 구간이라, 콜백의 `load`와 CAS 사이에
@@ -473,8 +479,8 @@ impl BeatScheduler {
     /// - 어느 경우든 울릴 자리가 마지막 클릭과 `MIN_GAP_S` 안이면 거둔다(뺀 박, #176 리뷰 M-1 — 템포를 크게 내린 재전송의 플램).
     ///
     /// 새 자리에서 `SHIFT_COUNT_S` 넘게 어긋나게 울리기로 한 박은 박마다 한 번 `shifted`로 센다(#176 리뷰 M-3).
-    fn follow(&mut self, k: u64, raw: u64, new: f64, want: bool, clock: &OutClock, sh: &ClickShared) -> bool {
-        let (frame, accent) = decode(raw);
+    fn follow(&mut self, k: u64, raw: u64, new: f64, want: u8, clock: &OutClock, sh: &ClickShared) -> bool {
+        let (frame, level) = decode(raw);
         let old = frame as f64;
         let guard = clock.guard();
         let max_shift = clock.rate * MAX_SHIFT_S;
@@ -488,7 +494,7 @@ impl BeatScheduler {
             }
         } else if old - new > max_shift {
             NO_CLICK
-        } else if want != accent && old >= clock.played as f64 + 2.0 * clock.burst as f64 {
+        } else if want != level && old >= clock.played as f64 + 2.0 * clock.burst as f64 {
             encode(frame, want)
         } else {
             raw
@@ -540,7 +546,6 @@ impl BeatScheduler {
             }
         }
         let period = plan.period_us();
-        let bpb = plan.beats_per_bar as u64;
         // 마디 수 제한(P2-29 ①): 박 번호가 이 이상이면 이 계획에 없는 박이다.
         let limit = plan.beat_limit();
         let beat_frame = |k: u64| clock.frame_for(plan.start_us + k as f64 * period - offset).round();
@@ -574,7 +579,7 @@ impl BeatScheduler {
             }
         }
         if let Some((k, raw)) = self.pending {
-            if self.follow(k, raw, beat_frame(k), k.is_multiple_of(bpb), clock, sh) {
+            if self.follow(k, raw, beat_frame(k), plan.click_level(k), clock, sh) {
                 return Some(k);
             }
         }
@@ -596,7 +601,7 @@ impl BeatScheduler {
             }
             k += 1;
         };
-        let v = encode(f as u64, k.is_multiple_of(bpb));
+        let v = encode(f as u64, plan.click_level(k));
         if sh.next.compare_exchange(NO_CLICK, v, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
             self.pending = Some((k, v));
             self.pending_shifted = false;
@@ -610,13 +615,24 @@ impl BeatScheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::metronome::plan::{LEVEL_DOWNBEAT, LEVEL_GROUP, LEVEL_NORMAL};
+
+    /// 시험은 대부분 강박/약박만 본다: 세기를 불리언(마디 첫 박인가)으로 읽고 쓰는 판(P2-31 전 모양).
+    fn encode(frame: u64, accent: bool) -> u64 {
+        super::encode(frame, if accent { LEVEL_DOWNBEAT } else { LEVEL_NORMAL })
+    }
+
+    fn decode(v: u64) -> (u64, bool) {
+        let (f, l) = super::decode(v);
+        (f, l == LEVEL_DOWNBEAT)
+    }
 
     fn clock(played: u64) -> OutClock {
         OutClock { dev_now_us: played as f64 / 48_000.0 * 1e6 + 10_000.0, played, rate: 48_000.0, burst: 128, extra_out_us: 0.0 }
     }
 
     fn plan(bpm: f64, start: f64) -> MetronomePlan {
-        MetronomePlan { running: true, bpm, beats_per_bar: 4, start_us: start, bars: None, ref_peer_id: None }
+        MetronomePlan { running: true, bpm, beats_per_bar: 4, start_us: start, bars: None, beat_unit: 4, ref_peer_id: None }
     }
 
     #[test]
@@ -640,6 +656,27 @@ mod tests {
         stopped.running = false;
         assert_eq!(s.tick(1, &stopped, Some(0.0), &c, &sh), None);
         assert_eq!(sh.next.load(Ordering::Relaxed), NO_CLICK);
+    }
+
+    /// P2-31 ③: 6/8은 박 단위 8의 클릭 6개(BPM = 8분음표 빠르기), 1박은 강박·4박은 묶음 첫 박.
+    #[test]
+    fn six_eight_publishes_group_accent_on_four() {
+        let sh = ClickShared::default();
+        let mut s = BeatScheduler::new();
+        let c = clock(48_000);
+        let p = MetronomePlan { beats_per_bar: 6, beat_unit: 8, ..plan(120.0, c.ear_time_us(c.played as f64) + 100_000.0) };
+        let mut levels = Vec::new();
+        let mut frames = Vec::new();
+        for k in 0..7 {
+            assert_eq!(s.tick(1, &p, Some(0.0), &c, &sh), Some(k));
+            let (f, l) = super::decode(sh.next.load(Ordering::Relaxed));
+            levels.push(l);
+            frames.push(f);
+            sh.next.store(NO_CLICK, Ordering::Release);
+        }
+        let (n, g, d) = (LEVEL_NORMAL, LEVEL_GROUP, LEVEL_DOWNBEAT);
+        assert_eq!(levels, [d, n, n, g, n, n, d]);
+        assert!(frames.windows(2).all(|w| w[1] - w[0] == 24_000), "클릭 간격 = 60/BPM");
     }
 
     #[test]
@@ -710,6 +747,7 @@ mod tests {
             synced: true,
             bpm: 133.5,
             beats_per_bar: 7,
+            beat_unit: 8,
             start_us: 1.25e9,
             bars: Some(999),
             finished: true,
@@ -1020,7 +1058,7 @@ mod tests {
         assert_eq!(s.tick(1, &p, Some(0.0), &c, &sh), Some(0));
         let f0 = decode(sh.next.load(Ordering::Relaxed)).0;
         // 마지막 클릭이 박 0 자리 40ms 앞에 울렸다고 둔다(크게 내린 템포의 재전송이 옛 박을 새 박 0으로 바꾼 경우와 같은 모양)
-        s.last_click = Some((c.ear_time_us(f0 as f64) - 40_000.0, false));
+        s.last_click = Some((c.ear_time_us(f0 as f64) - 40_000.0, LEVEL_NORMAL));
         assert_eq!(s.tick(1, &p, Some(0.0), &c, &sh), Some(1), "박 0은 빼고 박 1");
         assert_eq!(sh.skipped.load(Ordering::Relaxed), 1);
         assert_eq!(decode(sh.next.load(Ordering::Relaxed)).0, f0 + 24_000);

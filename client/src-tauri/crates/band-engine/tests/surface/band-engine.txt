@@ -153,6 +153,7 @@ engine/metronome/mod.rs	mod	plan
 engine/metronome/mod.rs	use	BeatScheduler
 engine/metronome/mod.rs	use	ClickRt
 engine/metronome/mod.rs	use	ClickShared
+engine/metronome/mod.rs	use	ClickSound
 engine/metronome/mod.rs	use	MetroReport
 engine/metronome/mod.rs	use	MetronomeConfig
 engine/metronome/mod.rs	use	MetronomeCtl
@@ -160,8 +161,10 @@ engine/metronome/mod.rs	use	MetronomePlan
 engine/metronome/mod.rs	use	OutClock
 engine/metronome/mod.rs	use	OutputLatencySource
 engine/metronome/mod.rs	use	measured_hidden_out_us
+engine/metronome/plan.rs	enum	ClickSound
 engine/metronome/plan.rs	enum	OutputLatencySource
 engine/metronome/plan.rs	field	bars
+engine/metronome/plan.rs	field	beat_unit
 engine/metronome/plan.rs	field	beats_per_bar
 engine/metronome/plan.rs	field	bpm
 engine/metronome/plan.rs	field	clicks
@@ -182,6 +185,7 @@ engine/metronome/plan.rs	struct	MetronomeStats
 engine/metronome/sched.rs	field	applied_gen
 engine/metronome/sched.rs	field	bars
 engine/metronome/sched.rs	field	beat
+engine/metronome/sched.rs	field	beat_unit
 engine/metronome/sched.rs	field	beats_per_bar
 engine/metronome/sched.rs	field	bpm
 engine/metronome/sched.rs	field	burst
@@ -510,6 +514,7 @@ manager.rs	method	set_input_muted
 manager.rs	method	set_loopback_offset
 manager.rs	method	set_master_gain
 manager.rs	method	set_metronome_gain
+manager.rs	method	set_metronome_sound
 manager.rs	method	set_monitor
 manager.rs	method	set_relay
 manager.rs	method	snapshot

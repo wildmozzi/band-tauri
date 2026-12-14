@@ -4,7 +4,7 @@
  * 조각이 그대로면 그 훅을 쓰는 컴포넌트는 다시 그리지 않는다.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo } from 'react'
-import { isNativeApp, type EngineStats, type PeerStats } from '../../../native/engineApi'
+import { isNativeApp, type EngineStats, type MetronomeBeatUnit, type MetronomeClickSound, type PeerStats } from '../../../native/engineApi'
 import type { FirstAudioSummary } from '../../../native/firstAudio'
 import type { HostMetronomeTicket } from '../../../native/performSession'
 import type { RoomSessionStore, RoomSnapshot } from './roomSessionStore'
@@ -47,11 +47,20 @@ export interface RoomActions {
 
   /** 방장: 시작(또는 BPM·박자 변경)·정지. 엔진이 돌 때만 */
   /** `bars`(P2-29)를 주면 그 마디만 울리고 멈춘다(없으면 계속) */
-  setHostMetronome: (running: boolean, bpm: number, beatsPerBar: number, bars?: number | null) => Promise<boolean>
+  /** `beatUnit`(P2-31) = 박자표 분모(4·8). BPM은 클릭 하나의 빠르기 그대로다 */
+  setHostMetronome: (running: boolean, bpm: number, beatsPerBar: number, bars?: number | null, beatUnit?: MetronomeBeatUnit) => Promise<boolean>
   /** setHostMetronome과 같고 켠 계획의 번호·명령 뒤 지난 시간을 돌려준다(실패면 null) — 녹음 카운트인이 쓴다 */
-  setHostMetronomePlan: (running: boolean, bpm: number, beatsPerBar: number, bars?: number | null) => Promise<HostMetronomeTicket | null>
+  setHostMetronomePlan: (
+    running: boolean,
+    bpm: number,
+    beatsPerBar: number,
+    bars?: number | null,
+    beatUnit?: MetronomeBeatUnit,
+  ) => Promise<HostMetronomeTicket | null>
   /** 내 클릭 볼륨(0..1)·뮤트 — 내 귀에만, 방송·녹음에는 클릭이 없다 */
   setMetronomeVolume: (volume: number, muted: boolean) => void
+  /** 내 클릭 소리·첫 박 강조(P2-31) — 내 귀에만. 사용자별로 저장한다 */
+  setMetronomeSound: (sound: MetronomeClickSound, accent: boolean) => void
 
   setMixVolume: (peerId: string, volume: number) => void
   setMixPan: (peerId: string, pan: number) => void
@@ -131,6 +140,8 @@ const selectMetronome = (s: RoomSnapshot) => ({
   metronome: s.derived.metronome,
   metronomeVolume: s.local.metronomeVolume,
   metronomeMuted: s.local.metronomeMuted,
+  metronomeSound: s.local.metronomeSound,
+  metronomeAccent: s.local.metronomeAccent,
   /** 방장이 메트로놈 칸에서 고른 빠르기·박자(아직 없으면 null) */
   metronomeDraft: s.local.metronomeDraft,
   /** 정한 마디를 다 울리고 정상으로 끝난 마지막 내(방장) 계획 번호(P2-29) */
@@ -259,11 +270,22 @@ export function useRoomMetronome() {
   const m = useRoomSelector(store, selectMetronome)
   // 같은 값이면 저장소를 건드리지 않는다(다시 그리지 않게). 효과에서 부르므로 참조를 고정한다
   const setMetronomeDraft = useCallback(
-    (bpm: number, beats: number) =>
-      store.patch('local', (l) => (l.metronomeDraft?.bpm === bpm && l.metronomeDraft.beats === beats ? {} : { metronomeDraft: { bpm, beats } })),
+    (bpm: number, beats: number, beatUnit: MetronomeBeatUnit = 4) =>
+      store.patch('local', (l) =>
+        l.metronomeDraft?.bpm === bpm && l.metronomeDraft.beats === beats && (l.metronomeDraft.beatUnit ?? 4) === beatUnit
+          ? {}
+          : { metronomeDraft: { bpm, beats, beatUnit } },
+      ),
     [store],
   )
-  return { ...m, setHostMetronome: actions.setHostMetronome, setHostMetronomePlan: actions.setHostMetronomePlan, setMetronomeVolume: actions.setMetronomeVolume, setMetronomeDraft }
+  return {
+    ...m,
+    setHostMetronome: actions.setHostMetronome,
+    setHostMetronomePlan: actions.setHostMetronomePlan,
+    setMetronomeVolume: actions.setMetronomeVolume,
+    setMetronomeSound: actions.setMetronomeSound,
+    setMetronomeDraft,
+  }
 }
 
 /**

@@ -322,6 +322,40 @@ test.describe('동작 (가짜 Tauri)', () => {
     await expect(metronome.getByRole('button', { name: '메트로놈 시작' })).toBeVisible()
   })
 
+  test('방장: 6/8을 고르면 박 단위 8이 엔진과 방에 가고, 내 클릭 소리·첫 박 강조는 엔진에만 가고 다시 열어도 남는다 (P2-31)', async ({ page, mock }) => {
+    await installFakeTauri(page, { ...ENGINE, engine_set_metronome: { running: true, bpm: 120, beatsPerBar: 6, startUs: 5_000_000, refPeerId: null, beatUnit: 8 } })
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [remote] })
+    await enterRoom(page, mock, ALICE)
+    // 앱 시작에 저장값(기본: 삐, 강조 켬)을 엔진에 한 번 밀어 넣는다
+    await expect.poll(async () => (await tauriCallArgs(page, 'engine_set_metronome_sound')).at(-1)).toEqual({ sound: 'beep', accent: true })
+    await startPerforming(page, mock)
+    const metronome = page.getByRole('region', { name: '공유 메트로놈' })
+    const meter = metronome.getByRole('combobox', { name: '박자' })
+    await expect(meter).toHaveValue('4/4')
+    await meter.selectOption('6/8')
+    await expect(metronome.getByText('BPM, 6/8')).toBeVisible()
+    await metronome.getByRole('button', { name: '메트로놈 시작' }).click()
+    await expect.poll(() => mock.signaling.messages('metronome').length).toBe(1)
+    expect(await tauriCallArgs(page, 'engine_set_metronome')).toEqual([{ metronome: { running: true, bpm: 120, beatsPerBar: 6, beatUnit: 8 } }])
+    expect(mock.signaling.messages('metronome')[0]).toMatchObject({ state: { running: true, bpm: 120, beatsPerBar: 6, startUs: 5_000_000, beatUnit: 8 } })
+    // 박 칸: 1박 강박, 4박 묶음 첫 박
+    await expect(metronome.getByTestId('metronome-beats').locator('[data-level]')).toHaveCount(6)
+    expect(await metronome.getByTestId('metronome-beats').locator('[data-level]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.level).join(''))).toBe('200100')
+
+    // 내 클릭 소리·첫 박 강조: 엔진에만(방에는 보내지 않는다)
+    await metronome.getByRole('button', { name: '클릭 소리 (나만)' }).click()
+    const soundPopup = page.getByRole('dialog', { name: '클릭 소리 (나만)' })
+    await soundPopup.getByRole('combobox', { name: '클릭 소리' }).selectOption('wood')
+    await soundPopup.getByText('첫 박 강조').click()
+    await expect.poll(async () => (await tauriCallArgs(page, 'engine_set_metronome_sound')).at(-1)).toEqual({ sound: 'wood', accent: false })
+    expect(mock.signaling.messages('metronome')).toHaveLength(1)
+
+    // 다시 열어도(앱 재시작) 남고 엔진에 다시 밀어 넣는다
+    await page.reload()
+    await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
+    await expect.poll(async () => (await tauriCallArgs(page, 'engine_set_metronome_sound')).at(-1)).toEqual({ sound: 'wood', accent: false })
+  })
+
   test('방장: 녹음 전 카운트인을 켜면 1마디를 세고 녹음을 시작하고, 세는 중에는 취소할 수 있다 (P2-29)', async ({ page, mock }) => {
     const recording = { folder: 'C:\\Music\\Band Recordings\\s', format: 'wav24', sampleRate: 48000, durationSec: 0, bytes: 0, tracks: 2, droppedFrames: 0, error: null }
     await installFakeTauri(page, {

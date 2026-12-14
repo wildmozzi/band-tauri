@@ -33,6 +33,7 @@ function previewActions(store: RoomSessionStore): RoomActions {
     setMonitor: (isMonitoringEnabled, monitorGain) => store.patch('local', { isMonitoringEnabled, monitorGain }),
     toggleInputMuted: () => store.patch('perform', (p) => ({ inputMuted: !p.inputMuted })),
     setMetronomeVolume: (metronomeVolume, metronomeMuted) => store.patch('local', { metronomeVolume, metronomeMuted }),
+    setMetronomeSound: (metronomeSound, metronomeAccent) => store.patch('local', { metronomeSound, metronomeAccent }),
     sendChatMessage: (message) =>
       store.update((s) => ({ chat: [...s.chat, { id: `chat-${s.chat.length}`, peerId: s.connection.clientId ?? 'me', nickname: s.connection.nickname, message, timestamp: 0 }] })),
     deleteRecording: (id) => store.patch('recording', (r) => ({ recordings: r.recordings.filter((x) => x.id !== id) })),

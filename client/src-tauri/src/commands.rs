@@ -19,7 +19,7 @@ use band_dsp::config::{DriverKind, EngineConfig};
 use band_engine::engine::measure::{EchoReport, LoopbackReport};
 use band_engine::engine::device::select::SystemBackend;
 use band_engine::engine::device::types::DeviceInfo;
-use band_engine::engine::metronome::plan::{MetronomeConfig, MetronomePlan};
+use band_engine::engine::metronome::plan::{ClickSound, MetronomeConfig, MetronomePlan};
 use band_engine::engine::record::sidecar::{RecordOptions, RecordStats, RecordSummary};
 use band_engine::engine::report::EngineStats;
 use band_engine::manager::EngineManager;
@@ -241,6 +241,13 @@ pub async fn engine_set_metronome(state: State<'_, EngineState>, metronome: Metr
 #[tauri::command]
 pub async fn engine_set_metronome_gain(state: State<'_, EngineState>, gain: f32, muted: bool) -> Result<(), String> {
     state.0.set_metronome_gain(gain, muted);
+    Ok(())
+}
+
+/// 메트로놈 클릭 소리·첫 박 강조(P2-31, 로컬 전용, 엔진 재시작 간 유지).
+#[tauri::command]
+pub async fn engine_set_metronome_sound(state: State<'_, EngineState>, sound: ClickSound, accent: bool) -> Result<(), String> {
+    state.0.set_metronome_sound(sound, accent);
     Ok(())
 }
 

@@ -10,6 +10,9 @@ const room = vi.hoisted(() => ({
   metronomeVolume: 0.7,
   metronomeMuted: false,
   setMetronomeVolume: vi.fn(),
+  metronomeSound: 'beep',
+  metronomeAccent: true,
+  setMetronomeSound: vi.fn(),
   engineStats: null as Partial<EngineStats> | null,
   isPerforming: true,
 }))
@@ -74,7 +77,7 @@ describe('MetronomeSection 조작 권한', () => {
     expect(screen.getByRole('spinbutton', { name: '빠르기(BPM)' })).toBeTruthy()
     expect(screen.getByRole('combobox', { name: '박자' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '메트로놈 시작' }))
-    expect(room.setHostMetronome).toHaveBeenCalledWith(true, 120, 4)
+    expect(room.setHostMetronome).toHaveBeenCalledWith(true, 120, 4, null, 4)
   })
 
   it('엔진이 꺼져 있으면 방장도 시작할 수 없다', () => {
@@ -94,7 +97,7 @@ describe('MetronomeSection 조작 권한', () => {
     render(<MetronomeSection isHost />)
     expect(screen.getByText('BPM, 3/4')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '메트로놈 정지' }))
-    expect(room.setHostMetronome).toHaveBeenCalledWith(false, 92, 3)
+    expect(room.setHostMetronome).toHaveBeenCalledWith(false, 92, 3, null, 4)
     fireEvent.change(screen.getByRole('slider', { name: '클릭 크기' }), { target: { value: '0.3' } })
     expect(room.setMetronomeVolume).toHaveBeenLastCalledWith(0.3, false)
     fireEvent.click(screen.getByRole('button', { name: '클릭 소리 끄기 (나만)' }))
@@ -122,23 +125,23 @@ describe('MetronomeSection 정한 마디만 울리기 (P2-29)', () => {
     expect(limit.checked).toBe(false)
     expect(screen.queryByRole('spinbutton', { name: '울릴 마디 수' })).toBeNull()
     await pressStart()
-    expect(room.setHostMetronome).toHaveBeenLastCalledWith(true, 120, 4)
+    expect(room.setHostMetronome).toHaveBeenLastCalledWith(true, 120, 4, null, 4)
 
     fireEvent.click(limit)
     const bars = screen.getByRole('spinbutton', { name: '울릴 마디 수' }) as HTMLInputElement
     expect(bars.value).toBe('1')
     await pressStart()
-    expect(room.setHostMetronome).toHaveBeenLastCalledWith(true, 120, 4, 1)
+    expect(room.setHostMetronome).toHaveBeenLastCalledWith(true, 120, 4, 1, 4)
     fireEvent.change(bars, { target: { value: '4' } })
     await pressStart()
-    expect(room.setHostMetronome).toHaveBeenLastCalledWith(true, 120, 4, 4)
+    expect(room.setHostMetronome).toHaveBeenLastCalledWith(true, 120, 4, 4, 4)
     // 비우면 마지막 값으로 돌아간다(끝없이 울리게 하려면 체크를 끈다)
     fireEvent.change(bars, { target: { value: '' } })
     fireEvent.blur(bars)
     expect(bars.value).toBe('4')
     fireEvent.click(limit)
     await pressStart()
-    expect(room.setHostMetronome).toHaveBeenLastCalledWith(true, 120, 4)
+    expect(room.setHostMetronome).toHaveBeenLastCalledWith(true, 120, 4, null, 4)
   })
 
   it('정한 마디만 울리는 중이면 마디 수를 보이고(따르는 쪽도), 방장 칸은 그 값을 따른다', () => {
@@ -156,6 +159,63 @@ describe('MetronomeSection 정한 마디만 울리기 (P2-29)', () => {
     expect(screen.queryByRole('button', { name: '적용' })).toBeNull()
     fireEvent.change(screen.getByRole('spinbutton', { name: '울릴 마디 수' }), { target: { value: '3' } })
     fireEvent.click(screen.getByRole('button', { name: '적용' }))
-    expect(room.setHostMetronome).toHaveBeenLastCalledWith(true, 92, 3, 3)
+    expect(room.setHostMetronome).toHaveBeenLastCalledWith(true, 92, 3, 3, 4)
+  })
+})
+
+describe('MetronomeSection 박자·클릭 소리 (P2-31)', () => {
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+    room.metronome = null
+    room.metronomeAccent = true
+  })
+
+  const levels = () => Array.from(screen.getByTestId('metronome-beats').children).map((el) => (el as HTMLElement).dataset.level).join('')
+
+  it('흔한 박자가 목록 맨 위에 있고, /8은 박 단위 8로 시작한다', async () => {
+    room.engineStats = null
+    render(<MetronomeSection isHost />)
+    const meter = screen.getByRole('combobox', { name: '박자' }) as HTMLSelectElement
+    const values = Array.from(meter.options).map((o) => o.value)
+    expect(values.slice(0, 8)).toEqual(['2/4', '3/4', '4/4', '5/4', '6/8', '7/8', '12/8', '-'])
+    expect(meter.options[7].disabled).toBe(true)
+    // 나머지는 한 번씩(1/4..16/4, 1/8..16/8 — 흔한 것은 위에만)
+    expect(values.length).toBe(8 + 32 - 7)
+    expect(new Set(values).size).toBe(values.length)
+    expect(meter.value).toBe('4/4')
+    fireEvent.change(meter, { target: { value: '6/8' } })
+    expect(screen.getByText('BPM, 6/8')).toBeTruthy()
+    expect(levels()).toBe('200100')
+    const start = screen.getByRole('button', { name: '메트로놈 시작' }) as HTMLButtonElement
+    fireEvent.click(start)
+    await vi.waitFor(() => expect(start.disabled).toBe(false))
+    expect(room.setHostMetronome).toHaveBeenLastCalledWith(true, 120, 6, null, 8)
+    fireEvent.change(meter, { target: { value: '9/8' } })
+    expect(screen.getByText('BPM, 9/8')).toBeTruthy()
+    expect(levels()).toBe('200100100')
+  })
+
+  it('따르는 쪽은 방장의 /8 박자를 보이고, 첫 박 강조를 끄면 칸도 강조하지 않는다', () => {
+    room.engineStats = null
+    room.metronome = { running: true, bpm: 100, beatsPerBar: 7, beatUnit: 8, leaderId: 'h' } as never
+    render(<MetronomeSection isHost={false} />)
+    expect(screen.getByText('BPM, 7/8')).toBeTruthy()
+    expect(levels()).toBe('2010100')
+    cleanup()
+    room.metronomeAccent = false
+    render(<MetronomeSection isHost={false} />)
+    expect(levels()).toBe('0000000')
+  })
+
+  it('클릭 소리·첫 박 강조는 나만 바꾼다(방장이 아니어도)', () => {
+    room.engineStats = null
+    render(<MetronomeSection isHost={false} />)
+    fireEvent.click(screen.getByRole('button', { name: '클릭 소리 (나만)' }))
+    fireEvent.change(screen.getByRole('combobox', { name: '클릭 소리' }), { target: { value: 'wood' } })
+    expect(room.setMetronomeSound).toHaveBeenLastCalledWith('wood', true)
+    fireEvent.click(screen.getByRole('checkbox', { name: '첫 박 강조' }))
+    expect(room.setMetronomeSound).toHaveBeenLastCalledWith('beep', false)
+    expect(room.setHostMetronome).not.toHaveBeenCalled()
   })
 })

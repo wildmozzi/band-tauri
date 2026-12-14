@@ -21,7 +21,8 @@ import {
   COUNT_IN_MAX_BARS,
   type CountInPrefs,
 } from '../../../native/recordLogic'
-import { DEFAULT_METRONOME_BEATS, DEFAULT_METRONOME_BPM, countInRecordDelayMs } from '../../../native/metronomeLogic'
+import { DEFAULT_METRONOME_BEATS, DEFAULT_METRONOME_BPM, clampBeatUnit, countInRecordDelayMs } from '../../../native/metronomeLogic'
+import { meterLabel } from '../../../native/metronomeMeter'
 
 const FORMAT_KEY = 'band.recordFormat'
 const COUNT_IN_KEY_PREFIX = 'band.recordCountIn.'
@@ -103,7 +104,12 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
   const startedMetronomeRef = useRef(false)
   const countInOn = isHost && countIn.enabled
   // 메트로놈 칸에서 고른 값(켜져 있으면 방의 값과 같다). 칸을 한 번도 안 건드렸으면 기본값
-  const tempo = { bpm: metronomeDraft?.bpm ?? metronome?.bpm ?? DEFAULT_METRONOME_BPM, beats: metronomeDraft?.beats ?? metronome?.beatsPerBar ?? DEFAULT_METRONOME_BEATS }
+  // 박 단위(P2-31)는 강조 자리만 바꾼다 — 녹음 시작 시각 계산은 박 수·BPM만 본다
+  const tempo = {
+    bpm: metronomeDraft?.bpm ?? metronome?.bpm ?? DEFAULT_METRONOME_BPM,
+    beats: metronomeDraft?.beats ?? metronome?.beatsPerBar ?? DEFAULT_METRONOME_BEATS,
+    beatUnit: clampBeatUnit(metronomeDraft ? metronomeDraft.beatUnit : metronome?.beatUnit),
+  }
   const hostingMetronome = metronome?.running === true && metronome.leaderId === null
 
   const clearCountInTimer = () => {
@@ -179,7 +185,9 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
     setError(null)
     setNotice(null)
     // "녹음 중에도 클릭"이면 계속 울리는 계획, 아니면 카운트인 마디만 울리고 멈추는 계획
-    const ticket = await setHostMetronomePlan(true, tempo.bpm, tempo.beats, countIn.clickDuring ? null : countIn.bars).catch(() => null)
+    const ticket = await setHostMetronomePlan(true, tempo.bpm, tempo.beats, countIn.clickDuring ? null : countIn.bars, tempo.beatUnit).catch(
+      () => null,
+    )
     setBusy(false)
     if (!ticket || ticket.planId === null) {
       setError('카운트인(메트로놈)을 시작하지 못해 녹음하지 않았습니다.')
@@ -310,7 +318,7 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
     /** 카운트인을 세는 중(녹음 시작 전) */
     countingIn,
     /** 세는 중이면 "카운트인 2마디 · 92 BPM 4/4" */
-    countInLine: countingIn ? `카운트인 ${countIn.bars}마디 · ${tempo.bpm} BPM ${tempo.beats}/4` : null,
+    countInLine: countingIn ? `카운트인 ${countIn.bars}마디 · ${tempo.bpm} BPM ${meterLabel(tempo.beats, tempo.beatUnit)}` : null,
     includeMix,
     setIncludeMix,
     format: rec?.format ?? format,

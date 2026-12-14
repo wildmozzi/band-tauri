@@ -2397,7 +2397,8 @@ enum RtPick {
 /// (파일, 고르는 방식, RT 콜백을 인자로 받는 호출 — 그 호출의 인자(클로저)도 RT 본문으로 본다).
 const RT_CODE: &[(&str, RtPick, &[&str])] = &[
     ("engine/rt.rs", RtPick::AllExcept(&["measure_path", "input_ring", "output_path", "new", "attach_measure", "attach_click", "attach_record"]), &[]),
-    ("engine/metronome/click.rs", RtPick::AllExcept(&["click_wave", "new", "default"]), &[]),
+    // 파형 합성(`click_wave`·`wood_wave`·`rim_wave`·`sound_waves`, P2-31)은 `ClickRt::new`(엔진 시작, RT 밖)에서만 부른다.
+    ("engine/metronome/click.rs", RtPick::AllExcept(&["click_wave", "wood_wave", "rim_wave", "sound_waves", "new", "default"]), &[]),
     // 이벤트 루프(`run_loop` → `drive_loop` → `WasapiIo::{wait, service, check, restart}` → `service_*` → `feed_input`·`fill_output`)와
     // `open_engine_streams`가 `run_loop`에 넘기는 `on_capture`·`on_render` 클로저(#154 리뷰 M-1). 새 함수는 기본 RT(#154 리뷰 M-2).
     // 제외 — 루프 밖(오디오 스레드의 열기·종료 또는 다른 스레드): `open`·`open_exclusive`·`open_shared3`(장치 열기·초기화),

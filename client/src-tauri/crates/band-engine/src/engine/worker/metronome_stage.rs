@@ -84,6 +84,7 @@ impl MetronomeStage {
                 synced: offset.is_some(),
                 bpm: plan.bpm,
                 beats_per_bar: plan.beats_per_bar,
+                beat_unit: plan.beat_unit,
                 start_us: plan.start_us,
                 bars: plan.bars,
                 finished,

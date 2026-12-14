@@ -40,6 +40,29 @@
   background: var(--ui-accent);
 }
 
+/* /8 박자의 묶음 첫 박(6/8의 4박 등): 마디 첫 박보다 옅게 */
+.group {
+  background: var(--ui-accent);
+  opacity: 0.45;
+}
+
+/* 정지 중: 고른 박자의 강조 자리를 옅게 미리 보인다(PR #296 리뷰 L-4 — /8 묶음 모양을 시작 전에 본다) */
+.idle .downbeat {
+  opacity: 0.45;
+}
+
+.idle .group {
+  opacity: 0.22;
+}
+
+/* 팝업 안: 내 클릭 소리 고르기와 첫 박 강조 */
+.sound {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
 .settings {
   display: flex;
   flex-wrap: wrap;
@@ -79,6 +102,16 @@
   color: var(--ui-text-sub);
 }
 
+.clickButtons {
+  display: flex;
+  gap: 2px;
+}
+
+/* 내 클릭 소리 팝업: 왼쪽 칸(188px) 안에 들어가게 기본 최소 폭(180px)을 푼다 — 칸에 가로 스크롤이 생기지 않게 */
+.soundPopup {
+  min-width: 0;
+}
+
 /* 글 안에 놓이는 버튼: 줄 높이를 밀지 않게 여백을 뺀다 */
 .link {
   margin: 0 -4px;
@@ -87,11 +120,28 @@
 
 @media (forced-colors: active) {
   .beat {
+    box-sizing: border-box;
     border: 1px solid CanvasText;
   }
 
-  .downbeat {
+  /* 시스템 색은 두 가지뿐이라 옅기 대신 모양으로 나눈다: 마디 첫 박은 채우고, 묶음 첫 박은 테두리만(PR #296 리뷰 L-3) */
+  .downbeat,
+  .group {
     forced-color-adjust: none;
+    opacity: 1;
+  }
+
+  .downbeat {
     background: Highlight;
+  }
+
+  .group {
+    background: Canvas;
+    border: 3px solid Highlight;
+  }
+
+  .idle .downbeat,
+  .idle .group {
+    opacity: 1;
   }
 }

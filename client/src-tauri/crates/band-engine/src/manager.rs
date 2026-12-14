@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 
 use band_dsp::config::EngineConfig;
 use crate::engine::measure::{EchoReport, LoopbackReport, MeasureVerdict};
-use crate::engine::metronome::{MAX_LOOPBACK_OFFSET_MS, MIN_LOOPBACK_OFFSET_MS};
+use crate::engine::metronome::{ClickSound, MAX_LOOPBACK_OFFSET_MS, MIN_LOOPBACK_OFFSET_MS};
 use crate::engine::device::AudioBackend;
 use band_dsp::mixer::{clamp_gain, MixControls};
 use crate::engine::report::{EndedConn, EngineSnapshot, EngineStats};
@@ -214,6 +214,12 @@ impl EngineManager {
     pub fn set_metronome_gain(&self, gain: f32, muted: bool) {
         self.controls.click_gain.store(clamp_gain(gain));
         self.controls.click_muted.store(muted, Ordering::Relaxed);
+    }
+
+    /// 메트로놈 클릭 소리·첫 박 강조(P2-31, 로컬 전용, 엔진 재시작 간 유지). 콜백은 다음 클릭부터 쓴다.
+    pub fn set_metronome_sound(&self, sound: ClickSound, accent: bool) {
+        self.controls.click_sound.store(sound.index(), Ordering::Relaxed);
+        self.controls.click_accent.store(accent, Ordering::Relaxed);
     }
 
     fn restore_monitor(&self, s: &mut Slot) {

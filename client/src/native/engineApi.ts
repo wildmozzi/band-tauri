@@ -530,7 +530,15 @@ export interface MetronomeConfig {
   refPeerId?: string | null
   /** 울릴 마디 수(1..999, P2-29). 박 0부터 그 마디만 울리고 멈춘다. 없으면 계속 울린다 */
   bars?: number | null
+  /** 박 단위(박자표 분모 4 또는 8, P2-31). 없으면 4. BPM은 클릭(박 단위 음표) 하나의 빠르기이고, /8은 묶음 첫 박을 둘째 세기로 울린다 */
+  beatUnit?: MetronomeBeatUnit | null
 }
+
+/** 박자표 분모(P2-31) */
+export type MetronomeBeatUnit = 4 | 8
+
+/** 클릭 소리(P2-31, 로컬 설정 `engine_set_metronome_sound`). 엔진이 합성한다 */
+export type MetronomeClickSound = 'beep' | 'wood' | 'rim'
 
 /** `engine_set_metronome`이 적용한 계획. 방장은 이 값을 방에 알린다. */
 export interface MetronomePlan {
@@ -541,6 +549,8 @@ export interface MetronomePlan {
   refPeerId: string | null
   /** 울릴 마디 수. 제한이 없으면 계획에는 없고(옛 모양 그대로) 통계에는 null */
   bars?: number | null
+  /** 박 단위. 계획에는 8일 때만 있고(옛 모양 그대로) 통계에는 늘 있다. 옛 엔진이면 없음(= 4) */
+  beatUnit?: MetronomeBeatUnit
 }
 
 export interface MetronomeStats extends MetronomePlan {
@@ -768,6 +778,11 @@ export function engineSetMetronome(metronome: MetronomeConfig): Promise<Metronom
 /** 메트로놈 클릭 볼륨(0..4)·뮤트. 로컬 전용(내 귀에만), 엔진 재시작 간 유지 */
 export function engineSetMetronomeGain(gain: number, muted: boolean): Promise<null> {
   return invoke<null>('engine_set_metronome_gain', { gain, muted })
+}
+
+/** 메트로놈 클릭 소리·첫 박 강조(P2-31, 로컬 전용, 엔진 재시작 간 유지). 옛 엔진은 커맨드가 없어 실패한다(부른 쪽이 무시) */
+export function engineSetMetronomeSound(sound: MetronomeClickSound, accent: boolean): Promise<null> {
+  return invoke<null>('engine_set_metronome_sound', { sound, accent })
 }
 
 /**

@@ -104,6 +104,8 @@ export interface MetronomeState {
   startUs: number
   /** 울릴 마디 수(P2-29, 정수 1..999). 없으면 계속 울린다 — 옛 앱은 보내지 않고, 없을 때는 중계에도 싣지 않는다 */
   bars?: number
+  /** 박 단위(박자표 분모, P2-31). 8만 싣는다(6/8 등) — 없으면 4. 클릭 수·시각은 beatsPerBar·bpm 그대로라 모르는 옛 앱도 같은 박을 울린다 */
+  beatUnit?: 8
 }
 
 export interface EngineCandidate { kind: 'lan' | 'public'; addr: string }
