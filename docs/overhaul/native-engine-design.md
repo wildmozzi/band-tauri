@@ -279,6 +279,25 @@
 - P2-4c(녹음 후속): WAV EXTENSIBLE — `engine::wav::tests::extensible_files_read_back_with_hound`·`float_header_is_extensible_with_fact`·`large_data_switches_to_rf64`(RF64에서도 fmt 40바이트 같음), 녹음 테스트의 WAV 읽기는 모두 hound(`engine::record::tests::data_frames`, `tests/record.rs` `read_left`). 가명화 — `engine::record::tests::tracks_share_timeline_and_pad_late_peer`·`markers_sidecar_maps_events_to_tracks`(사이드카에 원문 id 없음, 닉네임 유지, 이름 없는 트랙은 가명), `tests/record.rs` `records_local_and_peer_tracks_aligned`. 마커 위치 정확도 — 실시간(ignore) `concealment_marker_positions_match_recorded_concealment`: A가 위치 부호 톱니(송신 프레임 n의 값이 n mod 4800을 나타냄)를 PCM16으로 보내고 A → B 패킷을 60개마다 1개 버린다(1.7% — 수신 손실 피드백의 Opus 자동 전환 문턱 2% 아래라 끝까지 PCM16, 4%면 약 2초 뒤 Opus로 바뀌어 톱니가 뭉개짐). B 녹음 피어 트랙에서 톱니 순서가 깨진 구간(`broken_spans`, 결정적 짝 `broken_spans_finds_known_concealment` — 페이드 복사·무음·버림 크로스페이드·0.25% 비율 보정을 넣은 합성 신호에서 ±2프레임)을 실제 은닉으로 보고 `conceal` 마커와 짝짓는다. 판정: 짝 90% 이상, 시작·끝 오차 모두 `accuracyFrames` 안. 결과(10초씩 2회): 256/5ms 실제 32구간·마커 32·짝 32, 시작 오차(마커 − 실제) 평균 −109/−122, 최소 −221/−236, 최대 +3/−11프레임. 128/5ms 짝 32/32, 평균 −175/−180, 최소 −225/−233, 최대 −129/−131. 끝 오차는 시작과 같다(구간 길이가 둘 다 240). Opus 코덱에서의 위치는 톱니가 코덱에 뭉개져 이 방법으로 재지 못했다(마커 계산은 코덱과 무관한 같은 경로).
 - P2-4b(녹음 켬/끔 순간 xrun): PR #64에서 128/2.5ms 켬 창 하나에 xrun 1개가 늘 나온 것은 녹음 탓이 아니었다 — 가짜 장치 기상 지터의 **고정 시드**(`bb.seed = 9`) 때문에 녹음을 전혀 켜지 않아도 엔진 시작 약 22초 뒤 같은 시각에 xrun 1개가 나고(시드를 바꾸면 시각이 옮겨감), 그 시각이 ABBA 순서상 켬 창에 떨어졌다. 실시간(ignore) `record_toggle_adds_no_xruns_at_start_or_stop`: 같은 링크에서 1초 주기 20회를 ABBA로(녹음 주기 = 400ms 뒤 시작, 600ms 뒤 정지 / 대조 주기 = 아무것도 안 함) 돌리며 xrun 시각을 1ms 간격으로 잡아 시작·정지 직후 창(−5ms ~ 호출 끝 + 50ms)과 대조한다. 판정: 경계 창 xrun 0, 녹음 주기 xrun ≤ 대조 + 2. 정지는 앱과 같은 3단계(마무리를 recorder 락 밖에서)로 한다 — 락을 쥔 채 마무리하면 감시 스레드의 `stats()`가 막혀 그 사이 xrun이 정지 끝 시각으로 찍힌다. 결과(WAV float·FLAC, 3회씩): 경계 창 xrun 0, 녹음 주기 xrun 합 0, 대조 주기 합 2. 미리 들이기 전 코드도 같은 측정에서 경계 창 0(녹음 주기 1, 대조 5)이라, 미리 들이기는 재현된 xrun의 수정이 아니라 RT 위생 보강이다: 링 첫 바퀴 RT 쓰기 비용(48k, 128프레임 청크, 슬롯 2 + 믹스) 청크당 평균 0.61~0.85µs·최대 52µs → 0.27~0.32µs·최대 12.7µs(`engine::record::tests::prefault_rt_write_cost`, ignore). 녹음 끝점 받기·쓰기·돌려주기 RT 경로의 무할당은 `tests/rt_alloc.rs`가 본다(켬/끔 2회).
 
+### 1.6 음원 함께 재생 (P2-38, **설계 — 미구현**)
+
+> 아직 코드가 없다. 상세와 근거는 [backing-track-design.md](backing-track-design.md)이고, 여기에는 구현이 지켜야 할 계약만 적는다. 구현 PR이 이 절의 "설계 — 미구현" 표시를 지우고 실제와 맞춘다.
+
+연주자들이 같은 음원(반주·스템)을 **공통 시간축에 맞춰** 각자 엔진에서 재생한다. 음원 오디오는 P2P로 보내지 않는다(각자 서버에서 받는다).
+
+- **형식**: Ogg Opus 48 kHz 1~2채널만. 스템 ≤ 6개, 스템당 ≤ 24 MB, 합계 ≤ 100 MB, 길이 ≤ 10분 30초(서버 한도 10분·변환본 20 MB의 엔진 쪽 방어선 — 50 MB는 앱이 올리기 전 원본 파일에 거는 한도다). 커밋 때 페이지 granule과 그 페이지까지 끝난 패킷 길이(TOC) 합이 일치하는지 검사하고 어기면 거부한다(서버 검사기와 같은 규칙, 설계 2.1절). 디코드는 기존 `opus` 크레이트, Ogg 페이지 파서는 `band-dsp`에 직접 둔다(새 의존 없음).
+- **메모리**: 압축본만 들고 재생하면서 디코드한다(전부 풀어 두지 않는다 — 6스템·10분 f32는 1.38 GB). 상한 약 76 MB.
+- **스레드**: 디코드·섞기·리샘플·속도 보정은 `band-backing` 스레드(비RT, 보통 우선순위)만 한다. 워커는 "장치 프레임 ↔ 기준 시계 귀 시각" 사상을 `SeqCell`로 발행하는 일만 더한다(기준 피어 `clock_estimate`, 콜백 2개, 숨은 출력 지연 h는 1.4절 클릭 프레임 계산과 같은 값). 장치 프레임 ↔ 벽시계 부분은 `DeviceClock`을 그대로 쓰지 않고 **기울기를 보정한 음원 전용 추정기**를 쓴다 — `DeviceClock`은 드리프트 부호에 따라 최대 `2초 × 드리프트`(500ppm에서 1 ms)의 편향과 0.5초마다의 계단이 있어 연속 재생의 기준으로 맞지 않는다. 메트로놈은 그대로 `DeviceClock`을 쓴다(클릭과 음원 사이에 그 편향만큼 차이가 날 수 있다).
+- **계획**: `{ playing, posFrames, startUs, refPeerId }` = "기준 시계 `startUs`에 트랙 프레임(48 kHz) `posFrames`가 귀에 닿는다". 조작한 엔진이 `startUs`를 정하고(비우면 지금 + 1초) 기준이 된다. 장치 프레임 F의 트랙 위치는 `posFrames + (earRefUs(F) − startUs) × 48000/1e6`.
+  - 첫 블록은 장치 프레임 단위로 정확히 놓는다. 계획을 늦게 받았으면 지금 위치로 seek해 합류한다(늦은 입장·늦은 준비 공통).
+  - `synced=false`면 내지 않는다. 곡 끝에서는 엔진이 스스로 멈춘다(`ended`).
+- **드리프트**: **음원 전용 가변 비율 리샘플러**(`band-dsp`, 창 씌운 sinc 다상 보간, 48 kHz 장치에서도 늘 켬 — `StreamResampler`는 48k에서 통과이고 상대 비율을 받지 않아 쓰지 않는다). 리샘플러가 입력 위치(트랙 프레임, 소수)를 직접 세고 출력 샘플은 그 위치를 중심으로 한 필터 합이라, 필터 지연이 위치 계산에 나타나지 않는다(지연 = 커널 반폭 미리 읽기: 48 kHz 이상 장치 32프레임, 44.1k 약 35프레임). 비율 = 피드포워드(사상의 기울기: 명목 비율 × 장치·기준 시계 기울기) × (1 + PI 보정 ±300ppm), 합계 명목 대비 ±2300ppm(입력 한도의 합 — 입력 한도에 닿은 블록은 `speedLimited`). 오차가 20 ms를 넘으면 다시 맞춘다(`resyncs`, 앞서 채운 양만큼 무음). 수락 기준: 같은 트랙 프레임의 귀 도착 시각 차 ≤ 2 ms(메트로놈과 같음), 10분 내내, 장치–벽시계 ±500ppm 포함. 이득·한도는 시작값이고 구현 PR이 확정값으로 고친다.
+- **출력 콜백(RT)**: 사전할당·미리 들인 SPSC 링 2개(블록 머리 `{ epoch, startFrame, frames }` + 샘플)와 원자값(현재 epoch, 전체 음량·뮤트)만 읽는다. 할당·락·시스템콜·로그 없음. 시작·끊김 경계에 3 ms 램프. 링 규약: 쓰는 쪽은 샘플을 먼저, 머리를 나중에 넣는다. 콜백은 epoch가 지난 블록을 한 번에 전부 버린다.
+- **섞는 곳**: 버스 + 음원 × 전체 음량 + 클릭 → 마스터 → soft clip → 장치. **믹스 탭(관람 방송)·녹음(모든 트랙)·측정 자극에는 들어가지 않는다(설정 없음, 항상 제외).** 이 분리는 전기 경로에 대한 것이다 — 스피커로 듣는 연주자의 마이크가 잡은 음원은 그 사람의 입력으로 피어·방송·녹음에 들어가고, 엔진은 막지 못한다(화면이 헤드폰을 안내한다).
+- **음량**: 트랙 켜기/끄기(방 공통)와 트랙별 음량(로컬)은 `band-backing` 스레드가 링 앞에서 적용한다(80~120 ms 뒤 반영). 전체 음량·뮤트(로컬)는 콜백 원자값이고 `MixControls`에 있어 엔진 재시작 간 유지된다.
+- **수명**: 음원 저장소는 `EngineManager`가 갖는다(엔진 재시작 뒤에도 유지). 패킷 포맷(2절)은 바뀌지 않는다.
+- 2단계(템포·음정)는 각 기기에서 미리 변환한 뒤 같은 재생기로 낸다. 위치는 늘 원곡 프레임으로 센다(계획에 `tempo`만 추가).
+
 ## 2. 패킷 포맷 (`band-dsp`의 `packet.rs`)
 
 모든 패킷은 이 헤더를 가진다(빅엔디안).
@@ -646,6 +665,30 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
 - 저장: 확장자를 `.zip`으로 바꾼 이름이 이미 있으면 `-1`, `-2`…를 붙인다(대화상자가 덮어쓰기를 확인하지 않은 파일). 같은 폴더의 `.part` 임시 파일에 쓴 뒤 이름을 바꾼다. zip 압축은 타임라인 락 밖에서 한다.
 - 앱 로그(`tauri-plugin-log` LogDir)는 파일당 1MB, 회전 파일 2개까지 남긴다.
 
+**음원 함께 재생 커맨드(P2-38, 설계 — 미구현, 1.6절)** — 아직 없는 커맨드다. 구현 PR이 위 표로 옮긴다.
+
+```ts
+interface BackingStemInfo { name: string; bytes: number }   // name: 'vocals' | 'drums' | 'bass' | 'piano' | 'guitar' | 'other' | 'mix'
+interface BackingTransport { playing: boolean; posFrames: number; startUs?: number | null; refPeerId?: string | null }  // posFrames = 트랙 프레임(48 kHz), startUs = 기준 엔진 시계 µs
+interface BackingPlan { playing: boolean; posFrames: number; startUs: number | null; refPeerId: string | null }
+interface BackingInfo { trackId: string; stems: string[]; durationFrames: number; memoryBytes: number }
+interface BackingStats extends BackingPlan { trackId: string; state: 'ready' | 'playing' | 'paused' | 'ended'; durationFrames: number; synced: boolean; syncErrorMs: number | null; speedPpm: number | null; speedLimited: number; resyncs: number; underrunFrames: number; lateFrames: number; memoryBytes: number }
+```
+
+커맨드(표가 아니라 목록으로 둔다 — 4절 표는 `contract_tests.rs`가 등록된 커맨드와 대조하므로 구현 전에는 넣지 않는다):
+
+- `engine_backing_begin` ← `{ trackId, stems: BackingStemInfo[], durationFrames }` → `null` — 적재 시작(이전 곡·진행 중 적재는 버림). 한도(1.6절)를 넘으면 에러. 엔진이 꺼져 있어도 된다
+- `engine_backing_load_stem` ← raw 본문(스템 파일 바이트), 머리글 `trackId`·`stem` → `null` — 스템 하나. `begin`에 없는 이름·크기 불일치는 에러
+- `engine_backing_commit` ← `{ trackId }` → `BackingInfo` — 색인·검증(Ogg Opus 48k, 길이). 실패하면 적재분을 버리고 에러
+- `engine_backing_unload` ← — → `null` — 재생을 멈추고 메모리 반환
+- `engine_plan_backing_transport` ← `{ trackId, action: 'play' | 'pause' | 'seek', posFrames?: number }` → `{ playing, posFrames, startUs: number | null }` — **계산만 하고 아무것도 바꾸지 않는다.** 재생·이동이면 `startUs` = 지금 + 1초(엔진 시계), 일시정지면 지금 위치. 조작한 사람이 이 값을 `backing-control`로 보낸다. 실행 중인 엔진에서만
+- `engine_set_backing_transport` ← `{ trackId, transport: BackingTransport }` → `BackingPlan` — 서버가 돌려준 `backing-state`를 적용한다(조작한 사람도 같은 경로). `refPeerId`가 자기 엔진 peerId면 앱이 `null`로 넘긴다(자기 시계). 지금 계획과 같으면 아무것도 하지 않는다(새 epoch 없음). 예외: 일시정지를 누른 사람은 상태가 돌아오기 전에 이 커맨드로 먼저 멈춘다. 실행 중인 엔진에서만
+- `engine_backing_encode_begin` ← `{ channels: 2, totalFrames }`(앱이 1·4·6채널을 2채널로 바꿔 넘긴다, 설계 1.5절 A-1) → `null` · `engine_backing_encode_push` ← raw 본문(f32le 인터리브, 48 kHz) → `{ frames }` · `engine_backing_encode_finish` ← — → raw 응답(Ogg Opus 160k VBR, 20 ms 프레임, 페이지 200 ms) · `engine_backing_encode_cancel` — 올릴 파일을 앱에서 변환한다(비RT 낮은 우선순위 스레드, `totalFrames` > 10분 30초는 에러). 엔진이 꺼져 있어도 된다
+- `engine_set_backing_stems` ← `{ trackId, on: Record<string, boolean> }` → `null` — 트랙 켜기/끄기(방 공통 값을 그대로 적용)
+- `engine_set_backing_gain` ← `{ gain: number, muted: boolean, stems?: Record<string, number> }` → `null` — 전체 음량(0..4, 기본 1)·뮤트·트랙별 음량(0..4). 내 장치 출력에만, 엔진 재시작 간 유지
+
+`EngineStats.backing`: `BackingStats | null`(곡이 없으면 null).
+
 ## 5. 시그널링 (WS 서버 `server/src/signaling/*`, 조립은 `server/src/services/wsService.ts`)
 
 - 연결 직후 첫 메시지는 `{ type: 'auth', accessToken }`(Supabase JWT). 서버가 `supabaseAdmin.auth.getUser`로 검증하고 `userId`를 서버에서 결정. 비로그인은 관람 전용 익명 클라이언트로만 허용(연주 요청 불가).
@@ -727,6 +770,17 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
     - 조작 권한은 따로 넘기지 않는다. `metronome`마다 DB로 방장을 다시 확인하므로(캐시 최대 2초) 새 방장은 엔진을 켜면 곧바로 조작할 수 있고 옛 방장은 곧바로 막힌다. 새 방장이 켜면 그 상태가 덮어쓰고 옛 방장도 따르는 쪽이 된다.
     - 개발 모드(DB 없음)는 방장을 확인할 수 없어 이양 검사를 하지 않는다.
     - 알려진 한계: 이양 감지는 위 이벤트에 기대므로 조용한 방(입장·엔진 재시작·옛 방장 조작이 없음)에서는 늦어질 수 있다. 이양 기능을 만들 때 그 경로에서 바로 정지를 부른다.
+
+- **음원 함께 재생**(P2-38, **설계 — 미구현**, 1.6절, 상세 [backing-track-design.md](backing-track-design.md) 3절): 모두 새 메시지 종류이고 기존 메시지는 바뀌지 않는다. 같은 방 **연주자에게만** 보낸다(관람자 제외).
+  - C→S `backing-control { trackId, op, … }`: `op: 'transport'`(`action: 'play' | 'pause' | 'seek'`, `playing`, `posFrames`, `startUs?` — 재생이면 필수) · `'stem'`(`stem`, `on`) · `'unload'` · `'ended'`(`seq` — 곡 끝, 그 `seq`가 지금 값이고 재생 중일 때만 반영) · (2단계) `'transform'`(`tempo`, `semitones`).
+  - C→S `backing-ready { trackId, status: 'loading' | 'ready' | 'error', code? }`.
+  - S→C `backing-state { seq, track: { trackId, title, source, stems, durationFrames } | null, transport: { playing, posFrames, startUs, refPeerId }, stemsOn, by: { clientId, nickname, action, reason?, at }, ready }`, `backing-ready-state { trackId, ready }`.
+  - 서버 검증: 보낸 사람이 인증된 연주자이고 엔진을 켰으면 통과(**누구나 조작**, 방장 확인 없음). `by`·`refPeerId`(= 보낸 연결의 clientId)는 서버가 붙인다. 핸들러에 `await`가 없어 처리 순서가 전체 순서이고, 통과할 때마다 `seq`를 올려 전원(보낸 사람 포함)에게 전체 상태를 보낸다 — **마지막 조작이 이긴다.** 앱은 **돌아온 상태만 엔진에 적용한다**(조작한 사람도 — 먼저 적용하지 않는다. 일시정지만 예외). `trackId`가 지금 곡이 아니면 `backing-stale-track`.
+  - 실패: `error { code: 'backing-not-performer' | 'backing-stale-track' | 'backing-invalid' | 'backing-rate-limited' }` + 현재 `backing-state`(앱은 `seq`가 같아도 다시 적용한다).
+  - 곡을 넣는 것은 HTTP다(`POST /api/rooms/:roomId/backing-track/{upload | from-stems}`, 서명 URL `GET …/backing-track/:trackId/urls` — JWT + 그 방 연주자 확인, 수명 10분). 올리는 파일은 **앱이 Ogg Opus로 변환한 것**(≤ 20 MB)이고 서버는 디코드 없이 구조(페이지 CRC·`OpusHead`·길이 ≤ 10분)만 검사한다 — 서버에서 ffmpeg로 변환하는 강화안은 상세 문서 1.5절 B. 저장 키는 `room-tracks/<환경>/<bootId>/…`이고 서버는 자기 환경 접두사만 지운다. 끝나면 서버가 `backing-state`(`by.action = 'load'`)를 보낸다.
+  - 연주자가 `native-descriptor`를 보내면 현재 상태를 다시 보낸다(늦은 입장). 재생은 모두의 준비를 기다리지 않고, 늦은 사람은 준비되는 대로 지금 위치에 합류한다.
+  - 기준 피어(마지막으로 재생·이동한 사람)의 엔진이 사라지면(퇴장·연주 중단·`native-leave`·새 ssrc) 서버가 어림한 위치로 **일시정지**한다(`by.action = 'ref-lost'`, `by.reason = 'left' | 'engine-restart'`). 어림에는 서버 시각만 쓰고 클라이언트가 준 `startUs`는 쓰지 않는다. WS만 끊긴 유예 중에는 유지한다.
+  - 방이 비면 상태와 올린 음원을 지운다. 옛 앱은 이 메시지들을 무시한다(그 연주자만 음원이 안 들림).
 
 ## 6. 프론트 흐름
 
