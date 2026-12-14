@@ -6,6 +6,12 @@
 //!
 //! 스레드·I/O·시계 읽기가 없다. `varispeed`는 `band-backing` 스레드(비RT), `timeline`은 워커(1.5 ms 마감)에서 돈다 — 둘 다
 //! 생성 뒤에는 할당하지 않는다(시험이 센다).
+//!
+//! **아직 크레이트 밖에 쓰는 곳이 없다**(쓰는 쪽은 E2a의 `band-engine/src/engine/backing`). 공개 표면 래칫
+//! (`band-engine/tests/architecture.rs`)이 밖에서 안 쓰는 `pub`을 막으므로, E2a가 쓰기 시작할 때까지 모듈은 비공개
+//! (`mod backing`)이고 항목은 `pub(crate)`다. E2a가 쓰는 항목을 `pub`으로 올리고 아래 `allow(dead_code)`를 지운다
+//! (E1a와 같은 방식 — PR #297 M5).
+#![allow(dead_code)]
 
 pub(crate) mod plan;
 pub(crate) mod timeline;
