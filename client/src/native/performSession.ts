@@ -789,10 +789,25 @@ export class PerformSession {
         // 지금 계획이 이 타이머를 건 계획일 때만 멈춘다(그사이 다시 켰거나 바뀌었으면 그 계획의 일이다)
         if (gen !== this.gen || this.state.phase !== 'running' || !m || m.leaderId !== null || m.planId !== planId) return
         this.setState({ metronomeFinishedPlanId: planId })
-        void this.setHostMetronome(false, plan.bpm, plan.beatsPerBar)
+        void this.stopHostPlanIfCurrent(planId, plan.bpm, plan.beatsPerBar)
       }, metronomeEndDelayMs(plan.bpm, plan.beatsPerBar, planBars))
     }
     return { planId, sinceIssuedMs: Math.max(0, this.now() - issuedAt) }
+  }
+
+  /**
+   * 마디 제한 계획의 정지. 줄에 선 뒤 차례가 왔을 때 지금 계획이 여전히 planId인지 다시 본다 —
+   * 새 계획은 줄에서 시작할 때 옛 타이머를 지우므로 지금은 겹치지 않지만, 정지가 줄 뒤에 선 사이 계획이 바뀌어도
+   * 새 계획을 끄지 않게 한 번 더 막는다(PR #294 재리뷰 Low)
+   */
+  private stopHostPlanIfCurrent(planId: number, bpm: number, beatsPerBar: number): Promise<HostMetronomeTicket | null> {
+    const run = this.hostMetronomeChain.then(() => {
+      const m = this.state.metronome
+      if (!m || m.leaderId !== null || m.planId !== planId) return null
+      return this.applyHostMetronome(false, bpm, beatsPerBar)
+    })
+    this.hostMetronomeChain = run.catch(() => null)
+    return run
   }
 
   private clearMetronomeEndTimer() {

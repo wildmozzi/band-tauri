@@ -1206,6 +1206,26 @@ describe('PerformSession 정한 마디만 울리기 (P2-29)', () => {
     }
   })
 
+  it('방장: 앞 계획이 끝날 즈음 새 계획을 켜도 새 계획은 끊기지 않는다(PR #294 재리뷰 Low)', async () => {
+    vi.useFakeTimers()
+    try {
+      const { session, start, sent, engine } = setup()
+      await start()
+      await session.setHostMetronome(true, 300, 1, 1) // 끝 타이머 1100ms
+      await vi.advanceTimersByTimeAsync(1000)
+      engine.holdMetro = true
+      const b = session.setHostMetronomePlan(true, 120, 4) // 줄 앞에서 엔진 응답을 기다린다
+      await vi.advanceTimersByTimeAsync(500) // 그사이 앞 계획의 타이머가 울린다
+      engine.releaseMetro()
+      const tb = await b
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(metros(sent).map((m) => (m.state as { running: boolean }).running)).toEqual([true, true])
+      expect(session.getState().metronome).toMatchObject({ running: true, bpm: 120, planId: tb?.planId })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('방장: 겹친 두 마디 제한 계획 — 앞 계획(빠름)의 타이머는 뒤 계획을 끊지 않고, 뒤 계획의 끝에서만 정지한다', async () => {
     vi.useFakeTimers()
     try {
