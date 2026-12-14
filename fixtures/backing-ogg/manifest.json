@@ -87,8 +87,8 @@
     },
     {
       "channels": 2,
-      "file": "ok/toc-all-configs.ogg",
-      "frames": 598528,
+      "file": "ok/toc-celt-configs.ogg",
+      "frames": 241408,
       "preSkip": 312,
       "verdict": "ok"
     },
@@ -102,7 +102,7 @@
     {
       "channels": 2,
       "file": "ok/packet-size-limits.ogg",
-      "frames": 32328,
+      "frames": 27528,
       "preSkip": 312,
       "verdict": "ok"
     },
@@ -146,20 +146,6 @@
       "channels": 1,
       "file": "ok/ffmpeg-mono.ogg",
       "frames": 96000,
-      "preSkip": 312,
-      "verdict": "ok"
-    },
-    {
-      "channels": 1,
-      "file": "ok/ffmpeg-voip-hybrid.ogg",
-      "frames": 144000,
-      "preSkip": 312,
-      "verdict": "ok"
-    },
-    {
-      "channels": 1,
-      "file": "ok/ffmpeg-voip-silk.ogg",
-      "frames": 144000,
       "preSkip": 312,
       "verdict": "ok"
     },
@@ -495,6 +481,41 @@
     {
       "file": "bad/packet-over-120ms.ogg",
       "rule": "packet",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/opus-mode-config-0.ogg",
+      "rule": "opus-mode",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/opus-mode-config-9.ogg",
+      "rule": "opus-mode",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/opus-mode-config-12.ogg",
+      "rule": "opus-mode",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/opus-mode-config-15.ogg",
+      "rule": "opus-mode",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/toc-all-configs.ogg",
+      "rule": "opus-mode",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/ffmpeg-voip-hybrid.ogg",
+      "rule": "opus-mode",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/ffmpeg-voip-silk.ogg",
+      "rule": "opus-mode",
       "verdict": "unsupported-format"
     },
     {

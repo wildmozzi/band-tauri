@@ -139,12 +139,12 @@ const CONFIG_FRAME: [u64; 32] = [
     120, 240, 480, 960, 120, 240, 480, 960, 120, 240, 480, 960, 120, 240, 480, 960, // CELT NB·WB·SWB·FB: 2.5·5·10·20 ms
 ];
 
-/// 모든 config × 프레임 수 코드: 코드 0, 1, 2, 코드 3 × 1, 코드 3 × 최대(VBR 비트 0x80), 코드 3 × 최대(패딩 비트 0x40),
-/// 코드 3 × 2(두 비트 다). 길이 합은 config마다 8 × 프레임 + 2 × 5,760이고 전체 599,040샘플이다.
-fn toc_all_configs() -> Vec<Vec<u8>> {
+/// `configs`의 config마다 × 프레임 수 코드: 코드 0, 1, 2, 코드 3 × 1, 코드 3 × 최대(VBR 비트 0x80), 코드 3 × 최대(패딩 비트 0x40),
+/// 코드 3 × 2(두 비트 다). 길이 합은 config마다 8 × 프레임 + 2 × 5,760이다 — 전체(0~31) 599,040샘플, CELT(16~31) 241,920샘플.
+fn toc_configs(configs: std::ops::Range<u8>) -> Vec<Vec<u8>> {
     let mut rng = Lcg(0xB4C0_0004);
     let mut packets = Vec::new();
-    for config in 0..32u8 {
+    for config in configs {
         let toc = (config << 3) | if config % 2 == 1 { 0x04 } else { 0 }; // 스테레오 비트도 번갈아 켠다
         let max = (5760 / CONFIG_FRAME[config as usize]) as u8;
         let heads: [&[u8]; 7] = [&[toc], &[toc | 1], &[toc | 2], &[toc | 3, 1], &[toc | 3, 0x80 | max], &[toc | 3, 0x40 | max], &[toc | 3, 0xC0 | 2]];
@@ -163,9 +163,7 @@ const SIZE_LIMITS: &[(&[u8], usize)] = &[
     (&[0xFE], 2553),       // 코드 2 — 1 + 2 + 2 × 1275
     (&[0xFF, 0x06], 7662), // 코드 3 × 6 — 1277 × 6
     (&[0xFF, 0xC3], 3831), // 코드 3 × 3, VBR·패딩 비트 — 1277 × 3
-    (&[0x78], 1276),       // 하이브리드 FB 20 ms
-    (&[0x18], 1276),       // SILK NB 60 ms(20 ms당 한도로는 4500)
-    (&[0x10], 1276),       // SILK NB 40 ms
+    (&[0xF8], 1276),       // CELT FB 20 ms 모노
     (&[0xE0], 187),        // CELT FB 2.5 ms — 20 ms당 1500바이트(⌊120 × 25 / 16⌋)
     (&[0xE8], 375),        // 5 ms
     (&[0xF0], 750),        // 10 ms
@@ -394,12 +392,14 @@ fn table() -> Vec<Fx> {
     let gain = |g: i16| with(|p| p[0] = P::of(FLAG_BOS, 0, &[head_packet(2, PRE, g)]));
     t.push(ok("ok/gain-plus-12db.ogg", gain(MAX_GAIN_Q8), BASE_FRAMES));
     t.push(ok("ok/gain-minus-12db.ogg", gain(-MAX_GAIN_Q8), BASE_FRAMES));
-    // TOC 길이 표: 모든 config × 프레임 수 코드(쪽을 여러 크기로 나눠 granule이 표의 합과 맞아야 통과한다)
-    {
-        let (mut pages, _) = paginate(&head_packet(2, PRE, 0), &tags_packet(), &toc_all_configs(), &[7, 3, 255, 1, 20]);
+    // TOC 길이 표: CELT config 16~31 × 프레임 수 코드(쪽을 여러 크기로 나눠 granule이 표의 합과 맞아야 통과한다).
+    // 같은 방식의 전체 config 0~31은 첫 패킷(SILK)에서 거부된다 — granule은 맞으므로 CELT 전용 규칙만 어긴다.
+    let toc_stream = |configs: std::ops::Range<u8>| {
+        let (mut pages, _) = paginate(&head_packet(2, PRE, 0), &tags_packet(), &toc_configs(configs), &[7, 3, 255, 1, 20]);
         pages.last_mut().unwrap().granule -= 200;
-        t.push(ok("ok/toc-all-configs.ogg", render(&pages), 599_040 - 200 - pre));
-    }
+        render(&pages)
+    };
+    t.push(ok("ok/toc-celt-configs.ogg", toc_stream(16..32), 241_920 - 200 - pre));
     // TOC 한 바이트뿐인 패킷(코드 0 — 프레임 길이 0, 잃은 프레임 표시로 유효하다)
     t.push(ok(
         "ok/packet-1-byte.ogg",
@@ -413,7 +413,7 @@ fn table() -> Vec<Fx> {
     {
         let mut rng = Lcg(0xB4C0_0006);
         let packets: Vec<Vec<u8>> = SIZE_LIMITS.iter().map(|&(head, max)| toc_packet(&mut rng, head, max)).collect();
-        t.push(ok("ok/packet-size-limits.ogg", stream_of(&packets), 32_640 - pre));
+        t.push(ok("ok/packet-size-limits.ogg", stream_of(&packets), 27_840 - pre));
     }
     // `OpusTags`가 255바이트를 넘지만(세그먼트 둘) 한 쪽 안에서 끝난다
     let long_tags = || {
@@ -437,10 +437,6 @@ fn table() -> Vec<Fx> {
         audio: true,
     });
     t.push(Fx { file: "ok/ffmpeg-mono.ogg", bytes: None, expect: Expect::Ok { frames: 2 * 48_000, channels: 1, pre_skip: PRE }, audio: true });
-    // 저비트레이트 ffmpeg(`-application voip`): 하이브리드(TOC 0x78)·SILK(TOC 0x48) 패킷 — seek 오차를 CELT 밖에서도 잰다.
-    for file in ["ok/ffmpeg-voip-hybrid.ogg", "ok/ffmpeg-voip-silk.ogg"] {
-        t.push(Fx { file, bytes: None, expect: Expect::Ok { frames: 3 * 48_000, channels: 1, pre_skip: PRE }, audio: true });
-    }
     if let Ok(app) = std::fs::read(fixture_dir().join(APP_FILE)) {
         let (head, tags, packets) = packets_of(&app);
         // 앞 2초를 세그먼트 한도 1~3으로 다시 나눈다: 패킷마다 쪽을 넘고 granule -1 쪽이 생긴다.
@@ -679,6 +675,25 @@ fn table() -> Vec<Fx> {
     t.push(bad("bad/packet-code3-no-count.ogg", with(|p| p[3].push(&[0xFF])), "packet"));
     t.push(bad("bad/packet-code3-count-0.ogg", with(|p| p[3].push(&[0xFF, 0x00])), "packet"));
     t.push(bad("bad/packet-over-120ms.ogg", with(|p| p[3].push(&[0xFF, 0x07])), "packet"));
+
+    // ── 거부: CELT 전용이 아닌 패킷(TOC config 0~15) ──
+    // 기준 스트림의 쪽 3에 20 ms 패킷 하나를 더한 것(granule은 맞춘다). config 15가 경계다(16부터 통과 — `toc-celt-configs`).
+    let mode = |toc: u8, samples: u64| {
+        with(|p| {
+            let mut rng = Lcg(0xB4C0_0008);
+            p[3].push(&toc_packet(&mut rng, &[toc], 30));
+            p[3..].iter_mut().for_each(|x| x.granule += samples);
+        })
+    };
+    t.push(bad("bad/opus-mode-config-0.ogg", mode(0x00, 480), "opus-mode"));
+    t.push(bad("bad/opus-mode-config-9.ogg", mode(0x48, 960), "opus-mode"));
+    t.push(bad("bad/opus-mode-config-12.ogg", mode(0x60, 480), "opus-mode"));
+    t.push(bad("bad/opus-mode-config-15.ogg", mode(0x7C, 960), "opus-mode"));
+    t.push(bad("bad/toc-all-configs.ogg", toc_stream(0..32), "opus-mode"));
+    // 실제 ffmpeg 산출물(`-application voip` 16k·12k): 하이브리드(TOC 0x78)·SILK(TOC 0x48) 패킷. 표가 만들지 않는다.
+    for file in ["bad/ffmpeg-voip-hybrid.ogg", "bad/ffmpeg-voip-silk.ogg"] {
+        t.push(Fx { file, bytes: None, expect: Expect::Bad("opus-mode"), audio: false });
+    }
 
     // ── 거부: 패킷 바이트 한도(한도 + 1바이트) ──
     t.push(bad("bad/packet-size-code0.ogg", sized_stream(&[0xFC], 1277), "packet-size"));
@@ -945,6 +960,7 @@ fn writer_output_passes_check_and_reads_back() {
     assert!(w.push_packet(&[]).is_err());
     assert!(w.push_packet(&[0xFF, 0]).is_err());
     assert!(w.push_packet(&[0xFC; 1277]).is_err(), "바이트 한도를 넘는 패킷");
+    assert!(w.push_packet(&[0x78, 1, 2]).is_err() && w.push_packet(&[0x48, 1, 2]).is_err(), "CELT 전용이 아닌 패킷");
     assert!(OggOpusWriter::new(2, 0, 0, 5, 0).finish().is_err(), "길이 0");
     w.push_packet(&packets[0]).unwrap();
     assert!(w.finish().is_err(), "960 + 312 > 960");
@@ -1028,20 +1044,78 @@ fn encoder_output_decodes_in_place() {
     assert!(OggOpusEncoder::new(0, SERIAL).is_err());
 }
 
+/// 말소리 비슷한 신호(2채널 인터리브): 낮은 기본 주파수의 배음열에 느린 포먼트 변화, 음절 사이 쉼, 작은 음량.
+fn speech_like(frames: usize) -> Vec<f32> {
+    let mut out = Vec::with_capacity(frames * 2);
+    let mut ph = 0f64;
+    for i in 0..frames {
+        let t = i as f64 / 48_000.0;
+        let f0 = 110.0 + 25.0 * (std::f64::consts::TAU * 0.8 * t).sin();
+        ph += std::f64::consts::TAU * f0 / 48_000.0;
+        let formant = 700.0 + 500.0 * (std::f64::consts::TAU * 1.3 * t).sin();
+        let voiced: f64 = (1..=24).map(|k| (ph * k as f64).sin() / (1.0 + ((k as f64 * f0 - formant) / 250.0).powi(2))).sum();
+        let syllable = if (t % 0.45) < 0.3 { (std::f64::consts::PI * (t % 0.45) / 0.3).sin() } else { 0.0 };
+        let s = (0.05 * voiced * syllable) as f32;
+        out.push(s);
+        out.push(s);
+    }
+    out
+}
+
+/// 앱 인코더(160k, `Application::Audio`)는 어떤 내용에서도 **CELT 전용 패킷**(TOC config 16~31)만 낸다 — 검사기가
+/// SILK·하이브리드를 거부하므로(`opus-mode`) 우리 인코더의 산출물이 거부되면 안 된다. libopus는 비트레이트로 모드를 고르고
+/// 신호 내용(무음·말소리·모노)은 이 비트레이트에서 모드를 바꾸지 않는다는 것을 내용별로 확인한다.
+#[test]
+fn encoder_output_is_celt_only() {
+    let n = 3 * 48_000usize;
+    let mut rng = Lcg(0x5EED_0002);
+    let silence = vec![0f32; n * 2];
+    let quiet_noise: Vec<f32> = (0..n * 2).map(|_| ((rng.next() as f32 / u32::MAX as f32) * 2.0 - 1.0) * 1e-4).collect();
+    let sine: Vec<f32> = (0..n).flat_map(|i| [0.5 * (std::f32::consts::TAU * 440.0 * i as f32 / 48_000.0).sin(); 2]).collect();
+    let low_sine: Vec<f32> = (0..n).flat_map(|i| [0.3 * (std::f32::consts::TAU * 60.0 * i as f32 / 48_000.0).sin(); 2]).collect();
+    let clicks: Vec<f32> = (0..n).flat_map(|i| [if i % 12_000 == 0 { 0.9 } else { 0.0 }; 2]).collect();
+    let full_scale: Vec<f32> = (0..n * 2).map(|_| (rng.next() as f32 / u32::MAX as f32) * 2.0 - 1.0).collect();
+    // 무음 → 음악 → 무음 → 말소리(중간에 내용이 바뀌어도 모드가 바뀌지 않는다)
+    let mut mixed = vec![0f32; 48_000 * 2];
+    mixed.extend(music(48_000));
+    mixed.extend(vec![0f32; 48_000 * 2]);
+    mixed.extend(speech_like(48_000));
+    let cases: [(&str, Vec<f32>); 9] = [
+        ("music", music(n)),
+        ("speech-like", speech_like(n)),
+        ("silence", silence),
+        ("quiet-noise", quiet_noise),
+        ("sine-440", sine),
+        ("sine-60", low_sine),
+        ("clicks", clicks),
+        ("full-scale-noise", full_scale),
+        ("mixed", mixed),
+    ];
+    for (name, pcm) in &cases {
+        let data = encode(pcm);
+        let stem = parse(&data).unwrap_or_else(|e| panic!("{name}: 검사기가 우리 인코더 산출물을 거부: {e:?}"));
+        assert_eq!(stem.frames(), (pcm.len() / 2) as u64, "{name}");
+        let (_, _, packets) = packets_of(&data);
+        let mut tocs: Vec<u8> = packets.iter().map(|p| p[0]).collect();
+        assert!(tocs.iter().all(|&t| t >> 3 >= 16), "{name}: CELT 전용이 아닌 패킷");
+        let longest = packets.iter().map(Vec::len).max().unwrap();
+        tocs.sort_unstable();
+        tocs.dedup();
+        eprintln!("encoder_output_is_celt_only {name}: 패킷 {}개, TOC {tocs:x?}, 가장 긴 패킷 {longest}바이트", packets.len());
+        assert!(tocs.iter().all(|&t| t >> 3 == 31 && t & 3 == 0), "{name}: 풀밴드 20 ms 프레임 하나짜리 패킷이 아니다 {tocs:#x?}");
+    }
+}
+
 /// seek 뒤 위치·오차(설계 5절): 처음부터 디코드한 것과 교차상관 최대가 지연 0, 목표 뒤 첫 20 ms와 그 뒤 구간의 차이가 한도 안.
 /// 비트 단위 일치는 요구하지 않는다(pre-roll은 디코더 상태를 수렴시킬 뿐이다).
+///
+/// SILK·하이브리드 패킷은 이 한도를 못 지킨다(ffmpeg `-application voip` 12k·16k 파일 실측: pre-roll 240 ms에서 첫 20 ms
+/// −36.8 ~ −38.7 dBFS, 최대 절대 오차 0.020 ~ 0.025. 480·960 ms로 늘려도 −48 ~ −55 dBFS에서 멈춘다) — 그래서 검사기가
+/// CELT 전용만 받는다(`opus-mode`, 설계 2.1절). 그 두 파일은 `bad/ffmpeg-voip-*`에 있다.
 ///
 /// 실측(2026-12-15, CELT 전용 fixture들의 seek 137~338회 가운데 최악, 첫 20 ms RMS / 그 뒤 RMS / 최대 절대 오차):
 /// pre-roll 80 ms −31.7 dBFS / −44.1 dBFS / 0.071(`app-stereo` 하나만 잼) — 한도 밖. 160 ms −52.2 / −65.1 / 0.0063. **240 ms −75.4 / −88.8 / 0.00036.**
 /// 320 ms −100.5 / −114.0 / 0.00002. 80 ms마다 약 24 dB씩 준다(CELT 밴드 에너지 예측이 20 ms 프레임마다 절반씩 수렴).
-/// SILK·하이브리드 패킷으로 된 fixture: seek 뒤 **위치는 정확**하지만 오차가 5절 한도(−50 dBFS·0.01) 밖이다.
-/// 실측(2026-12-15, seek 146회 가운데 최악, 첫 20 ms RMS / 그 뒤 RMS / 최대 절대 오차):
-/// 하이브리드 −38.7 dBFS / −48.1 / 0.020, SILK −36.8 / −49.7 / 0.025. pre-roll을 늘려도 한도 안으로 수렴하지 않는다
-/// (480 ms: −51.7 / −50.8 / 0.0074 · −51.3 / −55.4 / 0.0063, 960 ms: −48.0 / −47.5 / 0.011 · −49.8 / −52.5 / 0.0062 —
-/// SILK의 장기 예측·리샘플러 상태가 CELT처럼 프레임마다 절반씩 줄지 않는다). 우리 두 출처(앱 인코더·ffmpeg 160k)는
-/// CELT 전용이라 한도는 CELT fixture에만 건다. 검사기는 SILK·하이브리드 파일도 받는다(설계 2.1절).
-const SEEK_LIMIT_EXEMPT: [&str; 2] = ["ok/ffmpeg-voip-hybrid.ogg", "ok/ffmpeg-voip-silk.ogg"];
-
 #[test]
 fn seek_matches_sequential_decode() {
     // 한도(설계 시작값 그대로): 차이 RMS ≤ -50 dBFS, 최대 절대 오차 ≤ 0.01.
@@ -1085,11 +1159,6 @@ fn seek_matches_sequential_decode() {
             targets.len()
         );
         assert!(lag_checked > 100, "{}: 지연을 확인한 seek가 너무 적다", fx.file);
-        if SEEK_LIMIT_EXEMPT.contains(&fx.file) {
-            // 위치(지연 0)는 위에서 확인했다. 오차는 느슨한 바닥만 건다(퇴행 감지용).
-            assert!(worst_head <= -30.0 && worst_tail <= -40.0 && worst_abs <= 0.05, "{}: {worst_head} / {worst_tail} dBFS, {worst_abs}", fx.file);
-            continue;
-        }
         assert!(worst_head <= RMS_LIMIT_DB && worst_tail <= RMS_LIMIT_DB, "{}: RMS {worst_head} / {worst_tail} dBFS", fx.file);
         assert!(worst_abs <= MAX_LIMIT, "{}: 최대 절대 오차 {worst_abs}", fx.file);
     }
@@ -1201,7 +1270,7 @@ fn output_gain_is_applied() {
 /// `malloc`은 안 잡힌다 — 디코더 상태는 생성 때 한 번 잡는다).
 #[test]
 fn decoder_seek_and_read_do_not_allocate() {
-    for file in ["ok/app-spanning.ogg", "ok/ffmpeg-stereo.ogg", "ok/toc-all-configs.ogg", "ok/packet-size-limits.ogg"] {
+    for file in ["ok/app-spanning.ogg", "ok/ffmpeg-stereo.ogg", "ok/toc-celt-configs.ogg", "ok/packet-size-limits.ogg"] {
         let stem = load(file);
         let mut d = StemDecoder::new(stem.clone()).unwrap();
         let mut buf = vec![0f32; 2 * 4096];
@@ -1310,6 +1379,7 @@ fn random_valid(rng: &mut StdRng) -> Vec<P> {
                 _ => rng.gen_range(2..300),
             };
             let mut p: Vec<u8> = (0..len).map(|_| rng.gen()).collect();
+            p[0] |= 0x80; // CELT 전용(config 16~31)
             // 코드 3이면 프레임 수를 1 이상·120 ms 이하로 맞춘다.
             if p[0] & 3 == 3 {
                 if p.len() < 2 {
@@ -1478,6 +1548,7 @@ fn every_error_code_has_a_fixture() {
         "no-audio",
         "no-eos",
         "opus-head",
+        "opus-mode",
         "opus-tags",
         "output-gain",
         "packet",

@@ -27,7 +27,7 @@
 2. 첫 페이지 = `OpusHead` 패킷 하나(19바이트 이상, 버전 1, 채널 1~2, 매핑 0), granule 0, continued·EOS 없음. 입력 샘플레이트 칸은 보지 않는다.
    **출력 이득(바이트 16~17, 부호 있는 16비트 LE, Q7.8 dB)은 −3072 ~ +3072(±12 dB)만 받는다**(우리 두 출처는 0을 쓴다).
 3. 둘째 페이지 = `OpusTags` 패킷 하나(**한 페이지 안에서 끝남** — 세그먼트는 여럿이어도 된다. RFC 7845는 여러 페이지에 걸친 `OpusTags`를 허용하지만 우리는 거부한다), granule 0, continued 없음.
-4. 오디오 패킷: 빈 패킷 거부, 길이는 TOC로 센다(아래 표. 코드 3은 둘째 바이트의 아래 6비트가 프레임 수 — 1 이상, 합계 120 ms 이하. 위 두 비트(VBR 0x80·패딩 0x40)는 길이와 무관하다). 패킷 안쪽은 보지 않는다. TOC 한 바이트뿐인 코드 0 패킷은 통과한다.
+4. 오디오 패킷: 빈 패킷 거부, **CELT 전용만 받는다 — `config = TOC >> 3`이 16 미만(SILK 0~11·하이브리드 12~15)이면 거부**(`opus-mode`. 우리 두 출처는 CELT만 내고, SILK·하이브리드는 seek 뒤 오차 한도를 못 지킨다 — 설계 2.1절). 길이는 TOC로 센다(아래 표. 코드 3은 둘째 바이트의 아래 6비트가 프레임 수 — 1 이상, 합계 120 ms 이하. 위 두 비트(VBR 0x80·패딩 0x40)는 길이와 무관하다). 패킷 안쪽은 보지 않는다. TOC 한 바이트뿐인 코드 0 패킷은 통과한다.
    continued 플래그 = "앞 페이지의 패킷이 이어지는가"와 같아야 한다(첫 오디오 페이지는 continued 아님).
    **패킷 바이트 한도**: 패킷 전체 길이(TOC 포함)가 아래 둘 가운데 작은 값을 넘으면 거부한다(가장 큰 값은 9,000바이트).
    - RFC 6716 프레임 수 코드별 최대(프레임 하나 ≤ 1,275바이트): 코드 0 = 1,276, 코드 1 = 2,551, 코드 2 = 2,553, 코드 3(프레임 M개) = 1,277 × M(VBR·패딩 비트와 무관).
@@ -43,11 +43,11 @@ TOC 길이 표(RFC 6716 3.1절): `config = TOC >> 3`, 프레임 수 코드 = `TO
 
 | config | 프레임 길이(48 kHz 샘플) |
 |---|---|
-| 0~11 (SILK) | `[480, 960, 1920, 2880][config & 3]` = 10·20·40·60 ms |
-| 12~15 (하이브리드) | `[480, 960][config & 1]` = 10·20 ms |
+| 0~11 (SILK) | **거부**(`opus-mode`) — 길이로는 `[480, 960, 1920, 2880][config & 3]` = 10·20·40·60 ms |
+| 12~15 (하이브리드) | **거부**(`opus-mode`) — 길이로는 `[480, 960][config & 1]` = 10·20 ms |
 | 16~31 (CELT) | `[120, 240, 480, 960][config & 3]` = 2.5·5·10·20 ms |
 
-`ok/toc-all-configs.ogg`가 이 표 전체(32 config × 코드 0·1·2·3)를, `ok/packet-size-limits.ogg`와 `bad/packet-size-*.ogg`가 바이트 한도의 양쪽 경계를 고정한다.
+`ok/toc-celt-configs.ogg`가 통과하는 표 전체(CELT 16 config × 코드 0·1·2·3)를, `bad/opus-mode-config-*.ogg`가 거부 경계(config 15까지 거부, 16부터 통과)를, `ok/packet-size-limits.ogg`와 `bad/packet-size-*.ogg`가 바이트 한도의 양쪽 경계를 고정한다.
 
 ## 파일 만들기
 
@@ -67,7 +67,7 @@ TOC 길이 표(RFC 6716 3.1절): `config = TOC >> 3`, 프레임 수 코드 = `TO
   ffmpeg -threads 1 -t 3 -i in.wav -vn -map_metadata -1 -c:a libopus -b:a 16k -vbr on -application voip -compression_level 5 -ar 48000 -ac 1 -f ogg ffmpeg-voip-hybrid.ogg
   ffmpeg -threads 1 -t 3 -i in.wav -vn -map_metadata -1 -c:a libopus -b:a 12k -vbr on -application voip -compression_level 5 -ar 48000 -ac 1 -f ogg ffmpeg-voip-silk.ogg
   ```
-  `ffmpeg-voip-*`는 `stemEncoder`의 인자가 **아니다** — SILK·하이브리드 패킷으로 된 실제 파일이 필요해 만들었다(서버·앱은 이런 파일을 만들지 않는다).
+  `ffmpeg-voip-*`는 `stemEncoder`의 인자가 **아니다** — SILK·하이브리드 패킷으로 된 실제 파일이 필요해 만들었고 `bad/`에 있다(서버·앱은 이런 파일을 만들지 않는다). `stemEncoder` 인자(160k `-application audio`)로는 무음·8 kHz·16 kHz 입력에서도 모든 패킷이 CELT(`0xFC`)였다(20초 × 4개 확인).
 
 ## 통과(`ok/`) — verdict `ok`
 
@@ -85,17 +85,15 @@ TOC 길이 표(RFC 6716 3.1절): `config = TOC >> 3`, 프레임 수 코드 = `TO
 | `one-frame.ogg` | 마지막 granule = pre-skip + 1(길이 1 — 가장 짧은 통과) | 1 |
 | `gain-plus-12db.ogg` | `OpusHead` 출력 이득 +3072(+12 dB — 허용 한계) | 18,500 |
 | `gain-minus-12db.ogg` | `OpusHead` 출력 이득 −3072(−12 dB — 허용 한계) | 18,500 |
-| `toc-all-configs.ogg` | 32개 config 각각 패킷 7개: 코드 0, 코드 1, 코드 2, 코드 3 × 1, 코드 3 × 최대(둘째 바이트에 VBR 비트 0x80), 코드 3 × 최대(패딩 비트 0x40), 코드 3 × 2(두 비트 다). 홀수 config는 스테레오 비트(0x04)도 켬. 패킷 224개, 길이 합 599,040샘플, 쪽을 세그먼트 7·3·255·1·20개로 나눔, 끝 자르기 200 | 598,528 |
+| `toc-celt-configs.ogg` | CELT config 16~31 각각 패킷 7개: 코드 0, 코드 1, 코드 2, 코드 3 × 1, 코드 3 × 최대(둘째 바이트에 VBR 비트 0x80), 코드 3 × 최대(패딩 비트 0x40), 코드 3 × 2(두 비트 다). 홀수 config는 스테레오 비트(0x04)도 켬. 패킷 112개, 길이 합 241,920샘플, 쪽을 세그먼트 7·3·255·1·20개로 나눔, 끝 자르기 200 | 241,408 |
 | `packet-1-byte.ogg` | 쪽 3에 TOC 한 바이트뿐인 패킷(`0xFC`, 960샘플) 추가 | 19,460 |
-| `packet-size-limits.ogg` | 바이트 한도에 **딱 맞는** 패킷 15개: `FC` 1,276 · `FD` 2,551 · `FE` 2,553 · `FF 06` 7,662 · `FF C3` 3,831 · `78` 1,276 · `18` 1,276 · `10` 1,276 · `E0` 187 · `E8` 375 · `F0` 750 · `F1` 1,500 · `F3 0C` 9,000 · `E3 30` 9,000 · `E3 01` 187 | 32,328 |
+| `packet-size-limits.ogg` | 바이트 한도에 **딱 맞는** 패킷 13개(모두 CELT): `FC` 1,276 · `FD` 2,551 · `FE` 2,553 · `FF 06` 7,662 · `FF C3` 3,831 · `F8` 1,276 · `E0` 187 · `E8` 375 · `F0` 750 · `F1` 1,500 · `F3 0C` 9,000 · `E3 30` 9,000 · `E3 01` 187 | 27,528 |
 | `tags-316-bytes.ogg` | `OpusTags`가 316바이트(세그먼트 255 + 61, 한 쪽 안) | 18,500 |
 | `limit-600_5s.ogg` | 길이가 정확히 서버 한도(10분 + 0.5초). 120 ms 패킷 5,005개 | 28,824,000 |
 | `long-600_6s.ogg` | 서버 한도 초과·엔진 한도 안 → **serverVerdict `too-long`** | 28,828,000 |
 | `app-stereo.ogg` | 앱 인코더 4초(실제 소리) | 192,000 |
 | `ffmpeg-stereo.ogg` | ffmpeg 스테레오 4초(실제 소리, 입력 44.1 kHz) | 192,000 |
 | `ffmpeg-mono.ogg` | ffmpeg 모노 2초(채널 1) | 96,000 |
-| `ffmpeg-voip-hybrid.ogg` | ffmpeg 모노 3초, 16k `-application voip`: 하이브리드 패킷(TOC `0x78`) | 144,000 |
-| `ffmpeg-voip-silk.ogg` | ffmpeg 모노 3초, 12k `-application voip`: SILK 패킷(TOC `0x48`) | 144,000 |
 | `app-spanning.ogg` | `app-stereo` 앞 2초를 세그먼트 1~5개짜리 쪽으로 다시 나눔(패킷마다 쪽을 넘음) | 96,000 |
 | `app-gain-minus6db.ogg` | `app-stereo` 앞 1초, `OpusHead` 출력 이득 -6 dB(Q7.8 -1536) | 48,000 |
 
@@ -169,6 +167,13 @@ TOC 길이 표(RFC 6716 3.1절): `config = TOC >> 3`, 프레임 수 코드 = `TO
 | `packet-code3-no-count.ogg` | 코드 3 패킷이 1바이트(프레임 수 없음) | packet |
 | `packet-code3-count-0.ogg` | 코드 3, 프레임 수 0 | packet |
 | `packet-over-120ms.ogg` | 코드 3, 20 ms × 7 = 140 ms | packet |
+| `opus-mode-config-0.ogg` | 쪽 3에 SILK NB 10 ms 패킷(`00`) 추가(granule 맞춤) | opus-mode |
+| `opus-mode-config-9.ogg` | 쪽 3에 SILK WB 20 ms 패킷(`48`) 추가 | opus-mode |
+| `opus-mode-config-12.ogg` | 쪽 3에 하이브리드 SWB 10 ms 패킷(`60`) 추가 | opus-mode |
+| `opus-mode-config-15.ogg` | 쪽 3에 하이브리드 FB 20 ms 스테레오 패킷(`7C`) 추가 — 거부 경계(config 16부터 통과) | opus-mode |
+| `toc-all-configs.ogg` | `toc-celt-configs`와 같은 방식으로 config 0~31 전부(패킷 224개, 길이 합 599,040샘플 — granule은 맞다). 첫 패킷이 SILK | opus-mode |
+| `ffmpeg-voip-hybrid.ogg` | 실제 ffmpeg 모노 3초, 16k `-application voip`: 하이브리드 패킷(TOC `0x78`) — 구조·granule은 맞다 | opus-mode |
+| `ffmpeg-voip-silk.ogg` | 실제 ffmpeg 모노 3초, 12k `-application voip`: SILK 패킷(TOC `0x48`) — 구조·granule은 맞다 | opus-mode |
 | `packet-size-code0.ogg` | `FC`(20 ms, 코드 0) 1,277바이트 | packet-size |
 | `packet-size-code1.ogg` | `FD`(코드 1) 2,552바이트 | packet-size |
 | `packet-size-code2.ogg` | `FE`(코드 2) 2,554바이트 | packet-size |

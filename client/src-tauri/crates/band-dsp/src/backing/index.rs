@@ -7,6 +7,7 @@
 //! Ogg Opus의 granule은 원시 위치다(RFC 7845 4절: PCM 위치 = granule − pre-skip). 시작 오프셋 0만 받으므로
 //! **페이지 granule = 그 페이지까지 끝난 패킷들의 TOC 길이 합**이고, 마지막(EOS) 페이지만 그보다 작을 수 있다(끝 자르기).
 //!
+//! 오디오 패킷은 **CELT 전용**(TOC config 16~31)만 받는다(`ogg::is_celt_only` — SILK·하이브리드는 seek 오차 한도를 못 지킨다).
 //! 구조 말고 **크기를 묶는 규칙**이 셋 있다(다른 사용자가 올린 파일이 방의 모든 엔진에 들어오므로): 패킷 바이트 한도
 //! (`ogg::packet_byte_limit` — 디코더 버퍼가 상수로 묶인다), 출력 이득 ±12 dB(`MAX_GAIN_Q8`), 길이 1프레임 이상·한도 이하.
 
@@ -54,6 +55,8 @@ pub(crate) enum OggError {
     Continued,
     /// 빈 패킷이거나 TOC로 길이를 셀 수 없음(프레임 수 0, 120 ms 초과).
     Packet,
+    /// 패킷이 CELT 전용(TOC config 16~31)이 아님 — SILK·하이브리드.
+    OpusMode,
     /// 패킷이 그 TOC의 바이트 한도(`ogg::packet_byte_limit` — RFC 6716 최대와 20 ms당 1,500바이트 가운데 작은 값)를 넘음.
     PacketSize,
     /// granule ≠ 그 페이지까지 끝난 패킷 길이 합(끝나는 패킷이 있는데 -1, 없는데 값이 있음, 음수, 마지막 페이지가 합보다 큼 포함).
@@ -96,6 +99,7 @@ impl OggError {
             OggError::HeaderGranule => "header-granule",
             OggError::Continued => "continued",
             OggError::Packet => "packet",
+            OggError::OpusMode => "opus-mode",
             OggError::PacketSize => "packet-size",
             OggError::Granule => "granule",
             OggError::Eos => "eos",
@@ -330,6 +334,9 @@ fn scan(data: &[u8], max_frames: u64) -> Result<Scan, OggError> {
                 let second = (pkt_len >= 2).then_some(pkt_head[1]);
                 let samples = if pkt_len == 0 { None } else { ogg::packet_samples(pkt_head[0], second) };
                 ended_samples += u64::from(samples.ok_or(OggError::Packet)?);
+                if !ogg::is_celt_only(pkt_head[0]) {
+                    return Err(OggError::OpusMode);
+                }
                 if ogg::packet_byte_limit(pkt_head[0], second).is_none_or(|max| pkt_len > max) {
                     return Err(OggError::PacketSize);
                 }

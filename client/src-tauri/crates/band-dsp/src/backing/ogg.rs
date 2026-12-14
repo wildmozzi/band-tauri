@@ -147,6 +147,13 @@ pub(crate) fn packet_samples(first: u8, second: Option<u8>) -> Option<u32> {
     (count > 0 && total <= MAX_PACKET_SAMPLES).then_some(total)
 }
 
+/// TOC가 CELT 전용 구성(config 16~31)인가. SILK(0~11)·하이브리드(12~15) 패킷은 검사기가 거부한다 — 우리 두 출처
+/// (앱 인코더·ffmpeg 160k `-application audio`)는 CELT만 내고, SILK·하이브리드는 seek 뒤 디코더 상태가 pre-roll로
+/// 수렴하지 않아 오차 한도를 못 지킨다(설계 2.1절). 서버 검사기와 **같은 규칙**이다.
+pub(crate) fn is_celt_only(toc: u8) -> bool {
+    toc >> 3 >= 16
+}
+
 /// 어떤 패킷도 넘을 수 없는 바이트 수(`packet_byte_limit`의 최댓값 = 120 ms × 20 ms당 1,500바이트). 디코더의 이어 붙이기
 /// 버퍼가 이 값으로 묶인다.
 pub(crate) const MAX_PACKET_BYTES: usize = 9000;
@@ -293,11 +300,14 @@ impl OggOpusWriter {
         }
     }
 
-    /// Opus 패킷 하나. 길이는 TOC로 센다. 빈 패킷·TOC가 틀린 패킷·바이트 한도(`packet_byte_limit`)를 넘는 패킷은 거부한다
+    /// Opus 패킷 하나. 길이는 TOC로 센다. 빈 패킷·TOC가 틀린 패킷·CELT 전용이 아닌 패킷·바이트 한도(`packet_byte_limit`)를 넘는 패킷은 거부한다
     /// (검사기가 거부할 파일을 쓰지 않는다).
     pub(crate) fn push_packet(&mut self, packet: &[u8]) -> Result<(), &'static str> {
         let (first, second) = (packet.first().copied().ok_or("빈 Opus 패킷")?, packet.get(1).copied());
         let samples = packet_samples(first, second).ok_or("Opus 패킷 TOC가 틀림")?;
+        if !is_celt_only(first) {
+            return Err("Opus 패킷이 CELT 전용이 아님");
+        }
         if packet_byte_limit(first, second).is_none_or(|max| packet.len() > max) {
             return Err("Opus 패킷이 바이트 한도를 넘음");
         }

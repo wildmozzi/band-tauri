@@ -1,6 +1,8 @@
 //! 올릴 음원을 Ogg Opus로 바꾸는 인코더(설계 1.5절 A-3). `band-backing-encode` 스레드(비RT)가 쓴다.
 //!
 //! 실시간 전송용 `codec::Encoder`(LowDelay + FEC)와 다르다: `Application::Audio`, 160 kbps VBR, 20 ms 프레임, FEC 없음.
+//! 이 설정에서 libopus는 **CELT 전용 패킷만** 낸다(무음·말소리 같은 신호에서도 — `tests::encoder_output_is_celt_only`).
+//! 검사기가 SILK·하이브리드 패킷을 거부하므로 이 성질이 깨지면 쓰기(`OggOpusWriter::push_packet`)가 먼저 거부한다.
 //! VBR은 libopus 기본인 **제약 VBR**(`vbr_constraint` = 1)이다. 서버 `stemEncoder`의 ffmpeg `-vbr on`은 제약을 끄므로
 //! 두 출처의 VBR 모드는 같지 않다(프레임별 비트 배분만 다르고 평균 비트레이트·형식·검사 규칙은 같다).
 //! pre-skip = 인코더 lookahead. 입력은 48 kHz 2채널 인터리브 f32이고 길이(`total_frames`)를 처음에 알려 준다.
