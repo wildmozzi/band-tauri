@@ -513,8 +513,11 @@ describe('SubscriptionService queries', () => {
     assert.equal(repo.payments[0].status, 'confirmed', 'downgrade does not refund (existing behavior)')
 
     await svc.confirmPayment('u1', 'pk2', 'o2', 'pro')
+    await svc.confirmPayment('u2', 'pk3', 'o3', 'pro')
     now = new Date(now.getTime() + 31 * 86_400_000)
     assert.equal((await svc.getUserSubscription('u1')).planType, 'free', 'expired by end_date')
+    // u1의 구독은 읽으면서 이미 expired로 정리됐다(016) — 주기 작업은 아직 아무도 읽지 않은 u2의 것만 바꾼다
+    assert.equal(repo.subscriptions.find(s => s.paymentKey === 'pk2')?.status, 'expired')
     assert.equal(await svc.expireDueSubscriptions(), 1)
   })
 })

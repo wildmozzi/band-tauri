@@ -3,6 +3,7 @@ import type { User } from '@supabase/supabase-js'
 import { useSearchParams } from 'react-router-dom'
 import { useRequireAuth } from '../auth'
 import { usePremium } from '../payment'
+import { ScheduledPass, usePlanChange } from '../payment/account'
 import { useTheme } from '../../shared/lib/useTheme'
 import { ProfileView } from './components/ProfileView'
 import { tabFromQuery, type ProfileTab } from './profileForm'
@@ -20,7 +21,10 @@ export function Profile() {
 
 /** 프로필 화면: 고른 탭·입력 폼·요금제·테마를 잇는다(모양은 components/ProfileView). 폼은 탭을 옮겨도 남는다 */
 function ProfileContent({ user }: { user: User }) {
-  const { userPlan } = usePremium()
+  const { userPlan, planStatus } = usePremium()
+  // 이용 기한·예약된 이용권은 서버 값으로만 보인다(요금제를 아직 모르면 묻지 않는다)
+  const planUserId = planStatus === 'ready' ? user.id : null
+  const change = usePlanChange(planUserId, userPlan)
   const [searchParams] = useSearchParams()
   const [tab, setTab] = useState<ProfileTab>(() => tabFromQuery(searchParams.get('tab')))
   const form = useProfileForm(user)
@@ -33,6 +37,8 @@ function ProfileContent({ user }: { user: User }) {
       email={user.email}
       form={form}
       plan={userPlan}
+      planEndsAt={change.status === 'ready' && change.info.currentPlan === userPlan ? change.info.currentEndsAt : null}
+      planExtra={<ScheduledPass userId={planUserId} plan={userPlan} />}
       theme={{ preference, onChange: setPreference }}
     />
   )

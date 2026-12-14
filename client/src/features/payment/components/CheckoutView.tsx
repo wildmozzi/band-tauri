@@ -3,16 +3,21 @@ import { Link } from 'react-router-dom'
 import { Checkbox, Icon, Notice, Panel, UiButton, uiButtonClass, uiText } from '../../../shared/ui/kit'
 import { cx } from '../../../shared/ui/cx'
 import { NO_PAID_ONLY_NOTICE } from '../planFeatures'
+import { quotePeriod, quoteSummary, type PlanQuote } from '../planChange'
 import { formatWon } from '../planPrices'
 import { PLAN_PERIOD_SUFFIX, PLAN_TERM_DAYS, PLAN_TERM_LABEL, type PaidPlan } from '../plans'
 import { IncludedFeatures, PlannedFeatures } from './PlanFeatures'
 import styles from './CheckoutView.module.css'
 
-/** 결제할 요금제 — 가격은 서버 가격표에서 받은 값(planPrices.ts) */
+/**
+ * 결제할 요금제 — 가격은 서버 가격표에서 받은 값(planPrices.ts).
+ * quote = 서버가 계산한 이번 결제(업그레이드 크레딧·연장·예약의 금액과 기간). 없으면 가격표 금액의 새 결제로 그린다
+ */
 export interface CheckoutPlan {
   id: PaidPlan
   name: string
   price: number
+  quote?: PlanQuote
 }
 
 export interface CheckoutViewProps {
@@ -69,6 +74,10 @@ export function CheckoutUnavailable({ children, onRetry }: { children: ReactNode
  */
 export function CheckoutView({ plan, agreed, onAgreedChange, processing, onPay }: CheckoutViewProps) {
   const price = formatWon(plan.price)
+  const quote = plan.quote
+  // 결제 금액은 서버 견적의 금액이다(업그레이드는 가격표보다 낮다)
+  const total = formatWon(quote ? quote.amount : plan.price)
+  const summary = quote ? quoteSummary(quote) : null
   return (
     <CheckoutFrame>
       <div className={styles.head}>
@@ -99,12 +108,19 @@ export function CheckoutView({ plan, agreed, onAgreedChange, processing, onPay }
           <h2 id="checkout-details" className={styles.sectionTitle}>
             결제 정보
           </h2>
+          {summary && (
+            <Notice className={styles.change} data-testid="checkout-change">
+              {summary}
+            </Notice>
+          )}
           <dl className={styles.rows}>
             <Row label="플랜">{plan.name}</Row>
-            <Row label="결제 금액">{price}</Row>
+            <Row label="요금제 가격">{price}</Row>
+            {quote && quote.credit > 0 && <Row label="남은 기간 크레딧">−{formatWon(quote.credit)}</Row>}
             <Row label="결제 주기">{PLAN_TERM_LABEL}</Row>
+            {quote && <Row label="이용 기간">{quotePeriod(quote)}</Row>}
             <Row label="총 결제 금액" total>
-              {price}
+              {total}
             </Row>
           </dl>
 
@@ -114,7 +130,7 @@ export function CheckoutView({ plan, agreed, onAgreedChange, processing, onPay }
           </Checkbox>
 
           <UiButton touch variant="primary" className={styles.pay} onClick={onPay} disabled={!agreed || processing}>
-            {processing ? '결제 처리 중...' : `${price} 결제하기`}
+            {processing ? '결제 처리 중...' : `${total} 결제하기`}
           </UiButton>
 
           <div className={styles.notes}>

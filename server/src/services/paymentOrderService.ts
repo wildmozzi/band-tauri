@@ -10,7 +10,8 @@ import {
 } from '../repositories/paymentOrderRepository'
 import { supabaseAdmin } from '../lib/supabase'
 import { ServiceError } from './errors'
-import type { SubscriptionService } from './subscriptionService'
+import { quotePlanChange, type PlanChangeKind, type PlanQuote, type PlanState } from './planChange'
+import { scheduledPassView, userSubscriptionView, type ScheduledPassView, type SubscriptionService, type UserSubscriptionView } from './subscriptionService'
 
 /** 주문 유효 시간: 이 안에 토스 결제를 마치고 confirm해야 한다 */
 export const ORDER_TTL_MS = 30 * 60_000
@@ -35,9 +36,32 @@ export type OrderStatus = 'created' | 'processing' | 'paid' | 'failed' | 'cancel
 export interface OrderView {
   orderId: string
   planType: PaidPlan
+  /** 결제 금액 = 가격표 − credit. 서버가 주문을 만들 때 정했다 */
   amount: number
   expiresAt: Date
 }
+
+/** 주문 발급 응답: 주문을 만들 때의 견적(이 결제가 하는 일·크레딧·새 이용권의 기간)도 함께 */
+export interface CreatedOrderView extends OrderView {
+  /** 이 결제가 하는 일 (services/planChange.ts) */
+  kind: PlanChangeKind
+  /** 업그레이드의 남은 기간 크레딧(원). 그 밖은 0 */
+  credit: number
+  startsAt: Date
+  endsAt: Date
+}
+
+/** GET /quote 응답: 지금 상태와 요금제별 견적. 금액은 전부 서버가 계산한 값이다 */
+export interface PlanQuotesView {
+  user: UserSubscriptionView
+  scheduled: ScheduledPassView | null
+  quotes: Record<PaidPlan, PlanQuote>
+  /** 무료로 내리기를 받을 수 있는지 (예약이 있으면 false) */
+  freeDowngrade: { available: boolean }
+}
+
+/** confirm 직전에 요금제 상태가 주문 때와 달라졌을 때 (결제는 승인하지 않았다) */
+export const PLAN_STATE_CHANGED_MESSAGE = '주문한 뒤 요금제 상태가 바뀌었습니다. 결제는 승인되지 않았습니다. 요금제를 확인한 뒤 처음부터 다시 진행해 주세요.'
 
 export interface OrderStatusView extends OrderView {
   status: OrderStatus
@@ -72,9 +96,12 @@ const NOT_FOUND = () => new ServiceError(404, { success: false, error: '주문�
 
 /**
  * 결제 주문 — orderId는 서버만 발급한다 (P3-5b).
- * - 발급: 인증 사용자 + 플랜 → orderId, 금액은 서버 가격표, 만료 30분. 이미 이용 중인 요금제면 409
+ * - 발급: 인증 사용자 + 플랜 → orderId, 만료 30분. 금액은 서버가 요금제 변경 규칙(planChange.ts)으로 계산해 주문에 잠근다
+ *   (업그레이드는 남은 기간 크레딧 차감, 같은 요금제·하위 요금제는 가격표 금액의 예약). 받을 수 없는 변경이면 409
+ *   (예약이 이미 있음 SCHEDULED_EXISTS · 016 전 DB에서 같은 요금제 ALREADY_SUBSCRIBED).
  * - confirm: 그 사용자의 주문이고 플랜·금액이 일치할 때만 SubscriptionService.confirmPayment로 진행.
- *   클라이언트가 만든 orderId는 주문이 없으므로 404.
+ *   클라이언트가 만든 orderId는 주문이 없으므로 404. 금액의 기준은 언제나 주문 금액이다(요청의 amount는 대조만 한다).
+ *   승인 전에 요금제 상태가 주문 때와 같은지 다시 본다 — 달라졌으면 승인하지 않고 409(PLAN_STATE_CHANGED).
  * - 만료는 "아직 결제 기록이 없는" 주문에만 적용한다 (503 뒤 같은 confirm 재시도·멱등 재요청은 허용)
  */
 export class PaymentOrderService {
@@ -90,16 +117,29 @@ export class PaymentOrderService {
     this.newOrderId = opts.newOrderId ?? generateOrderId
   }
 
-  async createOrder(userId: string, planType: PaidPlan): Promise<OrderView> {
+  /** 지금 상태와 유료 요금제별 견적 (화면 표시용 — 주문을 만들 때 다시 계산한다) */
+  async getQuotes(userId: string): Promise<PlanQuotesView> {
+    const state = await this.subscriptions.getPlanState(userId)
+    const now = this.now()
+    return {
+      user: userSubscriptionView(userId, state.current),
+      scheduled: scheduledPassView(state.scheduled),
+      quotes: { standard: quotePlanChange(state, 'standard', now), pro: quotePlanChange(state, 'pro', now) },
+      freeDowngrade: { available: !state.scheduled },
+    }
+  }
+
+  async createOrder(userId: string, planType: PaidPlan): Promise<CreatedOrderView> {
     const createdAt = this.now()
-    // 지금 이용 중인 요금제를 또 결제하지 않게 한다 (같은 요금제 이중 결제 방지). 다른 유료 요금제로의 변경은 그대로 허용
-    const current = await this.subscriptions.getUserSubscription(userId)
-    if (current.planType === planType) {
+    // 견적은 여기서(주문을 만드는 순간의 서버 상태로) 계산해 주문에 잠근다 — 클라이언트가 본 금액은 받지 않는다
+    const state = await this.subscriptions.getPlanState(userId)
+    const quote = quotePlanChange(state, planType, createdAt)
+    if (!quote.available) {
       throw new ServiceError(409, {
         success: false,
-        error: '이미 이용 중인 요금제입니다.',
-        code: 'ALREADY_SUBSCRIBED',
-        currentPlan: current.planType,
+        error: quote.reason ?? '지금은 이 요금제로 바꿀 수 없습니다.',
+        code: quote.code,
+        currentPlan: state.current?.planType ?? 'free',
       })
     }
     // 사용자당 발급 제한 (리뷰 #8 M1): 분당 발급 수, 동시 미결 주문 수
@@ -115,9 +155,13 @@ export class PaymentOrderService {
       orderId: this.newOrderId(),
       userId,
       planType,
-      amount: PLAN_PRICES[planType],
+      amount: quote.amount,
       createdAt,
       expiresAt: new Date(createdAt.getTime() + ORDER_TTL_MS),
+      // 016 전 DB의 주문은 변경 종류를 남기지 않는다(그 컬럼이 없다) — DB 함수가 예전 방식(바로 대체)으로 기록한다
+      changeKind: state.legacy || quote.kind === 'replace' ? null : quote.kind,
+      baseSubscriptionId: state.legacy ? null : state.current?.id ?? null,
+      creditAmount: quote.credit,
     }
     try {
       await this.orders.createOrder(order)
@@ -126,7 +170,10 @@ export class PaymentOrderService {
       if (err instanceof ConflictError) throw new ServiceError(500, { success: false, error: '주문 생성에 실패했습니다. 다시 시도해 주세요.' })
       throw err
     }
-    return { orderId: order.orderId, planType, amount: order.amount, expiresAt: order.expiresAt }
+    return {
+      orderId: order.orderId, planType, amount: order.amount, expiresAt: order.expiresAt,
+      kind: quote.kind, credit: quote.credit, startsAt: quote.startsAt, endsAt: quote.endsAt,
+    }
   }
 
   /** 본인 주문만. 남의 주문·없는 주문은 구분하지 않고 404 */
@@ -140,13 +187,20 @@ export class PaymentOrderService {
     const order = await this.ownOrder(userId, input.orderId)
     const payment = await this.subscriptions.findPaymentForOrder(order.orderId)
     // 금액의 기준은 주문 금액이다. 가격표 대조는 아직 결제 기록이 없을 때만 (가격 변경 직후 503 재시도를 막지 않게, 리뷰 #8 L3)
-    const priceChanged = !payment && order.amount !== PLAN_PRICES[order.planType]
+    // 주문 금액 + 크레딧 = 주문 때의 가격표 금액
+    const priceChanged = !payment && order.amount + order.creditAmount !== PLAN_PRICES[order.planType]
     if (order.planType !== input.planType || order.amount !== input.amount || priceChanged) {
       console.warn(`[PAYMENT] 주문 불일치 거부 (userId=${userId} orderId=${order.orderId} order=${order.planType}/${order.amount} req=${input.planType}/${input.amount})`)
       throw new ServiceError(400, { success: false, error: '주문 정보와 결제 정보가 일치하지 않습니다.' })
     }
     if (!payment && order.expiresAt.getTime() <= this.now().getTime()) {
       throw new ServiceError(410, { success: false, error: '주문이 만료되었습니다. 결제를 처음부터 다시 진행해 주세요.' })
+    }
+    // 승인 전에: 주문을 만들 때 본 요금제 상태가 지금도 그대로인가 (그 사이 다른 결제·해지·만료가 있었으면 승인하지 않는다).
+    // 이미 결제 행이 있으면(503 뒤 재시도·멱등 재요청) 보지 않는다 — 그 결제의 결과는 기록 단계가 정한다
+    if (!payment && order.changeKind && !this.stillValid(order, await this.subscriptions.getPlanState(userId))) {
+      console.warn(`[PAYMENT] 요금제 상태 변경으로 승인 거부 (userId=${userId} orderId=${order.orderId} kind=${order.changeKind})`)
+      throw new ServiceError(409, { success: false, error: PLAN_STATE_CHANGED_MESSAGE, code: 'PLAN_STATE_CHANGED' })
     }
     // confirm 시도 표시는 pending 결제 행이 기록된 뒤에 한다 (리뷰 #8 M2).
     // 그래서 "시도 표시 있음 + 결제 행 없음"은 결제 행이 있다가 지워진 경우(거절·미승인·보상 취소)뿐이다 → failed.
@@ -155,6 +209,14 @@ export class PaymentOrderService {
       amount: order.amount,
       onPendingRecorded: order.confirmAttemptedAt ? undefined : () => this.orders.markConfirmAttempted(order.orderId, this.now()),
     })
+  }
+
+  /** 주문을 만들 때의 판단이 지금 상태에서도 같은가: 같은 활성 구독 위에서, 같은 종류의 변경이 지금도 가능해야 한다 */
+  private stillValid(order: PaymentOrderRecord, state: PlanState): boolean {
+    if (state.legacy) return false // 016이 사라졌다 — DB가 이 주문을 규칙대로 기록할 수 없다
+    if ((state.current?.id ?? null) !== order.baseSubscriptionId) return false
+    const fresh = quotePlanChange(state, order.planType, this.now())
+    return fresh.available && fresh.kind === order.changeKind
   }
 
   async getOrderStatus(userId: string, orderId: string): Promise<OrderStatusView> {

@@ -189,3 +189,8 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* 이번 결제가 하는 일(업그레이드·연장·예약) 한 줄 — 결제 정보 표 위 */
+.change {
+  margin-bottom: 12px;
+}

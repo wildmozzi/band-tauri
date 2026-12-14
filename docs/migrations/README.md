@@ -1,6 +1,6 @@
 # Database Migration Guide
 
-> 운영 반영(007~015)의 전체 순서·백업·확인·되돌리기는 [../DEPLOY-CUTOVER.md](../DEPLOY-CUTOVER.md)에 한데 모았다. 아래 각 절은 마이그레이션별 세부 점검의 원본이다.
+> 운영 반영(007~016)의 전체 순서·백업·확인·되돌리기는 [../DEPLOY-CUTOVER.md](../DEPLOY-CUTOVER.md)에 한데 모았다. 아래 각 절은 마이그레이션별 세부 점검의 원본이다.
 
 ## 📝 마이그레이션 실행 방법
 
@@ -338,6 +338,54 @@ DELETE FROM public.payments WHERE order_id IN ('race_order_a1', 'race_order_b1')
 DELETE FROM public.subscriptions WHERE user_id = :'uid' AND payment_key IN ('race_key_a1', 'race_key_b1');
 ```
 
+## 💳 016: 요금제 변경 규칙 — 업그레이드 크레딧·연장·예약 (P2-43 ⑧)
+
+`016_plan_change_rules.sql` — **운영 실행은 사람 승인 후**. 007·009·015 다음(011과 순서 무관 — 016이 자기 함수의 `search_path`·권한을 직접 고정한다). 한 트랜잭션, 재실행 안전. 기존 행의 값은 바꾸지 않는다(제약·인덱스·컬럼·함수만) — 백업 불필요.
+
+규칙(결제 한 번 = 30일 이용권, 자동결제 없음. `cur` = 지금 활성 구독):
+
+| 고른 요금제 | 일어나는 일 | 결제 금액 |
+|---|---|---|
+| `cur`보다 상위 | 지금부터 새 30일, `cur`는 끝난다 | 가격(새) − 가격(`cur`) × 남은 시간/30일, **10원 올림** (예: 30,000/100,000원, 15일 남음 → 85,000원) |
+| `cur`와 같음 | `cur`가 끝나는 시각부터 30일(**예약**) | 가격표 |
+| `cur`보다 하위(유료) | `cur`가 끝나는 시각부터 30일(**예약**) | 하위 요금제 가격표 |
+| 무료 | 지금 해지(환불 없음). **예약이 있으면 거절**(409 `SCHEDULED_EXISTS`) — 예약을 먼저 취소(전액 환불)해야 한다 | — |
+
+- 예약은 사용자당 하나(`status = 'scheduled'` + 부분 유니크 인덱스). 시작 전 취소 = 전액 환불(`POST /api/payment/scheduled/cancel` — 토스 취소 뒤 행을 `cancelled`).
+- 크레딧은 **남은 시간(ms) 비례**, `cur`의 **가격표 금액** 기준(실제 낸 금액이 아니라), 남은 시간은 0~30일로 자른다. 계산은 서버(`server/src/services/planChange.ts`)가 주문을 만들 때 하고 주문에 잠근다(`payment_orders.change_kind`·`base_subscription_id`·`credit_amount`). 승인 때 금액은 주문 금액과 같아야 한다.
+- **예약이 활성이 되는 때**: 읽을 때 올린다. 서버의 모든 요금제 읽기가 `subscription_state(user)`이고, 이 함수가 사용자 잠금을 잡고 기간이 지난 활성 구독을 `expired`로, 예약을 `active`로 바꾼다(`promote_scheduled_subscription`). 그래서 주기 작업이 늦어도 답은 늘 맞고, 활성 구독은 언제나 하나다(015 인덱스 그대로). `cur`가 제 기한에 끝났으면 예약의 기간은 그대로(빈틈 없음), 일찍 끝났으면(환불 취소) 지금으로 당긴다.
+- **주문 때와 상태가 달라졌으면 기록하지 않는다**: 지금의 활성 구독이 주문의 `base_subscription_id`와 다르면 `BS017`, 연장·예약인데 예약이 이미 있으면 `BS016`. 서버는 승인 전에 한 번 확인하고(409 `PLAN_STATE_CHANGED`, 토스에 가지 않음), 토스 승인 뒤에 걸리면 그 결제를 자동 취소(환불)한다. 같은 상태에서 만든 주문 두 개(업그레이드 둘, 연장 + 예약)가 동시에 승인돼도 하나만 남는다.
+- **환불 취소(`POST /api/payment/cancel`·예약 취소)와 요금제 변경은 겹치지 않는다** (PR #291 리뷰 H1 — 겹치면 쓰던 이용권의 크레딧을 쓰고 그 이용권의 환불도 받았다). 순서는 **표시 → 토스 환불 → 행 취소**: 서버는 토스를 부르기 전에 `mark_subscription_cancel(id, true)`로 그 구독에 `cancel_requested_at`을 남기고(사용자 잠금 안, 구독이 아직 `active`·`scheduled`일 때만 — 이미 끝났으면 환불하지 않고 409 `PLAN_STATE_CHANGED`), `record_confirmed_payment`는 표시된 구독 위의 변경을 `BS017`로 거절한다(그 결제는 자동 환불). 표시가 있는 동안 견적·주문은 409 `CANCEL_IN_PROGRESS`. 토스가 환불을 거절하면(조회로 확인) 표시를 지우고 400, 결과를 모르면 표시를 남긴 채 503 `CANCEL_UNCERTAIN`. **표시는 저절로 풀리지 않는다**: 표시 뒤 서버가 죽거나 503이면 구독은 그대로 활성이고(환불이 됐든 안 됐든 잃는 돈·이용권 없음) 요금제 변경만 막힌다 — 사용자가 결제 취소를 다시 요청하면 토스 취소가 멱등이라 마저 끝난다. 오래 남은 표시 찾기: `SELECT id, user_id, cancel_requested_at FROM public.subscriptions WHERE cancel_requested_at IS NOT NULL AND status IN ('active','scheduled');` → 토스에서 그 결제가 취소됐으면 `SELECT public.cancel_subscription('<id>', true, '환불 마무리');`, 아니면 `SELECT public.mark_subscription_cancel('<id>', false);`.
+- 새 이용권을 환불해도 앞서 대체된 이용권은 되살리지 않는다(다음 작업).
+
+### 배포 순서: 서버 → 웹 → 016
+
+웹은 서버의 `GET /api/payment/quote`를 쓴다. **서버를 먼저 배포한다.** 웹이 먼저 나가도(서버가 404) 웹은 #291 전처럼 동작한다 — 무료 사용자·다른 유료 요금제는 가격표 금액으로 결제, 지금 요금제는 "현재 플랜"으로 꺼짐(`client` `PlanChangeState = 'unsupported'`, 시험: `Payment.test.tsx`·`Pricing.test.tsx`·`payment-flow.e2e.ts`). 016과 서버의 순서는 무관하다:
+
+| 조합 | 동작 |
+|---|---|
+| 새 서버 + 016 전 DB | `subscription_state`가 없으면(`PGRST202`) 예전 방식: 같은 요금제 주문은 409 `ALREADY_SUBSCRIBED`, 다른 유료 요금제는 가격표 금액으로 바로 대체(015 동작), 예약 없음. 주문에 새 컬럼을 쓰지 않는다. 화면은 서버 견적 그대로 "지금 변경"으로 보인다 |
+| 예전 서버 + 016 뒤 DB | 함수 시그니처가 같고 예전 서버의 주문은 `change_kind`가 NULL이라 015와 같은 동작. 새 서버가 만든 예약이 있는 채로 서버만 되돌리면 예약은 남되 보이지 않고 무료로 내리기가 500으로 거절된다 → 서버를 다시 올리거나 되돌리기 1번 |
+| 새 서버 + 016 뒤 DB | 목표 상태 |
+| 새 서버가 도는 중에 016 적용 | 적용 전에 만든 주문은 예전 방식으로 기록되고, 그 뒤 주문부터 새 규칙 |
+
+`server/test/migration-016.test.ts`가 네 경우를 실제 Postgres(PGlite) + 실제 HTTP 서버로 실행한다. 권장 순서는 **서버 먼저, 그다음 016**(그 사이 사용자는 예전 동작을 본다).
+
+### 실행 체크리스트
+
+1. [ ] 결제가 없는 시간에. 파일 머리 "실행 전 확인" ⓐ(015 적용 = true) ⓑ(status CHECK) ⓒ(pending 결제 0) ⓓ(**만료 전 미결 주문 0** — `SELECT count(*) FROM public.payment_orders WHERE expires_at > now() AND confirm_attempted_at IS NULL;` 0이 아니면 30분 기다렸다 다시. 016 전에 발급된 주문은 승인 전 상태 검사를 건너뛴다).
+2. [ ] `016_plan_change_rules.sql` 파일 전체 실행. `lock_timeout`(5초)으로 실패하면 전체 롤백이니 다시 실행. `psql`이면 `-v ON_ERROR_STOP=1`.
+3. [ ] 확인 쿼리(파일 머리 ①~⑦): CHECK에 `scheduled`, 인덱스 2행, 주문 컬럼 3개, 함수 6개(`mark_subscription_cancel` 포함) `anon=false / authenticated=false / service_role=true` + `search_path` 고정, `m016_function = true`, 활성 둘·예약 둘인 사용자 0, `subscriptions.cancel_requested_at` 컬럼 1행.
+4. [ ] 서버 로그에 `subscription_state` 관련 오류가 없는지, 요금제 화면에서 유료 테스트 계정의 카드가 "30일 연장"·"지금 업그레이드"로 보이는지.
+
+### 016 되돌리기 (순서 중요)
+
+파일 머리 "되돌리기" 1~6. 요점: **예약 행이 0이어야 한다**(있으면 환불·취소하거나 시작할 때까지 기다린다) → 015 파일 전체 재실행 + 007의 `cancel_subscription` 블록 재실행(+ `search_path` 고정) → `subscription_state`·`promote_scheduled_subscription`·`mark_subscription_cancel` 삭제 → 예약 인덱스 삭제 + CHECK를 세 값으로 → `NOTIFY pgrst, 'reload schema';`. 주문 컬럼은 남겨도 된다. `migration-016.test.ts`가 되돌린 뒤 새 서버가 예전 방식으로 도는 것을 실행한다.
+
+### 동시 승인 직접 확인 (선택, 연습용 DB에서만)
+
+PGlite는 연결이 하나라 두 트랜잭션이 실제로 겹치는 경우는 자동 시험이 못 한다(자동 시험은 두 결제를 토스 승인까지 붙잡았다가 함께 풀어, DB가 순서대로 받았을 때 둘째를 거절·환불하는 것까지 본다). 연습용 DB(016 적용, Standard 활성 구독이 있는 테스트 사용자, 그 구독을 기준으로 한 업그레이드 주문 두 개)에 `psql` 창 두 개로: 창 A `BEGIN; SELECT … record_confirmed_payment(uid, 'order_a', 'key_a', 'pro', <금액>, 30);`(커밋하지 않음) → 창 B 같은 호출을 `order_b`로 — **창 A가 끝날 때까지 멈춰 있어야 한다** → 창 A `COMMIT;` → 창 B는 `ERROR: … BS017`. 끝나면 테스트 행을 지운다.
+
 ## 🔄 롤백 (필요시)
 
 마이그레이션을 되돌려야 하는 경우:
@@ -384,6 +432,7 @@ DROP TABLE IF EXISTS posts CASCADE;
 - [ ] Realtime 활성화 확인
 - [ ] 013_room_capacity_check.sql 실행 (사람 승인, 위 "013" 절)
 - [ ] 015_single_active_subscription.sql 실행 (사람 승인, 위 "015" 절)
+- [ ] 016_plan_change_rules.sql 실행 (사람 승인, 위 "016" 절)
 
 ---
 

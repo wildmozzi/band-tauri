@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { ScrollRow, TabPanel, Tabs, Tag, uiText } from '../../../shared/ui/kit'
 import { cx } from '../../../shared/ui/cx'
 import { PROFILE_TABS, type ProfileTab } from '../profileForm'
@@ -44,11 +45,15 @@ export interface ProfileViewProps {
   email: string | undefined
   form: ProfileFormState
   plan: PlanId
+  /** 지금 이용권이 끝나는 시각(서버 값). 모르면 null */
+  planEndsAt?: string | null
+  /** 요금제 탭의 구독 정보 아래에 놓는 구역(예약된 이용권) */
+  planExtra?: ReactNode
   theme: ThemeChoice
 }
 
 /** 프로필 화면의 모양: 제목 · 탭 · 고른 탭의 내용. 그리기만 한다 */
-export function ProfileView({ tab, onTabChange, email, form, plan, theme }: ProfileViewProps) {
+export function ProfileView({ tab, onTabChange, email, form, plan, planEndsAt = null, planExtra, theme }: ProfileViewProps) {
   const notice = COMING_SOON[tab]
 
   return (
@@ -59,7 +64,7 @@ export function ProfileView({ tab, onTabChange, email, form, plan, theme }: Prof
       </ScrollRow>
       <TabPanel idBase={TAB_IDS} tab={tab} focusable={notice != null}>
         {tab === 'info' && <ProfileInfo email={email} form={form} />}
-        {tab === 'plan' && <PlanSection plan={plan} />}
+        {tab === 'plan' && <PlanSection plan={plan} endsAt={planEndsAt} extra={planExtra} />}
         {tab === 'theme' && <ThemeSection {...theme} />}
         {notice && <ComingSoon title={TAB_LABEL[tab]}>{notice}</ComingSoon>}
       </TabPanel>

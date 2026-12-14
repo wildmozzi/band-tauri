@@ -46,6 +46,11 @@
   margin-top: -24px;
 }
 
+/* 예약된 이용권 안내: 안내 바로 아래, 카드 위 */
+.scheduled {
+  margin-top: -36px;
+}
+
 /* 떠 있는 안내(요금제 변경 결과, 가격표·요금제 확인 실패): 화면 아래 가운데 — 카드를 밀지 않고, 누른 자리에서도 보인다 */
 .floating {
   position: fixed;
@@ -313,6 +318,10 @@
 
   .notice {
     margin-top: -20px;
+  }
+
+  .scheduled {
+    margin-top: -28px;
   }
 
   .colHead,

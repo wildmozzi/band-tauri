@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   save: vi.fn<(v: unknown) => Promise<void>>(),
   saving: false,
   upload: vi.fn<(f: File) => Promise<string>>(),
+  change: (() => ({ status: 'off' })) as () => { status: 'off' } | { status: 'ready'; info: { currentPlan: string; currentEndsAt: string | null } },
 }))
 vi.mock('./avatarApi', async (orig) => ({ ...(await orig<typeof import('./avatarApi')>()), uploadAvatar: h.upload }))
 vi.mock('../auth', () => ({
@@ -23,7 +24,12 @@ vi.mock('../auth', () => ({
 vi.mock('../payment', async () => ({
   ...(await vi.importActual<typeof import('../payment/planFeatures')>('../payment/planFeatures')),
   ...(await vi.importActual<typeof import('../payment/plans')>('../payment/plans')),
-  usePremium: () => ({ userPlan: h.plan }),
+  usePremium: () => ({ userPlan: h.plan, planStatus: 'ready' }),
+}))
+vi.mock('../payment/account', async () => ({
+  formatDate: (await vi.importActual<typeof import('../payment/planChange')>('../payment/planChange')).formatDate,
+  usePlanChange: () => h.change(),
+  ScheduledPass: () => (h.change().status === 'ready' ? <p data-testid="scheduled-slot">예약 구역</p> : null),
 }))
 vi.mock('../../shared/lib/supabaseClient', () => ({ isSupabaseConfigured: () => true }))
 
@@ -58,6 +64,7 @@ const fileInput = () => screen.getByLabelText<HTMLInputElement>('프로필 사�
 beforeEach(() => {
   h.user = { id: 'u1', email: 'a@b.c', user_metadata: { nickname: '도윤', bio: '소개', instagram: 'ig', youtube: 'yt', twitter: 'tw' } }
   h.plan = 'free'
+  h.change = () => ({ status: 'off' })
   h.saving = false
   h.save.mockReset().mockResolvedValue()
   h.upload.mockReset().mockResolvedValue('https://api.example/me.webp')
@@ -306,6 +313,24 @@ describe('사진', () => {
 })
 
 describe('요금제', () => {
+  it('유료: 이용 기한은 서버가 답한 날짜이고, 구독 정보 아래에 예약 구역이 놓인다', () => {
+    h.plan = 'pro'
+    h.change = () => ({ status: 'ready', info: { currentPlan: 'pro', currentEndsAt: '2026-12-25T03:00:00.000Z' } })
+    show('/profile?tab=plan')
+    expect(shown('이용 기한')).toBe('2026. 12. 25.까지')
+    expect(screen.getByTestId('scheduled-slot')).toBeTruthy()
+  })
+
+  it('이용 기한을 아직 모르면(견적 전, 또는 다른 요금제의 견적) "-"로 적는다', () => {
+    h.plan = 'pro'
+    show('/profile?tab=plan')
+    expect(shown('이용 기한')).toBe('-')
+    h.change = () => ({ status: 'ready', info: { currentPlan: 'standard', currentEndsAt: '2026-12-25T03:00:00.000Z' } })
+    cleanup()
+    show('/profile?tab=plan')
+    expect(shown('이용 기한')).toBe('-')
+  })
+
   it('무료: 지금 되는 기능과 업그레이드 링크만 있다', () => {
     show('/profile?tab=plan')
     const panel = within(screen.getByRole('tabpanel'))

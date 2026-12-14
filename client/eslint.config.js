@@ -23,6 +23,7 @@ const OUTSIDE_FEATURES = fs
 // 기능의 두 번째 공개 입구: 지연 묶음끼리만 같이 쓰는 조각. index.ts에 넣으면 첫 화면 JS에 실려 따로 둔다(이유는 그 파일 머리말)
 const LAZY_ENTRIES = {
   rooms: ['./form/index.ts'],
+  payment: ['./account/index.ts'],
 }
 const boundaryZones = [
   // ① 기능 내부 파일은 그 기능 안에서만. 밖(다른 기능·app·native·shared)에서는 index.ts로만

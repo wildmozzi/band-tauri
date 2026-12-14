@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
-import { Icon, Notice, Panel, Tag, UiButton, uiFocusRing, uiText } from '../../../shared/ui/kit'
+import { Link } from 'react-router-dom'
+import { Icon, Notice, Panel, Tag, UiButton, uiButtonClass, uiFocusRing, uiText } from '../../../shared/ui/kit'
 import { cx } from '../../../shared/ui/cx'
 import { MAX_PERFORMERS } from '../../../native/engineApi'
 import { ALL_PLAN_FEATURES, NO_PAID_ONLY_NOTICE, PLAN_COMPARISON } from '../planFeatures'
+import type { CardOffer } from '../planChange'
 import { priceLabel, type PlanPricesState } from '../planPrices'
 import { PLAN_NAMES, PLAN_PERIOD_SUFFIX, PLAN_TERM_DAYS, type UserPlan } from '../plans'
 import { IncludedFeatures, PlannedFeatures } from './PlanFeatures'
@@ -21,11 +23,14 @@ const PLAN_CARDS: readonly PlanCard[] = [
   { id: 'pro', subtitle: '크루·밴드용', start: 'Pro 시작하기', note: '밴드 관리·예약 기능 준비 중' },
 ]
 
-// TODO(P2-43): 요금제 바꾸기 규칙(올리기·같은 요금제 연장·내리기 예약)이 들어오면 첫 답을 그 규칙대로 구체화한다 — 그 전까지는 규칙과 어긋나지 않게 중립으로 둔다
 const FAQ = [
   {
     q: '자동으로 결제되나요?',
     a: `아니요. 자동결제(정기 결제)는 없습니다. 한 번 결제하면 ${PLAN_TERM_DAYS}일 동안 이용할 수 있고, 계속 쓰려면 다시 결제하면 됩니다.`,
+  },
+  {
+    q: '이용 중에 요금제를 바꾸면 어떻게 되나요?',
+    a: `상위 요금제는 결제한 날부터 새 ${PLAN_TERM_DAYS}일이 시작되고, 쓰던 요금제의 남은 기간만큼 결제 금액에서 빼 드립니다. 같은 요금제를 다시 결제하면 현재 기간이 끝나는 때부터 ${PLAN_TERM_DAYS}일이 이어집니다. 하위 요금제는 지금 기간이 끝난 뒤에 시작하도록 예약됩니다. 예약은 한 번에 하나만 할 수 있고, 시작 전에 취소하면 전액 환불됩니다.`,
   },
   { q: '무료 플랜에서 Pro로 바로 업그레이드 가능한가요?', a: '네, 가능합니다. Standard를 거치지 않고 바로 Pro 플랜을 결제할 수 있습니다.' },
   {
@@ -68,6 +73,12 @@ export interface PricingViewProps {
   onSelect: (plan: UserPlan) => void
   planChange?: PlanChangeNotice | null
   onDismissPlanChange?: () => void
+  /** 카드별 버튼(서버 견적에서) — 없으면 기본 모습 */
+  offers?: Partial<Record<UserPlan, CardOffer>>
+  /** 예약된 이용권 안내(있을 때만) — 카드 위에 보인다 */
+  scheduled?: string | null
+  /** 요금제 변경 정보를 받지 못했을 때의 다시 시도 */
+  onRetryOffers?: (() => void) | null
 }
 
 /**
@@ -75,7 +86,7 @@ export interface PricingViewProps {
  * 요금제 변경 결과·가격표 실패·요금제 확인 실패 안내는 화면 아래에 떠 있다 — 휴대폰에서 누른 자리(카드 맨 아래)에서도 보이고, 카드를 밀지 않는다.
  * 그리기만 한다 — 버튼이 무엇을 하는지(로그인 화면·결제 화면·무료로 내리기)는 Pricing이 정한다.
  */
-export function PricingView({ myPlan, prices, onSelect, planChange = null, onDismissPlanChange }: PricingViewProps) {
+export function PricingView({ myPlan, prices, onSelect, planChange = null, onDismissPlanChange, offers, scheduled = null, onRetryOffers = null }: PricingViewProps) {
   const unknownReason = myPlan.status === 'loading' || myPlan.status === 'failed' ? UNKNOWN_PLAN_REASON[myPlan.status] : null
   // 결과 안내가 뜨면 포커스를 그리로 옮긴다 — 확인 창이 닫히며 돌아갈 버튼이 꺼졌을 수 있다(body로 빠지지 않게)
   const planChangeRef = useRef<HTMLDivElement>(null)
@@ -95,6 +106,12 @@ export function PricingView({ myPlan, prices, onSelect, planChange = null, onDis
         {NO_PAID_ONLY_NOTICE}
       </Notice>
 
+      {scheduled && (
+        <Notice className={styles.scheduled} data-testid="pricing-scheduled" actions={<Link to="/profile?tab=plan" className={uiButtonClass({ size: 'sm', touch: true })}>예약 확인·취소</Link>}>
+          {scheduled}
+        </Notice>
+      )}
+
       <div className={styles.plans} aria-busy={prices.status === 'loading' || myPlan.status === 'loading'}>
         {PLAN_CARDS.map((plan) => (
           <PlanCardView
@@ -103,6 +120,7 @@ export function PricingView({ myPlan, prices, onSelect, planChange = null, onDis
             price={priceLabel(prices, plan.id)}
             current={myPlan.status === 'ready' && myPlan.current === plan.id}
             unavailable={unknownReason}
+            offer={offers?.[plan.id] ?? null}
             onSelect={onSelect}
           />
         ))}
@@ -135,6 +153,20 @@ export function PricingView({ myPlan, prices, onSelect, planChange = null, onDis
             }
           >
             내 요금제를 확인하지 못해 요금제를 바꿀 수 없습니다.
+          </Notice>
+        )}
+        {onRetryOffers && (
+          <Notice
+            tone="warn"
+            role="alert"
+            className={styles.floatingNotice}
+            actions={
+              <UiButton touch size="sm" onClick={onRetryOffers}>
+                다시 시도
+              </UiButton>
+            }
+          >
+            요금제 변경 정보를 불러오지 못해 요금제를 바꿀 수 없습니다.
           </Notice>
         )}
         {planChange && (
@@ -196,11 +228,16 @@ interface PlanCardViewProps {
   current: boolean
   /** 지금은 고를 수 없는 이유(내 요금제를 모름) — 버튼이 꺼지고 버튼 아래에 이 글이 보인다 */
   unavailable: string | null
+  /** 서버 견적으로 정한 버튼(연장·업그레이드·예약 등). 없으면 기본 모습 */
+  offer: CardOffer | null
   onSelect: (plan: UserPlan) => void
 }
 
-function PlanCardView({ plan, price, current, unavailable, onSelect }: PlanCardViewProps) {
+function PlanCardView({ plan, price, current, unavailable, offer, onSelect }: PlanCardViewProps) {
   const titleId = useId()
+  // 현재 플랜도 서버가 연장을 받으면 버튼이 켜진다 — "현재 플랜"은 이름표로 따로 알린다
+  const label = offer?.label ?? (current ? '현재 플랜' : plan.start)
+  const disabled = unavailable !== null || (offer ? offer.disabled : current)
   return (
     <Panel as="article" aria-labelledby={titleId} className={cx(styles.card, current && styles.current)}>
       <div className={styles.cardHead}>
@@ -209,11 +246,14 @@ function PlanCardView({ plan, price, current, unavailable, onSelect }: PlanCardV
             {PLAN_NAMES[plan.id]}
           </h2>
           {plan.id === 'standard' && <Tag tone="accent">추천</Tag>}
+          {/* 버튼이 다른 일(연장)을 할 때만 이름표로 알린다 — 버튼이 "현재 플랜"이면 겹쳐 적지 않는다 */}
+          {current && label !== '현재 플랜' && <Tag>현재 플랜</Tag>}
         </div>
         <p className={styles.subtitle}>{plan.subtitle}</p>
         <p className={styles.price}>
           <span className={styles.amount}>{price}</span>
-          <span className={styles.period}>{PLAN_PERIOD_SUFFIX}</span>
+          {/* 무료 플랜은 기간이 없다 — "/ 30일"은 유료 이용권에만 붙인다 */}
+          {plan.id !== 'free' && <span className={styles.period}>{PLAN_PERIOD_SUFFIX}</span>}
         </p>
       </div>
 
@@ -229,10 +269,10 @@ function PlanCardView({ plan, price, current, unavailable, onSelect }: PlanCardV
       </div>
 
       <div className={styles.cardFoot}>
-        <UiButton touch variant={current ? 'secondary' : 'primary'} className={styles.select} disabled={current || unavailable !== null} onClick={() => onSelect(plan.id)}>
-          {current ? '현재 플랜' : plan.start}
+        <UiButton touch variant={current ? 'secondary' : 'primary'} className={styles.select} disabled={disabled} onClick={() => onSelect(plan.id)}>
+          {label}
         </UiButton>
-        <p className={styles.note}>{unavailable ?? plan.note}</p>
+        <p className={styles.note}>{unavailable ?? offer?.note ?? plan.note}</p>
       </div>
     </Panel>
   )

@@ -3,11 +3,24 @@ import { StoreUnavailableError, toRepositoryError } from './errors'
 import type { PaidPlan } from './subscriptionRepository'
 
 /**
- * payment_orders 테이블 접근 (docs/migrations/009_payment_orders.sql).
+ * payment_orders 테이블 접근 (docs/migrations/009_payment_orders.sql, 016_plan_change_rules.sql).
  * 서버가 발급한 결제 주문: orderId ↔ 사용자·플랜·금액·만료. 쓰기는 service_role로만(RLS).
+ * 016 뒤로는 주문을 만들 때의 판단(변경 종류·기준 구독·크레딧)도 함께 남긴다 — DB 함수가 기록할 때 이 값으로 판단한다.
  */
 
-export interface PaymentOrderRecord {
+/** 주문 때 정한 변경 종류 (services/planChange.ts의 OrderChangeKind와 같다) */
+export type OrderChangeKind = 'new' | 'upgrade' | 'extend' | 'downgrade'
+
+/** 주문 때의 판단. changeKind가 null이면 016 전 방식의 주문(바로 대체, 가격표 금액) */
+export interface OrderPricing {
+  changeKind: OrderChangeKind | null
+  /** 주문 때의 활성 구독 (new·예전 방식은 null) */
+  baseSubscriptionId: string | null
+  /** 업그레이드 크레딧(원). 그 밖은 0 */
+  creditAmount: number
+}
+
+export interface PaymentOrderRecord extends OrderPricing {
   orderId: string
   userId: string
   planType: PaidPlan
@@ -18,7 +31,7 @@ export interface PaymentOrderRecord {
   createdAt: Date
 }
 
-export interface NewPaymentOrder {
+export interface NewPaymentOrder extends OrderPricing {
   orderId: string
   userId: string
   planType: PaidPlan
@@ -49,6 +62,10 @@ interface PaymentOrderRow {
   expires_at: string
   confirm_attempted_at: string | null
   created_at: string
+  /** 016 전 DB에는 아래 세 컬럼이 없다 */
+  change_kind?: OrderChangeKind | null
+  base_subscription_id?: string | null
+  credit_amount?: number | null
 }
 
 function orderFromRow(r: PaymentOrderRow): PaymentOrderRecord {
@@ -60,6 +77,9 @@ function orderFromRow(r: PaymentOrderRow): PaymentOrderRecord {
     expiresAt: new Date(r.expires_at),
     confirmAttemptedAt: r.confirm_attempted_at ? new Date(r.confirm_attempted_at) : null,
     createdAt: new Date(r.created_at),
+    changeKind: r.change_kind ?? null,
+    baseSubscriptionId: r.base_subscription_id ?? null,
+    creditAmount: r.credit_amount ?? 0,
   }
 }
 
@@ -81,6 +101,10 @@ export function createSupabasePaymentOrderRepository(supabase: SupabaseClient): 
         amount: order.amount,
         expires_at: order.expiresAt.toISOString(),
         created_at: order.createdAt.toISOString(),
+        // 예전 방식의 주문은 새 컬럼을 적지 않는다 — 016 전 DB에는 그 컬럼이 없다
+        ...(order.changeKind
+          ? { change_kind: order.changeKind, base_subscription_id: order.baseSubscriptionId, credit_amount: order.creditAmount }
+          : {}),
       })
       if (error) fail(error, 'payment_orders.create')
     },

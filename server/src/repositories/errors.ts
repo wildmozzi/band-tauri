@@ -25,6 +25,19 @@ export class ConflictError extends RepositoryError {
   }
 }
 
+/**
+ * 요금제 상태가 주문을 만들 때와 달라져 기록·해지를 받지 않았다 (016의 SQLSTATE BS016·BS017).
+ * - scheduled_exists: 예약된 이용권이 이미 있다
+ * - state_changed: 주문을 만들 때의 활성 구독이 지금의 것과 다르다
+ * ConflictError의 한 종류다 — 재시도해도 같은 답이므로 재시도하지 않는다.
+ */
+export class PlanStateError extends ConflictError {
+  constructor(message: string, readonly reason: 'scheduled_exists' | 'state_changed', code?: string) {
+    super(message, code)
+    this.name = 'PlanStateError'
+  }
+}
+
 /** PostgREST/Postgres 에러 코드 중 "테이블·함수가 없음"을 뜻하는 것 */
 const MISSING_OBJECT_CODES = new Set([
   '42P01', // undefined_table
@@ -44,6 +57,8 @@ export function toRepositoryError(err: PgErrorLike, context: string): Repository
   if (code && MISSING_OBJECT_CODES.has(code)) {
     return new StoreUnavailableError(`${context}: ${err.message}`, code)
   }
+  if (code === 'BS016') return new PlanStateError(`${context}: ${err.message}`, 'scheduled_exists', code)
+  if (code === 'BS017') return new PlanStateError(`${context}: ${err.message}`, 'state_changed', code)
   if (code === '23505') return new ConflictError(`${context}: ${err.message}`, code)
   return new RepositoryError(`${context}: ${err.message}`, code)
 }

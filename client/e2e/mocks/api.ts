@@ -23,12 +23,31 @@ type Plan = 'free' | 'standard' | 'pro'
 const PLAN_PRICES: Record<Plan, number> = { free: 0, standard: 2900, pro: 6900 }
 const PLAN_NAMES: Record<Plan, string> = { free: '무료 플랜', standard: 'Standard 플랜', pro: 'Pro 플랜' }
 
+interface FakeQuote {
+  planType: 'standard' | 'pro'
+  kind: string
+  available: boolean
+  code?: string
+  reason?: string
+  price: number
+  amount: number
+  credit: number
+  startsAt: string
+  endsAt: string
+  scheduledMovesTo?: string
+}
+
+/** 지금부터 days일 뒤(앞)의 시각 */
+const iso = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString()
+
 export class FakeApi {
   readonly calls: ApiCall[] = []
   private handlers = new Map<string, ApiHandler>()
   /** 사용자별 활성 구독(서버 DB 역할, 맨 뒤가 가장 새것). 없으면 무료. 실제 서버처럼 한 사용자에게 여럿일 수 있다(Standard → Pro로 올린 사용자) */
   private subscriptions = new Map<string, Array<'standard' | 'pro'>>()
   private prices = { ...PLAN_PRICES }
+  /** 사용자별 예약된(결제는 됐고 아직 시작하지 않은) 이용권 — 한 사용자에 하나 */
+  private scheduled = new Map<string, 'standard' | 'pro'>()
 
   constructor(private readonly violations: Violations, private readonly db: MemoryPostgrest) {
     // 게시글 작성·수정 (P3-10d, server/src/routes/posts.ts의 응답 형태). 작성자는 토큰 사용자,
@@ -93,15 +112,38 @@ export class FakeApi {
       this.subscriptions.get(call.userId)?.pop()
       return fulfillJson(route, 200, { success: true, message: '플랜이 변경되었습니다.', newPlan: 'free' })
     })
+    // 요금제 변경 견적(server/src/services/planChange.ts와 같은 규칙, 지금 이용권은 늘 15일 남았다고 친다)
+    this.on('GET /api/payment/quote', (call, route) => {
+      if (!call.userId) return fulfillJson(route, 401, { success: false, error: '로그인이 필요합니다.' })
+      const current = this.subscriptions.get(call.userId)?.at(-1) ?? 'free'
+      const scheduled = this.scheduled.get(call.userId)
+      return fulfillJson(route, 200, {
+        success: true,
+        user: { id: call.userId, planType: current, subscription: current === 'free' ? null : { id: 'sub_e2e_current', planType: current, status: 'active', startDate: iso(-15), endDate: iso(15) } },
+        scheduled: scheduled ? { id: 'sub_e2e_scheduled', planType: scheduled, status: 'scheduled', startDate: iso(15), endDate: iso(45), amount: this.prices[scheduled] } : null,
+        quotes: { standard: this.quote(call.userId, 'standard'), pro: this.quote(call.userId, 'pro') },
+        freeDowngrade: { available: !scheduled },
+      })
+    })
+    // 예약 취소(전액 환불)
+    this.on('POST /api/payment/scheduled/cancel', (call, route) => {
+      if (!call.userId) return fulfillJson(route, 401, { success: false, error: '로그인이 필요합니다.' })
+      if (!this.scheduled.delete(call.userId)) return fulfillJson(route, 404, { success: false, code: 'NO_SCHEDULED', error: '예약된 이용권이 없습니다.' })
+      return fulfillJson(route, 200, { success: true, message: '예약이 취소되었습니다. 결제 금액은 전액 환불됩니다.' })
+    })
+    // 주문: 금액은 견적대로 서버가 정한다(업그레이드는 크레딧을 뺀 금액)
     this.on('POST /api/payment/orders', (call, route) => {
       const planType = (call.body as { planType: 'standard' | 'pro' }).planType
+      const quote = call.userId ? this.quote(call.userId, planType) : null
+      if (quote && !quote.available) return fulfillJson(route, 409, { success: false, code: quote.code, error: quote.reason })
       return fulfillJson(route, 201, {
         success: true,
         order: {
           orderId: `order_e2e_${planType}_1`,
           planType,
-          amount: this.prices[planType],
+          amount: quote?.amount ?? this.prices[planType],
           expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+          ...(quote ? { kind: quote.kind, credit: quote.credit, startsAt: quote.startsAt, endsAt: quote.endsAt } : {}),
         },
       })
     })
@@ -120,6 +162,29 @@ export class FakeApi {
   /** 서버 DB에 있는 이 사용자의 활성 구독을 정한다(오래된 것부터 — 맨 뒤가 지금 요금제). 주지 않으면 무료 */
   setSubscriptions(userId: string, ...plans: Array<'standard' | 'pro'>) {
     this.subscriptions.set(userId, plans)
+  }
+
+  /** 서버 DB에 있는 이 사용자의 예약된 이용권을 정한다(null = 없음) */
+  setScheduled(userId: string, plan: 'standard' | 'pro' | null) {
+    if (plan) this.scheduled.set(userId, plan)
+    else this.scheduled.delete(userId)
+  }
+
+  /** 이 사용자가 planType을 지금 고르면 일어나는 일(서버 견적). 지금 이용권은 15일 남았다 */
+  private quote(userId: string, planType: 'standard' | 'pro'): FakeQuote {
+    const current = this.subscriptions.get(userId)?.at(-1) ?? 'free'
+    const price = this.prices[planType]
+    const base = { planType, available: true, price, amount: price, credit: 0 }
+    if (current === 'free') return { ...base, kind: 'new', startsAt: iso(0), endsAt: iso(30) }
+    if (current === 'standard' && planType === 'pro') {
+      // 결제 금액 = 새 가격 − 현재 가격 × 남은 15일/30일, 10원 올림
+      const amount = Math.ceil((price - this.prices.standard / 2) / 10) * 10
+      return { ...base, kind: 'upgrade', amount, credit: price - amount, startsAt: iso(0), endsAt: iso(30), ...(this.scheduled.has(userId) ? { scheduledMovesTo: iso(30) } : {}) }
+    }
+    const later = { ...base, kind: current === planType ? 'extend' : 'downgrade', startsAt: iso(15), endsAt: iso(45) }
+    return this.scheduled.has(userId)
+      ? { ...later, available: false, code: 'SCHEDULED_EXISTS', reason: '이미 예약된 이용권이 있습니다. 예약을 취소(전액 환불)한 뒤 다시 시도해 주세요.' }
+      : later
   }
 
   /** 서버 가격표를 바꾼다(가격표와 주문 금액이 같이 바뀐다) */

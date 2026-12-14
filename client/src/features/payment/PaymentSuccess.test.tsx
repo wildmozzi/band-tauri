@@ -12,9 +12,14 @@ const h = vi.hoisted(() => ({
   refreshPlan: vi.fn(async () => true),
   confirmPayment: vi.fn<(p: unknown) => Promise<PaymentResponse>>(),
   getOrderStatus: vi.fn<(id: string) => Promise<OrderStatusResult>>(),
+  refreshChange: vi.fn(async () => {}),
 }))
 vi.mock('../auth', () => ({ useAuth: () => h.auth }))
 vi.mock('./usePremium', () => ({ usePremium: () => ({ refreshPlan: h.refreshPlan }) }))
+vi.mock('./planChange', async (original) => ({
+  ...(await original<typeof import('./planChange')>()),
+  useRefreshPlanChange: () => h.refreshChange,
+}))
 vi.mock('./paymentApi', () => ({ paymentApi: { confirmPayment: h.confirmPayment, getOrderStatus: h.getOrderStatus } }))
 
 import { PaymentSuccess } from './PaymentSuccess'

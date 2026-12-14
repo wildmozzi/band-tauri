@@ -5,6 +5,7 @@ import { usePremium } from './usePremium'
 import { paymentApi } from './paymentApi'
 import {
   loadChecking,
+  parsePaidPass,
   recheckOrder,
   runPaymentFlow,
   type ConfirmParams,
@@ -13,6 +14,7 @@ import {
   type PaymentFlowResult,
 } from './paymentFlow'
 import { isPaidPlan, PLAN_NAMES } from './plans'
+import { useRefreshPlanChange } from './planChange'
 import { PaymentSuccessView, type PaymentSuccessViewState } from './components/PaymentSuccessView'
 
 /** localStorage 접근이 막힌 환경(프라이빗 모드 등)이면 null — 새로고침 복원만 포기한다 */
@@ -44,10 +46,13 @@ export function PaymentSuccess() {
   const [planRefreshFailed, setPlanRefreshFailed] = useState(false)
 
   // 요금제는 화면이 스스로 정하지 않고 서버에 다시 물어 반영한다. 못 받으면 결제는 됐다고 알리고 다시 시도하게 한다
+  const refreshPlanChange = useRefreshPlanChange()
   const refreshShownPlan = useCallback(async () => {
     setPlanRefreshFailed(false)
+    // 예약 결제는 지금 요금제를 바꾸지 않는다 — 견적(예약 표시)도 함께 새로 받게 한다
+    void refreshPlanChange()
     setPlanRefreshFailed(!(await refreshPlanRef.current()))
-  }, [])
+  }, [refreshPlanChange])
 
   // 토스 successUrl 파라미터 (paymentKey·orderId·amount는 토스가 붙인다)
   const paymentKey = searchParams.get('paymentKey')
@@ -78,7 +83,7 @@ export function PaymentSuccess() {
     const deps: PaymentFlowDeps = {
       confirm: async (p) => {
         const r = await paymentApi.confirmPayment(p)
-        return { httpStatus: r.httpStatus ?? 0, success: r.success, error: r.error }
+        return { httpStatus: r.httpStatus ?? 0, success: r.success, error: r.error, pass: parsePaidPass(r.subscription) }
       },
       getStatus: (id) => paymentApi.getOrderStatus(id),
       sleep: (ms) => new Promise(resolve => setTimeout(resolve, ms)),
@@ -124,6 +129,7 @@ export function PaymentSuccess() {
       planType: result.planType,
       planName: PLAN_NAMES[result.planType],
       price: result.amount,
+      pass: result.pass,
       planRefreshFailed,
     }
   }

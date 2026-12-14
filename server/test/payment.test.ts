@@ -50,8 +50,9 @@ before(async () => {
   const { PaymentOrderService } = await import('../src/services/paymentOrderService')
   const { MemorySubscriptionRepository } = await import('./fakes/memorySubscriptionRepository')
   const { MemoryPaymentOrderRepository } = await import('./fakes/memoryPaymentOrderRepository')
-  const subscriptionService = new SubscriptionService(new MemorySubscriptionRepository(), paymentService, { retryDelaysMs: [] })
   orderRepo = new MemoryPaymentOrderRepository()
+  // 016 모양: 구독 저장소가 주문의 change_kind대로 기록한다(실제 SQL은 migration-016.test.ts)
+  const subscriptionService = new SubscriptionService(new MemorySubscriptionRepository(undefined, '016', orderRepo), paymentService, { retryDelaysMs: [] })
   const paymentOrderService = new PaymentOrderService(orderRepo, subscriptionService)
   const { createApp } = await import('../src/app')
   server = createApp({ subscriptionService, paymentOrderService, rateLimits: false }).listen(0)
@@ -73,6 +74,8 @@ describe('payment routes require auth', () => {
     ['POST', '/api/payment/cancel'],
     ['POST', '/api/payment/change-plan'],
     ['GET', '/api/payment/subscription'],
+    ['GET', '/api/payment/quote'],
+    ['POST', '/api/payment/scheduled/cancel'],
     ['GET', '/api/payment/subscription/victim'],
   ] as const) {
     it(`${method} ${path} → 401 without token`, async () => {
@@ -241,9 +244,10 @@ describe('change-plan', () => {
 
 describe('change-plan to free answers from the real state (PR #288 리뷰 H-1)', () => {
   it('after Standard → Pro: one request → newPlan free, and /subscription agrees', async () => {
-    for (const [planType, amount] of [['standard', 2900], ['pro', 6900]] as const) {
+    for (const planType of ['standard', 'pro'] as const) {
+      // Pro는 업그레이드라 주문 금액이 가격표보다 낮다(남은 기간 크레딧) — 금액은 주문이 정한 값을 그대로 보낸다
       const o = await newOrder('h1_upgrader', planType)
-      const r = await post('/api/payment/confirm', { paymentKey: `pk_h1_upgrader_${planType}`, orderId: o.orderId, planType, amount }, bearer('h1_upgrader'))
+      const r = await post('/api/payment/confirm', { paymentKey: `pk_h1_upgrader_${planType}`, orderId: o.orderId, planType, amount: o.amount }, bearer('h1_upgrader'))
       assert.equal(r.status, 200)
     }
     const r = await post('/api/payment/change-plan', { newPlan: 'free' }, bearer('h1_upgrader'))
@@ -281,13 +285,14 @@ describe('change-plan to free answers from the real state (PR #288 리뷰 H-1)',
     }
   })
 
-  it('an order for the plan already held → 409 ALREADY_SUBSCRIBED', async () => {
+  it('an order for the plan already held is an extension now (201, full price, starts when the current pass ends)', async () => {
     const o = await newOrder('h1_same', 'standard')
-    await post('/api/payment/confirm', { paymentKey: 'pk_h1_same', orderId: o.orderId, planType: 'standard', amount: 2900 }, bearer('h1_same'))
+    const first = await (await post('/api/payment/confirm', { paymentKey: 'pk_h1_same', orderId: o.orderId, planType: 'standard', amount: 2900 }, bearer('h1_same'))).json() as any
     const r = await post('/api/payment/orders', { planType: 'standard' }, bearer('h1_same'))
-    assert.equal(r.status, 409)
-    assert.deepEqual(await r.json(), { success: false, error: '이미 이용 중인 요금제입니다.', code: 'ALREADY_SUBSCRIBED', currentPlan: 'standard' })
-    assert.equal((await post('/api/payment/orders', { planType: 'pro' }, bearer('h1_same'))).status, 201)
+    assert.equal(r.status, 201)
+    const order = ((await r.json()) as any).order
+    assert.deepEqual([order.kind, order.amount, order.credit], ['extend', 2900, 0])
+    assert.equal(order.startsAt, first.subscription.endDate)
   })
 })
 
@@ -335,5 +340,43 @@ describe('idempotency', () => {
     const r = await post('/api/payment/confirm', { paymentKey: 'pk_bob', orderId: o.orderId, planType: 'standard', amount: 2900 }, bearer('eve'))
     assert.equal(r.status, 409)
     assert.equal(confirmed.length, calls)
+  })
+})
+
+// PR #291 리뷰 M1: 새 주소 둘도 신원은 토큰에서만 — 요청에 넣은 userId는 쓰지 않는다
+describe('quote and scheduled/cancel use the token identity only', () => {
+  const quote = async (user: string, query = '') => (await (await fetch(`${url}/api/payment/quote${query}`, { headers: bearer(user) })).json()) as any
+
+  it("GET /quote?userId=<victim> answers the caller's own plan and quotes, not the victim's", async () => {
+    // quinn: Pro 활성 + Pro 연장 예약. rex: 무료
+    for (const key of ['pk_quinn_1', 'pk_quinn_2']) {
+      const o = await newOrder('quinn', 'pro')
+      const r = await post('/api/payment/confirm', { paymentKey: key, orderId: o.orderId, planType: 'pro', amount: o.amount }, bearer('quinn'))
+      assert.equal(r.status, 200)
+    }
+    const own = await quote('quinn')
+    assert.deepEqual([own.user.id, own.user.planType, own.scheduled?.planType], ['quinn', 'pro', 'pro'])
+
+    const asRex = await quote('rex', '?userId=quinn&user_id=quinn')
+    assert.deepEqual([asRex.user.id, asRex.user.planType, asRex.scheduled], ['rex', 'free', null])
+    assert.deepEqual([asRex.quotes.pro.kind, asRex.quotes.pro.amount, asRex.freeDowngrade.available], ['new', 6900, true])
+  })
+
+  it("POST /scheduled/cancel with the victim's userId in the body cancels nothing of theirs: 404 for the caller, no refund, the victim's pass stays", async () => {
+    const refunds = cancelled.length
+    const r = await post('/api/payment/scheduled/cancel', { userId: 'quinn', user_id: 'quinn' }, bearer('rex'))
+    assert.equal(r.status, 404)
+    assert.equal(((await r.json()) as any).code, 'NO_SCHEDULED')
+    assert.equal(cancelled.length, refunds, 'nothing was refunded')
+    assert.equal((await quote('quinn')).scheduled?.planType, 'pro')
+  })
+
+  it('the owner cancels their own scheduled pass: exactly that payment is refunded', async () => {
+    const refunds = cancelled.length
+    const r = await post('/api/payment/scheduled/cancel', { userId: 'rex' }, bearer('quinn'))
+    assert.equal(r.status, 200)
+    assert.deepEqual(cancelled.slice(refunds), ['pk_quinn_2'])
+    const after = await quote('quinn')
+    assert.deepEqual([after.user.planType, after.scheduled], ['pro', null])
   })
 })

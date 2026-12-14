@@ -1226,7 +1226,7 @@ test.describe('좁은 화면: 결제 주요 버튼을 진짜로 누른다 (UI �
     await page.setViewportSize(PHONES[0])
     await page.goto('/pricing')
     const proCard = page.getByRole('article', { name: 'Pro 플랜' })
-    await expect(proCard.getByRole('button', { name: '현재 플랜' })).toBeDisabled()
+    await expect(proCard.getByRole('button', { name: '30일 연장' })).toBeEnabled()
 
     await tapOrPress(page, page.getByRole('button', { name: '무료로 시작하기' }), hasTouch)
     const dialog = page.getByRole('dialog', { name: '무료 플랜으로 변경할까요?' })
