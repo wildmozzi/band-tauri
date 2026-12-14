@@ -1,7 +1,7 @@
 //! 믹서: 피어별 gain/mute, 모니터, 마스터, soft clip (설계 문서 1절).
 //! 내부 버스는 48kHz 스테레오 인터리브 f32.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::stats::AtomicF32;
 
@@ -85,6 +85,10 @@ pub struct MixControls {
     /// 메트로놈 클릭 볼륨·뮤트(P2-3, 로컬 전용).
     pub click_gain: AtomicF32,
     pub click_muted: AtomicBool,
+    /// 클릭 소리 번호(P2-31 ②, 로컬 전용). 엔진 `ClickSound::ALL`의 위치. 0 = 기본 소리.
+    pub click_sound: AtomicU8,
+    /// 마디 첫 박(과 /8 묶음 첫 박) 강조(P2-31 ①, 로컬 전용). 끄면 모든 박을 같은 세기로 울린다.
+    pub click_accent: AtomicBool,
 }
 
 impl Default for MixControls {
@@ -96,6 +100,8 @@ impl Default for MixControls {
             master_gain: AtomicF32::new(1.0),
             click_gain: AtomicF32::new(DEFAULT_CLICK_GAIN),
             click_muted: AtomicBool::new(false),
+            click_sound: AtomicU8::new(0),
+            click_accent: AtomicBool::new(true),
         }
     }
 }

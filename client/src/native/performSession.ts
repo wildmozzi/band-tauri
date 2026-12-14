@@ -14,7 +14,7 @@
  *   서버가 ssrc-conflict를 보내면 엔진을 새 ssrc로 다시 시작한다. key-conflict(P1-1c, 다른 사용자가 내 공개키를 먼저 등록)도
  *   새 키로 재시작하고 안내한다(30초 안에 반복되면 정지). descriptor-invalid는 정지하고 안내.
  */
-import type { EngineConfig, EngineStats, LocalDescriptor, MetronomeConfig, MetronomePlan, RelayConfig } from './engineApi'
+import type { EngineConfig, EngineStats, LocalDescriptor, MetronomeBeatUnit, MetronomeConfig, MetronomePlan, RelayConfig } from './engineApi'
 import {
   clampBars,
   clampBeats,
@@ -234,7 +234,7 @@ export class PerformSession {
   /** 방장 메트로놈 설정을 한 번에 하나씩(메트로놈 칸·녹음 카운트인·정지 타이머·재시작이 겹쳐도 순서대로, PR #294 M-1) */
   private hostMetronomeChain: Promise<unknown> = Promise.resolve()
   /** 재시작 앞 정지에서 기억해 둔 방장 메트로놈(새 엔진에서 같은 BPM·박자로 다시 켠다) */
-  private hostedMetronomeForRestart: { bpm: number; beatsPerBar: number } | null = null
+  private hostedMetronomeForRestart: { bpm: number; beatsPerBar: number; beatUnit?: MetronomeBeatUnit } | null = null
   private readonly deviceRecoveryDelays: number[]
   private readonly deviceLostWindowMs: number
   private readonly deviceLostMaxRecoveries: number
@@ -591,7 +591,7 @@ export class PerformSession {
     // 먼저 정지를 알리고(따르는 쪽이 옛 startUs로 계속 돌지 않게), 새 엔진이 뜨면 같은 BPM·박자로 새 박 0을 알린다.
     // 마디 수 제한이 있던 메트로놈(카운트인 등)은 새 엔진에서 다시 켜지 않는다 — 처음부터 다시 세면 안 되는 일회성 계획이다(P2-29).
     const m = this.state.metronome
-    const hosted = m && m.leaderId === null && m.running ? { bpm: m.bpm, beatsPerBar: m.beatsPerBar } : null
+    const hosted = m && m.leaderId === null && m.running ? { bpm: m.bpm, beatsPerBar: m.beatsPerBar, beatUnit: m.beatUnit } : null
     if (hosted) {
       if (!m?.bars) this.hostedMetronomeForRestart = hosted
       this.env.send({ type: 'metronome', state: { running: false, bpm: hosted.bpm, beatsPerBar: hosted.beatsPerBar, startUs: 0 } })
@@ -605,7 +605,7 @@ export class PerformSession {
     const ok = await this.startEngine(opts, false)
     const hosted = this.hostedMetronomeForRestart
     if (ok) this.hostedMetronomeForRestart = null
-    if (ok && hosted) await this.setHostMetronome(true, hosted.bpm, hosted.beatsPerBar)
+    if (ok && hosted) await this.setHostMetronome(true, hosted.bpm, hosted.beatsPerBar, null, hosted.beatUnit)
     return ok
   }
 
@@ -700,7 +700,14 @@ export class PerformSession {
     this.clearMetronomeEndTimer()
     this.setState({
       metronome: msg.state.running
-        ? { running: true, bpm: msg.state.bpm, beatsPerBar: msg.state.beatsPerBar, leaderId: msg.from, ...(msg.state.bars ? { bars: msg.state.bars } : {}) }
+        ? {
+            running: true,
+            bpm: msg.state.bpm,
+            beatsPerBar: msg.state.beatsPerBar,
+            leaderId: msg.from,
+            ...(msg.state.bars ? { bars: msg.state.bars } : {}),
+            ...(msg.state.beatUnit === 8 ? { beatUnit: 8 as const } : {}),
+          }
         : null,
     })
     if (this.state.phase === 'running') this.applyRemoteMetronome()
@@ -736,25 +743,37 @@ export class PerformSession {
    * `bars`(P2-29)를 주면 그 마디만 울리고 멈춘다: 엔진마다 스스로 멈추고, 이 앱은 마지막 박에서 박 간격의 절반 뒤에 정지도 알린다
    * (화면·서버 상태 정리, `bars`를 모르는 옛 앱·옛 서버 호환).
    */
-  async setHostMetronome(running: boolean, bpm: number, beatsPerBar: number, bars?: number | null): Promise<boolean> {
-    return (await this.setHostMetronomePlan(running, bpm, beatsPerBar, bars)) !== null
+  async setHostMetronome(running: boolean, bpm: number, beatsPerBar: number, bars?: number | null, beatUnit?: MetronomeBeatUnit): Promise<boolean> {
+    return (await this.setHostMetronomePlan(running, bpm, beatsPerBar, bars, beatUnit)) !== null
   }
 
   /**
    * setHostMetronome과 같고, 성공하면 켠 계획의 번호와 명령 뒤 지난 시간을 돌려준다(실패·엔진 꺼짐이면 null).
    * 호출은 한 줄로 세워 하나씩 처리한다: 겹친 두 호출의 앞 호출이 건 정지 타이머가 뒤 계획을 끊지 않게(PR #294 M-1)
    */
-  setHostMetronomePlan(running: boolean, bpm: number, beatsPerBar: number, bars?: number | null): Promise<HostMetronomeTicket | null> {
-    const run = this.hostMetronomeChain.then(() => this.applyHostMetronome(running, bpm, beatsPerBar, bars))
+  setHostMetronomePlan(running: boolean, bpm: number, beatsPerBar: number, bars?: number | null, beatUnit?: MetronomeBeatUnit): Promise<HostMetronomeTicket | null> {
+    const run = this.hostMetronomeChain.then(() => this.applyHostMetronome(running, bpm, beatsPerBar, bars, beatUnit))
     this.hostMetronomeChain = run.catch(() => null)
     return run
   }
 
-  private async applyHostMetronome(running: boolean, bpm: number, beatsPerBar: number, bars?: number | null): Promise<HostMetronomeTicket | null> {
+  private async applyHostMetronome(
+    running: boolean,
+    bpm: number,
+    beatsPerBar: number,
+    bars?: number | null,
+    beatUnit?: MetronomeBeatUnit,
+  ): Promise<HostMetronomeTicket | null> {
     if (this.state.phase !== 'running') return null
     const gen = this.gen
     this.clearMetronomeEndTimer()
-    const config: MetronomeConfig = { running, bpm: clampBpm(bpm), beatsPerBar: clampBeats(beatsPerBar), ...(running && bars ? { bars: clampBars(bars) } : {}) }
+    const config: MetronomeConfig = {
+      running,
+      bpm: clampBpm(bpm),
+      beatsPerBar: clampBeats(beatsPerBar),
+      ...(running && bars ? { bars: clampBars(bars) } : {}),
+      ...(running && beatUnit === 8 ? { beatUnit: 8 as const } : {}),
+    }
     let plan: MetronomePlan
     let issuedAt = this.now()
     try {
@@ -771,15 +790,17 @@ export class PerformSession {
     this.clearMetronomeEndTimer()
     this.remoteMetronome = null
     const planBars = running && plan.bars ? plan.bars : null
+    // 박 단위(P2-31): 엔진이 적용했다고 돌려준 값만 알린다(옛 엔진은 모르고 4로 울린다)
+    const planUnit = running && plan.beatUnit === 8 ? ({ beatUnit: 8 } as const) : {}
     const planId = running ? ++this.hostPlanSeq : null
     this.setState({
       metronome: running && planId !== null
-        ? { running, bpm: plan.bpm, beatsPerBar: plan.beatsPerBar, leaderId: null, planId, ...(planBars ? { bars: planBars } : {}) }
+        ? { running, bpm: plan.bpm, beatsPerBar: plan.beatsPerBar, leaderId: null, planId, ...(planBars ? { bars: planBars } : {}), ...planUnit }
         : null,
     })
     this.env.send({
       type: 'metronome',
-      state: { running: plan.running, bpm: plan.bpm, beatsPerBar: plan.beatsPerBar, startUs: plan.startUs, ...(planBars ? { bars: planBars } : {}) },
+      state: { running: plan.running, bpm: plan.bpm, beatsPerBar: plan.beatsPerBar, startUs: plan.startUs, ...(planBars ? { bars: planBars } : {}), ...planUnit },
     })
     if (planBars && planId !== null) {
       // 엔진이 박 0을 정한 것은 이 응답보다 앞이라, 지금부터 재면 정지는 조금 늦는 쪽이다(마지막 박을 자르지 않는다)

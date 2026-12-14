@@ -17,7 +17,7 @@ pub(crate) mod sched;
 pub use click::{ClickRt, ClickShared};
 pub(crate) use plan::{choose_hidden_out, MAX_LOOPBACK_OFFSET_MS, MIN_LOOPBACK_OFFSET_MS};
 pub use plan::{MetronomePlan, OutputLatencySource};
-pub use plan::MetronomeConfig;
+pub use plan::{ClickSound, MetronomeConfig};
 pub use plan::measured_hidden_out_us;
 pub(crate) use sched::{hidden_out_latency_us, MetronomeRt};
 pub use sched::MetronomeCtl;

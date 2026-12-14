@@ -284,6 +284,7 @@ fn run_with(sc: &Scenario, o: RunOpts) -> Outcome {
         beats_per_bar: o.beats_per_bar,
         start_us: a.sys_us(start_tau) + o.lead_us * (1.0 + sc.host.sys_ppm * 1e-6),
         bars: o.bars,
+        beat_unit: 4,
         ref_peer_id: None,
     };
     let plan_b = MetronomePlan { ref_peer_id: Some("host".into()), bars: o.bars.filter(|_| o.follower_gets_bars), ..plan_a.clone() };
@@ -736,7 +737,7 @@ fn run_host_with_plan_changes(first: MetronomePlan, changes: &[(f64, MetronomePl
 const L5_START_US: f64 = 1_000_000.0;
 
 fn l5_plan(bpm: f64, beats_per_bar: u32) -> MetronomePlan {
-    MetronomePlan { running: true, bpm, beats_per_bar, start_us: L5_START_US, bars: None, ref_peer_id: None }
+    MetronomePlan { running: true, bpm, beats_per_bar, start_us: L5_START_US, bars: None, beat_unit: 4, ref_peer_id: None }
 }
 
 /// 클릭 시각들이 기대 박 시각들과 하나씩 짝지어지는지(±0.1ms).
@@ -1201,10 +1202,10 @@ mod engines {
 
         // 기준 피어를 따르면서 startUs를 비우면 에러
         assert!(fol
-            .set_metronome(MetronomeConfig { running: true, bpm: 240.0, beats_per_bar: 4, start_us: None, bars: None, ref_peer_id: Some("host".into()) })
+            .set_metronome(MetronomeConfig { running: true, bpm: 240.0, beats_per_bar: 4, start_us: None, bars: None, beat_unit: None, ref_peer_id: Some("host".into()) })
             .is_err());
         let plan = host
-            .set_metronome(MetronomeConfig { running: true, bpm: 240.0, beats_per_bar: 4, start_us: None, bars: None, ref_peer_id: None })
+            .set_metronome(MetronomeConfig { running: true, bpm: 240.0, beats_per_bar: 4, start_us: None, bars: None, beat_unit: None, ref_peer_id: None })
             .unwrap();
         fol.set_metronome(MetronomeConfig {
             running: true,
@@ -1212,6 +1213,7 @@ mod engines {
             beats_per_bar: plan.beats_per_bar,
             start_us: Some(plan.start_us),
             bars: None,
+            beat_unit: None,
             ref_peer_id: Some("host".into()),
         })
         .unwrap();
@@ -1233,7 +1235,7 @@ mod engines {
         assert!(fol_sink.lock().iter().any(|x| *x != 0.0), "따르는 쪽 출력에 클릭이 없음");
 
         // 정지하면 더 울리지 않는다
-        host.set_metronome(MetronomeConfig { running: false, bpm: 240.0, beats_per_bar: 4, start_us: None, bars: None, ref_peer_id: None }).unwrap();
+        host.set_metronome(MetronomeConfig { running: false, bpm: 240.0, beats_per_bar: 4, start_us: None, bars: None, beat_unit: None, ref_peer_id: None }).unwrap();
         std::thread::sleep(Duration::from_millis(100));
         let c0 = host.stats().metronome.clicks;
         std::thread::sleep(Duration::from_millis(600));
@@ -1243,7 +1245,7 @@ mod engines {
         let (h0, f0) = (host.stats().metronome.clicks, fol.stats().metronome.clicks);
         let now = host.now_us();
         let plan = host
-            .set_metronome(MetronomeConfig { running: true, bpm: 300.0, beats_per_bar: 4, start_us: None, bars: Some(1), ref_peer_id: None })
+            .set_metronome(MetronomeConfig { running: true, bpm: 300.0, beats_per_bar: 4, start_us: None, bars: Some(1), beat_unit: None, ref_peer_id: None })
             .unwrap();
         assert_eq!(plan.bars, Some(1));
         let lead_ms = (plan.start_us - now) / 1000.0;
@@ -1254,6 +1256,7 @@ mod engines {
             beats_per_bar: plan.beats_per_bar,
             start_us: Some(plan.start_us),
             bars: plan.bars,
+            beat_unit: None,
             ref_peer_id: Some("host".into()),
         })
         .unwrap();

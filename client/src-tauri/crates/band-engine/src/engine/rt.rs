@@ -585,7 +585,9 @@ impl OutputRt {
         let master = self.controls.master_gain.load();
         let click_gain = if self.controls.click_muted.load(Ordering::Relaxed) { 0.0 } else { self.controls.click_gain.load() };
         if let Some(c) = self.click.as_mut() {
-            c.begin(before, frames, !override_out);
+            let sound = self.controls.click_sound.load(Ordering::Relaxed);
+            let accent = self.controls.click_accent.load(Ordering::Relaxed);
+            c.begin(before, frames, !override_out, sound, accent);
         }
         if let Some(p) = self.rec.as_mut() {
             p.poll();

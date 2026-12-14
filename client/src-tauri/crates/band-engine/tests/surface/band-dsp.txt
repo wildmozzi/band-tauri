@@ -192,8 +192,10 @@ media_link.rs	struct	LossCell
 media_link.rs	struct	MediaRx
 media_link.rs	struct	MediaTx
 media_link.rs	struct	PeerKey
+mixer.rs	field	click_accent
 mixer.rs	field	click_gain
 mixer.rs	field	click_muted
+mixer.rs	field	click_sound
 mixer.rs	field	gain
 mixer.rs	field	input_muted
 mixer.rs	field	level

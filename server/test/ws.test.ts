@@ -463,6 +463,26 @@ describe('P2-3: shared metronome signaling (host verified by DB)', async () => {
     await sleep(50)
     assert.ok(!member.has(m => m.type === 'metronome'))
 
+    // 박 단위(P2-31): 8은 그대로 중계하고, 4·null은 싣지 않는다(옛 모양). 그 밖의 값은 계획 전체를 거부한다
+    member.inbox.length = 0
+    host.send({ type: 'metronome', state: { ...state, beatsPerBar: 6, beatUnit: 8 } })
+    assert.ok(await member.waitFor(m => m.type === 'metronome'))
+    assert.deepEqual(member.inbox.find(m => m.type === 'metronome')!.state, { ...state, beatsPerBar: 6, beatUnit: 8 })
+    for (const beatUnit of [4, null]) {
+      member.inbox.length = 0
+      host.send({ type: 'metronome', state: { ...state, startUs: 40, beatUnit } })
+      assert.ok(await member.waitFor(m => m.type === 'metronome'))
+      assert.deepEqual(member.inbox.find(m => m.type === 'metronome')!.state, { ...state, startUs: 40 })
+    }
+    member.inbox.length = 0
+    for (const beatUnit of [2, 16, '8', 8.5]) {
+      host.inbox.length = 0
+      host.send({ type: 'metronome', state: { ...state, beatUnit } })
+      assert.ok(await host.waitFor(m => m.type === 'error' && m.code === 'metronome-invalid'), `beatUnit=${String(beatUnit)}`)
+    }
+    await sleep(50)
+    assert.ok(!member.has(m => m.type === 'metronome'))
+
     // 방장 앱이 마지막 박 뒤에 보내는 정지: 상태를 지우고(다시 보내지 않음) 정지를 중계한다
     host.send({ type: 'metronome', state: { ...limited, running: false } })
     assert.ok(await member.waitFor(m => m.type === 'metronome' && (m.state as typeof limited).running === false))

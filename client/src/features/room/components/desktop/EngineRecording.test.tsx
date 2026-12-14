@@ -288,7 +288,7 @@ describe('EngineRecording 녹음 전 카운트인 (P2-29)', () => {
     view.rerender(<EngineRecording peers={[]} roomTitle="방" isHost />)
     // 2마디만 울리고 멈추는 계획(메트로놈 칸의 "정한 마디만 울리기"와 별개)
     expect(metro.setHostMetronomePlan).toHaveBeenCalledTimes(1)
-    expect(metro.setHostMetronomePlan).toHaveBeenLastCalledWith(true, 120, 3, 2)
+    expect(metro.setHostMetronomePlan).toHaveBeenLastCalledWith(true, 120, 3, 2, 4)
     expect(screen.getByRole('status').textContent).toContain('카운트인 2마디 · 120 BPM 3/4')
     expect(screen.getByRole('button', { name: '카운트인 취소' })).toBeTruthy()
     expect(box('녹음 전 카운트인').disabled).toBe(true)
@@ -422,7 +422,7 @@ describe('EngineRecording 녹음 전 카운트인 (P2-29)', () => {
     fireEvent.click(screen.getByRole('button', { name: '멀티트랙 녹음' }))
     await vi.advanceTimersByTimeAsync(0)
     // 기본 120BPM 4/4, 마디 수 제한 없음(계속 울림)
-    expect(metro.setHostMetronomePlan).toHaveBeenLastCalledWith(true, 120, 4, null)
+    expect(metro.setHostMetronomePlan).toHaveBeenLastCalledWith(true, 120, 4, null, 4)
     view.rerender(<EngineRecording peers={[]} roomTitle="방" isHost />)
     // 1000 + 4박 × 500 − 200 = 2800ms
     await vi.advanceTimersByTimeAsync(2810)

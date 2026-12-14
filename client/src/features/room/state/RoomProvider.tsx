@@ -16,20 +16,13 @@ import { isSigningOutHere, useAuth } from '../../auth'
 import { useAudioSettings } from '../../settings'
 import { forgetAllRoomPasswords, forgetRoomPassword, rememberRoomPassword } from '../../rooms'
 import { useNativeSession } from '../../../native/useNativeSession'
-import {
-  browserMetronomePrefsStorage,
-  clampMetronomeVolume,
-  loadMetronomeGain,
-  metronomeErrorFromCode,
-  saveMetronomeGain,
-} from '../../../native/metronomeLogic'
+import { metronomeErrorFromCode } from '../../../native/metronomeLogic'
 import { createMixBridge } from '../../../native/runtimeLoader'
 import { isEngineDescriptorErrorCode } from '../../../native/performSignals'
 import {
   MAX_PERFORMERS,
   engineErrorMessage,
   engineSetMasterGain,
-  engineSetMetronomeGain,
   engineSetMonitor,
   isNativeApp,
 } from '../../../native/engineApi'
@@ -48,6 +41,12 @@ import { holdBroadcastOnClose, holdViewerOnClose, keepHeldViewer } from './viewe
 import { useWebAudioMixer } from './useWebAudioMixer'
 
 const BROADCAST_RESYNC_MS = 5000
+
+/**
+ * 내 클릭 설정 저장값(볼륨·뮤트·소리·첫 박 강조, 데스크톱 전용 지연 모듈) — 웹 첫 화면 묶음에 싣지 않으려고 데스크톱 앱에서만
+ * 동적 import한다(PR #296 리뷰 M-1). 클릭을 고르는 칸은 연주자 화면(지연 묶음)에만 있다
+ */
+const loadMetronomePrefs = () => import('../../../native/metronomePrefs')
 
 /** 엔진에 붙은 피어 id 목록(문자열) — 통계 틱마다 바뀌는 레벨 값이 아니라 피어 구성이 바뀔 때만 달라진다 */
 const enginePeerIdsOf = (s: RoomSnapshot) => (s.perform.stats?.peers ?? []).map((p) => p.peerId).join(',')
@@ -85,15 +84,11 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   const [guestSuffix] = useState(() => Math.random().toString(36).slice(2, 6))
   const nickname: string = user?.user_metadata?.nickname || `Guest${guestSuffix}`
 
-  // 클릭 볼륨·뮤트는 사용자별로 로컬에 저장해 방을 다시 들어와도 유지한다(PR #36 L5)
+  // 클릭 볼륨·뮤트·소리·첫 박 강조는 사용자별로 로컬에 저장해 방을 다시 들어와도 유지한다(PR #36 L5, P2-31). 기본값으로 시작하고
+  // 데스크톱 앱에서만 아래 시작 효과가 저장값을 지연 모듈(metronomePrefs)로 읽어 맞춘다(첫 화면 JS, PR #296 리뷰 M-1)
   const [store] = useState(() => {
     const base = initialRoomState()
-    const gain = loadMetronomeGain(browserMetronomePrefsStorage(), user?.id)
-    return new RoomSessionStore({
-      ...base,
-      connection: { ...base.connection, nickname },
-      local: { ...base.local, metronomeVolume: gain.volume, metronomeMuted: gain.muted },
-    })
+    return new RoomSessionStore({ ...base, connection: { ...base.connection, nickname } })
   })
   useLayoutEffect(() => {
     store.patch('connection', { nickname })
@@ -376,14 +371,6 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       return ok
     }
 
-    /** 클릭 볼륨을 화면 상태와 엔진에 적용한다. 엔진 제어값은 엔진 재시작 간에도 유지되므로 연주 중이 아니어도 보낸다(앱에서만) */
-    const applyMetronomeGain = (volume: number, muted: boolean) => {
-      store.patch('local', { metronomeVolume: volume, metronomeMuted: muted })
-      if (isNativeApp()) {
-        engineSetMetronomeGain(volume, muted).catch((err) => console.warn('[Native] 메트로놈 볼륨 실패:', engineErrorMessage(err)))
-      }
-    }
-
     return {
       joinRoom: (roomId, isHost, password) => {
         if (!d().isOpen()) {
@@ -500,12 +487,19 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         s.setInputMuted(!s.getState().inputMuted)
       },
 
-      setHostMetronome: (on, bpm, beatsPerBar, bars) => d().session.setHostMetronome(on, bpm, beatsPerBar, bars),
-      setHostMetronomePlan: (on, bpm, beatsPerBar, bars) => d().session.setHostMetronomePlan(on, bpm, beatsPerBar, bars),
+      setHostMetronome: (on, bpm, beatsPerBar, bars, beatUnit) => d().session.setHostMetronome(on, bpm, beatsPerBar, bars, beatUnit),
+      setHostMetronomePlan: (on, bpm, beatsPerBar, bars, beatUnit) => d().session.setHostMetronomePlan(on, bpm, beatsPerBar, bars, beatUnit),
+      // 내 클릭 볼륨·소리(나만): 화면 상태는 바로(슬라이더가 끊기지 않게), 엔진 적용·저장은 데스크톱 앱에서만 지연 모듈로
       setMetronomeVolume: (volume, muted) => {
-        const v = clampMetronomeVolume(volume)
-        applyMetronomeGain(v, muted)
-        saveMetronomeGain(browserMetronomePrefsStorage(), userIdRef.current, { volume: v, muted })
+        const v = Math.max(0, Math.min(1, volume))
+        store.patch('local', { metronomeVolume: v, metronomeMuted: muted })
+        const userId = userIdRef.current
+        if (isNativeApp()) void loadMetronomePrefs().then((m) => m.chooseMetronomeGain(userId, { volume: v, muted }))
+      },
+      setMetronomeSound: (sound, accent) => {
+        store.patch('local', { metronomeSound: sound, metronomeAccent: accent })
+        const userId = userIdRef.current
+        if (isNativeApp()) void loadMetronomePrefs().then((m) => m.chooseMetronomeSound(userId, { sound, accent }))
       },
 
       setMixVolume: (peerId, volume) => d().mixer.setMixVolume(peerId, volume),
@@ -834,12 +828,15 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   }, [running, store])
 
   // 시작할 때(그리고 로그인 사용자가 바뀌면) 저장값을 화면·엔진에 한 번 맞춘다. 앱을 다시 띄워도 엔진(MixControls)과
-  // 화면이 어긋나지 않게 한다(PR #36 L5)
+  // 화면이 어긋나지 않게 한다(PR #36 L5, P2-31). 데스크톱 앱에서만(웹 관람자는 클릭을 듣지 않는다)
   useEffect(() => {
-    const prefs = loadMetronomeGain(browserMetronomePrefsStorage(), user?.id)
-    store.patch('local', { metronomeVolume: prefs.volume, metronomeMuted: prefs.muted })
-    if (isNativeApp()) {
-      engineSetMetronomeGain(prefs.volume, prefs.muted).catch((err) => console.warn('[Native] 메트로놈 볼륨 실패:', engineErrorMessage(err)))
+    if (!isNativeApp()) return
+    let cancelled = false
+    void loadMetronomePrefs().then((m) => {
+      if (!cancelled) m.restoreMetronomePrefs(user?.id, (patch) => store.patch('local', patch))
+    })
+    return () => {
+      cancelled = true
     }
   }, [user?.id, store])
 

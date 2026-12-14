@@ -23,6 +23,8 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   // 루프백 보정값 저장소: 지연 묶음(엔진 런타임·연주자 UI·오디오 설정 화면)만 쓴다. 첫 화면 코드(Navigation)는 이벤트 이름을
   // audioSettingsEvents에서 받고, AudioSettingsContext는 동적 import한다
   loopbackOffsetStore: ['native/nativeRuntime.ts', 'features/room/hooks/useMetronomeControls.ts', 'features/room/components/desktop/MetronomeSection.tsx', 'features/settings/hooks/useLoopbackMeasure.ts'],
+  // 내 클릭 설정 저장값(볼륨·소리, P2-31): 앱 전역 RoomProvider가 데스크톱 앱에서만 동적 import한다(PR #296 리뷰 M-1)
+  metronomePrefs: [],
   // 앱 업데이트 본체(+ @tauri-apps/plugin-updater): 데스크톱 지연 묶음(배너·설정 화면)만. 첫 화면 코드는 native/updaterGate를 쓴다(#266)
   // (모양만 그리는 components/UpdateBanner·UpdateSection·UpdateInstallButton은 타입만 쓴다)
   updater: ['features/settings/UpdateNotice.tsx', 'features/settings/UpdateSettingsSection.tsx'],

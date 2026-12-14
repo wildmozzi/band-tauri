@@ -7,7 +7,7 @@
  * - 쓰는 쪽: RoomProvider(디스패처·명령), 브라우저 미디어 훅(관람 수신·웹 믹서·녹음), 시그널링 훅, 엔진 세션 미러.
  *   읽는 쪽: useRoomSelector(useSyncExternalStore).
  */
-import type { EngineStats, PeerStats } from '../../../native/engineApi'
+import type { EngineStats, MetronomeBeatUnit, MetronomeClickSound, PeerStats } from '../../../native/engineApi'
 import type { MetronomeView } from '../../../native/metronomeLogic'
 import type { PerformState } from '../../../native/performSession'
 import { computeViewers, selectBroadcaster } from '../../../native/broadcastLogic'
@@ -81,6 +81,9 @@ export interface LocalSlice {
   /** 내 클릭 볼륨·뮤트(내 귀에만) */
   metronomeVolume: number
   metronomeMuted: boolean
+  /** 내 클릭 소리·첫 박 강조(P2-31, 내 귀에만) */
+  metronomeSound: MetronomeClickSound
+  metronomeAccent: boolean
   /**
    * 방장이 메트로놈 칸에서 고르는 값(시작 전·적용 전 포함). 녹음 칸의 카운트인이 같은 빠르기·박자를 쓴다(메트로놈은 하나, P2-29).
    * 칸이 아직 한 번도 뜨지 않았으면 null(기본값 120·4/4)
@@ -99,6 +102,8 @@ export interface LocalSlice {
 export interface MetronomeDraft {
   bpm: number
   beats: number
+  /** 박 단위(P2-31). 없으면 4 */
+  beatUnit?: MetronomeBeatUnit
 }
 
 export interface RoomState {
@@ -188,8 +193,10 @@ export function initialRoomState(over: Partial<RoomState> = {}): RoomState {
       audioFallbackNotice: null,
       isMonitoringEnabled: false,
       monitorGain: 1,
-      metronomeVolume: 1,
+      metronomeVolume: 0.8, // 엔진 기본값(metronomePrefs DEFAULT_METRONOME_VOLUME) — 데스크톱 앱은 시작할 때 저장값으로 맞춘다
       metronomeMuted: false,
+      metronomeSound: 'beep',
+      metronomeAccent: true,
       metronomeDraft: null,
       broadcastViewerCount: 0,
       chatLoginRequired: false,
