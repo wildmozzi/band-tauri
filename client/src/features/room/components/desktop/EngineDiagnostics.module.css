@@ -1,0 +1,29 @@
+/* 팝업 안에서 길어지면 안쪽으로 스크롤한다(낮은 창에서도 화면 밖으로 나가지 않게) */
+.diagnostics {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  max-height: min(360px, calc(100vh - 120px));
+}
+
+.lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.5;
+  list-style: none;
+}
+
+.warn {
+  color: var(--ui-warn);
+}
+
+.empty {
+  margin: 0;
+  color: var(--ui-text-sub);
+}

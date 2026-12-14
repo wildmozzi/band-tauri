@@ -1,0 +1,128 @@
+/* 부품 미리보기 화면(개발·e2e 전용) 배치 */
+.preview {
+  min-height: 100vh;
+  padding: 24px 20px;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.title,
+.sectionTitle,
+.text {
+  margin: 0;
+}
+
+.title {
+  font-size: 20px;
+  font-weight: var(--ui-weight-bold);
+}
+
+.sectionTitle {
+  color: var(--ui-text-sub);
+  font-size: 13px;
+  font-weight: var(--ui-weight-regular);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+  gap: 16px;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.sub {
+  color: var(--ui-text-sub);
+}
+
+.faint {
+  color: var(--ui-text-faint);
+}
+
+.swatches,
+.icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chip {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--ui-edge);
+  border-radius: 3px;
+}
+
+.strips {
+  display: flex;
+  height: 260px;
+}
+
+.strip {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 3px;
+  border-right: 1px solid var(--ui-line);
+}
+
+.fader {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  min-height: 0;
+}
+
+.popover {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  min-height: 170px;
+}
+
+/* 폭이 모자란 자리(옆으로 미는 줄) */
+.narrow {
+  max-width: 240px;
+}

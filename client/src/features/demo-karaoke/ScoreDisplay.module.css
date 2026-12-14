@@ -1,0 +1,26 @@
+.score {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+/*
+ * 악보가 그려지는 자리. 종이(흰 바탕)는 OSMD가 SVG에 직접 칠한다(pageBackgroundColor) — 여기는 그 둘레의 틀만.
+ * 패딩을 두지 않는다: OSMD는 컨테이너 폭 그대로 SVG를 그려, 패딩이 있으면 그만큼 오른쪽으로 넘친다.
+ */
+.container {
+  --ui-score-page-height: 0px; /* 한 페이지 높이 — 컴포넌트가 인라인으로 준다(여러 페이지일 때만 쓴다) */
+
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  overflow: auto;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-md);
+}
+
+.paged {
+  min-height: var(--ui-score-page-height);
+  max-height: var(--ui-score-page-height);
+  overflow: hidden;
+}

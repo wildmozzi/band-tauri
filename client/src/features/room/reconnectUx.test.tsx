@@ -46,7 +46,7 @@ vi.mock('../settings', async (importOriginal) => {
   const settings = { setEngineInUse: () => {}, issues: [], stopTest: async () => {}, config: {} }
   return { ...(await importOriginal<object>()), useAudioSettings: () => settings }
 })
-vi.mock('../../native/updater', () => ({ appUpdater: { setInRoom: () => {} } }))
+vi.mock('../../native/updaterGate', () => ({ setUpdaterInRoom: () => {} }))
 vi.mock('../../native/useNativeSession', () => ({
   useNativeSession: () => ({ session: h.session as unknown as PerformSession }),
 }))
@@ -77,6 +77,11 @@ import { RoomProvider } from './state/RoomProvider'
 import { DUPLICATE_CONNECTION_CLOSE_REASON } from './state/reconnectPolicy'
 
 const RECONNECTING = '서버 연결이 끊겨 다시 연결하는 중…'
+/** 미니 플레이어의 시그널링 표시(재연결 중·연결 끊김·밀려남). 종류를 주면 그 종류일 때만 */
+const miniSignal = (kind?: 'reconnecting' | 'gave-up' | 'replaced') =>
+  document.querySelector(`[aria-label="미니 플레이어"] [data-kind${kind ? `="${kind}"` : ''}]`)
+/** 안내 띠(상태 알림). 방송 카드의 듣는 상태 줄은 항상 있으므로 뺀다 */
+const banners = () => screen.queryAllByRole('status').filter((el) => el.dataset.testid !== 'broadcast-status')
 const GAVE_UP = '서버 연결이 끊겼습니다'
 const REPLACED = '다른 창이나 기기에서 이 합주실에 들어와 여기 연결은 종료됐습니다'
 
@@ -158,7 +163,7 @@ afterEach(() => {
 
 describe('재연결 UX (P1-15b)', () => {
   it('평상시에는 띠가 없다', () => {
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(banners()).toEqual([])
     expect(screen.queryByText(RECONNECTING, { exact: false })).toBeNull()
   })
 
@@ -167,7 +172,7 @@ describe('재연결 UX (P1-15b)', () => {
     act(() => last().fail())
     expect(screen.getByText(RECONNECTING, { exact: false })).toBeTruthy()
     expect(title()).toBeTruthy()
-    expect(document.querySelector('.chat-panel')).not.toBeNull()
+    expect(screen.getByRole('complementary', { name: '채팅' })).toBeTruthy()
     expect(screen.queryByText('서버에 연결 중...')).toBeNull()
     expect(screen.queryByText('시그널링 서버 연결에 실패했습니다.')).toBeNull()
     // 웹 관람(엔진 없음)은 오디오가 계속된다고 하지 않는다
@@ -210,9 +215,9 @@ describe('재연결 UX (P1-15b)', () => {
 
   it('미니 플레이어에도 재연결 중·연결 끊김을 작게 표시하고, 누르면 합주실로 돌아가 띠가 보인다', async () => {
     act(() => navigate('/elsewhere'))
-    const mini = () => document.querySelector('.floating-mini-player') as HTMLElement | null
+    const mini = () => screen.queryByRole('region', { name: '미니 플레이어' })
     expect(mini()).not.toBeNull()
-    expect(document.querySelector('.mini-player-signal')).toBeNull()
+    expect(miniSignal()).toBeNull()
 
     act(() => last().fail())
     expect(mini()!.textContent).toContain('재연결 중')
@@ -220,8 +225,8 @@ describe('재연결 UX (P1-15b)', () => {
     expect(mini()!.textContent).toContain('연결 끊김')
 
     // 툴팁은 누르면 일어나는 일(합주실로 돌아가기)을 말한다. 다시 입장은 띠에서 한다
-    expect(document.querySelector('.mini-player-signal')!.getAttribute('title')).toContain('눌러서 합주실로 돌아가기')
-    expect(document.querySelector('.mini-player-signal')!.getAttribute('title')).not.toContain('다시 입장')
+    expect(miniSignal()!.getAttribute('title')).toContain('눌러서 합주실로 돌아가기')
+    expect(miniSignal()!.getAttribute('title')).not.toContain('다시 입장')
 
     fireEvent.click(mini()!)
     expect(title()).toBeTruthy()
@@ -262,7 +267,7 @@ describe('재연결 UX (P1-15b)', () => {
   it('미니 플레이어에 밀려남을 표시한다', async () => {
     act(() => navigate('/elsewhere'))
     act(() => last().serverClose(1000, DUPLICATE_CONNECTION_CLOSE_REASON))
-    const signal = document.querySelector('.mini-player-signal.replaced')!
+    const signal = miniSignal('replaced')!
     expect(signal.textContent).toContain('다른 곳에서 입장')
     expect(signal.getAttribute('title')).toContain('눌러서 합주실로 돌아가기')
   })
@@ -270,10 +275,10 @@ describe('재연결 UX (P1-15b)', () => {
   it('재연결 중 미니 플레이어에서 방을 나가고 다른 방에 들어가면 새로고침 없이 입장한다 (리뷰 M-2)', async () => {
     act(() => navigate('/elsewhere'))
     act(() => last().fail())
-    expect(document.querySelector('.mini-player-signal.reconnecting')).not.toBeNull()
+    expect(miniSignal('reconnecting')).not.toBeNull()
     const n = FakeWebSocket.instances.length
     fireEvent.click(screen.getByTitle('합주실 나가기'))
-    expect(document.querySelector('.floating-mini-player')).toBeNull()
+    expect(screen.queryByRole('region', { name: '미니 플레이어' })).toBeNull()
     expect(FakeWebSocket.instances.length).toBe(n + 1) // 백오프를 기다리지 않고 바로 다시 연다
 
     const sentBefore = FakeWebSocket.allSent().length
@@ -284,16 +289,16 @@ describe('재연결 UX (P1-15b)', () => {
     expect(joins[0]).toMatchObject({ roomId: 'r2' })
     expect(screen.queryByText('시그널링 서버에 연결 중입니다', { exact: false })).toBeNull()
     expect(title()).toBeTruthy()
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(banners()).toEqual([])
   })
 })
 
 /** 미니 플레이어 모드(합주실 화면 없음)에서 포기할 때까지 */
 async function failUntilGaveUpMini() {
-  for (let t = 0; t < 40_000 && !document.querySelector('.mini-player-signal.gave-up'); t += 100) {
+  for (let t = 0; t < 40_000 && !miniSignal('gave-up'); t += 100) {
     const n = FakeWebSocket.instances.length
     await advance(100)
     if (FakeWebSocket.instances.length > n) act(() => last().fail())
   }
-  expect(document.querySelector('.mini-player-signal.gave-up')).not.toBeNull()
+  expect(miniSignal('gave-up')).not.toBeNull()
 }

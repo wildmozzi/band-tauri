@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router-dom'
 import { useCreatePostMutation } from './queries'
 import { useRequireAuth } from '../auth'
-import { PostForm } from './PostForm'
+import { PostFormView } from './components/PostFormView'
 import { usePostForm } from './usePostForm'
 
 export function CreatePost() {
@@ -38,9 +38,10 @@ export function CreatePost() {
   }
 
   return (
-    <PostForm
+    <PostFormView
       form={form}
       heading="새 게시물 작성"
+      back={{ to: '/community', label: '목록으로' }}
       onCancel={() => navigate('/community')}
       onSubmit={handleSubmit}
       submitLabel="게시하기"

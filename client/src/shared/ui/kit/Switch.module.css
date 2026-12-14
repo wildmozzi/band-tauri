@@ -1,0 +1,106 @@
+.root {
+  min-width: 0;
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+}
+
+.switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--ui-control-sm);
+  cursor: pointer;
+}
+
+.input {
+  top: calc(50% - 8px);
+  left: 0;
+  width: 28px;
+  height: 16px;
+  cursor: inherit;
+}
+
+/* 손잡이 색은 글자색을 따른다 */
+.track {
+  flex: none;
+  box-sizing: border-box;
+  width: 28px;
+  height: 16px;
+  padding: 2px;
+  border: 1px solid var(--ui-edge-strong);
+  border-radius: 8px;
+  background: var(--ui-track);
+  color: var(--ui-text-sub);
+  pointer-events: none;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.thumb {
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+  transition: transform 0.12s ease;
+}
+
+.switch:hover > .track {
+  border-color: var(--ui-text-faint);
+}
+
+.input:checked ~ .track {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: var(--ui-accent-ink);
+}
+
+.input:checked ~ .track > .thumb {
+  transform: translateX(12px);
+}
+
+/* 이름과 왼쪽을 맞춘다(스위치 28 + 간격 8) */
+.description {
+  margin: 0;
+  padding-left: 36px;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .track,
+  .thumb {
+    transition: none;
+  }
+}
+
+/* 고대비 모드: 켜짐은 면의 색과 손잡이 자리로 가른다 */
+@media (forced-colors: active) {
+  .track,
+  .switch:hover > .track {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .input:checked ~ .track {
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .input:disabled ~ .track {
+    border-color: GrayText;
+    background: Canvas;
+    color: GrayText;
+  }
+}
+
+/* 좁은 화면에서는 손가락으로 누른다 — 이름까지 줄 전체가 누르는 자리다 */
+@media (max-width: 768px) {
+  .touch {
+    min-height: var(--ui-control-touch);
+    font-size: 15px;
+  }
+}

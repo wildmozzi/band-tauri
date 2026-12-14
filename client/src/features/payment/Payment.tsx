@@ -1,52 +1,36 @@
 import { useState, type ReactElement } from 'react'
-import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
+import { Navigate, useSearchParams } from 'react-router-dom'
 import { useRequireAuth } from '../auth'
 import { tossPaymentsService } from './tossPayments'
 import { paymentApi } from './paymentApi'
 import { SERVICE_NAME } from '../../shared/lib/brand'
-import { NO_PAID_ONLY_NOTICE, PLANNED_NOTICE, plannedFeaturesFor, type PaidPlan } from './planFeatures'
-import './Payment.css'
+import { isPaidPlan, PLAN_NAMES } from './plans'
+import { usePlanPrices, useRefreshPlanPrices } from './planPrices'
+import { usePlanChange, useRefreshPlanChange } from './planChange'
+import { usePremium } from './usePremium'
+import { CheckoutFrame, CheckoutUnavailable, CheckoutView, type CheckoutPlan } from './components/CheckoutView'
 
-interface PlanInfo {
-  id: PaidPlan
-  name: string
-  price: number
-  period: string
-  color: string
-}
-
-/** 가격은 서버 PLAN_PRICES와 같다. 기능 문구는 planFeatures.ts (P3-12a: 유료 전용 기능은 아직 없다) */
-const PLAN_INFO: Record<string, PlanInfo> = {
-  standard: {
-    id: 'standard',
-    name: 'Standard 플랜',
-    price: 2900,
-    period: '월',
-    color: 'var(--indigo-400)'
-  },
-  pro: {
-    id: 'pro',
-    name: 'Pro 플랜',
-    price: 6900,
-    period: '월',
-    color: 'var(--pink-400)'
-  }
-}
-
-/** 로그인 확인 중에도 결제 화면 배경·레이아웃을 유지한다 */
-const inPaymentPage = (checking: ReactElement) => <div className="payment-page">{checking}</div>
+/** 로그인 확인 중에도 결제 화면 배치를 유지한다 */
+const inPaymentPage = (checking: ReactElement) => <CheckoutFrame>{checking}</CheckoutFrame>
 
 export function Payment() {
   const { user, gate } = useRequireAuth({ wrapChecking: inPaymentPage })
-  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
 
-  const planType = searchParams.get('plan') as 'standard' | 'pro'
+  const { userPlan, planStatus, refreshPlan } = usePremium()
+  const prices = usePlanPrices()
+  const refreshPrices = useRefreshPlanPrices()
+  // 이번 결제가 하는 일과 금액(업그레이드 크레딧·연장·예약)은 서버 견적으로만 보인다
+  const change = usePlanChange(user && planStatus === 'ready' ? user.id : null, userPlan)
+  const refreshChange = useRefreshPlanChange()
+
+  const planType = searchParams.get('plan')
   const [isProcessing, setIsProcessing] = useState(false)
   const [agreementChecked, setAgreementChecked] = useState(false)
 
-  // 유효한 플랜인지 체크 (렌더 중 navigate() 대신 <Navigate> — P3-12 ⑥)
-  if (!planType || !PLAN_INFO[planType]) {
+  // 유효한 플랜인지 체크 (렌더 중 navigate() 대신 <Navigate> — P3-12 ⑥). 주소의 값은 요금제 목록과 대조한다 —
+  // 객체에서 바로 찾으면 ?plan=constructor 같은 물려받은 키가 통과해 화면이 깨진다
+  if (!isPaidPlan(planType)) {
     return <Navigate to="/pricing" replace />
   }
 
@@ -54,7 +38,32 @@ export function Payment() {
   // 로그인 상태로 결제 URL을 직접 열었을 때 결제 화면에 도달하지 못한다 (P3-12 ⑩, 공통 가드 P3-10f)
   if (gate) return gate
 
-  const plan = PLAN_INFO[planType]
+  // 내 요금제를 서버에서 받기 전에는 결제를 시작하지 않는다 — 이미 유료인 사용자가 답을 기다리는 사이 또 결제하지 않게
+  if (planStatus === 'loading') return <CheckoutUnavailable>내 요금제를 확인하는 중...</CheckoutUnavailable>
+  if (planStatus === 'failed') {
+    return <CheckoutUnavailable onRetry={() => void refreshPlan()}>내 요금제를 확인하지 못해 결제를 진행할 수 없습니다.</CheckoutUnavailable>
+  }
+
+  // 금액은 서버 가격표로만 보인다 — 받기 전에는 결제 버튼을 내놓지 않는다
+  if (prices.status === 'loading') return <CheckoutUnavailable>요금제 정보를 불러오는 중...</CheckoutUnavailable>
+  if (prices.status === 'failed') {
+    return <CheckoutUnavailable onRetry={prices.retry}>요금제 가격을 불러오지 못해 결제를 진행할 수 없습니다.</CheckoutUnavailable>
+  }
+
+  // 견적을 받기 전에는 결제 버튼을 내놓지 않는다 — 같은 요금제는 연장, 하위 요금제는 예약, 상위는 크레딧 차감이라 금액과 시작일이 달라진다
+  if (change.status === 'off' || change.status === 'loading') return <CheckoutUnavailable>요금제 변경 정보를 확인하는 중...</CheckoutUnavailable>
+  if (change.status === 'failed') {
+    return <CheckoutUnavailable onRetry={change.retry}>요금제 변경 정보를 불러오지 못해 결제를 진행할 수 없습니다.</CheckoutUnavailable>
+  }
+  // 서버가 견적을 모르면(예전 서버 — 웹이 먼저 배포된 동안) 예전 방식: 지금 요금제는 또 결제하지 않고, 그 밖에는 가격표 금액의 새 결제
+  const quote = change.status === 'ready' ? change.info.quotes[planType] : null
+  if (!quote && userPlan === planType) return <CheckoutUnavailable>이미 이용 중인 요금제입니다.</CheckoutUnavailable>
+  // 서버가 받지 않는 변경(예약이 이미 있음 등)은 이유를 그대로 보인다
+  if (quote && !quote.available) return <CheckoutUnavailable>{quote.reason ?? '지금은 이 요금제로 바꿀 수 없습니다.'}</CheckoutUnavailable>
+
+  const plan: CheckoutPlan = { id: planType, name: PLAN_NAMES[planType], price: prices.prices[planType], ...(quote ? { quote } : {}) }
+  /** 화면에 보인 결제 금액 */
+  const shownAmount = quote ? quote.amount : plan.price
 
   const handlePayment = async () => {
     if (!agreementChecked) {
@@ -76,6 +85,17 @@ export function Payment() {
         throw new Error(created.error || '주문 생성에 실패했습니다. 다시 시도해주세요.')
       }
       const { orderId, amount } = created.order
+      // 화면에 보인 금액과 주문 금액이 다르면 결제창을 열지 않고 새 금액을 다시 받는다. 주문 금액은 서버가 주문을 만들 때 다시 계산한다 —
+      // 가격표가 바뀌었거나, 업그레이드 크레딧이 그 사이 줄었거나, 요금제 상태가 바뀐 경우다
+      if (amount !== shownAmount) {
+        refreshPrices()
+        void refreshChange()
+        throw new Error(
+          amount + (created.order.credit ?? 0) !== plan.price
+            ? '요금제 가격이 변경되었습니다. 새 가격을 확인한 뒤 다시 결제해 주세요.'
+            : '결제 금액이 변경되었습니다. 새 금액을 확인한 뒤 다시 결제해 주세요.',
+        )
+      }
 
       // 결제 요청 데이터 (토스가 successUrl에 paymentKey·orderId·amount를 붙여 돌려준다)
       const paymentRequest = {
@@ -99,122 +119,13 @@ export function Payment() {
     }
   }
 
-
-
   return (
-    <div className="payment-page">
-      <div className="payment-container">
-        <div className="payment-header">
-          <button
-            className="back-button"
-            onClick={() => navigate('/pricing')}
-          >
-            ← 뒤로가기
-          </button>
-          <h1>결제하기</h1>
-        </div>
-
-        <div className="payment-content">
-          {/* 플랜 정보 */}
-          <div className="plan-summary">
-            <div className="plan-summary-header">
-              <h2>선택한 플랜</h2>
-            </div>
-            <div className="plan-summary-content">
-              <div className="plan-info">
-                <h3 style={{ color: plan.color }}>{plan.name}</h3>
-                <div className="plan-price">
-                  <span className="price">₩{plan.price.toLocaleString()}</span>
-                  <span className="period">/{plan.period}</span>
-                </div>
-              </div>
-              <div className="plan-features">
-                <h4>포함된 기능</h4>
-                <p className="plan-notice">{NO_PAID_ONLY_NOTICE}</p>
-                <ul>
-                  <li>✅ 무료 플랜의 모든 기능</li>
-                </ul>
-                <h4>준비 중</h4>
-                <p className="plan-notice">{PLANNED_NOTICE}</p>
-                <ul>
-                  {plannedFeaturesFor(plan.id).map(f => (
-                    <li key={f}>⏳ {f}</li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          </div>
-
-
-
-          {/* 결제 정보 */}
-          <div className="payment-summary">
-            <h3>결제 정보</h3>
-            <div className="payment-details">
-              <div className="payment-row">
-                <span>플랜</span>
-                <span>{plan.name}</span>
-              </div>
-              <div className="payment-row">
-                <span>결제 금액</span>
-                <span>₩{plan.price.toLocaleString()}</span>
-              </div>
-              <div className="payment-row">
-                <span>결제 주기</span>
-                <span>매월 자동결제</span>
-              </div>
-              <div className="payment-row total">
-                <span>총 결제 금액</span>
-                <span>₩{plan.price.toLocaleString()}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* 약관 동의 */}
-          <div className="agreement-section">
-            <label className="agreement-checkbox">
-              <input
-                type="checkbox"
-                checked={agreementChecked}
-                onChange={(e) => setAgreementChecked(e.target.checked)}
-              />
-              <span className="checkmark"></span>
-              <span className="agreement-text">
-                <a href="#" onClick={(e) => e.preventDefault()}>이용약관</a> 및
-                <a href="#" onClick={(e) => e.preventDefault()}> 개인정보처리방침</a>에 동의합니다.
-              </span>
-            </label>
-          </div>
-
-          {/* 결제 버튼 */}
-          <button
-            className="payment-submit-btn"
-            onClick={handlePayment}
-            disabled={!agreementChecked || isProcessing}
-          >
-            {isProcessing ? (
-              <>
-                <span className="loading-spinner"></span>
-                결제 처리 중...
-              </>
-            ) : (
-              `₩${plan.price.toLocaleString()} 결제하기`
-            )}
-          </button>
-
-          {/* 안내사항 */}
-          <div className="payment-notice">
-            <h4>📋 결제 안내</h4>
-            <ul>
-              <li>결제 버튼을 클릭하면 토스페이먼츠 결제 화면으로 이동합니다.</li>
-              <li>다양한 결제 방법(카드, 계좌이체, 간편결제 등)을 선택할 수 있습니다.</li>
-              <li>매월 같은 날짜에 자동으로 결제됩니다.</li>
-              <li>언제든지 플랜을 변경하거나 해지할 수 있습니다.</li>
-              <li>7일 무조건 환불 보장 정책을 제공합니다.</li>
-            </ul>
-          </div>
-        </div>
-      </div>
-    </div>
+    <CheckoutView
+      plan={plan}
+      agreed={agreementChecked}
+      onAgreedChange={setAgreementChecked}
+      processing={isProcessing}
+      onPay={handlePayment}
+    />
   )
 }

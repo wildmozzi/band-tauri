@@ -1,0 +1,39 @@
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ui-ok);
+}
+
+.warn {
+  background: var(--ui-warn);
+}
+
+.bad {
+  background: var(--ui-bad);
+}
+
+/* 고대비 모드: 색 대신 모양(동그라미·고리·네모)으로 가른다 */
+@media (forced-colors: active) {
+  .dot {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .warn {
+    border: 2px solid CanvasText;
+    background: Canvas;
+  }
+
+  .bad {
+    border-radius: 0;
+    background: CanvasText;
+  }
+}

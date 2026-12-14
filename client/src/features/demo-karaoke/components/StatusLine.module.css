@@ -1,0 +1,56 @@
+.status {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-raised);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  line-height: 1.4;
+}
+
+.icon {
+  flex: none;
+  margin-top: 1px;
+}
+
+.done > .icon {
+  color: var(--ui-ok);
+}
+
+.error > .icon {
+  color: var(--ui-bad);
+}
+
+.text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.spinner {
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border: 2px solid var(--ui-line);
+  border-top-color: var(--ui-accent);
+  border-radius: 50%;
+  animation: karaoke-status-spin 1s linear infinite;
+}
+
+@keyframes karaoke-status-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 움직임을 줄이면 멈춘 고리로 둔다(글이 상태를 알린다) */
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}

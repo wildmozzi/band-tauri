@@ -1,0 +1,28 @@
+.number {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-md);
+}
+
+.input {
+  width: 34px;
+  text-align: center;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.wide {
+  width: 52px;
+}
+
+.input::-webkit-inner-spin-button,
+.input::-webkit-outer-spin-button {
+  margin: 0;
+  -webkit-appearance: none;
+}
+
+.unit {
+  white-space: nowrap;
+}

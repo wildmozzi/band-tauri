@@ -16,7 +16,7 @@ vi.mock('../../shared/lib/supabaseClient', async () => {
 const auth = vi.hoisted(() => ({ user: { id: 'u1' } as { id: string } | null }))
 vi.mock('../auth/useAuth', () => ({ useAuth: () => ({ user: auth.user }) }))
 
-import type { DeviceInfo, DriverKind, EngineConfig } from '../../native/engineApi'
+import type { DeviceInfo, DriverKind, EngineConfig, EngineStats } from '../../native/engineApi'
 
 // 데스크톱 앱 흉내(P2-27): 장치 목록·지원 드라이버·테스트 모니터 시작만 가짜로. 기본은 웹(native.on=false)이라 위 시험에는 영향 없음
 const native = vi.hoisted(() => ({
@@ -27,7 +27,7 @@ const native = vi.hoisted(() => ({
   /** engine_list_devices 호출 수(정상 경로에 추가 IPC가 없는지) */
   listCalls: 0,
   /** engine_stats가 돌려줄 값(테스트 모니터 폴링) */
-  stats: null as { deviceReset?: boolean } | null,
+  stats: null as Partial<EngineStats> | null,
   /** engine_test_start를 이 횟수만큼 실패시킨다 */
   testStartFailures: 0,
   testStops: 0,
@@ -388,6 +388,9 @@ describe('저장된 장치가 이 PC에 없을 때(P2-27): 이번 실행만 기�
     await act(async () => { await result.current.stopTest() })
   })
 
+  /** 테스트 엔진이 돌려주는 통계 */
+  const POLL: EngineStats = { running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0.4, outputLevel: 0.3, xruns: 1, estLatencyMs: 9, peers: [] }
+
   /** 기본 장치로 테스트 모니터를 켠 데스크톱 앱 */
   async function startedTest() {
     native.on = true
@@ -481,14 +484,33 @@ describe('저장된 장치가 이 PC에 없을 때(P2-27): 이번 실행만 기�
     await act(async () => { await result.current.stopTest() })
   })
 
-  it('다시 열기가 모두 실패하면 안내를 지우고 실패 문구로 멈춘다', async () => {
+  it('다시 열기가 모두 실패하면 안내를 지우고 실패 문구로 멈춘다 — 저장소의 통계도 비운다', async () => {
     native.resetDelays = [5, 5]
     const { result } = await startedTest()
+    native.stats = POLL
+    await waitFor(() => expect(result.current.testStats.get()).toEqual(POLL))
     native.testStartFailures = 2
-    native.stats = { deviceReset: true }
+    native.stats = { ...POLL, deviceReset: true }
     await waitFor(() => expect(result.current.testError).toBe(TEST_RESET_FAILED_MESSAGE))
     expect(result.current.isTesting).toBe(false)
     expect(result.current.fallbackNotice).toBeNull()
+    expect(result.current.testStats.get()).toBeNull()
+  })
+
+  it('테스트 모니터가 읽은 통계를 저장소에 쓰고(레벨 구독자에게도), 끄면 비운다 — 컨텍스트 값은 그대로다', async () => {
+    const { result } = await startedTest()
+    const store = result.current.testStats
+    const levels: number[][] = []
+    const off = store.subscribeLevels((input, output) => levels.push([input, output]))
+    expect(store.get()).toBeNull()
+    native.stats = POLL
+    await waitFor(() => expect(store.get()).toEqual(POLL))
+    expect(levels[levels.length - 1]).toEqual([0.4, 0.3])
+    expect(result.current.testStats).toBe(store)
+    await act(async () => { await result.current.stopTest() })
+    expect(store.get()).toBeNull()
+    expect(levels[levels.length - 1]).toEqual([0, 0])
+    off()
   })
   })
 })

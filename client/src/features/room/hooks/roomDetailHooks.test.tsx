@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // 방 상세 query 훅(features/rooms)과 RoomDetail 페이지 훅(features/room/hooks) — 직접 Supabase 호출을 옮긴 부분
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
+import { onlineManager } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { argsOf, createSupabaseMock } from '../../../shared/test/supabaseMock'
@@ -60,6 +61,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  cleanup()
   sb.mock!.reset()
   vi.clearAllMocks()
   vi.restoreAllMocks()
@@ -203,10 +205,43 @@ describe('방 상세 재입장 (리뷰 L1)', () => {
     client.setQueryData(roomKeys.detail('r1'), detail())
     const { result } = renderHook(() => useRoomDetailData('r1'), { wrapper })
 
-    await waitFor(() => expect(sb.mock!.calls.some(c => c.table === 'rooms')).toBe(true))
+    await waitFor(() => expect(sb.mock!.calls.some(c => c.table === 'rpc:get_room')).toBe(true))
     await act(async () => {})
     expect(navigate).not.toHaveBeenCalled()
     expect(result.current.room?.id).toBe('r1')
+  })
+
+  it.each([
+    ['네트워크 실패', { code: '', message: 'TypeError: Failed to fetch' }],
+    ['401', { code: 'PGRST301', message: 'JWT expired' }],
+    ['5xx', { message: 'Service Unavailable' }],
+  ])('네트워크 복구 때의 재조회가 %s로 실패해도 "없음"이 아니다 (비공개 방: 일반 조회는 0행, #268 H-1)', async (_name, error) => {
+    sb.mock!.setResult('rpc:get_room', { data: [dbRow({ is_private: true })] })
+    sb.mock!.setResult('rooms', { data: null })
+    const { wrapper, client } = createQueryWrapper()
+    const { result } = renderHook(() => useRoomDetailData('r1'), { wrapper })
+    await waitFor(() => expect(result.current.room?.id).toBe('r1'))
+
+    sb.mock!.setResult('rpc:get_room', { error })
+    const before = sb.mock!.client.rpc.mock.calls.length
+    const reconnect = () => act(() => {
+      // 복구 때는 오래된(staleTime 30초가 지난) 조회만 다시 돈다
+      client.setQueryData(roomKeys.detail('r1'), (d: DetailRoom | undefined) => d, { updatedAt: Date.now() - 60_000 })
+      onlineManager.setOnline(false)
+      onlineManager.setOnline(true)
+    })
+    reconnect()
+    await waitFor(() => expect(sb.mock!.client.rpc.mock.calls.length).toBe(before + 1))
+    await waitFor(() => expect(console.error).toHaveBeenCalled()) // 조회 실패를 처리했다
+    expect(result.current.notFound).toBe(false)
+    expect(result.current.room?.id).toBe('r1')
+    expect(navigate).not.toHaveBeenCalled()
+
+    // 다음 복구 때 RPC가 성공해 0행이면 진짜 없음
+    sb.mock!.setResult('rpc:get_room', { data: [] })
+    reconnect()
+    await waitFor(() => expect(result.current.notFound).toBe(true))
+    expect(navigate).toHaveBeenCalledWith('/rooms')
   })
 
   it('uuid 형식이 아닌 id(잘린 초대 링크·오타 — PostgREST 22P02)는 일시 오류가 아니라 없는 방: 목록으로 (#197 리뷰 L-1)', async () => {
@@ -257,8 +292,8 @@ describe('useRoomSettingsForm', () => {
 
     act(() => result.current.openRoomSettings())
     act(() => {
-      result.current.setEditTitle('  새 제목 ')
-      result.current.handleSlotCountChange('drums', 0)
+      result.current.fields.set({ title: '  새 제목 ' })
+      result.current.fields.setSlotCount('drums', 0)
       result.current.setEditIsPrivate(true)
       result.current.setEditPasswordMode('set')
       result.current.setEditPassword('secret12')
@@ -294,6 +329,50 @@ describe('useRoomSettingsForm', () => {
     expect(setRoomPassword).not.toHaveBeenCalled()
   })
 
+  it('제목이 비면 저장하지 않고 알린다', async () => {
+    const { wrapper } = createQueryWrapper()
+    const { result } = renderHook(() => useRoomSettingsForm(detail(), 'r1', 'h1', true), { wrapper })
+
+    act(() => result.current.openRoomSettings())
+    act(() => result.current.fields.set({ title: '   ' }))
+    await act(() => result.current.handleSaveRoomSettings())
+
+    expect(window.alert).toHaveBeenCalledWith('방 제목을 입력하세요.')
+    expect(sb.mock!.client.from).not.toHaveBeenCalled()
+    expect(result.current.showRoomSettings).toBe(true)
+  })
+
+  it('저장하는 동안 닫고 다시 열면, 끝난 저장이 새로 연 대화상자를 닫지 않는다', async () => {
+    sb.mock!.setResult('rooms', { data: null })
+    const { wrapper } = createQueryWrapper()
+    const { result } = renderHook(() => useRoomSettingsForm(detail(), 'r1', 'h1', true), { wrapper })
+    let finish!: () => void
+    vi.mocked(setRoomPassword).mockReturnValueOnce(new Promise((resolve) => (finish = () => resolve(true))))
+
+    act(() => result.current.openRoomSettings())
+    act(() => {
+      result.current.fields.set({ title: '새 제목' })
+      result.current.setEditIsPrivate(true)
+      result.current.setEditPasswordMode('set')
+      result.current.setEditPassword('secret12')
+    })
+    let saving!: Promise<void>
+    await act(async () => { saving = result.current.handleSaveRoomSettings() })
+    act(() => result.current.closeRoomSettings())
+    act(() => result.current.openRoomSettings())
+    const reopened = () => ({ title: result.current.fields.values.title, isPrivate: result.current.editIsPrivate, mode: result.current.editPasswordMode, password: result.current.editPassword })
+    const savedValues = { title: '새 제목', isPrivate: true, mode: 'set', password: 'secret12' }
+    // 저장 전 값으로 되돌아가지 않는다(다음 저장이 방금 저장을 되돌리지 않게)
+    expect(reopened()).toEqual(savedValues)
+    await act(async () => {
+      finish()
+      await saving
+    })
+    expect(result.current.showRoomSettings).toBe(true)
+    expect(result.current.settingsSaving).toBe(false)
+    expect(reopened()).toEqual(savedValues)
+  })
+
   it('잘못된 비밀번호면 저장하지 않고 알린다', async () => {
     const { wrapper } = createQueryWrapper()
     const { result } = renderHook(() => useRoomSettingsForm(detail(), 'r1', 'h1', true), { wrapper })
@@ -318,7 +397,7 @@ describe('useRoomSettingsForm', () => {
     const { result } = renderHook(() => useRoomSettingsForm(room, 'r1', 'h1', true), { wrapper })
 
     act(() => result.current.openRoomSettings())
-    act(() => result.current.setEditTitle('바뀐 제목'))
+    act(() => result.current.fields.set({ title: '바뀐 제목' }))
     await act(() => result.current.handleSaveRoomSettings())
 
     expect(window.alert).toHaveBeenCalledWith('설정 저장에 실패했습니다: denied')

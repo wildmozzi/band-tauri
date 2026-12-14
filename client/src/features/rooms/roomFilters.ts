@@ -22,3 +22,9 @@ export const ROOM_FILTERS: RoomFilter[] = [
   { id: 'reggae', label: '레게', match: (room) => room.genre === '레게' },
   { id: 'other', label: '기타', match: (room) => room.genre === '기타' },
 ]
+
+/** 고른 장르의 방만. '전체'나 모르는 id면 그대로 */
+export function filterRooms(rooms: Room[], filterId: string): Room[] {
+  const match = ROOM_FILTERS.find((filter) => filter.id === filterId)?.match
+  return match ? rooms.filter(match) : rooms
+}

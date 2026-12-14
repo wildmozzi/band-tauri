@@ -39,7 +39,7 @@ test('저장된 장치가 없는 PC에서 연주 시작: 이번 실행만 기본
   await page.goto(`/rooms/${ROCK_ROOM.id}`)
   await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
   await page.getByRole('button', { name: /연주 참여하기/ }).click()
-  await page.locator('.instrument-select-modal .instrument-option:not(.disabled)').first().click()
+  await page.getByRole('dialog', { name: '악기 선택' }).getByRole('button', { name: / 자리$/ }).first().click()
   await expect.poll(() => mock.signaling.messages('start-performing').length).toBe(1)
 
   // 엔진에는 기본 장치(null)로 넘긴다
@@ -72,7 +72,7 @@ test('이 PC에 장치가 하나도 없으면 엔진을 열지 않고 원인과 
   await page.goto(`/rooms/${ROCK_ROOM.id}`)
   await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
   await page.getByRole('button', { name: /연주 참여하기/ }).click()
-  await page.locator('.instrument-select-modal .instrument-option:not(.disabled)').first().click()
+  await page.getByRole('dialog', { name: '악기 선택' }).getByRole('button', { name: / 자리$/ }).first().click()
 
   await expect(page.getByText(/이 PC에서 사용할 수 있는 입력 장치\(WASAPI 공유\)와 출력 장치\(WASAPI 공유\)를 찾지 못했습니다/)).toBeVisible()
   expect(await tauriCallArgs(page, 'engine_start')).toHaveLength(0)
@@ -104,7 +104,7 @@ test('테스트 모니터를 먼저 켜도 합주실 띠가 뜬다 — 테스트
   await page.getByRole('button', { name: '완료' }).click()
 
   await page.getByRole('button', { name: /연주 참여하기/ }).click()
-  await page.locator('.instrument-select-modal .instrument-option:not(.disabled)').first().click()
+  await page.getByRole('dialog', { name: '악기 선택' }).getByRole('button', { name: / 자리$/ }).first().click()
   await expect.poll(() => mock.signaling.messages('start-performing').length).toBe(1)
   await expect(page.getByTestId('audio-fallback-notice')).toContainText('기본 장치로 시작했습니다')
 })

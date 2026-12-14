@@ -13,6 +13,7 @@
  */
 import type { Page } from '@playwright/test'
 import { GUITAR_POST, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
+import { roomRow } from './screens'
 import { expect, test } from './test'
 
 const FIXED_NOW = new Date('2026-11-10T12:00:00.000Z')
@@ -47,7 +48,7 @@ test('홈', async ({ page }) => {
 
 test('합주실 목록', async ({ page }) => {
   await page.goto('/rooms')
-  await expect(page.locator('.room-card').filter({ hasText: ROCK_ROOM.title })).toBeVisible()
+  await expect(roomRow(page, ROCK_ROOM.title)).toBeVisible()
   await settle(page)
   await expect(page).toHaveScreenshot('rooms.png', SHOT)
 })
@@ -56,8 +57,8 @@ test('합주실 상세(웹 관람)', async ({ page, mock }) => {
   mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
   await page.goto(`/rooms/${ROCK_ROOM.id}`)
   await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
-  await expect(page.locator('.performers-panel')).toContainText(REMOTE_PERFORMER.nickname)
-  await expect(page.locator('.web-notice')).toBeVisible()
+  await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
+  await expect(page.getByRole('link', { name: '앱 받아서 연주하기' })).toBeVisible()
   await settle(page)
   await expect(page).toHaveScreenshot('room-detail-spectator.png', SHOT)
 })

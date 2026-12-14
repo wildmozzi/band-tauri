@@ -1,0 +1,43 @@
+/* 입력칸 모양 — TextInput·NumberField가 같이 쓴다. 크기는 md·sm 중 하나를 고른다 */
+.field {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--ui-edge-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  line-height: 1.4;
+}
+
+.md {
+  min-height: var(--ui-control-md);
+  padding: 0 10px;
+}
+
+.sm {
+  min-height: var(--ui-control-sm);
+  padding: 0 4px;
+}
+
+/* 좁은 화면의 손가락 입력 — 크기(md·sm)보다 뒤에 적는다 */
+@media (max-width: 768px) {
+  .touch {
+    min-height: var(--ui-control-touch);
+    padding: 0 12px;
+    font-size: 16px;
+  }
+}
+
+.field::placeholder {
+  color: var(--ui-text-faint);
+  opacity: 1;
+}
+
+.field:focus-visible {
+  border-color: var(--ui-focus);
+}
+
+.field[aria-invalid='true'] {
+  border-color: var(--ui-bad);
+}

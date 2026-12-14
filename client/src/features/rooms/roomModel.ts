@@ -178,6 +178,12 @@ export function toggleTag(tags: string[], tag: string): string[] {
   return tags.includes(tag) ? tags.filter(t => t !== tag) : [...tags, tag]
 }
 
+/** 직접 쓴 태그 추가: 공백 정리 후 비었거나 이미 있으면 null(추가 안 함) */
+export function customTagToAdd(tags: string[], raw: string): string | null {
+  const tag = raw.trim()
+  return tag && !tags.includes(tag) ? tag : null
+}
+
 /** 해당 악기 슬롯 수를 0..MAX_SLOT_COUNT로 잘라 설정 */
 export function setSlotCount(slots: InstrumentSlot[], instrument: string, count: number): InstrumentSlot[] {
   return slots.map(slot =>
@@ -196,6 +202,7 @@ export function totalSlotCount(slots: InstrumentSlot[]) {
   return slots.reduce((sum, s) => sum + s.count, 0)
 }
 
+/** 방 만들기·설정이 같이 고치는 값(공개 여부·비밀번호는 화면마다 따로) */
 export interface RoomEditFields {
   title: string
   description: string
@@ -206,7 +213,38 @@ export interface RoomEditFields {
   instrumentSlots: InstrumentSlot[]
 }
 
-/** 설정 모달 입력 → rooms 테이블 update 페이로드(0개 슬롯 제외, 공백 정리) */
+/** 새 방의 처음 값 */
+export const NEW_ROOM_FIELDS: RoomEditFields = {
+  title: '',
+  description: '',
+  genre: '록',
+  maxParticipants: 8,
+  freeJoin: true,
+  tags: [],
+  instrumentSlots: DEFAULT_EDIT_SLOTS,
+}
+
+type StoredRoomFields = Pick<DbRoom, 'title' | 'description' | 'genre' | 'max_participants' | 'free_join' | 'tags' | 'instrument_slots'>
+
+/** 저장된 방 → 설정 입력의 처음 값(빠진 값은 기본값) */
+export function roomEditFieldsOf(room: StoredRoomFields): RoomEditFields {
+  return {
+    title: room.title,
+    description: room.description || '',
+    genre: room.genre || '기타',
+    maxParticipants: effectiveRoomCapacity(room.max_participants),
+    freeJoin: room.free_join ?? true,
+    tags: room.tags || [],
+    instrumentSlots: room.instrument_slots || DEFAULT_EDIT_SLOTS,
+  }
+}
+
+/** 방 제목 검사: 문제 문구, 없으면 null */
+export function validateRoomTitle(title: string): string | null {
+  return title.trim() ? null : '방 제목을 입력하세요.'
+}
+
+/** 설정 입력 → rooms 테이블 update 페이로드(0개 슬롯 제외, 공백 정리) */
 export function buildRoomUpdate(fields: RoomEditFields) {
   return {
     title: fields.title.trim(),

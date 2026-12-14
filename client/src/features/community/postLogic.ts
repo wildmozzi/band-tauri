@@ -2,12 +2,12 @@
 import type { Comment } from './communityApi'
 
 export const POST_INSTRUMENTS = [
-  { id: 'vocal', name: '보컬', icon: '🎤' },
-  { id: 'guitar', name: '기타', icon: '🎸' },
-  { id: 'bass', name: '베이스', icon: '🎸' },
-  { id: 'keyboard', name: '건반', icon: '🎹' },
-  { id: 'drums', name: '드럼', icon: '🥁' },
-  { id: 'other', name: '기타 악기', icon: '🎵' },
+  { id: 'vocal', name: '보컬' },
+  { id: 'guitar', name: '기타' },
+  { id: 'bass', name: '베이스' },
+  { id: 'keyboard', name: '건반' },
+  { id: 'drums', name: '드럼' },
+  { id: 'other', name: '기타 악기' },
 ]
 
 export const MAX_FILE_SIZE = 5 * 1024 * 1024 // 5MB

@@ -1,0 +1,80 @@
+.diagram {
+  display: block;
+  width: 100%;
+  max-width: 360px;
+  margin: 0 auto;
+  overflow: visible;
+}
+
+.device {
+  fill: var(--ui-bg);
+  stroke: var(--ui-edge-strong);
+}
+
+.jack {
+  fill: var(--ui-panel);
+  stroke: var(--ui-accent);
+  stroke-width: 2;
+}
+
+.cable {
+  fill: none;
+  stroke: var(--ui-accent);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.caption {
+  fill: var(--ui-text-sub);
+  font-size: 10px;
+}
+
+.steps {
+  margin: 0;
+  padding: 0 0 0 18px;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.6;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.runs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-md);
+}
+
+.metronome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.5;
+}
+
+@media (forced-colors: active) {
+  .device,
+  .jack {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+
+  .cable {
+    stroke: Highlight;
+  }
+
+  .caption {
+    fill: CanvasText;
+  }
+}

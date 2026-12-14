@@ -177,6 +177,9 @@ export async function handleAuth(ctx: Ctx<AuthSvc>, msg: Msg) {
   client.auth.state = 'verifying'
   if (isNonEmptyString(token, 8192) && deps.hasBackend) {
     const verified = await ctx.svc.verifyAuth(client, token)
+    // 검증을 기다리는 사이 이 연결이 닫혔다(로그아웃으로 연결을 버림 등): 닫힌 소켓에 세션을 재개하면 유예에서 빠진 옛 Client가
+    // 아무도 정리하지 않는 유령으로 방에 남는다. 유예 중이던 세션은 그대로 두어 제시간에 끝나게 한다
+    if (ctx.svc.registry.getClient(id) !== client) return
     if (verified === AUTH_RATE_LIMITED) sendAuthRateLimited(ctx)
     const uid = verified === AUTH_RATE_LIMITED ? null : verified
     // 세션 재개: 이전 clientId의 주인이 같은 userId(JWT)이고, 유예시간 안(suspended에 남아 있음)이거나

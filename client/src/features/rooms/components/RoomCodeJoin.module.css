@@ -1,0 +1,22 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 440px;
+}
+
+.fields {
+  display: flex;
+  gap: 6px;
+}
+
+/* 입력칸이 남는 폭을 쓰고, 좁으면 버튼 옆에서 줄어든다 */
+.input {
+  flex: 1;
+}
+
+.error {
+  margin: 0;
+  color: var(--ui-bad);
+  font-size: var(--ui-fs-md);
+}

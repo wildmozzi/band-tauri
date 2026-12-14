@@ -23,6 +23,7 @@ import type { Page } from '@playwright/test'
 import { ALICE, GUITAR_POST, JAZZ_ROOM, JAZZ_ROOM_PASSWORD, REMOTE_PERFORMER, ROCK_ROOM } from '../fixtures'
 import type { MockBackend } from '../mocks'
 import { fulfillJson } from '../mocks/http'
+import { roomRow, signInForm } from '../screens'
 import { installFakeTauri } from '../mocks/tauri'
 import { expect, test } from '../test'
 
@@ -49,14 +50,14 @@ const h1 = (name: string) => (p: Page) => p.getByRole('heading', { level: 1, nam
 const SCREENS: Screen[] = [
   { name: 'home', path: '/', ready: h1('온라인 합주실') },
   { name: 'home-login', path: '/', login: true, ready: h1('온라인 합주실') },
-  { name: 'auth', path: '/auth', ready: p => p.locator('form.auth-form') },
+  { name: 'auth', path: '/auth', ready: signInForm },
   {
     name: 'auth-signup',
     path: '/auth',
-    ready: p => p.locator('form.auth-form'),
+    ready: signInForm,
     act: async page => {
-      await page.locator('.auth-tabs button').nth(1).click()
-      await expect(page.locator('.auth-tabs button').nth(1)).toHaveClass(/active/)
+      await page.getByRole('tab', { name: '회원가입' }).click()
+      await expect(page.getByRole('form', { name: '회원가입' })).toBeVisible()
     },
   },
   {
@@ -68,27 +69,27 @@ const SCREENS: Screen[] = [
       await expect(page.getByRole('dialog', { name: '오디오 설정' })).toBeVisible()
     },
   },
-  { name: 'rooms', path: '/rooms', ready: p => p.locator('.room-card').filter({ hasText: ROCK_ROOM.title }) },
-  { name: 'rooms-login', path: '/rooms', login: true, ready: p => p.locator('.room-card').filter({ hasText: ROCK_ROOM.title }) },
+  { name: 'rooms', path: '/rooms', ready: p => roomRow(p, ROCK_ROOM.title) },
+  { name: 'rooms-login', path: '/rooms', login: true, ready: p => roomRow(p, ROCK_ROOM.title) },
   {
     name: 'my-rooms-modal',
     path: '/rooms',
     login: true,
-    ready: p => p.locator('.room-card').filter({ hasText: ROCK_ROOM.title }),
+    ready: p => roomRow(p, ROCK_ROOM.title),
     act: async page => {
       await page.getByRole('button', { name: /내 합주실/ }).click()
-      await expect(page.locator('.my-room-edit-btn').first()).toBeVisible()
+      await expect(page.getByRole('dialog', { name: '내가 만든 합주실' }).getByRole('button', { name: '설정' }).first()).toBeVisible()
     },
   },
   {
     name: 'room-edit-modal',
     path: '/rooms',
     login: true,
-    ready: p => p.locator('.room-card').filter({ hasText: ROCK_ROOM.title }),
+    ready: p => roomRow(p, ROCK_ROOM.title),
     act: async page => {
       await page.getByRole('button', { name: /내 합주실/ }).click()
-      await page.locator('.my-room-edit-btn').first().click()
-      await expect(page.locator('.room-edit-modal')).toBeVisible()
+      await page.getByRole('dialog', { name: '내가 만든 합주실' }).getByRole('button', { name: '설정' }).first().click()
+      await expect(page.getByRole('dialog', { name: '합주실 설정' })).toBeVisible()
     },
   },
   { name: 'room-create', path: '/rooms/create', login: true, ready: h1('새 합주실 만들기') },
@@ -96,11 +97,11 @@ const SCREENS: Screen[] = [
     name: 'room-password',
     path: `/rooms/${JAZZ_ROOM.id}`,
     setup: mock => mock.signaling.setRoom(JAZZ_ROOM.id, { password: JAZZ_ROOM_PASSWORD, maxAttempts: 5 }),
-    ready: p => p.locator('.room-password-card'),
+    ready: p => p.getByRole('region', { name: '합주실 입장' }),
     act: async page => {
       await page.getByPlaceholder('합주실 비밀번호').fill('wrong-pass')
-      await page.locator('.room-password-card').getByRole('button', { name: '입장' }).click()
-      await expect(page.locator('.room-password-card')).toContainText('남은 시도 4회')
+      await page.getByRole('region', { name: '합주실 입장' }).getByRole('button', { name: '입장' }).click()
+      await expect(page.getByRole('region', { name: '합주실 입장' })).toContainText('남은 시도 4회')
     },
   },
   {
@@ -110,13 +111,13 @@ const SCREENS: Screen[] = [
       mock.signaling.setRoom(ROCK_ROOM.id, {
         participants: Array.from({ length: ROCK_ROOM.max_participants }, (_, i) => ({ oderId: `full-${i}`, nickname: `관람${i}` })),
       }),
-    ready: p => p.locator('.room-password-card').getByRole('alert'),
+    ready: p => p.getByRole('region', { name: '합주실 입장' }).getByRole('alert'),
   },
   {
     name: 'room-info-modal',
     path: `/rooms/${ROCK_ROOM.id}`,
     setup: mock => mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] }),
-    ready: p => p.locator('.performers-panel').filter({ hasText: REMOTE_PERFORMER.nickname }),
+    ready: p => p.getByRole('region', { name: '연주자' }).filter({ hasText: REMOTE_PERFORMER.nickname }),
     act: async page => {
       await page.getByRole('button', { name: /정보/ }).click()
       await expect(page.getByRole('dialog', { name: '방 정보' })).toBeVisible()
@@ -126,7 +127,7 @@ const SCREENS: Screen[] = [
     name: 'room-detail-spectator',
     path: `/rooms/${ROCK_ROOM.id}`,
     setup: mock => mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] }),
-    ready: p => p.locator('.performers-panel').filter({ hasText: REMOTE_PERFORMER.nickname }),
+    ready: p => p.getByRole('region', { name: '연주자' }).filter({ hasText: REMOTE_PERFORMER.nickname }),
   },
   {
     // 데스크톱 앱(가짜 Tauri)에서 연주 참여한 연주자 화면 — 웹 관람 전용 배치 규칙(.web-room)이 앱에 닿지 않는지 (#244 리뷰 M-2)
@@ -139,11 +140,12 @@ const SCREENS: Screen[] = [
         engine_stats: { running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [] },
       }),
     setup: mock => mock.signaling.setRoom(ROCK_ROOM.id, { participants: [{ ...REMOTE_PERFORMER, isHost: false }] }),
-    ready: p => p.locator('.performers-panel').filter({ hasText: REMOTE_PERFORMER.nickname }),
+    ready: p => p.getByRole('group', { name: `${REMOTE_PERFORMER.nickname} 채널` }),
     act: async page => {
       await page.getByRole('button', { name: /연주 참여하기/ }).click()
-      await page.locator('.instrument-select-modal .instrument-option:not(.disabled)').first().click()
-      await expect(page.locator('.instrument-select-modal')).toHaveCount(0)
+      await page.getByRole('dialog', { name: '악기 선택' }).getByRole('button', { name: / 자리$/ }).first().click()
+      await expect(page.getByRole('dialog', { name: '악기 선택' })).toHaveCount(0)
+      await expect(page.getByRole('group', { name: '내 채널' })).toBeVisible()
     },
   },
   {
@@ -151,7 +153,7 @@ const SCREENS: Screen[] = [
     path: `/rooms/${ROCK_ROOM.id}`,
     login: true,
     setup: mock => mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] }),
-    ready: p => p.locator('.performers-panel').filter({ hasText: REMOTE_PERFORMER.nickname }),
+    ready: p => p.getByRole('region', { name: '연주자' }).filter({ hasText: REMOTE_PERFORMER.nickname }),
   },
   { name: 'settings-audio', path: '/settings/audio', ready: p => p.getByRole('heading', { name: '오디오 설정' }) },
   { name: 'pricing', path: '/pricing', ready: h1('합주의 새로운 경험을 시작하세요') },
@@ -189,8 +191,8 @@ const SCREENS: Screen[] = [
     path: '/karaoke',
     ready: h1('노래방 (데모)'),
     act: async page => {
-      await page.locator('.tab-button').nth(1).click()
-      await expect(page.locator('.tab-button').nth(1)).toHaveClass(/active/)
+      await page.getByRole('tab', { name: '가상음악' }).click()
+      await expect(page.getByRole('tab', { name: '가상음악' })).toHaveAttribute('aria-selected', 'true')
     },
   },
   { name: 'mix', path: '/mix', ready: h1('Mix Lab') },

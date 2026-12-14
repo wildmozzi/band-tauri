@@ -1,0 +1,6 @@
+/* 왼쪽·오른쪽 입력 채널을 나란히 */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}

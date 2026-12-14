@@ -5,6 +5,7 @@
  */
 import type { Page } from '@playwright/test'
 import { ALICE, GUITAR_POST } from './fixtures'
+import { signInForm } from './screens'
 import { expect, test } from './test'
 
 interface GuardedRoute {
@@ -50,7 +51,7 @@ for (const route of ROUTES) {
       await expect(page).toHaveURL(/\/auth$/)
       await page.getByPlaceholder('you@example.com').fill(ALICE.email)
       await page.getByPlaceholder('8자 이상 입력').fill(ALICE.password)
-      await page.locator('form.auth-form').getByRole('button', { name: '로그인' }).click()
+      await signInForm(page).getByRole('button', { name: '로그인' }).click()
       await expect(page).toHaveURL(new RegExp(`${escape(route.path)}$`))
       await expect(route.ready(page)).toBeVisible()
     })
@@ -60,16 +61,20 @@ for (const route of ROUTES) {
 // 리뷰 L2: 프로필 화면 상태(bio·SNS)는 user에서 초기값을 받는다. 세션 복원 전에 화면을 만들면 빈 값으로 굳는다
 test('로그인 상태로 /profile 직접 진입·새로고침하면 자기소개·SNS가 계정 값으로 채워진다', async ({ page, mock }) => {
   await mock.loginAs(ALICE)
-  const bio = page.getByPlaceholder('자신을 소개해주세요')
-  const instagram = page.getByPlaceholder('Instagram 사용자명')
+  // 고치기 전에는 글로, 수정하기를 누르면 입력칸에 같은 값이 있다
+  const expectFilled = async () => {
+    const shown = (label: string) => page.getByRole('term').filter({ hasText: label }).locator('+ dd')
+    await expect(shown('자기소개')).toHaveText(ALICE.bio!)
+    await expect(shown('Instagram')).toHaveText(ALICE.instagram!)
+    await page.getByRole('button', { name: '수정하기' }).click()
+    await expect(page.getByPlaceholder('자신을 소개해주세요')).toHaveValue(ALICE.bio!)
+    await expect(page.getByPlaceholder('Instagram 사용자명')).toHaveValue(ALICE.instagram!)
+  }
 
   await page.goto('/profile')
-  await expect(bio).toHaveValue(ALICE.bio!)
-  await expect(instagram).toHaveValue(ALICE.instagram!)
-
+  await expectFilled()
   await page.reload()
-  await expect(bio).toHaveValue(ALICE.bio!)
-  await expect(instagram).toHaveValue(ALICE.instagram!)
+  await expectFilled()
 })
 
 test('세션 확인이 끝나기 전에는 /auth로 보내지 않는다 (사용자 조회를 붙잡아도 글쓰기 화면 유지)', async ({ page, mock }) => {

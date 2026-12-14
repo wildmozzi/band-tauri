@@ -1,0 +1,6 @@
+/* 바꾸는 방법 | 새 비밀번호 */
+.password {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

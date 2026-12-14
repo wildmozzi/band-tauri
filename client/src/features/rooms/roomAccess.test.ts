@@ -9,8 +9,11 @@ import {
   parseRoomCode,
   recallRoomPassword,
   rememberRoomPassword,
+  roomEntryTarget,
   validateRoomPasswordInput,
 } from './roomAccess'
+import { filterRooms, ROOM_FILTERS } from './roomFilters'
+import { GENRES, type Room } from './roomModel'
 
 const ID = '3f2a9c1e-8b7d-4e6f-9a0b-1c2d3e4f5a6b'
 
@@ -28,6 +31,32 @@ describe('parseRoomCode', () => {
     expect(parseRoomCode('hello')).toBeNull()
     expect(parseRoomCode(`https://band.example/posts/${ID}x`)).toBeNull()
     expect(parseRoomCode(`${ID}-extra`)).toBeNull()
+  })
+})
+
+describe('roomEntryTarget (목록에서 방으로 들어가는 곳)', () => {
+  it('열린 방·녹음 중인 방은 로그인과 무관하게 그 방으로', () => {
+    for (const status of ['open', 'recording']) {
+      for (const signedIn of [false, true]) expect(roomEntryTarget({ id: ID, status }, signedIn)).toEqual({ to: `/rooms/${ID}` })
+    }
+  })
+  it('잠긴 방은 로그인 전이면 로그인 화면으로 보내고 돌아올 방을 넘긴다', () => {
+    expect(roomEntryTarget({ id: ID, status: 'locked' }, false)).toEqual({ to: '/auth', state: { from: `/rooms/${ID}` } })
+    expect(roomEntryTarget({ id: ID, status: 'locked' }, true)).toEqual({ to: `/rooms/${ID}` })
+  })
+})
+
+describe('filterRooms (장르 고르기)', () => {
+  const rooms = GENRES.map((genre, i) => ({ id: `room-${i}`, genre }) as Room)
+
+  it('전체와 모르는 id는 그대로 돌려준다', () => {
+    expect(filterRooms(rooms, 'all')).toBe(rooms)
+    expect(filterRooms(rooms, 'no-such-filter')).toBe(rooms)
+  })
+  it('장르마다 그 장르의 방만 남긴다 — 방 만들기의 장르 전부에 고르기가 있다', () => {
+    const filters = ROOM_FILTERS.filter((filter) => filter.id !== 'all')
+    expect(filters.map((filter) => filter.label)).toEqual(GENRES)
+    for (const filter of filters) expect(filterRooms(rooms, filter.id).map((room) => room.genre)).toEqual([filter.label])
   })
 })
 

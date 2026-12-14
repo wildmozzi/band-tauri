@@ -1,0 +1,32 @@
+/* 앱 틀. 바탕색만 정한다 — 화면은 자기 맨 바깥에서 uiText와 --ui-text를 건다 */
+.frame {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background: var(--ui-bg);
+}
+
+.content {
+  flex: 1;
+}
+
+.footer {
+  flex: none;
+  border-top: 1px solid var(--ui-line);
+  color: var(--ui-text-faint);
+  font-size: var(--ui-fs-md);
+  line-height: 20px;
+}
+
+.footerText {
+  box-sizing: border-box;
+  max-width: var(--ui-page-width);
+  margin: 0 auto;
+  padding: 16px 20px;
+}
+
+@media (max-width: 768px) {
+  .footerText {
+    padding: 16px;
+  }
+}

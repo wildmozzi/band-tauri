@@ -1,0 +1,38 @@
+/* 예약된 이용권: 프로필 요금제 탭의 구역 하나(다른 구역과 같은 간격) */
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: var(--ui-weight-bold);
+}
+
+.text {
+  margin: 0;
+  color: var(--ui-text-sub);
+}
+
+.action {
+  align-self: flex-start;
+}
+
+/* 확인 창: 확인 글과 (거절됐을 때의) 이유 */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dialogText {
+  margin: 0;
+}
+
+@media (max-width: 768px) {
+  .action {
+    align-self: stretch;
+  }
+}

@@ -1,132 +1,30 @@
-import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { useAuth } from '../auth'
-import { Modal } from '../../shared/ui'
-import { PLANNED_NOTICE, plannedFeaturesFor } from './planFeatures'
-import './PremiumModal.css'
+import { reloadApp } from '../../native/reloadApp'
+import { preloadableModule, type PreloadErrorContext } from '../../shared/lib/preloadable'
+import { LoadFailedNotice } from '../../shared/ui/kit/core'
+import type { PremiumDialogProps } from './PremiumDialog'
+import styles from './PremiumModal.module.css'
 
-interface PremiumModalProps {
+interface PremiumModalProps extends PremiumDialogProps {
   isOpen: boolean
-  onClose: () => void
-  feature: string
-  requiredPlan: 'standard' | 'pro'
 }
 
-export function PremiumModal({ isOpen, onClose, feature, requiredPlan }: PremiumModalProps) {
-  const { user } = useAuth()
-  const navigate = useNavigate()
-  const [selectedPlan, setSelectedPlan] = useState<'standard' | 'pro'>(requiredPlan)
+/**
+ * 대화상자(고른 플랜·가격표·kit Dialog)는 열 때 받는다 — 앱 전체(App)가 이 컴포넌트를 늘 그리므로, 바로 import하면 그 코드가 첫 화면 묶음에 실린다.
+ * 받지 못하면 화면 아래에 안내(다시 시도 · 닫기)를 띄운다(shared/lib/preloadable)
+ */
+const dialog = preloadableModule(() => import('./PremiumDialog'))
+const PremiumDialog = dialog.component('PremiumDialog', {
+  renderError: ({ retry, repeated, props }: PreloadErrorContext) => (
+    <LoadFailedNotice className={styles.loadFailed} onRetry={retry} onReload={repeated ? reloadApp : undefined} onClose={(props as { onClose: () => void }).onClose}>
+      프리미엄 안내를 불러오지 못했습니다.
+    </LoadFailedNotice>
+  ),
+})
 
-  if (!isOpen) return null
-
-  const planDetails = {
-    standard: {
-      name: 'Standard',
-      price: '₩2,900',
-      period: '/월',
-    },
-    pro: {
-      name: 'Pro',
-      price: '₩6,900',
-      period: '/월',
-    }
-  }
-
-  const handleUpgrade = () => {
-    if (!user) {
-      navigate('/auth', { state: { from: `/payment?plan=${selectedPlan}` } })
-    } else {
-      navigate(`/payment?plan=${selectedPlan}`)
-    }
-    onClose()
-  }
-
-  return (
-    // 머리글 아이콘(✨)은 CSS(.premium-modal > .modal-header::before)로 그린다 — 제목(대화상자 이름)에 섞이지 않게
-    <Modal
-      className="modal-overlay"
-      title="프리미엄 기능입니다"
-      description={
-        <>
-          <strong>"{feature}"</strong> 기능을 사용하려면 플랜 업그레이드가 필요합니다.
-        </>
-      }
-      onClose={onClose}
-      classNames={{
-        backdrop: 'premium-modal-backdrop',
-        content: 'premium-modal',
-        body: 'modal-content',
-        close: 'modal-close',
-        description: 'feature-description',
-      }}
-    >
-      <div className="plan-selector">
-        <div className="plan-tabs">
-          <button 
-            className={`plan-tab ${selectedPlan === 'standard' ? 'active' : ''}`}
-            onClick={() => setSelectedPlan('standard')}
-          >
-            Standard
-          </button>
-          <button 
-            className={`plan-tab ${selectedPlan === 'pro' ? 'active' : ''}`}
-            onClick={() => setSelectedPlan('pro')}
-          >
-            Pro
-          </button>
-        </div>
-
-        <div className="selected-plan-details">
-          <div className="plan-info">
-            <h3>{planDetails[selectedPlan].name} 플랜</h3>
-            <div className="plan-price">
-              <span className="price">{planDetails[selectedPlan].price}</span>
-              <span className="period">{planDetails[selectedPlan].period}</span>
-            </div>
-          </div>
-
-          <div className="plan-features">
-            {/* P3-12a: 유료 전용 기능은 아직 없다 — 준비 중 기능을 판매 중인 혜택처럼 보이지 않는다 */}
-            <h4>포함된 기능:</h4>
-            <ul>
-              <li>✅ 무료 플랜의 모든 기능</li>
-            </ul>
-            <h4>준비 중:</h4>
-            <p>{PLANNED_NOTICE}</p>
-            <ul>
-              {plannedFeaturesFor(selectedPlan).map(f => (
-                <li key={f}>⏳ {f}</li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      </div>
-
-      <div className="modal-actions">
-        <button className="upgrade-button" onClick={handleUpgrade}>
-          {selectedPlan === 'standard' ? 'Standard로 업그레이드' : 'Pro로 업그레이드'}
-        </button>
-        <Link to="/pricing" className="view-all-plans" onClick={onClose}>
-          모든 플랜 보기
-        </Link>
-      </div>
-
-      <div className="modal-benefits">
-        <div className="benefit-item">
-          <span className="benefit-icon">🔄</span>
-          <div>
-            <strong>언제든 변경 가능</strong>
-            <p>플랜 업그레이드/다운그레이드 자유</p>
-          </div>
-        </div>
-        <div className="benefit-item">
-          <span className="benefit-icon">💾</span>
-          <div>
-            <strong>데이터 보장</strong>
-            <p>기존 녹음 파일과 설정 유지</p>
-          </div>
-        </div>
-      </div>
-    </Modal>
-  )
+/**
+ * 프리미엄 안내. 닫혀 있을 때는 아무것도 그리지 않고, 열릴 때마다 안쪽을 새로 만든다 —
+ * 고른 플랜이 앞서 열었을 때의 값으로 남지 않는다(가격표도 열 때만 받는다).
+ */
+export function PremiumModal({ isOpen, ...open }: PremiumModalProps) {
+  return isOpen ? <PremiumDialog {...open} /> : null
 }

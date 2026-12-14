@@ -5,7 +5,10 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "allowSyntheticDefaultImports": true,
-    "strict": true
+    "strict": true,
+    // vite.config가 확장자를 붙여 import한다(vite configLoader native 대비). 선언만 내보내 composite와 함께 쓴다
+    "allowImportingTsExtensions": true,
+    "emitDeclarationOnly": true
   },
   "include": ["vite.config.ts", "vite/**/*.ts"]
 }

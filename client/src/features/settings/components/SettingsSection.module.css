@@ -1,0 +1,54 @@
+/* 이름 칸의 폭 — 절 안의 설정 줄(kit FormField row)이 같이 쓴다 */
+.section {
+  --ui-field-label: 148px;
+
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  /* 다른 절에서 스크롤해 올 때(지연 측정 열기) 제목이 가장자리에 붙지 않게 */
+  scroll-margin-top: 12px;
+}
+
+/* 창 안: 면 없이 가는 줄로 가른다 */
+.inDialog {
+  padding: 16px 0;
+  border-top: 1px solid var(--ui-line);
+}
+
+.inDialog:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.inDialog:last-child {
+  padding-bottom: 0;
+}
+
+/* 화면: 절마다 면 하나 */
+.onPage {
+  padding: 18px 20px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-panel);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.title {
+  margin: 0;
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.4;
+}
+
+@media (max-width: 480px) {
+  .onPage {
+    padding: 14px;
+  }
+}

@@ -1,0 +1,18 @@
+.option {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 한 설명 문단 안의 줄(효과 · 주의) */
+.line {
+  display: block;
+}

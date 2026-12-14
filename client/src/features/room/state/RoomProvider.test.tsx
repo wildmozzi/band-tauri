@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// RoomProvider 조립 확인: 선택 구독(리렌더 범위), 디스패처 → 스토어, 합주실 입장 중 앱 업데이트 보류(appUpdater.setInRoom)
+// RoomProvider 조립 확인: 선택 구독(리렌더 범위), 디스패처 → 스토어, 합주실 입장 중 앱 업데이트 보류(setUpdaterInRoom)
 import { act, cleanup, render } from '@testing-library/react'
 import { Profiler, useContext } from 'react'
 import { MemoryRouter } from 'react-router-dom'
@@ -54,7 +54,7 @@ vi.mock('../../settings', () => {
     },
   }
 })
-vi.mock('../../../native/updater', () => ({ appUpdater: { setInRoom: h.setInRoom } }))
+vi.mock('../../../native/updaterGate', () => ({ setUpdaterInRoom: h.setInRoom }))
 vi.mock('../../../native/useNativeSession', () => ({
   // 실제 훅처럼 세션 상태는 돌려주지 않는다(Provider는 스토어 미러에서 읽는다)
   useNativeSession: () => ({ session: h.session as unknown as PerformSession }),
@@ -78,6 +78,7 @@ vi.mock('./useSignaling', async (importOriginal) => {
   }
 })
 
+import { createQueryWrapper } from '../../../shared/test/queryWrapper'
 import { FloatingMiniPlayer } from '../components/FloatingMiniPlayer'
 import { pickMetronomeSync, pickRecordStats } from './engineStatsPicks'
 import { ReconnectBanner } from '../components/ReconnectBanner'
@@ -189,6 +190,7 @@ beforeEach(() => {
         <ConnectionProbe />
       </RoomProvider>
     </MemoryRouter>,
+    { wrapper: createQueryWrapper().wrapper },
   )
 })
 afterEach(() => cleanup())
@@ -204,6 +206,77 @@ describe('RoomProvider', () => {
     act(() => leaveRoom())
     expect(h.signaling.send).toHaveBeenLastCalledWith({ type: 'leave' })
     expect(h.setInRoom).toHaveBeenLastCalledWith(false)
+  })
+
+  it('나가기를 겹쳐 불러도 leave는 한 번이다 (연타, 나가기 뒤 화면이 내려갈 때의 정리)', () => {
+    act(() => joinRoom('r1'))
+    h.signaling.send.mockClear()
+    act(() => {
+      leaveRoom()
+      actions.exitMiniPlayerMode()
+      leaveRoom()
+    })
+    expect(h.signaling.send.mock.calls).toEqual([[{ type: 'leave' }]])
+  })
+
+  it('미니 플레이어: 돌아가기는 방 id만 주고 합주실 화면이 뜰 때(clear) 꺼진다. 다시 나가면 매번 켜진다', () => {
+    act(() => joinRoom('r1'))
+    for (let i = 0; i < 2; i++) {
+      act(() => actions.enterMiniPlayerMode())
+      expect(store.getSnapshot().miniPlayer.active).toBe(true)
+      let target: string | null = null
+      act(() => { target = actions.returnToRoom() })
+      expect(target).toBe('r1')
+      expect(store.getSnapshot().miniPlayer.active).toBe(true)
+      act(() => actions.clearMiniPlayerMode())
+      expect(store.getSnapshot().miniPlayer.active).toBe(false)
+    }
+    act(() => leaveRoom())
+    act(() => actions.enterMiniPlayerMode())
+    expect(store.getSnapshot().miniPlayer.active).toBe(false)
+    expect(actions.returnToRoom()).toBeNull()
+  })
+
+  it('엔진 시작 중에는 연주자 수에 나를 세지 않는다 (합주실 화면과 같다, #268 결함 13)', () => {
+    act(() => joinRoom('r1'))
+    act(() => actions.enterMiniPlayerMode())
+    // 미니 플레이어의 연주자 수(마이크 아이콘 옆 숫자)
+    const count = () => document.querySelector('[aria-label="미니 플레이어"] [title^="연주자 "]')!.textContent!
+    act(() => h.session.set({ phase: 'starting', instrument: 'drums' }))
+    expect(count()).toBe('0')
+    act(() => h.session.set({ phase: 'running', instrument: 'drums' }))
+    expect(Number(count())).toBeGreaterThan(0)
+  })
+
+  it('음소거(마스터·내 입력)는 다음 방으로 이어지지 않고, 같은 세션의 미니 플레이어 왕복에는 유지된다. 볼륨은 그대로', () => {
+    const setInputMuted = vi.fn()
+    ;(h.session as unknown as { setInputMuted: typeof setInputMuted }).setInputMuted = setInputMuted
+    act(() => joinRoom('r1'))
+    act(() => {
+      actions.setMasterVolume(0.4)
+      actions.toggleMasterMute()
+      h.session.set({ inputMuted: true })
+    })
+    act(() => actions.enterMiniPlayerMode())
+    act(() => { actions.returnToRoom() })
+    act(() => actions.clearMiniPlayerMode())
+    expect(store.getSnapshot().mixer.masterMuted).toBe(true)
+    expect(store.getSnapshot().perform.inputMuted).toBe(true)
+    expect(setInputMuted).not.toHaveBeenCalled()
+
+    act(() => leaveRoom())
+    act(() => joinRoom('r2'))
+    expect(store.getSnapshot().mixer).toMatchObject({ masterMuted: false, masterVolume: 0.4 })
+    expect(setInputMuted.mock.calls).toEqual([[false]])
+    act(() => h.session.set({ inputMuted: false }))
+  })
+
+  it('나간 뒤 늦게 온 room-state는 참가자·입장 완료 상태를 남기지 않는다', () => {
+    act(() => joinRoom('r1'))
+    act(() => leaveRoom())
+    message({ type: 'room-state', peerIds: ['a'], participants: [{ oderId: 'a', isPerforming: true, instrument: 'bass' }], isHost: false })
+    expect(store.getSnapshot().connection).toMatchObject({ roomJoined: false, peers: [] })
+    expect(store.getSnapshot().roster).toEqual({})
   })
 
   it('관람자로 내려지면(P2-9) 엔진을 알림 없이 멈추고 안내한다 — native-leave·stop-performing은 보내지 않는다', () => {

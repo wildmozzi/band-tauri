@@ -22,7 +22,18 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   testMonitorReset: [],
   // 루프백 보정값 저장소: 지연 묶음(엔진 런타임·연주자 UI·오디오 설정 화면)만 쓴다. 첫 화면 코드(Navigation)는 이벤트 이름을
   // audioSettingsEvents에서 받고, AudioSettingsContext는 동적 import한다
-  loopbackOffsetStore: ['native/nativeRuntime.ts', 'features/room/components/MetronomePanel.tsx', 'features/settings/LatencyMeasurePanel.tsx'],
+  loopbackOffsetStore: ['native/nativeRuntime.ts', 'features/room/hooks/useMetronomeControls.ts', 'features/room/components/desktop/MetronomeSection.tsx', 'features/settings/hooks/useLoopbackMeasure.ts'],
+  // 앱 업데이트 본체(+ @tauri-apps/plugin-updater): 데스크톱 지연 묶음(배너·설정 화면)만. 첫 화면 코드는 native/updaterGate를 쓴다(#266)
+  // (모양만 그리는 components/UpdateBanner·UpdateSection·UpdateInstallButton은 타입만 쓴다)
+  updater: ['features/settings/UpdateNotice.tsx', 'features/settings/UpdateSettingsSection.tsx'],
+  // 배너는 UpdateNoticeGate가 동적 import만 한다(#266)
+  UpdateNotice: [],
+  // 진단 내보내기: 설정 화면(지연 묶음)만 절을 직접 import하고, 합주실용 버튼은 공개 API(index.ts)가 preloadable로 동적 import만 한다(#266)
+  DiagnosticsSection: ['features/settings/components/AudioSettingsView.tsx'],
+  DiagnosticsExportButton: [],
+  useDiagnosticsExport: ['features/settings/AudioSettings.tsx', 'features/settings/components/DiagnosticsSection.tsx', 'features/settings/DiagnosticsExportButton.tsx'],
+  // 오디오 설정의 모양: 설정 지연 묶음의 입구와 미리보기(개발·e2e 빌드)만 — 첫 화면 코드는 index.ts의 loadAudioSettings로만 받는다
+  AudioSettingsView: ['features/settings/AudioSettings.tsx', 'features/settings/dev/SettingsPreview.tsx'],
 }
 
 function sourceFiles(dir: string): string[] {
@@ -49,16 +60,16 @@ describe('엔진 런타임은 지연 묶음에만', () => {
     expect(offenders).toEqual([])
   })
 
-  // 내 채널 진단 줄 문구(#250): EngineDiagLines는 performerUi 지연 묶음이다. 첫 화면 모듈(roomDetailModel 등)이
+  // 엔진 진단 줄 문구(#250): engineDiagLines(EngineDiagnostics가 쓴다)는 performerUi 지연 묶음이다. 첫 화면 모듈(roomDetailModel 등)이
   // engineDiagFormat을 값으로 import하면 공유 모듈이 되어 릴레이·송신 큐 문구가 웹 첫 묶음에 다시 실린다(피어 툴팁은 peerDiagFormat)
-  it('engineDiagFormat을 값으로 정적 import하는 곳은 EngineDiagLines뿐', () => {
+  it('engineDiagFormat을 값으로 정적 import하는 곳은 engineDiagLines뿐', () => {
     const offenders: string[] = []
     for (const file of sourceFiles(SRC)) {
       const rel = relative(SRC, file).replace(/\\/g, '/')
       const text = readFileSync(file, 'utf8')
       for (const m of text.matchAll(/^(import|export)\s+(?!type\b)(?:[^;'"]*?from\s+)?['"]([^'"]+)['"]/gms)) {
         const name = m[2].split('/').pop()!.replace(/\.(ts|tsx|js|mjs)$/, '')
-        if (name === 'engineDiagFormat' && rel !== 'features/room/components/EngineDiagLines.tsx') offenders.push(`${rel} → ${m[2]}`)
+        if (name === 'engineDiagFormat' && rel !== 'features/room/components/desktop/engineDiagLines.ts') offenders.push(`${rel} → ${m[2]}`)
       }
     }
     expect(offenders).toEqual([])

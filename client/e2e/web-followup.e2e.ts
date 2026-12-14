@@ -8,17 +8,17 @@ test('합주실 상세 390: 연주자 카드가 데스크톱 앱 안내에 가�
   mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(`/rooms/${ROCK_ROOM.id}`)
-  const panel = page.locator('.performers-panel')
+  const panel = page.getByRole('region', { name: '연주자' })
   await expect(panel).toContainText(REMOTE_PERFORMER.nickname)
 
-  const item = panel.locator('.performer-item').first()
-  const list = panel.locator('.performers-list')
+  const item = panel.getByRole('listitem').first()
+  const list = panel.getByRole('list')
   const itemBox = (await item.boundingBox())!
   const listBox = (await list.boundingBox())!
   // 카드 전체가 목록 칸 안에 있다 (전에는 패널 max-height 200px에 눌려 윗부분 몇 px만 보였다)
   expect(itemBox.y + itemBox.height).toBeLessThanOrEqual(listBox.y + listBox.height + 1)
-  // 안내(참여 토글)는 목록 아래에 있다
-  const noticeBox = (await panel.locator('.participation-toggle').boundingBox())!
+  // 데스크톱 앱 안내는 목록 아래에 있다
+  const noticeBox = (await page.getByText('연주는 데스크톱 앱에서 할 수 있어요.').boundingBox())!
   expect(noticeBox.y).toBeGreaterThanOrEqual(listBox.y + listBox.height - 1)
 })
 

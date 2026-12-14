@@ -11,6 +11,8 @@ export interface RoomDetailData {
   hostNickname: string | null
   /** 방 정보를 한 번도 받지 못했는데 일시 오류로 실패했다(오프라인·DB 장애) — 오류 + 다시 시도를 보인다 */
   loadError: boolean
+  /** 방이 없어졌다(삭제) — 목록으로 이동 중 */
+  notFound: boolean
   retry: () => void
 }
 
@@ -39,5 +41,5 @@ export function useRoomDetailData(roomId: string | undefined): RoomDetailData {
   const hostQuery = useProfileNicknameQuery(room?.host_id, true, false)
   const hostNickname = hostQuery.isPending ? null : (hostQuery.data || '알 수 없음')
 
-  return { room, loading: roomQuery.isLoading, hostNickname, loadError, retry }
+  return { room, loading: roomQuery.isLoading, hostNickname, loadError, notFound, retry }
 }

@@ -47,7 +47,7 @@ async function joinAndStart(page: import('@playwright/test').Page, mock: MockBac
   await page.goto(`/rooms/${ROCK_ROOM.id}`)
   await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
   await page.getByRole('button', { name: /연주 참여하기/ }).click()
-  await page.locator('.instrument-select-modal .instrument-option:not(.disabled)').first().click()
+  await page.getByRole('dialog', { name: '악기 선택' }).getByRole('button', { name: / 자리$/ }).first().click()
   await expect.poll(() => mock.signaling.messages('start-performing').length).toBe(1)
   const starts = (await tauriCallArgs(page, 'engine_start')) as { config: EngineConfig }[]
   expect(starts).toHaveLength(1)

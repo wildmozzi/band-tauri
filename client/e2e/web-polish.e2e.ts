@@ -4,6 +4,7 @@
  */
 import type { Page } from '@playwright/test'
 import { ALICE, BOB, GUITAR_POST, ROCK_ROOM } from './fixtures'
+import { mainNav, siteFooter, signInForm, siteHeader } from './screens'
 import { expect, test } from './test'
 
 /** 렌더 중 navigate() 호출 시 React Router가 남기는 경고를 모은다 (⑥) */
@@ -19,18 +20,18 @@ test.describe('탭 제목·서비스명 (①②)', () => {
   test('라우트마다 IndigoMuse 탭 제목, 이전 이름(BandSpace)과 템플릿 제목이 없다', async ({ page }) => {
     await page.goto('/')
     await expect(page).toHaveTitle('IndigoMuse — 온라인 합주실')
-    await expect(page.locator('nav .brand')).toContainText('IndigoMuse')
-    await expect(page.locator('.app-footer')).toContainText('IndigoMuse')
+    await expect(siteHeader(page).getByRole('link', { name: /^IndigoMuse/ })).toHaveAttribute('href', '/')
+    await expect(siteFooter(page)).toContainText('IndigoMuse')
     await expect(page.locator('body')).not.toContainText('BandSpace')
 
-    await page.locator('nav').getByRole('link', { name: '합주실' }).click()
+    await mainNav(page).getByRole('link', { name: '합주실' }).click()
     await expect(page).toHaveTitle('IndigoMuse — 합주실')
-    await page.locator('nav').getByRole('link', { name: '커뮤니티' }).click()
+    await mainNav(page).getByRole('link', { name: '커뮤니티' }).click()
     await expect(page).toHaveTitle('IndigoMuse — 커뮤니티')
 
     await page.goto('/auth')
     await expect(page).toHaveTitle('IndigoMuse — 로그인')
-    await expect(page.locator('.auth-header h1')).toHaveText('IndigoMuse')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('IndigoMuse')
     await expect(page.locator('body')).not.toContainText('BandSpace')
   })
 })
@@ -43,17 +44,18 @@ test.describe('홈 문구 (③④)', () => {
     for (const banned of [/18\s*ms/, /3\s*지역/, /KR · JP · US/, /서울 · 도쿄 · LA/, /20ms 이하/, /SYNCROOM/i]) {
       await expect(body).not.toContainText(banned)
     }
-    await expect(page.locator('.hero-stats')).toContainText('최대 6명')
-    await expect(page.locator('.hero-stats')).toContainText('웹 관람')
+    const facts = page.getByRole('list', { name: '한눈에 보기' })
+    await expect(facts).toContainText('최대 6명')
+    await expect(facts).toContainText('웹 관람')
     // 배포본은 WASAPI만 — ASIO는 옵트인 빌드라 '지원'으로 단정하지 않는다 (PR #22 리뷰 M-1)
     await expect(body).not.toContainText(/ASIO\s*[·/]\s*WASAPI/)
     await expect(body).not.toContainText(/ASIO 지원(?! 예정)/)
-    await expect(page.locator('.hero-stats')).toContainText('WASAPI 저지연(독점 모드) · ASIO 예정')
+    await expect(facts).toContainText('WASAPI 저지연(독점 모드) · ASIO 예정')
   })
 
   test('홈에 데스크톱 앱 다운로드 버튼 (VITE_DESKTOP_DOWNLOAD_URL)', async ({ page }) => {
     await page.goto('/')
-    const download = page.locator('.hero-actions').getByRole('link', { name: '📥 데스크톱 앱 다운로드' })
+    const download = page.getByRole('main').getByRole('link', { name: '데스크톱 앱 다운로드', exact: true })
     await expect(download).toHaveAttribute('href', 'https://download.e2e.test/band-desktop')
     await expect(download).toHaveAttribute('target', '_blank')
   })
@@ -71,14 +73,14 @@ test.describe('커뮤니티 목록 링크 (⑤)', () => {
     await expect(page.getByRole('heading', { level: 1, name: GUITAR_POST.title })).toBeVisible()
   })
 
-  test('카드의 빈 곳을 눌러도 상세로 가고, 좋아요는 이동하지 않는다', async ({ page }) => {
+  test('글의 줄 빈 곳을 눌러도 상세로 가고, 좋아요는 이동하지 않는다', async ({ page }) => {
     await page.goto('/community')
     const like = page.getByTestId(`post-like-${GUITAR_POST.id}`)
     page.once('dialog', d => void d.dismiss()) // 비로그인 좋아요 → 로그인 안내 alert
     await like.click()
     await expect(page).toHaveURL(/\/community$/)
 
-    const card = page.locator('article.community-post-card', { has: page.getByTestId(`post-like-${GUITAR_POST.id}`) })
+    const card = page.getByRole('region', { name: '세션별 게시판' }).getByRole('listitem').filter({ has: like })
     const box = await card.boundingBox()
     if (!box) throw new Error('card not visible')
     await page.mouse.click(box.x + box.width - 8, box.y + box.height - 8)
@@ -91,7 +93,7 @@ test.describe('렌더 중 navigate 제거 (⑥)', () => {
     const warnings = collectNavigateWarnings(page)
     await page.goto('/profile')
     await expect(page).toHaveURL(/\/auth$/)
-    await expect(page.locator('form.auth-form')).toBeVisible()
+    await expect(signInForm(page)).toBeVisible()
     expect(warnings).toEqual([])
   })
 
@@ -115,7 +117,7 @@ test('없는 경로는 404 화면 (⑦)', async ({ page }) => {
   await page.goto('/no-such-page')
   await expect(page.getByRole('heading', { level: 1, name: '페이지를 찾을 수 없습니다' })).toBeVisible()
   await expect(page).toHaveTitle('IndigoMuse — 페이지를 찾을 수 없음')
-  await page.locator('.not-found-page').getByRole('link', { name: '홈으로' }).click()
+  await page.getByRole('region', { name: '페이지를 찾을 수 없습니다' }).getByRole('link', { name: '홈으로' }).click()
   await expect(page).toHaveURL(/\/$/)
 })
 
@@ -134,21 +136,21 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 1366, height: 600
     await page.setViewportSize(viewport)
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
     await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
-    const chat = page.locator('.chat-panel')
-    await expect(chat.getByPlaceholder('메시지 입력...')).toBeInViewport({ ratio: 1 })
+    const chat = page.getByRole('complementary', { name: '채팅' })
+    await expect(chat.getByRole('textbox', { name: '메시지' })).toBeInViewport({ ratio: 1 })
     await expect(chat.getByRole('button', { name: '전송' })).toBeInViewport({ ratio: 1 })
     expect(await page.evaluate(() => window.scrollY)).toBe(0)
   })
 }
 
-// 769~1024px는 예전에 채팅 칸을 숨긴 2열이었다 — 태블릿 관람자가 채팅을 볼 수도 쓸 수도 없어 3열로 바꿨다 (P3-24)
-test('합주실: 769~1024px 3열(연주자|믹서|채팅) 배치도 화면 안에 맞고 채팅 입력이 보인다 (⑨, P3-24)', async ({ page }) => {
+// 769~1024px에서도 채팅 칸이 옆에 보인다 — 예전(채팅을 숨긴 2열)에는 태블릿 관람자가 채팅을 볼 수도 쓸 수도 없었다 (P3-24)
+test('합주실: 769~1024px에서도 내용 | 채팅 두 칸이 화면 안에 맞고 채팅 입력 자리가 보인다 (⑨, P3-24)', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 700 })
   await page.goto(`/rooms/${ROCK_ROOM.id}`)
   await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
-  await expect(page.locator('.chat-panel .chat-login-link')).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole('complementary', { name: '채팅' }).getByRole('link', { name: '로그인' })).toBeInViewport({ ratio: 1 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
-  const overflow = await page.evaluate(() => document.querySelector('.live-room')!.getBoundingClientRect().bottom - window.innerHeight)
+  const overflow = await page.getByRole('complementary', { name: '채팅' }).evaluate((el) => el.getBoundingClientRect().bottom - window.innerHeight)
   expect(overflow).toBeLessThanOrEqual(1)
 })
 
@@ -158,7 +160,7 @@ test.describe('결제 (⑩⑪)', () => {
     await expect(page).toHaveURL(/\/auth$/)
     await page.getByPlaceholder('you@example.com').fill(ALICE.email)
     await page.getByPlaceholder('8자 이상 입력').fill(ALICE.password)
-    await page.locator('form.auth-form').getByRole('button', { name: '로그인' }).click()
+    await signInForm(page).getByRole('button', { name: '로그인' }).click()
     await expect(page).toHaveURL(/\/payment\?plan=pro$/)
     await expect(page.getByRole('heading', { name: '결제하기' })).toBeVisible()
   })
@@ -168,12 +170,13 @@ test.describe('결제 (⑩⑪)', () => {
     await page.goto('/payment?plan=standard')
     const agree = page.getByRole('checkbox', { name: /이용약관.*개인정보처리방침에 동의합니다/ })
     await expect(agree).not.toBeChecked()
-    await expect(page.locator('.payment-submit-btn')).toBeDisabled()
+    const pay = page.getByRole('button', { name: '₩2,900 결제하기' })
+    await expect(pay).toBeDisabled()
 
     await agree.focus()
     await expect(agree).toBeFocused()
     await page.keyboard.press('Space')
     await expect(agree).toBeChecked()
-    await expect(page.locator('.payment-submit-btn')).toBeEnabled()
+    await expect(pay).toBeEnabled()
   })
 })

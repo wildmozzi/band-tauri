@@ -1,0 +1,107 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: var(--ui-control-md);
+  padding: 0 14px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  font-weight: var(--ui-weight-bold);
+  text-align: center;
+  text-decoration: none; /* 링크에 걸었을 때(uiButtonClass) */
+  box-shadow: none;
+}
+
+.sm {
+  min-height: var(--ui-control-sm);
+  padding: 0 10px;
+  gap: 5px;
+  font-size: var(--ui-fs-sm);
+}
+
+.xs {
+  min-height: 20px;
+  padding: 0 6px;
+  gap: 4px;
+  font-size: var(--ui-fs-sm);
+}
+
+.primary {
+  background: var(--ui-primary);
+  color: var(--ui-primary-ink);
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--ui-primary-hover);
+}
+
+.secondary {
+  border-color: var(--ui-edge-strong);
+  font-weight: var(--ui-weight-regular);
+}
+
+.ghost {
+  color: var(--ui-text-sub);
+  font-weight: var(--ui-weight-regular);
+}
+
+.secondary:hover:not(:disabled),
+.ghost:hover:not(:disabled) {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+}
+
+.secondary:active:not(:disabled),
+.ghost:active:not(:disabled) {
+  background: var(--ui-active);
+}
+
+.accent {
+  background: var(--ui-sel-bg);
+  color: var(--ui-sel-ink);
+}
+
+.accent:hover:not(:disabled) {
+  border-color: var(--ui-sel-ink);
+}
+
+.danger {
+  background: var(--ui-bad);
+  color: var(--ui-bad-ink);
+}
+
+.danger:hover:not(:disabled) {
+  background: var(--ui-bad-hover);
+}
+
+.iconOnly {
+  width: var(--ui-control-md);
+  padding: 0;
+}
+
+.iconOnly.sm {
+  width: var(--ui-control-sm);
+}
+
+.iconOnly.xs {
+  width: 20px;
+}
+
+/* 좁은 화면에서는 손가락으로 누른다 — 크기 변형보다 뒤에 적어 어느 크기든 44px이 된다 */
+@media (max-width: 768px) {
+  .touch {
+    min-width: var(--ui-control-touch);
+    min-height: var(--ui-control-touch);
+    padding: 0 16px;
+    font-size: var(--ui-fs-md);
+  }
+
+  .iconOnly.touch {
+    width: var(--ui-control-touch);
+    flex-shrink: 0;
+    padding: 0;
+  }
+}

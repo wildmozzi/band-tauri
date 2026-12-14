@@ -1,0 +1,16 @@
+.profile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--ui-control-md);
+}
+
+/* 값 글자의 길이가 달라져도 슬라이더 폭이 흔들리지 않게 */
+.profileValue {
+  flex: none;
+  min-width: 64px;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  text-align: right;
+  white-space: nowrap;
+}

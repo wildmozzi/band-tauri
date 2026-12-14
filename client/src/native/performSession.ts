@@ -169,6 +169,8 @@ const DEFAULT_RETRY_DELAYS = [500, 1000, 2000, 4000, 8000]
 
 export class PerformSession {
   private machine = new NativeSignalMachine()
+  /** 엔진에 마지막으로 보낸 입력 뮤트 (엔진 기본값 false) */
+  private engineInputMuted = false
   private state: PerformState = { phase: 'idle', instrument: null, sessionId: null, error: null, stats: null, inputMuted: false }
   private listeners = new Set<(s: PerformState) => void>()
   private queue: Promise<unknown> = Promise.resolve()
@@ -345,7 +347,8 @@ export class PerformSession {
       // 엔진이 뜬 뒤에 연주 시작 알림 → descriptor 브로드캐스트 (서버가 연주자로 인정해야 중계함)
       this.env.send({ type: 'start-performing', instrument: opts.instrument, nickname: opts.nickname, isHost: opts.isHost })
       this.runActions(this.machine.started(selfId, descriptor, this.env.getOtherPerformers()))
-      if (this.state.inputMuted) this.enqueue(() => this.engine.setInputMuted(true)).catch(() => {})
+      // 엔진 제어값은 엔진을 껐다 켜도 남는다: 멈춘 사이 켠·푼 뮤트를 맞춘다(화면은 켜짐인데 엔진은 무음으로 남지 않게)
+      if (this.state.inputMuted || this.engineInputMuted) this.sendInputMuted().catch(() => {})
       // 엔진이 뜨기 전에 받은 방장 메트로놈이 있으면 적용(서버도 descriptor를 받으면 다시 보내 준다)
       if (this.remoteMetronome) this.applyRemoteMetronome()
       return true
@@ -652,7 +655,13 @@ export class PerformSession {
   setInputMuted(muted: boolean): void {
     this.setState({ inputMuted: muted })
     if (this.state.phase !== 'running') return
-    this.enqueue(() => this.engine.setInputMuted(muted)).catch((err) => console.warn('[Native] 입력 뮤트 실패:', errorText(err)))
+    this.sendInputMuted().catch((err) => console.warn('[Native] 입력 뮤트 실패:', errorText(err)))
+  }
+
+  private sendInputMuted(): Promise<unknown> {
+    const muted = this.state.inputMuted
+    this.engineInputMuted = muted
+    return this.enqueue(() => this.engine.setInputMuted(muted))
   }
 
   // ---------------------------------------------------------------- 공유 메트로놈 (P2-3)

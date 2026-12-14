@@ -25,7 +25,6 @@ import {
   type DeviceInfo,
   type DriverKind,
   type EngineConfig,
-  type EngineStats,
   type ThreadPolicyConfig,
 } from '../../native/engineApi'
 import {
@@ -54,6 +53,7 @@ import {
   saveDeviceSettings,
   saveDeviceThreadPolicy,
 } from './deviceLocalSettings'
+import { TestStatsStore } from './testStatsStore'
 
 /** 폴백 판단은 데스크톱 앱에서만 쓴다 — 웹 첫 화면 묶음에 싣지 않는다(bundle-budget e2e) */
 const loadDeviceFallback = () => import('../../native/deviceFallback')
@@ -79,7 +79,7 @@ export interface PreparedRun {
   issues: ConfigIssue[]
 }
 
-interface AudioSettingsContextType {
+export interface AudioSettingsContextType {
   isNativeMode: boolean
   devices: DeviceInfo[]
   inputDevices: DeviceInfo[]
@@ -113,7 +113,8 @@ interface AudioSettingsContextType {
 
   // 테스트 모니터 (engine_test_start/stop)
   isTesting: boolean
-  testStats: EngineStats | null
+  /** 테스트 모니터의 엔진 통계(0.1초마다). 자주 바뀌므로 컨텍스트 값이 아니라 구독하는 저장소로 준다(hooks/useTestStats) */
+  testStats: TestStatsStore
   testError: string | null
   startTest: () => Promise<void>
   stopTest: () => Promise<void>
@@ -123,7 +124,9 @@ interface AudioSettingsContextType {
   setEngineInUse: (inUse: boolean) => void
 }
 
-const AudioSettingsContext = createContext<AudioSettingsContextType | null>(null)
+/** 미리보기(dev/SettingsPreview)는 엔진 없이 이 컨텍스트에 가짜 값을 넣는다 — 그 밖에서는 AudioSettingsProvider만 쓴다 */
+// eslint-disable-next-line react-refresh/only-export-components
+export const AudioSettingsContext = createContext<AudioSettingsContextType | null>(null)
 
 /**
  * 로컬 캐시(계정 설정 사본) + 이 기기의 값. 옛 캐시에 들어 있던 `threadPolicy`는 쓰지 않는다(deviceLocalSettings 참고).
@@ -187,7 +190,7 @@ export function AudioSettingsProvider({ children }: { children: ReactNode }) {
   const [supportedDrivers, setSupportedDrivers] = useState<DriverKind[] | null>(null)
   const [engineThreadPolicy, setEngineThreadPolicy] = useState<ThreadPolicyConfig | null>(null)
   const [isTesting, setIsTesting] = useState(false)
-  const [testStats, setTestStats] = useState<EngineStats | null>(null)
+  const [testStats] = useState(() => new TestStatsStore())
   const [testError, setTestError] = useState<string | null>(null)
   const [engineInUse, setEngineInUse] = useState(false)
 
@@ -437,14 +440,14 @@ export function AudioSettingsProvider({ children }: { children: ReactNode }) {
 
   const stopTest = useCallback(async () => {
     setIsTesting(false)
-    setTestStats(null)
+    testStats.set(null)
     showTestResetNotice(null)
     try {
       await testControl.stop()
     } catch (err) {
       console.warn('[AudioSettings] 테스트 정지 실패:', engineErrorMessage(err))
     }
-  }, [testControl, showTestResetNotice])
+  }, [testControl, testStats, showTestResetNotice])
 
   const startTest = useCallback(async () => {
     if (!isNativeMode || testControl.isActive || testControl.isStarting || testControl.isRestarting) return
@@ -507,13 +510,13 @@ export function AudioSettingsProvider({ children }: { children: ReactNode }) {
           else if (r === 'failed') {
             showTestResetNotice(null)
             setIsTesting(false)
-            setTestStats(null)
+            testStats.set(null)
             setTestError(reset.TEST_RESET_FAILED_MESSAGE)
           }
           // 'cancelled'(다시 여는 사이 테스트를 끔·설정 변경·합주 시작): 그 정지(stopTest)가 안내를 이미 지웠다(#263 리뷰 L-1)
           return
         }
-        setTestStats(s)
+        testStats.set(s)
       } catch {
         // 무시
       } finally {
@@ -524,7 +527,7 @@ export function AudioSettingsProvider({ children }: { children: ReactNode }) {
       cancelled = true
       clearInterval(timer)
     }
-  }, [isTesting, testControl, stopTest, showTestResetNotice])
+  }, [isTesting, testControl, testStats, stopTest, showTestResetNotice])
 
   // 합주 엔진이 시작되면 테스트 중지
   useEffect(() => {

@@ -1,29 +1,29 @@
 /**
- * 방 만들기 화면(CreateRoom.tsx)의 입력 검사·요청 만들기 — UI와 분리한 순수 함수 (P3-2 ③-4, vitest로 검증).
- * 태그·악기 슬롯 조작은 설정 모달과 같은 roomModel.ts 함수를 쓴다.
+ * 방 만들기 화면(CreateRoom)의 입력 검사·요청 만들기 — UI와 분리한 순수 함수 (P3-2 ③-4, vitest로 검증).
+ * 방 설정과 같이 쓰는 값(제목·태그·악기 구성 등)의 조작은 useRoomFields에 있다.
  */
 import type { CreateRoomInput } from './roomApi'
 import { validateRoomPasswordInput } from './roomAccess'
-import type { InstrumentSlot } from './roomModel'
+import { validateRoomTitle, type RoomEditFields } from './roomModel'
 
-export interface CreateRoomFields {
-  title: string
-  description: string
-  genre: string
-  maxParticipants: number
-  tags: string[]
-  freeJoin: boolean
+export interface CreateRoomFields extends RoomEditFields {
   isPrivate: boolean
-  instrumentSlots: InstrumentSlot[]
   usePassword: boolean
   password: string
 }
 
-/** 제출 전 검사: 문제 문구, 없으면 null (제목 → 비밀번호 순) */
-export function validateCreateRoom(fields: Pick<CreateRoomFields, 'title' | 'usePassword' | 'password'>): string | null {
-  if (!fields.title.trim()) return '방 제목을 입력하세요.'
-  if (fields.usePassword) return validateRoomPasswordInput(fields.password)
-  return null
+/** 제출 전 검사에 걸린 입력과 문구 */
+export interface CreateRoomProblem {
+  field: 'title' | 'password'
+  message: string
+}
+
+/** 제출 전 검사: 첫 문제, 없으면 null (제목 → 비밀번호 순) */
+export function validateCreateRoom(fields: Pick<CreateRoomFields, 'title' | 'usePassword' | 'password'>): CreateRoomProblem | null {
+  const title = validateRoomTitle(fields.title)
+  if (title) return { field: 'title', message: title }
+  const password = fields.usePassword ? validateRoomPasswordInput(fields.password) : null
+  return password ? { field: 'password', message: password } : null
 }
 
 /** 입력 → 방 생성 요청(공백 정리, 빈 설명은 null, 0개 슬롯 제외, 비밀번호는 사용할 때만) */
@@ -39,10 +39,4 @@ export function buildCreateRoomInput(fields: CreateRoomFields): CreateRoomInput 
     instrumentSlots: fields.instrumentSlots.filter(s => s.count > 0),
     password: fields.usePassword ? fields.password : null,
   }
-}
-
-/** 커스텀 태그 추가: 공백 정리 후 비었거나 이미 있으면 null(추가 안 함) */
-export function customTagToAdd(tags: string[], raw: string): string | null {
-  const tag = raw.trim()
-  return tag && !tags.includes(tag) ? tag : null
 }

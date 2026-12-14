@@ -1,0 +1,76 @@
+.mixer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.4;
+}
+
+.hint {
+  margin: 0;
+  color: var(--ui-text-sub);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 한 줄: 이름(켜기/끄기) · 볼륨 · 값 · 내려받기 */
+.stem {
+  display: grid;
+  grid-template-columns: minmax(96px, 132px) minmax(0, 1fr) 40px auto;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-top: 1px solid var(--ui-line);
+}
+
+.toggle {
+  overflow-wrap: anywhere;
+}
+
+.volume {
+  min-width: 0;
+}
+
+.value {
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  text-align: right;
+}
+
+/* 좁으면 두 줄: 이름 · 내려받기 / 볼륨 · 값 */
+@media (max-width: 480px) {
+  .stem {
+    grid-template-columns: minmax(0, 1fr) 44px;
+    gap: 0 12px;
+  }
+
+  .volume {
+    grid-row: 2;
+    grid-column: 1;
+  }
+
+  .value {
+    grid-row: 2;
+    grid-column: 2;
+  }
+}

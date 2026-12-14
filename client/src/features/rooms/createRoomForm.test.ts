@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildCreateRoomInput, customTagToAdd, validateCreateRoom, type CreateRoomFields } from './createRoomForm'
+import { buildCreateRoomInput, validateCreateRoom, type CreateRoomFields } from './createRoomForm'
 
 const fields: CreateRoomFields = {
   title: '  주말 재즈  ',
@@ -16,12 +16,13 @@ const fields: CreateRoomFields = {
 
 describe('validateCreateRoom', () => {
   it('제목이 비면(공백 포함) 제목 문구', () => {
-    expect(validateCreateRoom({ title: '  ', usePassword: true, password: '' })).toBe('방 제목을 입력하세요.')
+    expect(validateCreateRoom({ title: '  ', usePassword: true, password: '' })).toEqual({ field: 'title', message: '방 제목을 입력하세요.' })
   })
   it('비밀번호를 쓸 때만 비밀번호 길이를 본다', () => {
     expect(validateCreateRoom({ title: 'a', usePassword: false, password: '' })).toBeNull()
-    expect(validateCreateRoom({ title: 'a', usePassword: true, password: '123' })).toMatch(/이상/)
+    expect(validateCreateRoom({ title: 'a', usePassword: true, password: '123' })).toEqual({ field: 'password', message: '비밀번호는 6자 이상이어야 합니다.' })
     expect(validateCreateRoom({ title: 'a', usePassword: true, password: '123456' })).toBeNull()
+    expect(validateCreateRoom({ title: 'a', usePassword: true, password: 'x'.repeat(65) })).toEqual({ field: 'password', message: '비밀번호는 64자 이하여야 합니다.' })
   })
 })
 
@@ -43,13 +44,5 @@ describe('buildCreateRoomInput', () => {
     const input = buildCreateRoomInput({ ...fields, usePassword: true, description: ' 설명 ' })
     expect(input.password).toBe('secret123')
     expect(input.description).toBe('설명')
-  })
-})
-
-describe('customTagToAdd', () => {
-  it('공백 정리, 빈 값·중복은 null', () => {
-    expect(customTagToAdd([], '  재즈  ')).toBe('재즈')
-    expect(customTagToAdd(['재즈'], '재즈')).toBeNull()
-    expect(customTagToAdd([], '   ')).toBeNull()
   })
 })

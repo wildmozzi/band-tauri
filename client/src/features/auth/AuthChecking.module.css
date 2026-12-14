@@ -1,0 +1,7 @@
+.checking {
+  margin: 0;
+  padding: 48px 24px;
+  color: var(--ui-text-sub);
+  font-size: 14px;
+  text-align: center;
+}

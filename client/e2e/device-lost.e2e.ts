@@ -25,7 +25,7 @@ async function recordUi(page: Page) {
     const w = window as unknown as { __e2eUi: UiSample[] }
     w.__e2eUi = []
     const sample = () => {
-      const notice = document.querySelector('.device-notice')?.textContent ?? null
+      const notice = document.querySelector('[data-testid="device-notice"]')?.textContent ?? null
       const joinButton = Array.from(document.querySelectorAll('button')).some(b => b.textContent?.includes('연주 참여하기'))
       const last = w.__e2eUi[w.__e2eUi.length - 1]
       if (!last || last.notice !== notice || last.joinButton !== joinButton) w.__e2eUi.push({ notice, joinButton })
@@ -46,7 +46,7 @@ test('연주 중 오디오 장치를 잃으면 안내 띠를 보이고 엔진만
   await page.goto(`/rooms/${ROCK_ROOM.id}`)
   await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible()
   await page.getByRole('button', { name: /연주 참여하기/ }).click()
-  await page.locator('.instrument-select-modal .instrument-option:not(.disabled)').first().click()
+  await page.getByRole('dialog', { name: '악기 선택' }).getByRole('button', { name: / 자리$/ }).first().click()
   await expect.poll(() => mock.signaling.messages('start-performing').length).toBe(1)
   await expect(page.getByRole('button', { name: /관람자로 전환/ })).toBeVisible()
   const before = (await uiHistory(page)).length
@@ -56,7 +56,7 @@ test('연주 중 오디오 장치를 잃으면 안내 띠를 보이고 엔진만
   await setTauriResponse(page, 'engine_stats', stats({ running: false, deviceLost: true }))
 
   // 마지막 상태: 성공 띠, 엔진 시작 2회
-  const banner = page.locator('.device-notice')
+  const banner = page.getByTestId('device-notice')
   await expect(banner).toContainText('엔진을 다시 시작했습니다. 합주는 계속됩니다.', { timeout: 10_000 })
   await expect.poll(async () => (await tauriCalls(page)).filter(c => c === 'engine_start').length).toBe(2)
 

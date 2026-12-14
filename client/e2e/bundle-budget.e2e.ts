@@ -13,17 +13,19 @@ import { expect, test } from './test'
 
 /**
  * 첫 화면 JS gzip 상한(kB, node zlib 기본 수준). 측정 193.45 kB(#216) → 186.89 kB(supabase storage·functions 제외)
- * → 179.36 kB(연주자 전용 UI 지연) + 약 3% 여유
+ * → 179.36 kB(연주자 전용 UI 지연) + 약 3% 여유. UI 개편 2단계 뒤 184.77 kB → 178.30 kB(supabase 안쪽 모듈 축소, 미니 플레이어 방 이름 포함, P2-35)
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 
-/** 연주자 전용 UI(performerUi·EchoMeasure 지연 묶음)의 고유 문자열 — 첫 화면 JS에 없어야 한다(CSS는 첫 묶음에 그대로 둔다) */
+/** 데스크톱 앱 합주실 화면(DesktopRoom)과 연주자 전용 UI(performerUi·EchoMeasure 지연 묶음)의 고유 문자열 — 첫 화면 JS에 없어야 한다 */
 const PERFORMER_UI_MARKERS: [chunk: RegExp, marker: string][] = [
-  [/^performerUi-.*\.js$/, 'metronome-panel'],
-  [/^performerUi-.*\.js$/, 'recording-folder'],
-  [/^performerUi-.*\.js$/, 'engine-local-stats'],
-  [/^EchoMeasure-.*\.js$/, 'echo-measure-btn'],
-  // 내 채널 진단 줄 문구(engineDiagFormat — 송신 큐·릴레이, #250): EngineDiagLines와 함께 지연 묶음에만
+  [/^DesktopRoom-.*\.js$/, '메트로놈과 녹음'],
+  [/^DesktopRoom-.*\.js$/, '내 귀에만 들리는 소리'],
+  [/^performerUi-.*\.js$/, '공유 메트로놈'],
+  [/^performerUi-.*\.js$/, '저장 폴더 확인 중'],
+  [/^performerUi-.*\.js$/, '마이크 끄기'],
+  [/^EchoMeasure-.*\.js$/, '에코 측정을 요청했습니다'],
+  // 엔진 진단 줄 문구(engineDiagFormat — 송신 큐·릴레이, #250): engineDiagLines와 함께 지연 묶음에만
   [/^performerUi-.*\.js$/, '송신 큐 p99'],
   [/^performerUi-.*\.js$/, '토큰 만료'],
   // 설정 화면 테스트 모니터의 드라이버 리셋 문구(testMonitorReset — AudioSettingsContext가 동적 import, #263 리뷰 M-1)
@@ -61,15 +63,23 @@ test('첫 화면 JS gzip 크기가 예산 안이다', () => {
 })
 
 /** 클라이언트가 쓰지 않아 뺀 supabase-js 부분(vite/supabaseSlim.ts)의 고유 문자열 — 다시 실리면(별칭 빠짐 등) 실패 */
-const SUPABASE_EXCLUDED_MARKERS = ['object/upload/sign', 'object/list', 'iceberg', 'Failed to send a request to the Edge Function']
+const SUPABASE_EXCLUDED_MARKERS = ['object/upload/sign', 'object/list', 'iceberg', 'Failed to send a request to the Edge Function',
+  // auth-js 안쪽 모듈(supabaseSlimModules): 패스키 MFA, 지갑 로그인
+  'Browser does not support WebAuthn', 'wants you to sign in with your Ethereum account']
 
-test('supabase-js의 storage·functions는 어느 JS 묶음에도 없다', () => {
+test('supabase-js의 storage·functions·패스키·지갑 로그인은 어느 JS 묶음에도 없다', () => {
   const all = readdirSync(dist + 'assets').filter(f => f.endsWith('.js')).map(f => read('assets/' + f)).join('\n')
   expect(all.includes('auth/v1'), '양성 대조: supabase auth가 번들에 있어야 함').toBe(true)
   for (const marker of SUPABASE_EXCLUDED_MARKERS) expect(all.includes(marker), `${marker}가 번들에 실림`).toBe(false)
 })
 
-test('연주자 전용 UI는 첫 화면 JS에 없고 지연 묶음에만 있다', () => {
+test('tslib은 첫 화면 JS에 쓰는 도우미만 실린다 (postgrest-js의 require가 전체를 끌어오지 않는다)', () => {
+  const firstLoad = firstLoadScripts().map(read).join('\n')
+  expect(firstLoad.includes('PostgrestError'), '양성 대조: postgrest가 첫 화면 JS에 있어야 함').toBe(true)
+  for (const helper of ['__esDecorate', '__makeTemplateObject', '__disposeResources']) expect(firstLoad.includes(helper), `tslib ${helper}가 첫 화면 JS에 실림`).toBe(false)
+})
+
+test('데스크톱 앱 합주실 화면과 연주자 전용 UI는 첫 화면 JS에 없고 지연 묶음에만 있다', () => {
   const firstLoad = firstLoadScripts().map(read).join('\n')
   const assets = readdirSync(dist + 'assets')
   for (const [chunk, marker] of PERFORMER_UI_MARKERS) {
@@ -102,6 +112,21 @@ test('지연 라우트 화면은 첫 화면 JS에 없고 제 묶음에만 있다
   }
 })
 
+/** 로그인하려고 할 때만 받는 로그인 화면의 고유 문자열(칸·검사 문구) — 미리보기 묶음과 나눠 실려 묶음 이름은 보지 않는다 */
+const LAZY_AUTH_MARKERS = ['음악가들을 위한 온라인 합주 플랫폼', '멋진기타리스트', '비밀번호가 일치하지 않습니다']
+
+/** 로그인해서 누를 때만 쓰는 합주실 조각(방 만들기 화면, 내 합주실·방 설정 대화상자, 방 입력 폼)의 고유 문자열 — 미리보기 묶음과 나눠 실려 묶음 이름은 보지 않는다 */
+const LAZY_ROOMS_MARKERS = ['친구들과 함께 음악을 만들어보세요', '아직 만든 합주실이 없습니다', '방 설정 저장에 실패했습니다', '태그 직접 쓰기']
+
+test('로그인 화면, 방 만들기·내 합주실·방 입력 폼은 첫 화면 JS에 없다', () => {
+  const firstLoad = firstLoadScripts().map(read).join('\n')
+  const lazy = readdirSync(dist + 'assets').filter(f => f.endsWith('.js')).map(f => read('assets/' + f)).join('\n')
+  for (const marker of [...LAZY_AUTH_MARKERS, ...LAZY_ROOMS_MARKERS]) {
+    expect(lazy.includes(marker), `양성 대조: ${marker}가 번들에 있어야 함`).toBe(true)
+    expect(firstLoad.includes(marker), `${marker}가 첫 화면 JS에 실림`).toBe(false)
+  }
+})
+
 /**
  * 브라우저 지원 하한(vite/browserTargets.ts, P3-20b 리뷰 M-1): 미디어 쿼리 범위 문법 `(width<=768px)`은 Safari/iOS 16.4·Chrome 104
  * 미만에서 블록 전체가 무시된다. CSS 변환 대상(cssTarget)이 빠지거나 올라가면 Lightning CSS가 `max-width`를 범위 문법으로 바꾼다.
@@ -116,9 +141,17 @@ test('빌드된 CSS의 미디어 쿼리에 범위 문법이 없다', () => {
 
 /**
  * 첫 화면 JS 어디에도 없어야 하는 데스크톱 전용 모듈의 고유 문자열(어느 지연 묶음에 실리는지는 묶음 나누기에 맡긴다):
- * 루프백 보정값 저장소(loopbackOffsetStore — 저장 키 접두사·표시 문구), #263 리뷰 M-1
+ * 루프백 보정값 저장소(loopbackOffsetStore — 저장 키 접두사·표시 문구), #263 리뷰 M-1.
+ * 앱 업데이트 본체(native/updater·@tauri-apps/plugin-updater — 배너는 UpdateNoticeGate가 데스크톱에서만 지연 로드)와
+ * 진단 내보내기 버튼(features/settings 공개 API가 데스크톱에서만 지연 로드), perf/lazy-updater
  */
-const DESKTOP_ONLY_MARKERS = ['band.loopbackOffset.', '출력 지연 보정: 없음']
+const DESKTOP_ONLY_MARKERS = [
+  'band.loopbackOffset.',
+  '출력 지연 보정: 없음',
+  'plugin:updater|check',
+  '업데이트 다운로드 실패',
+  '진단 내보내기',
+]
 
 test('데스크톱 전용 보조 모듈은 첫 화면 JS에 없다', () => {
   const firstLoad = firstLoadScripts().map(read).join('\n')
@@ -138,4 +171,22 @@ test('데스크톱 전용 엔진 런타임은 첫 화면 JS에 없고 nativeRunt
     expect(runtime.includes(marker), `양성 대조: ${marker}가 런타임 묶음에 있어야 함`).toBe(true)
     expect(firstLoad.includes(marker), `${marker}가 첫 화면 JS에 실림`).toBe(false)
   }
+})
+
+/** 자체 호스팅 글꼴(UI 개편 1단계, vite/uiFonts.ts): 선언은 지연 CSS 묶음에만, 조각은 woff2 파일로만 */
+test('글꼴 선언은 첫 화면 CSS에 없고, 산출물은 woff2 조각뿐이다', () => {
+  const firstCss = [...read('index.html').matchAll(/<link[^>]+href="\/([^"]+\.css)"/g)].map(m => read(m[1])).join('\n')
+  expect(firstCss.includes('--ui-bg'), '양성 대조: 토큰이 첫 화면 CSS에 있어야 함').toBe(true)
+  expect(firstCss.includes('@font-face')).toBe(false)
+  const assets = readdirSync(dist + 'assets')
+  const faces = assets.filter(f => /^uiFontFaces-.*\.css$/.test(f))
+  expect(faces).toHaveLength(1)
+  const css = read('assets/' + faces[0])
+  expect(css.includes('data:'), '작은 조각이 base64로 실림').toBe(false)
+  // 굵기는 tokens.css의 --ui-weight-regular·bold 둘뿐이다(굵기마다 한글 조각을 따로 받으므로 늘리면 화면마다 받는 양이 는다)
+  expect([...new Set([...css.matchAll(/font-weight:\s*(\d+)/g)].map(m => m[1]))].sort()).toEqual(['400', '600'])
+  const woff2 = assets.filter(f => f.endsWith('.woff2'))
+  expect(woff2.length).toBeGreaterThan(150)
+  expect(new Set(woff2.map(f => f.match(/-(\d{3})-normal/)?.[1]))).toEqual(new Set(['400', '600']))
+  expect(assets.filter(f => f.endsWith('.woff'))).toEqual([])
 })

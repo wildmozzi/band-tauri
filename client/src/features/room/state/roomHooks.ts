@@ -3,7 +3,7 @@
  * 각 훅은 스토어에서 자기 조각만 구독하고(useRoomSelector), 명령은 RoomProvider가 한 번 만든 안정 객체에서 꺼낸다.
  * 조각이 그대로면 그 훅을 쓰는 컴포넌트는 다시 그리지 않는다.
  */
-import { createContext, useContext, useMemo } from 'react'
+import { createContext, useContext, useEffect, useMemo } from 'react'
 import { isNativeApp, type EngineStats, type PeerStats } from '../../../native/engineApi'
 import type { FirstAudioSummary } from '../../../native/firstAudio'
 import type { RoomSessionStore, RoomSnapshot } from './roomSessionStore'
@@ -255,6 +255,26 @@ export function useRoomTelemetry<K extends keyof RoomTelemetry>(...keys: K[]): P
     }
   }, [keyList])
   return useRoomSelector(store, selector)
+}
+
+/**
+ * 레벨 미터용: 그 연주자(peerId — null이면 전체 출력)의 레벨(0~1)이 바뀔 때마다 paint를 부른다. React 상태를 거치지 않으므로
+ * 레벨이 바뀌어도 아무것도 다시 그리지 않는다(kit Meter의 ref.set에 잇는다). paint는 useCallback 등으로 고정한 함수를 넘긴다.
+ */
+export function useRoomLevel(peerId: string | null, paint: (level: number) => void): void {
+  const { store } = useRoomRuntime()
+  useEffect(() => {
+    let last: number | null = null
+    const apply = () => {
+      const { derived } = store.getSnapshot()
+      const level = (peerId === null ? derived.masterLevel : (derived.audioLevels[peerId] ?? 0)) / 100
+      if (level === last) return
+      last = level
+      paint(level)
+    }
+    apply()
+    return store.subscribe(apply)
+  }, [store, peerId, paint])
 }
 
 /**

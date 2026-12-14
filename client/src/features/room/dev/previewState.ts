@@ -1,0 +1,173 @@
+// 합주실 미리보기(/dev/room)의 가짜 상태. 엔진·서버 없이 화면을 채우는 고정 값이다(시안의 예시 방을 따른다).
+import type { EngineStats, PeerStats } from '../../../native/engineApi'
+import type { DetailRoom } from '../roomDetailModel'
+import { initialRoomState, type RoomState } from '../state/roomSessionStore'
+import type { PeerInstrument } from '../state/roomState'
+import type { Recording } from '../state/roomHooks'
+
+/**
+ * 데스크톱 앱: performer = 연주 중인 방장(참여 요청이 온 모습), member = 연주 중인 일반 연주자, viewer = 앱에서 관람 중.
+ * 웹 관람: web = 관람자, web-host = 웹으로 들어온 방장(참여 요청이 온 모습)
+ * 미니 플레이어: mini = 웹에서 관람하다 다른 화면으로 나간 모습, mini-performer = 앱에서 연주하다 나갔고 서버에 다시 연결하는 중인 모습
+ */
+export type PreviewView = 'performer' | 'member' | 'viewer' | 'web' | 'web-host' | 'mini' | 'mini-performer'
+
+export const PREVIEW_VIEWS: readonly PreviewView[] = ['performer', 'member', 'viewer', 'web', 'web-host', 'mini', 'mini-performer']
+
+/** 웹 관람 화면으로 그리는 보기 */
+export const isWebView = (view: PreviewView) => view === 'web' || view === 'web-host'
+export const isMiniView = (view: PreviewView) => view === 'mini' || view === 'mini-performer'
+
+const ME = 'me'
+
+export const PREVIEW_ROOM: DetailRoom = {
+  id: 'preview-room',
+  title: '금요일 밤 블루스 잼',
+  description: '매주 금요일 10시, 셔플 위주로 편하게 연주해요.',
+  host_id: 'preview-host',
+  max_participants: 20,
+  current_participants: 17,
+  status: 'open',
+  genre: '블루스',
+  tags: [],
+  free_join: false,
+  instrument_slots: [
+    { instrument: 'vocal', count: 1 },
+    { instrument: 'guitar', count: 2 },
+    { instrument: 'bass', count: 1 },
+    { instrument: 'keyboard', count: 1 },
+    { instrument: 'drums', count: 1 },
+  ],
+}
+
+const performer = (peerId: string, nickname: string, instrument: string, isHost = false): PeerInstrument => ({ peerId, nickname, instrument, isHost })
+
+const HOST = performer('doyun', '도윤', 'guitar', true)
+const OTHERS: PeerInstrument[] = [performer('seoyeon', '서연', 'bass'), performer('minjae', '민재', 'drums'), performer('harin', '하린', 'keyboard'), performer('yuna', '유나', 'guitar')]
+
+const peerStats = (peerId: string, rttMs: number, level: number, over: Partial<PeerStats> = {}): PeerStats => ({
+  peerId,
+  state: 'connected',
+  path: 'public',
+  rttMs,
+  jitterMs: 0.6,
+  bufferMs: 6,
+  targetMs: 6,
+  concealPct: 0,
+  corrTimePct: 0,
+  maxCorrCents: 0,
+  lossPct: 0,
+  late: 0,
+  concealed: 0,
+  level,
+  playoutMs: 9,
+  remoteInputBufferMs: 2.7,
+  remoteFrameMs: 2.5,
+  ...over,
+})
+
+const ENGINE_STATS: EngineStats = {
+  running: true,
+  sampleRate: 48000,
+  deviceBuffer: 128,
+  inputLevel: 0.64,
+  outputLevel: 0.6,
+  xruns: 0,
+  estLatencyMs: 2.1,
+  txFrameMs: 2.5,
+  devicePeriodMs: 2.7,
+  backend: 'wasapi',
+  peers: [
+    peerStats('doyun', 18, 0.5),
+    peerStats('seoyeon', 16, 0.48),
+    peerStats('minjae', 32, 0.72),
+    peerStats('harin', 84, 0.3, { lossPct: 1.4 }),
+    peerStats('yuna', 20, 0.4),
+  ],
+}
+
+const CHAT = [
+  ['seoyeon', '서연', '브릿지 한 번 더 갈까요?'],
+  ['minjae', '민재', '좋아요, 템포 92 그대로'],
+  ['viewer-1', '수아', '소리 잘 들려요!'],
+  [ME, '도윤', '카운트 넣을게요'],
+] as const
+
+/** 미리보기 상태. 연주자 다섯(나 포함)과 관람자 열둘이 있는 방 */
+const REQUEST = { oderId: 'viewer-2', nickname: '지호', instrument: 'vocal', timestamp: 0 }
+
+export function previewRoomState(shown: PreviewView): RoomState {
+  // 미니 플레이어는 방 화면의 상태 그대로(관람 / 연주)에 "다른 화면으로 나가 있음"만 더한 것이다
+  const view = shown === 'mini' ? 'web' : shown === 'mini-performer' ? 'performer' : shown
+  const performing = view === 'performer' || view === 'member'
+  const isHost = view === 'performer' || view === 'web-host'
+  const viewers = Array.from({ length: 12 }, (_, i) => `viewer-${i + 1}`)
+  // 방장 화면: 나(도윤) + 넷, 일반 연주자 화면: 나(지호) + 방장 + 셋, 관람 화면: 방장 + 넷
+  const remote = view === 'performer' ? OTHERS : view === 'member' ? [HOST, ...OTHERS.slice(0, 3)] : view === 'web-host' ? OTHERS : [HOST, ...OTHERS]
+  const roster = Object.fromEntries(remote.map((p) => [p.peerId, p]))
+  return initialRoomState({
+    connection: {
+      signalStatus: shown === 'mini-performer' ? 'connecting' : 'connected',
+      clientId: ME,
+      peers: [...Object.keys(roster), ...viewers.slice(performing ? 0 : 1)],
+      currentRoomId: PREVIEW_ROOM.id,
+      roomJoined: true,
+      joinFeedback: '',
+      joinError: null,
+      isRoomHost: isHost,
+      nickname: isHost ? '도윤' : isWebView(view) ? '수아' : '지호',
+    },
+    roster,
+    perform: performing
+      ? {
+          phase: 'running',
+          instrument: isHost ? 'guitar' : 'vocal',
+          sessionId: ME,
+          error: null,
+          stats: ENGINE_STATS,
+          inputMuted: false,
+          relayError: null,
+          metronome: { running: false, bpm: 92, beatsPerBar: 4, leaderId: isHost ? null : 'doyun' },
+        }
+      : initialRoomState().perform,
+    chat: CHAT.map(([peerId, nickname, message], i) => ({ id: `chat-${i}`, peerId, nickname, message, timestamp: 0 })),
+    requests: {
+      ...initialRoomState().requests,
+      perform: {
+        ...initialRoomState().requests.perform,
+        pendingRequests: isHost ? [REQUEST] : [],
+        // 웹 방장: 방금 온 요청의 알림(휴대폰 배치에서 화면 위에 뜬다)
+        notice: view === 'web-host' ? REQUEST : null,
+      },
+    },
+    viewer: performing
+      ? initialRoomState().viewer
+      : {
+          remoteAudioMap: { [remote[0].peerId]: new MediaStream() },
+          status: 'live',
+          error: null,
+          networkStats: { [remote[0].peerId]: { audioLatency: 38, jitter: 4, packetsLost: 0, packetLossRate: 0, quality: 'good' } },
+        },
+    mixer: {
+      mixSettingsMap: {
+        doyun: { volume: 0.8, pan: 0, muted: false },
+        seoyeon: { volume: 0.7, pan: 0, muted: false },
+        minjae: { volume: 0.4, pan: -0.2, muted: false },
+        harin: { volume: 0.9, pan: 0.2, muted: false },
+        yuna: { volume: 0.63, pan: 0.3, muted: false },
+      },
+      masterVolume: isWebView(view) ? 0.7 : 0.8,
+      masterMuted: false,
+      masterPan: 0,
+    },
+    levels: performing ? initialRoomState().levels : { audioLevels: { [remote[0].peerId]: 55 }, masterLevel: 62 },
+    local: { ...initialRoomState().local, isMonitoringEnabled: true },
+    miniPlayer: { active: isMiniView(shown) },
+  })
+}
+
+/** 녹음 목록 미리보기. 시각은 보는 곳의 시간대와 상관없이 같은 글자(21:30, 21:42)가 나오게 현지 시각으로 만든다 */
+export const PREVIEW_RECORDINGS: Recording[] = [
+  { id: 'rec-1', blob: new Blob(), url: '', timestamp: new Date(2026, 0, 2, 21, 30).getTime(), duration: 185, mimeType: 'audio/webm' },
+  { id: 'rec-2', blob: new Blob(), url: '', timestamp: new Date(2026, 0, 2, 21, 42).getTime(), duration: 64, mimeType: 'audio/mp4' },
+]

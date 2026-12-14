@@ -16,6 +16,9 @@
  *   준 1회용 resumeToken + 지금 방(resumeRoomId)으로 증명한다(P2-18c, anonResume.ts).
  * - 방 밖에서는 끊겨도 재연결하지 않는다. 방을 나갈 때·다음 입장 때 연결이 없으면 `restart()`로 다시 연다.
  *
+ * - 로그아웃(다른 탭·세션 만료 포함)·계정 전환: 방을 떠나고(onIdentityLost) 앞사람으로 인증된 연결을 버린 뒤 재개 없이 새로 연다.
+ *   서버는 연결의 신원을 바꾸지 않으므로(재인증은 같은 사용자만) 연결을 끊어야 앞사람 신원이 사라진다.
+ *
  * 신뢰 규칙: 중계 메시지의 `from`/`oderId`는 서버가 붙인 값만 쓴다. 클라이언트가 보낸 from/isHost/userId는 서버가 무시하며,
  * 이 클라이언트도 다른 클라이언트가 보낸 그런 필드를 권한 판단 근거로 쓰지 않는다.
  */
@@ -64,6 +67,8 @@ export interface SignalingHandlers {
   onClosed: () => void
   /** 재연결 예산을 다 써서 포기했거나 다른 창·기기에 밀려남 (이때 엔진을 멈춘다. 그 전 단절 구간에서는 엔진 유지) */
   onGaveUp?: () => void
+  /** 로그인 신원이 사라지거나 바뀜: 곧 이 연결을 버린다. 그 전에 방을 떠난다(leave 전송·엔진 정지) */
+  onIdentityLost?: () => void
   /** 방에 있는지 (재연결 판단용) */
   isInRoom: () => boolean
   /** auth-required로 거부된 join을 다시 보내기 위한 현재 join 메시지 */
@@ -110,6 +115,9 @@ export function useSignaling(handlers: SignalingHandlers, store: RoomSessionStor
   handlersRef.current = handlers
   /** 연결 effect 안의 재시작 경로 (effect가 살아 있는 동안만 동작) */
   const restartRef = useRef<() => void>(() => {})
+  const dropIdentityRef = useRef<() => void>(() => {})
+  /** 마지막 인증 이벤트의 사용자 id (첫 이벤트 전 undefined) */
+  const authUserIdRef = useRef<string | null | undefined>(undefined)
 
   const rawSend = (ws: WebSocket, payload: SignalPayload) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload))
@@ -134,6 +142,15 @@ export function useSignaling(handlers: SignalingHandlers, store: RoomSessionStor
   useEffect(() => {
     if (!supabase) return
     const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      const prev = authUserIdRef.current
+      const next = session?.user?.id ?? null
+      authUserIdRef.current = next
+      if (prev && prev !== next) {
+        // 새 사용자 토큰을 옛 연결에 보내지 않는다
+        handlersRef.current.onIdentityLost?.()
+        dropIdentityRef.current()
+        return
+      }
       if ((event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') && session?.access_token) {
         const ws = wsRef.current
         if (ws && ws.readyState === WebSocket.OPEN) rawSend(ws, { type: 'auth', accessToken: session.access_token })
@@ -379,10 +396,44 @@ export function useSignaling(handlers: SignalingHandlers, store: RoomSessionStor
       connect()
     }
 
+    dropIdentityRef.current = () => {
+      if (disposed) return
+      if (reconnectTimer) clearTimeout(reconnectTimer)
+      reconnectTimer = null
+      budget.reset()
+      lastClientIdRef.current = null
+      anonResumeRef.current = null
+      const ws = wsRef.current
+      if (ws) {
+        ws.onopen = ws.onclose = ws.onmessage = ws.onerror = null
+        wsRef.current = null
+        if (authTimer) clearTimeout(authTimer)
+        if (connectTimer) clearTimeout(connectTimer)
+        authTimer = connectTimer = null
+        clearLiveness()
+        if (ws.readyState === WebSocket.OPEN) {
+          // 인증·재개 응답을 기다리던 중이면 leave가 큐에 있다가 버려진다: 서버는 순서대로 처리하므로 바로 보낸다
+          if (!readyRef.current) rawSend(ws, { type: 'leave' })
+          ws.close(1000, 'signed-out')
+        } else if (ws.readyState === WebSocket.CONNECTING) {
+          ws.onopen = () => ws.close(1000)
+        }
+        readyRef.current = false
+        queueRef.current = []
+        clientIdRef.current = null
+        setClientId(null)
+        setAuthenticated(null)
+        handlersRef.current.onClosed()
+      }
+      console.log('[WS] 로그인 신원이 바뀜 — 새 연결')
+      connect()
+    }
+
     return () => {
       disposed = true
       window.removeEventListener('pagehide', onPageHide)
       restartRef.current = () => {}
+      dropIdentityRef.current = () => {}
       if (reconnectTimer) clearTimeout(reconnectTimer)
       if (authTimer) clearTimeout(authTimer)
       if (connectTimer) clearTimeout(connectTimer)

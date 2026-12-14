@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildRoomUpdate,
+  customTagToAdd,
+  DEFAULT_EDIT_SLOTS,
   effectiveRoomCapacity,
   MAX_PARTICIPANT_OPTIONS,
   maxParticipantOptionsFor,
@@ -12,11 +14,13 @@ import {
   myRoomStatusLabel,
   normalizeDetailRoom,
   publicRooms,
+  roomEditFieldsOf,
   roomStatusLabel,
   setSlotCount,
   toRoom,
   toggleTag,
   totalSlotCount,
+  validateRoomTitle,
   type DbRoom,
 } from './roomModel'
 import { toggleSingleExpanded } from './useExpandedTags'
@@ -197,5 +201,39 @@ describe('normalizeDetailRoom', () => {
     expect(b.instrument_slots).toEqual([{ instrument: 'bass', count: 2 }])
     // 기본 슬롯은 방마다 새 배열(공유 상수를 고치지 않게)
     expect(normalizeDetailRoom(base).instrument_slots).not.toBe(a.instrument_slots)
+  })
+})
+
+describe('customTagToAdd', () => {
+  it('공백 정리, 빈 값·중복은 null', () => {
+    expect(customTagToAdd([], '  재즈  ')).toBe('재즈')
+    expect(customTagToAdd(['재즈'], '재즈')).toBeNull()
+    expect(customTagToAdd([], '   ')).toBeNull()
+  })
+})
+
+describe('roomEditFieldsOf', () => {
+  it('저장된 값을 입력의 처음 값으로 옮긴다', () => {
+    expect(roomEditFieldsOf(dbRoom({
+      title: '재즈 세션', description: '소개', genre: '재즈', max_participants: 12, free_join: false, tags: ['a'], instrument_slots: [{ instrument: 'bass', count: 2 }],
+    }))).toEqual({
+      title: '재즈 세션', description: '소개', genre: '재즈', maxParticipants: 12, freeJoin: false, tags: ['a'], instrumentSlots: [{ instrument: 'bass', count: 2 }],
+    })
+  })
+
+  it('빠진 값은 기본값(장르 기타, 자유 참여, 태그 없음, 기본 다섯 자리), 범위 밖 정원은 서버 정원. 빈 악기 구성은 그대로 둔다', () => {
+    const missing = dbRoom({ max_participants: 50, tags: undefined as unknown as string[] })
+    expect(roomEditFieldsOf(missing)).toEqual({
+      title: '세션', description: '', genre: '기타', maxParticipants: 20, freeJoin: true, tags: [], instrumentSlots: DEFAULT_EDIT_SLOTS,
+    })
+    expect(roomEditFieldsOf(dbRoom({ instrument_slots: [] })).instrumentSlots).toEqual([])
+  })
+})
+
+describe('validateRoomTitle', () => {
+  it('비었거나 공백뿐이면 문구, 아니면 null', () => {
+    expect(validateRoomTitle('')).toBe('방 제목을 입력하세요.')
+    expect(validateRoomTitle('   ')).toBe('방 제목을 입력하세요.')
+    expect(validateRoomTitle(' 잼 ')).toBeNull()
   })
 })

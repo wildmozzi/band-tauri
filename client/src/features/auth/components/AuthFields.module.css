@@ -1,0 +1,6 @@
+/* 생년월일 | 성별 — 좁으면 한 칸씩 */
+.row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}

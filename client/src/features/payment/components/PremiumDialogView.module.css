@@ -1,0 +1,92 @@
+/* 프리미엄 안내: 플랜 고르기 · 가격 · 기능 목록 · 변경·데이터 안내 */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.feature {
+  color: var(--ui-text);
+  font-weight: var(--ui-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.plan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ui-line);
+}
+
+.planName {
+  margin: 0;
+  font-size: 16px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.4;
+}
+
+.price {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  margin: 0;
+}
+
+.amount {
+  font-size: 22px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.period {
+  color: var(--ui-text-sub);
+}
+
+.benefits {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--ui-line);
+  list-style: none;
+}
+
+.benefit {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.benefitIcon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ui-text-sub);
+}
+
+.benefitTitle {
+  display: block;
+  font-weight: var(--ui-weight-bold);
+}
+
+.benefitText {
+  display: block;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+}
+
+@media (max-width: 480px) {
+  .benefits {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

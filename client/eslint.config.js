@@ -20,26 +20,24 @@ const OUTSIDE_FEATURES = fs
   .readdirSync(path.join(dirname, 'src'))
   .filter((name) => name !== 'features' && name !== 'app')
   .map((name) => `./src/${name}`)
-// app이 전역 순서를 정해 import하는 기능 CSS(결제 CSS 중 결제 화면 밖에서도 매칭되는 규칙, P3-2 ③-2). 화면별 CSS 정리 때 지운다(문서 9절)
-const APP_GLOBAL_CSS = {
-  payment: ['./paymentGlobal.css'],
-  profile: ['./profileGlobal.css'],
-  'demo-karaoke': ['./karaokeGlobal.css'],
+// 기능의 두 번째 공개 입구: 지연 묶음끼리만 같이 쓰는 조각. index.ts에 넣으면 첫 화면 JS에 실려 따로 둔다(이유는 그 파일 머리말)
+const LAZY_ENTRIES = {
+  rooms: ['./form/index.ts'],
+  payment: ['./account/index.ts'],
 }
-
 const boundaryZones = [
   // ① 기능 내부 파일은 그 기능 안에서만. 밖(다른 기능·app·native·shared)에서는 index.ts로만
   ...FEATURES.flatMap((name) => [
     {
       target: [...OUTSIDE_FEATURES, ...FEATURES.filter((other) => other !== name).map((other) => `./src/features/${other}`)],
       from: `./src/features/${name}`,
-      except: ['./index.ts'],
+      except: ['./index.ts', ...(LAZY_ENTRIES[name] ?? [])],
       message: `다른 곳에서는 features/${name}의 공개 API(index.ts)만 import한다.`,
     },
     {
       target: './src/app',
       from: `./src/features/${name}`,
-      except: ['./index.ts', ...(APP_GLOBAL_CSS[name] ?? [])],
+      except: ['./index.ts'],
       message: `app도 features/${name}의 공개 API(index.ts)만 import한다.`,
     },
   ]),
@@ -72,13 +70,10 @@ const REACT_COMPILER_LEGACY_FILES = {
   'react-hooks/set-state-in-effect': [
     'src/features/auth/AuthContext.tsx',
     'src/features/community/EditPost.tsx',
-    'src/features/demo-karaoke/MusicRoom.tsx',
+    'src/features/demo-karaoke/useMusicRoom.ts',
     'src/features/payment/PaymentSuccess.tsx',
     'src/features/profile/useProfileForm.ts',
-    'src/features/room/components/MetronomePanel.tsx',
-    'src/features/room/components/NativeRecordingControl.tsx',
     'src/features/settings/AudioSettingsContext.tsx',
-    'src/features/settings/EchoMeasure.tsx',
     'src/features/settings/hooks/useLivePeerStats.ts',
   ],
   // 렌더 중 ref.current 읽기·쓰기("최신 값 ref" 패턴). useEffectEvent·effect 안 갱신으로 옮기는 수정이 필요
@@ -95,7 +90,7 @@ const REACT_COMPILER_LEGACY_FILES = {
     'src/native/useNativeSession.ts',
   ],
   // 렌더 중 Math.random·Date.now 호출. 값 생성 시점을 state 초기화·effect로 옮기는 수정이 필요
-  'react-hooks/purity': ['src/features/demo-recording/Recording.tsx', 'src/features/payment/PaymentSuccess.tsx'],
+  'react-hooks/purity': ['src/features/payment/PaymentSuccess.tsx'],
   // state로 든 SVG 요소의 style을 effect에서 직접 바꾼다. ref로 옮기는 수정이 필요
   'react-hooks/immutability': [
     'src/features/demo-karaoke/ScoreDisplay.tsx',

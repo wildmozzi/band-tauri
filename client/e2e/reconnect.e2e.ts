@@ -8,7 +8,7 @@ test.describe('시그널링 재연결 (P1-15b)', () => {
     await page.goto(`/rooms/${ROCK_ROOM.id}`)
     const title = page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })
     await expect(title).toBeVisible()
-    const banner = page.locator('.reconnect-banner')
+    const banner = page.getByTestId('reconnect-banner')
     await expect(banner).toHaveCount(0)
     // 제목(Supabase)이 보여도 첫 join은 아직 오는 중일 수 있다(P2-18f) — 한 번 읽기 대신 poll
     await expect.poll(() => mock.signaling.messages('join').length).toBe(1)
@@ -19,7 +19,7 @@ test.describe('시그널링 재연결 (P1-15b)', () => {
     await expect(banner).toHaveAttribute('role', 'status')
     // 전체 화면 "연결 중" 대신 합주실 화면이 그대로 있다
     await expect(title).toBeVisible()
-    await expect(page.locator('.performers-panel')).toContainText(REMOTE_PERFORMER.nickname)
+    await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
     await expect(page.getByText('서버에 연결 중...')).toHaveCount(0)
     await expect.poll(() => mock.signaling.refused).toBeGreaterThanOrEqual(2) // 백오프 재시도가 실패하는 동안에도 띠 유지
     await expect(banner).toBeVisible()

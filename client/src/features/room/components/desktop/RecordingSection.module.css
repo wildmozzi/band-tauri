@@ -1,0 +1,61 @@
+/* 왼쪽 칸 아래의 녹음(연주 중: 엔진 멀티트랙, 관람 중: 방송 녹음)이 같이 쓴다 */
+.recording {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-line);
+}
+
+.options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.folder {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+}
+
+/* 긴 경로는 한 줄로 줄인다(전체 경로는 마우스 도움말) */
+.folderPath {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status,
+.note,
+.warning {
+  margin: 0;
+  font-size: var(--ui-fs-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.note {
+  color: var(--ui-text-sub);
+}
+
+.warning {
+  color: var(--ui-warn);
+}
+
+.recordIcon {
+  color: var(--ui-bad);
+}

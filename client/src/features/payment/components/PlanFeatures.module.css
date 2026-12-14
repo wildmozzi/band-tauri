@@ -1,0 +1,63 @@
+/* 요금제 기능 목록: 제목 · (안내 한 줄) · 목록. 지금 되는 것은 체크 아이콘, 준비 중은 흐린 점 */
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.4;
+}
+
+.notice {
+  margin: 0;
+  color: var(--ui-text-faint);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.5;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+/* 첫 줄 글자 가운데에 맞춘다(글자 높이 약 20px) */
+.check {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ui-accent);
+}
+
+.planned {
+  position: relative;
+  padding-left: 24px;
+  color: var(--ui-text-sub);
+  overflow-wrap: anywhere;
+}
+
+.planned::before {
+  position: absolute;
+  top: 0.7em;
+  left: 6px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--ui-text-faint);
+  content: '';
+}

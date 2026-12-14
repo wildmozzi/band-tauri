@@ -1,0 +1,33 @@
+.extras {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+/* 목록에서는 줄을 덮은 방 링크 위에 놓여야 눌린다 */
+.moreTags {
+  position: relative;
+  z-index: 2;
+}
+
+.slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin: 0 0 0 6px;
+  padding: 0;
+  color: var(--ui-text-faint);
+  font-size: var(--ui-fs-sm);
+  list-style: none;
+}
+
+/* 좁은 화면: 보이는 크기(28×20px)는 두고 누르는 자리만 44px로 넓힌다(버튼 테두리 안쪽 기준이라 13·9px) — 목록에서는 둘레가 방으로 들어가는 링크라 빗나가면 방에 들어간다 */
+@media (max-width: 768px) {
+  .moreTags::after {
+    position: absolute;
+    inset: -13px -9px;
+    content: '';
+  }
+}

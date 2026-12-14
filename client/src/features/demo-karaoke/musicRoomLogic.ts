@@ -1,21 +1,21 @@
 /**
- * 음악재생 방(MusicRoom.tsx, 데모)의 계산 — UI·플레이어와 분리한 순수 함수 (P3-2 ③-4, vitest로 검증).
+ * 음악재생 방(useMusicRoom.ts, 데모)의 계산 — UI·플레이어와 분리한 순수 함수 (P3-2 ③-4, vitest로 검증).
  */
 import type { StemSeparation } from './musicApi'
 
 // 스템 이름 한글 매핑
-export const STEM_LABELS: Record<string, { icon: string; label: string }> = {
-  vocals: { icon: '🎤', label: '보컬' },
-  drums: { icon: '🥁', label: '드럼' },
-  bass: { icon: '🎸', label: '베이스' },
-  piano: { icon: '🎹', label: '피아노' },
-  guitar: { icon: '🎸', label: '기타' },
-  other: { icon: '🎼', label: '기타 악기' },
+export const STEM_LABELS: Record<string, string> = {
+  vocals: '보컬',
+  drums: '드럼',
+  bass: '베이스',
+  piano: '피아노',
+  guitar: '기타',
+  other: '기타 악기',
 }
 
-/** 스템 표시: 모르는 이름은 🎵 + 이름 그대로 */
-export function stemInfo(stemName: string): { icon: string; label: string } {
-  return STEM_LABELS[stemName] || { icon: '🎵', label: stemName }
+/** 스템 표시 이름: 모르는 이름은 그대로 */
+export function stemLabel(stemName: string): string {
+  return STEM_LABELS[stemName] || stemName
 }
 
 const HANGUL = /[가-힣ᄀ-ᇿ㄰-㆏]/

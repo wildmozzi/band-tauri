@@ -1,0 +1,99 @@
+/* 댓글 하나: 줄로 가르고, 답글은 왼쪽 선과 들여쓰기로 단계를 보인다 */
+.item {
+  border-top: 1px solid var(--ui-line);
+}
+
+.reply {
+  border-top: 0;
+}
+
+.comment {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 0;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: var(--ui-control-sm);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  margin: 0;
+  color: var(--ui-text-faint);
+  font-size: var(--ui-fs-sm);
+}
+
+.author {
+  color: var(--ui-text);
+  font-weight: var(--ui-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin-right: -10px;
+}
+
+.content {
+  margin: 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.replyToggle {
+  align-self: flex-start;
+  margin-left: -10px;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.formActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* 면 안의 안내는 줄이 아니라 상자다 */
+.confirm {
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-md);
+}
+
+.replies {
+  margin: 0 0 8px 6px;
+  padding: 0 0 0 16px;
+  border-left: 2px solid var(--ui-line);
+  list-style: none;
+}
+
+@media (max-width: 768px) {
+  .actions {
+    margin-right: -16px;
+  }
+
+  .replyToggle {
+    margin-left: -16px;
+  }
+
+  .replies {
+    margin-left: 2px;
+    padding-left: 12px;
+  }
+}

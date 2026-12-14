@@ -56,7 +56,14 @@ export async function setRoomPassword(roomId: string, password: string | null): 
 /** PostgREST: uuid 형식이 아닌 id(잘린 초대 링크·오타) — 일시 오류가 아니라 "그런 방 없음"이다 (#197 리뷰 L-1) */
 export const INVALID_UUID_CODE = '22P02'
 
-/** id로 방 하나 조회 (비공개 방 포함). 없으면(형식이 틀린 id 포함) null. 마이그레이션 008 전이면 일반 select로 폴백 */
+/** get_room 함수가 없음(마이그레이션 008 전, 또는 PostgREST 스키마 캐시 재적재 중): PostgREST PGRST202, Postgres 42883 */
+const FUNCTION_MISSING_CODES: readonly string[] = ['PGRST202', '42883']
+
+/**
+ * id로 방 하나 조회 (비공개 방 포함). null은 **없는 것이 확실할 때만**(RPC가 성공해 0행, 또는 형식이 틀린 id) — 이 판정으로
+ * 세션이 끝난다(useRoomPresence). 일시·알 수 없는 오류는 던진다.
+ * 함수가 없을 때만 일반 select로 폴백하고, 폴백의 0행은 RLS가 비공개 방을 숨긴 것일 수 있어 "없음"으로 보지 않는다(#268 리뷰 H-1).
+ */
 export async function fetchRoomById(roomId: string): Promise<RoomRecord | null> {
   if (!supabase) return null
   const rpc = await supabase.rpc('get_room', { p_room_id: roomId })
@@ -65,8 +72,10 @@ export async function fetchRoomById(roomId: string): Promise<RoomRecord | null> 
     return rows[0] ?? null
   }
   if (rpc.error.code === INVALID_UUID_CODE) return null
+  if (!FUNCTION_MISSING_CODES.includes(rpc.error.code)) throw rpc.error
   const { data, error } = await supabase.from('rooms').select('*').eq('id', roomId).maybeSingle()
   if (error?.code === INVALID_UUID_CODE) return null
   if (error) throw error
-  return (data as RoomRecord | null) ?? null
+  if (!data) throw rpc.error
+  return data as RoomRecord
 }

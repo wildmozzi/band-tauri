@@ -22,7 +22,6 @@ vi.mock('../state/roomHooks', () => ({ useRoomPerform: () => room, useRoomReques
 
 import { usePerformControls } from './usePerformControls'
 import { useRejectPicker } from './useRejectPicker'
-import { useBubblePositions } from './useBubblePositions'
 
 afterEach(() => {
   vi.clearAllMocks()
@@ -121,24 +120,5 @@ describe('useRejectPicker', () => {
     act(() => result.current.cancelReject())
     expect(result.current.rejectingId).toBeNull()
     expect(reject).not.toHaveBeenCalled()
-  })
-})
-
-describe('useBubblePositions', () => {
-  it('요청이 있으면 연주자 행 오른쪽에 말풍선 좌표를 계산하고, 해제 시 리스너를 뗀다', () => {
-    const el = document.createElement('div')
-    el.getBoundingClientRect = () => ({ top: 10, height: 20, right: 100 } as DOMRect)
-    const remove = vi.spyOn(window, 'removeEventListener')
-    const { result, rerender, unmount } = renderHook(({ pending }) => useBubblePositions(pending), {
-      initialProps: { pending: [] as { oderId: string }[] },
-    })
-    result.current.performerRefs.current.p1 = el
-    expect(result.current.bubblePositions).toEqual({})
-
-    rerender({ pending: [{ oderId: 'p1' }, { oderId: 'missing' }] })
-    expect(result.current.bubblePositions).toEqual({ p1: { top: 20, left: 108 } })
-
-    unmount()
-    expect(remove).toHaveBeenCalledWith('resize', expect.any(Function))
   })
 })

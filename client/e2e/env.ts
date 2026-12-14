@@ -22,6 +22,7 @@ export const E2E_VITE_ENV: Record<string, string> = {
   VITE_TOSS_PAYMENTS_CLIENT_KEY: 'test_ck_e2e_placeholder',
   VITE_DEMUCS_API_URL: 'http://demucs.e2e.test',
   VITE_USE_BACKEND_DEMUCS: 'true',
+  VITE_UI_PREVIEW: 'true', // 부품 미리보기 화면(/dev/ui) 등록 — ui-preview.e2e.ts
 }
 
 /** 요청을 허용(=mock이 처리)하는 호스트. 그 밖의 호스트는 guard가 차단·기록한다 */

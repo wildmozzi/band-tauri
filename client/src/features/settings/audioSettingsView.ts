@@ -1,18 +1,11 @@
 /**
- * 오디오 설정 화면(AudioSettings.tsx)의 표시·입력 계산 — UI와 분리한 순수 함수 (P3-2 ③-4, vitest로 검증).
+ * 오디오 설정 화면(components/*)의 표시·입력 계산 — UI와 분리한 순수 함수 (P3-2 ③-4, vitest로 검증).
  */
-import type { CodecKind, EngineConfig, EngineStats, FrameMs, PCoreMode, PeerStats, ThreadPolicyResult } from '../../native/engineApi'
-import { isPayloadAllowed } from '../../native/engineConfig'
+import type { CodecKind, EngineConfig, EngineStats, FrameMs, PCoreMode, PeerStats, ThreadPolicyConfig, ThreadPolicyResult } from '../../native/engineApi'
+import { isPayloadAllowed, pCoreModeOf } from '../../native/engineConfig'
 
-/** 레벨(0~1) → 미터 폭 %(0~100으로 자름) */
-export function levelPercent(value: number): number {
-  return Math.max(0, Math.min(100, value * 100))
-}
-
-/** 미터가 90%를 넘으면 클립 표시 */
-export function isClipping(pct: number): boolean {
-  return pct > 90
-}
+/** 레벨 막대가 이 값(0~1)을 넘으면 넘침(클립) 색으로 그린다 */
+export const LEVEL_CLIP_AT = 0.9
 
 /** 입력 장치 채널 수(모르면 2, 최소 1)만큼 0부터의 채널 번호 */
 export function inputChannelOptions(deviceChannels: number | undefined): number[] {
@@ -25,11 +18,6 @@ export type PayloadPatch = { codec?: CodecKind; channels?: 1 | 2; frameMs?: Fram
 /** 지금 설정에서 코덱·채널·프레임 중 하나를 바꿨을 때 패킷이 한도 안인지 */
 export function payloadAllowed(config: Pick<EngineConfig, 'codec' | 'channels' | 'frameMs' | 'opusBitrate'>, patch: PayloadPatch): boolean {
   return isPayloadAllowed(patch.codec ?? config.codec, patch.channels ?? config.channels, patch.frameMs ?? config.frameMs, config.opusBitrate)
-}
-
-/** 지터 최소·최대 숫자 칸 입력 → ms (빈 값·숫자 아님·음수는 0) */
-export function parseJitterMs(raw: string): number {
-  return Math.max(0, Number(raw) || 0)
 }
 
 /** 채널 선택 값 → 1 또는 2 (2가 아니면 모노) */
@@ -242,6 +230,42 @@ export function threadPolicyStatus(
     return { text: `적용됨 — 엔진 스레드를 고성능 코어 집합에 묶어 두었습니다(끊김이 늘면 자동으로 풉니다).${count}`, tone: 'ok' }
   }
   return { text: '적용됨 — 엔진 스레드가 고성능 코어 집합 안에서만 돕니다.', tone: 'ok' }
+}
+
+/** "고급" 절의 한 줄: 설정 값과 지금 엔진에 적용된 결과 */
+export interface ThreadPolicyRow {
+  option: (typeof THREAD_POLICY_OPTIONS)[number]
+  /** 입력·상태 줄·설명 id의 앞부분(`thread-policy-highQos`) */
+  id: string
+  /** P 코어 정책의 지금 방식(절전 끄기 줄에서는 쓰지 않는다) */
+  mode: PCoreMode
+  status: ThreadPolicyStatus | null
+}
+
+/**
+ * "고급" 절의 줄들. `live`는 엔진이 돌고 있을 때 그 엔진의 통계(테스트 모니터 또는 합주, 첫 응답 전이면 `stats: null`), 꺼져 있으면 null.
+ * `started`는 돌고 있는 엔진을 시작할 때 넘긴 정책 — 환경변수 BAND_THREAD_POLICY가 덮었는지 판단한다(#249 리뷰 Low-1). 모르면 null.
+ */
+export function threadPolicyRows(
+  policy: ThreadPolicyConfig,
+  windows: boolean | null,
+  live: { stats: Pick<EngineStats, 'threadPolicy'> | null } | null,
+  started: ThreadPolicyConfig | null,
+): ThreadPolicyRow[] {
+  const mode = pCoreModeOf(policy)
+  const startedMode = live && started ? pCoreModeOf(started) : null
+  return THREAD_POLICY_OPTIONS.map((option) => {
+    const isMode = option.key === 'preferPCores'
+    const enabled = isMode ? mode !== 'off' : policy.highQos
+    const startedWith = live && started ? (isMode ? startedMode !== 'off' : started.highQos) : null
+    const status = threadPolicyStatus(option.key, enabled, windows, live, startedWith, isMode ? { want: mode, started: startedMode } : null)
+    return { option, id: `thread-policy-${option.key}`, mode, status }
+  })
+}
+
+/** 측정 결과를 저장할 파일 이름: "loopback-2026-11-10-12-00-00.txt" */
+export function measureFileName(kind: 'loopback' | 'echo', measuredAt: string): string {
+  return `${kind}-${measuredAt.slice(0, 19).replace(/[:T]/g, '-')}.txt`
 }
 
 /** 이 PC가 Windows인지(WebView2의 UA에 "Windows"가 들어 있다). 알 수 없으면 null */

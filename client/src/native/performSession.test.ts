@@ -816,6 +816,18 @@ describe('PerformSession 피어/엔진 상태', () => {
     expect(engine.calls).toEqual(['start:me', 'mute:true', 'gain:B:0.5:false:-0.3'])
   })
 
+  it('멈춘 사이 푼 입력 뮤트는 다음 시작 때 엔진에도 푼다 (엔진 제어값은 껐다 켜도 남는다, #268)', async () => {
+    const { session, start, engine } = setup()
+    await start()
+    session.setInputMuted(true)
+    await session.stop()
+    session.setInputMuted(false)
+    engine.calls.length = 0
+    await start()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(engine.calls).toEqual(['start:me', 'mute:false'])
+  })
+
   it('연주 중이 아닐 때 받은 descriptor는 무시', () => {
     const { session, engine } = setup()
     session.handleSignal({ type: 'native-descriptor', from: 'B', descriptor: desc(5) })
