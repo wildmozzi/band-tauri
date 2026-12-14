@@ -117,10 +117,12 @@ export function MetronomeSection({ isHost }: { isHost: boolean }) {
             label="클릭 소리 (나만)"
             side="top"
             align="end"
+            className={styles.soundPopup}
             trigger={(p) => <IconButton {...p} size="sm" icon="settings" aria-label="클릭 소리 (나만)" />}
           >
             {/* 내 클릭 소리·첫 박 강조(P2-31) — 각자 취향. 엔진이 합성하고 관람 방송·녹음에는 들어가지 않는다 */}
             <div className={styles.sound}>
+              <span className={styles.clickLabel}>클릭 소리</span>
               <Select
                 label="클릭 소리"
                 size="sm"
