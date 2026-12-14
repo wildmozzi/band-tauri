@@ -1,0 +1,417 @@
+{
+  "engineMaxFrames": 30240000,
+  "fixtures": [
+    {
+      "channels": 2,
+      "file": "ok/synthetic-base.ogg",
+      "frames": 18500,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/end-trim-none.ogg",
+      "frames": 18888,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/end-trim-max.ogg",
+      "frames": 14089,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/empty-page-mid.ogg",
+      "frames": 18500,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/page-seq-arbitrary.ogg",
+      "frames": 18500,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/head-21-bytes.ogg",
+      "frames": 18500,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/single-audio-page.ogg",
+      "frames": 4000,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/packet-len-255-multiple.ogg",
+      "frames": 4488,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/synthetic-spanning.ogg",
+      "frames": 22628,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/zero-frames.ogg",
+      "frames": 0,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/limit-600_5s.ogg",
+      "frames": 28824000,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/long-600_6s.ogg",
+      "frames": 28828000,
+      "preSkip": 312,
+      "serverVerdict": "too-long",
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/app-stereo.ogg",
+      "frames": 192000,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/ffmpeg-stereo.ogg",
+      "frames": 192000,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 1,
+      "file": "ok/ffmpeg-mono.ogg",
+      "frames": 96000,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/app-spanning.ogg",
+      "frames": 96000,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/app-gain-minus6db.ogg",
+      "frames": 48000,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "file": "bad/empty.ogg",
+      "rule": "truncated",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/not-ogg-html.ogg",
+      "rule": "capture",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/not-ogg-mp3.ogg",
+      "rule": "capture",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/not-ogg-m3u8.ogg",
+      "rule": "capture",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/page-capture.ogg",
+      "rule": "capture",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/page-version.ogg",
+      "rule": "page-version",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/page-flags-reserved.ogg",
+      "rule": "page-flags",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/crc-body.ogg",
+      "rule": "crc",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/crc-header.ogg",
+      "rule": "crc",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/truncated-mid-page.ogg",
+      "rule": "truncated",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/truncated-page-header.ogg",
+      "rule": "truncated",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/no-eos-cut-last-page.ogg",
+      "rule": "no-eos",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/no-eos-flag.ogg",
+      "rule": "no-eos",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/trailing-garbage.ogg",
+      "rule": "trailing-bytes",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/page-after-eos.ogg",
+      "rule": "eos",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/eos-mid-stream.ogg",
+      "rule": "eos",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/serial-change.ogg",
+      "rule": "serial",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/second-stream.ogg",
+      "rule": "serial",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/bos-missing.ogg",
+      "rule": "bos",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/bos-late.ogg",
+      "rule": "bos",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/head-magic.ogg",
+      "rule": "opus-head",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/head-vorbis.ogg",
+      "rule": "opus-head",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/head-short.ogg",
+      "rule": "opus-head",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/head-version-2.ogg",
+      "rule": "opus-head",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/head-channels-0.ogg",
+      "rule": "channels",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/head-channels-3.ogg",
+      "rule": "channels",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/head-mapping-1.ogg",
+      "rule": "mapping",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/head-two-packets.ogg",
+      "rule": "opus-head",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/head-granule.ogg",
+      "rule": "header-granule",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/tags-missing.ogg",
+      "rule": "opus-tags",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/tags-magic.ogg",
+      "rule": "opus-tags",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/tags-with-audio.ogg",
+      "rule": "opus-tags",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/tags-granule.ogg",
+      "rule": "header-granule",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/headers-only.ogg",
+      "rule": "no-audio",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/headers-only-no-eos.ogg",
+      "rule": "no-eos",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/granule-plus-one.ogg",
+      "rule": "granule",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/granule-minus-one.ogg",
+      "rule": "granule",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/granule-start-offset.ogg",
+      "rule": "granule",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/granule-decreasing.ogg",
+      "rule": "granule",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/granule-none-with-packets.ogg",
+      "rule": "granule",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/granule-negative.ogg",
+      "rule": "granule",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/granule-on-page-without-packet-end.ogg",
+      "rule": "granule",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/page-lost.ogg",
+      "rule": "granule",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/page-duplicated.ogg",
+      "rule": "granule",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/end-overrun.ogg",
+      "rule": "granule",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/end-trim-whole-page.ogg",
+      "rule": "end-trim",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/end-before-pre-skip.ogg",
+      "rule": "pre-skip",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/eos-empty-page.ogg",
+      "rule": "end-trim",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/eos-empty-page-none.ogg",
+      "rule": "end-trim",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/dangling-packet.ogg",
+      "rule": "dangling-packet",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/continued-first-audio.ogg",
+      "rule": "continued",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/continued-stray.ogg",
+      "rule": "continued",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/continued-missing.ogg",
+      "rule": "continued",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/packet-empty.ogg",
+      "rule": "packet",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/packet-code3-no-count.ogg",
+      "rule": "packet",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/packet-code3-count-0.ogg",
+      "rule": "packet",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/packet-over-120ms.ogg",
+      "rule": "packet",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/too-long-631s.ogg",
+      "rule": "too-long",
+      "verdict": "too-long"
+    }
+  ],
+  "serverMaxFrames": 28824000,
+  "version": 1
+}

@@ -90,6 +90,8 @@ jobs:
               - 'relay/Cargo.toml'
               # 토큰 공용 벡터: band-engine net/relay.rs 시험이 include_str!로 읽는다(relay·server 시험도 같은 파일)
               - 'docs/overhaul/relay-token-vectors.json'
+              # 합주실 음원 Ogg 검사 fixture: band-dsp backing 시험이 읽는다(서버 올리기 검사기 시험도 같은 파일)
+              - 'fixtures/backing-ogg/**'
               - '.github/workflows/ci.yml'
             relay:
               - 'relay/**'
@@ -128,6 +130,8 @@ jobs:
               - 'docs/migrations/**'
               # test/relay-token.test.ts가 읽는다
               - 'docs/overhaul/relay-token-vectors.json'
+              # 합주실 음원 올리기 검사기 시험(S1)이 읽는다 — band-dsp와 같은 판정 표
+              - 'fixtures/backing-ogg/**'
               - 'package.json'
               - 'package-lock.json'
               - '.github/workflows/ci.yml'

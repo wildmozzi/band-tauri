@@ -5,6 +5,10 @@
 //!
 //! 대상: 엔진 패킷 헤더(`packet::Header::parse`)와, 인증을 통과한 **악의적 피어**가 보낼 수 있는 임의 헤더 필드·페이로드를
 //! 받는 지터 버퍼(`insert` → `pop`/`end_burst`, Opus·PCM 디코드·FEC·PLC 포함). 판정: panic 없음, 출력 유한, 끝남.
+//!
+//! 합주실 음원(P2-38)의 Ogg Opus 파서·디코더(다른 연주자가 만든 바이트를 받는다)의 퍼징은 `src/backing/tests.rs`의
+//! `fuzz_ogg_parser_and_decoder`(짧은 판)·`fuzz_ogg_parser_and_decoder_long`(같은 `BAND_FUZZ_LONG`·`BAND_FUZZ_ITERS`)이다.
+//! `backing` 모듈이 아직 크레이트 밖에 공개되지 않아(쓰는 쪽은 E2a) 통합 시험인 이 파일에서 부를 수 없다 — E2a가 공개하면 옮긴다.
 
 use band_dsp::codec::Encoder;
 use band_dsp::config::{CodecKind, HEADER_BYTES, MAX_PAYLOAD_BYTES, TAG_BYTES};

@@ -133,6 +133,8 @@ const DSP_NODES: &[(&str, u8)] = &[
     ("band_dsp::clock", 1),
     ("band_dsp::media_link", 1),
     ("band_dsp::types", 1),
+    // 합주실 음원(P2-38 E1a): Ogg 읽기·쓰기, 색인·granule 검사, 스템 디코더, 올리기 인코더. E2a가 쓰기 전까지 비공개 모듈이다.
+    ("band_dsp::backing", 1),
     // 크레이트 뿌리(`lib.rs` — 모듈 선언뿐)
     ("band_dsp", 1),
 ];
