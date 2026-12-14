@@ -44,7 +44,7 @@ const h = vi.hoisted(() => {
   }
 })
 
-vi.mock('../../auth', () => ({ useAuth: () => ({ user: null }) }))
+vi.mock('../../auth', () => ({ useAuth: () => ({ user: null }), isSigningOutHere: () => false }))
 vi.mock('../../settings', () => {
   const settings = { setEngineInUse: () => {}, issues: [], stopTest: async () => {}, config: {} }
   return {

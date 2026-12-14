@@ -12,7 +12,7 @@ vi.mock('../../auth', () => ({ useAuth: () => auth.value }))
 vi.mock('../../rooms', () => ({ recallRoomPassword: () => null }))
 
 /** roomHooks 대신: 작은 상태 + RoomProvider와 같은 뜻의 명령 */
-const s = vi.hoisted(() => ({ currentRoomId: null as string | null, roomJoined: false, mini: false, calls: [] as string[] }))
+const s = vi.hoisted(() => ({ currentRoomId: null as string | null, roomJoined: false, mini: false, calls: [] as string[], serverHasRoom: false }))
 vi.mock('../state/roomHooks', () => {
   const joinRoom = (id: string) => {
     s.calls.push(`join ${id}`)
@@ -26,11 +26,17 @@ vi.mock('../state/roomHooks', () => {
     s.roomJoined = false
     s.mini = false
   }
+  /** RoomProvider: join을 다시 보내 서버 답으로 정한다 — 여기서는 serverHasRoom이 그 답(room-state / room-not-found) */
+  const confirmRoomGone = (id: string) => {
+    if (s.currentRoomId !== id) return
+    s.calls.push(`confirm ${id}`)
+    if (!s.serverHasRoom) leaveRoom()
+  }
   const ensureSignaling = () => {}
   const enterMiniPlayerMode = () => { if (s.currentRoomId) s.mini = true }
   const clearMiniPlayerMode = () => { s.mini = false }
   return {
-    useRoomConnection: () => ({ signalStatus: 'connected', joinRoom, leaveRoom, ensureSignaling, roomJoined: s.roomJoined, currentRoomId: s.currentRoomId }),
+    useRoomConnection: () => ({ signalStatus: 'connected', joinRoom, leaveRoom, confirmRoomGone, ensureSignaling, roomJoined: s.roomJoined, currentRoomId: s.currentRoomId }),
     useMiniPlayer: () => ({ enterMiniPlayerMode, clearMiniPlayerMode }),
   }
 })
@@ -49,7 +55,7 @@ function mount(strict: boolean, id = 'r1', notFound = false) {
 beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => {})
   auth.value = { user: null, loading: false }
-  Object.assign(s, { currentRoomId: 'r1', roomJoined: true, mini: true, calls: [] }) // 미니 플레이어 상태에서 시작
+  Object.assign(s, { currentRoomId: 'r1', roomJoined: true, mini: true, calls: [], serverHasRoom: false }) // 미니 플레이어 상태에서 시작
 })
 afterEach(() => {
   cleanup()
@@ -119,13 +125,24 @@ describe.each([['일반', false], ['StrictMode', true]] as const)('useRoomPresen
     expect(navigate).toHaveBeenCalledWith('/', { replace: true })
   })
 
-  it('방이 없어졌으면 한 번 떠나고 미니 플레이어를 남기지 않는다', () => {
+  it('방이 없어졌다고 조회되면 서버에 묻고, 서버도 없다고 하면 한 번 떠나 미니 플레이어를 남기지 않는다', () => {
     const { rerender, unmount } = mount(strict)
     act(() => rerender({ id: 'r1', notFound: true }))
     rerender({ id: 'r1', notFound: true })
     unmount()
-    expect(s.calls).toEqual(['leave r1'])
+    expect(s.calls).toEqual(['confirm r1', 'leave r1'])
     expect(s.mini).toBe(false)
+  })
+
+  it('조회는 없다는데 서버가 방이 있다고 하면(P2-34 ①) 세션을 끝내지 않고 미니 플레이어로 남는다', () => {
+    s.serverHasRoom = true
+    const { rerender, unmount } = mount(strict)
+    act(() => rerender({ id: 'r1', notFound: true }))
+    unmount()
+    expect(s.calls.filter((c) => c.startsWith('leave'))).toEqual([])
+    expect(s.calls).toContain('confirm r1')
+    expect(s.currentRoomId).toBe('r1')
+    expect(s.mini).toBe(true)
   })
 
   it('열려던 다른 방이 없어진 방이어도 듣던 방은 한 번만 떠난다', () => {

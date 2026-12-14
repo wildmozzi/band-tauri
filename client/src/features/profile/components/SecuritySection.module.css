@@ -1,0 +1,46 @@
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: var(--ui-weight-bold);
+}
+
+/* 설명 · 버튼. 좁으면 버튼이 아래 줄로 간다 */
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.text {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.label {
+  margin: 0;
+  font-weight: var(--ui-weight-bold);
+}
+
+.hint {
+  margin: 2px 0 0;
+  color: var(--ui-text-sub);
+  overflow-wrap: anywhere;
+}
+
+.notice {
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-md);
+}
+
+.dialogText {
+  margin: 0;
+  line-height: 1.6;
+}

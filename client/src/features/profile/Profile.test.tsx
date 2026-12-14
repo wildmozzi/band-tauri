@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   save: vi.fn<(v: unknown) => Promise<void>>(),
   saving: false,
   upload: vi.fn<(f: File) => Promise<string>>(),
+  signOutOthers: vi.fn<() => Promise<void>>(async () => {}),
   change: (() => ({ status: 'off' })) as () => { status: 'off' } | { status: 'ready'; info: { currentPlan: string; currentEndsAt: string | null } },
 }))
 vi.mock('./avatarApi', async (orig) => ({ ...(await orig<typeof import('./avatarApi')>()), uploadAvatar: h.upload }))
@@ -20,6 +21,7 @@ vi.mock('../auth', () => ({
   useUpdateUserMetadataMutation: () => ({ mutate: vi.fn() }),
   profileApi: { refreshSession: async () => {} },
   profilePhotoOf: (user: { photo?: string }) => user.photo ?? '',
+  signOutOtherDevices: () => h.signOutOthers(),
 }))
 vi.mock('../payment', async () => ({
   ...(await vi.importActual<typeof import('../payment/planFeatures')>('../payment/planFeatures')),
@@ -68,6 +70,7 @@ beforeEach(() => {
   h.saving = false
   h.save.mockReset().mockResolvedValue()
   h.upload.mockReset().mockResolvedValue('https://api.example/me.webp')
+  h.signOutOthers.mockReset().mockResolvedValue()
   vi.spyOn(window, 'alert').mockImplementation(() => {})
 })
 afterEach(() => {
@@ -273,6 +276,42 @@ describe('내 정보', () => {
     type('닉네임', '다시 그리기')
     expect(button('저장 중...').disabled).toBe(true)
     expect(button('취소').disabled).toBe(true)
+  })
+})
+
+describe('보안: 다른 기기에서 모두 로그아웃 (P2-34 ④)', () => {
+  const security = () => screen.getByRole('region', { name: '보안' })
+  const dialog = () => screen.queryByRole('dialog', { name: '다른 기기에서 모두 로그아웃할까요?' })
+
+  it('확인 창을 거쳐서만 보내고, 성공하면 알린다 — 취소는 보내지 않는다', async () => {
+    show()
+    expect(security().textContent).toContain('최대 1시간')
+    fireEvent.click(within(security()).getByRole('button', { name: '다른 기기에서 로그아웃' }))
+    expect(dialog()).toBeTruthy()
+    fireEvent.click(within(dialog()!).getByRole('button', { name: '취소' }))
+    expect(dialog()).toBeNull()
+    expect(h.signOutOthers).not.toHaveBeenCalled()
+
+    fireEvent.click(within(security()).getByRole('button', { name: '다른 기기에서 로그아웃' }))
+    await act(async () => fireEvent.click(within(dialog()!).getByRole('button', { name: '모두 로그아웃' })))
+    expect(h.signOutOthers).toHaveBeenCalledTimes(1)
+    expect(dialog()).toBeNull()
+    expect(within(security()).getByRole('status').textContent).toContain('다른 기기에서 모두 로그아웃했습니다')
+  })
+
+  it('보내는 동안은 창이 닫히지 않고 버튼이 꺼진다, 실패하면 알린다', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let fail!: (e: Error) => void
+    h.signOutOthers.mockImplementationOnce(() => new Promise<void>((_, reject) => (fail = reject)))
+    show()
+    fireEvent.click(within(security()).getByRole('button', { name: '다른 기기에서 로그아웃' }))
+    await act(async () => fireEvent.click(within(dialog()!).getByRole('button', { name: '모두 로그아웃' })))
+    expect(within(dialog()!).getByRole<HTMLButtonElement>('button', { name: '로그아웃하는 중...' }).disabled).toBe(true)
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    expect(dialog()).toBeTruthy()
+    await act(async () => fail(new Error('boom')))
+    expect(dialog()).toBeNull()
+    expect(within(security()).getByRole('alert').textContent).toContain('다른 기기에서 로그아웃하지 못했습니다')
   })
 })
 

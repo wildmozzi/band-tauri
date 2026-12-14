@@ -3,7 +3,7 @@ import { BrowserRouter, useLocation, useRoutes } from 'react-router-dom'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { queryClient } from './queryClient'
 import { AuthProvider } from '../features/auth'
-import { RoomProvider, FloatingMiniPlayer } from '../features/room'
+import { RoomProvider, FloatingMiniPlayer, SessionEndedNotice } from '../features/room'
 import { AudioSettingsProvider, UpdateNotice } from '../features/settings'
 import { PremiumProvider, PremiumModal, usePremium } from '../features/payment'
 import { AppFrame } from './shell/AppFrame'
@@ -38,6 +38,8 @@ function AppContent() {
 
       {/* 미니 플레이어 - 합주실에서 다른 페이지로 이동했을 때 표시 */}
       <FloatingMiniPlayer />
+      {/* 로그인 만료·계정 전환으로 합주실에서 나왔다는 안내 (P2-34 ⑤) */}
+      <SessionEndedNotice />
 
       {/* 데스크톱 자동 업데이트 알림 (P2-1) */}
       <UpdateNotice />

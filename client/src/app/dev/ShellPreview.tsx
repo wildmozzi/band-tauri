@@ -25,6 +25,8 @@ const AUTH_STATES = ['ready', 'loading', 'error', 'success', 'info', 'unconfigur
 const PROFILE_TABS = ['info', 'follow', 'plan', 'theme', 'support'] as const
 const PLANS = ['free', 'standard', 'pro'] as const
 const BUSY = ['none', 'saving', 'uploading'] as const
+/** 프로필 보안 구역의 결과 안내(P2-34 ④) */
+const SECURITY = ['none', 'done', 'failed'] as const
 // 글 상세의 상태 — 값의 뜻은 features/community/dev/CommunityPreview.tsx
 const POST_STATES = ['ready', 'loading', 'error', 'comments-error', 'missing'] as const
 // 노래방의 상태 — 값의 뜻은 features/demo-karaoke/dev/KaraokePreview.tsx
@@ -95,7 +97,7 @@ export interface ShellPreviewProps {
  * ?create=waiting(기본) | fails — 방 만들기를 제출했을 때 기다리는 모습 / 실패한 모습(서버로 보내지 않는다)
  * ?auth=ready(기본) | loading | error | success | info | unconfigured | checking — 로그인 화면의 상태(checking은 로그인 확인 중 표시)
  * ?tab=info(기본) | follow | plan | theme | support, ?plan=free(기본) | standard | pro, ?busy=none(기본) | saving | uploading — 프로필의 탭·요금제·처리 중
- *   (busy는 글쓰기·수정의 처리 중에도 쓴다: saving = 저장 중, uploading = 이미지 올리는 중)
+ *   (busy는 글쓰기·수정의 처리 중에도 쓴다: saving = 저장 중, uploading = 이미지 올리는 중), ?security=none(기본) | done | failed — 내 정보 탭 보안 구역의 결과 안내
  * ?screen=audio-settings 또는 ?dialog=audio-settings — 오디오 설정 화면 / 머리글의 오디오 설정 창(엔진 없이 가짜 값)
  *   &audio=ready(기본) | web | loading | error | device-missing | testing | measuring | measured | unstable | in-room
  * ?update=up-to-date | available | ready | deferred | downloading | installing | error — 설정 화면의 앱 업데이트 절과, 화면 아래 앱 업데이트 알림
@@ -138,7 +140,7 @@ export function ShellPreview({ planBadge, home, homeMember, paymentPreview: Paym
           {screen === 'rooms' && <RoomListPreview list={list} signedIn={signedIn} />}
           {screen === 'create-room' && <CreateRoomPreview fails={pick(CREATE_RESULTS, 'create') === 'fails'} />}
           {screen === 'auth' && <AuthPreview state={pick(AUTH_STATES, 'auth')} />}
-          {screen === 'profile' && <ProfilePreview initialTab={pick(PROFILE_TABS, 'tab')} plan={pick(PLANS, 'plan')} busy={pick(BUSY, 'busy')} scheduled={pick(CHANGES, 'change') === 'scheduled'} />}
+          {screen === 'profile' && <ProfilePreview initialTab={pick(PROFILE_TABS, 'tab')} plan={pick(PLANS, 'plan')} busy={pick(BUSY, 'busy')} scheduled={pick(CHANGES, 'change') === 'scheduled'} security={pick(SECURITY, 'security')} />}
           {screen === 'audio-settings' && <AudioSettingsPreview state={audio} layout="page" update={update} />}
           {screen === 'community' && <CommunityListPreview list={list} />}
           {screen === 'post' && <PostDetailPreview state={pick(POST_STATES, 'post')} user={user} deleteOpen={dialog === 'delete-post'} />}

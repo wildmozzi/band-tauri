@@ -38,6 +38,17 @@ vi.mock('../../features/settings', () => ({
     ),
   }),
 }))
+// 로그아웃 확인(P2-34 ③): 내려받지 않은 녹음 수와 확인 창(가짜 — 진짜 창은 SignOutConfirm.test)
+const room = vi.hoisted(() => ({ undownloaded: 0 }))
+vi.mock('../../features/room', () => ({
+  useUndownloadedRecordingCount: () => room.undownloaded,
+  SignOutConfirm: ({ onConfirm, onCancel }: { onConfirm: () => void; onCancel: () => void }) => (
+    <div role="dialog" aria-label="로그아웃할까요?">
+      <button onClick={onCancel}>취소</button>
+      <button onClick={onConfirm}>그래도 로그아웃</button>
+    </div>
+  ),
+}))
 vi.mock('../../features/payment', () => ({ PlanStatus: ({ compact }: { compact?: boolean }) => <a href="/pricing">{compact ? '요금제 이름표' : '요금제 카드'}</a> }))
 
 function Where() {
@@ -53,6 +64,7 @@ const show = (hidden = false) =>
 const settingsDialog = () => screen.queryByRole('dialog', { name: '오디오 설정' })
 
 beforeEach(() => {
+  room.undownloaded = 0
   auth.user = null
   auth.signOut.mockClear()
   auth.preload.mockClear()
@@ -81,6 +93,35 @@ describe('Navigation', () => {
     expect(banner.getByRole('link', { name: '요금제 이름표' })).toBeTruthy()
     expect(banner.getByRole('link', { name: '프로필' }).querySelector('img')?.getAttribute('src')).toBe('https://img.example/alice.png')
     fireEvent.click(banner.getByRole('button', { name: '로그아웃' }))
+    expect(auth.signOut).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/'))
+  })
+
+  it('내려받지 않은 녹음이 있으면 로그아웃 전에 묻는다 (P2-34 ③)', async () => {
+    auth.user = { id: 'u1', email: 'alice@example.com', app_metadata: {} }
+    room.undownloaded = 2
+    show()
+    const banner = within(screen.getByRole('banner'))
+    fireEvent.click(banner.getByRole('button', { name: '로그아웃' }))
+    expect(auth.signOut).not.toHaveBeenCalled()
+    // 취소: 로그아웃하지 않고 창을 닫는다
+    fireEvent.click(within(screen.getByRole('dialog', { name: '로그아웃할까요?' })).getByRole('button', { name: '취소' }))
+    expect(screen.queryByRole('dialog', { name: '로그아웃할까요?' })).toBeNull()
+    expect(auth.signOut).not.toHaveBeenCalled()
+    // 그래도 로그아웃
+    fireEvent.click(banner.getByRole('button', { name: '로그아웃' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: '로그아웃할까요?' })).getByRole('button', { name: '그래도 로그아웃' }))
+    expect(auth.signOut).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog', { name: '로그아웃할까요?' })).toBeNull()
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/'))
+  })
+
+  it('내려받지 않은 녹음이 없으면(없거나 모두 내려받음) 묻지 않는다', async () => {
+    auth.user = { id: 'u1', email: 'alice@example.com', app_metadata: {} }
+    room.undownloaded = 0
+    show()
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '로그아웃' }))
+    expect(screen.queryByRole('dialog', { name: '로그아웃할까요?' })).toBeNull()
     expect(auth.signOut).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/'))
   })

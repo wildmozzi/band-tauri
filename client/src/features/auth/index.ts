@@ -1,7 +1,12 @@
 // features/auth 공개 API — 로그인 세션·로그인 화면·사용자 프로필 데이터(profiles 테이블). 다른 기능·app은 이 파일로만 import한다(docs/frontend-architecture.md).
+import { authApi } from './queries'
+
 export { AuthRoute } from './AuthRoute'
 export { authScreen, useAuthScreenPreload } from './lazyScreen'
 export { AuthProvider } from './AuthContext'
+export { isSigningOutHere } from './queries'
+/** 다른 기기에서 모두 로그아웃(이 기기는 유지 — P2-34 ④). 실패하면 throw */
+export const signOutOtherDevices = () => authApi.signOutOtherDevices()
 export {
   profileApi,
   useAudioSettingsQuery,

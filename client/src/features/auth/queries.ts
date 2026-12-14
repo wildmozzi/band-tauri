@@ -62,10 +62,35 @@ export const authApi = {
     if (error) throw error
   },
 
+  /**
+   * 로그아웃: 이 기기만(scope 'local', 사용자 결정 2026-12-14 — P2-34 ④). supabase-js 기본값은 'global'이라 전에는 모든 기기가 로그아웃됐다.
+   * 처리하는 동안(supabase가 SIGNED_OUT을 알리는 때 포함) isSigningOutHere()가 true다 — 합주실이 "로그인 만료" 안내와 구별한다
+   */
   async signOut(): Promise<void> {
-    const { error } = await requireClient().auth.signOut()
+    signingOutHere++
+    try {
+      const { error } = await requireClient().auth.signOut({ scope: 'local' })
+      if (error) throw error
+    } finally {
+      signingOutHere--
+    }
+  },
+
+  /**
+   * 다른 기기에서 모두 로그아웃(scope 'others'): 이 기기는 로그인을 유지한다. Supabase는 다른 기기의 갱신 토큰만 폐기하고
+   * 이미 발급된 접근 토큰(JWT)은 만료(최대 약 1시간)까지 유효하다 — 화면 문구가 이를 알린다(profile SecuritySection)
+   */
+  async signOutOtherDevices(): Promise<void> {
+    const { error } = await requireClient().auth.signOut({ scope: 'others' })
     if (error) throw error
   },
+}
+
+let signingOutHere = 0
+
+/** 이 탭에서 로그아웃을 처리하는 중인가 (그 사이 온 SIGNED_OUT은 사용자가 고른 로그아웃이다 — 만료·다른 탭이 아님) */
+export function isSigningOutHere(): boolean {
+  return signingOutHere > 0
 }
 
 /**

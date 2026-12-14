@@ -1,0 +1,29 @@
+/*
+ * 미니 플레이어 자리(오른쪽 아래)에 뜬다 — 세션이 끝나 미니 플레이어는 이미 없다. 모달(1000)보다 아래, 상단 내비게이션(100)보다 위.
+ * --ui-bottom-notice(화면 아래 업데이트 알림의 높이)만큼 위로 비킨다
+ */
+.wrap {
+  position: fixed;
+  z-index: 990;
+  right: 24px;
+  bottom: max(24px, var(--ui-bottom-notice, 0px));
+  box-sizing: border-box;
+  width: min(420px, calc(100vw - 48px));
+}
+
+.notice {
+  align-items: center;
+  padding: 10px 8px 10px 14px;
+  border: 1px solid var(--ui-edge);
+  border-radius: var(--ui-radius-lg);
+  box-shadow: var(--ui-shadow);
+}
+
+@media (max-width: 480px) {
+  .wrap {
+    right: 8px;
+    left: 8px;
+    bottom: max(8px, var(--ui-bottom-notice, 0px));
+    width: auto;
+  }
+}

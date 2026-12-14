@@ -6,6 +6,7 @@ import type { ProfileFormState } from '../useProfileForm'
 import { ComingSoon } from './ComingSoon'
 import { PlanSection, type PlanId } from './PlanSection'
 import { ProfileInfo } from './ProfileInfo'
+import { SecuritySection, type SecuritySectionProps } from './SecuritySection'
 import { ThemeSection, type ThemeChoice } from './ThemeSection'
 import styles from './ProfileView.module.css'
 
@@ -50,10 +51,12 @@ export interface ProfileViewProps {
   /** 요금제 탭의 구독 정보 아래에 놓는 구역(예약된 이용권) */
   planExtra?: ReactNode
   theme: ThemeChoice
+  /** '내 정보' 탭 아래의 보안 구역(다른 기기에서 모두 로그아웃) */
+  security: SecuritySectionProps
 }
 
 /** 프로필 화면의 모양: 제목 · 탭 · 고른 탭의 내용. 그리기만 한다 */
-export function ProfileView({ tab, onTabChange, email, form, plan, planEndsAt = null, planExtra, theme }: ProfileViewProps) {
+export function ProfileView({ tab, onTabChange, email, form, plan, planEndsAt = null, planExtra, theme, security }: ProfileViewProps) {
   const notice = COMING_SOON[tab]
 
   return (
@@ -63,7 +66,12 @@ export function ProfileView({ tab, onTabChange, email, form, plan, planEndsAt = 
         <Tabs touch idBase={TAB_IDS} label="프로필 설정" items={TABS} value={tab} onChange={onTabChange} className={styles.tabs} />
       </ScrollRow>
       <TabPanel idBase={TAB_IDS} tab={tab} focusable={notice != null}>
-        {tab === 'info' && <ProfileInfo email={email} form={form} />}
+        {tab === 'info' && (
+          <div className={styles.stack}>
+            <ProfileInfo email={email} form={form} />
+            <SecuritySection {...security} />
+          </div>
+        )}
         {tab === 'plan' && <PlanSection plan={plan} endsAt={planEndsAt} extra={planExtra} />}
         {tab === 'theme' && <ThemeSection {...theme} />}
         {notice && <ComingSoon title={TAB_LABEL[tab]}>{notice}</ComingSoon>}

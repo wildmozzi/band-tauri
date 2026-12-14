@@ -11,6 +11,7 @@ vi.mock('../features/auth', () => ({ AuthProvider: ({ children }: Children) => <
 vi.mock('../features/room', () => ({
   RoomProvider: ({ children }: Children) => <>{children}</>,
   FloatingMiniPlayer: () => <div role="region" aria-label="미니 플레이어" />,
+  SessionEndedNotice: () => null,
 }))
 vi.mock('../features/settings', () => ({
   AudioSettingsProvider: ({ children }: Children) => <>{children}</>,

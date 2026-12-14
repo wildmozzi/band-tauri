@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isApiUrlConfigured } from '../../shared/lib/apiUrl'
-import { paymentApi } from './paymentApi'
+import * as subscriptionApi from './subscriptionApi'
 import { isUserPlan, type UserPlan } from './plans'
 
 const cacheKey = (userId: string) => `userPlan_${userId}`
@@ -72,7 +72,7 @@ export function useUserPlan(userId: string | null): UserPlanState {
   /** 서버에 요금제를 묻고 결과를 반영한다. 더 새로운 요청에 밀렸으면 아무것도 하지 않는다(undefined) */
   const ask = useCallback(async (forUserId: string, request: number): Promise<UserPlan | null | undefined> => {
     // 결제 서버가 설정되지 않았으면 묻지 못한다
-    const result = await (isApiUrlConfigured() ? paymentApi.getUserSubscription() : null)
+    const result = await (isApiUrlConfigured() ? subscriptionApi.getUserSubscription() : null)
     if (latestRequest.current !== request) return undefined
     const plan = result?.success && result.user ? result.user.planType : null
     setRead({ userId: forUserId, plan })
@@ -101,7 +101,7 @@ export function useUserPlan(userId: string | null): UserPlanState {
     if (!userId) return { outcome: 'rejected', error: '로그인이 필요합니다.' }
     // 먼저 보낸 조회의 답(해지 전 요금제)이 늦게 와도 버려지게 번호를 올린다
     const request = ++latestRequest.current
-    const result = await paymentApi.downgradeToFree()
+    const result = await subscriptionApi.downgradeToFree()
     if (!result.success) return { outcome: 'rejected', error: result.error }
     // 해지 응답의 요금제 값은 믿지 않는다(서버가 실제 구독 상태와 무관하게 답한다) — 지금 요금제를 다시 묻는다
     const plan = await ask(userId, request)

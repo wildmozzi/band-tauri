@@ -14,6 +14,7 @@ export {
 } from './queries'
 export {
   describeJoinError,
+  forgetAllRoomPasswords,
   forgetRoomPassword,
   inviteLink,
   joinErrorFromSignal,

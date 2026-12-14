@@ -1,0 +1,9 @@
+.text {
+  margin: 0;
+  color: var(--ui-text);
+  line-height: 1.5;
+}
+
+.list {
+  margin-top: 12px;
+}

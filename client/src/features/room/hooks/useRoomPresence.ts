@@ -11,11 +11,12 @@ import type { DetailRoom } from '../roomDetailModel'
  * - 페이지를 떠나면: 입장 완료 전이면 퇴장, 입장했으면 미니 플레이어로 전환
  * - 이 화면이 떠 있는 동안 미니 플레이어는 없다: 그리기 전(layout effect)에 끈다
  * - 로그아웃·계정 전환(다른 탭 포함)이면 세션은 이미 끝났으므로(useSignaling onIdentityLost) 홈으로 나간다
- * - 방이 없어졌으면(notFound — 화면은 목록으로 이동): 퇴장. 돌아갈 화면이 없는 세션을 미니 플레이어로 남기지 않는다
+ * - 방이 없어졌다고 조회되면(notFound — 화면은 목록으로 이동): 서버에 다시 물어(confirmRoomGone — join) 없다고 하면 퇴장한다.
+ *   돌아갈 화면이 없는 세션을 미니 플레이어로 남기지 않되, 조회만 보고 살아 있는 합주를 끊지 않는다(P2-34 ①)
  */
 export function useRoomPresence(roomId: string | undefined, room: DetailRoom | null, notFound = false) {
   const { user, loading: authLoading } = useAuth()
-  const { signalStatus, joinRoom, roomJoined, leaveRoom, ensureSignaling, currentRoomId: contextRoomId } = useRoomConnection()
+  const { signalStatus, joinRoom, roomJoined, leaveRoom, confirmRoomGone, ensureSignaling, currentRoomId: contextRoomId } = useRoomConnection()
   const { enterMiniPlayerMode, clearMiniPlayerMode } = useMiniPlayer()
   const navigate = useNavigate()
   const hasJoinedRef = useRef(false)
@@ -76,10 +77,10 @@ export function useRoomPresence(roomId: string | undefined, room: DetailRoom | n
     }
   }, [room, roomId, signalStatus, authLoading, user, joinRoom, leaveRoom, ensureSignaling, contextRoomId])
 
-  // 방이 없어졌다(삭제): 서버는 방 안 연결에 알리지 않으므로 여기서 떠난다
+  // 방이 없어졌다고 조회됨(삭제): 서버는 방 안 연결에 알리지 않으므로 여기서 서버에 다시 묻고, 서버도 없다고 하면 떠난다
   useEffect(() => {
-    if (notFound && roomId && contextRoomId === roomId) leaveRoom()
-  }, [notFound, roomId, contextRoomId, leaveRoom])
+    if (notFound && roomId && contextRoomId === roomId) confirmRoomGone(roomId)
+  }, [notFound, roomId, contextRoomId, confirmRoomGone])
 
   // 함수들을 ref로 저장 (의존성 문제 방지)
   const leaveRoomRef = useRef(leaveRoom)

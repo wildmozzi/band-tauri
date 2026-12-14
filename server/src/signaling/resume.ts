@@ -147,6 +147,17 @@ function finalizeSuspended(svc: ResumeSvc, c: Client) {
 const INTENTIONAL_CLOSE_CODES = new Set([1000, 1001])
 
 /**
+ * 인증 사용자의 정상 닫힘(1000)은 leave로 본다(P2-34 ⑥): 유예하지 않고 바로 퇴장시킨다. 클라이언트가 1000으로 닫는 곳은
+ * 페이지 내림(pagehide, bfcache 보관 제외)·로그아웃(signed-out — leave를 먼저 보냄)·Provider 정리(앱 종료)뿐이고, 셋 다 재개를
+ * 요청하지 않는다(재개 clientId는 페이지 메모리에만 있다 — useSignaling lastClientIdRef). 재개가 필요한 끊김은 1000이 아니다:
+ * 망 끊김 1006, 수신 없음 4000, 서버가 끊은 토큰 만료 4001, 코드 없는 close 1005. leave가 처리되기 전에 1000으로 닫혀도
+ * 30초 동안 자리·연주자 수가 남던 것을 막는다.
+ * 1001(going away)은 인증 사용자에게는 유예를 유지한다: 브라우저가 스스로 보내는 값이라 bfcache 진입 같은, 돌아와 재개할 수 있는
+ * 경우와 구별하지 못한다(익명은 재개 토큰이 새 페이지에 없으니 1001도 유예하지 않는다 — #228 리뷰 M-1).
+ */
+const CLEAN_CLOSE_CODE = 1000
+
+/**
  * 끊긴 연결의 유예시간(ms). 0이면 유예하지 않는다.
  * 인증 사용자는 resumeGraceMs. 익명(P2-18c)은 재개 토큰을 받은 연결만 anonResumeGraceMs, 익명 유예 상한(전체·IP별) 안에서.
  * 익명이 일부러 닫았으면(1000/1001 — 새로고침·탭 닫기) 유예하지 않는다(#228 리뷰 M-1): 새 페이지는 재개를 요청하지 않으므로
@@ -154,7 +165,7 @@ const INTENTIONAL_CLOSE_CODES = new Set([1000, 1001])
  */
 function graceFor(svc: ResumeSvc, c: Client, closeCode: number | undefined): number {
   const { limits } = svc
-  if (isAuthenticated(c)) return limits.resumeGraceMs
+  if (isAuthenticated(c)) return closeCode === CLEAN_CLOSE_CODE ? 0 : limits.resumeGraceMs
   if (c.auth.state !== 'anonymous' || c.auth.userId || !c.resume.anonTokenHash || limits.anonResumeGraceMs <= 0) return 0
   if (closeCode !== undefined && INTENTIONAL_CLOSE_CODES.has(closeCode)) return 0
   const n = svc.resume.suspendedAnonymous(c.conn.ip)
@@ -168,7 +179,7 @@ function graceFor(svc: ResumeSvc, c: Client, closeCode: number | undefined): num
 /**
  * 소켓 닫힘(close 핸들러): 인증된 사용자(또는 재개 토큰을 받은 익명 관람자, P2-18c)가 방 안에서 끊겼으면
  * 유예시간 동안 상태를 유지한다(참가자에게 leave 안 보냄). 유예에 들어갔으면 true — 호출부는 퇴장 처리를 하지 않는다.
- * closeCode: 소켓 닫힘 코드(익명은 1000/1001이면 유예하지 않는다).
+ * closeCode: 소켓 닫힘 코드(인증 사용자는 1000, 익명은 1000/1001이면 유예하지 않는다).
  */
 export function suspendOnClose(svc: ResumeSvc, client: Client, closeCode?: number): boolean {
   const { hasRoom } = svc.registry
@@ -212,6 +223,7 @@ export function attachSession(ctx: Ctx<ResumeSvc>, old: Client): Client {
   old.conn.chatBucket = temp.conn.chatBucket
   old.conn.joinBucket = temp.conn.joinBucket
   old.conn.authBucket = temp.conn.authBucket
+  old.conn.leaveOwed = temp.conn.leaveOwed
   old.conn.dropped = 0
 
   removeClient(temp.id)

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { useSearchParams } from 'react-router-dom'
-import { useRequireAuth } from '../auth'
+import { signOutOtherDevices, useRequireAuth } from '../auth'
 import { usePremium } from '../payment'
 import { ScheduledPass, usePlanChange } from '../payment/account'
 import { useTheme } from '../../shared/lib/useTheme'
@@ -40,6 +40,7 @@ function ProfileContent({ user }: { user: User }) {
       planEndsAt={change.status === 'ready' && change.info.currentPlan === userPlan ? change.info.currentEndsAt : null}
       planExtra={<ScheduledPass userId={planUserId} plan={userPlan} />}
       theme={{ preference, onChange: setPreference }}
+      security={{ onSignOutOthers: signOutOtherDevices }}
     />
   )
 }

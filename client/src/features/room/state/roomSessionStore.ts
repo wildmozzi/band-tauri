@@ -84,6 +84,11 @@ export interface LocalSlice {
   broadcastViewerCount: number
   /** 서버가 내 채팅을 chat-login-required로 거절했다(익명 연결, P2-14c) — 입력창 대신 로그인 안내. room-state(재입장·재연결)에서 풀린다 */
   chatLoginRequired: boolean
+  /**
+   * 로그인이 없어지거나 바뀌어 방에서 나왔다(P2-34 ⑤) — 화면 아래 안내(SessionEndedNotice). 이 탭에서 고른 로그아웃이면 켜지 않는다.
+   * 닫거나 다른 방에 들어가면 null
+   */
+  sessionEnded: 'signed-out' | 'switched' | null
 }
 
 export interface RoomState {
@@ -177,6 +182,7 @@ export function initialRoomState(over: Partial<RoomState> = {}): RoomState {
       metronomeMuted: false,
       broadcastViewerCount: 0,
       chatLoginRequired: false,
+      sessionEnded: null,
     },
     miniPlayer: { active: false },
     ...over,

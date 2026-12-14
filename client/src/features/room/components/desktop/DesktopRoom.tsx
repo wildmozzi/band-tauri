@@ -56,7 +56,7 @@ export function DesktopRoom({
   const { isPerforming, myInstrument, peerInstruments } = useRoomPerform()
   const { resumeAllAudioContexts } = useRoomMixer()
   const { requestInstrumentChange } = useRoomRequests()
-  const { recordings, deleteRecording } = useRoomRecordings()
+  const { recordings, deleteRecording, markRecordingDownloaded } = useRoomRecordings()
   const settings = useRoomSettingsForm(room, room.id, user?.id, isHost)
   const { handleSyncParticipants, handleDeleteRoom } = useRoomHostActions({ roomId: room.id, userId: user?.id, isHost, peerCount: peers.length, leaveRoom })
   const perform = usePerformControls(room.id, room.free_join, isHost)
@@ -173,7 +173,7 @@ export function DesktopRoom({
           onClose={closeDialog}
         />
       )}
-      {dialog === 'recordings' && <RecordingsModal recordings={recordings} onDelete={deleteRecording} onClose={closeDialog} />}
+      {dialog === 'recordings' && <RecordingsModal recordings={recordings} onDelete={deleteRecording} onDownloaded={markRecordingDownloaded} onClose={closeDialog} />}
     </div>
   )
 }

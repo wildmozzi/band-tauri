@@ -35,7 +35,20 @@ const SCHEDULED = { id: 'preview-scheduled', planType: 'standard' as const, star
  * 탭과 입력은 실제처럼 움직이고, 저장과 사진 변경은 서버로 가지 않는다(저장은 고치기를 끝내기만 한다).
  * 테마 고르기도 이 미리보기 안의 값만 바꾼다 — 미리보기의 테마는 주소의 ?theme=이 정한다
  */
-export function ProfilePreview({ initialTab, plan, busy, scheduled = false }: { initialTab: ProfileTab; plan: PlanId; busy: PreviewBusy; scheduled?: boolean }) {
+export function ProfilePreview({
+  initialTab,
+  plan,
+  busy,
+  scheduled = false,
+  security = 'none',
+}: {
+  initialTab: ProfileTab
+  plan: PlanId
+  busy: PreviewBusy
+  scheduled?: boolean
+  /** 보안 구역의 결과 안내 */
+  security?: 'none' | 'done' | 'failed'
+}) {
   const paid = plan !== null && plan !== 'free'
   const [tab, setTab] = useState(initialTab)
   const form = useProfileForm(USER)
@@ -51,6 +64,8 @@ export function ProfilePreview({ initialTab, plan, busy, scheduled = false }: { 
         paid && scheduled ? <ScheduledPassView pass={SCHEDULED} cancel={null} cancelled={false} onAskCancel={nothing} onConfirmCancel={nothing} onCloseCancel={nothing} /> : null
       }
       theme={{ preference, onChange: setPreference }}
+      // 다른 기기 로그아웃은 서버로 가지 않는다: 늘 성공한 것으로 보인다
+      security={{ onSignOutOthers: async () => {}, initialResult: security === 'none' ? null : security }}
       form={{
         ...form,
         isEditing: form.isEditing || busy === 'saving',

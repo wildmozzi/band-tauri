@@ -172,6 +172,11 @@ export interface Client {
     chatBucket: TokenBucket
     joinBucket: TokenBucket
     authBucket: TokenBucket
+    /**
+     * 속도 제한을 통과한 join 뒤 아직 leave가 오지 않았다(P2-34 ②). leave는 입장/퇴장 버킷을 쓰지 않고, 방 안이거나 이 값이 켜져 있으면
+     * 일반 버킷이 비어도 버리지 않는다 — 버려진 leave는 유령 자리를 남긴다. join 하나에 공짜 leave 하나라 leave만 쏟아 막힘을 피하지 못한다
+     */
+    leaveOwed: boolean
     dropped: number
     lastRateLimitNotice: number
   }

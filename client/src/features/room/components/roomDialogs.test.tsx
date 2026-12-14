@@ -137,6 +137,15 @@ describe('RecordingsModal', () => {
     fireEvent.click(button('닫기'))
     expect(onClose).toHaveBeenCalledTimes(1)
   })
+  it('내려받기를 누르면 그 녹음을 알리고, 내려받은 녹음에는 표시가 붙는다 (P2-34 ③)', () => {
+    const onDownloaded = vi.fn()
+    render(<RecordingsModal recordings={[RECORDINGS[0], { ...RECORDINGS[1], downloaded: true }]} onDelete={onDelete} onDownloaded={onDownloaded} onClose={onClose} />)
+    const [first, second] = screen.getAllByRole('listitem')
+    expect(first.textContent).not.toContain('내려받음')
+    expect(second.textContent).toContain('내려받음')
+    fireEvent.click(button('21:30 녹음 내려받기'))
+    expect(onDownloaded).toHaveBeenCalledWith('r1')
+  })
 })
 
 describe('InstrumentSelectModal · InstrumentChangeModal', () => {
