@@ -9,6 +9,11 @@
 
 #![warn(unreachable_pub)]
 
+// 음원 함께 재생(P2-38). E1b까지는 밖(`band-engine`)에서 쓰는 곳이 없어 비공개 모듈이고 항목은 `pub(crate)`다 — 공개 표면
+// 래칫(`band-engine/tests/architecture.rs`)이 밖에서 안 쓰는 `pub`을 받지 않는다. E2a가 쓰기 시작하면 `pub mod`로 올리고
+// 쓰는 항목만 `pub`으로 바꾼 뒤 아래 `allow`를 지운다.
+#[cfg_attr(not(test), allow(dead_code))]
+mod backing;
 pub mod clock;
 pub mod codec;
 pub mod config;

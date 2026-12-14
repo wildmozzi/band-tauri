@@ -133,6 +133,8 @@ const DSP_NODES: &[(&str, u8)] = &[
     ("band_dsp::clock", 1),
     ("band_dsp::media_link", 1),
     ("band_dsp::types", 1),
+    // 음원 함께 재생(P2-38): 가변 비율 리샘플러·기울기 보정 시간축·계획 계산. 스레드·I/O·시계 없음.
+    ("band_dsp::backing", 1),
     // 크레이트 뿌리(`lib.rs` — 모듈 선언뿐)
     ("band_dsp", 1),
 ];
