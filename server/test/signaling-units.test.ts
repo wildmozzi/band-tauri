@@ -68,6 +68,7 @@ function fakeClient(id: string, over: FakeOver = {}): Client {
       chatBucket: new TokenBucket(1, 1),
       joinBucket: new TokenBucket(1, 1),
       authBucket: new TokenBucket(1, 1),
+      leaveOwed: false,
       dropped: 0,
       lastRateLimitNotice: 0,
     },

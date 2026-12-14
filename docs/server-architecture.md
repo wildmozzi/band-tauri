@@ -139,7 +139,7 @@ server/src/signaling/
 // signaling/types.ts (S4-3, 설계대로)
 interface Client {
   id: string
-  conn:    { ws, ip, chain, pending, isAlive, msgBucket, relayBucket, chatBucket, joinBucket, dropped, lastRateLimitNotice }  // connection(조립부)
+  conn:    { ws, ip, chain, pending, isAlive, msgBucket, relayBucket, chatBucket, joinBucket, leaveOwed, dropped, lastRateLimitNotice }  // connection(조립부)
   auth:    { state, userId, tokenExp, expiryTimer }                                                              // auth
   resume:  { timer, pendingMetronomeStop, pendingDemoted, anonTokenHash }                                                       // resume (pendingDemoted: P2-9, requests가 켬)
   member:  { roomId, nickname, isHost }                                                                          // membership (isHost는 roomMeta.checkHost도 갱신)
@@ -275,7 +275,7 @@ authenticated ─(같은 사용자 재인증)→ authenticated(만료 연장)
 anonymous ─(방 밖에서 재인증 성공)→ authenticated          ※ 방 안에서는 승격하지 않음
 authenticated ─(토큰 만료 + 60초)→ 4001 종료
 
-소켓 닫힘 ─┬─ 인증됨 + 방 안 + resumeGraceMs>0 → suspended ─┬─ 30초 내 같은 userId가 resumeClientId로 auth → 재개(같은 clientId)
+소켓 닫힘 ─┬─ 인증됨 + 방 안 + 닫힘 코드 1000 아님 + resumeGraceMs>0 → suspended   ※ 1000은 leave(P2-34 ⑥) ─┬─ 30초 내 같은 userId가 resumeClientId로 auth → 재개(같은 clientId)
            │                                                └─ 만료 → leave(close) → 삭제
            ├─ 익명 + 방 안 + 재개 토큰 발급됨 + 닫힘 코드 1000/1001 아님 + anonResumeGraceMs>0 + 익명 유예 상한 안 → suspended   ※ P2-18c
            │      └─ 30초 내 토큰 없는 auth { resumeClientId, resumeToken, resumeRoomId }가 맞음 → 재개(같은 clientId, 여전히 익명)
@@ -286,6 +286,10 @@ authenticated ─(토큰 만료 + 60초)→ 4001 종료
 ```
 
 **재개 대상 판정**(`resume.find` → 없으면 `resume.findLive`, auth가 부른다): ① `suspended`에 있고 `userId`가 같음, 또는 ② (P1-16) `suspended`에 없지만 `clients`에 살아 있고 인증됨(`auth.state === 'authenticated'`)이며 `userId`가 같고 이 연결 자신이 아님. 둘 다 `userId`는 이번 auth의 JWT 검증 값과 비교한다 — 다른 사용자 토큰·토큰 없음은 재개하지 못하고 옛 연결은 그대로 둔다. 붙이는 경로는 같다(`attachSession` → 인증 필드·만료 타이머 → `announceResumed`). ②일 때 `attachSession`이 `conn.ws`를 새 소켓으로 바꾼 뒤 옛 소켓을 `terminate`한다. 조립부는 `client.conn.ws !== 이 소켓`을 "넘어감"으로 보고, 옛 소켓의 close에서 만료 타이머 정리·유예·퇴장을 건너뛰고, 옛 연결 체인에 남은 메시지는 처리하지 않는다. 같은 방 참가자에게는 participant-left/joined가 가지 않는다(유예 재개와 같음). 테스트: `ws-resume-live.test.ts`. 토큰 검증(`verifyAuth`)을 기다리는 사이 그 연결이 닫혔으면 재개하지 않는다 — 닫힌 소켓에 붙이면 유예에서 빠진 옛 Client를 아무도 정리하지 않는다(PR #268, `ws-logout.test.ts`). 로그아웃은 서버 메시지가 따로 없다: 연결의 신원은 바뀌지 않으므로 클라이언트가 `leave`를 보내고 1000으로 닫은 뒤 재개 없이 익명으로 새로 연결한다(`useSignaling` onIdentityLost).
+
+**인증된 연결의 정상 닫힘(1000)은 leave다**(P2-34 ⑥, `resume.graceFor`): 유예하지 않고 바로 `handleLeave(close)`한다. 결정 근거 — 재개 설계가 유예를 쓰는 끊김은 망 끊김(1006), 클라이언트의 수신 없음 판정(4000), 서버가 끊은 토큰 만료(4001), 코드 없는 닫힘(1005)이다. 앱이 1000으로 닫는 곳은 페이지 내림(`pagehide`, bfcache 보관 제외)·로그아웃(`signed-out`, leave를 먼저 보냄)·Provider 정리(앱 종료) 셋뿐이고, 셋 다 재개를 요청하지 않는다 — 재개 clientId(`lastClientIdRef`)는 페이지 메모리에만 있다. 그래서 1000 뒤 유예는 leave가 처리되기 전에 닫혔을 때 30초 유령 자리·연주자 수만 남겼다. **1001(going away)은 인증 사용자에게 유예를 유지한다**: 브라우저가 스스로 보내는 값이라 bfcache 진입처럼 돌아와 재개할 수 있는 경우와 구별하지 못한다(익명은 재개 토큰이 새 페이지에 없어 1001도 유예하지 않는다 — #228 리뷰 M-1). 테스트: `ws-leave-cleanup.test.ts`.
+
+**leave는 입장/퇴장 속도 제한을 받지 않는다**(P2-34 ②, 조립부 `allowLeave`): 버려진 leave는 연결이 살아 있는 동안 유령 자리를 남기고, 클라이언트는 이미 나간 것으로 보므로 다시 보내지 않는다. leave는 `joinBucket`을 쓰지 않고, 방 안이거나 속도 제한을 통과한 join 뒤 첫 leave(`conn.leaveOwed` — 체인에 줄 선 join이 아직 처리 전이면 roomId가 없다)는 일반 버킷이 비어도 받는다. 그 밖의 leave(방 밖에서 거듭 보냄)는 일반 버킷을 따라, leave만 쏟아 막힘을 피하지 못한다(공짜 leave는 통과한 join마다 하나, 방 안의 몫은 처리 대기 상한 `MAX_PENDING_MESSAGES`가 묶는다).
 
 **익명 관람자 재개**(P2-18c, `resume.findAnon`, auth가 JWT 검증이 없거나 실패해 익명으로 정한 뒤 부른다): 익명에는 신원(JWT)이 없고 clientId는 같은 방 참가자에게 공개(`oderId`)되므로, 서버가 익명 `auth-result`(타임아웃 경로 포함)에 싣는 **재개 토큰**을 신원 대신 쓴다. 토큰은 무작위 256비트(base64url 43자)이고 서버는 SHA-256만 `Client.resume.anonTokenHash`에 둔다. 익명 `auth-result`를 보낼 때마다 새로 만든다 — 재개 성공도 새 토큰을 보내므로 **쓴 토큰은 다시 쓸 수 없다**. 재개 조건: 이번 auth가 익명이고(유효한 JWT가 있으면 이 경로를 타지 않는다), `resumeClientId`의 Client가 익명이며 `resumeRoomId`가 그 Client의 방과 같고, 유예 중이거나(①) 이 연결 자신이 아닌 살아 있는 연결이며(② P1-16과 같음), 토큰 해시가 상수 시간 비교로 맞을 때. 틀린 토큰은 토큰을 무효로 하지 않는다(clientId를 아는 사람이 일부러 틀려 남의 재개를 막지 못하게 — 256비트라 추측은 불가능). 재개 뒤에도 익명이라 연주·참여 요청·방장 권한은 그대로 없다(`login-required`). 유예 자원 상한: 익명 유예는 `anonResumeGraceMs`(30초, 로그인과 같음 — 클라이언트 재연결 예산 35초에 맞춤) 동안이고, 유예 중인 익명이 서버 전체 `maxSuspendedAnonymous`(100) 또는 같은 IP(/64) `maxSuspendedAnonymousPerIp`(4) 이상이면 유예 없이 바로 퇴장한다. 유예 중인 익명도 방의 익명 자리(`maxAnonymousPerRoom` 10, `maxAnonymousPerIpPerRoom` 2)를 그대로 차지한다(1.2-7). **유령 자리 방지**(#228 리뷰 M-1): 새로고침·탭 닫기·새 탭은 재개를 요청하지 않는다(새 페이지에는 관람 수신 연결이 없어, 재개되면 연주자 앱이 다시 offer하지 않으므로 새 clientId가 낫다). 그래서 ① 익명이 일부러 닫은 연결(닫힘 코드 1000 — 앱이 `pagehide`에서 닫음, 1001 — 브라우저가 페이지를 내리며 닫음)은 유예하지 않는다(망 끊김은 1006, 수신 없음 판정은 4000이라 유예된다). ② 그래도 남은 유령(닫힘 프레임 없이 사라진 페이지 등)이 같은 IP(/64)의 새 익명 입장을 정원·익명 상한으로 막으면, `passCapacity`가 그 방에서 같은 IP로 가장 먼저 유예된 익명부터 최종 퇴장시키고(`resume.oldestSuspendedAnonymous` → 유예 만료와 같은 처리) 다시 센다(동기 구간 안). 다른 IP의 유예는 건드리지 않는다. 대가: 같은 NAT의 다른 사람이 들어올 때 끊겨 있던 익명은 재개 대신 새 clientId가 될 수 있다. **토큰은 IP에 묶지 않는다** — 와이파이↔LTE 전환 같은 망 변경 뒤 재개가 이 기능의 목적이다(#228 리뷰 L-2). 클라이언트는 토큰을 페이지 메모리에만 둔다. 테스트: `ws-resume-anon.test.ts`.
 

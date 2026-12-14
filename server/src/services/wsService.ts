@@ -247,6 +247,7 @@ export function initializeWebSocket(
           chatBucket: new TokenBucket(limits.chatBurst, limits.chatPerSec),
           joinBucket: new TokenBucket(limits.joinBurst, limits.joinPerSec),
           authBucket: new TokenBucket(limits.authBurst, limits.authPerSec),
+          leaveOwed: false,
           dropped: 0,
           lastRateLimitNotice: 0,
         },
@@ -277,12 +278,31 @@ export function initializeWebSocket(
     /** 메시지 rate limit (M3). 통과하면 true */
     const allowMessage = (msg: Msg): boolean => {
       const client = ctx.client
+      if (msg.type === 'leave') return allowLeave()
       // 관람 중계는 일반 버킷 대신 중계 버킷(방송 담당은 방 인원에 비례) — 쌍별·대상별 전달 한도는 viewerRelay에서 그대로
       let ok = RELAY_MESSAGE_TYPES.has(msg.type) ? takeRelayMessage(client, registry, limits) : client.conn.msgBucket.take()
       if (ok && msg.type === 'chat') ok = client.conn.chatBucket.take()
-      if (ok && (msg.type === 'join' || msg.type === 'leave')) ok = client.conn.joinBucket.take()
+      if (ok && msg.type === 'join') {
+        ok = client.conn.joinBucket.take()
+        if (ok) client.conn.leaveOwed = true
+      }
       if (ok) return true
       noteDropped(msg.type)
+      return false
+    }
+
+    /**
+     * leave는 입장/퇴장 버킷을 쓰지 않는다(P2-34 ②): 버려진 leave는 방에 유령 자리를 남기고(유예도 없이 연결이 살아 있는 동안 계속),
+     * 클라이언트는 이미 나간 것으로 보므로 다시 보내지 않는다. 방 안이거나 통과한 join 뒤 첫 leave(아직 처리 전인 join 포함 —
+     * 체인에 줄 서 있으면 roomId가 아직 없다)는 일반 버킷이 비어도 받는다. 그 밖의 leave(방 밖에서 거듭 보냄)는 일반 버킷을 따른다
+     */
+    const allowLeave = (): boolean => {
+      const client = ctx.client
+      const owed = !!client.member.roomId || client.conn.leaveOwed
+      client.conn.leaveOwed = false
+      const ok = client.conn.msgBucket.take()
+      if (ok || owed) return true
+      noteDropped('leave')
       return false
     }
 
