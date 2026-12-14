@@ -6,6 +6,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo } from 'react'
 import { isNativeApp, type EngineStats, type PeerStats } from '../../../native/engineApi'
 import type { FirstAudioSummary } from '../../../native/firstAudio'
+import type { HostMetronomeTicket } from '../../../native/performSession'
 import type { RoomSessionStore, RoomSnapshot } from './roomSessionStore'
 import { selectReconnectBanner } from './reconnectBanner'
 import { useRoomSelector } from './useRoomSelector'
@@ -45,6 +46,8 @@ export interface RoomActions {
   /** 방장: 시작(또는 BPM·박자 변경)·정지. 엔진이 돌 때만 */
   /** `bars`(P2-29)를 주면 그 마디만 울리고 멈춘다(없으면 계속) */
   setHostMetronome: (running: boolean, bpm: number, beatsPerBar: number, bars?: number | null) => Promise<boolean>
+  /** setHostMetronome과 같고 켠 계획의 번호·명령 뒤 지난 시간을 돌려준다(실패면 null) — 녹음 카운트인이 쓴다 */
+  setHostMetronomePlan: (running: boolean, bpm: number, beatsPerBar: number, bars?: number | null) => Promise<HostMetronomeTicket | null>
   /** 내 클릭 볼륨(0..1)·뮤트 — 내 귀에만, 방송·녹음에는 클릭이 없다 */
   setMetronomeVolume: (volume: number, muted: boolean) => void
 
@@ -126,6 +129,10 @@ const selectMetronome = (s: RoomSnapshot) => ({
   metronomeMuted: s.local.metronomeMuted,
   /** 방장이 메트로놈 칸에서 고른 빠르기·박자(아직 없으면 null) */
   metronomeDraft: s.local.metronomeDraft,
+  /** 정한 마디를 다 울리고 정상으로 끝난 마지막 내(방장) 계획 번호(P2-29) */
+  metronomeFinishedPlanId: s.perform.metronomeFinishedPlanId ?? null,
+  /** 엔진만 다시 여는 중(장치 분실 등) — 내 메트로놈 계획(카운트인)은 이어지지 않는다 */
+  engineRestarting: s.derived.restarting,
 })
 
 export interface RoomTelemetry {
@@ -242,7 +249,7 @@ export function useRoomMetronome() {
       store.patch('local', (l) => (l.metronomeDraft?.bpm === bpm && l.metronomeDraft.beats === beats ? {} : { metronomeDraft: { bpm, beats } })),
     [store],
   )
-  return { ...m, setHostMetronome: actions.setHostMetronome, setMetronomeVolume: actions.setMetronomeVolume, setMetronomeDraft }
+  return { ...m, setHostMetronome: actions.setHostMetronome, setHostMetronomePlan: actions.setHostMetronomePlan, setMetronomeVolume: actions.setMetronomeVolume, setMetronomeDraft }
 }
 
 /**

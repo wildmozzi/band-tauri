@@ -460,6 +460,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       },
 
       setHostMetronome: (on, bpm, beatsPerBar, bars) => d().session.setHostMetronome(on, bpm, beatsPerBar, bars),
+      setHostMetronomePlan: (on, bpm, beatsPerBar, bars) => d().session.setHostMetronomePlan(on, bpm, beatsPerBar, bars),
       setMetronomeVolume: (volume, muted) => {
         const v = clampMetronomeVolume(volume)
         applyMetronomeGain(v, muted)

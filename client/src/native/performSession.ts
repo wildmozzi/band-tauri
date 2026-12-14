@@ -104,10 +104,22 @@ export interface PerformState {
   /** 연주 시작 → 첫 피어 소리(P1-20, 가장 빠른/가장 늦은 피어). 연주 중이 아니거나 피어가 없으면 null */
   firstAudio?: FirstAudioSummary | null
   /**
+   * 마디 수 제한이 있는 내(방장) 메트로놈 계획이 정한 마디를 다 울려 정상으로 끝났으면 그 계획 번호(MetronomeView.planId, P2-29).
+   * 녹음 카운트인이 "다 세고 끝남"과 "중간에 멈춤·바뀜(정지·재시작·거부)"을 구분하는 데 쓴다. 없으면 null
+   */
+  metronomeFinishedPlanId?: number | null
+  /**
    * 오디오 장치 분실(deviceLost) 뒤 자동 재시작 안내(#206 후보). 재시작하는 동안·직후 잠시 보인다. 없으면 null.
    * error와 달리 엔진 정지·시작으로 지워지지 않는다(재시작 중에도 띠를 유지)
    */
   deviceNotice?: string | null
+}
+
+/** 방장 메트로놈 설정 결과(P2-29). planId는 켠 계획의 번호(MetronomeView.planId, 정지면 null) */
+export interface HostMetronomeTicket {
+  planId: number | null
+  /** 엔진에 명령을 넘긴 때부터 이 결과가 나올 때까지(ms) — 엔진이 박 0을 정한 것은 그 사이라, 앱 타이머는 이만큼 빼고 잰다 */
+  sinceIssuedMs: number
 }
 
 export interface StartOptions {
@@ -217,6 +229,10 @@ export class PerformSession {
   private deviceNoticeTimer: ReturnType<typeof setTimeout> | null = null
   /** 마디 수 제한이 있는 내(방장) 메트로놈이 끝나는 때 정지를 알리는 타이머(P2-29) */
   private metronomeEndTimer: ReturnType<typeof setTimeout> | null = null
+  /** 내(방장) 메트로놈 계획 번호(켤 때마다 1씩). 정지 타이머·카운트인이 "지금 계획이 내가 건 것인지" 본다(PR #294 M-1) */
+  private hostPlanSeq = 0
+  /** 방장 메트로놈 설정을 한 번에 하나씩(메트로놈 칸·녹음 카운트인·정지 타이머·재시작이 겹쳐도 순서대로, PR #294 M-1) */
+  private hostMetronomeChain: Promise<unknown> = Promise.resolve()
   /** 재시작 앞 정지에서 기억해 둔 방장 메트로놈(새 엔진에서 같은 BPM·박자로 다시 켠다) */
   private hostedMetronomeForRestart: { bpm: number; beatsPerBar: number } | null = null
   private readonly deviceRecoveryDelays: number[]
@@ -721,37 +737,62 @@ export class PerformSession {
    * (화면·서버 상태 정리, `bars`를 모르는 옛 앱·옛 서버 호환).
    */
   async setHostMetronome(running: boolean, bpm: number, beatsPerBar: number, bars?: number | null): Promise<boolean> {
-    if (this.state.phase !== 'running') return false
+    return (await this.setHostMetronomePlan(running, bpm, beatsPerBar, bars)) !== null
+  }
+
+  /**
+   * setHostMetronome과 같고, 성공하면 켠 계획의 번호와 명령 뒤 지난 시간을 돌려준다(실패·엔진 꺼짐이면 null).
+   * 호출은 한 줄로 세워 하나씩 처리한다: 겹친 두 호출의 앞 호출이 건 정지 타이머가 뒤 계획을 끊지 않게(PR #294 M-1)
+   */
+  setHostMetronomePlan(running: boolean, bpm: number, beatsPerBar: number, bars?: number | null): Promise<HostMetronomeTicket | null> {
+    const run = this.hostMetronomeChain.then(() => this.applyHostMetronome(running, bpm, beatsPerBar, bars))
+    this.hostMetronomeChain = run.catch(() => null)
+    return run
+  }
+
+  private async applyHostMetronome(running: boolean, bpm: number, beatsPerBar: number, bars?: number | null): Promise<HostMetronomeTicket | null> {
+    if (this.state.phase !== 'running') return null
     const gen = this.gen
     this.clearMetronomeEndTimer()
     const config: MetronomeConfig = { running, bpm: clampBpm(bpm), beatsPerBar: clampBeats(beatsPerBar), ...(running && bars ? { bars: clampBars(bars) } : {}) }
     let plan: MetronomePlan
+    let issuedAt = this.now()
     try {
-      plan = await this.enqueue(() => this.engine.setMetronome(config))
+      plan = await this.enqueue(() => {
+        issuedAt = this.now()
+        return this.engine.setMetronome(config)
+      })
     } catch (err) {
       if (gen === this.gen) this.setState({ error: `메트로놈 설정 실패: ${errorText(err)}` })
-      return false
+      return null
     }
-    if (gen !== this.gen) return false
+    if (gen !== this.gen) return null
+    // 기다리는 사이 다른 경로(서버 거부 등)가 타이머를 걸었을 수는 없지만, 새 계획 앞에서는 언제나 옛 타이머를 지운다
+    this.clearMetronomeEndTimer()
     this.remoteMetronome = null
     const planBars = running && plan.bars ? plan.bars : null
+    const planId = running ? ++this.hostPlanSeq : null
     this.setState({
-      metronome: running ? { running, bpm: plan.bpm, beatsPerBar: plan.beatsPerBar, leaderId: null, ...(planBars ? { bars: planBars } : {}) } : null,
+      metronome: running && planId !== null
+        ? { running, bpm: plan.bpm, beatsPerBar: plan.beatsPerBar, leaderId: null, planId, ...(planBars ? { bars: planBars } : {}) }
+        : null,
     })
     this.env.send({
       type: 'metronome',
       state: { running: plan.running, bpm: plan.bpm, beatsPerBar: plan.beatsPerBar, startUs: plan.startUs, ...(planBars ? { bars: planBars } : {}) },
     })
-    if (planBars) {
+    if (planBars && planId !== null) {
       // 엔진이 박 0을 정한 것은 이 응답보다 앞이라, 지금부터 재면 정지는 조금 늦는 쪽이다(마지막 박을 자르지 않는다)
       this.metronomeEndTimer = setTimeout(() => {
         this.metronomeEndTimer = null
         const m = this.state.metronome
-        if (gen !== this.gen || this.state.phase !== 'running' || !m || m.leaderId !== null) return
+        // 지금 계획이 이 타이머를 건 계획일 때만 멈춘다(그사이 다시 켰거나 바뀌었으면 그 계획의 일이다)
+        if (gen !== this.gen || this.state.phase !== 'running' || !m || m.leaderId !== null || m.planId !== planId) return
+        this.setState({ metronomeFinishedPlanId: planId })
         void this.setHostMetronome(false, plan.bpm, plan.beatsPerBar)
       }, metronomeEndDelayMs(plan.bpm, plan.beatsPerBar, planBars))
     }
-    return true
+    return { planId, sinceIssuedMs: Math.max(0, this.now() - issuedAt) }
   }
 
   private clearMetronomeEndTimer() {

@@ -11,8 +11,8 @@ import styles from './RecordingSection.module.css'
  * 방장에게는 녹음 전 카운트인(P2-29 ②)이 더 있다: 켜고 녹음을 누르면 메트로놈 카운트인이 모두에게 들린 뒤 녹음이 시작된다.
  * 다른 연주자는 이 설정이 없고, 누르면 메트로놈과 무관하게 바로 자기 PC에 녹음한다.
  */
-export function EngineRecording({ peers, roomTitle, isHost = false }: { peers: RecordingPeer[]; roomTitle?: string | null; isHost?: boolean }) {
-  const r = useEngineRecording(peers, roomTitle, isHost)
+export function EngineRecording({ peers, roomTitle, isHost = false, userId = null }: { peers: RecordingPeer[]; roomTitle?: string | null; isHost?: boolean; userId?: string | null }) {
+  const r = useEngineRecording(peers, roomTitle, isHost, userId)
   const [helpOpen, setHelpOpen] = useState(false)
 
   return (

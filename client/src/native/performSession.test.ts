@@ -122,8 +122,15 @@ class FakeEngine implements EngineBackend {
     return this.track(`mute:${muted}`, async () => null)
   }
   metronomeConfigs: MetronomeConfig[] = []
+  /** true면 다음 setMetronome 응답을 releaseMetro()까지 늦춘다 */
+  holdMetro = false
+  releaseMetro: () => void = () => {}
   setMetronome(c: MetronomeConfig) {
     return this.track(`metro:${c.running}:${c.refPeerId ?? 'self'}`, async () => {
+      if (this.holdMetro) {
+        this.holdMetro = false
+        await new Promise<void>((r) => { this.releaseMetro = r })
+      }
       this.metronomeConfigs.push(c)
       // 엔진처럼 bars는 있을 때만 싣는다
       return { running: c.running, bpm: c.bpm, beatsPerBar: c.beatsPerBar, startUs: c.startUs ?? 777_000, refPeerId: c.refPeerId ?? null, ...(c.bars ? { bars: c.bars } : {}) }
@@ -1044,7 +1051,7 @@ describe('PerformSession 공유 메트로놈 (P2-3)', () => {
     expect(await session.setHostMetronome(true, 999, 0)).toBe(true)
     expect(engine.metronomeConfigs[0]).toEqual({ running: true, bpm: 300, beatsPerBar: 1 })
     expect(last(sent)).toEqual({ type: 'metronome', state: { running: true, bpm: 300, beatsPerBar: 1, startUs: 777_000 } })
-    expect(session.getState().metronome).toEqual({ running: true, bpm: 300, beatsPerBar: 1, leaderId: null })
+    expect(session.getState().metronome).toEqual({ running: true, bpm: 300, beatsPerBar: 1, leaderId: null, planId: expect.any(Number) })
     await session.setHostMetronome(false, 300, 1)
     expect(last(sent)).toMatchObject({ type: 'metronome', state: { running: false } })
     expect(session.getState().metronome).toBeNull()
@@ -1092,7 +1099,7 @@ describe('PerformSession 공유 메트로놈 (P2-3)', () => {
     expect(order.indexOf('metronome')).toBeLessThan(order.indexOf('native-descriptor'))
     expect(order.lastIndexOf('metronome')).toBeGreaterThan(order.indexOf('native-descriptor'))
     expect(last(engine.metronomeConfigs)).toEqual({ running: true, bpm: 90, beatsPerBar: 3 })
-    expect(session.getState().metronome).toEqual({ running: true, bpm: 90, beatsPerBar: 3, leaderId: null })
+    expect(session.getState().metronome).toEqual({ running: true, bpm: 90, beatsPerBar: 3, leaderId: null, planId: expect.any(Number) })
   })
 
   it('따르는 쪽 엔진 재시작은 방장 메트로놈을 건드리지 않는다', async () => {
@@ -1130,7 +1137,7 @@ describe('PerformSession 정한 마디만 울리기 (P2-29)', () => {
       expect(await session.setHostMetronome(true, 300, 1, 1)).toBe(true)
       expect(engine.metronomeConfigs[0]).toEqual({ running: true, bpm: 300, beatsPerBar: 1, bars: 1 })
       expect(last(sent)).toEqual({ type: 'metronome', state: { running: true, bpm: 300, beatsPerBar: 1, startUs: 777_000, bars: 1 } })
-      expect(session.getState().metronome).toEqual({ running: true, bpm: 300, beatsPerBar: 1, leaderId: null, bars: 1 })
+      expect(session.getState().metronome).toEqual({ running: true, bpm: 300, beatsPerBar: 1, leaderId: null, planId: expect.any(Number), bars: 1 })
       await vi.advanceTimersByTimeAsync(END_MS - 10)
       expect(metros(sent)).toHaveLength(1)
       expect(session.getState().metronome?.running).toBe(true)
@@ -1170,6 +1177,55 @@ describe('PerformSession 정한 마디만 울리기 (P2-29)', () => {
       const n = sent.length
       await vi.advanceTimersByTimeAsync(5000)
       expect(sent).toHaveLength(n)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('방장: 겹친 두 호출 — 앞 계획(마디 제한)의 정지 타이머가 뒤 계획(계속 울림)을 끊지 않는다(PR #294 M-1)', async () => {
+    vi.useFakeTimers()
+    try {
+      const { session, start, sent, engine } = setup()
+      await start()
+      // 메트로놈 칸에서 2마디 시작(엔진 응답이 늦다) → 바로 녹음 카운트인 + "녹음 중에도 클릭"(계속 울림)
+      engine.holdMetro = true
+      const a = session.setHostMetronomePlan(true, 300, 1, 1)
+      const b = session.setHostMetronomePlan(true, 120, 4)
+      await vi.advanceTimersByTimeAsync(0)
+      engine.releaseMetro()
+      const [ta, tb] = await Promise.all([a, b])
+      expect(ta?.planId).not.toBeNull()
+      expect(tb?.planId).not.toBe(ta?.planId)
+      expect(session.getState().metronome).toMatchObject({ running: true, bpm: 120, planId: tb?.planId })
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(metros(sent).map((m) => (m.state as { running: boolean }).running)).toEqual([true, true])
+      expect(session.getState().metronome?.running).toBe(true)
+      expect(session.getState().metronomeFinishedPlanId ?? null).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('방장: 겹친 두 마디 제한 계획 — 앞 계획(빠름)의 타이머는 뒤 계획을 끊지 않고, 뒤 계획의 끝에서만 정지한다', async () => {
+    vi.useFakeTimers()
+    try {
+      const { session, start, sent, engine } = setup()
+      await start()
+      engine.holdMetro = true
+      const a = session.setHostMetronome(true, 300, 1, 1) // 끝 1100ms
+      const b = session.setHostMetronomePlan(true, 60, 1, 2) // 끝 1000 + 1.5 × 1000 = 2500ms
+      await vi.advanceTimersByTimeAsync(0)
+      engine.releaseMetro()
+      await a
+      const tb = await b
+      await vi.advanceTimersByTimeAsync(2400)
+      expect(metros(sent)).toHaveLength(2)
+      expect(session.getState().metronome?.running).toBe(true)
+      await vi.advanceTimersByTimeAsync(200)
+      expect(last(metros(sent))).toMatchObject({ state: { running: false, bpm: 60 } })
+      // 정상 종료는 그 계획 번호로 남는다(녹음 카운트인이 "다 셈"과 "끊김"을 구분)
+      expect(session.getState().metronomeFinishedPlanId).toBe(tb?.planId)
+      expect(session.getState().metronome).toBeNull()
     } finally {
       vi.useRealTimers()
     }

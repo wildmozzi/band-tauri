@@ -46,6 +46,8 @@ export interface MetronomeView {
   leaderId: string | null
   /** 울릴 마디 수. 없거나 null이면 계속 울린다 */
   bars?: number | null
+  /** 내(방장) 계획의 번호 — 켤 때마다 바뀐다(P2-29, 정지 타이머·녹음 카운트인이 같은 계획인지 본다). 따르는 쪽은 없다 */
+  planId?: number
 }
 
 export function clampBpm(bpm: number): number {
