@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 import { preloadableModule, type PreloadErrorContext } from '../../../../shared/lib/preloadable'
 import { LoadFailedNotice } from '../../../../shared/ui/kit/core'
 import type { SignOutConfirmProps } from './SignOutConfirm'
-import styles from './signOutConfirmLoader.module.css'
+import styles from '../floatingLoadFailed.module.css'
 
 const signOutConfirm = preloadableModule(() => import('./SignOutConfirm'))
 

@@ -14,9 +14,10 @@ import { expect, test } from './test'
 /**
  * 첫 화면 JS gzip 상한(kB, node zlib 기본 수준). 측정 193.45 kB(#216) → 186.89 kB(supabase storage·functions 제외)
  * → 179.36 kB(연주자 전용 UI 지연) + 약 3% 여유. UI 개편 2단계 뒤 184.77 kB → 178.30 kB(supabase 안쪽 모듈 축소, 미니 플레이어 방 이름 포함, P2-35)
- * → 184.81 kB(P2-34 앞) → 185.11 kB(P2-34 #293: 방 사라짐 확인 답 처리·로그아웃 때 녹음 비우기 — 의존성 아닌 세션 로직)이라 186으로 올렸다
+ * → 184.81 kB(P2-34 앞) → 185.11 kB(P2-34 #293: 방 사라짐 확인 답 처리·로그아웃 때 녹음 비우기)
+ * → 183.70 kB(결제 화면 API·paymentFlow를 첫 묶음에서 뺌 — 앱 전역은 subscriptionApi만, 합주실에서 나온 이유 안내 지연). 상한은 그대로 185
  */
-const FIRST_LOAD_JS_GZIP_KB = 186
+const FIRST_LOAD_JS_GZIP_KB = 185
 
 /** 데스크톱 앱 합주실 화면(DesktopRoom)과 연주자 전용 UI(performerUi·EchoMeasure 지연 묶음)의 고유 문자열 — 첫 화면 JS에 없어야 한다 */
 const PERFORMER_UI_MARKERS: [chunk: RegExp, marker: string][] = [
@@ -123,6 +124,22 @@ test('로그인 화면, 방 만들기·내 합주실·방 입력 폼은 첫 화�
   const firstLoad = firstLoadScripts().map(read).join('\n')
   const lazy = readdirSync(dist + 'assets').filter(f => f.endsWith('.js')).map(f => read('assets/' + f)).join('\n')
   for (const marker of [...LAZY_AUTH_MARKERS, ...LAZY_ROOMS_MARKERS]) {
+    expect(lazy.includes(marker), `양성 대조: ${marker}가 번들에 있어야 함`).toBe(true)
+    expect(firstLoad.includes(marker), `${marker}가 첫 화면 JS에 실림`).toBe(false)
+  }
+})
+
+/**
+ * 첫 화면에 실릴 까닭이 없던 조각(P2-34 #293 예산): 결제 화면·결제 확인 폴링의 API(paymentApi — 앱 전역은 subscriptionApi만 쓴다),
+ * 로그인 만료·계정 전환으로 합주실에서 나온 이유 안내(SessionEndedNotice — 뜰 때 받는다). 묶음 이름은 보지 않는다
+ */
+const LAZY_RARE_MARKERS = ['/api/payment/orders', '/api/payment/scheduled/cancel', '다른 계정으로 로그인되어 합주실에서 나왔습니다']
+
+test('결제 화면 API와 합주실에서 나온 이유 안내는 첫 화면 JS에 없다', () => {
+  const firstLoad = firstLoadScripts().map(read).join('\n')
+  const lazy = readdirSync(dist + 'assets').filter(f => f.endsWith('.js')).map(f => read('assets/' + f)).join('\n')
+  expect(firstLoad.includes('/api/payment/subscription'), '양성 대조: 내 구독 조회(subscriptionApi)는 첫 화면 JS에 있어야 함').toBe(true)
+  for (const marker of LAZY_RARE_MARKERS) {
     expect(lazy.includes(marker), `양성 대조: ${marker}가 번들에 있어야 함`).toBe(true)
     expect(firstLoad.includes(marker), `${marker}가 첫 화면 JS에 실림`).toBe(false)
   }

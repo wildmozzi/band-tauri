@@ -3,7 +3,7 @@
 // 로그아웃·사용자 전환에서 앞 사용자의 값이 섞이지 않는다. 무료로 내리기는 해지 요청 뒤 서버에 다시 물어 본 답을 반영한다
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
-import type { PlanChangeResponse, UserSubscription } from './paymentApi'
+import type { PlanChangeResponse, UserSubscription } from './subscriptionApi'
 import type { UserPlan } from './plans'
 
 const h = vi.hoisted(() => ({
@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
   downgradeToFree: vi.fn<() => Promise<PlanChangeResponse>>(),
 }))
 vi.mock('../../shared/lib/apiUrl', () => ({ isApiUrlConfigured: () => h.configured }))
-vi.mock('./paymentApi', () => ({ paymentApi: { getUserSubscription: h.getUserSubscription, downgradeToFree: h.downgradeToFree } }))
+vi.mock('./subscriptionApi', () => ({ getUserSubscription: h.getUserSubscription, downgradeToFree: h.downgradeToFree }))
 
 import { useUserPlan } from './useUserPlan'
 

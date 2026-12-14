@@ -13,7 +13,7 @@ const MESSAGE = {
 /**
  * 로그인이 없어지거나 바뀌어 합주실에서 나왔을 때의 안내 (P2-34 ⑤). 앱 루트에 한 번 마운트한다 — 합주실 화면은 홈으로 옮겨 가고
  * 미니 플레이어도 사라지므로 어느 화면에서든 보이게 미니 플레이어 자리(오른쪽 아래)에 뜬다. 닫거나 다른 방에 들어가면 내려간다.
- * 이 탭에서 고른 로그아웃이면 켜지지 않는다(RoomProvider onIdentityLost)
+ * 이 탭에서 고른 로그아웃이면 켜지지 않는다(RoomProvider onIdentityLost). 앱은 지연 묶음으로 받는다(sessionEndedNoticeLoader)
  */
 export function SessionEndedNotice() {
   const { cause, dismiss } = useSessionEndedNotice()
