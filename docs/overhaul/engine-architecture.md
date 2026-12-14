@@ -225,6 +225,7 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 | `engine/wasapi/{mod, format, enumerate, stream, probe}.rs` | 자체 WASAPI(이벤트 구동 독점, IAudioClient3): 형식·24비트 변환·오류 분류(`format`), COM 보조·열거(`enumerate`), 스트림·이벤트 루프·엔진용 열기·기본 장치 감시(`stream`, RT 포함), 스모크 프로브(`probe`). `mod.rs`는 옛 경로 `engine::wasapi::…`를 `pub use`로 유지 | WASAPI |
 | `engine/rt.rs` | RT 콜백(입력 → 링, 소스 링 → 믹스 → 출력) | RT 믹스 |
 | `crates/band-dsp/src/resample.rs` | 장치 레이트 ↔ 48kHz | 리샘플 |
+| `crates/band-dsp/src/backing/{varispeed, timeline, plan}.rs` | 음원 함께 재생(P2-38 E1b, 엔진 미연결 — 비공개 모듈): 가변 비율 리샘플러(위치를 직접 세는 sinc 다상 보간), 기울기 보정 장치 시간축, 귀 시각 사상·계획 → 트랙 위치 계산 | 음원 속도 보정·시간축·시작 자리 규칙(backing-track-design 2.4·2.5절) |
 | `crates/band-dsp/src/codec.rs` | Opus / PCM16 | 코덱 |
 | `crates/band-dsp/src/relay_codec.rs` | PCM16 설정의 피어별 Opus 자동 전환 정책(릴레이 부하·손실 피드백) | 전환 정책 |
 | `crates/band-dsp/src/jitter/mod.rs` | `JitterBuffer` 상태·수명·공개 API, 패킷 삽입(슬롯 링) | 버퍼 API·슬롯 형식 |
@@ -325,7 +326,7 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 
 | 크레이트 | 내용 | 의존 |
 |---|---|---|
-| `band-dsp` | **⑩-1 완료**(`crates/band-dsp`, 5.2절 `DSP_NODES`): `config`, `packet`, `codec`, `resample`, `jitter`, `mixer`, `net::clock`, `relay_codec`, 통계 카운터(`stats`·`prio_slot`·`rt_timing`·`histo`), `peer_media`(코어), `media_link`, `types`. **스레드를 만들지 않고 소켓·파일·장치·OS API를 부르지 않으며 벽시계를 읽지 않는다.** `crypto`(OS 난수)·`sys`·`wav`·`flac`·`diag::mask`는 `band-engine`(⑩-0, `engine-stage5-10-scope.md` 7절) | opus, rubato, ringbuf, serde, log |
+| `band-dsp` | **⑩-1 완료**(`crates/band-dsp`, 5.2절 `DSP_NODES`): `config`, `packet`, `codec`, `resample`, `jitter`, `mixer`, `net::clock`, `relay_codec`, 통계 카운터(`stats`·`prio_slot`·`rt_timing`·`histo`), `peer_media`(코어), `media_link`, `types`, `backing`(P2-38 E1b). **스레드를 만들지 않고 소켓·파일·장치·OS API를 부르지 않으며 벽시계를 읽지 않는다.** `crypto`(OS 난수)·`sys`·`wav`·`flac`·`diag::mask`는 `band-engine`(⑩-0, `engine-stage5-10-scope.md` 7절) | opus, rubato, ringbuf, serde, log |
 | `band-engine` | **⑩-2 완료**(`crates/band-engine`, 5.2절): 계층 0~5와 7(`engine`·`net`·`sys`·`diag`·`manager`·`settings`·`testing`) — RT·장치, 네트워크, 워커, 제어 평면. 통합 테스트·예제·fixture 포함 | `band-dsp`, windows-sys, 암호·zip·flacenc 등, **피처 뒤** cpal(`backend-cpal`)·windows(`backend-wasapi`) |
 | 앱(`band`) | 계층 6: Tauri 어댑터(`lib.rs`·`main.rs`·`commands.rs`·`build.rs`·`tauri.conf.json`, ⑩-2) | `band-engine`(기본 피처 = 백엔드 둘), `band-dsp`, tauri·플러그인 |
 

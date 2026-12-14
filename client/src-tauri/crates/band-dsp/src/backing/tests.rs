@@ -1197,6 +1197,28 @@ fn output_gain_is_applied() {
     }
 }
 
+/// 디코더는 만든 뒤 할당하지 않는다(`seek`·`read` — 쪽을 넘는 패킷의 이어 붙이기 포함). Rust 할당만 센다(libopus의 C
+/// `malloc`은 안 잡힌다 — 디코더 상태는 생성 때 한 번 잡는다).
+#[test]
+fn decoder_seek_and_read_do_not_allocate() {
+    for file in ["ok/app-spanning.ogg", "ok/ffmpeg-stereo.ogg", "ok/toc-all-configs.ogg", "ok/packet-size-limits.ogg"] {
+        let stem = load(file);
+        let mut d = StemDecoder::new(stem.clone()).unwrap();
+        let mut buf = vec![0f32; 2 * 4096];
+        let frames = stem.frames();
+        let before = super::alloc_probe::count();
+        let mut total = 0u64;
+        for t in [0, frames / 3, frames - 1, 5, frames / 2, frames + 10, 0] {
+            d.seek(t);
+            total += d.read(&mut buf) as u64;
+        }
+        while d.read(&mut buf) > 0 {}
+        let allocs = super::alloc_probe::count() - before;
+        assert!(total > 0);
+        assert_eq!(allocs, 0, "{file}: seek·read 중 할당 {allocs}회");
+    }
+}
+
 /// 1채널 파일은 양쪽에 같은 소리로 나온다.
 #[test]
 fn mono_file_decodes_to_both_channels() {

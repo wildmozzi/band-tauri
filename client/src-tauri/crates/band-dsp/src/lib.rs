@@ -9,7 +9,7 @@
 
 #![warn(unreachable_pub)]
 
-// 음원 함께 재생(P2-38 E1a). 밖에서 쓰는 곳이 생기는 E2a에서 `pub mod`로 올린다(`backing/mod.rs` 머리말).
+// 음원 함께 재생(P2-38). 밖에서 쓰는 곳이 생기는 E2a에서 `pub mod`로 올린다(`backing/mod.rs` 머리말).
 mod backing;
 pub mod clock;
 pub mod codec;
