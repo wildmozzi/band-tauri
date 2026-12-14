@@ -66,8 +66,50 @@
     },
     {
       "channels": 2,
-      "file": "ok/zero-frames.ogg",
-      "frames": 0,
+      "file": "ok/one-frame.ogg",
+      "frames": 1,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/gain-plus-12db.ogg",
+      "frames": 18500,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/gain-minus-12db.ogg",
+      "frames": 18500,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/toc-all-configs.ogg",
+      "frames": 598528,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/packet-1-byte.ogg",
+      "frames": 19460,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/packet-size-limits.ogg",
+      "frames": 32328,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 2,
+      "file": "ok/tags-316-bytes.ogg",
+      "frames": 18500,
       "preSkip": 312,
       "verdict": "ok"
     },
@@ -104,6 +146,20 @@
       "channels": 1,
       "file": "ok/ffmpeg-mono.ogg",
       "frames": 96000,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 1,
+      "file": "ok/ffmpeg-voip-hybrid.ogg",
+      "frames": 144000,
+      "preSkip": 312,
+      "verdict": "ok"
+    },
+    {
+      "channels": 1,
+      "file": "ok/ffmpeg-voip-silk.ogg",
+      "frames": 144000,
       "preSkip": 312,
       "verdict": "ok"
     },
@@ -257,6 +313,21 @@
       "verdict": "unsupported-format"
     },
     {
+      "file": "bad/head-eos.ogg",
+      "rule": "no-audio",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/gain-over-plus-12db.ogg",
+      "rule": "output-gain",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/gain-under-minus-12db.ogg",
+      "rule": "output-gain",
+      "verdict": "unsupported-format"
+    },
+    {
       "file": "bad/head-two-packets.ogg",
       "rule": "opus-head",
       "verdict": "unsupported-format"
@@ -279,6 +350,16 @@
     {
       "file": "bad/tags-with-audio.ogg",
       "rule": "opus-tags",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/tags-spanning.ogg",
+      "rule": "opus-tags",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/continued-header.ogg",
+      "rule": "continued",
       "verdict": "unsupported-format"
     },
     {
@@ -332,6 +413,11 @@
       "verdict": "unsupported-format"
     },
     {
+      "file": "bad/granule-on-empty-page.ogg",
+      "rule": "granule",
+      "verdict": "unsupported-format"
+    },
+    {
       "file": "bad/page-lost.ogg",
       "rule": "granule",
       "verdict": "unsupported-format"
@@ -354,6 +440,11 @@
     {
       "file": "bad/end-before-pre-skip.ogg",
       "rule": "pre-skip",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/zero-length.ogg",
+      "rule": "zero-length",
       "verdict": "unsupported-format"
     },
     {
@@ -404,6 +495,41 @@
     {
       "file": "bad/packet-over-120ms.ogg",
       "rule": "packet",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/packet-size-code0.ogg",
+      "rule": "packet-size",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/packet-size-code1.ogg",
+      "rule": "packet-size",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/packet-size-code2.ogg",
+      "rule": "packet-size",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/packet-size-code3.ogg",
+      "rule": "packet-size",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/packet-size-rate-2_5ms.ogg",
+      "rule": "packet-size",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/packet-size-rate-120ms.ogg",
+      "rule": "packet-size",
+      "verdict": "unsupported-format"
+    },
+    {
+      "file": "bad/packet-size-giant.ogg",
+      "rule": "packet-size",
       "verdict": "unsupported-format"
     },
     {

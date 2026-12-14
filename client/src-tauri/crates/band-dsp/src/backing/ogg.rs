@@ -147,6 +147,29 @@ pub(crate) fn packet_samples(first: u8, second: Option<u8>) -> Option<u32> {
     (count > 0 && total <= MAX_PACKET_SAMPLES).then_some(total)
 }
 
+/// 어떤 패킷도 넘을 수 없는 바이트 수(`packet_byte_limit`의 최댓값 = 120 ms × 20 ms당 1,500바이트). 디코더의 이어 붙이기
+/// 버퍼가 이 값으로 묶인다.
+pub(crate) const MAX_PACKET_BYTES: usize = 9000;
+
+/// 이 TOC의 패킷이 가질 수 있는 가장 긴 바이트 수(TOC가 틀리면 `None`). 둘 중 작은 값이다:
+///
+/// 1. RFC 6716 3.2절의 프레임 수 코드별 최대(프레임 하나 ≤ 1,275바이트, 패딩 없음): 코드 0 = 1,276, 코드 1 = 2,551,
+///    코드 2 = 2,553, 코드 3(프레임 M개) = 1,277 × M(= 2 + 2(M − 1) + 1,275 M — VBR·패딩 비트와 무관하게 이 값).
+/// 2. 소리 20 ms당 1,500바이트(약 600 kbps): `⌊샘플 수 × 25 / 16⌋` — 2.5 ms 187, 5 ms 375, 10 ms 750, 20 ms 1,500, …,
+///    120 ms 9,000.
+///
+/// 서버 검사기와 **같은 규칙**이다. 우리 인코더(160 kbps, 20 ms당 약 400바이트)와 ffmpeg 스템은 한참 아래다.
+pub(crate) fn packet_byte_limit(first: u8, second: Option<u8>) -> Option<usize> {
+    let samples = packet_samples(first, second)? as usize;
+    let rfc = match first & 3 {
+        0 => 1276,
+        1 => 2551,
+        2 => 2553,
+        _ => 1277 * usize::from(second? & 0x3F),
+    };
+    Some(rfc.min(samples * 25 / 16))
+}
+
 /// 페이지 안의 한 세그먼트 자리(패킷이 시작하는 곳)를 가리킨다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PacketCursor {
@@ -157,7 +180,8 @@ pub(crate) struct PacketCursor {
 }
 
 /// `cur`에서 시작하는 패킷 하나를 읽고 `cur`를 다음 패킷 자리로 옮긴다. 한 페이지 안에 다 있으면 `data`의 조각을 그대로,
-/// 페이지를 넘어 이어지면 `scratch`에 이어 붙여 돌려준다(`scratch`는 가장 긴 패킷 이상이어야 한다 — 색인이 알려 준다).
+/// 페이지를 넘어 이어지면 `scratch`에 이어 붙여 돌려준다(`scratch`는 가장 긴 패킷 이상이어야 한다 — 색인이 알려 주고
+/// `MAX_PACKET_BYTES`를 넘지 않는다).
 /// 페이지 CRC는 다시 보지 않는다(색인을 만들 때 봤다). 더 읽을 패킷이 없거나 구조가 어긋나면 `None`. 할당 없음.
 pub(crate) fn next_packet<'a>(data: &'a [u8], cur: &mut PacketCursor, scratch: &'a mut [u8]) -> Option<&'a [u8]> {
     let mut page_at = cur.page as usize;
@@ -269,13 +293,16 @@ impl OggOpusWriter {
         }
     }
 
-    /// Opus 패킷 하나. 길이는 TOC로 센다. 빈 패킷·TOC가 틀린 패킷·한 페이지에 안 들어가는 패킷은 거부한다.
+    /// Opus 패킷 하나. 길이는 TOC로 센다. 빈 패킷·TOC가 틀린 패킷·바이트 한도(`packet_byte_limit`)를 넘는 패킷은 거부한다
+    /// (검사기가 거부할 파일을 쓰지 않는다).
     pub(crate) fn push_packet(&mut self, packet: &[u8]) -> Result<(), &'static str> {
-        let samples = packet.first().and_then(|&t| packet_samples(t, packet.get(1).copied())).ok_or("Opus 패킷 TOC가 틀림")?;
-        let segs = packet.len() / 255 + 1;
-        if segs > 255 {
-            return Err("패킷이 한 페이지보다 큼");
+        let (first, second) = (packet.first().copied().ok_or("빈 Opus 패킷")?, packet.get(1).copied());
+        let samples = packet_samples(first, second).ok_or("Opus 패킷 TOC가 틀림")?;
+        if packet_byte_limit(first, second).is_none_or(|max| packet.len() > max) {
+            return Err("Opus 패킷이 바이트 한도를 넘음");
         }
+        // 한도(9,000바이트)가 한 페이지(255 × 255바이트)보다 작으므로 패킷은 늘 한 페이지에 든다.
+        let segs = packet.len() / 255 + 1;
         if self.page_packets >= PACKETS_PER_PAGE || self.lacing.len() + segs > 255 {
             self.flush(0, self.cum);
         }
@@ -296,7 +323,8 @@ impl OggOpusWriter {
         self.page_samples = 0;
     }
 
-    /// 마지막 페이지를 쓰고 파일 바이트를 돌려준다. 넣은 패킷이 pre-skip + `total_frames`를 덮지 못하거나, 잘라낼 양이
+    /// 마지막 페이지를 쓰고 파일 바이트를 돌려준다. 길이가 0이거나(검사기도 길이 0을 거부한다), 넣은 패킷이
+    /// pre-skip + `total_frames`를 덮지 못하거나, 잘라낼 양이
     /// 마지막 페이지의 패킷 길이 합 이상이면(패킷을 너무 많이 넣음) 거부한다.
     pub(crate) fn finish(mut self) -> Result<Vec<u8>, &'static str> {
         let end = self.pre_skip as u64 + self.total_frames;

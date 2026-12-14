@@ -13,9 +13,9 @@ use std::sync::Arc;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
-use super::decoder::{StemDecoder, PRE_ROLL};
+use super::decoder::{StemDecoder, DECODER_BUFFER_BYTES_MAX, PRE_ROLL};
 use super::encoder::OggOpusEncoder;
-use super::index::{OggError, OggOpusStem, MAX_TRACK_FRAMES};
+use super::index::{OggError, OggOpusStem, MAX_GAIN_Q8, MAX_TRACK_FRAMES};
 use super::ogg::{self, OggOpusWriter, PacketCursor, FLAG_BOS, FLAG_CONTINUED, FLAG_EOS, GRANULE_NONE};
 
 /// 서버 올리기 한도(설계 1.5절 A-5): 10분 + 0.5초.
@@ -118,6 +118,68 @@ fn fake_packet(rng: &mut Lcg, len: usize) -> Vec<u8> {
     let mut p = vec![0xFC];
     p.extend((1..len).map(|_| rng.next() as u8));
     p
+}
+
+/// `head`(TOC, 코드 3이면 프레임 수 바이트까지) 뒤를 아무 바이트로 채운 `len`바이트 패킷.
+fn toc_packet(rng: &mut Lcg, head: &[u8], len: usize) -> Vec<u8> {
+    let mut p = head.to_vec();
+    p.extend((head.len()..len).map(|_| rng.next() as u8));
+    p
+}
+
+/// 패킷들을 쪽당 세그먼트 255개까지 담은 스트림(끝 자르기 없음 — 길이 = 패킷 길이 합 − pre-skip).
+fn stream_of(packets: &[Vec<u8>]) -> Vec<u8> {
+    render(&paginate(&head_packet(2, PRE, 0), &tags_packet(), packets, &[255]).0)
+}
+
+/// RFC 6716 표 2: config(TOC 위 5비트)별 프레임 길이(48 kHz 샘플). `ogg::packet_samples`와 따로 적은 표다.
+const CONFIG_FRAME: [u64; 32] = [
+    480, 960, 1920, 2880, 480, 960, 1920, 2880, 480, 960, 1920, 2880, // SILK NB·MB·WB: 10·20·40·60 ms
+    480, 960, 480, 960, // 하이브리드 SWB·FB: 10·20 ms
+    120, 240, 480, 960, 120, 240, 480, 960, 120, 240, 480, 960, 120, 240, 480, 960, // CELT NB·WB·SWB·FB: 2.5·5·10·20 ms
+];
+
+/// 모든 config × 프레임 수 코드: 코드 0, 1, 2, 코드 3 × 1, 코드 3 × 최대(VBR 비트 0x80), 코드 3 × 최대(패딩 비트 0x40),
+/// 코드 3 × 2(두 비트 다). 길이 합은 config마다 8 × 프레임 + 2 × 5,760이고 전체 599,040샘플이다.
+fn toc_all_configs() -> Vec<Vec<u8>> {
+    let mut rng = Lcg(0xB4C0_0004);
+    let mut packets = Vec::new();
+    for config in 0..32u8 {
+        let toc = (config << 3) | if config % 2 == 1 { 0x04 } else { 0 }; // 스테레오 비트도 번갈아 켠다
+        let max = (5760 / CONFIG_FRAME[config as usize]) as u8;
+        let heads: [&[u8]; 7] = [&[toc], &[toc | 1], &[toc | 2], &[toc | 3, 1], &[toc | 3, 0x80 | max], &[toc | 3, 0x40 | max], &[toc | 3, 0xC0 | 2]];
+        for head in heads {
+            let len = head.len() + (rng.next() % 40) as usize;
+            packets.push(toc_packet(&mut rng, head, len));
+        }
+    }
+    packets
+}
+
+/// 패킷 바이트 한도의 경계: (머리 바이트, 그 TOC의 한도). `ogg::packet_byte_limit`와 따로 손으로 적은 값이다.
+const SIZE_LIMITS: &[(&[u8], usize)] = &[
+    (&[0xFC], 1276),       // CELT FB 20 ms, 코드 0 — RFC 최대(1 + 1275)
+    (&[0xFD], 2551),       // 코드 1 — 1 + 2 × 1275
+    (&[0xFE], 2553),       // 코드 2 — 1 + 2 + 2 × 1275
+    (&[0xFF, 0x06], 7662), // 코드 3 × 6 — 1277 × 6
+    (&[0xFF, 0xC3], 3831), // 코드 3 × 3, VBR·패딩 비트 — 1277 × 3
+    (&[0x78], 1276),       // 하이브리드 FB 20 ms
+    (&[0x18], 1276),       // SILK NB 60 ms(20 ms당 한도로는 4500)
+    (&[0x10], 1276),       // SILK NB 40 ms
+    (&[0xE0], 187),        // CELT FB 2.5 ms — 20 ms당 1500바이트(⌊120 × 25 / 16⌋)
+    (&[0xE8], 375),        // 5 ms
+    (&[0xF0], 750),        // 10 ms
+    (&[0xF1], 1500),       // 10 ms × 2(코드 1) — RFC로는 2551
+    (&[0xF3, 0x0C], 9000), // 10 ms × 12 = 120 ms — RFC로는 15,324
+    (&[0xE3, 0x30], 9000), // 2.5 ms × 48 = 120 ms — RFC로는 61,296
+    (&[0xE3, 0x01], 187),  // 2.5 ms × 1(코드 3)
+];
+
+/// 앞뒤에 보통 패킷을 두고 가운데에 `head`로 시작하는 `len`바이트 패킷 하나를 넣은 스트림.
+fn sized_stream(head: &[u8], len: usize) -> Vec<u8> {
+    let mut rng = Lcg(0xB4C0_0005);
+    let packets = [fake_packet(&mut rng, 40), toc_packet(&mut rng, head, len), fake_packet(&mut rng, 40)];
+    stream_of(&packets)
 }
 
 /// 길이가 `min..min + span`인 `fake_packet`.
@@ -318,16 +380,50 @@ fn table() -> Vec<Fx> {
         pages.last_mut().unwrap().granule -= 100;
         t.push(ok("ok/synthetic-spanning.ogg", render(&pages), len - 100 - pre));
     }
-    // 마지막 granule = pre-skip: 길이 0(설계 2.1절 "마지막 granule − pre-skip ≥ 0")
+    // 길이 1프레임(가장 짧은 통과 — 길이 0은 `bad/zero-length.ogg`)
     t.push(ok(
-        "ok/zero-frames.ogg",
+        "ok/one-frame.ogg",
         with(|p| {
             p.truncate(3);
             p[2].flags = FLAG_EOS;
-            p[2].granule = pre;
+            p[2].granule = pre + 1;
         }),
-        0,
+        1,
     ));
+    // 출력 이득의 양 끝(±12 dB = Q7.8 ±3072)
+    let gain = |g: i16| with(|p| p[0] = P::of(FLAG_BOS, 0, &[head_packet(2, PRE, g)]));
+    t.push(ok("ok/gain-plus-12db.ogg", gain(MAX_GAIN_Q8), BASE_FRAMES));
+    t.push(ok("ok/gain-minus-12db.ogg", gain(-MAX_GAIN_Q8), BASE_FRAMES));
+    // TOC 길이 표: 모든 config × 프레임 수 코드(쪽을 여러 크기로 나눠 granule이 표의 합과 맞아야 통과한다)
+    {
+        let (mut pages, _) = paginate(&head_packet(2, PRE, 0), &tags_packet(), &toc_all_configs(), &[7, 3, 255, 1, 20]);
+        pages.last_mut().unwrap().granule -= 200;
+        t.push(ok("ok/toc-all-configs.ogg", render(&pages), 599_040 - 200 - pre));
+    }
+    // TOC 한 바이트뿐인 패킷(코드 0 — 프레임 길이 0, 잃은 프레임 표시로 유효하다)
+    t.push(ok(
+        "ok/packet-1-byte.ogg",
+        with(|p| {
+            p[3].push(&[0xFC]);
+            p[3..].iter_mut().for_each(|x| x.granule += 960);
+        }),
+        BASE_FRAMES + 960,
+    ));
+    // 패킷 바이트 한도에 딱 맞는 패킷들(TOC마다 하나)
+    {
+        let mut rng = Lcg(0xB4C0_0006);
+        let packets: Vec<Vec<u8>> = SIZE_LIMITS.iter().map(|&(head, max)| toc_packet(&mut rng, head, max)).collect();
+        t.push(ok("ok/packet-size-limits.ogg", stream_of(&packets), 32_640 - pre));
+    }
+    // `OpusTags`가 255바이트를 넘지만(세그먼트 둘) 한 쪽 안에서 끝난다
+    let long_tags = || {
+        let mut tags = b"OpusTags".to_vec();
+        tags.extend_from_slice(&300u32.to_le_bytes());
+        tags.extend_from_slice(&[b'v'; 300]);
+        tags.extend_from_slice(&0u32.to_le_bytes());
+        tags
+    };
+    t.push(ok("ok/tags-316-bytes.ogg", with(|p| p[1] = P::of(0, 0, &[long_tags()])), BASE_FRAMES));
     t.push(ok("ok/limit-600_5s.ogg", long_stream(SERVER_MAX_FRAMES), SERVER_MAX_FRAMES));
     // 서버 한도(10분 + 0.5초)는 넘고 엔진 한도(10분 30초)는 안 넘는다 → 서버만 too-long(manifest의 serverVerdict).
     t.push(ok("ok/long-600_6s.ogg", long_stream(28_828_000), 28_828_000));
@@ -341,6 +437,10 @@ fn table() -> Vec<Fx> {
         audio: true,
     });
     t.push(Fx { file: "ok/ffmpeg-mono.ogg", bytes: None, expect: Expect::Ok { frames: 2 * 48_000, channels: 1, pre_skip: PRE }, audio: true });
+    // 저비트레이트 ffmpeg(`-application voip`): 하이브리드(TOC 0x78)·SILK(TOC 0x48) 패킷 — seek 오차를 CELT 밖에서도 잰다.
+    for file in ["ok/ffmpeg-voip-hybrid.ogg", "ok/ffmpeg-voip-silk.ogg"] {
+        t.push(Fx { file, bytes: None, expect: Expect::Ok { frames: 3 * 48_000, channels: 1, pre_skip: PRE }, audio: true });
+    }
     if let Ok(app) = std::fs::read(fixture_dir().join(APP_FILE)) {
         let (head, tags, packets) = packets_of(&app);
         // 앞 2초를 세그먼트 한도 1~3으로 다시 나눈다: 패킷마다 쪽을 넘고 granule -1 쪽이 생긴다.
@@ -444,6 +544,9 @@ fn table() -> Vec<Fx> {
     t.push(bad("bad/head-channels-0.ogg", head_with(&|h| h[9] = 0), "channels"));
     t.push(bad("bad/head-channels-3.ogg", head_with(&|h| h[9] = 3), "channels"));
     t.push(bad("bad/head-mapping-1.ogg", head_with(&|h| h[18] = 1), "mapping"));
+    t.push(bad("bad/head-eos.ogg", with(|p| p[0].flags |= FLAG_EOS), "no-audio"));
+    t.push(bad("bad/gain-over-plus-12db.ogg", gain(MAX_GAIN_Q8 + 1), "output-gain"));
+    t.push(bad("bad/gain-under-minus-12db.ogg", gain(-MAX_GAIN_Q8 - 1), "output-gain"));
     t.push(bad("bad/head-two-packets.ogg", with(|p| p[0].push(&tags_packet())), "opus-head"));
     t.push(bad("bad/head-granule.ogg", with(|p| p[0].granule = 1), "header-granule"));
     t.push(bad(
@@ -462,6 +565,18 @@ fn table() -> Vec<Fx> {
         }),
         "opus-tags",
     ));
+    // `OpusTags`가 두 쪽에 걸침(RFC 7845는 허용, 우리는 거부 — 설계 2.1절). 둘째 쪽은 continued, 두 쪽 다 granule 0.
+    t.push(bad(
+        "bad/tags-spanning.ogg",
+        with(|p| {
+            let tags = long_tags();
+            let first = P { lacing: vec![255], body: tags[..255].to_vec(), ..P::of(0, 0, &[]) };
+            let second = P::of(FLAG_CONTINUED, 0, &[tags[255..].to_vec()]);
+            p.splice(1..2, [first, second]);
+        }),
+        "opus-tags",
+    ));
+    t.push(bad("bad/continued-header.ogg", with(|p| p[1].flags |= FLAG_CONTINUED), "continued"));
     t.push(bad("bad/tags-granule.ogg", with(|p| p[1].granule = 960), "header-granule"));
     t.push(bad(
         "bad/headers-only.ogg",
@@ -487,6 +602,15 @@ fn table() -> Vec<Fx> {
         pages[i].granule = 960 * 3;
         t.push(bad("bad/granule-on-page-without-packet-end.ogg", render(&pages), "granule"));
     }
+    // 세그먼트가 0개인 쪽에 앞 쪽의 granule을 적은 것(일부 muxer가 그렇게 쓴다 — -1이어야 한다)
+    t.push(bad(
+        "bad/granule-on-empty-page.ogg",
+        with(|p| {
+            let g = p[3].granule;
+            p.insert(4, P::of(0, g, &[]));
+        }),
+        "granule",
+    ));
     t.push(bad(
         "bad/page-lost.ogg",
         with(|p| {
@@ -513,6 +637,16 @@ fn table() -> Vec<Fx> {
             p[2].granule = 100;
         }),
         "pre-skip",
+    ));
+    // 마지막 granule = pre-skip: 길이 0
+    t.push(bad(
+        "bad/zero-length.ogg",
+        with(|p| {
+            p.truncate(3);
+            p[2].flags = FLAG_EOS;
+            p[2].granule = pre;
+        }),
+        "zero-length",
     ));
     let eos_empty = |granule: u64| {
         with(|p| {
@@ -545,6 +679,21 @@ fn table() -> Vec<Fx> {
     t.push(bad("bad/packet-code3-no-count.ogg", with(|p| p[3].push(&[0xFF])), "packet"));
     t.push(bad("bad/packet-code3-count-0.ogg", with(|p| p[3].push(&[0xFF, 0x00])), "packet"));
     t.push(bad("bad/packet-over-120ms.ogg", with(|p| p[3].push(&[0xFF, 0x07])), "packet"));
+
+    // ── 거부: 패킷 바이트 한도(한도 + 1바이트) ──
+    t.push(bad("bad/packet-size-code0.ogg", sized_stream(&[0xFC], 1277), "packet-size"));
+    t.push(bad("bad/packet-size-code1.ogg", sized_stream(&[0xFD], 2552), "packet-size"));
+    t.push(bad("bad/packet-size-code2.ogg", sized_stream(&[0xFE], 2554), "packet-size"));
+    t.push(bad("bad/packet-size-code3.ogg", sized_stream(&[0xFF, 0x06], 7663), "packet-size"));
+    t.push(bad("bad/packet-size-rate-2_5ms.ogg", sized_stream(&[0xE0], 188), "packet-size"));
+    t.push(bad("bad/packet-size-rate-120ms.ogg", sized_stream(&[0xE3, 0x30], 9001), "packet-size"));
+    {
+        // 70,000바이트 패킷 하나(두 쪽에 걸친다. TOC 뒤는 0) — 구조·granule은 맞다
+        let mut rng = Lcg(0xB4C0_0007);
+        let mut giant = vec![0u8; 70_000];
+        giant[0] = 0xFC;
+        t.push(bad("bad/packet-size-giant.ogg", stream_of(&[fake_packet(&mut rng, 40), giant, fake_packet(&mut rng, 40)]), "packet-size"));
+    }
 
     // ── 거부: 길이 ──
     t.push(bad("bad/too-long-631s.ogg", long_stream(631 * 48_000), "too-long"));
@@ -707,6 +856,48 @@ fn packet_samples_matches_libopus() {
     }
 }
 
+/// 패킷 바이트 한도: 손으로 적은 경계 표와 같고, 길이를 셀 수 있는 TOC에는 늘 한도가 있으며 그 최댓값이 `MAX_PACKET_BYTES`다.
+#[test]
+fn packet_byte_limit_matches_table() {
+    for &(head, max) in SIZE_LIMITS {
+        assert_eq!(ogg::packet_byte_limit(head[0], head.get(1).copied()), Some(max), "{head:#x?}");
+    }
+    let mut top = 0;
+    for toc in 0..=255u8 {
+        assert_eq!(ogg::packet_byte_limit(toc, None).is_some(), toc & 3 != 3);
+        for second in 0..=255u8 {
+            let limit = ogg::packet_byte_limit(toc, Some(second));
+            assert_eq!(limit.is_some(), ogg::packet_samples(toc, Some(second)).is_some());
+            if let Some(n) = limit {
+                // 20 ms당 1,500바이트를 넘지 않고, TOC·프레임 수 바이트는 늘 들어간다.
+                let samples = ogg::packet_samples(toc, Some(second)).unwrap() as usize;
+                assert!(n >= 2 && n * 960 <= samples * 1500, "toc {toc:#x} second {second:#x}: {n}");
+                top = top.max(n);
+            }
+        }
+    }
+    assert_eq!(top, ogg::MAX_PACKET_BYTES);
+}
+
+/// 디코더 버퍼는 파일과 무관한 상수로 묶이고(`memoryBytes`에 더할 값), 실제 인코더 산출물의 패킷은 한도보다 한참 작다.
+#[test]
+fn decoder_buffers_are_bounded_and_counted() {
+    for fx in table().iter().filter(|f| matches!(f.expect, Expect::Ok { .. })) {
+        let stem = load(fx.file);
+        assert!(stem.max_packet_bytes() <= ogg::MAX_PACKET_BYTES, "{}", fx.file);
+        assert!(stem.memory_bytes() >= stem.data().len() + stem.entries().len() * 16, "{}", fx.file);
+        let d = StemDecoder::new(stem.clone()).unwrap();
+        assert_eq!(d.memory_bytes(), 5760 * 2 * 4 + stem.max_packet_bytes(), "{}", fx.file);
+        assert!(d.memory_bytes() <= DECODER_BUFFER_BYTES_MAX);
+        if fx.audio {
+            eprintln!("decoder_buffers_are_bounded_and_counted {}: 가장 긴 패킷 {}바이트", fx.file, stem.max_packet_bytes());
+            assert!(stem.max_packet_bytes() <= 1276, "{}: 20 ms 패킷", fx.file);
+        }
+    }
+    assert_eq!(load("ok/packet-size-limits.ogg").max_packet_bytes(), ogg::MAX_PACKET_BYTES);
+    assert_eq!(DECODER_BUFFER_BYTES_MAX, 55_080);
+}
+
 #[test]
 fn page_roundtrip_and_errors() {
     let mut out = Vec::new();
@@ -753,6 +944,8 @@ fn writer_output_passes_check_and_reads_back() {
     let mut w = OggOpusWriter::new(2, 312, 960, 5, 0);
     assert!(w.push_packet(&[]).is_err());
     assert!(w.push_packet(&[0xFF, 0]).is_err());
+    assert!(w.push_packet(&[0xFC; 1277]).is_err(), "바이트 한도를 넘는 패킷");
+    assert!(OggOpusWriter::new(2, 0, 0, 5, 0).finish().is_err(), "길이 0");
     w.push_packet(&packets[0]).unwrap();
     assert!(w.finish().is_err(), "960 + 312 > 960");
     let mut w = OggOpusWriter::new(2, 0, 960, 5, 0);
@@ -838,9 +1031,17 @@ fn encoder_output_decodes_in_place() {
 /// seek 뒤 위치·오차(설계 5절): 처음부터 디코드한 것과 교차상관 최대가 지연 0, 목표 뒤 첫 20 ms와 그 뒤 구간의 차이가 한도 안.
 /// 비트 단위 일치는 요구하지 않는다(pre-roll은 디코더 상태를 수렴시킬 뿐이다).
 ///
-/// 실측(2026-12-15, 이 fixture들의 seek 137~338회 가운데 최악, 첫 20 ms RMS / 그 뒤 RMS / 최대 절대 오차):
+/// 실측(2026-12-15, CELT 전용 fixture들의 seek 137~338회 가운데 최악, 첫 20 ms RMS / 그 뒤 RMS / 최대 절대 오차):
 /// pre-roll 80 ms −31.7 dBFS / −44.1 dBFS / 0.071(`app-stereo` 하나만 잼) — 한도 밖. 160 ms −52.2 / −65.1 / 0.0063. **240 ms −75.4 / −88.8 / 0.00036.**
 /// 320 ms −100.5 / −114.0 / 0.00002. 80 ms마다 약 24 dB씩 준다(CELT 밴드 에너지 예측이 20 ms 프레임마다 절반씩 수렴).
+/// SILK·하이브리드 패킷으로 된 fixture: seek 뒤 **위치는 정확**하지만 오차가 5절 한도(−50 dBFS·0.01) 밖이다.
+/// 실측(2026-12-15, seek 146회 가운데 최악, 첫 20 ms RMS / 그 뒤 RMS / 최대 절대 오차):
+/// 하이브리드 −38.7 dBFS / −48.1 / 0.020, SILK −36.8 / −49.7 / 0.025. pre-roll을 늘려도 한도 안으로 수렴하지 않는다
+/// (480 ms: −51.7 / −50.8 / 0.0074 · −51.3 / −55.4 / 0.0063, 960 ms: −48.0 / −47.5 / 0.011 · −49.8 / −52.5 / 0.0062 —
+/// SILK의 장기 예측·리샘플러 상태가 CELT처럼 프레임마다 절반씩 줄지 않는다). 우리 두 출처(앱 인코더·ffmpeg 160k)는
+/// CELT 전용이라 한도는 CELT fixture에만 건다. 검사기는 SILK·하이브리드 파일도 받는다(설계 2.1절).
+const SEEK_LIMIT_EXEMPT: [&str; 2] = ["ok/ffmpeg-voip-hybrid.ogg", "ok/ffmpeg-voip-silk.ogg"];
+
 #[test]
 fn seek_matches_sequential_decode() {
     // 한도(설계 시작값 그대로): 차이 RMS ≤ -50 dBFS, 최대 절대 오차 ≤ 0.01.
@@ -884,6 +1085,11 @@ fn seek_matches_sequential_decode() {
             targets.len()
         );
         assert!(lag_checked > 100, "{}: 지연을 확인한 seek가 너무 적다", fx.file);
+        if SEEK_LIMIT_EXEMPT.contains(&fx.file) {
+            // 위치(지연 0)는 위에서 확인했다. 오차는 느슨한 바닥만 건다(퇴행 감지용).
+            assert!(worst_head <= -30.0 && worst_tail <= -40.0 && worst_abs <= 0.05, "{}: {worst_head} / {worst_tail} dBFS, {worst_abs}", fx.file);
+            continue;
+        }
         assert!(worst_head <= RMS_LIMIT_DB && worst_tail <= RMS_LIMIT_DB, "{}: RMS {worst_head} / {worst_tail} dBFS", fx.file);
         assert!(worst_abs <= MAX_LIMIT, "{}: 최대 절대 오차 {worst_abs}", fx.file);
     }
@@ -1044,10 +1250,12 @@ fn check_any(data: &[u8], rng: &mut StdRng) -> bool {
             return false;
         }
     };
-    assert!(stem.frames() <= MAX_TRACK_FRAMES);
+    assert!((1..=MAX_TRACK_FRAMES).contains(&stem.frames()));
+    assert!(stem.gain_q8().abs() <= MAX_GAIN_Q8 && stem.max_packet_bytes() <= ogg::MAX_PACKET_BYTES);
     let targets: Vec<u64> = (0..4).map(|_| rng.gen_range(0..=stem.frames())).collect();
     check_index(&stem, &targets);
     let mut d = StemDecoder::new(stem.clone()).unwrap();
+    assert!(d.memory_bytes() <= DECODER_BUFFER_BYTES_MAX);
     let mut buf = vec![0f32; 2 * 4000];
     let mut total = 0u64;
     loop {
@@ -1088,6 +1296,8 @@ fn random_valid(rng: &mut StdRng) -> Vec<P> {
                 let frame = ogg::packet_samples(p[0] & !3, None).unwrap();
                 p[1] = (p[1] & 0xC0) | rng.gen_range(1..=(5760 / frame).min(48)) as u8;
             }
+            // 바이트 한도 안으로 자른다(긴 패킷은 한도에 딱 맞게 된다).
+            p.truncate(ogg::packet_byte_limit(p[0], p.get(1).copied()).unwrap());
             p
         })
         .collect();
@@ -1096,9 +1306,9 @@ fn random_valid(rng: &mut StdRng) -> Vec<P> {
     let (mut pages, last_sum) = paginate(&head_packet(channels, 0, 0), &tags_packet(), &packets, &limits);
     let last = pages.last_mut().unwrap();
     last.granule -= rng.gen_range(0..last_sum);
-    // pre-skip은 마지막 granule 이하(곡 길이 ≥ 0)
-    let pre_skip = if rng.gen_bool(0.5) { 312 } else { rng.gen::<u16>() }.min(last.granule.min(u64::from(u16::MAX)) as u16);
-    pages[0] = P::of(FLAG_BOS, 0, &[head_packet(channels, pre_skip, rng.gen())]);
+    // pre-skip은 마지막 granule 미만(곡 길이 ≥ 1 — 끝 자르기가 마지막 쪽 합보다 작으므로 마지막 granule ≥ 1)
+    let pre_skip = if rng.gen_bool(0.5) { 312 } else { rng.gen::<u16>() }.min((last.granule - 1).min(u64::from(u16::MAX)) as u16);
+    pages[0] = P::of(FLAG_BOS, 0, &[head_packet(channels, pre_skip, rng.gen_range(-MAX_GAIN_Q8..=MAX_GAIN_Q8))]);
     pages
 }
 
@@ -1247,7 +1457,9 @@ fn every_error_code_has_a_fixture() {
         "no-eos",
         "opus-head",
         "opus-tags",
+        "output-gain",
         "packet",
+        "packet-size",
         "page-flags",
         "page-version",
         "pre-skip",
@@ -1255,6 +1467,7 @@ fn every_error_code_has_a_fixture() {
         "too-long",
         "trailing-bytes",
         "truncated",
+        "zero-length",
     ];
     assert_eq!(codes, all, "거부 사유마다 fixture가 하나 이상 있어야 한다");
 }

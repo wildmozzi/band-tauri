@@ -1,13 +1,15 @@
 //! 올릴 음원을 Ogg Opus로 바꾸는 인코더(설계 1.5절 A-3). `band-backing-encode` 스레드(비RT)가 쓴다.
 //!
 //! 실시간 전송용 `codec::Encoder`(LowDelay + FEC)와 다르다: `Application::Audio`, 160 kbps VBR, 20 ms 프레임, FEC 없음.
+//! VBR은 libopus 기본인 **제약 VBR**(`vbr_constraint` = 1)이다. 서버 `stemEncoder`의 ffmpeg `-vbr on`은 제약을 끄므로
+//! 두 출처의 VBR 모드는 같지 않다(프레임별 비트 배분만 다르고 평균 비트레이트·형식·검사 규칙은 같다).
 //! pre-skip = 인코더 lookahead. 입력은 48 kHz 2채널 인터리브 f32이고 길이(`total_frames`)를 처음에 알려 준다.
 
 use super::ogg::OggOpusWriter;
 
 const FRAME: usize = 960;
 const BITRATE: i32 = 160_000;
-/// 패킷 하나의 상한(libopus 권장 4000바이트).
+/// 인코더 출력 버퍼(libopus 권장 4000바이트). 20 ms 프레임 하나라 실제 패킷은 1,276바이트를 넘지 않는다.
 const MAX_PACKET: usize = 4000;
 
 pub(crate) struct OggOpusEncoder {
@@ -24,7 +26,7 @@ pub(crate) struct OggOpusEncoder {
 }
 
 impl OggOpusEncoder {
-    /// `total_frames` = 곡 길이(48 kHz 프레임, 1 이상). `serial`은 Ogg 스트림 번호(아무 값).
+    /// `total_frames` = 곡 길이(48 kHz 프레임, 1 이상 — 길이 0은 검사기(`index`)도 거부한다). `serial`은 Ogg 스트림 번호(아무 값).
     pub(crate) fn new(total_frames: u64, serial: u32) -> Result<Self, String> {
         if total_frames == 0 {
             return Err("빈 음원".into());

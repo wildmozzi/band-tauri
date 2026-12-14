@@ -6,10 +6,17 @@
 //! 트랙 프레임 = 48 kHz 정수, 0 = 곡 첫 샘플. "원시 위치" = 디코더가 낸 샘플을 처음부터 센 값 = 트랙 프레임 + pre-skip.
 //! Ogg Opus의 granule은 원시 위치다(RFC 7845 4절: PCM 위치 = granule − pre-skip). 시작 오프셋 0만 받으므로
 //! **페이지 granule = 그 페이지까지 끝난 패킷들의 TOC 길이 합**이고, 마지막(EOS) 페이지만 그보다 작을 수 있다(끝 자르기).
+//!
+//! 구조 말고 **크기를 묶는 규칙**이 셋 있다(다른 사용자가 올린 파일이 방의 모든 엔진에 들어오므로): 패킷 바이트 한도
+//! (`ogg::packet_byte_limit` — 디코더 버퍼가 상수로 묶인다), 출력 이득 ±12 dB(`MAX_GAIN_Q8`), 길이 1프레임 이상·한도 이하.
 
 use std::sync::Arc;
 
 use super::ogg::{self, PacketCursor, PageError, FLAG_BOS, FLAG_CONTINUED, FLAG_EOS, GRANULE_NONE};
+
+/// `OpusHead` 출력 이득의 허용 범위: ±12 dB(Q7.8). 우리 두 출처(ffmpeg·앱 인코더)는 늘 0을 쓴다. 범위가 없으면 이득 칸만
+/// 고친 파일(+128 dB까지)이 모든 연주자 엔진에서 풀스케일을 한참 넘는 샘플을 낸다.
+pub(crate) const MAX_GAIN_Q8: i16 = 12 * 256;
 
 /// 엔진이 받는 가장 긴 스템(10분 30초, 설계 2.2절). 서버 한도(10분 + 0.5초)보다 느슨하다 — 서버가 뚫려도 엔진이 막는다.
 pub(crate) const MAX_TRACK_FRAMES: u64 = 630 * 48_000;
@@ -37,6 +44,8 @@ pub(crate) enum OggError {
     Channels,
     /// 채널 매핑이 0이 아님.
     Mapping,
+    /// `OpusHead` 출력 이득이 ±12 dB(Q7.8 ±3072) 밖.
+    Gain,
     /// 둘째 페이지가 `OpusTags` 패킷 하나가 아님.
     OpusTags,
     /// 머리 페이지(첫 두 페이지)의 granule ≠ 0.
@@ -45,6 +54,8 @@ pub(crate) enum OggError {
     Continued,
     /// 빈 패킷이거나 TOC로 길이를 셀 수 없음(프레임 수 0, 120 ms 초과).
     Packet,
+    /// 패킷이 그 TOC의 바이트 한도(`ogg::packet_byte_limit` — RFC 6716 최대와 20 ms당 1,500바이트 가운데 작은 값)를 넘음.
+    PacketSize,
     /// granule ≠ 그 페이지까지 끝난 패킷 길이 합(끝나는 패킷이 있는데 -1, 없는데 값이 있음, 음수, 마지막 페이지가 합보다 큼 포함).
     Granule,
     /// 마지막이 아닌 페이지에 EOS(EOS 뒤에 페이지가 더 있음).
@@ -55,6 +66,8 @@ pub(crate) enum OggError {
     EndTrim,
     /// 마지막 granule < pre-skip(곡 길이가 음수).
     PreSkip,
+    /// 마지막 granule = pre-skip(곡 길이 0).
+    ZeroLength,
     /// 마지막 페이지가 끝나지 않은 패킷으로 끝남.
     DanglingPacket,
     /// EOS 페이지 뒤에 페이지가 아닌 바이트가 남음.
@@ -78,15 +91,18 @@ impl OggError {
             OggError::OpusHead => "opus-head",
             OggError::Channels => "channels",
             OggError::Mapping => "mapping",
+            OggError::Gain => "output-gain",
             OggError::OpusTags => "opus-tags",
             OggError::HeaderGranule => "header-granule",
             OggError::Continued => "continued",
             OggError::Packet => "packet",
+            OggError::PacketSize => "packet-size",
             OggError::Granule => "granule",
             OggError::Eos => "eos",
             OggError::NoEos => "no-eos",
             OggError::EndTrim => "end-trim",
             OggError::PreSkip => "pre-skip",
+            OggError::ZeroLength => "zero-length",
             OggError::DanglingPacket => "dangling-packet",
             OggError::TrailingBytes => "trailing-bytes",
             OggError::NoAudio => "no-audio",
@@ -133,8 +149,9 @@ pub(crate) struct OggOpusStem {
     pre_skip: u16,
     /// `OpusHead` 출력 이득(Q7.8 dB).
     gain_q8: i16,
-    /// 곡 길이(트랙 프레임) = 마지막 granule − pre-skip.
+    /// 곡 길이(트랙 프레임) = 마지막 granule − pre-skip. 1 이상.
     frames: u64,
+    /// 가장 긴 오디오 패킷(`ogg::MAX_PACKET_BYTES` 이하).
     max_packet_bytes: usize,
 }
 
@@ -182,9 +199,11 @@ impl OggOpusStem {
         self.max_packet_bytes
     }
 
-    /// 압축 바이트 + 색인이 차지하는 메모리(통계 `memoryBytes`용).
+    /// 압축 바이트 + 색인이 차지하는 메모리(통계 `memoryBytes`용 — 디코더 쪽 버퍼는 `StemDecoder::memory_bytes`가 센다).
+    /// 색인은 보통 압축본의 0.1% 아래지만(쪽이 200 ms~1초) 끝나는 패킷이 하나뿐인 작은 쪽으로 채운 파일에서는 압축본의
+    /// 55%까지 커질 수 있다(쪽 최소 29바이트에 색인 한 칸 16바이트) — 그래서 어림이 아니라 실제 크기를 센다.
     pub(crate) fn memory_bytes(&self) -> usize {
-        self.data.len() + self.entries.len() * std::mem::size_of::<IndexEntry>()
+        self.data.len() + self.entries.capacity() * std::mem::size_of::<IndexEntry>()
     }
 
     /// 원시 위치 `raw`를 디코드하려면 어디서 시작해야 하는가: (그 위치가 든 묶음의 첫 패킷 자리, 그 패킷의 원시 위치).
@@ -229,14 +248,17 @@ fn scan(data: &[u8], max_frames: u64) -> Result<Scan, OggError> {
     if h[18] != 0 {
         return Err(OggError::Mapping);
     }
+    let pre_skip = u16::from_le_bytes([h[10], h[11]]);
+    let gain_q8 = i16::from_le_bytes([h[16], h[17]]);
+    if !(-MAX_GAIN_Q8..=MAX_GAIN_Q8).contains(&gain_q8) {
+        return Err(OggError::Gain);
+    }
     if head.granule != 0 {
         return Err(OggError::HeaderGranule);
     }
     if head.flags & FLAG_EOS != 0 {
         return Err(OggError::NoAudio);
     }
-    let pre_skip = u16::from_le_bytes([h[10], h[11]]);
-    let gain_q8 = i16::from_le_bytes([h[16], h[17]]);
     let serial = head.serial;
     let mut pos = head.len;
 
@@ -299,11 +321,18 @@ fn scan(data: &[u8], max_frames: u64) -> Result<Scan, OggError> {
             }
             pkt_len += l;
             at += l;
+            // 끝나지 않은 패킷도 여기서 끊는다(수천 쪽에 걸친 패킷 하나를 끝까지 따라가지 않는다).
+            if pkt_len > ogg::MAX_PACKET_BYTES {
+                return Err(OggError::PacketSize);
+            }
             if l < 255 {
                 in_packet = false;
                 let second = (pkt_len >= 2).then_some(pkt_head[1]);
                 let samples = if pkt_len == 0 { None } else { ogg::packet_samples(pkt_head[0], second) };
                 ended_samples += u64::from(samples.ok_or(OggError::Packet)?);
+                if ogg::packet_byte_limit(pkt_head[0], second).is_none_or(|max| pkt_len > max) {
+                    return Err(OggError::PacketSize);
+                }
                 ended += 1;
                 max_packet_bytes = max_packet_bytes.max(pkt_len);
                 group_start.get_or_insert(pkt_start);
@@ -345,9 +374,13 @@ fn scan(data: &[u8], max_frames: u64) -> Result<Scan, OggError> {
     }
     // 여기까지 왔으면 granule이 있는 오디오 페이지가 하나 이상이다(EOS 페이지는 끝나는 패킷이 있어야 한다).
     let frames = last_granule.checked_sub(u64::from(pre_skip)).ok_or(OggError::PreSkip)?;
+    if frames == 0 {
+        return Err(OggError::ZeroLength);
+    }
     if frames > max_frames {
         return Err(OggError::TooLong);
     }
+    entries.shrink_to_fit();
     Ok(Scan { entries, channels, pre_skip, gain_q8, frames, max_packet_bytes })
 }
 

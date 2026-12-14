@@ -7,6 +7,9 @@
 //!   같지는 않다. 보장하는 것은 위치(같은 트랙 프레임에 같은 패킷의 소리)다.
 //! - libopus가 패킷을 거부하면 그 패킷 길이만큼 무음을 낸다(위치는 TOC 길이로 나아간다).
 //! - 만든 뒤에는 할당하지 않는다(PCM·이어 붙이기 버퍼는 생성 때 잡는다. libopus 디코더 상태도 생성 때 한 번).
+//!   두 버퍼의 크기는 파일과 무관한 상수로 묶인다: PCM 46,080바이트(120 ms 스테레오 f32), 이어 붙이기 ≤ 9,000바이트
+//!   (`ogg::MAX_PACKET_BYTES` — 검사기가 더 긴 패킷을 거부한다).
+//! - 출력 이득은 검사기가 ±12 dB로 묶는다(`index::MAX_GAIN_Q8`) — 디코더는 받은 값을 그대로 곱한다.
 
 use std::sync::Arc;
 
@@ -17,10 +20,13 @@ use super::ogg::{self, PacketCursor, MAX_PACKET_SAMPLES};
 /// -31.7 dBFS까지 남아(설계 5절 한도 -50 dBFS 밖) 늘렸다 — 240 ms면 -75 dBFS(실측은 `tests::seek_matches_sequential_decode`).
 pub(crate) const PRE_ROLL: u64 = 11_520;
 
+/// 디코더 하나가 잡는 버퍼의 상한(바이트): PCM(120 ms 스테레오 f32) + 가장 긴 패킷.
+pub(crate) const DECODER_BUFFER_BYTES_MAX: usize = MAX_PACKET_SAMPLES as usize * 2 * 4 + ogg::MAX_PACKET_BYTES;
+
 pub(crate) struct StemDecoder {
     stem: Arc<OggOpusStem>,
     dec: opus::Decoder,
-    /// `OpusHead` 출력 이득(선형).
+    /// `OpusHead` 출력 이득(선형, 0.25~3.98 — 검사기가 ±12 dB로 묶는다).
     gain: f32,
     /// 다음에 읽을 패킷.
     cur: PacketCursor,
@@ -59,6 +65,13 @@ impl StemDecoder {
         };
         d.seek(0);
         Ok(d)
+    }
+
+    /// 이 디코더가 잡은 버퍼(PCM + 이어 붙이기)의 바이트 수 — 통계 `memoryBytes`에 스템(`OggOpusStem::memory_bytes`)과
+    /// 같이 더한다. `DECODER_BUFFER_BYTES_MAX` 이하다. libopus 디코더 상태(스테레오 수십 KB, `opus` 크레이트가 크기를
+    /// 알려 주지 않는다)는 세지 않는다.
+    pub(crate) fn memory_bytes(&self) -> usize {
+        std::mem::size_of_val(&self.pcm[..]) + self.scratch.len()
     }
 
     /// 다음에 낼 트랙 프레임.
