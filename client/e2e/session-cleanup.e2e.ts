@@ -175,7 +175,7 @@ test.describe('로그아웃 전 확인: 내려받지 않은 방송 녹음 (P2-34
     const requests = recordRequests(page)
 
     await header(page).getByRole('button', { name: '로그아웃', exact: true }).click()
-    await expect(confirm(page)).toContainText('내려받지 않은 녹음 1개')
+    await expect(confirm(page)).toContainText('내려받지 않은 녹음 1개가 있습니다. 로그아웃하면 사라집니다.')
     await confirm(page).getByRole('button', { name: '취소' }).click()
     await expect(confirm(page)).toHaveCount(0)
     await expect(roomTitle(page)).toBeVisible()
@@ -208,5 +208,21 @@ test.describe('로그아웃 전 확인: 내려받지 않은 방송 녹음 (P2-34
     await header(page).getByRole('button', { name: '로그아웃', exact: true }).click()
     await expect(page.getByRole('heading', { level: 1, name: '온라인 합주실' })).toBeVisible()
     await expect(confirm(page)).toHaveCount(0)
+  })
+
+  test('녹음 중이면 그것도 세어 묻고, 로그아웃하면 녹음을 멈추고 나간다 (#293 리뷰 L-1)', async ({ page, mock }) => {
+    await fakeRecorder(page)
+    await mock.loginAs(BOB)
+    await enterRoom(page, mock)
+    await negotiate(page, mock)
+    await expect(page.getByTestId('broadcast-status')).toHaveAttribute('data-status', 'live')
+    await page.getByRole('button', { name: '녹음', exact: true }).click()
+    await expect(page.getByRole('button', { name: '녹음 중지' })).toBeVisible()
+
+    await header(page).getByRole('button', { name: '로그아웃', exact: true }).click()
+    await expect(confirm(page)).toContainText('내려받지 않은 녹음 1개(녹음 중인 것 포함)가 있습니다. 로그아웃하면 사라집니다.')
+    await confirm(page).getByRole('button', { name: '로그아웃', exact: true }).click()
+    await expect(page.getByRole('heading', { level: 1, name: '온라인 합주실' })).toBeVisible()
+    await expect.poll(() => mock.signaling.messages('leave').length).toBe(1)
   })
 })

@@ -7,7 +7,7 @@
  *
  * 신뢰 규칙: 발신자는 서버가 붙인 `from`/`oderId`만 쓴다.
  */
-import { isRetryableJoinError, joinErrorFromSignal, joinErrorStopsSession } from '../../rooms'
+import { isRetryableJoinError, joinErrorFromSignal, joinErrorStopsSession, type JoinError } from '../../rooms'
 import { appendChat, type ChatMessage } from './chatModel'
 import {
   INSTRUMENT_CHANGE_RESULT_MS,
@@ -193,6 +193,36 @@ function reduceRequests(s: RoomState, p: SignalPayload): SignalResult | null {
 
 // --- 입장 오류 (비밀번호·정원) ---
 
+/** 일시 오류(password-busy·room-unavailable) 자동 재시도 간격 */
+function busyRetryDelayMs(je: JoinError, random: () => number = Math.random): number {
+  let delayMs = je.retryAfterMs ?? 1000
+  // 방 조회 실패는 재배포 직후 모든 연결이 동시에 재입장하며 몰린 탓일 수 있다: ±50% 흩어 다시 몰리지 않게 (#189 리뷰 L-5)
+  if (je.code === 'room-unavailable') delayMs = Math.round(delayMs * (0.5 + random()))
+  return Math.min(Math.max(delayMs, 500), 10_000)
+}
+
+export type GoneCheckReply =
+  /** 서버도 방이 없다: 떠난다 */
+  | { kind: 'leave' }
+  /** 방이 있거나(room-state) 서버가 답을 못 준다(재시도 소진 등): 확인을 끝내고 세션을 그대로 둔다 */
+  | { kind: 'keep' }
+  /** 일시 오류: 화면을 바꾸지 않고 다시 묻는다 */
+  | { kind: 'retry'; delayMs: number }
+
+/**
+ * 방 조회가 "없음"이라 해 보낸 join(P2-34 ①)의 답을 정한다. 이 답과 무관한 메시지면 null.
+ * 끊김 없이 들어온 확인이라 재연결 rejoin과 달리 "다시 입장" 화면을 띄우지 않는다 — room-not-found만 세션을 끝낸다.
+ * 재시도를 다 쓰면 네트워크 오류처럼 살아 있는 세션을 둔다(#293 리뷰 L-2)
+ */
+export function reduceGoneCheckReply(p: SignalPayload, roomId: string, busyRetryCount: number, random?: () => number): GoneCheckReply | null {
+  if (p.type === 'room-state') return { kind: 'keep' }
+  const je = joinErrorFromSignal(p)
+  if (!je || (je.roomId && je.roomId !== roomId)) return null
+  if (je.code === 'room-not-found') return { kind: 'leave' }
+  if (isRetryableJoinError(je) && busyRetryCount < MAX_BUSY_RETRIES) return { kind: 'retry', delayMs: busyRetryDelayMs(je, random) }
+  return { kind: 'keep' }
+}
+
 function reduceJoinError(s: RoomState, p: SignalPayload, ctx: SignalContext): SignalResult | null {
   const je = joinErrorFromSignal(p)
   if (!je) return null
@@ -209,12 +239,7 @@ function reduceJoinError(s: RoomState, p: SignalPayload, ctx: SignalContext): Si
   if (joinErrorStopsSession(je, rejoining)) effects.push({ type: 'stop-broadcast' }, { type: 'stop-session' }, { type: 'keep-viewers', peerIds: [] })
   // 서버 혼잡/방 준비 중/방 조회 실패: 같은 조건(비밀번호)으로 몇 번 자동 재시도
   const willRetry = retryable && !!roomId && ctx.busyRetryCount < MAX_BUSY_RETRIES
-  if (willRetry && roomId) {
-    let delayMs = je.retryAfterMs ?? 1000
-    // 방 조회 실패는 재배포 직후 모든 연결이 동시에 재입장하며 몰린 탓일 수 있다: ±50% 흩어 다시 몰리지 않게 (#189 리뷰 L-5)
-    if (je.code === 'room-unavailable') delayMs = Math.round(delayMs * (0.5 + (ctx.random ?? Math.random)()))
-    effects.push({ type: 'schedule-busy-retry', roomId, delayMs: Math.min(Math.max(delayMs, 500), 10_000) })
-  }
+  if (willRetry && roomId) effects.push({ type: 'schedule-busy-retry', roomId, delayMs: busyRetryDelayMs(je, ctx.random) })
   // 방 안에서 재연결하다 방 조회가 잠깐 실패했다: 합주실 화면(연주·관람)을 그대로 두고 조용히 다시 시도한다.
   // 재시도를 다 쓰면 아래처럼 안내 화면을 보인다 (#189 리뷰 H-1)
   if (je.code === 'room-unavailable' && rejoining && willRetry) return { handled: true, patch: null, effects }

@@ -14,8 +14,9 @@ import { expect, test } from './test'
 /**
  * 첫 화면 JS gzip 상한(kB, node zlib 기본 수준). 측정 193.45 kB(#216) → 186.89 kB(supabase storage·functions 제외)
  * → 179.36 kB(연주자 전용 UI 지연) + 약 3% 여유. UI 개편 2단계 뒤 184.77 kB → 178.30 kB(supabase 안쪽 모듈 축소, 미니 플레이어 방 이름 포함, P2-35)
+ * → 184.81 kB(P2-34 앞) → 185.11 kB(P2-34 #293: 방 사라짐 확인 답 처리·로그아웃 때 녹음 비우기 — 의존성 아닌 세션 로직)이라 186으로 올렸다
  */
-const FIRST_LOAD_JS_GZIP_KB = 185
+const FIRST_LOAD_JS_GZIP_KB = 186
 
 /** 데스크톱 앱 합주실 화면(DesktopRoom)과 연주자 전용 UI(performerUi·EchoMeasure 지연 묶음)의 고유 문자열 — 첫 화면 JS에 없어야 한다 */
 const PERFORMER_UI_MARKERS: [chunk: RegExp, marker: string][] = [

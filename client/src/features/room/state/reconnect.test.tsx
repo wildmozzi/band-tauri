@@ -74,6 +74,7 @@ vi.mock('../../../shared/lib/supabaseClient', () => ({
 import { RoomProvider } from './RoomProvider'
 import { RoomRuntimeContext, useRoomConnection, type RoomActions } from './roomHooks'
 import type { RoomSessionStore } from './roomSessionStore'
+import { MAX_BUSY_RETRIES } from './signalReducer'
 import { DUPLICATE_CONNECTION_CLOSE_REASON, IDLE_PING_MS, PONG_TIMEOUT_MS, STALE_CLOSE_CODE } from './reconnectPolicy'
 import { FakeWebSocket } from '../../../shared/test/fakeWebSocket'
 
@@ -520,6 +521,57 @@ describe('로그아웃·계정 전환 (PR #268)', () => {
     expect(sessionStorage.getItem('band:room-pw:r9')).toBeNull()
   })
 
+  describe('메모리 녹음 (#293 리뷰 M-1)', () => {
+    const rec = (id: string) => ({ id, blob: new Blob(), url: `blob:${id}`, timestamp: 0, duration: 1, mimeType: 'audio/webm' })
+    const recordings = () => store.getSnapshot().recording.recordings
+    let revoke: ReturnType<typeof vi.fn>
+    const original = URL.revokeObjectURL
+    beforeEach(() => {
+      revoke = vi.fn()
+      URL.revokeObjectURL = revoke as unknown as typeof URL.revokeObjectURL
+    })
+    afterEach(() => {
+      URL.revokeObjectURL = original
+    })
+
+    it('로그아웃하면(방 안) 녹음을 비우고 URL을 놓는다 — 같은 탭의 다음 계정에 보이지 않는다', async () => {
+      await emit('INITIAL_SESSION', 'u1')
+      await enterRoom()
+      act(() => store.patch('recording', { recordings: [rec('a'), rec('b')] }))
+      h.auth.anonymous = true
+      await emit('SIGNED_OUT', null)
+      expect(recordings()).toEqual([])
+      expect(revoke.mock.calls.map((c) => c[0])).toEqual(['blob:a', 'blob:b'])
+      h.auth.anonymous = false
+      await accept(last())
+      await emit('SIGNED_IN', 'u2')
+      expect(recordings()).toEqual([])
+    })
+
+    it('방 밖에서 로그아웃해도, 계정이 바뀌어도 비운다', async () => {
+      await emit('INITIAL_SESSION', 'u1')
+      await enterRoom()
+      act(() => actions.leaveRoom())
+      act(() => store.patch('recording', { recordings: [rec('a')] }))
+      await emit('SIGNED_IN', 'u2') // 계정 전환(방 밖)
+      expect(recordings()).toEqual([])
+      act(() => store.patch('recording', { recordings: [rec('b')] }))
+      h.auth.anonymous = true
+      await emit('SIGNED_OUT', null)
+      expect(recordings()).toEqual([])
+      expect(revoke.mock.calls.map((c) => c[0])).toEqual(['blob:a', 'blob:b'])
+    })
+
+    it('보통 퇴장은 녹음을 남긴다 (로그아웃까지)', async () => {
+      await emit('INITIAL_SESSION', 'u1')
+      await enterRoom()
+      act(() => store.patch('recording', { recordings: [rec('a')] }))
+      act(() => actions.leaveRoom())
+      expect(recordings().map((r) => r.id)).toEqual(['a'])
+      expect(revoke).not.toHaveBeenCalled()
+    })
+  })
+
   it('이 탭의 로그아웃·방 밖에서의 로그아웃은 안내하지 않는다, 계정 전환은 switched', async () => {
     await emit('INITIAL_SESSION', 'u1')
     await enterRoom()
@@ -626,6 +678,37 @@ describe('방 조회가 "없음"이라고 할 때 (P2-34 ①)', () => {
     expect(ws.sent.filter((m) => m.type === 'join')).toHaveLength(3)
     await act(async () => ws.recv({ type: 'error', code: 'room-not-found', message: 'x' }))
     expect(store.getSnapshot().connection.currentRoomId).toBeNull()
+  })
+
+  it('방 조회 실패로 재시도를 다 써도 살아 있는 세션은 그대로 두고, 다음 "없음"은 다시 묻는다 (#293 리뷰 L-2)', async () => {
+    const ws = await enterRoom()
+    const joins = () => ws.sent.filter((m) => m.type === 'join').length
+    act(() => actions.confirmRoomGone('r1'))
+    for (let i = 0; i <= MAX_BUSY_RETRIES; i++) {
+      await act(async () => ws.recv({ type: 'error', code: 'room-unavailable', roomId: 'r1', retryAfterMs: 1000, message: 'x' }))
+      await advance(2000)
+    }
+    expect(joins()).toBe(2 + MAX_BUSY_RETRIES)
+    expect(store.getSnapshot().connection).toMatchObject({ currentRoomId: 'r1', roomJoined: true, joinError: null })
+    expect(ws.sent.some((m) => m.type === 'leave')).toBe(false)
+    // 확인이 끝났으므로 다음 "없음" 조회는 다시 join으로 묻고, 늦게 온 방 상태는 평소대로 받는다
+    act(() => actions.confirmRoomGone('r1'))
+    expect(joins()).toBe(3 + MAX_BUSY_RETRIES)
+    await act(async () => ws.recv({ type: 'room-state', peerIds: ['c1'], participants: [], isHost: false }))
+    expect(store.getSnapshot().connection).toMatchObject({ currentRoomId: 'r1', roomJoined: true, joinError: null })
+  })
+
+  it('다른 답(password-busy 소진)으로 끝나도 확인 상태를 풀고 오류 화면을 띄우지 않는다', async () => {
+    const ws = await enterRoom()
+    act(() => actions.confirmRoomGone('r1'))
+    for (let i = 0; i <= MAX_BUSY_RETRIES; i++) {
+      await act(async () => ws.recv({ type: 'error', code: 'password-busy', roomId: 'r1', retryAfterMs: 500, message: 'x' }))
+      await advance(1000)
+    }
+    expect(store.getSnapshot().connection).toMatchObject({ currentRoomId: 'r1', roomJoined: true, joinError: null })
+    const n = ws.sent.filter((m) => m.type === 'join').length
+    act(() => actions.confirmRoomGone('r1'))
+    expect(ws.sent.filter((m) => m.type === 'join')).toHaveLength(n + 1)
   })
 
   it('재연결 중이면 ready 때의 rejoin 답으로 정한다', async () => {

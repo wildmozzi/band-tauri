@@ -39,6 +39,7 @@ export function RecordingsModal({ recordings, onDelete, onDownloaded, onClose }:
                     aria-label={`${when} 녹음 내려받기`}
                     onClick={() => {
                       downloadRecording(recording)
+                      // 누른 때 표시한다 — 브라우저는 저장 완료·취소를 알려 주지 않는다(#293 리뷰 L-3, 확인 창에서 목록을 다시 볼 수 있다)
                       onDownloaded?.(recording.id)
                     }}
                   >

@@ -351,9 +351,13 @@ export function useRoomRecordings() {
   return { recordings, deleteRecording: actions.deleteRecording, markRecordingDownloaded: actions.markRecordingDownloaded }
 }
 
-const selectUndownloadedCount = (s: RoomSnapshot) => s.recording.recordings.filter((r) => !r.downloaded).length
+const selectUndownloadedCount = (s: RoomSnapshot) =>
+  s.recording.recordings.filter((r) => !r.downloaded).length + (s.recording.isRecording ? 1 : 0)
 
-/** 이 페이지 메모리에만 있고 아직 내려받지 않은 녹음 수 (로그아웃 확인, P2-34 ③). 엔진 녹음은 디스크에 바로 저장되므로 셀 것이 없다 */
+/**
+ * 이 페이지 메모리에만 있고 아직 내려받지 않은 녹음 수 — 녹음 중인 것도 1개로 센다(로그아웃 확인, P2-34 ③·#293 리뷰 L-1).
+ * 로그아웃하면 이 녹음은 지워진다(RoomProvider onIdentityLost). 엔진 녹음은 디스크에 바로 저장되므로 셀 것이 없다
+ */
 export function useUndownloadedRecordingCount(): number {
   const { store } = useRoomRuntime()
   return useRoomSelector(store, selectUndownloadedCount)
