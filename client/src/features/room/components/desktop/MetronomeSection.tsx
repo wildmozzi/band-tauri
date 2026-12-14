@@ -52,10 +52,11 @@ export function MetronomeSection({ isHost }: { isHost: boolean }) {
         </span>
       </p>
 
-      {/* 박 수만큼의 칸. 켜져 있으면 강조하는 박(마디 첫 박, /8 묶음 첫 박)을 칠한다(지금 몇 번째 박인지는 표시하지 않는다) */}
-      <div className={styles.beats} aria-hidden="true" data-testid="metronome-beats">
+      {/* 박 수만큼의 칸. 강조하는 박(마디 첫 박, /8 묶음 첫 박)을 칠한다 — 정지 중에는 옅게(고르기 전에 묶음 모양을 본다).
+          지금 몇 번째 박인지는 표시하지 않는다 */}
+      <div className={cx(styles.beats, !m.running && styles.idle)} aria-hidden="true" data-testid="metronome-beats" data-running={m.running}>
         {m.shownLevels.map((level, i) => (
-          <span key={i} className={cx(styles.beat, m.running && LEVEL_CLASS[level])} data-level={level} />
+          <span key={i} className={cx(styles.beat, LEVEL_CLASS[level])} data-level={level} />
         ))}
       </div>
 

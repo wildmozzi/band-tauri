@@ -1,26 +1,28 @@
 import { describe, expect, it } from 'vitest'
 import {
   COUNT_IN_PREROLL_MS,
-  DEFAULT_METRONOME_VOLUME,
   METRONOME_START_LEAD_MS,
   clampBars,
   clampBeatUnit,
   clampBeats,
-  loadMetronomeSound,
-  metronomeSoundKey,
-  saveMetronomeSound,
   clampBpm,
   followConfig,
   countInRecordDelayMs,
-  loadMetronomeGain,
   metronomeEndDelayMs,
   metronomeErrorFromCode,
-  metronomeGainKey,
   parseMetronomeSignal,
-  saveMetronomeGain,
   stoppedConfig,
 } from './metronomeLogic'
 import { beatLevels, meterLabel } from './metronomeMeter'
+import {
+  DEFAULT_METRONOME_VOLUME,
+  loadMetronomeGain,
+  loadMetronomeSound,
+  metronomeGainKey,
+  metronomeSoundKey,
+  saveMetronomeGain,
+  saveMetronomeSound,
+} from './metronomePrefs'
 
 describe('metronomeLogic', () => {
   const state = { running: true, bpm: 90, beatsPerBar: 4, startUs: 12 }

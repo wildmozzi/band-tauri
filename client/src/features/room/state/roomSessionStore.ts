@@ -193,7 +193,7 @@ export function initialRoomState(over: Partial<RoomState> = {}): RoomState {
       audioFallbackNotice: null,
       isMonitoringEnabled: false,
       monitorGain: 1,
-      metronomeVolume: 1,
+      metronomeVolume: 0.8, // 엔진 기본값(metronomePrefs DEFAULT_METRONOME_VOLUME) — 데스크톱 앱은 시작할 때 저장값으로 맞춘다
       metronomeMuted: false,
       metronomeSound: 'beep',
       metronomeAccent: true,

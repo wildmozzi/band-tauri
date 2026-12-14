@@ -760,9 +760,9 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
     - 앱의 `METRONOME_START_LEAD_MS`(1000)는 엔진 `DEFAULT_START_LEAD_US`와 같아야 한다(타이머 계산에만 쓴다 — 클릭 시각은 엔진이 정한다).
   - 방장이 사라지면(`native-leave`·퇴장·연주 중단) 끈다. `metronome-host-only`/`metronome-invalid` 에러를 받으면 내 클릭도 끄고 안내한다(방송은 유지).
   - 클릭 볼륨·뮤트는 각자 `engine_set_metronome_gain`이다. 클릭은 방송·녹음(믹스 탭)에 들어가지 않는다.
-  - 박자(P2-31): 방장 칸에 흔한 박자 단추(2/4·3/4·4/4·5/4·6/8·7/8·12/8)와 "다른 박자" 목록(1..16 × /4·/8). /8이면 `beatUnit: 8`을 엔진·`metronome`에 싣는다(엔진이 돌려준 계획에 있을 때만 알린다). 박 칸은 강박·묶음 첫 박을 칠한다.
-  - 클릭 소리·첫 박 강조(P2-31)는 각자 `engine_set_metronome_sound`다. 사용자별로 localStorage(`band.metronomeSound.<userId|guest>`, `{ sound, accent }`)에 저장하고, 볼륨과 같이 앱 시작·로그인 사용자 변경 때 화면과 엔진에 한 번 밀어 넣는다. 깨진 값은 기본(`beep`, 강조 켬). 옛 엔진은 커맨드가 없어 실패하고(무시) 전 소리 그대로다.
     - 사용자별로 localStorage(`band.metronomeGain.<userId|guest>`, `{ volume 0..1, muted }`)에 저장해 방을 다시 들어와도·앱을 다시 켜도 유지한다(PR #36 L5). 앱 시작·로그인 사용자 변경 때 저장값을 화면과 엔진에 한 번 밀어 넣어 둘이 어긋나지 않게 한다. 저장소가 막혔거나 값이 깨졌으면 기본값(0.8, 소리 켬)으로 동작한다.
+  - 박자(P2-31): 방장 칸의 "박자" 목록 하나 — 맨 위에 흔한 박자(2/4·3/4·4/4·5/4·6/8·7/8·12/8), 구분선 아래 나머지(1..16 × /4·/8. 왼쪽 칸이 좁아 단추 줄은 두지 않는다). /8이면 `beatUnit: 8`을 엔진·`metronome`에 싣는다(엔진이 돌려준 계획에 있을 때만 알린다). 박 칸은 강박·묶음 첫 박을 칠한다(정지 중에는 옅게 — 고르기 전에 묶음 모양을 본다).
+  - 클릭 소리·첫 박 강조(P2-31)는 각자 `engine_set_metronome_sound`다. 사용자별로 localStorage(`band.metronomeSound.<userId|guest>`, `{ sound, accent }`)에 저장하고, 볼륨과 같이 앱 시작·로그인 사용자 변경 때 화면과 엔진에 한 번 밀어 넣는다(데스크톱 앱에서만 — 볼륨·소리의 저장·적용 코드는 지연 모듈 `native/metronomePrefs.ts`라 웹 첫 화면 묶음에 없다). 깨진 값은 기본(`beep`, 강조 켬). 옛 엔진은 커맨드가 없어 실패하고(무시) 전 소리 그대로다.
 - 합주 녹음(P2-4, `client/src/native/recordLogic.ts`, UI `features/room/components/desktop/EngineRecording.tsx`, 합주실 왼쪽 칸 아래): 앱 연주자는 엔진 멀티트랙 녹음을 쓴다(관람자는 기존 방송 믹스 MediaRecorder).
   - 시작: `engine_record_start({ name: "YYYY-MM-DD HH.MM.SS 방 제목"(지역 시각), localName: "나", trackNames: { oderId: 닉네임 }, includeMix })`. 엔진 peerId가 `oderId`라 그대로 트랙 이름 키가 된다. 엔진이 꺼져 있으면 버튼을 막는다. 녹음 중에 연주자 목록(닉네임)이 바뀌면 `engine_record_set_track_names`로 더한다(녹음 중 들어온 연주자도 닉네임 트랙, PR #49 M1).
   - 상태는 `engine_stats.recording`(시간·용량·트랙 수, `droppedFrames`/`error` 경고). 시작 응답(`RecordStats`)으로 다음 폴링 전에도 녹음 중으로 보이고, 정지한 세션 폴더의 늦은 폴링 응답은 무시한다(PR #49 M2). 정지는 `engine_record_stop` 요약을 보여 준다. 내가 정지하지 않았는데 `recording`이 사라지면(엔진 정지) 엔진이 이미 마무리했다고 알린다.

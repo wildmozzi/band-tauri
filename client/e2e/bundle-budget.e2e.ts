@@ -16,6 +16,7 @@ import { expect, test } from './test'
  * → 179.36 kB(연주자 전용 UI 지연) + 약 3% 여유. UI 개편 2단계 뒤 184.77 kB → 178.30 kB(supabase 안쪽 모듈 축소, 미니 플레이어 방 이름 포함, P2-35)
  * → 184.81 kB(P2-34 앞) → 185.11 kB(P2-34 #293: 방 사라짐 확인 답 처리·로그아웃 때 녹음 비우기)
  * → 183.70 kB(결제 화면 API·paymentFlow를 첫 묶음에서 뺌 — 앱 전역은 subscriptionApi만, 합주실에서 나온 이유 안내 지연). 상한은 그대로 185
+ * → 184.05 kB(develop, P2-29 뒤) → 184.03 kB(P2-31 #296: 박자 /8·클릭 소리를 더하고, 내 클릭 볼륨·소리 저장값은 데스크톱 전용 지연 모듈로)
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 
@@ -161,10 +162,13 @@ test('빌드된 CSS의 미디어 쿼리에 범위 문법이 없다', () => {
  * 첫 화면 JS 어디에도 없어야 하는 데스크톱 전용 모듈의 고유 문자열(어느 지연 묶음에 실리는지는 묶음 나누기에 맡긴다):
  * 루프백 보정값 저장소(loopbackOffsetStore — 저장 키 접두사·표시 문구), #263 리뷰 M-1.
  * 앱 업데이트 본체(native/updater·@tauri-apps/plugin-updater — 배너는 UpdateNoticeGate가 데스크톱에서만 지연 로드)와
- * 진단 내보내기 버튼(features/settings 공개 API가 데스크톱에서만 지연 로드), perf/lazy-updater
+ * 진단 내보내기 버튼(features/settings 공개 API가 데스크톱에서만 지연 로드), perf/lazy-updater.
+ * 내 클릭 볼륨·소리 저장값(native/metronomePrefs — RoomProvider가 데스크톱에서만 동적 import), PR #296 리뷰 M-1
  */
 const DESKTOP_ONLY_MARKERS = [
   'band.loopbackOffset.',
+  'band.metronomeGain.',
+  'band.metronomeSound.',
   '출력 지연 보정: 없음',
   'plugin:updater|check',
   '업데이트 다운로드 실패',

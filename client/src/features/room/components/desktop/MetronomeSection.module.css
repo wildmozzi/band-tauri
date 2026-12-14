@@ -46,6 +46,15 @@
   opacity: 0.45;
 }
 
+/* 정지 중: 고른 박자의 강조 자리를 옅게 미리 보인다(PR #296 리뷰 L-4 — /8 묶음 모양을 시작 전에 본다) */
+.idle .downbeat {
+  opacity: 0.45;
+}
+
+.idle .group {
+  opacity: 0.22;
+}
+
 /* 팝업 안: 내 클릭 소리 고르기와 첫 박 강조 */
 .sound {
   display: flex;
@@ -111,12 +120,28 @@
 
 @media (forced-colors: active) {
   .beat {
+    box-sizing: border-box;
     border: 1px solid CanvasText;
   }
 
+  /* 시스템 색은 두 가지뿐이라 옅기 대신 모양으로 나눈다: 마디 첫 박은 채우고, 묶음 첫 박은 테두리만(PR #296 리뷰 L-3) */
   .downbeat,
   .group {
     forced-color-adjust: none;
+    opacity: 1;
+  }
+
+  .downbeat {
     background: Highlight;
+  }
+
+  .group {
+    background: Canvas;
+    border: 3px solid Highlight;
+  }
+
+  .idle .downbeat,
+  .idle .group {
+    opacity: 1;
   }
 }
