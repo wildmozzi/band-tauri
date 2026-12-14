@@ -285,13 +285,13 @@
 
 연주자들이 같은 음원(반주·스템)을 **공통 시간축에 맞춰** 각자 엔진에서 재생한다. 음원 오디오는 P2P로 보내지 않는다(각자 서버에서 받는다).
 
-- **형식**: Ogg Opus 48 kHz 1~2채널만. 스템 ≤ 6개, 스템당 ≤ 24 MB, 합계 ≤ 100 MB, 길이 ≤ 10분 30초(서버 한도 10분·50 MB의 엔진 쪽 방어선). 디코드는 기존 `opus` 크레이트, Ogg 페이지 파서는 `band-dsp`에 직접 둔다(새 의존 없음).
+- **형식**: Ogg Opus 48 kHz 1~2채널만. 스템 ≤ 6개, 스템당 ≤ 24 MB, 합계 ≤ 100 MB, 길이 ≤ 10분 30초(서버 한도 10분·변환본 20 MB의 엔진 쪽 방어선 — 50 MB는 앱이 올리기 전 원본 파일에 거는 한도다). 커밋 때 페이지 granule과 그 페이지까지 끝난 패킷 길이(TOC) 합이 일치하는지 검사하고 어기면 거부한다(서버 검사기와 같은 규칙, 설계 2.1절). 디코드는 기존 `opus` 크레이트, Ogg 페이지 파서는 `band-dsp`에 직접 둔다(새 의존 없음).
 - **메모리**: 압축본만 들고 재생하면서 디코드한다(전부 풀어 두지 않는다 — 6스템·10분 f32는 1.38 GB). 상한 약 76 MB.
 - **스레드**: 디코드·섞기·리샘플·속도 보정은 `band-backing` 스레드(비RT, 보통 우선순위)만 한다. 워커는 "장치 프레임 ↔ 기준 시계 귀 시각" 사상을 `SeqCell`로 발행하는 일만 더한다(기준 피어 `clock_estimate`, 콜백 2개, 숨은 출력 지연 h는 1.4절 클릭 프레임 계산과 같은 값). 장치 프레임 ↔ 벽시계 부분은 `DeviceClock`을 그대로 쓰지 않고 **기울기를 보정한 음원 전용 추정기**를 쓴다 — `DeviceClock`은 드리프트 부호에 따라 최대 `2초 × 드리프트`(500ppm에서 1 ms)의 편향과 0.5초마다의 계단이 있어 연속 재생의 기준으로 맞지 않는다. 메트로놈은 그대로 `DeviceClock`을 쓴다(클릭과 음원 사이에 그 편향만큼 차이가 날 수 있다).
 - **계획**: `{ playing, posFrames, startUs, refPeerId }` = "기준 시계 `startUs`에 트랙 프레임(48 kHz) `posFrames`가 귀에 닿는다". 조작한 엔진이 `startUs`를 정하고(비우면 지금 + 1초) 기준이 된다. 장치 프레임 F의 트랙 위치는 `posFrames + (earRefUs(F) − startUs) × 48000/1e6`.
   - 첫 블록은 장치 프레임 단위로 정확히 놓는다. 계획을 늦게 받았으면 지금 위치로 seek해 합류한다(늦은 입장·늦은 준비 공통).
   - `synced=false`면 내지 않는다. 곡 끝에서는 엔진이 스스로 멈춘다(`ended`).
-- **드리프트**: **음원 전용 가변 비율 리샘플러**(`band-dsp`, 창 씌운 sinc 다상 보간, 48 kHz 장치에서도 늘 켬 — `StreamResampler`는 48k에서 통과이고 상대 비율을 받지 않아 쓰지 않는다). 리샘플러가 입력 위치(트랙 프레임, 소수)를 직접 세고 출력 샘플은 그 위치를 중심으로 한 필터 합이라, 필터 지연이 위치 계산에 나타나지 않는다(지연 = 32프레임 미리 읽기). 비율 = 피드포워드(사상의 기울기: 명목 비율 × 장치·기준 시계 기울기) × (1 + PI 보정 ±300ppm), 합계 명목 대비 ±1500ppm. 오차가 20 ms를 넘으면 다시 맞춘다(`resyncs`, 앞서 채운 양만큼 무음). 수락 기준: 같은 트랙 프레임의 귀 도착 시각 차 ≤ 2 ms(메트로놈과 같음), 10분 내내, 장치–벽시계 ±500ppm 포함. 이득·한도는 시작값이고 구현 PR이 확정값으로 고친다.
+- **드리프트**: **음원 전용 가변 비율 리샘플러**(`band-dsp`, 창 씌운 sinc 다상 보간, 48 kHz 장치에서도 늘 켬 — `StreamResampler`는 48k에서 통과이고 상대 비율을 받지 않아 쓰지 않는다). 리샘플러가 입력 위치(트랙 프레임, 소수)를 직접 세고 출력 샘플은 그 위치를 중심으로 한 필터 합이라, 필터 지연이 위치 계산에 나타나지 않는다(지연 = 커널 반폭 미리 읽기: 48 kHz 이상 장치 32프레임, 44.1k 약 35프레임). 비율 = 피드포워드(사상의 기울기: 명목 비율 × 장치·기준 시계 기울기) × (1 + PI 보정 ±300ppm), 합계 명목 대비 ±2300ppm(입력 한도의 합 — 입력 한도에 닿은 블록은 `speedLimited`). 오차가 20 ms를 넘으면 다시 맞춘다(`resyncs`, 앞서 채운 양만큼 무음). 수락 기준: 같은 트랙 프레임의 귀 도착 시각 차 ≤ 2 ms(메트로놈과 같음), 10분 내내, 장치–벽시계 ±500ppm 포함. 이득·한도는 시작값이고 구현 PR이 확정값으로 고친다.
 - **출력 콜백(RT)**: 사전할당·미리 들인 SPSC 링 2개(블록 머리 `{ epoch, startFrame, frames }` + 샘플)와 원자값(현재 epoch, 전체 음량·뮤트)만 읽는다. 할당·락·시스템콜·로그 없음. 시작·끊김 경계에 3 ms 램프. 링 규약: 쓰는 쪽은 샘플을 먼저, 머리를 나중에 넣는다. 콜백은 epoch가 지난 블록을 한 번에 전부 버린다.
 - **섞는 곳**: 버스 + 음원 × 전체 음량 + 클릭 → 마스터 → soft clip → 장치. **믹스 탭(관람 방송)·녹음(모든 트랙)·측정 자극에는 들어가지 않는다(설정 없음, 항상 제외).** 이 분리는 전기 경로에 대한 것이다 — 스피커로 듣는 연주자의 마이크가 잡은 음원은 그 사람의 입력으로 피어·방송·녹음에 들어가고, 엔진은 막지 못한다(화면이 헤드폰을 안내한다).
 - **음량**: 트랙 켜기/끄기(방 공통)와 트랙별 음량(로컬)은 `band-backing` 스레드가 링 앞에서 적용한다(80~120 ms 뒤 반영). 전체 음량·뮤트(로컬)는 콜백 원자값이고 `MixControls`에 있어 엔진 재시작 간 유지된다.
@@ -672,7 +672,7 @@ interface BackingStemInfo { name: string; bytes: number }   // name: 'vocals' | 
 interface BackingTransport { playing: boolean; posFrames: number; startUs?: number | null; refPeerId?: string | null }  // posFrames = 트랙 프레임(48 kHz), startUs = 기준 엔진 시계 µs
 interface BackingPlan { playing: boolean; posFrames: number; startUs: number | null; refPeerId: string | null }
 interface BackingInfo { trackId: string; stems: string[]; durationFrames: number; memoryBytes: number }
-interface BackingStats extends BackingPlan { trackId: string; state: 'ready' | 'playing' | 'paused' | 'ended'; durationFrames: number; synced: boolean; syncErrorMs: number | null; speedPpm: number | null; resyncs: number; underrunFrames: number; lateFrames: number; memoryBytes: number }
+interface BackingStats extends BackingPlan { trackId: string; state: 'ready' | 'playing' | 'paused' | 'ended'; durationFrames: number; synced: boolean; syncErrorMs: number | null; speedPpm: number | null; speedLimited: number; resyncs: number; underrunFrames: number; lateFrames: number; memoryBytes: number }
 ```
 
 커맨드(표가 아니라 목록으로 둔다 — 4절 표는 `contract_tests.rs`가 등록된 커맨드와 대조하므로 구현 전에는 넣지 않는다):
@@ -683,7 +683,7 @@ interface BackingStats extends BackingPlan { trackId: string; state: 'ready' | '
 - `engine_backing_unload` ← — → `null` — 재생을 멈추고 메모리 반환
 - `engine_plan_backing_transport` ← `{ trackId, action: 'play' | 'pause' | 'seek', posFrames?: number }` → `{ playing, posFrames, startUs: number | null }` — **계산만 하고 아무것도 바꾸지 않는다.** 재생·이동이면 `startUs` = 지금 + 1초(엔진 시계), 일시정지면 지금 위치. 조작한 사람이 이 값을 `backing-control`로 보낸다. 실행 중인 엔진에서만
 - `engine_set_backing_transport` ← `{ trackId, transport: BackingTransport }` → `BackingPlan` — 서버가 돌려준 `backing-state`를 적용한다(조작한 사람도 같은 경로). `refPeerId`가 자기 엔진 peerId면 앱이 `null`로 넘긴다(자기 시계). 지금 계획과 같으면 아무것도 하지 않는다(새 epoch 없음). 예외: 일시정지를 누른 사람은 상태가 돌아오기 전에 이 커맨드로 먼저 멈춘다. 실행 중인 엔진에서만
-- `engine_backing_encode_begin` ← `{ channels: 1 | 2, totalFrames }` → `null` · `engine_backing_encode_push` ← raw 본문(f32le 인터리브, 48 kHz) → `{ frames }` · `engine_backing_encode_finish` ← — → raw 응답(Ogg Opus 160k VBR, 20 ms 프레임, 페이지 200 ms) · `engine_backing_encode_cancel` — 올릴 파일을 앱에서 변환한다(비RT 낮은 우선순위 스레드, `totalFrames` > 10분 30초는 에러). 엔진이 꺼져 있어도 된다
+- `engine_backing_encode_begin` ← `{ channels: 2, totalFrames }`(앱이 1·4·6채널을 2채널로 바꿔 넘긴다, 설계 1.5절 A-1) → `null` · `engine_backing_encode_push` ← raw 본문(f32le 인터리브, 48 kHz) → `{ frames }` · `engine_backing_encode_finish` ← — → raw 응답(Ogg Opus 160k VBR, 20 ms 프레임, 페이지 200 ms) · `engine_backing_encode_cancel` — 올릴 파일을 앱에서 변환한다(비RT 낮은 우선순위 스레드, `totalFrames` > 10분 30초는 에러). 엔진이 꺼져 있어도 된다
 - `engine_set_backing_stems` ← `{ trackId, on: Record<string, boolean> }` → `null` — 트랙 켜기/끄기(방 공통 값을 그대로 적용)
 - `engine_set_backing_gain` ← `{ gain: number, muted: boolean, stems?: Record<string, number> }` → `null` — 전체 음량(0..4, 기본 1)·뮤트·트랙별 음량(0..4). 내 장치 출력에만, 엔진 재시작 간 유지
 
