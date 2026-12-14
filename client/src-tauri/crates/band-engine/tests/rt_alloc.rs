@@ -320,7 +320,7 @@ fn metronome_stage_follows_clock_jump_and_ref_change_without_allocating() {
     let mut buf = vec![0.0f32; 256];
     const D_US: f64 = 5_000_000.0;
     let host = |t: f64| t + 40_000.0;
-    let p1 = MetronomePlan { running: true, bpm: 240.0, beats_per_bar: 4, start_us: host(1_000_000.0), ref_peer_id: Some("host".into()) };
+    let p1 = MetronomePlan { running: true, bpm: 240.0, beats_per_bar: 4, start_us: host(1_000_000.0), bars: None, ref_peer_id: Some("host".into()) };
     let p2 = MetronomePlan { ref_peer_id: Some("host2".into()), start_us: p1.start_us + D_US, ..p1.clone() };
     probe.ctl().set_plan(p1);
     let mut allocs = 0;

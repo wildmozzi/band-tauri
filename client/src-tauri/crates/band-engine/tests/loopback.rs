@@ -1939,6 +1939,7 @@ fn send_path_storm_measure() {
                 bpm,
                 beats_per_bar: 4,
                 start_us: follow.then(|| b.now_us() + 300_000.0),
+                bars: None,
                 ref_peer_id: follow.then(|| "bob".to_string()),
             };
             a.set_metronome(plan(120.0, true)).unwrap();
@@ -2072,7 +2073,7 @@ fn send_path_storm_measure() {
         }
         if cond.metro.is_some() {
             use band_engine::testing::engine::metronome::MetronomeConfig;
-            let _ = a.set_metronome(MetronomeConfig { running: false, bpm: 120.0, beats_per_bar: 4, start_us: None, ref_peer_id: None });
+            let _ = a.set_metronome(MetronomeConfig { running: false, bpm: 120.0, beats_per_bar: 4, start_us: None, bars: None, ref_peer_id: None });
         }
         sq.sort_by(|x, y| x.total_cmp(y));
         let us = |q: band_engine::testing::net::txlat::SendQueueStats| (q.p99_ms * 1000.0, q.max_ms * 1000.0);

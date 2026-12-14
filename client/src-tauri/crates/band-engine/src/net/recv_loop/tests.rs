@@ -527,7 +527,7 @@ fn fuzz_hostile_clock_does_not_stall_metronome() {
             2 => 10f64.powi(rng.gen_range(13..300)),
             _ => (u64::MAX as f64) * rng.gen_range(0.0..2.0),
         };
-        let plan = MetronomePlan { running: true, bpm: rng.gen_range(20.0..=300.0), beats_per_bar: rng.gen_range(1..=16), start_us, ref_peer_id: None };
+        let plan = MetronomePlan { running: true, bpm: rng.gen_range(20.0..=300.0), beats_per_bar: rng.gen_range(1..=16), start_us, bars: None, ref_peer_id: None };
         let clock = OutClock { dev_now_us: at, played: rng.gen_range(0..1u64 << 40), rate: 48_000.0, burst: 128, extra_out_us: 0.0 };
         let sh = ClickShared::default();
         let mut s = BeatScheduler::new();

@@ -173,6 +173,47 @@ struct Window {
 }
 
 /// 한 창(`ms`밀리초) 관찰.
+/// P2-29 ②: 메트로놈이 울리는 동안(카운트인, "녹음 중에도 클릭") 녹음해도 어느 트랙에도 클릭이 없다 — 클릭은 장치 출력에만 섞인다.
+/// 입력은 무음이라 내 입력·믹스 트랙은 전부 0이어야 하고, 장치 출력(가짜 장치 싱크)에는 클릭이 있어야 한다.
+#[test]
+fn metronome_clicks_never_reach_recorded_tracks() {
+    use band_engine::testing::engine::metronome::MetronomeConfig;
+    let _g = RT_LOCK.lock();
+    let dev = FakeBackend::silence(48_000);
+    let sink = dev.sink.clone();
+    let e = Engine::start(config(128, 2.5), Arc::new(dev), Arc::new(MixControls::default()), None).unwrap();
+    let metro = |running: bool, bars: Option<u32>| MetronomeConfig { running, bpm: 300.0, beats_per_bar: 4, start_us: Some(e.now_us() + 100_000.0), bars, ref_peer_id: None };
+    let record = |tag: &str, bars: Option<u32>, ms: u64| {
+        let c0 = e.stats().metronome.clicks;
+        e.set_metronome(metro(true, bars)).unwrap();
+        let dir = tmp(tag);
+        e.record_start(RecordOptions { include_mix: true, ..Default::default() }, &dir).unwrap();
+        std::thread::sleep(Duration::from_millis(ms));
+        let clicks = e.stats().metronome.clicks - c0;
+        let sum = e.recorder().lock().stop().unwrap();
+        e.set_metronome(metro(false, None)).unwrap();
+        assert!(sum.error.is_none(), "{:?}", sum.error);
+        let folder = PathBuf::from(&sum.folder);
+        let kinds: Vec<_> = sum.tracks.iter().map(|t| t.kind).collect();
+        assert!(kinds.contains(&TrackKind::Local) && kinds.contains(&TrackKind::Mix), "{kinds:?}");
+        for t in &sum.tracks {
+            let v = read_left(&folder.join(&t.file));
+            assert!(v.len() > 48_000 * ms as usize / 2000, "{tag}: 트랙 {} 길이 {}", t.file, v.len());
+            let nonzero = v.iter().filter(|x| **x != 0.0).count();
+            assert_eq!(nonzero, 0, "{tag}: 트랙 {}에 클릭이 섞였다(0 아닌 샘플 {nonzero}개, 울린 클릭 {clicks})", t.file);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+        clicks
+    };
+    // "녹음 중에도 클릭": 끝없이 울리는 동안 녹음(1.5초 @300BPM ≈ 7클릭)
+    let during = record("click-during", None, 1500);
+    assert!(during >= 5, "녹음 중 울린 클릭 {during}");
+    // 카운트인 1마디(4박)가 녹음과 겹쳐도(녹음을 박 0보다 먼저 시작) 클릭은 없다
+    let count_in = record("click-countin", Some(1), 1300);
+    assert_eq!(count_in, 4, "카운트인 클릭");
+    assert!(sink.lock().iter().any(|x| *x != 0.0), "장치 출력에는 클릭이 있어야 한다");
+}
+
 fn window(b: &Engine, ms: u64) -> Window {
     let s0 = b.stats();
     let j0 = b.peer_jitter_stats()[0].1;

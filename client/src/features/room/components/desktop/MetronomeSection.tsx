@@ -1,4 +1,4 @@
-import { Icon, IconButton, NumberField, Select, Slider, UiButton, type SelectOption } from '../../../../shared/ui/kit'
+import { Checkbox, Icon, IconButton, NumberField, Select, Slider, UiButton, type SelectOption } from '../../../../shared/ui/kit'
 import { cx } from '../../../../shared/ui/cx'
 import { METRONOME_MAX_BEATS } from '../../../../native/metronomeLogic'
 import { OPEN_LATENCY_MEASURE_EVENT } from '../../../../native/loopbackOffsetStore'
@@ -18,7 +18,9 @@ export function MetronomeSection({ isHost }: { isHost: boolean }) {
     <section className={styles.metronome} aria-label="공유 메트로놈">
       <p className={styles.tempo} title="각자 지연을 보정한 클릭을 로컬에서 들려줍니다. 관람 방송·녹음에는 들어가지 않습니다.">
         <span className={styles.bpm}>{m.shownBpm}</span>
-        <span className={styles.unit}>BPM, {m.shownBeats}/4</span>
+        <span className={styles.unit}>
+          BPM, {m.shownBeats}/4{m.shownBars ? `, ${m.shownBars}마디만` : ''}
+        </span>
       </p>
 
       {/* 박 수만큼의 칸. 켜져 있으면 첫 박 칸을 강조한다(지금 몇 번째 박인지는 표시하지 않는다) */}
@@ -42,6 +44,14 @@ export function MetronomeSection({ isHost }: { isHost: boolean }) {
           <div className={styles.settings}>
             <NumberField label="빠르기(BPM)" value={m.bpm} onChange={m.setBpm} min={m.bpmRange.min} max={m.bpmRange.max} unit="BPM" />
             <Select label="박자" size="sm" value={String(m.beats)} onChange={(v) => m.setBeats(Number(v))} options={BEAT_OPTIONS} />
+            <div className={styles.barLimit}>
+              <Checkbox checked={m.limitBars} onChange={m.setLimitBars}>
+                <span title="켜면 정한 마디만 울리고 멈춥니다(카운트인). 끄면 계속 울립니다.">정한 마디만 울리기</span>
+              </Checkbox>
+              {m.limitBars && (
+                <NumberField label="울릴 마디 수" value={m.bars} onChange={m.setBars} min={m.barsRange.min} max={m.barsRange.max} wide unit="마디" />
+              )}
+            </div>
             {m.dirty && (
               <UiButton size="sm" disabled={!m.canOperate} onClick={m.start}>
                 적용

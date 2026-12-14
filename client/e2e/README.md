@@ -49,7 +49,7 @@ npm run e2e:typecheck
 
 ## 데스크톱 앱 합주실 (UI 개편 2단계)
 `desktop-room.e2e.ts`: 새 합주실 화면의 기준 이미지(다크·라이트 960×600, 800×450, 앱에서 관람 중), 창 하나에 들어가는지(페이지 스크롤 없음·낮아지면 페이더가 줄어듦),
-가짜 Tauri로 본 동작(창 전체 사용·참여 요청 팝업·엔진 진단·채팅). 기준 이미지는 엔진·서버 없이 가짜 상태로 그리는 미리보기 `/dev/room?view=performer|member|viewer&theme=dark|light`
+가짜 Tauri로 본 동작(창 전체 사용·참여 요청 팝업·엔진 진단·채팅, P2-29: 방장의 "정한 마디만 울리기"·녹음 전 카운트인과 취소, 방장이 아닌 연주자는 설정 없이 바로 녹음). 기준 이미지는 엔진·서버 없이 가짜 상태로 그리는 미리보기 `/dev/room?view=performer|member|viewer&theme=dark|light`
 (`src/features/room/dev`, e2e 빌드와 개발 서버에만 있다)를 찍는다. 눈으로 볼 때도 같은 주소를 연다.
 
 ## 테마와 색 대비 (UI 개편 5단계)

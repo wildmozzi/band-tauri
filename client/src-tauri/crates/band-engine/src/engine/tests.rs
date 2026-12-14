@@ -133,6 +133,7 @@ fn scenario(codec: CodecKind) {
         bpm,
         beats_per_bar: 4,
         start_us: None,
+        bars: None,
         ref_peer_id: r.map(String::from),
     };
     step(&ab, "메트로놈 시작", 400, || {

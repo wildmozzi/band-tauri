@@ -422,6 +422,56 @@ describe('P2-3: shared metronome signaling (host verified by DB)', async () => {
     assert.ok(!member.has(m => m.type === 'metronome'))
   })
 
+  it('relays and replays the bar limit (P2-29), keeps the old shape without it, rejects bad values', async () => {
+    const host = await client(url)
+    const member = await client(url)
+    await authJoin(host, 'tok:host', 'free')
+    await authJoin(member, 'tok:metroMember', 'free')
+    host.send({ type: 'start-performing', instrument: 'drums' })
+    member.send({ type: 'start-performing', instrument: 'drums' })
+    assert.ok(await host.waitFor(m => m.type === 'performer-updated' && m.oderId === member.id))
+    member.send({ type: 'native-descriptor', descriptor: desc(22) })
+    host.send({ type: 'native-descriptor', descriptor: desc(21) })
+    assert.ok(await member.waitFor(m => m.type === 'native-descriptor' && m.from === host.id))
+
+    // 새 앱 방장: bars가 그대로 중계된다(클라이언트가 덧붙인 다른 필드는 빠진다)
+    const limited = { ...state, bars: 2 }
+    host.send({ type: 'metronome', state: { ...limited, extra: 'x' } })
+    assert.ok(await member.waitFor(m => m.type === 'metronome'))
+    assert.deepEqual(member.inbox.find(m => m.type === 'metronome')!.state, limited)
+    // 늦게 엔진을 켠 연주자에게 다시 보낼 때도 bars가 실린다(남은 박만 울리거나, 끝났으면 울리지 않는다)
+    member.inbox.length = 0
+    member.send({ type: 'native-descriptor', descriptor: desc(22) })
+    assert.ok(await member.waitFor(m => m.type === 'metronome' && m.from === host.id))
+    assert.deepEqual(member.inbox.find(m => m.type === 'metronome')!.state, limited)
+
+    // 옛 앱 방장(bars 없음)·bars null: 전과 같은 모양으로 중계한다(bars 키 없음)
+    for (const sent of [{ ...state, startUs: 31 }, { ...state, startUs: 32, bars: null }]) {
+      member.inbox.length = 0
+      host.send({ type: 'metronome', state: sent })
+      assert.ok(await member.waitFor(m => m.type === 'metronome'))
+      assert.deepEqual(member.inbox.find(m => m.type === 'metronome')!.state, { ...state, startUs: sent.startUs })
+    }
+
+    // 범위 밖 bars는 계획 전체를 거부한다(끝없이 울리는 계획으로 바꿔 중계하지 않는다)
+    member.inbox.length = 0
+    for (const bars of [0, 1.5, 1000, -1, '2', true]) {
+      host.inbox.length = 0
+      host.send({ type: 'metronome', state: { ...state, bars } })
+      assert.ok(await host.waitFor(m => m.type === 'error' && m.code === 'metronome-invalid'), `bars=${String(bars)}`)
+    }
+    await sleep(50)
+    assert.ok(!member.has(m => m.type === 'metronome'))
+
+    // 방장 앱이 마지막 박 뒤에 보내는 정지: 상태를 지우고(다시 보내지 않음) 정지를 중계한다
+    host.send({ type: 'metronome', state: { ...limited, running: false } })
+    assert.ok(await member.waitFor(m => m.type === 'metronome' && (m.state as typeof limited).running === false))
+    member.inbox.length = 0
+    member.send({ type: 'native-descriptor', descriptor: desc(22) })
+    await sleep(100)
+    assert.ok(!member.has(m => m.type === 'metronome'))
+  })
+
   it('clears the host metronome and relays a stop when the host engine restarts without native-leave (#36 M1)', async () => {
     const host = await client(url)
     const member = await client(url)

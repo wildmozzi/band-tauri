@@ -9,8 +9,13 @@ pub(crate) const MIN_BPM: f64 = 20.0;
 pub(crate) const MAX_BPM: f64 = 300.0;
 /// 박자(마디당 박) 범위.
 pub(crate) const MAX_BEATS_PER_BAR: u32 = 16;
-/// 방장이 시작 시각을 정하지 않으면 지금 + 이만큼(µs). 다른 연주자에게 시그널링이 닿을 여유.
-pub(crate) const DEFAULT_START_LEAD_US: f64 = 300_000.0;
+/// 방장이 시작 시각을 정하지 않으면 지금 + 이만큼(µs). 다른 연주자에게 시그널링이 닿을 여유(P2-29 ③: 300ms → 1초).
+/// 따르는 쪽이 박 0을 울리려면 계획이 박 0의 가드(콜백 2개 + 2ms) 앞에 적용돼야 한다. 경로는 방장 앱 → 서버(방장 DB 확인,
+/// 캐시가 없으면 조회 1회) → 따르는 앱 → 엔진 커맨드다. 근거와 수치는 설계 1.4절 "시작 여유".
+/// 앱(`metronomeLogic.ts`의 `METRONOME_START_LEAD_MS`)이 같은 값으로 끝나는 시각·녹음 시작 시각을 잰다 — 같이 바꾼다.
+pub(crate) const DEFAULT_START_LEAD_US: f64 = 1_000_000.0;
+/// 울릴 마디 수(`bars`) 상한(P2-29 ①).
+pub(crate) const MAX_BARS: u32 = 999;
 /// 루프백 보정값 `offsetMs`로 받을 수 있는 범위(ms). 측정 오차로 음수가 나올 수 있다.
 pub(crate) const MIN_LOOPBACK_OFFSET_MS: f64 = -50.0;
 pub(crate) const MAX_LOOPBACK_OFFSET_MS: f64 = 200.0;
@@ -24,9 +29,12 @@ pub struct MetronomeConfig {
     pub running: bool,
     pub bpm: f64,
     pub beats_per_bar: u32,
-    /// 박 0 시각(기준 피어 시계, µs). 방장(기준 피어 없음)이 비우면 지금 + 300ms.
+    /// 박 0 시각(기준 피어 시계, µs). 방장(기준 피어 없음)이 비우면 지금 + 1초(`DEFAULT_START_LEAD_US`).
     #[serde(default)]
     pub start_us: Option<f64>,
+    /// 울릴 마디 수(1..=999, P2-29 ①). 박 0부터 `bars × beatsPerBar`박만 울리고 멈춘다. 없으면 계속 울린다.
+    #[serde(default)]
+    pub bars: Option<u32>,
     /// 기준 피어(방장 엔진의 peerId). 없으면 내 엔진이 기준(방장).
     #[serde(default)]
     pub ref_peer_id: Option<String>,
@@ -40,6 +48,9 @@ pub struct MetronomePlan {
     pub bpm: f64,
     pub beats_per_bar: u32,
     pub start_us: f64,
+    /// 울릴 마디 수. `None`이면 계속 울린다. 옛 앱과 같은 모양을 지키려고 `None`이면 직렬화하지 않는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bars: Option<u32>,
     /// 공유 문자열: 복제가 참조 수 증가 하나다(할당 없음) — 제어 쪽 `stats()`의 계획 락 구간과 워커의 계획 복사(#143 리뷰 L-4).
     /// 직렬화는 문자열 그대로(serde `rc`).
     pub ref_peer_id: Option<Arc<str>>,
@@ -47,7 +58,7 @@ pub struct MetronomePlan {
 
 impl Default for MetronomePlan {
     fn default() -> Self {
-        Self { running: false, bpm: 120.0, beats_per_bar: 4, start_us: 0.0, ref_peer_id: None }
+        Self { running: false, bpm: 120.0, beats_per_bar: 4, start_us: 0.0, bars: None, ref_peer_id: None }
     }
 }
 
@@ -60,6 +71,9 @@ impl MetronomePlan {
         if !(1..=MAX_BEATS_PER_BAR).contains(&c.beats_per_bar) {
             return Err(format!("박자는 1..{MAX_BEATS_PER_BAR}이어야 합니다"));
         }
+        if c.bars.is_some_and(|b| !(1..=MAX_BARS).contains(&b)) {
+            return Err(format!("마디 수는 1..{MAX_BARS}이어야 합니다"));
+        }
         let ref_peer_id: Option<Arc<str>> = c.ref_peer_id.filter(|s| !s.is_empty()).map(Arc::from);
         let start_us = match (c.start_us, &ref_peer_id) {
             (Some(s), _) if s.is_finite() && s >= 0.0 => s,
@@ -67,7 +81,12 @@ impl MetronomePlan {
             (None, None) => now_us + DEFAULT_START_LEAD_US,
             (None, Some(_)) => return Err("기준 피어를 따를 때는 startUs가 필요합니다".into()),
         };
-        Ok(Self { running: c.running, bpm: c.bpm, beats_per_bar: c.beats_per_bar, start_us, ref_peer_id })
+        Ok(Self { running: c.running, bpm: c.bpm, beats_per_bar: c.beats_per_bar, start_us, bars: c.bars, ref_peer_id })
+    }
+
+    /// 울릴 박 수 상한(`bars × beats_per_bar`). 박 번호가 이 이상이면 이 계획에 없는 박이다. `None` = 끝없음.
+    pub(crate) fn beat_limit(&self) -> Option<u64> {
+        self.bars.map(|b| b as u64 * self.beats_per_bar as u64)
     }
 
     pub fn period_us(&self) -> f64 {
@@ -85,6 +104,10 @@ pub struct MetronomeStats {
     pub(crate) bpm: f64,
     pub(crate) beats_per_bar: u32,
     pub(crate) start_us: f64,
+    /// 울릴 마디 수(P2-29 ①). null = 계속 울림.
+    pub bars: Option<u32>,
+    /// 마디 수 제한이 있는 계획의 박을 다 울렸다(또는 늦게 받아 울릴 박이 남지 않았다). 시간축이 없으면(`synced=false`) false.
+    pub finished: bool,
     pub(crate) ref_peer_id: Option<String>,
     /// 기준 피어 시계 − 내 시계(ms). 방장이면 0.
     pub clock_offset_ms: Option<f64>,
@@ -159,6 +182,7 @@ mod tests {
             bpm,
             beats_per_bar: b,
             start_us: s,
+            bars: None,
             ref_peer_id: r.map(String::from),
         };
         assert!(MetronomePlan::from_config(c(10.0, 4, None, None), 0.0).is_err());
@@ -170,6 +194,22 @@ mod tests {
         assert_eq!(p.start_us, 1000.0 + DEFAULT_START_LEAD_US);
         let p = MetronomePlan::from_config(c(90.0, 3, Some(5.0), Some("")), 0.0).unwrap();
         assert_eq!(p.ref_peer_id, None);
+        // 마디 수(P2-29 ①): 1..=999, 없으면 끝없음
+        let bars = |b: Option<u32>| MetronomePlan::from_config(MetronomeConfig { bars: b, ..c(120.0, 3, None, None) }, 0.0);
+        assert!(bars(Some(0)).is_err());
+        assert!(bars(Some(MAX_BARS + 1)).is_err());
+        assert_eq!(bars(None).unwrap().beat_limit(), None);
+        assert_eq!(bars(Some(2)).unwrap().beat_limit(), Some(6));
+        assert_eq!(bars(Some(MAX_BARS)).unwrap().bars, Some(MAX_BARS));
+    }
+
+    /// 옛 앱이 보낸 설정(`bars` 없음)은 그대로 받는다(끝없이 울림).
+    #[test]
+    fn config_without_bars_is_endless() {
+        let c: MetronomeConfig = serde_json::from_value(serde_json::json!({ "running": true, "bpm": 120, "beatsPerBar": 4 })).unwrap();
+        assert_eq!(c.bars, None);
+        let c: MetronomeConfig = serde_json::from_value(serde_json::json!({ "running": true, "bpm": 120, "beatsPerBar": 4, "bars": 2 })).unwrap();
+        assert_eq!(c.bars, Some(2));
     }
 
     /// 계약(`engine_set_metronome` 반환값)의 `refPeerId`는 문자열 또는 null이다 — `Arc<str>`를 문자열로 내는 것은 serde `rc`
@@ -182,6 +222,10 @@ mod tests {
         assert_eq!(v, serde_json::json!({ "running": false, "bpm": 120.0, "beatsPerBar": 4, "startUs": 0.0, "refPeerId": "host" }));
         let none = serde_json::to_value(MetronomePlan::default()).unwrap();
         assert_eq!(none["refPeerId"], serde_json::Value::Null);
+        // `bars`는 있을 때만 싣는다(없으면 옛 모양 그대로)
+        assert!(none.get("bars").is_none());
+        let limited = serde_json::to_value(MetronomePlan { bars: Some(2), ..MetronomePlan::default() }).unwrap();
+        assert_eq!(limited["bars"], serde_json::json!(2));
     }
 
     #[test]

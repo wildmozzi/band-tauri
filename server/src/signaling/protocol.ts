@@ -102,6 +102,8 @@ export interface MetronomeState {
   bpm: number
   beatsPerBar: number
   startUs: number
+  /** 울릴 마디 수(P2-29, 정수 1..999). 없으면 계속 울린다 — 옛 앱은 보내지 않고, 없을 때는 중계에도 싣지 않는다 */
+  bars?: number
 }
 
 export interface EngineCandidate { kind: 'lan' | 'public'; addr: string }

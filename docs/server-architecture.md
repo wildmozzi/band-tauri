@@ -257,7 +257,7 @@ const handlers: Record<string, Handler> = {
 | performers | `start-performing`의 `isHost` 무시, 승인은 서버 기록 | `ws.test.ts` "denies a logged-in member in a locked room without approval" | 있음 |
 | requests | 승인·거절은 DB 방장만 | 승인 흐름은 `ws.test.ts` H1 안에 있음 | **빈 곳**: 비방장이 보낸 `approve-perform`/`approve-instrument-change`가 무시됨, 악기 변경 요청 흐름 전체 |
 | nativeSession | 중계 descriptor의 `from`은 서버가 붙임, 안의 `from`/`userId` 버림, 키·ssrc는 JWT 사용자에 묶임, 릴레이 토큰의 `memberId`는 검증된 `userId` | `ws.test.ts` "rejects another user's descriptor…relays server-built fields only", `relay-token.test.ts` "issues a token bound to room, verified userId, and descriptor ssrc" | 있음 |
-| metronome | 방장은 DB로 판정, `from`은 서버가 붙임 | `ws.test.ts` "relays only the host's valid metronome…" | 있음 |
+| metronome | 방장은 DB로 판정, `from`은 서버가 붙임. 선택 필드 `bars`(P2-29, 1..999)는 있으면 검증해 중계·재전송하고 없으면 옛 모양 그대로 | `ws.test.ts` "relays only the host's valid metronome…", "relays and replays the bar limit (P2-29), keeps the old shape without it, rejects bad values" | 있음 |
 | chat | `nickname`·`from`·`timestamp`를 서버가 새로 구성. 보내는 사람은 JWT로 검증한 로그인 연결만(익명은 `chat-login-required`, 클라이언트가 보낸 신원 필드 무시) | `ws.test.ts` "rebuilds chat messages and drops non-string payloads", "P2-14c: anonymous viewers cannot chat" | 있음 |
 | viewerRelay | `from` 덮어씀, 방 밖·비연주자 사이 중계 차단 | `ws.test.ts` "does not relay offers between two non-performers" | 있음. **빈 곳**: 클라이언트가 보낸 `from`이 덮어써지는지, 다른 방 대상(`to`) 차단 |
 

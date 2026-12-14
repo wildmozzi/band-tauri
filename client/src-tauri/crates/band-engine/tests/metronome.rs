@@ -227,7 +227,37 @@ struct Scenario {
     exclude: Option<(f64, f64)>,
 }
 
+/// `run`의 계획·시그널링 조건(P2-29). 기본값은 전부터 쓰던 값이다(여유 300ms, 시그널링 150ms, 4박자, 끝없음).
+#[derive(Clone, Copy)]
+struct RunOpts {
+    /// 방장이 누른 시각 → 박 0(µs). 엔진 기본값은 `START_LEAD_US`.
+    lead_us: f64,
+    /// 방장이 누른 시각 → 따르는 쪽이 계획을 적용하는 시각(µs).
+    signal_delay_us: f64,
+    beats_per_bar: u32,
+    /// 방장 계획의 마디 수 제한.
+    bars: Option<u32>,
+    /// 따르는 쪽이 받는 계획에 `bars`가 실리는가(옛 앱·옛 서버면 빠진다 — 끝없이 울리는 계획으로 받는다).
+    follower_gets_bars: bool,
+    /// 방장이 누른 시각 → 따르는 쪽이 정지(`running=false`)를 적용하는 시각(µs).
+    follower_stop_after_us: Option<f64>,
+}
+
+impl Default for RunOpts {
+    fn default() -> Self {
+        Self { lead_us: 300_000.0, signal_delay_us: 150_000.0, beats_per_bar: 4, bars: None, follower_gets_bars: true, follower_stop_after_us: None }
+    }
+}
+
+/// 엔진의 시작 여유(`plan.rs` `DEFAULT_START_LEAD_US`, P2-29 ③): 방장이 박 0을 지금 + 1초로 정한다.
+const START_LEAD_US: f64 = 1_000_000.0;
+/// `run`에서 방장이 시작을 누르는 참 시각.
+const RUN_START_TAU: f64 = 2_000_000.0;
+
 struct Outcome {
+    /// 방장·따르는 쪽 클릭이 귀에 닿은 참 시각들.
+    host_onsets: Vec<f64>,
+    follower_onsets: Vec<f64>,
     max_err_ms: f64,
     mean_err_ms: f64,
     beats: usize,
@@ -238,14 +268,26 @@ struct Outcome {
 }
 
 fn run(sc: &Scenario) -> Outcome {
+    run_with(sc, RunOpts::default())
+}
+
+fn run_with(sc: &Scenario, o: RunOpts) -> Outcome {
     let mut rng = Rng(0xDEAD_BEEF_1234_5678);
     let mut a = SimPeer::new(sc.host, 0x1234_5678_9ABC_DEF1);
     let mut b = SimPeer::new(sc.follower, 0x0FED_CBA9_8765_4321);
     let mut clock = ClockSync::new();
-    // 방장: 2초에 시작을 누름 → 박 0 = 방장 시계로 지금 + 300ms
-    let start_tau = 2_000_000.0;
-    let plan_a = MetronomePlan { running: true, bpm: sc.bpm, beats_per_bar: 4, start_us: a.sys_us(start_tau) + 300_000.0, ref_peer_id: None };
-    let plan_b = MetronomePlan { ref_peer_id: Some("host".into()), ..plan_a.clone() };
+    // 방장: 2초에 시작을 누름 → 박 0 = 방장 시계로 지금 + 여유(기본 300ms — 전부터 쓰던 값, 엔진 기본값은 `START_LEAD_US`)
+    let start_tau = RUN_START_TAU;
+    let plan_a = MetronomePlan {
+        running: true,
+        bpm: sc.bpm,
+        beats_per_bar: o.beats_per_bar,
+        start_us: a.sys_us(start_tau) + o.lead_us * (1.0 + sc.host.sys_ppm * 1e-6),
+        bars: o.bars,
+        ref_peer_id: None,
+    };
+    let plan_b = MetronomePlan { ref_peer_id: Some("host".into()), bars: o.bars.filter(|_| o.follower_gets_bars), ..plan_a.clone() };
+    let stopped_b = MetronomePlan { running: false, ..plan_b.clone() };
     // (도착 참 시각, t0(따르는 쪽 시계), 방장 시계)
     let mut pongs: VecDeque<(f64, f64, f64)> = VecDeque::new();
     let mut next_ping = 100_000.0;
@@ -271,8 +313,11 @@ fn run(sc: &Scenario) -> Outcome {
         } else if tau == b.next_poll_us {
             let now_b = b.sys_us(tau);
             let off = clock.estimate(now_b).map(|e| e.offset_us);
-            if tau >= start_tau + 150_000.0 {
-                // 시그널링이 150ms 뒤 도착
+            if o.follower_stop_after_us.is_some_and(|s| tau >= start_tau + s) {
+                // 방장의 정지 알림이 도착
+                b.poll(tau, 2, &stopped_b, off);
+            } else if tau >= start_tau + o.signal_delay_us {
+                // 시그널링이 도착(기본 150ms 뒤)
                 b.poll(tau, 1, &plan_b, off);
             } else {
                 b.poll(tau, 1, &MetronomePlan::default(), off);
@@ -306,6 +351,8 @@ fn run(sc: &Scenario) -> Outcome {
     let max_err_ms = errs.iter().fold(0.0f64, |m, e| m.max(e.abs()));
     let mean_err_ms = errs.iter().sum::<f64>() / errs.len().max(1) as f64;
     Outcome {
+        host_onsets: a.onsets.clone(),
+        follower_onsets: b.onsets.clone(),
         max_err_ms,
         mean_err_ms,
         beats: errs.len(),
@@ -525,6 +572,136 @@ fn follower_recovers_quickly_after_callback_gap() {
 }
 
 // ============================================================================
+// 마디 수 제한·시작 여유(P2-29): 정한 마디만 울리고 멈춤, 늦은 참가자, 옛 앱 호환
+// ============================================================================
+
+/// 드리프트·장치가 서로 다른 두 피어(위 드리프트 시나리오와 같은 조건).
+fn p29_scenario(bpm: f64, secs: f64) -> Scenario {
+    Scenario {
+        host: spec(200.0, 1.7e9, 48_000, 80.0, 128, 0.0),
+        follower: spec(-200.0, 42e9, 44_100, -150.0, 441, 777.0),
+        one_way: |_| 8000.0,
+        queue_mean_us: 800.0,
+        bpm,
+        secs,
+        exclude: None,
+    }
+}
+
+/// 방장 박 k가 귀에 닿을 참 시각(방장 시스템 시계 ppm 반영).
+fn p29_beat_tau(sc: &Scenario, lead_us: f64, k: u64) -> f64 {
+    RUN_START_TAU + lead_us + k as f64 * (60e6 / sc.bpm) / (1.0 + sc.host.sys_ppm * 1e-6)
+}
+
+/// 클릭들이 박 `first..first+n`에 하나씩(±2ms) 있는지 본다.
+fn assert_beats(name: &str, who: &str, onsets: &[f64], sc: &Scenario, lead_us: f64, first: u64, n: u64) {
+    let got: Vec<String> = onsets.iter().map(|t| format!("{:.1}", (t - RUN_START_TAU) / 1000.0)).collect();
+    assert_eq!(onsets.len() as u64, n, "{name}: {who} 클릭 수(누른 시각 기준 ms {got:?})");
+    for (i, t) in onsets.iter().enumerate() {
+        let e = p29_beat_tau(sc, lead_us, first + i as u64);
+        assert!((t - e).abs() <= 2000.0, "{name}: {who} {i}번째 클릭 {:.3}ms, 기대 {:.3}ms", (t - RUN_START_TAU) / 1000.0, (e - RUN_START_TAU) / 1000.0);
+    }
+}
+
+#[test]
+fn bar_limit_two_peers_ring_exactly_n_bars_within_2ms() {
+    // P2-29 ①·③: 방장이 N마디만 울리게 켠다(박 0 = 지금 + 1초). 따르는 쪽은 시그널링 150~900ms 뒤 같은 계획(`bars` 포함)을 받는다.
+    // 둘 다 정확히 N × 박자 개만 울리고 멈추며, 같은 박의 귀 도착 시각 차는 2ms 이하다. 끝난 뒤 3초 동안 더 울리지 않는다.
+    let mut worst = 0.0f64;
+    for (bpm, bpb, bars) in [(120.0, 4, 1), (120.0, 4, 2), (90.0, 3, 4), (300.0, 4, 1), (40.0, 2, 1), (200.0, 7, 3)] {
+        for signal_ms in [150.0, 500.0, 900.0] {
+            let name = format!("{bars}마디 {bpm}BPM {bpb}/4 시그널링 {signal_ms}ms");
+            let n = bars as u64 * bpb as u64;
+            let secs = (RUN_START_TAU + START_LEAD_US) / 1e6 + n as f64 * 60.0 / bpm + 3.0;
+            let sc = p29_scenario(bpm, secs);
+            let o = run_with(
+                &sc,
+                RunOpts { lead_us: START_LEAD_US, signal_delay_us: signal_ms * 1000.0, beats_per_bar: bpb, bars: Some(bars), ..Default::default() },
+            );
+            report(&name, &o);
+            assert_beats(&name, "방장", &o.host_onsets, &sc, START_LEAD_US, 0, n);
+            assert_beats(&name, "따르는 쪽", &o.follower_onsets, &sc, START_LEAD_US, 0, n);
+            assert_eq!(o.beats as u64, n, "{name}: 짝지은 박");
+            assert!(o.max_err_ms <= 2.0, "{name}: 정렬 오차 {:.3}ms > 2ms", o.max_err_ms);
+            assert_eq!((o.late, o.skipped, o.tap_nonzero), (0, 0, 0), "{name}: 늦은 클릭·건너뜀·믹스 탭");
+            worst = worst.max(o.max_err_ms);
+        }
+    }
+    println!("마디 수 제한 2피어: 정렬 오차 최대 {worst:.3}ms");
+}
+
+#[test]
+fn bar_limit_late_joiner_rings_only_remaining_beats() {
+    // 늦은 참가자(서버가 엔진을 켠 연주자에게 같은 계획을 다시 보냄): 남은 박만 방장과 같은 시각에 울리고 같이 멈춘다.
+    // 다 끝난 뒤에 받으면 하나도 울리지 않는다. 2마디 × 4박 @120BPM = 8박(박 0 = 누른 시각 + 1초, 박 간격 500ms).
+    // 마지막 박(4500ms)의 가드(따르는 쪽 44.1k/441: 콜백 2개 + 2ms ≈ 22ms) 안에 받으면(4490ms) 그 박도 울리지 않는다.
+    let (bpm, bars, n) = (120.0, 2, 8u64);
+    let sc = p29_scenario(bpm, 2.0 + 1.0 + 4.0 + 3.0);
+    for (signal_ms, first) in [(2_200.0, 3u64), (3_950.0, 6), (4_460.0, 7), (4_490.0, 8), (4_700.0, 8), (6_000.0, 8)] {
+        let name = format!("늦은 참가 {signal_ms}ms");
+        let o = run_with(&sc, RunOpts { lead_us: START_LEAD_US, signal_delay_us: signal_ms * 1000.0, bars: Some(bars), ..Default::default() });
+        report(&name, &o);
+        assert_beats(&name, "방장", &o.host_onsets, &sc, START_LEAD_US, 0, n);
+        assert_beats(&name, "따르는 쪽", &o.follower_onsets, &sc, START_LEAD_US, first, n - first);
+        assert!(o.max_err_ms <= 2.0, "{name}: 정렬 오차 {:.3}ms", o.max_err_ms);
+        assert_eq!((o.late, o.tap_nonzero), (0, 0), "{name}");
+    }
+}
+
+#[test]
+fn start_lead_covers_slow_signaling_that_old_lead_missed() {
+    // P2-29 ③: 시그널링이 400·700·900ms 걸려도 여유 1초면 따르는 쪽이 박 0(강박)부터 울린다. 옛 여유 300ms였다면 박 0·1(·2)을 놓쳤다.
+    let (bpm, bars, n) = (120.0, 1, 4u64);
+    let sc = p29_scenario(bpm, 8.0);
+    for signal_ms in [400.0, 700.0, 900.0] {
+        let new = run_with(&sc, RunOpts { lead_us: START_LEAD_US, signal_delay_us: signal_ms * 1000.0, bars: Some(bars), ..Default::default() });
+        assert_beats(&format!("여유 1초, 시그널링 {signal_ms}ms"), "따르는 쪽", &new.follower_onsets, &sc, START_LEAD_US, 0, n);
+        let old = run_with(&sc, RunOpts { lead_us: 300_000.0, signal_delay_us: signal_ms * 1000.0, bars: Some(bars), ..Default::default() });
+        let missed = n as usize - old.follower_onsets.len();
+        println!("시그널링 {signal_ms}ms: 여유 300ms면 따르는 쪽이 앞 {missed}박을 놓침, 1초면 0박");
+        assert!(missed >= 1, "옛 여유 300ms + 시그널링 {signal_ms}ms는 박 0을 놓쳐야 한다(시험 전제)");
+    }
+    // 한계: 계획이 박 0의 가드(콜백 2개 + 2ms) 안에 닿으면 박 0은 빠진다(따르는 쪽 44.1k/441: 약 22ms → 시그널링 약 978ms부터)
+    let late = run_with(&sc, RunOpts { lead_us: START_LEAD_US, signal_delay_us: 990_000.0, bars: Some(bars), ..Default::default() });
+    assert_beats("여유 1초, 시그널링 990ms", "따르는 쪽", &late.follower_onsets, &sc, START_LEAD_US, 1, n - 1);
+}
+
+#[test]
+fn old_follower_without_bars_stops_on_host_stop_message() {
+    // 옛 앱 호환(P2-29): 따르는 쪽이 옛 앱이거나 서버가 옛 버전이면 `bars`가 빠져 끝없는 계획으로 받는다. 방장 앱은 마지막 박에서
+    // 박 간격의 절반 뒤에 정지(`running=false`)를 알리므로(`performSession`), 시그널링이 박 간격의 절반보다 빠르면 같은 N마디에서 멈춘다.
+    let (bpm, bpb, bars) = (120.0, 4, 2);
+    let n = (bars * bpb) as u64;
+    let period = 60e6 / bpm;
+    let sc = p29_scenario(bpm, 2.0 + 1.0 + 4.0 + 3.0);
+    let stop_sent = START_LEAD_US + (n as f64 - 0.5) * period;
+    for (signal_ms, extra) in [(20.0, 0u64), (150.0, 0), (230.0, 0), (400.0, 1), (900.0, 2)] {
+        let name = format!("옛 따르는 쪽, 정지 시그널링 {signal_ms}ms");
+        let o = run_with(
+            &sc,
+            RunOpts {
+                lead_us: START_LEAD_US,
+                bars: Some(bars),
+                follower_gets_bars: false,
+                follower_stop_after_us: Some(stop_sent + signal_ms * 1000.0),
+                ..Default::default()
+            },
+        );
+        report(&name, &o);
+        assert_beats(&name, "방장", &o.host_onsets, &sc, START_LEAD_US, 0, n);
+        // 정지가 박 간격의 절반보다 늦게 닿으면 그만큼 더 울린다(알려진 한계 — 새 앱끼리는 엔진이 스스로 멈춘다)
+        assert_beats(&name, "따르는 쪽", &o.follower_onsets, &sc, START_LEAD_US, 0, n + extra);
+        assert!(o.max_err_ms <= 2.0, "{name}: 정렬 오차 {:.3}ms", o.max_err_ms);
+    }
+    // 새 따르는 쪽은 같은 정지를 받아도(마지막 박 뒤) 달라지지 않는다
+    let o = run_with(
+        &sc,
+        RunOpts { lead_us: START_LEAD_US, bars: Some(bars), follower_stop_after_us: Some(stop_sent + 150_000.0), ..Default::default() },
+    );
+    assert_beats("새 따르는 쪽 + 정지", "따르는 쪽", &o.follower_onsets, &sc, START_LEAD_US, 0, n);
+}
+
+// ============================================================================
 // 계획 세대 변경(#143 리뷰 L-5): 박 직전에 계획이 바뀌어도 새 계획의 박이면 울린다
 // ============================================================================
 
@@ -559,7 +736,7 @@ fn run_host_with_plan_changes(first: MetronomePlan, changes: &[(f64, MetronomePl
 const L5_START_US: f64 = 1_000_000.0;
 
 fn l5_plan(bpm: f64, beats_per_bar: u32) -> MetronomePlan {
-    MetronomePlan { running: true, bpm, beats_per_bar, start_us: L5_START_US, ref_peer_id: None }
+    MetronomePlan { running: true, bpm, beats_per_bar, start_us: L5_START_US, bars: None, ref_peer_id: None }
 }
 
 /// 클릭 시각들이 기대 박 시각들과 하나씩 짝지어지는지(±0.1ms).
@@ -819,11 +996,12 @@ fn time_signature_change_with_clock_step_keeps_beats_and_new_accents() {
     report_failures(&failures, cases);
 }
 
-/// 방장이 BPM을 `bpm0` → `bpm1`로 바꾸거나 다시 켠다(`performSession`: 새 박 0 = 누른 시각 + 300ms). 따르는 쪽(이 피어)은 시그널링
-/// 지연 `s_us` 뒤 참 시각 `apply`에 적용한다 — 새 박 0 = `apply − s + 300ms`. 시계는 같다고 둔다(오프셋 0, s = 0이면 방장 자신).
-fn run_tempo_change(bpm0: f64, bpm1: f64, apply: f64, s_us: f64) -> (ClickRun, f64, f64) {
+/// 방장이 BPM을 `bpm0` → `bpm1`로 바꾸거나 다시 켠다(`performSession`: 새 박 0 = 누른 시각 + `lead_us`). 따르는 쪽(이 피어)은 시그널링
+/// 지연 `s_us` 뒤 참 시각 `apply`에 적용한다 — 새 박 0 = `apply − s + lead`. 시계는 같다고 둔다(오프셋 0, s = 0이면 방장 자신).
+/// `lead_us`는 지금 엔진 값(`START_LEAD_US`, 1초)과 옛 방장 앱의 값(300ms — 새 앱이 옛 방장을 따를 때) 둘 다 돌린다.
+fn run_tempo_change(bpm0: f64, bpm1: f64, apply: f64, s_us: f64, lead_us: f64) -> (ClickRun, f64, f64) {
     let p0 = l5_plan(bpm0, 4);
-    let t0 = apply - s_us + 300_000.0;
+    let t0 = apply - s_us + lead_us;
     let p1 = MetronomePlan { bpm: bpm1, start_us: t0, ..p0.clone() };
     let end = t0 + 2.5 * p1.period_us();
     (run_offset_step(&p0, Some(&p1), apply, 0.0, end), t0, p1.period_us())
@@ -839,13 +1017,19 @@ fn tempo_change_rings_new_downbeat_or_counts_it() {
     let mut failures = Vec::new();
     let mut cases = 0;
     let mut skipped_downbeats = 0;
+    // 여유 300ms(옛 방장 앱) × 시그널링 0~250ms, 여유 1초(지금) × 시그널링 0·400·900ms
+    let conds: Vec<(f64, f64)> = [0.0, 80.0, 150.0, 250.0]
+        .iter()
+        .map(|&s| (300_000.0, s))
+        .chain([0.0, 400.0, 900.0].iter().map(|&s| (START_LEAD_US, s)))
+        .collect();
     for (bpm0, bpm1) in pairs {
         let p_old = 60e6 / bpm0;
-        for s_ms in [0.0, 80.0, 150.0, 250.0] {
+        for &(lead_us, s_ms) in &conds {
             for i in 0..40 {
                 cases += 1;
                 let apply = L5_START_US + 2.0 * p_old + i as f64 * p_old / 40.0;
-                let (r, t0, p1) = run_tempo_change(bpm0, bpm1, apply, s_ms * 1000.0);
+                let (r, t0, p1) = run_tempo_change(bpm0, bpm1, apply, s_ms * 1000.0, lead_us);
                 let mut bad = double_click_violations(&r);
                 let idx = |t: f64| r.onsets.iter().position(|x| (x - t).abs() <= 100.0);
                 match r.onsets.iter().position(|x| (x - t0).abs() <= MAX_SHIFT_MS * 1000.0 + 100.0) {
@@ -863,7 +1047,7 @@ fn tempo_change_rings_new_downbeat_or_counts_it() {
                 }
                 if !bad.is_empty() {
                     let got: Vec<String> = r.onsets.iter().map(|t| format!("{:.1}", (t - apply) / 1000.0)).collect();
-                    failures.push(format!("{bpm0}→{bpm1} s={s_ms}ms 적용+{i}/40: {} (적용 기준 {got:?})", bad.join("; ")));
+                    failures.push(format!("{bpm0}→{bpm1} 여유 {}ms s={s_ms}ms 적용+{i}/40: {} (적용 기준 {got:?})", lead_us / 1000.0, bad.join("; ")));
                 }
             }
         }
@@ -1017,16 +1201,17 @@ mod engines {
 
         // 기준 피어를 따르면서 startUs를 비우면 에러
         assert!(fol
-            .set_metronome(MetronomeConfig { running: true, bpm: 240.0, beats_per_bar: 4, start_us: None, ref_peer_id: Some("host".into()) })
+            .set_metronome(MetronomeConfig { running: true, bpm: 240.0, beats_per_bar: 4, start_us: None, bars: None, ref_peer_id: Some("host".into()) })
             .is_err());
         let plan = host
-            .set_metronome(MetronomeConfig { running: true, bpm: 240.0, beats_per_bar: 4, start_us: None, ref_peer_id: None })
+            .set_metronome(MetronomeConfig { running: true, bpm: 240.0, beats_per_bar: 4, start_us: None, bars: None, ref_peer_id: None })
             .unwrap();
         fol.set_metronome(MetronomeConfig {
             running: true,
             bpm: plan.bpm,
             beats_per_bar: plan.beats_per_bar,
             start_us: Some(plan.start_us),
+            bars: None,
             ref_peer_id: Some("host".into()),
         })
         .unwrap();
@@ -1048,10 +1233,41 @@ mod engines {
         assert!(fol_sink.lock().iter().any(|x| *x != 0.0), "따르는 쪽 출력에 클릭이 없음");
 
         // 정지하면 더 울리지 않는다
-        host.set_metronome(MetronomeConfig { running: false, bpm: 240.0, beats_per_bar: 4, start_us: None, ref_peer_id: None }).unwrap();
+        host.set_metronome(MetronomeConfig { running: false, bpm: 240.0, beats_per_bar: 4, start_us: None, bars: None, ref_peer_id: None }).unwrap();
         std::thread::sleep(Duration::from_millis(100));
         let c0 = host.stats().metronome.clicks;
         std::thread::sleep(Duration::from_millis(600));
         assert_eq!(host.stats().metronome.clicks, c0);
+
+        // P2-29 ①·③: 1마디(4박 @300BPM)만 — 박 0은 지금 + 1초, 두 엔진 모두 4번만 울리고 `finished`가 선다.
+        let (h0, f0) = (host.stats().metronome.clicks, fol.stats().metronome.clicks);
+        let now = host.now_us();
+        let plan = host
+            .set_metronome(MetronomeConfig { running: true, bpm: 300.0, beats_per_bar: 4, start_us: None, bars: Some(1), ref_peer_id: None })
+            .unwrap();
+        assert_eq!(plan.bars, Some(1));
+        let lead_ms = (plan.start_us - now) / 1000.0;
+        assert!((1000.0..1050.0).contains(&lead_ms), "시작 여유 {lead_ms:.1}ms");
+        fol.set_metronome(MetronomeConfig {
+            running: true,
+            bpm: plan.bpm,
+            beats_per_bar: plan.beats_per_bar,
+            start_us: Some(plan.start_us),
+            bars: plan.bars,
+            ref_peer_id: Some("host".into()),
+        })
+        .unwrap();
+        assert!(!host.stats().metronome.finished, "아직 울리기 전");
+        assert!(
+            wait(Duration::from_secs(10), || host.stats().metronome.finished && fol.stats().metronome.finished),
+            "끝나지 않음: host {:?} fol {:?}",
+            host.stats().metronome,
+            fol.stats().metronome
+        );
+        std::thread::sleep(Duration::from_millis(700)); // 박 간격 200ms — 더 울린다면 3번은 더 울릴 시간
+        let (h, f) = (host.stats().metronome, fol.stats().metronome);
+        assert_eq!((h.clicks - h0, f.clicks - f0), (4, 4), "host {h:?} fol {f:?}");
+        assert_eq!((h.bars, f.bars), (Some(1), Some(1)));
+        assert_eq!((h.late_clicks, f.late_clicks), (0, 0));
     }
 }
