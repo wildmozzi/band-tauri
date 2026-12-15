@@ -511,7 +511,7 @@ export interface BackingStats extends BackingPlan {
   speedPpm: number | null
   /** 속도 한도에 닿은 블록(장치 256프레임) 수. 아래 셋과 함께 이 곡을 적재한 뒤 누적 */
   speedLimited: number
-  /** 다시 맞춘 횟수(오차 20 ms 초과 등). 한 번에 앞서 채운 양(80~250 ms)만큼 무음 */
+  /** 다시 맞춘 횟수(오차 20 ms, 장치 공백이면 4 ms 초과 등). 한 번에 앞서 채운 양(80~250 ms)만큼 무음 */
   resyncs: number
   /** 링이 비어 무음을 낸 프레임 누적 */
   underrunFrames: number
@@ -1009,7 +1009,7 @@ export function engineSetBackingTransport(trackId: string, transport: BackingTra
 
 /**
  * 조작 값 계산(엔진은 바뀌지 않는다): 재생·이동은 지금 + 1초의 `startUs`, 일시정지는 지금 위치. `posFrames`는 재생(없으면 지금 위치,
- * 곡 끝이면 처음)·이동(필수)에 쓴다. 멈춘 채 이동하면 `playing: false`다. 실행 중인 엔진에서만
+ * 곡 끝이면 처음)·이동(필수)에 쓴다. 아직 기준 시계를 모르면 일시정지와 `posFrames` 없는 재생은 `backing-unsynced: …`로 거부된다. 멈춘 채 이동하면 `playing: false`다. 실행 중인 엔진에서만
  */
 export function enginePlanBackingTransport(trackId: string, action: BackingAction, posFrames?: number): Promise<BackingControl> {
   return invoke<BackingControl>('engine_plan_backing_transport', { trackId, action, posFrames: posFrames ?? null })
