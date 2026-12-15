@@ -44,6 +44,8 @@ impl BackingTrack {
 /// 진행 중인 적재.
 struct Pending {
     track_id: String,
+    /// `begin`에서 알린 길이(한도 검사에만 쓴다 — 곡 길이는 커밋 때 잰 값이다).
+    duration_frames: u64,
     stems: Vec<(BackingStemInfo, Option<Arc<[u8]>>)>,
 }
 
@@ -100,7 +102,7 @@ impl Store {
         if duration_frames > MAX_TRACK_FRAMES {
             return Err(format!("backing-too-long: {duration_frames}프레임({MAX_TRACK_FRAMES}프레임까지)"));
         }
-        self.pending = Some(Pending { track_id: track_id.to_string(), stems: stems.into_iter().map(|s| (s, None)).collect() });
+        self.pending = Some(Pending { track_id: track_id.to_string(), duration_frames, stems: stems.into_iter().map(|s| (s, None)).collect() });
         Ok(())
     }
 
@@ -141,6 +143,10 @@ impl Store {
         // 색인이 큰 조작 파일(설계 2.2절)까지 실제 크기로 막는다
         if memory > MAX_TOTAL_BYTES {
             return Err(format!("backing-too-large: 메모리 {memory}바이트({MAX_TOTAL_BYTES}바이트까지)"));
+        }
+        // 알린 길이와 잰 길이가 달라도 거부하지 않는다(잰 값이 기준 — 모든 피어가 같은 바이트에서 잰다). 기록만 남긴다.
+        if frames != p.duration_frames {
+            log::warn!("음원 길이가 알린 값과 다릅니다: 알린 값 {}프레임, 잰 값 {frames}프레임(잰 값을 씁니다)", p.duration_frames);
         }
         let track = Arc::new(BackingTrack { id: p.track_id, stems, frames, memory_bytes: memory });
         self.track = Some(track.clone());

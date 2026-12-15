@@ -63,10 +63,13 @@ impl Backing {
         for on in &self.ctl.stem_on {
             on.store(true, Ordering::Relaxed);
         }
+        self.ctl.reset_counts();
         self.ctl.update(|c| {
             c.track = Some(track);
             c.playing = false;
             c.pos = 0;
+            c.start_us = None;
+            c.ref_peer_id = None;
             c.touched = false;
             (true, ())
         });
@@ -85,13 +88,19 @@ impl Backing {
             let had = c.track.take().is_some();
             c.playing = false;
             c.pos = 0;
+            c.start_us = None;
+            c.ref_peer_id = None;
             c.touched = false;
             (had, ())
         });
     }
 
     /// 계획을 적용한다. E2a: `playing`이면 지금부터 `pos_frames`에서 재생, 아니면 `pos_frames`에서 멈춤
-    /// (`start_us`·`ref_peer_id`는 쓰지 않는다). 지금 계획과 같으면 아무것도 하지 않는다. 곡 길이를 넘는 위치는 곡 끝으로 자른다.
+    /// (`start_us`·`ref_peer_id`는 타이밍에 쓰지 않고 계획의 신원으로만 비교·저장한다). 곡 길이를 넘는 위치는 곡 끝으로 자른다.
+    ///
+    /// 지금 계획과 같으면(재생 여부·위치·`start_us`·`ref_peer_id` 모두) 아무것도 하지 않는다 — 서버가 돌려준 같은 상태를 다시
+    /// 받아도 처음으로 되돌아가지 않는다. 예외: 곡 끝까지 나간 뒤(`ended`) `start_us` 없이 온 재생 요청은 같은 값이어도
+    /// 새 계획이다(다시 재생 — #300 리뷰 M2. `start_us`가 있으면 같은 서버 상태이므로 그대로 `ended`).
     pub fn set_transport(&self, track_id: &str, t: &BackingTransport) -> Result<BackingPlan, String> {
         if t.playing {
             if self.ctl.unsupported.load(Ordering::Acquire) {
@@ -106,12 +115,16 @@ impl Backing {
                 return (false, Err("backing-stale-track: 적재된 곡이 아닙니다".to_string()));
             };
             let pos = t.pos_frames.min(track.frames);
-            let plan = BackingPlan { playing: t.playing, pos_frames: pos, start_us: None, ref_peer_id: None };
-            if c.touched && c.playing == t.playing && c.pos == pos {
+            let plan = BackingPlan { playing: t.playing, pos_frames: pos, start_us: t.start_us, ref_peer_id: t.ref_peer_id.clone() };
+            let same = c.touched && c.playing == t.playing && c.pos == pos && c.start_us == t.start_us && c.ref_peer_id == t.ref_peer_id;
+            let replay = t.playing && t.start_us.is_none() && self.ctl.ended_seq.load(Ordering::Acquire) == c.seq;
+            if same && !replay {
                 return (false, Ok(plan));
             }
             c.playing = t.playing;
             c.pos = pos;
+            c.start_us = t.start_us;
+            c.ref_peer_id = t.ref_peer_id.clone();
             c.touched = true;
             (true, Ok(plan))
         })
@@ -140,7 +153,7 @@ impl Backing {
 
     /// 통계(`EngineStats.backing`). 곡이 없으면 None.
     pub fn stats(&self) -> Option<BackingStats> {
-        let (cmd, ended, pos) = self.ctl.progress()?;
+        let (cmd, ended, play_pos) = self.ctl.progress()?;
         let track = cmd.track.as_ref()?;
         let attached = self.ctl.attached.load(Ordering::Acquire);
         let playing = cmd.playing && !ended && attached;
@@ -158,9 +171,10 @@ impl Backing {
             track_id: track.id.clone(),
             state,
             playing,
-            pos_frames: pos,
-            start_us: None,
-            ref_peer_id: None,
+            pos_frames: cmd.pos,
+            start_us: cmd.start_us,
+            ref_peer_id: cmd.ref_peer_id.clone(),
+            play_pos_frames: play_pos,
             duration_frames: track.frames,
             synced: attached,
             sync_error_ms: None,
@@ -187,10 +201,14 @@ impl Backing {
         Ok(())
     }
 
-    /// PCM 조각(f32 LE 인터리브 2채널, 48 kHz). 받은 프레임 수를 돌려준다. 실패하면 그 변환은 끝난다.
+    /// PCM 조각(f32 LE 인터리브 2채널, 48 kHz, 조각당 10초까지). 받은 프레임 수를 돌려준다. 인코더가 실패하면 그 변환은 끝난다
+    /// (본문 모양·크기가 틀린 조각은 거부만 하고 변환은 이어 갈 수 있다). 조각 하나를 인코딩하는 동안(10초 조각 ≈ 0.2초)
+    /// 변환 락을 쥔다 — 취소·새 변환은 그만큼만 기다린다.
     pub fn encode_push(&self, body: &[u8]) -> Result<u64, String> {
         let mut slot = self.encode.lock();
-        let r = slot.as_ref().ok_or("진행 중인 음원 변환이 없습니다")?.push(body);
+        let job = slot.as_ref().ok_or("진행 중인 음원 변환이 없습니다")?;
+        encode::check_chunk(body)?;
+        let r = job.push(body);
         if r.is_err() {
             *slot = None;
         }

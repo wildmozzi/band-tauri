@@ -291,7 +291,7 @@
 
 > 상세와 근거는 [backing-track-design.md](backing-track-design.md)이고, 여기에는 구현이 지켜야 할 계약만 적는다.
 > **구현된 부분(E2a, `band-engine/src/engine/backing/`)**: 음원 저장소(`EngineManager` 소유), `band-backing` 스레드(디코드 → 섞기 → 가변 비율 리샘플러 비율 1.0 → 링), 링과 출력 콜백 소비·섞기, 트랙 켜기/끄기·음량, 적재·재생·인코딩 커맨드(4절 표), `EngineStats.backing`·`cpu.backingPct`. 아래 항목 가운데 **형식·메모리·출력 콜백·섞는 곳·음량·수명**은 코드와 같다.
-> **아직 없는 부분(E2b)**: 공통 시간축(워커의 사상 발행·`DeviceTimeline` 연결)·서보·`engine_plan_backing_transport`. 그래서 지금 계획은 **고정 위치**다 — `engine_set_backing_transport`의 `playing: true`는 "`posFrames`부터 지금(앞서 채우는 100 ms 뒤) 재생"이고 `startUs`·`refPeerId`는 받기만 하고 쓰지 않는다(돌려주는 `BackingPlan`·통계에서 `null`). 같은 곡을 튼 두 엔진의 소리는 맞지 않는다. 아래 **스레드**의 워커 사상, **계획**의 `startUs` 계산·늦은 합류, **드리프트** 항목은 E2b가 구현할 계약이다. 엔진을 멈추거나 다시 시작하면(장치 변경·드라이버 리셋) 곡은 남고 재생 중이던 곡은 그 위치에서 일시정지로 남는다(E2b부터는 계획대로 다시 합류).
+> **아직 없는 부분(E2b)**: 공통 시간축(워커의 사상 발행·`DeviceTimeline` 연결)·서보·`engine_plan_backing_transport`. 그래서 지금 계획은 **고정 위치**다 — `engine_set_backing_transport`의 `playing: true`는 "`posFrames`부터 지금(앞서 채우는 100 ms 뒤) 재생"이고 `startUs`·`refPeerId`는 타이밍에 쓰지 않는다(계획의 신원으로만 저장·비교하고 `BackingPlan`·통계에 받은 그대로 돌려준다). 같은 곡을 튼 두 엔진의 소리는 맞지 않는다. 아래 **스레드**의 워커 사상, **계획**의 `startUs` 계산·늦은 합류, **드리프트** 항목은 E2b가 구현할 계약이다. 엔진을 멈추거나 다시 시작하면(장치 변경·드라이버 리셋) 곡은 남고 재생 중이던 곡은 그 위치에서 일시정지로 남는다(E2b부터는 계획대로 다시 합류). 장치를 바꾼 사람만 음원이 멈추므로 **E2b 합류 전까지는 화면(C1)이 엔진 재시작 뒤 서버 상태를 다시 적용한다.**
 > E1b(`band-dsp/src/backing`): 가변 비율 리샘플러 `varispeed`(E2a가 씀), 기울기 보정 시간축 `timeline`·계획 계산 `plan`(엔진 미연결 — E2b). 아래 **드리프트**·**스레드**·**계획** 항목의 "E1b" 문장이 코드가 정한 값이다(측정값은 상세 문서 2.5절 (5)).
 
 연주자들이 같은 음원(반주·스템)을 **공통 시간축에 맞춰** 각자 엔진에서 재생한다. 음원 오디오는 P2P로 보내지 않는다(각자 서버에서 받는다).
@@ -307,6 +307,9 @@
 - **섞는 곳**: 버스 + 음원 × 전체 음량 + 클릭 → 마스터 → soft clip → 장치. **믹스 탭(관람 방송)·녹음(모든 트랙)·측정 자극에는 들어가지 않는다(설정 없음, 항상 제외).** 이 분리는 전기 경로에 대한 것이다 — 스피커로 듣는 연주자의 마이크가 잡은 음원은 그 사람의 입력으로 피어·방송·녹음에 들어가고, 엔진은 막지 못한다(화면이 헤드폰을 안내한다).
 - **음량**: 트랙 켜기/끄기(방 공통)와 트랙별 음량(로컬)은 `band-backing` 스레드가 링 앞에서 적용한다(80~120 ms 뒤 반영). 전체 음량·뮤트(로컬)는 콜백 원자값이고 `MixControls`에 있어 엔진 재시작 간 유지된다.
 - **수명**: 음원 저장소는 `EngineManager`가 갖는다(엔진 재시작 뒤에도 유지). 패킷 포맷(2절)은 바뀌지 않는다.
+- **곡 길이**: 엔진이 파일에서 잰 값(`BackingInfo.durationFrames` = 가장 긴 스템)이 기준이다. 모든 피어가 같은 바이트에서 재므로 서로 어긋나지 않는다. `engine_backing_begin`의 `durationFrames`(서버 메타데이터)는 한도 검사에만 쓰고, 잰 값과 달라도 거부하지 않는다(로그만 남긴다) — 화면은 막대·이동 한도를 `BackingInfo.durationFrames`로 잡는다.
+- **오류 코드**(커맨드 에러 문자열의 앞머리, `코드: 설명` 꼴): `backing-invalid`(요청 모양·모르는 이름·크기 불일치), `backing-too-large`(크기 한도: 스템 24 MB·합계 100 MB·PCM 조각 10초), `backing-too-long`(10분 30초 초과), `backing-unsupported-format`(Ogg Opus 검사 실패 — `: <스템> (<사유>)`), `backing-unsupported-device`(장치 레이트가 44.1~192 kHz 밖), `backing-stale-track`(적재된·적재 중인 곡이 아님).
+- **출력 레벨**: `EngineStats.outputLevel`에는 클릭처럼 음원도 포함된다(장치로 나가는 소리의 레벨).
 - 2단계(템포·음정)는 각 기기에서 미리 변환한 뒤 같은 재생기로 낸다. 위치는 늘 원곡 프레임으로 센다(계획에 `tempo`만 추가).
 
 ## 2. 패킷 포맷 (`band-dsp`의 `packet.rs`)
@@ -563,14 +566,14 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
 | `engine_record_stop` | — | `RecordSummary` — 녹음 정지. 콜백 반환(최대 1초)·파일 마무리를 엔진 락 밖에서 기다린다. 녹음 중이 아니면 에러. 엔진이 멈추면 녹음은 자동으로 마무리된다(요약은 `session.json`에만) |
 | `engine_record_set_track_names` | `{ trackNames: Record<string, string> }` | `null` — 녹음 중 피어 트랙 이름(peerId → 표시 이름)을 더한다(녹음 중에 들어온 연주자, PR #49 M1). 이후 만드는 트랙은 이 이름을 쓰고, 이름 없이(peerId 가명) 만든 트랙은 정지 때 파일 이름을 바꾼다. 녹음 중이 아니면 에러. 1.5절 |
 | `engine_backing_begin` | `{ trackId: string, stems: BackingStemInfo[], durationFrames: number }` | `null` — 음원 적재 시작(1.6절). 이전 곡(재생 중이면 멈춤)·진행 중 적재는 버린다. `trackId`는 ASCII 1~128자, 스템 1~6개(고정 이름, 중복 없음), 스템당 1바이트~24 MB, 합계 ≤ 100 MB, `durationFrames` 1 ~ 10분 30초 — 어기면 에러(`backing-invalid`·`backing-too-large`·`backing-too-long`). 엔진이 꺼져 있어도 된다 |
-| `engine_backing_load_stem` | raw 본문(스템 파일 바이트), 머리글 `trackId`·`stem` | `null` — 스템 하나(JSON·base64 없음). `begin`의 곡이 아니면 `backing-stale-track`, `begin`에 없는 이름·이미 받은 스템·크기 불일치는 `backing-invalid` |
+| `engine_backing_load_stem` | raw 본문(스템 파일 바이트), 머리글 `trackId`·`stem` | `null` — 스템 하나(JSON·base64 없음). `begin`의 곡이 아니면 `backing-stale-track`, `begin`에 없는 이름·크기 불일치는 `backing-invalid`, 24 MB를 넘는 본문은 복사하기 전에 `backing-too-large`. 이미 받은 스템을 다시 보내면 바꿔 넣는다(재시도 허용). 거부돼도 적재분은 남는다 |
 | `engine_backing_commit` | `{ trackId: string }` | `BackingInfo` — 색인·검증(Ogg Opus 48 kHz 1~2채널, 길이 ≤ 10분 30초, granule 규칙 — 1.6절 형식). 스템이 빠졌거나 검증에 실패하면 적재분을 버리고 에러(`backing-unsupported-format: <스템> (<코드>)`·`backing-too-long: …`). `durationFrames` = 가장 긴 스템의 길이(잰 값 — `begin`의 `durationFrames`는 한도 검사에만 쓴다), `memoryBytes` = 압축본 + 색인 + 디코더 버퍼. 끝나면 `ready`(위치 0, 모든 트랙 켬) |
 | `engine_backing_unload` | — | `null` — 재생을 멈추고 곡·진행 중 적재를 버린다(메모리 반환) |
-| `engine_set_backing_transport` | `{ trackId: string, transport: BackingTransport }` | `BackingPlan` — 계획 적용. **E2a(고정 위치)**: `playing: true`면 `posFrames`부터 지금 재생(새 epoch, 앞서 채우는 양 뒤에 들림), `false`면 `posFrames`에 멈춤. `posFrames`는 곡 길이로 자른다. 지금 계획과 같으면 아무것도 하지 않는다(새 epoch 없음). `startUs`·`refPeerId`는 받기만 하고 쓰지 않으며 `null`로 돌려준다(공통 시간축은 E2b). 실행 중인 엔진에서만. 곡이 다르면 `backing-stale-track`, 재생인데 장치 레이트가 44.1~192 kHz 밖이면 `backing-unsupported-device` |
+| `engine_set_backing_transport` | `{ trackId: string, transport: BackingTransport }` | `BackingPlan` — 계획 적용. **E2a(고정 위치)**: `playing: true`면 `posFrames`부터 지금 재생(새 epoch, 앞서 채우는 양 뒤에 들림), `false`면 `posFrames`에 멈춤. `posFrames`는 곡 길이로 자른다. `startUs`·`refPeerId`는 타이밍에 쓰지 않지만(공통 시간축은 E2b) **계획의 신원**이다: 받은 그대로 돌려주고 통계에도 그대로 낸다. 지금 계획과 같으면(`playing`·`posFrames`·`startUs`·`refPeerId` 모두) 아무것도 하지 않는다(새 epoch 없음 — 서버가 돌려준 같은 상태를 다시 받아도 처음으로 되돌아가지 않는다). 예외: 곡 끝까지 나간 뒤(`ended`) **`startUs` 없이** 온 재생은 같은 값이어도 다시 튼다(`startUs`가 있으면 같은 서버 상태라 `ended` 그대로). 실행 중인 엔진에서만. 곡이 다르면 `backing-stale-track`, 재생인데 장치 레이트가 44.1~192 kHz 밖이면 `backing-unsupported-device` |
 | `engine_set_backing_stems` | `{ trackId: string, on: Record<string, boolean> }` | `null` — 트랙 켜기/끄기(방 공통 값을 그대로 적용, 적지 않은 트랙은 그대로). `band-backing` 스레드가 5 ms 램프로 바꾸고 앞서 채운 양(100 ms~) 뒤에 들린다. 곡에 없는 고정 이름은 무시, 고정 목록에 없는 이름은 `backing-invalid`. 엔진이 꺼져 있어도 된다 |
 | `engine_set_backing_gain` | `{ gain: number, muted: boolean, stems?: Record<string, number> }` | `null` — 전체 음량(0..4, 기본 1)·뮤트(콜백 원자값, 바로 반영)·트랙별 음량(0..4, 스레드, 앞서 채운 양 뒤 반영). 내 장치 출력에만, 엔진 재시작·곡 교체 간 유지 |
 | `engine_backing_encode_begin` | `{ channels: 2, totalFrames: number }` | `null` — 올릴 파일을 앱에서 변환(설계 1.5절 A): 48 kHz 2채널 PCM → Ogg Opus 160k VBR(20 ms 프레임, 페이지 200 ms). 앱이 1·4·6채널을 2채널로 바꿔 넘긴다. 비RT 낮은 우선순위 스레드(`band-backing-encode`), 진행 중이던 변환은 버린다. `totalFrames` > 10분 30초는 `backing-too-long`. 엔진이 꺼져 있어도 된다 |
-| `engine_backing_encode_push` | raw 본문(f32 LE 인터리브 2채널, 48 kHz) | `{ frames: number }` — PCM 조각. 이 조각을 다 인코딩한 뒤 누적 프레임 수를 돌려준다(되밀기 — 앱은 응답을 받고 다음 조각을 보낸다). `totalFrames`를 넘으면 에러 |
+| `engine_backing_encode_push` | raw 본문(f32 LE 인터리브 2채널, 48 kHz, **조각당 10초 = 3,840,000바이트까지**) | `{ frames: number }` — PCM 조각. 이 조각을 다 인코딩한 뒤 **이 조각의** 프레임 수를 돌려준다(되밀기 — 앱은 응답을 받고 다음 조각을 보낸다). 조각 상한을 넘으면 복사하기 전에 `backing-too-large`, 프레임 단위(8바이트)가 아니면 `backing-invalid` — 이 둘은 변환을 끝내지 않는다. `totalFrames`를 넘으면 에러이고 그 변환은 끝난다. 조각 하나를 인코딩하는 동안(10초 조각 약 0.2초)은 취소·새 변환이 기다린다 |
 | `engine_backing_encode_finish` | — | raw 응답(Ogg Opus 파일 바이트) — 보낸 프레임이 `totalFrames`와 다르면 에러 |
 | `engine_backing_encode_cancel` | — | `null` — 진행 중인 변환을 버린다(없으면 아무것도 하지 않는다) |
 | `engine_subscribe_mix` | `{ onChunk: Channel<ArrayBuffer> }` | `null` — 20ms마다 48kHz stereo f32 인터리브 믹스(내 입력 포함) 전송. 관람자 브릿지용 |
@@ -699,15 +702,16 @@ interface BackingStemInfo { name: string; bytes: number }   // name: 'vocals' | 
 interface BackingTransport { playing: boolean; posFrames: number; startUs?: number | null; refPeerId?: string | null }  // posFrames = 트랙 프레임(48 kHz), startUs = 기준 엔진 시계 µs(E2b — 지금은 쓰지 않음)
 interface BackingPlan { playing: boolean; posFrames: number; startUs: number | null; refPeerId: string | null }
 interface BackingInfo { trackId: string; stems: string[]; durationFrames: number; memoryBytes: number }
-interface BackingStats extends BackingPlan { trackId: string; state: 'ready' | 'playing' | 'paused' | 'ended'; durationFrames: number; synced: boolean; syncErrorMs: number | null; speedPpm: number | null; speedLimited: number; resyncs: number; underrunFrames: number; lateFrames: number; memoryBytes: number }
+interface BackingStats extends BackingPlan { trackId: string; state: 'ready' | 'playing' | 'paused' | 'ended'; playPosFrames: number; durationFrames: number; synced: boolean; syncErrorMs: number | null; speedPpm: number | null; speedLimited: number; resyncs: number; underrunFrames: number; lateFrames: number; memoryBytes: number }
 ```
 
 `BackingStats`(E2a가 채우는 값):
-- `state`: 적재 직후 `ready`, 재생 중 `playing`, 멈추면 `paused`, 곡 끝에 닿아 스스로 멈추면 `ended`(`playing`은 `false`, `posFrames` = `durationFrames`).
-- `posFrames`: **지금 들리는 위치**(트랙 프레임). 재생 중에는 장치가 낸 프레임을 따라 나아가고(스레드가 10 ms마다 갱신), 멈춰 있으면 계획의 위치다. `playing`은 계획의 값.
-- `synced`: 재생할 수 있다(엔진이 돌고 장치 레이트가 지원 범위). E2b부터는 공통 시간축이 잡혔는지다. `startUs`·`refPeerId`·`syncErrorMs`·`speedPpm`은 E2a에서 늘 `null`, `speedLimited`는 0.
-- `resyncs`: 스레드가 500 ms 넘게 밀려(시스템 정지 등) 지금 위치로 건너뛴 횟수. `underrunFrames`: 재생 중 링이 비어 무음을 낸 장치 프레임, `lateFrames`: 제때 못 넣어 콜백이 버린 장치 프레임 — 둘은 엔진 시작부터 누적(엔진을 다시 시작하면 0), `resyncs`는 앱 시작부터 누적.
-- `memoryBytes`: `BackingInfo.memoryBytes`와 같은 값(압축본 + 색인 + 스템별 디코더 버퍼).
+- `posFrames`·`startUs`·`refPeerId`: **적용한 계획 그대로**(`engine_set_backing_transport`가 돌려준 `BackingPlan`과 같은 값). 재생 중에도 나아가지 않고 곡 끝에 닿아도 바뀌지 않는다 — 화면이 서버 상태와 비교해 "이미 적용한 상태인가"를 가린다. 적재 직후는 `0`·`null`·`null`. 엔진이 스스로 고치는 경우는 하나다: 엔진 정지·재시작으로 재생이 멈추면 그 위치의 정지 계획(`startUs`·`refPeerId`는 `null`)이 된다.
+- `playPosFrames`: **지금 들리는 위치**(트랙 프레임). 재생 중에는 장치에 넘긴 프레임을 따라 나아가고(스레드가 10 ms마다 갱신 — 출력 지연만큼 앞선다, 진행 막대용), 멈춰 있으면 계획의 위치, 곡 끝이면 `durationFrames`.
+- `state`: 적재 직후 `ready`, 재생 중 `playing`, 멈추면 `paused`, 곡 끝에 닿아 스스로 멈추면 `ended`. `playing`: **지금 실제로 재생 중인가**(`state == 'playing'` — 계획이 재생이어도 곡 끝이면 `false`).
+- `synced`: 재생할 수 있다(엔진이 돌고 장치 레이트가 지원 범위). E2b부터는 공통 시간축이 잡혔는지다. `syncErrorMs`·`speedPpm`은 E2a에서 늘 `null`, `speedLimited`는 0.
+- `resyncs`: 스레드가 500 ms 넘게 밀려(시스템 정지 등) 지금 위치로 건너뛴 횟수. `underrunFrames`: 재생 중 링이 비어 무음을 낸 장치 프레임, `lateFrames`: 제때 못 넣어 콜백이 버린 장치 프레임. **셋 다 이 곡을 적재(커밋)한 뒤 누적**이다 — 곡을 바꾸면 0부터, 엔진을 다시 시작해도 이어 센다.
+- `durationFrames`: 엔진이 파일에서 잰 곡 길이(1.6절). `memoryBytes`: `BackingInfo.memoryBytes`와 같은 값(압축본 + 색인 + 스템별 디코더 버퍼).
 
 아직 없는 커맨드(E2b가 위 표로 옮긴다 — 4절 표는 `contract_tests.rs`가 등록된 커맨드와 대조하므로 구현 전에는 넣지 않는다):
 

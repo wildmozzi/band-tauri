@@ -9,6 +9,8 @@ use std::sync::mpsc;
 use band_dsp::backing::encoder::OggOpusEncoder;
 use band_dsp::backing::index::MAX_TRACK_FRAMES;
 
+use super::types::MAX_ENCODE_CHUNK_BYTES;
+
 /// 한 번에 인코딩하는 프레임 수(100 ms). 사이마다 스레드를 양보한다.
 const SLICE_FRAMES: usize = 4800;
 
@@ -50,9 +52,7 @@ impl EncodeJob {
 
     /// PCM 조각(f32 LE 인터리브 2채널 바이트). 인코딩이 끝날 때까지 기다리고 받은 프레임 수를 돌려준다.
     pub(crate) fn push(&self, body: &[u8]) -> Result<u64, String> {
-        if !body.len().is_multiple_of(8) {
-            return Err("backing-invalid: PCM 본문이 2채널 f32 프레임 단위가 아닙니다".into());
-        }
+        check_chunk(body)?;
         let pcm: Vec<f32> = body.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
         let (rtx, rrx) = mpsc::sync_channel(1);
         self.tx.send(Msg::Push(pcm, rtx)).map_err(|_| gone())?;
@@ -65,6 +65,17 @@ impl EncodeJob {
         self.tx.send(Msg::Finish(rtx)).map_err(|_| gone())?;
         rrx.recv().map_err(|_| gone())?
     }
+}
+
+/// PCM 조각의 모양·크기 검사(변환본을 만들기 전). 여기서 거부된 조각은 변환을 끝내지 않는다.
+pub(crate) fn check_chunk(body: &[u8]) -> Result<(), String> {
+    if !body.len().is_multiple_of(8) {
+        return Err("backing-invalid: PCM 본문이 2채널 f32 프레임 단위가 아닙니다".into());
+    }
+    if body.len() > MAX_ENCODE_CHUNK_BYTES {
+        return Err(format!("backing-too-large: PCM 조각 {}바이트(조각당 {MAX_ENCODE_CHUNK_BYTES}바이트 = 10초까지)", body.len()));
+    }
+    Ok(())
 }
 
 fn gone() -> String {
@@ -135,6 +146,8 @@ mod tests {
         assert!(EncodeJob::begin(2, MAX_TRACK_FRAMES + 1).err().unwrap().starts_with("backing-too-long"));
         let job = EncodeJob::begin(2, 100).unwrap();
         assert!(job.push(&[0u8; 12]).unwrap_err().starts_with("backing-invalid"), "프레임 단위가 아닌 본문");
+        // 조각 상한(10초)을 넘는 본문은 변환본을 만들기 전에 거부한다(그 변환은 이어 갈 수 있다)
+        assert!(job.push(&vec![0u8; MAX_ENCODE_CHUNK_BYTES + 8]).unwrap_err().starts_with("backing-too-large"));
         // 알린 길이보다 많이 넣으면 그 변환은 끝난다
         assert!(job.push(&le_bytes(&[0.0; 400])).unwrap_err().contains("많음"));
         assert!(job.push(&le_bytes(&[0.0; 2])).unwrap_err().contains("이미 끝났습니다"));

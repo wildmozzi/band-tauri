@@ -210,7 +210,9 @@ impl Run {
             }
         }
         self.seq = cmd.seq;
-        if cmd.playing && self.track.is_some() {
+        // 곡 끝까지 나간 계획은 다시 틀지 않는다(엔진을 다시 시작해도 `ended`로 남는다)
+        let ended = self.ctl.ended_seq.load(Ordering::Acquire) == cmd.seq;
+        if cmd.playing && !ended && self.track.is_some() {
             self.start(cmd.pos);
         }
         self.ctl.pos_frames.store(cmd.pos, Ordering::Relaxed);
@@ -374,7 +376,7 @@ impl Run {
         }
     }
 
-    /// 지금 귀에 닿는 트랙 위치를 알린다(통계의 `posFrames`).
+    /// 지금 들리는 트랙 위치를 알린다(통계의 `playPosFrames`).
     fn publish(&mut self) {
         let Some(p) = &self.play else { return };
         let Some(dur) = self.track.as_ref().map(|t| t.frames) else { return };

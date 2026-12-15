@@ -447,7 +447,10 @@ export interface BackingStemInfo {
   bytes: number
 }
 
-/** 적용할 계획. `posFrames` = 트랙 프레임(48 kHz). `startUs`·`refPeerId`는 공통 시간축(E2b)용 — 지금 엔진은 받기만 하고 쓰지 않는다 */
+/**
+ * 적용할 계획. `posFrames` = 트랙 프레임(48 kHz). `startUs`·`refPeerId`는 공통 시간축(E2b)용 — 지금 엔진은 타이밍에 쓰지 않고
+ * 계획의 신원으로만 본다(같은 값이면 같은 계획 = 아무것도 하지 않음, 다르면 새 계획).
+ */
 export interface BackingTransport {
   playing: boolean
   posFrames: number
@@ -455,7 +458,7 @@ export interface BackingTransport {
   refPeerId?: string | null
 }
 
-/** 엔진이 적용한 계획 */
+/** 엔진이 적용한 계획: 받은 그대로(`posFrames`만 곡 길이로 자른다). 서버 상태와 비교할 수 있다 */
 export interface BackingPlan {
   playing: boolean
   posFrames: number
@@ -474,18 +477,25 @@ export interface BackingInfo {
   memoryBytes: number
 }
 
-/** `EngineStats.backing`. `posFrames`는 지금 들리는 위치(재생 중이면 나아간다) */
+/**
+ * `EngineStats.backing`. `posFrames`·`startUs`·`refPeerId`는 적용한 계획 그대로다(재생 중에도 나아가지 않는다).
+ * 진행 막대는 `playPosFrames`를 쓴다. `playing`은 지금 실제로 재생 중인지(곡 끝 `ended`면 false)
+ */
 export interface BackingStats extends BackingPlan {
   trackId: string
   state: 'ready' | 'playing' | 'paused' | 'ended'
+  /** 지금 들리는 위치(트랙 프레임): 재생 중이면 나아가고, 멈춰 있으면 멈춘 위치, 곡 끝이면 곡 길이 */
+  playPosFrames: number
+  /** 곡 길이 = 엔진이 파일에서 잰 값(막대·이동 한도는 이 값으로) */
   durationFrames: number
   /** 재생할 수 있다(엔진이 돌고 장치 레이트가 지원 범위). 공통 시간축 동기 여부는 E2b부터 */
   synced: boolean
   syncErrorMs: number | null
   speedPpm: number | null
   speedLimited: number
+  /** 아래 둘과 함께 이 곡을 적재한 뒤 누적 */
   resyncs: number
-  /** 링이 비어 무음을 낸 프레임 누적(엔진 시작부터) */
+  /** 링이 비어 무음을 낸 프레임 누적 */
   underrunFrames: number
   /** 제때 못 넣어 버린 프레임 누적 */
   lateFrames: number
@@ -956,7 +966,7 @@ export function engineBackingBegin(trackId: string, stems: BackingStemInfo[], du
   return invoke<null>('engine_backing_begin', { trackId, stems, durationFrames })
 }
 
-/** 스템 하나(Ogg Opus 파일 바이트)를 raw 본문으로 넘긴다. `trackId`는 ASCII */
+/** 스템 하나(Ogg Opus 파일 바이트, 24 MB까지)를 raw 본문으로 넘긴다. `trackId`는 ASCII. 실패하면 같은 스템을 다시 보낼 수 있다 */
 export function engineBackingLoadStem(trackId: string, stem: BackingStemName, bytes: Uint8Array): Promise<null> {
   return invoke<null>('engine_backing_load_stem', bytes, { headers: { trackId, stem } })
 }
@@ -971,7 +981,10 @@ export function engineBackingUnload(): Promise<null> {
   return invoke<null>('engine_backing_unload')
 }
 
-/** 계획 적용(재생·정지·이동). 지금 계획과 같으면 아무것도 하지 않는다. 실행 중인 엔진에서만 */
+/**
+ * 계획 적용(재생·정지·이동). 지금 계획과 같으면(재생 여부·위치·`startUs`·`refPeerId`) 아무것도 하지 않는다.
+ * 곡이 끝난 뒤(`ended`) `startUs` 없이 보낸 재생은 같은 값이어도 다시 튼다. 실행 중인 엔진에서만
+ */
 export function engineSetBackingTransport(trackId: string, transport: BackingTransport): Promise<BackingPlan> {
   return invoke<BackingPlan>('engine_set_backing_transport', { trackId, transport })
 }
@@ -991,7 +1004,7 @@ export function engineBackingEncodeBegin(totalFrames: number): Promise<null> {
   return invoke<null>('engine_backing_encode_begin', { channels: 2, totalFrames })
 }
 
-/** PCM 조각(f32 LE 인터리브 2채널)을 raw 본문으로 넘긴다. 인코딩이 끝난 뒤 누적 프레임 수를 돌려준다 */
+/** PCM 조각(f32 LE 인터리브 2채널, 조각당 10초 = 3,840,000바이트까지)을 raw 본문으로 넘긴다. 인코딩이 끝난 뒤 이 조각의 프레임 수를 돌려준다 */
 export function engineBackingEncodePush(pcm: Uint8Array): Promise<{ frames: number }> {
   return invoke<{ frames: number }>('engine_backing_encode_push', pcm)
 }

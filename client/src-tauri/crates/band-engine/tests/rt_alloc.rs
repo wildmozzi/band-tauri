@@ -183,17 +183,17 @@ fn rt_callbacks_do_not_allocate() {
         // 내리고 남은 블록 버림 — 옛 블록을 링에 둔 채 올린다) / 측정 자극이 출력을 대신하는 동안(소비만)
         match round % 8 {
             3 => {}
+            // 앞 라운드가 블록을 하나 더 넣어 두었다(내던 블록의 남은 50프레임 + 다음 블록 256프레임이 이어진다): 새 epoch를
+            // 열면 콜백이 그 이어지는 옛 샘플로 램프 144프레임을 블록 경계를 넘어 다 내린 뒤 나머지를 버린다.
             5 => {
-                bk_prod.push_block(bk_epoch, played, &bk_block);
-                bk_prod.push_block(bk_epoch, played + 256, &bk_block);
                 bk_epoch = bk_prod.next_epoch();
                 bk_prod.set_live_until(u64::MAX);
             }
             6 => {
                 bk_prod.push_block(bk_epoch, played.saturating_sub(100), &bk_block);
             }
-            _ => {
-                for k in 0..3 {
+            r => {
+                for k in 0..if r == 4 { 4 } else { 3 } {
                     bk_prod.push_block(bk_epoch, played + 10 + k * 256, &bk_block);
                 }
             }
@@ -227,6 +227,8 @@ fn rt_callbacks_do_not_allocate() {
     assert!(click.clicks.load(Ordering::Relaxed) > 0, "클릭 경로");
     let (bk_underrun, bk_late) = bk_prod.counts();
     assert!(bk_underrun > 0 && bk_late > 0, "음원 링 언더런·늦음 경로: {bk_underrun} {bk_late}");
+    // epoch 변경 뒤 램프로 내리는 경로(블록 경계를 넘는다 — 램프 144프레임 = 내던 블록의 남은 50 + 다음 블록 94). 콜백 경계를 넘는 경우는 `engine::backing::rt::tests`
+    assert!(bk_prod.faded_frames() >= 2 * 144, "음원 링 내림 경로: {}프레임", bk_prod.faded_frames());
     assert_eq!(msh.stim_ack.load(Ordering::Relaxed), 1, "자극 경로");
     assert!(msh.cap_ack.load(Ordering::Relaxed) >= 2, "녹음 경로");
     let w = counters.rt_timing.take(std::time::Duration::from_secs(1));

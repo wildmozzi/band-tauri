@@ -18,7 +18,7 @@ use tauri::State;
 
 use band_engine::diag::Diagnostics;
 use band_dsp::config::{DriverKind, EngineConfig};
-use band_engine::engine::backing::types::{BackingInfo, BackingPlan, BackingStemInfo, BackingTransport};
+use band_engine::engine::backing::types::{BackingInfo, BackingPlan, BackingStemInfo, BackingTransport, MAX_ENCODE_CHUNK_BYTES, MAX_STEM_BYTES};
 use band_engine::engine::measure::{EchoReport, LoopbackReport};
 use band_engine::engine::device::select::SystemBackend;
 use band_engine::engine::device::types::DeviceInfo;
@@ -306,9 +306,11 @@ pub async fn engine_cancel_measure(state: State<'_, EngineState>) -> Result<(), 
 
 // ── 음원 함께 재생(P2-38, 설계 문서 1.6절·4절) ──
 
-/// raw 요청 본문(JSON이면 에러).
-fn raw_body(request: &Request<'_>) -> Result<Vec<u8>, String> {
+/// raw 요청 본문(JSON이면 에러). `max`바이트를 넘으면 **복사하기 전에** 거부한다(#300 리뷰 L2 — 본문은 IPC가 든 것과
+/// 여기서 만드는 사본으로 잠깐 두 벌이다).
+fn raw_body(request: &Request<'_>, max: usize) -> Result<Vec<u8>, String> {
     match request.body() {
+        InvokeBody::Raw(bytes) if bytes.len() > max => Err(format!("backing-too-large: 본문 {}바이트({max}바이트까지)", bytes.len())),
         InvokeBody::Raw(bytes) => Ok(bytes.clone()),
         InvokeBody::Json(_) => Err("backing-invalid: raw 본문이 필요합니다".into()),
     }
@@ -329,7 +331,7 @@ pub async fn engine_backing_begin(state: State<'_, EngineState>, track_id: Strin
 /// 스템 하나: raw 본문(파일 바이트), 머리글 `trackId`·`stem`.
 #[tauri::command]
 pub async fn engine_backing_load_stem(state: State<'_, EngineState>, request: Request<'_>) -> Result<(), String> {
-    let (track_id, stem, bytes) = (header(&request, "trackId")?, header(&request, "stem")?, raw_body(&request)?);
+    let (track_id, stem, bytes) = (header(&request, "trackId")?, header(&request, "stem")?, raw_body(&request, MAX_STEM_BYTES as usize)?);
     let m = state.0.clone();
     blocking(move || m.backing_load_stem(&track_id, &stem, bytes)).await
 }
@@ -385,10 +387,10 @@ pub async fn engine_backing_encode_begin(state: State<'_, EngineState>, channels
     blocking(move || m.backing_encode_begin(channels, total_frames)).await
 }
 
-/// PCM 조각: raw 본문(f32 LE 인터리브). 이 조각을 다 인코딩한 뒤 누적 프레임 수를 돌려준다.
+/// PCM 조각: raw 본문(f32 LE 인터리브, 조각당 10초 = 3.84 MB까지). 이 조각을 다 인코딩한 뒤 받은 프레임 수를 돌려준다.
 #[tauri::command]
 pub async fn engine_backing_encode_push(state: State<'_, EngineState>, request: Request<'_>) -> Result<serde_json::Value, String> {
-    let body = raw_body(&request)?;
+    let body = raw_body(&request, MAX_ENCODE_CHUNK_BYTES)?;
     let m = state.0.clone();
     blocking(move || m.backing_encode_push(&body).map(|frames| serde_json::json!({ "frames": frames }))).await
 }
