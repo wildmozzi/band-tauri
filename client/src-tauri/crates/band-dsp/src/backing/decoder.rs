@@ -21,9 +21,10 @@ use super::ogg::{self, PacketCursor, MAX_PACKET_SAMPLES};
 pub(crate) const PRE_ROLL: u64 = 11_520;
 
 /// 디코더 하나가 잡는 버퍼의 상한(바이트): PCM(120 ms 스테레오 f32) + 가장 긴 패킷.
+#[cfg(test)]
 pub(crate) const DECODER_BUFFER_BYTES_MAX: usize = MAX_PACKET_SAMPLES as usize * 2 * 4 + ogg::MAX_PACKET_BYTES;
 
-pub(crate) struct StemDecoder {
+pub struct StemDecoder {
     stem: Arc<OggOpusStem>,
     dec: opus::Decoder,
     /// `OpusHead` 출력 이득(선형, 0.25~3.98 — 검사기가 ±12 dB로 묶는다).
@@ -46,7 +47,7 @@ pub(crate) struct StemDecoder {
 
 impl StemDecoder {
     /// 위치 0에 맞춘 디코더.
-    pub(crate) fn new(stem: Arc<OggOpusStem>) -> Result<Self, String> {
+    pub fn new(stem: Arc<OggOpusStem>) -> Result<Self, String> {
         let dec = opus::Decoder::new(48_000, opus::Channels::Stereo).map_err(|e| format!("Opus 디코더 생성 실패: {e}"))?;
         let gain = 10f32.powf(f32::from(stem.gain_q8()) / (20.0 * 256.0));
         let scratch = vec![0u8; stem.max_packet_bytes()];
@@ -70,17 +71,17 @@ impl StemDecoder {
     /// 이 디코더가 잡은 버퍼(PCM + 이어 붙이기)의 바이트 수 — 통계 `memoryBytes`에 스템(`OggOpusStem::memory_bytes`)과
     /// 같이 더한다. `DECODER_BUFFER_BYTES_MAX` 이하다. libopus 디코더 상태(스테레오 수십 KB, `opus` 크레이트가 크기를
     /// 알려 주지 않는다)는 세지 않는다.
-    pub(crate) fn memory_bytes(&self) -> usize {
+    pub fn memory_bytes(&self) -> usize {
         std::mem::size_of_val(&self.pcm[..]) + self.scratch.len()
     }
 
     /// 다음에 낼 트랙 프레임.
-    pub(crate) fn position(&self) -> u64 {
+    pub fn position(&self) -> u64 {
         self.pos
     }
 
     /// 다음 `read`가 트랙 프레임 `frame`(곡 길이로 자름)부터 내게 한다. 디코더 상태를 리셋하고 pre-roll을 건다.
-    pub(crate) fn seek(&mut self, frame: u64) {
+    pub fn seek(&mut self, frame: u64) {
         let frame = frame.min(self.stem.frames());
         let target = frame + u64::from(self.stem.pre_skip());
         let from = target.saturating_sub(PRE_ROLL);
@@ -107,7 +108,7 @@ impl StemDecoder {
 
     /// `out`(2채널 인터리브)에 트랙 프레임을 이어서 채우고 채운 프레임 수를 돌려준다. 곡 끝에서만 요청보다 적다
     /// (나머지는 건드리지 않는다 — 짧은 스템의 뒤를 무음으로 보는 것은 부르는 쪽이다).
-    pub(crate) fn read(&mut self, out: &mut [f32]) -> usize {
+    pub fn read(&mut self, out: &mut [f32]) -> usize {
         let want = out.len() / 2;
         let mut done = 0usize;
         while done < want && self.pos < self.stem.frames() {

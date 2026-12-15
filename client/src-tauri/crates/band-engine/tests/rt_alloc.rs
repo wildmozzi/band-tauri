@@ -5,7 +5,8 @@
 //! 프로세스 전역 원자값이라, 같은 바이너리의 다른 시험(`counting_allocator_detects_allocation` 등)이 병렬 스레드에서
 //! 자기 표시 구간 안에 할당하면 그 수가 이 구간의 전후 차이에 섞여 거짓 실패했다(로컬 6회 중 1회).
 //!`rt.rs`의 `InputRt`/`OutputRt::process`를 주요 분기가 모두 돌게(소스 8개 활성, 언더런·DRAIN,
-//! 측정 녹음·자극·출력 대체, 메트로놈 클릭, 믹스 탭 가득 참, 실행시간 기록) 여러 번 부르고 할당 0을 단언한다.
+//! 측정 녹음·자극·출력 대체, 메트로놈 클릭, 믹스 탭 가득 참, 실행시간 기록, 음원 링 소비 — 제때·늦음·언더런·epoch 변경)
+//! 여러 번 부르고 할당 0을 단언한다.
 //! 범위는 `process`까지다. 백엔드 쪽(cpal 데이터 콜백 클로저, 자체 WASAPI 루프의 `GetBuffer`↔`process` 사이 포맷 변환,
 //! 가짜 장치)은 들어 있지 않다.
 
@@ -124,6 +125,13 @@ fn rt_callbacks_do_not_allocate() {
     let (rec_rt, rec_ctl) = band_engine::testing::engine::record::record_port();
     output.attach_record(rec_rt);
     let mut recorder = band_engine::testing::engine::record::Recorder::new(rec_ctl, 48_000);
+    // 음원 링(P2-38): 콜백이 블록 머리를 보고 제 프레임에 맞춰 꺼내 장치 출력에 더하는 경로
+    let (bk_rt, mut bk_prod) = band_engine::testing::engine::backing::rt::backing_ring();
+    output.attach_backing(bk_rt);
+    controls.backing_gain.store(0.7);
+    let bk_block = vec![0.1f32; 2 * 256];
+    let mut bk_epoch = bk_prod.next_epoch();
+    bk_prod.set_live_until(u64::MAX);
     let rec_dir = std::env::temp_dir().join(format!("band-rt-alloc-rec-{}", std::process::id()));
     let mut stops = Vec::new();
     for (i, sh) in feed.bank.slots.iter().enumerate() {
@@ -171,6 +179,25 @@ fn rt_callbacks_do_not_allocate() {
         }
         // 다음 콜백 범위 안의 클릭(강박)
         let played = counters.out_played_frames.load(Ordering::Relaxed);
+        // 음원 블록(콜백 두 번이 728프레임을 낸다): 제때 이어지는 블록 / 이미 지난 블록(늦음) / 없음(언더런) / 새 epoch(램프로
+        // 내리고 남은 블록 버림 — 옛 블록을 링에 둔 채 올린다) / 측정 자극이 출력을 대신하는 동안(소비만)
+        match round % 8 {
+            3 => {}
+            // 앞 라운드가 블록을 하나 더 넣어 두었다(내던 블록의 남은 50프레임 + 다음 블록 256프레임이 이어진다): 새 epoch를
+            // 열면 콜백이 그 이어지는 옛 샘플로 램프 144프레임을 블록 경계를 넘어 다 내린 뒤 나머지를 버린다.
+            5 => {
+                bk_epoch = bk_prod.next_epoch();
+                bk_prod.set_live_until(u64::MAX);
+            }
+            6 => {
+                bk_prod.push_block(bk_epoch, played.saturating_sub(100), &bk_block);
+            }
+            r => {
+                for k in 0..if r == 4 { 4 } else { 3 } {
+                    bk_prod.push_block(bk_epoch, played + 10 + k * 256, &bk_block);
+                }
+            }
+        }
         click.next.store(((played + 10) << 1) | (round as u64 & 1), Ordering::Release);
 
         total += rt_allocs(|| {
@@ -198,6 +225,10 @@ fn rt_callbacks_do_not_allocate() {
     // 경로가 실제로 돌았는지(공회전 방지)
     assert!(counters.xruns.load(Ordering::Relaxed) > 0, "언더런 경로");
     assert!(click.clicks.load(Ordering::Relaxed) > 0, "클릭 경로");
+    let (bk_underrun, bk_late) = bk_prod.counts();
+    assert!(bk_underrun > 0 && bk_late > 0, "음원 링 언더런·늦음 경로: {bk_underrun} {bk_late}");
+    // epoch 변경 뒤 램프로 내리는 경로(블록 경계를 넘는다 — 램프 144프레임 = 내던 블록의 남은 50 + 다음 블록 94). 콜백 경계를 넘는 경우는 `engine::backing::rt::tests`
+    assert!(bk_prod.faded_frames() >= 2 * 144, "음원 링 내림 경로: {}프레임", bk_prod.faded_frames());
     assert_eq!(msh.stim_ack.load(Ordering::Relaxed), 1, "자극 경로");
     assert!(msh.cap_ack.load(Ordering::Relaxed) >= 2, "녹음 경로");
     let w = counters.rt_timing.take(std::time::Duration::from_secs(1));

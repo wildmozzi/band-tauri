@@ -9,19 +9,19 @@
 //! 스레드·I/O·시계 읽기가 없다. `varispeed`는 `band-backing` 스레드(비RT), `timeline`은 워커(1.5 ms 마감)에서 돈다 — 둘 다
 //! 생성 뒤에는 할당하지 않는다(시험이 센다).
 //!
-//! **아직 크레이트 밖에 쓰는 곳이 없다**(쓰는 쪽은 E2a의 `band-engine/src/engine/backing`). 공개 표면 래칫
-//! (`band-engine/tests/architecture.rs`)이 밖에서 안 쓰는 `pub`을 막으므로, E2a가 쓰기 시작할 때까지 모듈은 비공개
-//! (`mod backing`)이고 항목은 `pub(crate)`다. E2a가 쓰는 항목을 `pub`으로 올리고 아래 `allow(dead_code)`를 지운다
-//! (PR #297 M5). 그래서 Ogg 파서 퍼징도 통합 시험(`tests/fuzz_parsers.rs`)이 아니라 `tests.rs`에 있다.
-#![allow(dead_code)]
+//! 쓰는 쪽은 `band-engine/src/engine/backing`(E2a)이다. 공개 표면 래칫(`band-engine/tests/architecture.rs`)이 밖에서 안 쓰는
+//! `pub`을 막으므로 엔진이 부르는 항목만 `pub`이고 나머지는 `pub(crate)`다. `plan`·`timeline`은 E2b(공통 시간축·서보)가
+//! 쓰기 시작할 때까지 크레이트 안에서도 시험만 부른다 — 그 둘에만 `allow(dead_code)`를 둔다.
 
-pub(crate) mod decoder;
-pub(crate) mod encoder;
-pub(crate) mod index;
+pub mod decoder;
+pub mod encoder;
+pub mod index;
 pub(crate) mod ogg;
+#[allow(dead_code)]
 pub(crate) mod plan;
+#[allow(dead_code)]
 pub(crate) mod timeline;
-pub(crate) mod varispeed;
+pub mod varispeed;
 
 #[cfg(test)]
 mod tests;

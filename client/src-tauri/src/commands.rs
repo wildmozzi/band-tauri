@@ -8,14 +8,17 @@
 //! 원자값만 쓰는 커맨드(뮤트·모니터·게인·측정 취소)는 그대로 둔다. 시험 `commands::tests::lock_and_io_commands_run_on_blocking_pool`.
 //!
 //! `engine_subscribe_mix`는 JSON이 아닌 raw 바이트(`InvokeResponseBody::Raw`, f32 LE 인터리브)로 보낸다.
+//! 음원 커맨드(P2-38) 가운데 `engine_backing_load_stem`·`engine_backing_encode_push`는 raw 요청 본문을 받고(JSON·base64 없음),
+//! `engine_backing_encode_finish`는 raw 응답으로 돌려준다. 음원 커맨드는 모두 `blocking` 안에서 돈다(저장소 락·파일 색인·인코딩).
 
 use std::sync::Arc;
 
-use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request, Response};
 use tauri::State;
 
 use band_engine::diag::Diagnostics;
 use band_dsp::config::{DriverKind, EngineConfig};
+use band_engine::engine::backing::types::{BackingInfo, BackingPlan, BackingStemInfo, BackingTransport, MAX_ENCODE_CHUNK_BYTES, MAX_STEM_BYTES};
 use band_engine::engine::measure::{EchoReport, LoopbackReport};
 use band_engine::engine::device::select::SystemBackend;
 use band_engine::engine::device::types::DeviceInfo;
@@ -301,6 +304,115 @@ pub async fn engine_cancel_measure(state: State<'_, EngineState>) -> Result<(), 
     Ok(())
 }
 
+// ── 음원 함께 재생(P2-38, 설계 문서 1.6절·4절) ──
+
+/// raw 요청 본문(JSON이면 에러). `max`바이트를 넘으면 **복사하기 전에** 거부한다(#300 리뷰 L2 — 본문은 IPC가 든 것과
+/// 여기서 만드는 사본으로 잠깐 두 벌이다).
+fn raw_body(request: &Request<'_>, max: usize) -> Result<Vec<u8>, String> {
+    match request.body() {
+        InvokeBody::Raw(bytes) if bytes.len() > max => Err(format!("backing-too-large: 본문 {}바이트({max}바이트까지)", bytes.len())),
+        InvokeBody::Raw(bytes) => Ok(bytes.clone()),
+        InvokeBody::Json(_) => Err("backing-invalid: raw 본문이 필요합니다".into()),
+    }
+}
+
+/// 요청 머리글 값(ASCII).
+fn header(request: &Request<'_>, name: &str) -> Result<String, String> {
+    request.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string).ok_or_else(|| format!("backing-invalid: 머리글 {name}이 없습니다"))
+}
+
+/// 적재 시작(이전 곡·진행 중 적재는 버린다). 엔진이 꺼져 있어도 된다.
+#[tauri::command]
+pub async fn engine_backing_begin(state: State<'_, EngineState>, track_id: String, stems: Vec<BackingStemInfo>, duration_frames: u64) -> Result<(), String> {
+    let m = state.0.clone();
+    blocking(move || m.backing_begin(&track_id, stems, duration_frames)).await
+}
+
+/// 스템 하나: raw 본문(파일 바이트), 머리글 `trackId`·`stem`.
+#[tauri::command]
+pub async fn engine_backing_load_stem(state: State<'_, EngineState>, request: Request<'_>) -> Result<(), String> {
+    let (track_id, stem, bytes) = (header(&request, "trackId")?, header(&request, "stem")?, raw_body(&request, MAX_STEM_BYTES as usize)?);
+    let m = state.0.clone();
+    blocking(move || m.backing_load_stem(&track_id, &stem, bytes)).await
+}
+
+/// 색인·검증. 실패하면 적재분을 버리고 에러.
+#[tauri::command]
+pub async fn engine_backing_commit(state: State<'_, EngineState>, track_id: String) -> Result<BackingInfo, String> {
+    let m = state.0.clone();
+    blocking(move || m.backing_commit(&track_id)).await
+}
+
+/// 재생을 멈추고 메모리를 돌려준다.
+#[tauri::command]
+pub async fn engine_backing_unload(state: State<'_, EngineState>) -> Result<(), String> {
+    let m = state.0.clone();
+    blocking(move || {
+        m.backing_unload();
+        Ok(())
+    })
+    .await
+}
+
+/// 계획 적용(재생·정지·이동). 실행 중인 엔진에서만.
+#[tauri::command]
+pub async fn engine_set_backing_transport(state: State<'_, EngineState>, track_id: String, transport: BackingTransport) -> Result<BackingPlan, String> {
+    let m = state.0.clone();
+    blocking(move || m.set_backing_transport(&track_id, &transport)).await
+}
+
+/// 트랙 켜기/끄기(방 공통 값).
+#[tauri::command]
+pub async fn engine_set_backing_stems(state: State<'_, EngineState>, track_id: String, on: std::collections::HashMap<String, bool>) -> Result<(), String> {
+    let m = state.0.clone();
+    blocking(move || m.set_backing_stems(&track_id, &on)).await
+}
+
+/// 음원 전체 음량·뮤트·트랙별 음량(로컬 전용, 엔진 재시작 간 유지).
+#[tauri::command]
+pub async fn engine_set_backing_gain(
+    state: State<'_, EngineState>,
+    gain: f32,
+    muted: bool,
+    stems: Option<std::collections::HashMap<String, f32>>,
+) -> Result<(), String> {
+    let m = state.0.clone();
+    blocking(move || m.set_backing_gain(gain, muted, stems.as_ref())).await
+}
+
+/// 올릴 파일 변환 시작(48 kHz 2채널 PCM → Ogg Opus). 엔진이 꺼져 있어도 된다.
+#[tauri::command]
+pub async fn engine_backing_encode_begin(state: State<'_, EngineState>, channels: u32, total_frames: u64) -> Result<(), String> {
+    let m = state.0.clone();
+    blocking(move || m.backing_encode_begin(channels, total_frames)).await
+}
+
+/// PCM 조각: raw 본문(f32 LE 인터리브, 조각당 10초 = 3.84 MB까지). 이 조각을 다 인코딩한 뒤 받은 프레임 수를 돌려준다.
+#[tauri::command]
+pub async fn engine_backing_encode_push(state: State<'_, EngineState>, request: Request<'_>) -> Result<serde_json::Value, String> {
+    let body = raw_body(&request, MAX_ENCODE_CHUNK_BYTES)?;
+    let m = state.0.clone();
+    blocking(move || m.backing_encode_push(&body).map(|frames| serde_json::json!({ "frames": frames }))).await
+}
+
+/// 변환 끝: raw 응답(Ogg Opus 파일 바이트).
+#[tauri::command]
+pub async fn engine_backing_encode_finish(state: State<'_, EngineState>) -> Result<Response, String> {
+    let m = state.0.clone();
+    blocking(move || m.backing_encode_finish().map(Response::new)).await
+}
+
+/// 변환 취소(진행 중이 아니면 아무것도 하지 않는다).
+#[tauri::command]
+pub async fn engine_backing_encode_cancel(state: State<'_, EngineState>) -> Result<(), String> {
+    let m = state.0.clone();
+    blocking(move || {
+        m.backing_encode_cancel();
+        Ok(())
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn engine_subscribe_mix(state: State<'_, EngineState>, on_chunk: Channel<InvokeResponseBody>) -> Result<(), String> {
     let m = state.0.clone();
@@ -546,7 +658,7 @@ mod tests {
         let body_end = src.find("#[cfg(test)]").unwrap_or(src.len());
         let src = &src[..body_end];
         let mut guarded: Vec<String> =
-            ["with_engine(", ".stats()", "set_loopback_offset(", "record_start(", "list_devices(", "dirs.0.current("].iter().map(|s| s.to_string()).collect();
+            ["with_engine(", ".stats()", "set_loopback_offset(", "record_start(", "list_devices(", "dirs.0.current(", "backing_", "set_backing_"].iter().map(|s| s.to_string()).collect();
         // `dirs.0.current(`는 녹음 폴더 설정 파일 읽기(디스크). 동기 헬퍼: 최상위 `fn`과 impl 안 `pub fn`(들여쓰기 4칸), `blocking` 자신은 뺀다.
         let helpers: Vec<(String, String)> =
             functions(src, "\nfn ", "\n}\n").into_iter().chain(functions(src, "\n    pub fn ", "\n    }\n")).filter(|(n, _)| n != "blocking").collect();

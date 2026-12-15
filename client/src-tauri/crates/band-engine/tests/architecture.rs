@@ -48,6 +48,8 @@ const NODES: &[(&str, u8)] = &[
     ("diag::mask", 1),
     ("engine::measure::analysis", 1),
     ("engine::metronome::plan", 1),
+    // 음원 함께 재생 계약 DTO·한도(P2-38): serde만 쓴다. 어댑터(`commands.rs`)가 쓴다.
+    ("engine::backing::types", 1),
     ("engine::wasapi::format", 1),
     // 2 E 장치 I/O·RT
     ("engine::rt", 2),
@@ -68,6 +70,13 @@ const NODES: &[(&str, u8)] = &[
     ("engine::record::marks", 2),
     ("engine::record::sidecar", 2),
     ("engine::record::writer", 2),
+    // 음원 함께 재생(P2-38): 저장소·제어·`band-backing` 스레드·링·인코딩 스레드. `types`는 계약 DTO·한도(순수).
+    ("engine::backing", 2),
+    ("engine::backing::rt", 2),
+    ("engine::backing::store", 2),
+    ("engine::backing::ctl", 2),
+    ("engine::backing::feeder", 2),
+    ("engine::backing::encode", 2),
     ("engine::metronome", 2),
     ("engine::metronome::click", 2),
     ("engine::metronome::sched", 2),
@@ -223,6 +232,7 @@ const ADAPTER_MAY_USE: &[&str] = &[
     "band_dsp::config",
     "engine::device::types",
     "engine::device::select",
+    "engine::backing::types",
     "engine::measure",
     "engine::metronome::plan",
     "engine::record::sidecar",
@@ -2396,7 +2406,9 @@ enum RtPick {
 
 /// (파일, 고르는 방식, RT 콜백을 인자로 받는 호출 — 그 호출의 인자(클로저)도 RT 본문으로 본다).
 const RT_CODE: &[(&str, RtPick, &[&str])] = &[
-    ("engine/rt.rs", RtPick::AllExcept(&["measure_path", "input_ring", "output_path", "new", "attach_measure", "attach_click", "attach_record"]), &[]),
+    ("engine/rt.rs", RtPick::AllExcept(&["measure_path", "input_ring", "output_path", "new", "attach_measure", "attach_click", "attach_record", "attach_backing"]), &[]),
+    // 음원 링의 콜백 쪽 끝(P2-38): `BackingRt::render`(본문 `render_at`)만 RT다. `backing_ring`(할당·미리 들이기)과 `BackingProd`는 엔진 시작·`band-backing` 스레드.
+    ("engine/backing/rt.rs", RtPick::Only(&["render", "render_at"]), &[]),
     // 파형 합성(`click_wave`·`wood_wave`·`rim_wave`·`sound_waves`, P2-31)은 `ClickRt::new`(엔진 시작, RT 밖)에서만 부른다.
     ("engine/metronome/click.rs", RtPick::AllExcept(&["click_wave", "wood_wave", "rim_wave", "sound_waves", "new", "default"]), &[]),
     // 이벤트 루프(`run_loop` → `drive_loop` → `WasapiIo::{wait, service, check, restart}` → `service_*` → `feed_input`·`fill_output`)와

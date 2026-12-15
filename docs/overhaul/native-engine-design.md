@@ -287,10 +287,12 @@
 - P2-4c(녹음 후속): WAV EXTENSIBLE — `engine::wav::tests::extensible_files_read_back_with_hound`·`float_header_is_extensible_with_fact`·`large_data_switches_to_rf64`(RF64에서도 fmt 40바이트 같음), 녹음 테스트의 WAV 읽기는 모두 hound(`engine::record::tests::data_frames`, `tests/record.rs` `read_left`). 가명화 — `engine::record::tests::tracks_share_timeline_and_pad_late_peer`·`markers_sidecar_maps_events_to_tracks`(사이드카에 원문 id 없음, 닉네임 유지, 이름 없는 트랙은 가명), `tests/record.rs` `records_local_and_peer_tracks_aligned`. 마커 위치 정확도 — 실시간(ignore) `concealment_marker_positions_match_recorded_concealment`: A가 위치 부호 톱니(송신 프레임 n의 값이 n mod 4800을 나타냄)를 PCM16으로 보내고 A → B 패킷을 60개마다 1개 버린다(1.7% — 수신 손실 피드백의 Opus 자동 전환 문턱 2% 아래라 끝까지 PCM16, 4%면 약 2초 뒤 Opus로 바뀌어 톱니가 뭉개짐). B 녹음 피어 트랙에서 톱니 순서가 깨진 구간(`broken_spans`, 결정적 짝 `broken_spans_finds_known_concealment` — 페이드 복사·무음·버림 크로스페이드·0.25% 비율 보정을 넣은 합성 신호에서 ±2프레임)을 실제 은닉으로 보고 `conceal` 마커와 짝짓는다. 판정: 짝 90% 이상, 시작·끝 오차 모두 `accuracyFrames` 안. 결과(10초씩 2회): 256/5ms 실제 32구간·마커 32·짝 32, 시작 오차(마커 − 실제) 평균 −109/−122, 최소 −221/−236, 최대 +3/−11프레임. 128/5ms 짝 32/32, 평균 −175/−180, 최소 −225/−233, 최대 −129/−131. 끝 오차는 시작과 같다(구간 길이가 둘 다 240). Opus 코덱에서의 위치는 톱니가 코덱에 뭉개져 이 방법으로 재지 못했다(마커 계산은 코덱과 무관한 같은 경로).
 - P2-4b(녹음 켬/끔 순간 xrun): PR #64에서 128/2.5ms 켬 창 하나에 xrun 1개가 늘 나온 것은 녹음 탓이 아니었다 — 가짜 장치 기상 지터의 **고정 시드**(`bb.seed = 9`) 때문에 녹음을 전혀 켜지 않아도 엔진 시작 약 22초 뒤 같은 시각에 xrun 1개가 나고(시드를 바꾸면 시각이 옮겨감), 그 시각이 ABBA 순서상 켬 창에 떨어졌다. 실시간(ignore) `record_toggle_adds_no_xruns_at_start_or_stop`: 같은 링크에서 1초 주기 20회를 ABBA로(녹음 주기 = 400ms 뒤 시작, 600ms 뒤 정지 / 대조 주기 = 아무것도 안 함) 돌리며 xrun 시각을 1ms 간격으로 잡아 시작·정지 직후 창(−5ms ~ 호출 끝 + 50ms)과 대조한다. 판정: 경계 창 xrun 0, 녹음 주기 xrun ≤ 대조 + 2. 정지는 앱과 같은 3단계(마무리를 recorder 락 밖에서)로 한다 — 락을 쥔 채 마무리하면 감시 스레드의 `stats()`가 막혀 그 사이 xrun이 정지 끝 시각으로 찍힌다. 결과(WAV float·FLAC, 3회씩): 경계 창 xrun 0, 녹음 주기 xrun 합 0, 대조 주기 합 2. 미리 들이기 전 코드도 같은 측정에서 경계 창 0(녹음 주기 1, 대조 5)이라, 미리 들이기는 재현된 xrun의 수정이 아니라 RT 위생 보강이다: 링 첫 바퀴 RT 쓰기 비용(48k, 128프레임 청크, 슬롯 2 + 믹스) 청크당 평균 0.61~0.85µs·최대 52µs → 0.27~0.32µs·최대 12.7µs(`engine::record::tests::prefault_rt_write_cost`, ignore). 녹음 끝점 받기·쓰기·돌려주기 RT 경로의 무할당은 `tests/rt_alloc.rs`가 본다(켬/끔 2회).
 
-### 1.6 음원 함께 재생 (P2-38, **설계 — 미구현**)
+### 1.6 음원 함께 재생 (P2-38, **E2a 구현 — 고정 위치 재생. 공통 시간축·서보는 미구현**)
 
-> 엔진이 쓰는 코드는 아직 없다. 상세와 근거는 [backing-track-design.md](backing-track-design.md)이고, 여기에는 구현이 지켜야 할 계약만 적는다. 구현 PR이 이 절의 "설계 — 미구현" 표시를 지우고 실제와 맞춘다.
-> 구현된 부분(E1b, `band-dsp/src/backing`, 엔진 미연결): 가변 비율 리샘플러 `varispeed`, 기울기 보정 시간축 `timeline`, 계획 계산 `plan`. 아래 **드리프트**·**스레드**·**계획** 항목의 "E1b" 문장이 코드가 정한 값이다(측정값은 상세 문서 2.5절 (5)).
+> 상세와 근거는 [backing-track-design.md](backing-track-design.md)이고, 여기에는 구현이 지켜야 할 계약만 적는다.
+> **구현된 부분(E2a, `band-engine/src/engine/backing/`)**: 음원 저장소(`EngineManager` 소유), `band-backing` 스레드(디코드 → 섞기 → 가변 비율 리샘플러 비율 1.0 → 링), 링과 출력 콜백 소비·섞기, 트랙 켜기/끄기·음량, 적재·재생·인코딩 커맨드(4절 표), `EngineStats.backing`·`cpu.backingPct`. 아래 항목 가운데 **형식·메모리·출력 콜백·섞는 곳·음량·수명**은 코드와 같다.
+> **아직 없는 부분(E2b)**: 공통 시간축(워커의 사상 발행·`DeviceTimeline` 연결)·서보·`engine_plan_backing_transport`. 그래서 지금 계획은 **고정 위치**다 — `engine_set_backing_transport`의 `playing: true`는 "`posFrames`부터 지금(앞서 채우는 100 ms 뒤) 재생"이고 `startUs`·`refPeerId`는 타이밍에 쓰지 않는다(계획의 신원으로만 저장·비교하고 `BackingPlan`·통계에 받은 그대로 돌려준다). 같은 곡을 튼 두 엔진의 소리는 맞지 않는다. 아래 **스레드**의 워커 사상, **계획**의 `startUs` 계산·늦은 합류, **드리프트** 항목은 E2b가 구현할 계약이다. 엔진을 멈추거나 다시 시작하면(장치 변경·드라이버 리셋) 곡은 남고 재생 중이던 곡은 그 위치에서 일시정지로 남는다(E2b부터는 계획대로 다시 합류). 장치를 바꾼 사람만 음원이 멈추므로 **E2b 합류 전까지는 화면(C1)이 엔진 재시작 뒤 서버 상태를 다시 적용한다.**
+> E1b(`band-dsp/src/backing`): 가변 비율 리샘플러 `varispeed`(E2a가 씀), 기울기 보정 시간축 `timeline`·계획 계산 `plan`(엔진 미연결 — E2b). 아래 **드리프트**·**스레드**·**계획** 항목의 "E1b" 문장이 코드가 정한 값이다(측정값은 상세 문서 2.5절 (5)).
 
 연주자들이 같은 음원(반주·스템)을 **공통 시간축에 맞춰** 각자 엔진에서 재생한다. 음원 오디오는 P2P로 보내지 않는다(각자 서버에서 받는다).
 
@@ -305,6 +307,9 @@
 - **섞는 곳**: 버스 + 음원 × 전체 음량 + 클릭 → 마스터 → soft clip → 장치. **믹스 탭(관람 방송)·녹음(모든 트랙)·측정 자극에는 들어가지 않는다(설정 없음, 항상 제외).** 이 분리는 전기 경로에 대한 것이다 — 스피커로 듣는 연주자의 마이크가 잡은 음원은 그 사람의 입력으로 피어·방송·녹음에 들어가고, 엔진은 막지 못한다(화면이 헤드폰을 안내한다).
 - **음량**: 트랙 켜기/끄기(방 공통)와 트랙별 음량(로컬)은 `band-backing` 스레드가 링 앞에서 적용한다(80~120 ms 뒤 반영). 전체 음량·뮤트(로컬)는 콜백 원자값이고 `MixControls`에 있어 엔진 재시작 간 유지된다.
 - **수명**: 음원 저장소는 `EngineManager`가 갖는다(엔진 재시작 뒤에도 유지). 패킷 포맷(2절)은 바뀌지 않는다.
+- **곡 길이**: 엔진이 파일에서 잰 값(`BackingInfo.durationFrames` = 가장 긴 스템)이 기준이다. 모든 피어가 같은 바이트에서 재므로 서로 어긋나지 않는다. `engine_backing_begin`의 `durationFrames`(서버 메타데이터)는 한도 검사에만 쓰고, 잰 값과 달라도 거부하지 않는다(로그만 남긴다) — 화면은 막대·이동 한도를 `BackingInfo.durationFrames`로 잡는다.
+- **오류 코드**(커맨드 에러 문자열의 앞머리, `코드: 설명` 꼴): `backing-invalid`(요청 모양·모르는 이름·크기 불일치), `backing-too-large`(크기 한도: 스템 24 MB·합계 100 MB·PCM 조각 10초), `backing-too-long`(10분 30초 초과), `backing-unsupported-format`(Ogg Opus 검사 실패 — `: <스템> (<사유>)`), `backing-unsupported-device`(장치 레이트가 44.1~192 kHz 밖), `backing-stale-track`(적재된·적재 중인 곡이 아님).
+- **출력 레벨**: `EngineStats.outputLevel`에는 클릭처럼 음원도 포함된다(장치로 나가는 소리의 레벨).
 - 2단계(템포·음정)는 각 기기에서 미리 변환한 뒤 같은 재생기로 낸다. 위치는 늘 원곡 프레임으로 센다(계획에 `tempo`만 추가).
 
 ## 2. 패킷 포맷 (`band-dsp`의 `packet.rs`)
@@ -508,8 +513,8 @@ interface EchoReport { verdict: MeasureVerdict; message: string; peerId: string;
 type QosMarking = 'pending' | 'ef' | 'voice' | 'none'
 interface QosStats { marking: QosMarking; ipTos: boolean; qwave: boolean; flows: number; efFlows: number; failed: number; lastError: string | null }
 interface SendQueueStats { p50Ms: number; p99Ms: number; maxMs: number; packets: number }
-interface CpuStats { workerPct: number | null; callbackLoadPct: number; callbackP50Us: number; callbackP99Us: number; callbackMaxUs: number; callbackP99PeriodPct: number; inputCallbackMaxUs: number; callbacks: number; windowMs: number; workerWakeP50Us: number; workerWakeP99Us: number; workerWakeMaxUs: number; deadlineGuardUs: number; workerFineNapPct: number; workerSpinPct: number }
-interface EngineStats { running: boolean; sampleRate: number; deviceBuffer: number; inputLevel: number; outputLevel: number; xruns: number; estLatencyMs: number; txFrameMs: number /* 진단 값 노출: 내 송신 프레임(ms) = 설정 frameMs, 모든 피어 공통(코덱은 PeerStats.txCodec). 정지면 0 */; monitorLatencyMs: number; streamErrors: number; deviceLost: boolean; deviceReset: boolean; streamFailed: boolean; streamRestarts: number; inputDiscontinuities: number; inputSilentPackets: number; devicePeriodMs: number; resampler: ResamplerStats | null; backend: string; threadPriority: ThreadPriorityStats; peers: PeerStats[]; relay: RelayStats | null; metronome: MetronomeStats; qos: QosStats | null; sendQueue: SendQueueStats | null; recording: RecordStats | null; cpu: CpuStats; corePlacement: CorePlacementStats | null; threadPolicy: ThreadPolicyStats | null }
+interface CpuStats { workerPct: number | null; backingPct: number | null; callbackLoadPct: number; callbackP50Us: number; callbackP99Us: number; callbackMaxUs: number; callbackP99PeriodPct: number; inputCallbackMaxUs: number; callbacks: number; windowMs: number; workerWakeP50Us: number; workerWakeP99Us: number; workerWakeMaxUs: number; deadlineGuardUs: number; workerFineNapPct: number; workerSpinPct: number }
+interface EngineStats { running: boolean; sampleRate: number; deviceBuffer: number; inputLevel: number; outputLevel: number; xruns: number; estLatencyMs: number; txFrameMs: number /* 진단 값 노출: 내 송신 프레임(ms) = 설정 frameMs, 모든 피어 공통(코덱은 PeerStats.txCodec). 정지면 0 */; monitorLatencyMs: number; streamErrors: number; deviceLost: boolean; deviceReset: boolean; streamFailed: boolean; streamRestarts: number; inputDiscontinuities: number; inputSilentPackets: number; devicePeriodMs: number; resampler: ResamplerStats | null; backend: string; threadPriority: ThreadPriorityStats; peers: PeerStats[]; relay: RelayStats | null; metronome: MetronomeStats; qos: QosStats | null; sendQueue: SendQueueStats | null; recording: RecordStats | null; backing: BackingStats | null; cpu: CpuStats; corePlacement: CorePlacementStats | null; threadPolicy: ThreadPolicyStats | null }
 interface ResamplerStats { quality: 'lowLatency' | 'highQuality'; inDelayMs: number; outDelayMs: number }
 interface LossShapeStats { frameMs: number; lossRuns: number[]; lossLongPkts?: number /* P2-17h 첫 판 엔진·기록에는 없다 */; lateRuns: number[]; arrivalMargin: number[]; concealFec: number; concealPlc: number; concealPcm: number; concealUnderrun: number }  // 1.2절 "손실 모양 통계"(P2-17h). 버킷: 연속 1·2·3–4·5–8·9–16·17+ 패킷, 여유 <0·0–0.5·0.5–1·1–2·2–2.5·2.5–3·3–5·5–7.5·7.5–10·≥10ms
 interface CorePlacementStats { worker: ThreadPlacement; netRecv: ThreadPlacement | null }
@@ -560,6 +565,17 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
 | `engine_record_start` | `{ options?: RecordOptions }` | `RecordStats` — 합주 녹음 시작(P2-4, 1.5절). 실행 중인 엔진(합주·테스트 모드)에서. 저장 폴더 아래 세션 폴더를 만든다. 이미 녹음 중이거나 이전 녹음 끝점이 아직 안 돌아왔으면 에러 |
 | `engine_record_stop` | — | `RecordSummary` — 녹음 정지. 콜백 반환(최대 1초)·파일 마무리를 엔진 락 밖에서 기다린다. 녹음 중이 아니면 에러. 엔진이 멈추면 녹음은 자동으로 마무리된다(요약은 `session.json`에만) |
 | `engine_record_set_track_names` | `{ trackNames: Record<string, string> }` | `null` — 녹음 중 피어 트랙 이름(peerId → 표시 이름)을 더한다(녹음 중에 들어온 연주자, PR #49 M1). 이후 만드는 트랙은 이 이름을 쓰고, 이름 없이(peerId 가명) 만든 트랙은 정지 때 파일 이름을 바꾼다. 녹음 중이 아니면 에러. 1.5절 |
+| `engine_backing_begin` | `{ trackId: string, stems: BackingStemInfo[], durationFrames: number }` | `null` — 음원 적재 시작(1.6절). 이전 곡(재생 중이면 멈춤)·진행 중 적재는 버린다. `trackId`는 ASCII 1~128자, 스템 1~6개(고정 이름, 중복 없음), 스템당 1바이트~24 MB, 합계 ≤ 100 MB, `durationFrames` 1 ~ 10분 30초 — 어기면 에러(`backing-invalid`·`backing-too-large`·`backing-too-long`). 엔진이 꺼져 있어도 된다 |
+| `engine_backing_load_stem` | raw 본문(스템 파일 바이트), 머리글 `trackId`·`stem` | `null` — 스템 하나(JSON·base64 없음). `begin`의 곡이 아니면 `backing-stale-track`, `begin`에 없는 이름·크기 불일치는 `backing-invalid`, 24 MB를 넘는 본문은 복사하기 전에 `backing-too-large`. 이미 받은 스템을 다시 보내면 바꿔 넣는다(재시도 허용). 거부돼도 적재분은 남는다 |
+| `engine_backing_commit` | `{ trackId: string }` | `BackingInfo` — 색인·검증(Ogg Opus 48 kHz 1~2채널, 길이 ≤ 10분 30초, granule 규칙 — 1.6절 형식). 스템이 빠졌거나 검증에 실패하면 적재분을 버리고 에러(`backing-unsupported-format: <스템> (<코드>)`·`backing-too-long: …`). `durationFrames` = 가장 긴 스템의 길이(잰 값 — `begin`의 `durationFrames`는 한도 검사에만 쓴다), `memoryBytes` = 압축본 + 색인 + 디코더 버퍼. 끝나면 `ready`(위치 0, 모든 트랙 켬) |
+| `engine_backing_unload` | — | `null` — 재생을 멈추고 곡·진행 중 적재를 버린다(메모리 반환) |
+| `engine_set_backing_transport` | `{ trackId: string, transport: BackingTransport }` | `BackingPlan` — 계획 적용. **E2a(고정 위치)**: `playing: true`면 `posFrames`부터 지금 재생(새 epoch, 앞서 채우는 양 뒤에 들림), `false`면 `posFrames`에 멈춤. `posFrames`는 곡 길이로 자른다. `startUs`·`refPeerId`는 타이밍에 쓰지 않지만(공통 시간축은 E2b) **계획의 신원**이다: 받은 그대로 돌려주고 통계에도 그대로 낸다. 지금 계획과 같으면(`playing`·`posFrames`·`startUs`·`refPeerId` 모두) 아무것도 하지 않는다(새 epoch 없음 — 서버가 돌려준 같은 상태를 다시 받아도 처음으로 되돌아가지 않는다). 예외: 곡 끝까지 나간 뒤(`ended`) **`startUs` 없이** 온 재생은 같은 값이어도 다시 튼다(`startUs`가 있으면 같은 서버 상태라 `ended` 그대로). 실행 중인 엔진에서만. 곡이 다르면 `backing-stale-track`, 재생인데 장치 레이트가 44.1~192 kHz 밖이면 `backing-unsupported-device` |
+| `engine_set_backing_stems` | `{ trackId: string, on: Record<string, boolean> }` | `null` — 트랙 켜기/끄기(방 공통 값을 그대로 적용, 적지 않은 트랙은 그대로). `band-backing` 스레드가 5 ms 램프로 바꾸고 앞서 채운 양(100 ms~) 뒤에 들린다. 곡에 없는 고정 이름은 무시, 고정 목록에 없는 이름은 `backing-invalid`. 엔진이 꺼져 있어도 된다 |
+| `engine_set_backing_gain` | `{ gain: number, muted: boolean, stems?: Record<string, number> }` | `null` — 전체 음량(0..4, 기본 1)·뮤트(콜백 원자값, 바로 반영)·트랙별 음량(0..4, 스레드, 앞서 채운 양 뒤 반영). 내 장치 출력에만, 엔진 재시작·곡 교체 간 유지 |
+| `engine_backing_encode_begin` | `{ channels: 2, totalFrames: number }` | `null` — 올릴 파일을 앱에서 변환(설계 1.5절 A): 48 kHz 2채널 PCM → Ogg Opus 160k VBR(20 ms 프레임, 페이지 200 ms). 앱이 1·4·6채널을 2채널로 바꿔 넘긴다. 비RT 낮은 우선순위 스레드(`band-backing-encode`), 진행 중이던 변환은 버린다. `totalFrames` > 10분 30초는 `backing-too-long`. 엔진이 꺼져 있어도 된다 |
+| `engine_backing_encode_push` | raw 본문(f32 LE 인터리브 2채널, 48 kHz, **조각당 10초 = 3,840,000바이트까지**) | `{ frames: number }` — PCM 조각. 이 조각을 다 인코딩한 뒤 **이 조각의** 프레임 수를 돌려준다(되밀기 — 앱은 응답을 받고 다음 조각을 보낸다). 조각 상한을 넘으면 복사하기 전에 `backing-too-large`, 프레임 단위(8바이트)가 아니면 `backing-invalid` — 이 둘은 변환을 끝내지 않는다. `totalFrames`를 넘으면 에러이고 그 변환은 끝난다. 조각 하나를 인코딩하는 동안(10초 조각 약 0.2초)은 취소·새 변환이 기다린다 |
+| `engine_backing_encode_finish` | — | raw 응답(Ogg Opus 파일 바이트) — 보낸 프레임이 `totalFrames`와 다르면 에러 |
+| `engine_backing_encode_cancel` | — | `null` — 진행 중인 변환을 버린다(없으면 아무것도 하지 않는다) |
 | `engine_subscribe_mix` | `{ onChunk: Channel<ArrayBuffer> }` | `null` — 20ms마다 48kHz stereo f32 인터리브 믹스(내 입력 포함) 전송. 관람자 브릿지용 |
 | `engine_unsubscribe_mix` | — | `null` |
 | `engine_measure_loopback` | `{ runs?: number }` | `LoopbackReport` — 하드웨어 루프백 왕복(P1-1). 실행 중인 엔진(보통 테스트 모드)에서 `runs`회(기본 8, 1..=20, 반복당 약 0.7초). 측정 동안 장치 출력은 자극만 낸다(모니터·피어 소리 없음). 입·출력 레이트가 다르면 에러, 네트워크 세션 중(합주 중)이면 에러. 판정이 `ok`이고 `offsetMs`가 −50..200이면 그 장치 구성의 메트로놈 출력 지연 보정으로 기억한다(`engine_set_loopback_offset`, 1.4절) |
@@ -627,6 +643,8 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
 
 `threadPriority`: 스레드 우선순위 설정 결과(P1-2, 1.1절). `worker`·`netRecv`·`audio`(오디오 I/O 스레드) 각각 `mmcss`(MMCSS "Pro Audio" 등록) | `elevated`(MMCSS 실패, `THREAD_PRIORITY_HIGHEST`) | `failed`(둘 다 실패, 기본 우선순위) | `unmanaged`(우리가 설정하지 않음: 네트워크 없음, cpal·ASIO·가짜 장치) | `disabled`(측정용으로 끔) | `unsupported`(Windows 아님). `timer1ms`: 엔진이 1ms 타이머 해상도를 쥐고 있다. 정지 상태면 모두 `unmanaged`/false.
 
+`backing`(P2-38, 1.6절): 음원 함께 재생 상태 `BackingStats | null`. 곡이 없으면 null. 저장소가 `EngineManager`에 있어 **엔진이 꺼져 있어도**(`running: false`) 적재된 곡이 있으면 나온다. 필드는 아래 "음원 함께 재생" 타입.
+
 `corePlacement`(P1-21 1단계, `sys/placement.rs`): 하이브리드 CPU(P/E/LP-E)에서 워커·네트워크 수신 스레드가 어느 종류 코어에서 돌았는지. 엔진 시작 뒤 누적 표본 수(`samples`)와 종류별 비율(`pPct`·`ePct`·`lpEPct`, 합 100). 표본: 워커는 반복마다(수면 뒤 본문 시작), 수신 스레드는 패킷을 받아 깨어날 때마다 `GetCurrentProcessorNumberEx`(사용자 모드 읽기, 할당·락 없음)로 지금 코어를 읽는다. RT 콜백에서는 읽지 않는다. **표본은 깨어남 가중이다**(시간 가중 아님): 비율은 "깨어난 순간 그 종류 코어에 있던 빈도"이고 실행 시간 비율이 아니다. 반복이 잦은 구간(촘촘한 폴링, 패킷 몰림)의 코어로 치우칠 수 있으니 실행 시간으로 읽으려면 같은 구간의 `cpu.workerPct`와 함께 본다. 코어 종류 표는 스레드 시작 때 한 번 `GetSystemCpuSetInformation`으로 만든다: 효율 등급(`EfficiencyClass`) 최고 = P, 나머지 중 P와 마지막 단계 캐시(LLC)를 함께 쓰는 것 = E, 따로 쓰는 가장 작은 섬 = LP-E(Intel Core Ultra 저전력 섬). 단 LP-E는 P와 LLC를 함께 쓰는 E 클러스터가 있거나 P와 따로 쓰는 섬이 둘 이상일 때만 나온다. 비P 코어가 P와 다른 LLC 섬 하나에만 있는 구성(예: Lunar Lake 4P + 4LP-E, P/E가 CCX로 갈린 AMD Zen5/Zen5c)은 그 섬을 E로 센다(LLC·효율 등급만으로는 저전력 섬과 떨어진 E 클러스터를 가를 수 없음). 등급이 하나뿐이면 모두 P. `netRecv`는 네트워크 없이 시작하면 null이고, 비Windows는 `corePlacement` 자체가 null이다. 진단 타임라인 샘플에는 비율 대신 **구간 원시 표본 수**가 들어간다(아래 "진단 내보내기", 비Windows는 키 없음). 근거: `docs/overhaul/cpu-quiet-2026-11-17.md` 4절 2번(코어 고정 없이 워커 CPU가 1.6~2배로 갈림).
 
 `threadPolicy`(P1-21, `sys/placement.rs`): 워커·네트워크 수신 스레드에 **시작 때 한 번** 건 코어 배치 정책과 그 결과. 항목은 둘이다. `highQos` — `SetThreadInformation(ThreadPowerThrottling)`으로 실행 속도 전원 조절(EcoQoS)을 끈다. `pCores` — P 코어 정책의 결과다. 방식은 `pCoreMode`가 말한다(1.1절 "P 코어 정책"): `pin`·`adaptive`는 `SetThreadSelectedCpuSets`로 효율 등급(`EfficiencyClass`)이 가장 높은 코어 집합을 고르고(스레드는 그 집합 안에 머문다 — "선호"가 아니다), `prefer`는 `SetThreadIdealProcessorEx`로 P 코어 하나를 선호 프로세서로 알린다(힌트 — 옮겨질 수 있다). 값: `pending`(스레드가 아직 적용 전 — 시작 직후 잠깐) · `off`(옵션 꺼짐, OS 호출 없음) · `applied`(OS 호출 성공) · `failed`(실패 — 무시하고 기본 스케줄링으로 돈다. Windows 10 1709 이전은 `highQos`가 `failed`다) · `skipped`(`pCores`만: 걸 코어가 없어 걸지 않음 — 효율 등급이 하나뿐이거나 쓸 수 있는 물리 P 코어가 4개 미만) · `released`(`pCores`만, `pCoreMode`가 `adaptive`일 때: 끊김·기상 지연이 늘어 지금은 풀어 둠 — 안정되면 다시 `applied`. 워커와 수신 스레드는 각자 적용하므로 잠깐 서로 다를 수 있다). `adaptive`가 아닌 방식은 **시작 때 한 번** 정해지고 바뀌지 않는다. `threadPolicy.adaptive`는 조건부 고정의 판단 상태다(`released`·`releases`·`rebinds`·`pBusyPct`). **기본값은 `highQos` 켬 · `pCores` 끔**(P1-21 3단계)이라 설정·환경변수를 건드리지 않은 Windows 기계에서는 `highQos: applied` · `pCores: off`가 정상이다(`highQos: off`면 사용자가 껐거나 `BAND_THREAD_POLICY`가 덮은 것, `failed`면 이 Windows가 지원하지 않아 조용히 기본 스케줄링으로 돈 것). 무엇을 걸지는 `EngineConfig.threadPolicy`와 환경변수 `BAND_THREAD_POLICY`가 정한다(1.1절 스레드 코어 배치 정책, 근거 `docs/overhaul/core-placement-2026-11-20.md`). RT 콜백 스레드(자체 WASAPI·cpal·ASIO)에는 걸지 않는다. MMCSS "Pro Audio" 등록(`threadPriority`)과는 별개이고 함께 걸린다. `netRecv`는 네트워크 없이 시작하면 null이고, 비Windows·정지 상태는 `threadPolicy` 자체가 null이다. 진단 타임라인에는 값이 바뀐 줄에만 들어간다(아래 "진단 내보내기").
@@ -661,6 +679,7 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
 
 `cpu`(P1-10, `engine/cpuprof.rs`): GOAL 2절 "CPU ≤ 15%" 측정 수단. %는 모두 코어 1개 = 100이다(4코어 기준 전체 비율은 ÷4).
 - `workerPct`: 워커 스레드 누적 사이클(`QueryThreadCycleTime`, 비RT인 `stats` 호출에서 읽음)의 창 증분 / 같은 창의 TSC 증분(`RDTSC`). Windows는 스레드 사이클을 문맥 전환 때 TSC로 재므로 둘은 같은 단위이고 주파수 환산이 필요 없다. `GetThreadTimes`는 클럭 틱(15.625ms) 샘플링이라 잠들었다 짧게 일하는 워커에서 ±50% 틀려 쓰지 않는다(PR #54 리뷰 H1, 단위 테스트 `cycles_track_sleepy_busy_thread`가 실제 바쁜 시간 대비 ±20%를 고정). 워커 스레드만이다(net 수신·제어 스레드, UI 제외 — 앱 전체 CPU가 아님). Windows x64가 아니거나 워커가 없으면 null.
+- `backingPct`(P2-38): 음원 스레드(`band-backing`) CPU. `workerPct`와 같은 방식(스레드 사이클 증분 / TSC 증분)이고 자기 2초 창으로 돈다. 스레드가 없거나(장치 레이트가 44.1~192 kHz 밖) Windows x64가 아니거나 첫 창 전이면 null. 곡이 없거나 멈춰 있으면 0에 가깝다(200 ms마다 깨어 확인만 한다).
 - RT 콜백: 입·출력 콜백(`InputRt`/`OutputRt::process`)이 시작·끝에서 `Instant::now()`(Windows = `QueryPerformanceCounter`)를 읽어 실행시간을 원자 칸에 더한다(할당·락 없음, 칸은 `sendQueue`와 같음). 불변 TSC 기기에서 QPC는 커널 진입 없이 사용자 모드에서 TSC를 읽으므로(vDSO와 같은 종류, 1회 수십 ns) 1.1절 RT 금지 대상(막히는 호출)이 아니다. 백엔드의 `GetBuffer`/`ReleaseBuffer`·포맷 변환은 포함하지 않는다.
   - `callbackLoadPct`: 입력+출력 콜백 실행시간 합 / 창 길이.
   - `callbackP50Us`/`callbackP99Us`/`callbackMaxUs`: 출력 콜백(믹스) 1회 실행시간. `callbackP99PeriodPct` = p99 / 장치 출력 주기(`devicePeriodMs`) — 100에 가까우면 마감을 놓친다. `inputCallbackMaxUs`: 입력 콜백 최대. `callbacks`: 창 안 출력 콜백 수.
@@ -676,29 +695,28 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
 - 저장: 확장자를 `.zip`으로 바꾼 이름이 이미 있으면 `-1`, `-2`…를 붙인다(대화상자가 덮어쓰기를 확인하지 않은 파일). 같은 폴더의 `.part` 임시 파일에 쓴 뒤 이름을 바꾼다. zip 압축은 타임라인 락 밖에서 한다.
 - 앱 로그(`tauri-plugin-log` LogDir)는 파일당 1MB, 회전 파일 2개까지 남긴다.
 
-**음원 함께 재생 커맨드(P2-38, 설계 — 미구현, 1.6절)** — 아직 없는 커맨드다. 구현 PR이 위 표로 옮긴다.
+**음원 함께 재생(P2-38, 1.6절)** — 커맨드는 위 표, 타입:
 
 ```ts
 interface BackingStemInfo { name: string; bytes: number }   // name: 'vocals' | 'drums' | 'bass' | 'piano' | 'guitar' | 'other' | 'mix'
-interface BackingTransport { playing: boolean; posFrames: number; startUs?: number | null; refPeerId?: string | null }  // posFrames = 트랙 프레임(48 kHz), startUs = 기준 엔진 시계 µs
+interface BackingTransport { playing: boolean; posFrames: number; startUs?: number | null; refPeerId?: string | null }  // posFrames = 트랙 프레임(48 kHz), startUs = 기준 엔진 시계 µs(E2b — 지금은 쓰지 않음)
 interface BackingPlan { playing: boolean; posFrames: number; startUs: number | null; refPeerId: string | null }
 interface BackingInfo { trackId: string; stems: string[]; durationFrames: number; memoryBytes: number }
-interface BackingStats extends BackingPlan { trackId: string; state: 'ready' | 'playing' | 'paused' | 'ended'; durationFrames: number; synced: boolean; syncErrorMs: number | null; speedPpm: number | null; speedLimited: number; resyncs: number; underrunFrames: number; lateFrames: number; memoryBytes: number }
+interface BackingStats extends BackingPlan { trackId: string; state: 'ready' | 'playing' | 'paused' | 'ended'; playPosFrames: number; durationFrames: number; synced: boolean; syncErrorMs: number | null; speedPpm: number | null; speedLimited: number; resyncs: number; underrunFrames: number; lateFrames: number; memoryBytes: number }
 ```
 
-커맨드(표가 아니라 목록으로 둔다 — 4절 표는 `contract_tests.rs`가 등록된 커맨드와 대조하므로 구현 전에는 넣지 않는다):
+`BackingStats`(E2a가 채우는 값):
+- `posFrames`·`startUs`·`refPeerId`: **적용한 계획 그대로**(`engine_set_backing_transport`가 돌려준 `BackingPlan`과 같은 값). 재생 중에도 나아가지 않고 곡 끝에 닿아도 바뀌지 않는다 — 화면이 서버 상태와 비교해 "이미 적용한 상태인가"를 가린다. 적재 직후는 `0`·`null`·`null`. 엔진이 스스로 고치는 경우는 하나다: 엔진 정지·재시작으로 재생이 멈추면 그 위치의 정지 계획(`startUs`·`refPeerId`는 `null`)이 된다.
+- `playPosFrames`: **지금 들리는 위치**(트랙 프레임). 재생 중에는 장치에 넘긴 프레임을 따라 나아가고(스레드가 10 ms마다 갱신 — 출력 지연만큼 앞선다, 진행 막대용), 멈춰 있으면 계획의 위치, 곡 끝이면 `durationFrames`.
+- `state`: 적재 직후 `ready`, 재생 중 `playing`, 멈추면 `paused`, 곡 끝에 닿아 스스로 멈추면 `ended`. `playing`: **지금 실제로 재생 중인가**(`state == 'playing'` — 계획이 재생이어도 곡 끝이면 `false`).
+- `synced`: 재생할 수 있다(엔진이 돌고 장치 레이트가 지원 범위). E2b부터는 공통 시간축이 잡혔는지다. `syncErrorMs`·`speedPpm`은 E2a에서 늘 `null`, `speedLimited`는 0.
+- `resyncs`: 스레드가 500 ms 넘게 밀려(시스템 정지 등) 지금 위치로 건너뛴 횟수. `underrunFrames`: 재생 중 링이 비어 무음을 낸 장치 프레임, `lateFrames`: 제때 못 넣어 콜백이 버린 장치 프레임. **셋 다 이 곡을 적재(커밋)한 뒤 누적**이다 — 곡을 바꾸면 0부터, 엔진을 다시 시작해도 이어 센다.
+- `durationFrames`: 엔진이 파일에서 잰 곡 길이(1.6절). `memoryBytes`: `BackingInfo.memoryBytes`와 같은 값(압축본 + 색인 + 스템별 디코더 버퍼).
 
-- `engine_backing_begin` ← `{ trackId, stems: BackingStemInfo[], durationFrames }` → `null` — 적재 시작(이전 곡·진행 중 적재는 버림). 한도(1.6절)를 넘으면 에러. 엔진이 꺼져 있어도 된다
-- `engine_backing_load_stem` ← raw 본문(스템 파일 바이트), 머리글 `trackId`·`stem` → `null` — 스템 하나. `begin`에 없는 이름·크기 불일치는 에러
-- `engine_backing_commit` ← `{ trackId }` → `BackingInfo` — 색인·검증(Ogg Opus 48k, 길이). 실패하면 적재분을 버리고 에러
-- `engine_backing_unload` ← — → `null` — 재생을 멈추고 메모리 반환
+아직 없는 커맨드(E2b가 위 표로 옮긴다 — 4절 표는 `contract_tests.rs`가 등록된 커맨드와 대조하므로 구현 전에는 넣지 않는다):
+
 - `engine_plan_backing_transport` ← `{ trackId, action: 'play' | 'pause' | 'seek', posFrames?: number }` → `{ playing, posFrames, startUs: number | null }` — **계산만 하고 아무것도 바꾸지 않는다.** 재생·이동이면 `startUs` = 지금 + 1초(엔진 시계), 일시정지면 지금 위치. 조작한 사람이 이 값을 `backing-control`로 보낸다. 실행 중인 엔진에서만
-- `engine_set_backing_transport` ← `{ trackId, transport: BackingTransport }` → `BackingPlan` — 서버가 돌려준 `backing-state`를 적용한다(조작한 사람도 같은 경로). `refPeerId`가 자기 엔진 peerId면 앱이 `null`로 넘긴다(자기 시계). 지금 계획과 같으면 아무것도 하지 않는다(새 epoch 없음). 예외: 일시정지를 누른 사람은 상태가 돌아오기 전에 이 커맨드로 먼저 멈춘다. 실행 중인 엔진에서만
-- `engine_backing_encode_begin` ← `{ channels: 2, totalFrames }`(앱이 1·4·6채널을 2채널로 바꿔 넘긴다, 설계 1.5절 A-1) → `null` · `engine_backing_encode_push` ← raw 본문(f32le 인터리브, 48 kHz) → `{ frames }` · `engine_backing_encode_finish` ← — → raw 응답(Ogg Opus 160k VBR, 20 ms 프레임, 페이지 200 ms) · `engine_backing_encode_cancel` — 올릴 파일을 앱에서 변환한다(비RT 낮은 우선순위 스레드, `totalFrames` > 10분 30초는 에러). 엔진이 꺼져 있어도 된다
-- `engine_set_backing_stems` ← `{ trackId, on: Record<string, boolean> }` → `null` — 트랙 켜기/끄기(방 공통 값을 그대로 적용)
-- `engine_set_backing_gain` ← `{ gain: number, muted: boolean, stems?: Record<string, number> }` → `null` — 전체 음량(0..4, 기본 1)·뮤트·트랙별 음량(0..4). 내 장치 출력에만, 엔진 재시작 간 유지
-
-`EngineStats.backing`: `BackingStats | null`(곡이 없으면 null).
+- E2b의 `engine_set_backing_transport`: 서버가 돌려준 `backing-state`를 적용한다(조작한 사람도 같은 경로). `refPeerId`가 자기 엔진 peerId면 앱이 `null`로 넘긴다(자기 시계). 예외: 일시정지를 누른 사람은 상태가 돌아오기 전에 이 커맨드로 먼저 멈춘다
 
 ## 5. 시그널링 (WS 서버 `server/src/signaling/*`, 조립은 `server/src/services/wsService.ts`)
 
@@ -784,7 +802,7 @@ interface BackingStats extends BackingPlan { trackId: string; state: 'ready' | '
     - 개발 모드(DB 없음)는 방장을 확인할 수 없어 이양 검사를 하지 않는다.
     - 알려진 한계: 이양 감지는 위 이벤트에 기대므로 조용한 방(입장·엔진 재시작·옛 방장 조작이 없음)에서는 늦어질 수 있다. 이양 기능을 만들 때 그 경로에서 바로 정지를 부른다.
 
-- **음원 함께 재생**(P2-38, **서버 구현됨(S1) — 엔진·앱은 미구현**, 1.6절, 상세 [backing-track-design.md](backing-track-design.md) 3절·3.7절, 타입 `server/src/signaling/protocol.ts`의 `BackingState`): 모두 새 메시지 종류이고 기존 메시지는 바뀌지 않는다. 같은 방 **연주자에게만** 보낸다(관람자 제외).
+- **음원 함께 재생**(P2-38, **서버 구현됨(S1), 엔진은 E2a(고정 위치 재생)까지 — 공통 시간축(E2b)·앱(C1)은 미구현**, 1.6절, 상세 [backing-track-design.md](backing-track-design.md) 3절·3.7절, 타입 `server/src/signaling/protocol.ts`의 `BackingState`): 모두 새 메시지 종류이고 기존 메시지는 바뀌지 않는다. 같은 방 **연주자에게만** 보낸다(관람자 제외).
   - C→S `backing-control { trackId, op, … }`: `op: 'transport'`(`action: 'play' | 'pause' | 'seek'`, `playing`, `posFrames`, `startUs?` — 재생이면 필수) · `'stem'`(`stem`, `on`) · `'unload'` · `'ended'`(`seq` — 곡 끝, 그 `seq`가 지금 값이고 재생 중일 때만 반영) · (2단계) `'transform'`(`tempo`, `semitones`).
   - C→S `backing-ready { trackId, status: 'loading' | 'ready' | 'error', code? }`.
   - S→C `backing-state { seq, track: { trackId, title, source: 'stems' | 'upload', stems: string[], durationFrames } | null, transport: { playing, posFrames, startUs: number | null, refPeerId: string | null }, stemsOn: Record<stem, boolean>, by: { clientId, nickname, action, reason?, at }, ready: Record<clientId, 'loading' | 'ready' | 'error'> }`, `backing-ready-state { trackId, ready }`(`seq`를 올리지 않는다).

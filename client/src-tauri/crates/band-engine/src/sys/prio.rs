@@ -158,6 +158,21 @@ impl AudioThreadGuard {
     }
 }
 
+/// 현재 스레드를 보통보다 낮은 우선순위로 내린다(음원 변환 스레드 — 합주 중인 워커·수신·콜백을 밀지 않게, P2-38).
+/// 성공했으면 true. Windows가 아니면 아무것도 하지 않는다.
+pub(crate) fn lower_current_thread() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+        // SAFETY: GetCurrentThread는 의사 핸들을 돌려주며 항상 유효하다.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) != 0 }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// 현재 스레드를 오디오 처리용으로 설정한다(FTZ/DAZ + Windows MMCSS). 결과를 로그에 남긴다.
 pub fn promote_current_thread() -> AudioThreadGuard {
     enable_flush_denormals();

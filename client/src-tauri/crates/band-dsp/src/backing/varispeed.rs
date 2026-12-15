@@ -22,7 +22,7 @@ pub(crate) const MAX_DEVICE_RATE: u32 = 192_000;
 /// 비율 한도: 명목 비율(48000/장치 레이트) 대비 ±ppm. 입력 한도의 합(장치 기울기 1000 + 기준 시계 1000 + PI 300)이다.
 pub(crate) const MAX_SPEED_PPM: f64 = 2300.0;
 /// 비율을 바꾸는 단위(출력 프레임). 블록 경계에서만 `set_ratio`를 부른다.
-pub(crate) const BLOCK_FRAMES: usize = 256;
+pub const BLOCK_FRAMES: usize = 256;
 
 /// 차단이 입력 나이퀴스트일 때의 커널 반폭(입력 프레임) — 64탭.
 const BASE_HALF_WIDTH: f64 = 32.0;
@@ -39,10 +39,10 @@ const FRAC_ONE: i64 = 1 << FRAC_BITS;
 
 /// 트랙 위치(48 kHz 프레임), Q32.32 고정소수. 더하기가 정확해서 "위치 = 시작 + 비율의 합"이 오차 없이 성립한다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct TrackPos(i64);
+pub struct TrackPos(i64);
 
 impl TrackPos {
-    pub(crate) fn from_frames(frames: i64) -> Self {
+    pub fn from_frames(frames: i64) -> Self {
         Self(frames << FRAC_BITS)
     }
 
@@ -50,33 +50,35 @@ impl TrackPos {
         Self((frames * FRAC_ONE as f64).round() as i64)
     }
 
-    pub(crate) fn from_raw(raw: i64) -> Self {
+    pub fn from_raw(raw: i64) -> Self {
         Self(raw)
     }
 
     /// 2^-32 프레임 단위 값.
-    pub(crate) fn raw(self) -> i64 {
+    pub fn raw(self) -> i64 {
         self.0
     }
 
     /// 이 위치가 든 프레임 번호(내림).
-    pub(crate) fn floor(self) -> i64 {
+    pub fn floor(self) -> i64 {
         self.0 >> FRAC_BITS
     }
 
+    // 시험과 E2b(계획·서보)가 쓴다 — 엔진(E2a)은 아직 부르지 않는다.
+    #[allow(dead_code)]
     pub(crate) fn as_f64(self) -> f64 {
         self.floor() as f64 + (self.0 & (FRAC_ONE - 1)) as f64 / FRAC_ONE as f64
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum VarispeedError {
+pub enum VarispeedError {
     /// 장치 레이트가 44.1~192 kHz 밖이다.
     UnsupportedDeviceRate(u32),
 }
 
 /// 스테레오(인터리브) 가변 비율 리샘플러. 생성 때만 할당한다.
-pub(crate) struct Varispeed {
+pub struct Varispeed {
     /// 명목 비율(출력 프레임당 입력 프레임) = 48000 / 장치 레이트.
     nominal: f64,
     /// 커널 반폭 H(입력 프레임). 탭 수 = 2H, 출력 하나가 읽는 입력은 `[floor(x) − H + 1, floor(x) + H]`.
@@ -121,7 +123,7 @@ fn kernel(t: f64, c: f64, w: f64) -> f64 {
 }
 
 impl Varispeed {
-    pub(crate) fn new(device_rate: u32) -> Result<Self, VarispeedError> {
+    pub fn new(device_rate: u32) -> Result<Self, VarispeedError> {
         if !(MIN_DEVICE_RATE..=MAX_DEVICE_RATE).contains(&device_rate) {
             return Err(VarispeedError::UnsupportedDeviceRate(device_rate));
         }
@@ -163,22 +165,28 @@ impl Varispeed {
     }
 
     /// 커널 반폭(입력 프레임): 출력 하나가 `floor(x)` 뒤로 이만큼, 앞으로 이만큼 − 1을 읽는다.
+    // 시험과 E2b(계획·서보)가 쓴다 — 엔진(E2a)은 아직 부르지 않는다.
+    #[allow(dead_code)]
     pub(crate) fn half_width(&self) -> usize {
         self.half
     }
 
     /// 명목 비율(48000 / 장치 레이트).
+    // 시험과 E2b(계획·서보)가 쓴다 — 엔진(E2a)은 아직 부르지 않는다.
+    #[allow(dead_code)]
     pub(crate) fn nominal_ratio(&self) -> f64 {
         self.nominal
     }
 
     /// 지금 비율(출력 프레임당 입력 프레임). 고정소수로 반올림한 값이다.
+    // 시험과 E2b(계획·서보)가 쓴다 — 엔진(E2a)은 아직 부르지 않는다.
+    #[allow(dead_code)]
     pub(crate) fn ratio(&self) -> f64 {
         self.step as f64 / FRAC_ONE as f64
     }
 
     /// 출력 샘플당 `x` 증가량(Q32.32) — `position()`이 정확히 이만큼씩 나아간다.
-    pub(crate) fn step_raw(&self) -> i64 {
+    pub fn step_raw(&self) -> i64 {
         self.step
     }
 
@@ -192,24 +200,24 @@ impl Varispeed {
     }
 
     /// 다음 출력 샘플의 트랙 위치.
-    pub(crate) fn position(&self) -> TrackPos {
+    pub fn position(&self) -> TrackPos {
         self.x
     }
 
     /// 위치를 `x`로 옮기고 이력을 비운다(시작·seek·다시 맞추기). 다음에 넣을 입력은 `next_input_frame()`부터다.
-    pub(crate) fn reset(&mut self, x: TrackPos) {
+    pub fn reset(&mut self, x: TrackPos) {
         self.x = x;
         self.len = 0;
         self.base = x.floor() - self.half as i64 + 1;
     }
 
     /// 다음 `push`의 첫 프레임이어야 하는 트랙 프레임 번호(음수·곡 끝 뒤는 부르는 쪽이 0으로 채운다).
-    pub(crate) fn next_input_frame(&self) -> i64 {
+    pub fn next_input_frame(&self) -> i64 {
         self.base + self.len as i64
     }
 
     /// 출력 `out_frames`개를 지금 비율로 내려면 더 넣어야 하는 입력 프레임 수.
-    pub(crate) fn input_needed(&self, out_frames: usize) -> usize {
+    pub fn input_needed(&self, out_frames: usize) -> usize {
         if out_frames == 0 {
             return 0;
         }
@@ -218,7 +226,7 @@ impl Varispeed {
     }
 
     /// 한 번에 넣을 수 있는 입력 프레임 수(이미 지나간 이력을 버린 뒤).
-    pub(crate) fn input_space(&self) -> usize {
+    pub fn input_space(&self) -> usize {
         self.buf.len() / CH - (self.len - self.stale())
     }
 
@@ -228,7 +236,7 @@ impl Varispeed {
     }
 
     /// 섞은 스테레오(인터리브)를 `next_input_frame()`부터 이어 넣는다. 반환: 받은 프레임 수(자리가 모자라면 앞부분만).
-    pub(crate) fn push(&mut self, interleaved: &[f32]) -> usize {
+    pub fn push(&mut self, interleaved: &[f32]) -> usize {
         let cap = self.buf.len() / CH;
         let want = interleaved.len() / CH;
         if self.len + want > cap {
@@ -246,7 +254,7 @@ impl Varispeed {
     }
 
     /// 출력(장치 레이트, 인터리브 스테레오)을 만든다. 반환: 만든 프레임 수 — 입력이 모자라면 `out`보다 적다.
-    pub(crate) fn render(&mut self, out: &mut [f32]) -> usize {
+    pub fn render(&mut self, out: &mut [f32]) -> usize {
         let n = 2 * self.half;
         let mut made = 0;
         for o in out.as_chunks_mut::<CH>().0 {
