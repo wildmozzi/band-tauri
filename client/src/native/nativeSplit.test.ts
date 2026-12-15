@@ -18,6 +18,14 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   sessionLogic: ['native/performSession.ts'],
   // 데스크톱 연주 중에만 나오는 문구(#263 리뷰 M-1) — 첫 화면 모듈이 값으로 import하면 웹 첫 묶음에 다시 실린다
   performMessages: ['native/performSession.ts'],
+  // 음원 함께 재생(P2-38): 엔진 커맨드·내려받기·파일 변환·오류 문구. 서버 호출(backingApi)은 RoomProvider가 동적 import한다
+  backingSession: ['native/performSession.ts'],
+  backingEngine: ['native/nativeRuntime.ts', 'native/backingConvert.ts'],
+  backingConvert: ['native/backingSession.ts'],
+  backingPrefs: ['native/backingSession.ts'],
+  backingLogic: ['native/backingSession.ts', 'native/backingConvert.ts', 'native/backingPrefs.ts', 'features/room/hooks/useBackingControls.ts'],
+  backingMessages: ['native/backingSession.ts', 'native/backingConvert.ts', 'features/room/backingApi.ts', 'features/room/hooks/useBackingControls.ts'],
+  backingApi: [],
   // 테스트 모니터 리셋 문구·상한: AudioSettingsContext가 동적 import만 한다
   testMonitorReset: [],
   // 루프백 보정값 저장소: 지연 묶음(엔진 런타임·연주자 UI·오디오 설정 화면)만 쓴다. 첫 화면 코드(Navigation)는 이벤트 이름을

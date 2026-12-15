@@ -8,7 +8,7 @@
  */
 import type { MixBroadcaster, MixLease, MixSource } from './mixBridge'
 import { metronomeErrorFromCode, parseMetronomeSignal, type MetronomeSignalState } from './metronomeLogic'
-import { DESCRIPTOR_INVALID_MESSAGE, performErrorFromCode } from './performSignals'
+import { DESCRIPTOR_INVALID_MESSAGE, isBackingSignal, performErrorFromCode } from './performSignals'
 import type { PerformSession, PerformState } from './performSession'
 
 /** 합주실(RoomProvider)이 쓰는 연주 세션 표면 — PerformSession과 IdlePerformSession이 같이 맞춘다 */
@@ -31,6 +31,7 @@ export type PerformSessionApi = Pick<
   | 'setHostMetronomePlan'
   | 'pollStats'
   | 'dispose'
+  | 'backing'
 >
 export type MixSourceApi = Pick<MixSource, 'acquire' | 'invalidate' | 'resume'>
 export type MixBroadcasterApi = Pick<MixBroadcaster, 'start' | 'stop' | 'syncViewers' | 'handleAnswer' | 'handleCandidate' | 'hasPeer' | 'onRelayRateLimited'>
@@ -41,6 +42,8 @@ export const RUNTIME_LOAD_FAILED_MESSAGE = '오디오 엔진 시작 실패: 엔�
 
 export class IdlePerformSession implements PerformSessionApi {
   private state: PerformState = { phase: 'idle', instrument: null, sessionId: null, error: null, stats: null, inputMuted: false }
+  /** 음원 함께 재생은 엔진이 있어야 한다 */
+  readonly backing = null
   private listeners = new Set<(s: PerformState) => void>()
   private remoteMetronome: { from: string; state: MetronomeSignalState } | null = null
 
@@ -93,6 +96,7 @@ export class IdlePerformSession implements PerformSessionApi {
       })
       return true
     }
+    if (isBackingSignal(payload)) return true
     if (payload.type !== 'error') return false
     const metroError = metronomeErrorFromCode(payload.code, payload.message)
     if (metroError) {

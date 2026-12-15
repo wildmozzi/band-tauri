@@ -30,7 +30,10 @@ import {
 import { parseRelayToken, relayNeedsNewToken, relayRefreshDelayMs } from './relayLogic'
 import { entryLeadMs, newFirstAudioTrack, noteAddPeer, notePeerLeft, noteStats, summarizeFirstAudio, type FirstAudioSummary, type FirstAudioTrack } from './firstAudio'
 import { NativeSignalMachine, isValidDescriptor, type SessionAction } from './sessionLogic'
-import { performErrorFromCode, DESCRIPTOR_INVALID_MESSAGE, DEVICE_RECOVERING_MESSAGE, DEVICE_RESET_RECOVERING_MESSAGE } from './performSignals'
+import { BackingSession, type BackingHttp } from './backingSession'
+import type { BackingEngine } from './backingEngine'
+import type { BackingView } from './backingLogic'
+import { isBackingSignal, performErrorFromCode, DESCRIPTOR_INVALID_MESSAGE, DEVICE_RECOVERING_MESSAGE, DEVICE_RESET_RECOVERING_MESSAGE } from './performSignals'
 import {
   KEY_CONFLICT_MESSAGE,
   KEY_CONFLICT_REPEAT_MESSAGE,
@@ -71,6 +74,8 @@ export interface EngineBackend {
   /** 공유 메트로놈 계획 (engine_set_metronome, P2-3) */
   setMetronome(config: MetronomeConfig): Promise<MetronomePlan>
   stats(): Promise<EngineStats>
+  /** 음원 함께 재생(P2-38) 커맨드. 없으면 음원 신호를 받아 버린다 */
+  backing?: BackingEngine
 }
 
 export type SignalOut = Record<string, unknown> & { type: string }
@@ -81,6 +86,8 @@ export interface SessionEnv {
   getRoomId(): string | null
   /** 지금 알고 있는 다른 연주자 id */
   getOtherPerformers(): string[]
+  /** 음원 함께 재생(P2-38)이 쓰는 로그인 사용자(내 음량 저장)와 서버 HTTP(features가 넣어 준다) */
+  backing?: { getUserId(): string | null; http(): Promise<BackingHttp> }
 }
 
 /**
@@ -113,6 +120,8 @@ export interface PerformState {
    * error와 달리 엔진 정지·시작으로 지워지지 않는다(재시작 중에도 띠를 유지)
    */
   deviceNotice?: string | null
+  /** 음원 함께 재생(P2-38). 연주 중이 아니면 null. 재생 위치·동기는 `stats.backing`에 있다 */
+  backing?: BackingView | null
 }
 
 /** 방장 메트로놈 설정 결과(P2-29). planId는 켠 계획의 번호(MetronomeView.planId, 정지면 null) */
@@ -244,6 +253,8 @@ export class PerformSession {
   /** 장치 재시작 중 마지막 엔진 시작 실패 사유(리셋 재시작이 전부 실패했을 때 안내에 붙인다) */
   private lastRecoveryError: string | null = null
   private readonly deviceNoticeMs: number
+  /** 음원 함께 재생(P2-38): 서버 상태 적용·곡 적재·조작. 엔진이나 환경이 지원하지 않으면 null */
+  readonly backing: BackingSession | null
 
   constructor(private readonly engine: EngineBackend, private readonly env: SessionEnv, opts: PerformSessionOptions = {}) {
     this.retryDelays = opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS
@@ -258,6 +269,16 @@ export class PerformSession {
     this.deviceResetMaxRecoveries = opts.deviceResetMaxRecoveries ?? 8
     this.deviceResetRetryDelays = opts.deviceResetRetryDelaysMs ?? DEVICE_RESET_RETRY_DELAYS_MS
     this.deviceNoticeMs = opts.deviceNoticeMs ?? 8000
+    this.backing = engine.backing && env.backing
+      ? new BackingSession(engine.backing, {
+          ...env.backing,
+          send: (p) => env.send(p),
+          getSelfId: () => env.getSelfId(),
+          getRoomId: () => env.getRoomId(),
+          isRunning: () => this.state.phase === 'running',
+          onChange: (backing) => this.setState({ backing }),
+        })
+      : null
   }
 
   // ---------------------------------------------------------------- 상태
@@ -272,8 +293,11 @@ export class PerformSession {
   }
 
   private setState(patch: Partial<PerformState>) {
+    const wasIdle = this.state.phase === 'idle'
     this.state = { ...this.state, ...patch }
     for (const l of this.listeners) l(this.state)
+    // 연주가 끝나는 길이 여럿이라(정지·거부·시작 실패·장치 재시작 포기) 여기서 한 번에 본다
+    if (!wasIdle && patch.phase === 'idle') this.backing?.stopped()
   }
 
   get peers(): string[] {
@@ -371,6 +395,7 @@ export class PerformSession {
       if (this.state.inputMuted || this.engineInputMuted) this.sendInputMuted().catch(() => {})
       // 엔진이 뜨기 전에 받은 방장 메트로놈이 있으면 적용(서버도 descriptor를 받으면 다시 보내 준다)
       if (this.remoteMetronome) this.applyRemoteMetronome()
+      this.backing?.engineStarted()
       return true
     })
   }
@@ -394,6 +419,7 @@ export class PerformSession {
     const wasRunning = this.state.phase === 'running' || (this.state.phase === 'restarting' && !forRestart)
     if (this.state.phase === 'idle') {
       if (error) this.setState({ error })
+      this.backing?.stopped() // 연주를 멈춘 뒤 방을 나가면 남겨 둔 곡을 내린다
       return
     }
     this.gen++ // 진행 중인 start는 완료 시 엔진을 닫고 실패 처리한다
@@ -452,6 +478,10 @@ export class PerformSession {
     }
     if (payload.type === 'metronome') {
       this.metronomeReceived(payload)
+      return true
+    }
+    if (isBackingSignal(payload)) {
+      this.backing?.handleSignal(payload)
       return true
     }
     if (payload.type === 'error') {
@@ -558,6 +588,7 @@ export class PerformSession {
     // 피어 재연결이 한 번 더 일어났다 (#208 재리뷰 L-6)
     if (this.recoveringDevice) return
     if (resumed && clientId === this.state.sessionId && this.state.phase === 'running') {
+      this.backing?.resumed()
       this.runActions(this.machine.reannounce(this.env.getOtherPerformers()))
       return
     }
@@ -880,6 +911,7 @@ export class PerformSession {
     if (this.firstAudio) this.firstAudio = noteStats(this.firstAudio, stats.peers, addedAtAtRequest)
     this.setState({ stats, firstAudio: summarizeFirstAudio(this.firstAudio, stats.peers) })
     this.clearFinishedRemoteMetronome(stats)
+    this.backing?.onStats(stats)
     this.maybeRequestRelayTokenFor(stats)
   }
 

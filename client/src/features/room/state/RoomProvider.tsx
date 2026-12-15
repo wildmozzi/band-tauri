@@ -18,7 +18,7 @@ import { forgetAllRoomPasswords, forgetRoomPassword, rememberRoomPassword } from
 import { useNativeSession } from '../../../native/useNativeSession'
 import { metronomeErrorFromCode } from '../../../native/metronomeLogic'
 import { createMixBridge } from '../../../native/runtimeLoader'
-import { isEngineDescriptorErrorCode } from '../../../native/performSignals'
+import { isBackingSignal, isEngineDescriptorErrorCode } from '../../../native/performSignals'
 import {
   MAX_PERFORMERS,
   engineErrorMessage,
@@ -174,6 +174,10 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     getSelfId: () => clientIdRef.current,
     getRoomId: () => store.getSnapshot().connection.currentRoomId,
     getOtherPerformers: () => Object.keys(store.getSnapshot().roster).filter((id) => id !== clientIdRef.current),
+    backing: {
+      getUserId: () => userIdRef.current ?? null,
+      http: () => import('../backingApi').then((m) => m.backingApi),
+    },
   })
   // 엔진 세션 상태를 스토어에 미러 (화면과 Provider 모두 스토어에서 읽는다)
   useEffect(() => {
@@ -502,6 +506,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
         if (isNativeApp()) void loadMetronomePrefs().then((m) => m.chooseMetronomeSound(userId, { sound, accent }))
       },
 
+      backing: () => d().session.backing,
+
       setMixVolume: (peerId, volume) => d().mixer.setMixVolume(peerId, volume),
       setMixPan: (peerId, pan) => d().mixer.setMixPan(peerId, pan),
       setMixMuted: (peerId, muted) => d().mixer.setMixMuted(peerId, muted),
@@ -741,8 +747,8 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     // native-descriptor / native-leave / relay-token / 연주 거부 에러(perform-not-approved, room-full-performers,
     // login-required) / ssrc-conflict·key-conflict(엔진 재시작만)·descriptor-invalid(엔진 정지·안내) — 연주 거부가 아니므로 방송은 유지
     if (session.handleSignal(p)) {
-      // 연주 거부 에러만 방송을 멈춘다(descriptor 거부는 엔진만, 메트로놈 에러는 메트로놈만)
-      if (p.type === 'error' && !isEngineDescriptorErrorCode(p.code) && !metronomeErrorFromCode(p.code)) broadcaster.stop()
+      // 연주 거부 에러만 방송을 멈춘다(descriptor 거부는 엔진만, 메트로놈·음원 에러는 그것만)
+      if (p.type === 'error' && !isEngineDescriptorErrorCode(p.code) && !metronomeErrorFromCode(p.code) && !isBackingSignal(p)) broadcaster.stop()
       return
     }
 
