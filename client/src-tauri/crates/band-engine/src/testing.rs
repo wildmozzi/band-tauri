@@ -33,7 +33,7 @@ pub mod engine {
             pub use crate::engine::backing::rt::backing_ring;
         }
         pub mod types {
-            pub use crate::engine::backing::types::{BackingAction, BackingState, BackingStats, BackingStemInfo, BackingTransport};
+            pub use crate::engine::backing::types::{BackingAction, BackingControl, BackingState, BackingStats, BackingStemInfo, BackingTransport};
         }
     }
     pub mod cpuprof {

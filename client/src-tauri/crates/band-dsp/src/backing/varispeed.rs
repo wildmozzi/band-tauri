@@ -5,7 +5,7 @@
 //!   필터 합이다. 그래서 "출력 샘플의 트랙 위치 = `x`"가 정의이고 필터 지연이 위치 계산에 나타나지 않는다(지연 = 반폭만큼
 //!   앞을 미리 읽는 것).
 //! - 모든 장치 레이트에서 늘 돈다(48 kHz도 통과 경로가 없다).
-//! - 비율(출력 프레임당 입력 프레임)을 명목값의 ±2300ppm 안에서 바꿀 수 있고, 바꿔도 위상이 이어지고 할당이 없다.
+//! - 비율(출력 프레임당 입력 프레임)을 명목값의 ±3000ppm 안에서 바꿀 수 있고, 바꿔도 위상이 이어지고 할당이 없다.
 //!
 //! 커널: `h(t) = c · sinc(c·t) · kaiser(t / W)`, `t` = 입력 프레임, `c` = min(1, 장치 레이트/48000)(차단 = 낮은 쪽 레이트의
 //! 나이퀴스트), `W` = 32 / `c`(반폭). 48 kHz 이상 장치는 64탭(반폭 32), 44.1 kHz는 70탭(반폭 35)이다. 512 위상 표 + 위상
@@ -19,8 +19,8 @@ use super::TRACK_RATE;
 /// 지원하는 장치 레이트(Hz). 밖이면 음원 재생을 켜지 않는다(`backing-unsupported-device`).
 pub(crate) const MIN_DEVICE_RATE: u32 = 44_100;
 pub(crate) const MAX_DEVICE_RATE: u32 = 192_000;
-/// 비율 한도: 명목 비율(48000/장치 레이트) 대비 ±ppm. 입력 한도의 합(장치 기울기 1000 + 기준 시계 1000 + PI 300)이다.
-pub(crate) const MAX_SPEED_PPM: f64 = 2300.0;
+/// 비율 한도: 명목 비율(48000/장치 레이트) 대비 ±ppm. 입력 한도의 합(장치 기울기 1000 + 기준 시계 1000 + 공백 회복 중 PI 1000)이다.
+pub(crate) const MAX_SPEED_PPM: f64 = 3000.0;
 /// 비율을 바꾸는 단위(출력 프레임). 블록 경계에서만 `set_ratio`를 부른다.
 pub const BLOCK_FRAMES: usize = 256;
 
@@ -376,7 +376,7 @@ mod tests {
     }
 
     const CASES: [(u32, f64); 7] =
-        [(48_000, 0.0), (48_000, 2300.0), (48_000, -2300.0), (44_100, 0.0), (44_100, 2300.0), (44_100, -2300.0), (96_000, 0.0)];
+        [(48_000, 0.0), (48_000, 3000.0), (48_000, -3000.0), (44_100, 0.0), (44_100, 3000.0), (44_100, -3000.0), (96_000, 0.0)];
     const TONES: [f64; 7] = [100.0, 1_000.0, 5_000.0, 10_000.0, 16_000.0, 19_000.0, 20_000.0];
 
     /// 주파수 응답 표(설계 2.5절 (1)의 품질 판정): 16 kHz까지 ±0.1 dB, 19 kHz에서 −1 dB 이내, 20 kHz 이하 입력의 이미지·
@@ -417,8 +417,8 @@ mod tests {
         for (rate, half) in [(48_000u32, 32usize), (96_000, 32), (192_000, 32), (88_200, 32), (44_100, 35)] {
             let v = Varispeed::new(rate).unwrap();
             assert_eq!(v.half_width(), half, "{rate}");
-            // 설계의 미리 읽기 상한: ⌈32 × max(1, 48000/레이트) × 1.0023⌉ + 1
-            let bound = (32.0 * (48_000.0 / rate as f64).max(1.0) * 1.0023).ceil() as usize + 1;
+            // 설계의 미리 읽기 상한: ⌈32 × max(1, 48000/레이트) × 1.003⌉ + 1
+            let bound = (32.0 * (48_000.0 / rate as f64).max(1.0) * 1.003).ceil() as usize + 1;
             assert!(half <= bound, "{rate}: {half} > {bound}");
             assert_eq!(v.nominal_ratio(), 48_000.0 / rate as f64);
         }
@@ -451,12 +451,12 @@ mod tests {
         for rate in [44_100u32, 48_000, 96_000] {
             let mut v = Varispeed::new(rate).unwrap();
             let nom = v.nominal_ratio();
-            assert!(!v.set_ratio(nom * 1.0023));
-            assert!(!v.set_ratio(nom * (1.0 - 0.0023)));
-            assert!(v.set_ratio(nom * 1.0024));
-            assert!((v.ratio() / nom - 1.0023).abs() < 1e-9);
+            assert!(!v.set_ratio(nom * 1.003));
+            assert!(!v.set_ratio(nom * (1.0 - 0.003)));
+            assert!(v.set_ratio(nom * 1.0031));
+            assert!((v.ratio() / nom - 1.003).abs() < 1e-9);
             assert!(v.set_ratio(nom * 0.99));
-            assert!((v.ratio() / nom - (1.0 - 0.0023)).abs() < 1e-9);
+            assert!((v.ratio() / nom - (1.0 - 0.003)).abs() < 1e-9);
             assert!(v.set_ratio(f64::NAN));
             assert!((v.ratio() / nom - 1.0).abs() < 1e-9);
         }
@@ -505,7 +505,7 @@ mod tests {
                 seed ^= seed << 13;
                 seed ^= seed >> 7;
                 seed ^= seed << 17;
-                let ppm = (seed % 4601) as f64 - 2300.0;
+                let ppm = (seed % 6001) as f64 - 3000.0;
                 assert!(!v.set_ratio(nom * (1.0 + ppm * 1e-6)));
                 let need = v.input_needed(BLOCK_FRAMES);
                 assert!(need <= 600 && need <= v.input_space(), "블록 {b}: 입력 {need}");

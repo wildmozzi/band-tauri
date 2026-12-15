@@ -118,7 +118,7 @@ impl Transport {
     }
 
     /// 장치 프레임 `frame`에 낼 트랙 위치 `p*(F) = posFrames + (earRefUs(F) − startUs) × 48000 / 1e6`(소수, 범위로 자르지 않음).
-    pub(crate) fn track_pos(&self, map: &EarMap, frame: f64) -> f64 {
+    pub fn track_pos(&self, map: &EarMap, frame: f64) -> f64 {
         self.pos_frames as f64 + (map.ear_ref_us(frame) - self.start_us) * TRACK_RATE / 1e6
     }
 

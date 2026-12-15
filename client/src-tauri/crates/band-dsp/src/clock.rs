@@ -50,6 +50,8 @@ pub struct ClockEstimate {
     /// 직선 무게중심(가중 평균 표본 시각)에서 요청 시각까지의 외삽 거리(µs, PR #34 L6).
     /// 기울기 오차 × 이 거리만큼 오프셋이 어긋난다(예: 50ppm × 5초 = 0.25ms).
     pub extrapolation_us: f64,
+    /// 지금까지 받은 표본 수. 몇 개 안 되면 큐잉이 적은 표본을 고를 여지가 없어 오프셋이 표본 하나의 왕복 비대칭만큼 틀릴 수 있다.
+    pub samples: u64,
 }
 
 /// 피어 하나의 시계 오프셋 추정기.
@@ -162,6 +164,7 @@ impl ClockSync {
             rtt_us: rtt_min,
             drift_ppm: slope * 1e6,
             extrapolation_us: at_us - t_mean,
+            samples: self.samples,
         })
     }
 }

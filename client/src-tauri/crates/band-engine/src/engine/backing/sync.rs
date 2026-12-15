@@ -21,6 +21,7 @@ pub(crate) type MapCell = SeqCell<MAP_WORDS>;
 const F_SYNCED: u64 = 1;
 const F_LIMITED: u64 = 2;
 const F_REF_UNSUPPORTED: u64 = 4;
+const F_SETTLED: u64 = 8;
 
 /// 워커가 내는 한 벌.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,12 +33,14 @@ pub(crate) struct MapReport {
     pub(crate) limited: bool,
     /// 기준 피어가 시계를 싣지 않는 옛 엔진이다. 이 기준으로는 영원히 `synced = false`다.
     pub(crate) ref_unsupported: bool,
+    /// 소리를 내도 될 만큼 기준 시계 표본이 모였다. 그 전(`synced`만 참)의 사상은 수 ms 틀릴 수 있어 위치를 어림하는 데만 쓴다.
+    pub(crate) settled: bool,
 }
 
 impl MapReport {
     fn pack(&self) -> [u64; MAP_WORDS] {
         let flag = |on: bool, f: u64| if on { f } else { 0 };
-        let flags = flag(self.map.synced, F_SYNCED) | flag(self.limited, F_LIMITED) | flag(self.ref_unsupported, F_REF_UNSUPPORTED);
+        let flags = flag(self.map.synced, F_SYNCED) | flag(self.limited, F_LIMITED) | flag(self.ref_unsupported, F_REF_UNSUPPORTED) | flag(self.settled, F_SETTLED);
         [self.tag, flags | (self.map.generation as u64) << 32, self.map.a_us.to_bits(), self.map.b_us.to_bits(), self.map.f0]
     }
 
@@ -47,7 +50,13 @@ impl MapReport {
             map: EarMap { a_us: f64::from_bits(w[2]), b_us: f64::from_bits(w[3]), f0: w[4], synced: w[1] & F_SYNCED != 0, generation: (w[1] >> 32) as u32 },
             limited: w[1] & F_LIMITED != 0,
             ref_unsupported: w[1] & F_REF_UNSUPPORTED != 0,
+            settled: w[1] & F_SETTLED != 0,
         }
+    }
+
+    /// 이 사상으로 소리를 맞춰도 된다(통계 `synced`).
+    pub(crate) fn ready(&self) -> bool {
+        self.map.synced && self.settled
     }
 
     /// 칸에서 읽는다(비RT 스레드만 — 발행과 겹치면 다시 읽는다). 기준이 `tag`가 아니면 None.
@@ -157,6 +166,7 @@ mod tests {
             map: EarMap { a_us: -12.5, b_us: 20.8, f0: u64::MAX - 3, synced: true, generation: 0xFFFF_FFFE },
             limited: false,
             ref_unsupported: true,
+            settled: false,
         };
         rt.publish(&r);
         assert_eq!(MapReport::read(&cell, rt.reference().0.max(1)), Some(r));

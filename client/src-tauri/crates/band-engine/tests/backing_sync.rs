@@ -20,7 +20,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use band_dsp::mixer::MixControls;
-use band_engine::testing::engine::backing::types::{BackingAction, BackingStats, BackingTransport};
+use band_engine::testing::engine::backing::types::{BackingAction, BackingControl, BackingState, BackingStats, BackingTransport};
 use band_engine::testing::engine::rt::{output_path, OutputRt};
 use band_engine::testing::engine::worker::BackingSyncProbe;
 
@@ -84,8 +84,8 @@ struct PeerSpec {
 enum Event {
     /// 기준이 재생을 누른다(트랙 위치). 따르는 쪽은 `signal_us` 뒤에 계획을 받는다.
     Play { at: f64, pos: u64 },
-    /// 따르는 쪽 장치가 이만큼 멈춘다(원점이 밀린다).
-    FollowerGap { at: f64, len_us: f64 },
+    /// 한쪽 장치가 이만큼 멈춘다(원점이 밀린다). `who` 0 = 기준, 1 = 따르는 쪽.
+    Gap { who: usize, at: f64, len_us: f64 },
 }
 
 struct Scenario {
@@ -116,6 +116,8 @@ struct SimPeer {
     loud: u64,
     /// 콜백마다 하나: (귀에 닿는 참 시각 µs, 트랙 위치).
     heard: Vec<(f64, f64)>,
+    /// 소리가 한 번 난 뒤의 무음: 콜백마다 (귀에 닿는 참 시각 µs, 무음 길이 ms).
+    silent: Vec<(f64, f64)>,
     /// (참 시각, 서보 오차 ms).
     servo: Vec<(f64, f64)>,
 }
@@ -139,6 +141,7 @@ impl SimPeer {
             gap: None,
             loud: 0,
             heard: Vec::new(),
+            silent: Vec::new(),
             servo: Vec::new(),
         }
     }
@@ -163,6 +166,12 @@ impl SimPeer {
         let step = 48_000.0 / self.spec.rate as f64;
         let ramp = (self.spec.rate / 250) as u64;
         let mut seen = false;
+        if !self.heard.is_empty() {
+            let zeros = self.buf.as_chunks::<2>().0.iter().filter(|f| f[0] == 0.0).count();
+            if zeros > 0 {
+                self.silent.push((self.origin_us + (self.frames + n as u64) as f64 * 1e6 / rate, zeros as f64 * 1e3 / rate));
+            }
+        }
         for (i, w) in self.buf.as_chunks::<2>().0.windows(2).enumerate() {
             if w[0][0] == 0.0 {
                 self.loud = 0;
@@ -232,6 +241,7 @@ struct Outcome {
     errs: Vec<(f64, f64)>,
     servo: [Vec<(f64, f64)>; 2],
     stats: [BackingStats; 2],
+    silent: [Vec<(f64, f64)>; 2],
 }
 
 impl Outcome {
@@ -245,6 +255,11 @@ impl Outcome {
         let t0 = self.first_sound(from_us);
         self.errs.iter().filter(|e| e.0 >= t0 && e.0 < to_us && e.1.abs() > limit).map(|e| (e.0 - t0) / 1e6).next_back().unwrap_or(0.0)
     }
+}
+
+/// 공백 `at` 뒤 정렬 오차가 2 ms 안으로 돌아와 머물기까지(초).
+fn back_within(o: &Outcome, at: f64) -> f64 {
+    o.errs.iter().filter(|e| e.0 >= at && e.1.abs() > ALIGN_MS).map(|e| (e.0 - at) / 1e6).next_back().unwrap_or(0.0)
 }
 
 /// 참 시각 `at` 뒤 가장 긴 무음이 끝난 시각(다시 맞춤의 소리 재개).
@@ -284,7 +299,7 @@ fn run(sc: &Scenario) -> Outcome {
     let end = sc.secs * 1e6;
     loop {
         let ev = events.front().map_or(f64::INFINITY, |e| match e {
-            Event::Play { at, .. } | Event::FollowerGap { at, .. } => *at,
+            Event::Play { at, .. } | Event::Gap { at, .. } => *at,
         });
         let pong = pongs.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
         let plan = pending.as_ref().map_or(f64::INFINITY, |p| p.0);
@@ -304,7 +319,7 @@ fn run(sc: &Scenario) -> Outcome {
                     let at = (tau + sc.signal_us).max(b.spec.start_us + sc.signal_us);
                     pending = Some((at, BackingTransport { ref_peer_id: Some("ref".into()), ..t }));
                 }
-                Event::FollowerGap { len_us, .. } => b.gap = Some((tau, len_us)),
+                Event::Gap { who, len_us, .. } => [&mut a, &mut b][who].gap = Some((tau, len_us)),
             }
         } else if tau == plan {
             let (_, t) = pending.take().unwrap();
@@ -326,7 +341,7 @@ fn run(sc: &Scenario) -> Outcome {
             b.step(tau);
         }
     }
-    Outcome { errs: align(&a.heard, &b.heard), stats: [a.stats(), b.stats()], servo: [a.servo, b.servo] }
+    Outcome { errs: align(&a.heard, &b.heard), stats: [a.stats(), b.stats()], servo: [a.servo, b.servo], silent: [a.silent, b.silent] }
 }
 
 fn peer(rate: u32, buffer: usize, sys_ppm: f64, dev_vs_sys_ppm: f64) -> PeerSpec {
@@ -436,29 +451,48 @@ fn env(name: &str, default: f64) -> f64 {
 }
 
 /// 시작 방법·회선 조건.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Case {
     /// 둘 다 켜자마자(1초) 재생 — 시간축이 기울기를 얻기 전에 시작한다.
     Start,
-    /// 재생 중에 켠 따르는 쪽의 합류.
-    Join,
-    /// 따르는 쪽 장치가 50 ms 멈췄다 이어진다(다시 맞춤).
-    Resync,
+    /// 재생 중 `at`(µs)에 켠 따르는 쪽의 합류.
+    Join { at: f64 },
+    /// `who`(0 = 기준, 1 = 따르는 쪽)의 장치가 `at`에 `ms`만큼 멈췄다 이어진다.
+    Gap { who: usize, at: f64, ms: f64 },
     /// 편도 지연이 20~35초에 15 ms 늘었다 돌아온다(대칭).
     RttStep,
     /// 큐잉 평균 4 ms(방향마다), 콜백 지터 1 ms — 나쁜 회선.
     Rough,
 }
 
-fn case_run(dev: (u32, usize, u32, usize), drift: (f64, f64, f64), case: Case, at_us: f64, secs: f64, seed: u64) -> (Outcome, f64) {
-    let ((ra, ba, rb, bb), (da, db, clk)) = (dev, drift);
+type Device = (u32, usize, u32, usize);
+type Drift = (&'static str, f64, f64, f64);
+
+/// 조합마다 다른 회선·지터 난수(같은 `seed`라도 장치·드리프트·조건이 다르면 독립이다 — #301 리뷰 M1).
+fn mix_seed(dev: &Device, drift: &Drift, case: &Case, seed: u64) -> u64 {
+    let kind = match case {
+        Case::Start => 1.0,
+        Case::Join { at } => 2.0 + at,
+        Case::Gap { who, ms, .. } => 3.0 + *who as f64 * 100.0 + ms * 1000.0,
+        Case::RttStep => 4.0,
+        Case::Rough => 5.0,
+    };
+    [dev.2 as u64, dev.3 as u64, drift.1.to_bits(), kind.to_bits()].iter().fold(seed, |h, v| {
+        let z = (h ^ v).wrapping_mul(0xBF58_476D_1CE4_E5B9).wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z ^ (z >> 29)
+    })
+}
+
+/// 시나리오 하나. 돌려주는 시각 = 판정을 시작할 참 시각(다시 맞춘 공백은 소리가 돌아온 때).
+fn case_run(dev: Device, drift: Drift, case: Case, secs: f64, seed: u64) -> (Outcome, f64) {
+    let ((ra, ba, rb, bb), (_, da, db, clk)) = (dev, drift);
     let mut sc = scenario(peer(ra, ba, 0.0, da), peer(rb, bb, clk, db), secs);
-    sc.seed = seed;
+    sc.seed = mix_seed(&dev, &drift, &case, seed);
     sc.events = vec![Event::Play { at: 1e6, pos: 0 }];
     match case {
         Case::Start => {}
-        Case::Join => sc.follower.start_us = at_us,
-        Case::Resync => sc.events.push(Event::FollowerGap { at: at_us, len_us: 50_000.0 }),
+        Case::Join { at } => sc.follower.start_us = at,
+        Case::Gap { who, at, ms } => sc.events.push(Event::Gap { who, at, len_us: ms * 1000.0 }),
         Case::RttStep => sc.one_way = rtt_step,
         Case::Rough => {
             sc.queue_us = 4_000.0;
@@ -467,15 +501,39 @@ fn case_run(dev: (u32, usize, u32, usize), drift: (f64, f64, f64), case: Case, a
         }
     }
     let o = run(&sc);
-    let from = if case == Case::Resync { resumed_after(&o, at_us) } else { 0.0 };
+    let from = match case {
+        Case::Gap { who, at, .. } if o.stats[who].resyncs > 0 => resumed_after(&o, at),
+        Case::Gap { at, .. } => at,
+        _ => 0.0,
+    };
     (o, from)
+}
+
+/// 일감을 코어 수만큼 나눠 돌린다(가상 시간이라 결과는 같다). 순서는 지킨다.
+fn par_map<J: Sync, R: Send>(jobs: &[J], f: impl Fn(&J) -> R + Sync) -> Vec<R> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let n = std::thread::available_parallelism().map_or(4, |n| n.get()).min(12);
+    let mut all: Vec<(usize, R)> = std::thread::scope(|s| {
+        let work = || {
+            let mut mine = Vec::new();
+            loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(j) = jobs.get(i) else { break mine };
+                mine.push((i, f(j)));
+            }
+        };
+        let hs: Vec<_> = (0..n).map(|_| s.spawn(work)).collect();
+        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    all.sort_by_key(|x| x.0);
+    all.into_iter().map(|x| x.1).collect()
 }
 
 /// 켜자마자 재생·±500ppm 반대 부호·다른 레이트: 첫 소리부터 끝까지 2 ms 안이고, 다시 맞춤·언더런이 없다.
 #[test]
 fn opposite_500ppm_devices_stay_within_two_ms_from_the_first_sound() {
-    for (dev, (_, da, db, clk)) in DEVICES.into_iter().zip([DRIFTS[2], DRIFTS[3]]) {
-        let (o, _) = case_run(dev, (da, db, clk), Case::Start, 0.0, 14.0, 1);
+    for (dev, drift) in DEVICES.into_iter().zip([DRIFTS[2], DRIFTS[3]]) {
+        let (o, _) = case_run(dev, drift, Case::Start, 14.0, 1);
         let mut t = Tally::default();
         t.add(&o, 0.0, f64::INFINITY);
         t.print("시작");
@@ -485,46 +543,237 @@ fn opposite_500ppm_devices_stay_within_two_ms_from_the_first_sound() {
     }
 }
 
-/// 재생 중 합류와 장치 공백 뒤 다시 맞춤: 소리가 난 순간부터 2 ms 안이다(설계 5절: 합류 1초, 다시 맞춤 0.6초 안).
+/// 재생 중 합류: 첫 소리부터 2 ms 안이고, 기준 시계 표본 4개(약 1.8초)를 기다린 만큼만 늦다. 씨앗 62는 표본 하나로 합류하던 때
+/// 첫 소리가 3.1 ms 어긋났던 회선이다(#301 리뷰 M1).
 #[test]
-fn join_and_resync_land_within_two_ms() {
-    for (case, at, settle) in [(Case::Join, 5e6, 1.0), (Case::Resync, 8e6, 0.6)] {
-        let (_, da, db, clk) = DRIFTS[3];
-        let (o, from) = case_run(DEVICES[0], (da, db, clk), case, at, 14.0, 2);
-        assert!(o.errs.iter().any(|e| e.0 > at + 5e6), "소리가 이어지지 않는다");
-        let s = o.settle_s(from, f64::INFINITY, ALIGN_MS);
-        assert!(s <= settle, "2 ms 안에 머물기까지 {s:.2}초");
-        // 다시 맞춤은 공백 한 번에 한두 번이다(뜀 감지가 두 창에 걸치면 사상이 두 번 움직인다). 합류에는 없다
-        let n = o.stats[1].resyncs;
-        assert!(if case == Case::Resync { (1..=2).contains(&n) } else { n == 0 }, "다시 맞춤 {n}");
+fn join_waits_for_the_clock_and_lands_within_two_ms() {
+    for seed in [2, 62] {
+        let at = 5e6;
+        let (o, _) = case_run(DEVICES[0], DRIFTS[1], Case::Join { at }, 14.0, seed);
+        let wait = (o.first_sound(0.0) - at) / 1e6;
+        assert!((1.7..2.2).contains(&wait), "첫 소리까지 {wait:.2}초");
+        let all = summarize(o.errs.iter().map(|e| e.1));
+        assert!(o.errs.len() > 500 && all.max <= ALIGN_MS, "씨앗 {seed}: {all:?}");
+        assert_eq!(o.stats[1].resyncs, 0);
+    }
+}
+
+/// 장치 공백: 4 ms를 넘으면 다시 맞춰 0.6초 안에(무음 약 0.1초), 그 아래는 무음 없이 몇 초 안에 2 ms 안으로 돌아온다(#301 리뷰 M2).
+#[test]
+fn device_gaps_recover_quickly() {
+    for (ms, limit_s, resync) in [(3.0, 2.0, false), (6.0, 0.6, true), (50.0, 0.6, true)] {
+        let at = 8e6;
+        let (o, _) = case_run(DEVICES[0], DRIFTS[3], Case::Gap { who: 1, at, ms }, 14.0, 2);
+        let back = back_within(&o, at);
+        assert!(back <= limit_s, "{ms} ms 공백: {back:.2}초");
+        let silent: f64 = o.silent[1].iter().map(|e| e.1).sum();
+        assert_eq!((o.stats[1].resyncs, o.stats[0].resyncs), (resync as u64, 0), "{ms} ms");
+        assert!(if resync { silent < 150.0 } else { silent == 0.0 }, "{ms} ms 공백: 무음 {silent:.0} ms");
+    }
+}
+
+/// 따르는 쪽 하나를 참 시각 없이 돌린다: 내 시계로 `secs`초, 표본은 500 ms마다 `samples`개까지(그쪽 시계 = 내 시계 + 7초).
+struct Solo {
+    probe: BackingSyncProbe,
+    out: OutputRt,
+    now: f64,
+    pings: u32,
+}
+
+impl Solo {
+    const OFFSET: f64 = 7e6;
+
+    fn new(track_frames: u64) -> Self {
+        let mut probe = BackingSyncProbe::new(&["ref"], 48_000, 480, track_frames, saw).unwrap();
+        let (mut out, _feed) = output_path(probe.counters(), Arc::new(MixControls::default()));
+        out.attach_backing(probe.take_rt().unwrap());
+        Self { probe, out, now: 100e6, pings: 0 }
+    }
+
+    fn run(&mut self, secs: f64, samples: u32) {
+        let mut buf = vec![0.0; 960];
+        for k in 0..(secs * 100.0) as u32 {
+            self.out.process(&mut buf, 2);
+            self.now += 10_000.0;
+            if k % 50 == 10 && self.pings < samples {
+                self.pings += 1;
+                assert!(self.probe.clock_sample("ref", self.now - 4_000.0, self.now, self.now - 2_000.0 + Self::OFFSET));
+            }
+            self.probe.worker(self.now, 0.0);
+            self.probe.feed();
+        }
+    }
+
+    fn follow(&self, pos: u64, started_ago_s: f64) {
+        let t = BackingTransport { playing: true, pos_frames: pos, start_us: Some(self.now + Self::OFFSET - started_ago_s * 1e6), ref_peer_id: Some("ref".into()) };
+        self.probe.backing().set_transport("sim", &t, self.now).unwrap();
+    }
+
+    fn plan(&self, action: BackingAction) -> Result<BackingControl, String> {
+        self.probe.backing().plan_transport("sim", action, None, self.now)
+    }
+}
+
+/// #301 리뷰 H1: 아직 소리를 못 낸 사람이 일시정지·재생을 눌러도 방이 계획의 시작 위치로 되감기지 않는다. 기준 시계를 모르면
+/// 거부하고, 표본이 하나라도 있으면(소리는 아직) 방이 지금 듣는 위치를 낸다.
+#[test]
+fn controls_from_a_waiting_peer_use_the_shared_position() {
+    let mut p = Solo::new(TRACK_FRAMES);
+    p.run(1.0, 0);
+    p.follow(48_000, 60.0);
+    p.run(0.3, 0);
+    for a in [BackingAction::Pause, BackingAction::Play] {
+        assert!(p.plan(a).unwrap_err().starts_with("backing-unsynced"), "{a:?}");
+    }
+    // 위치를 준 조작은 된다
+    let c = p.probe.backing().plan_transport("sim", BackingAction::Seek, Some(96_000), p.now).unwrap();
+    assert_eq!((c.playing, c.pos_frames), (true, 96_000));
+
+    // 표본 하나: 아직 무음(`synced` 거짓)이지만 위치는 안다 — 1초 + 60.3초 + 이번에 돈 0.3초
+    p.run(0.3, 1);
+    let st = p.probe.backing().stats().unwrap();
+    assert!(!st.synced && st.sync_error_ms.is_none(), "{st:?}");
+    let near = |got: u64, secs: f64| assert!((got as f64 - secs * 48_000.0).abs() < 0.05 * 48_000.0, "{got} ↔ {secs}초");
+    let c = p.plan(BackingAction::Pause).unwrap();
+    assert!(!c.playing && c.start_us.is_none());
+    near(c.pos_frames, 61.6);
+    near(p.plan(BackingAction::Play).unwrap().pos_frames, 61.6);
+
+    // 합류한 뒤에는 들리는 위치
+    p.run(3.0, 4);
+    let st = p.probe.backing().stats().unwrap();
+    assert!(st.synced && st.sync_error_ms.is_some(), "{st:?}");
+    near(p.plan(BackingAction::Pause).unwrap().pos_frames, 64.6);
+}
+
+/// 내 시계가 기준이면 시작을 기다리는 동안에도 거부하지 않는다: 시작 전에는 계획 위치다.
+#[test]
+fn own_clock_controls_never_need_sync() {
+    let p = Solo::new(TRACK_FRAMES);
+    let t = BackingTransport { playing: true, pos_frames: 9_600, start_us: None, ref_peer_id: None };
+    p.probe.backing().set_transport("sim", &t, p.now).unwrap();
+    assert_eq!(p.plan(BackingAction::Pause).unwrap().pos_frames, 9_600);
+}
+
+/// #301 리뷰 L5: 곡 끝 직전(앞서 채우는 100 ms 안)에 동기되면 소리는 못 내지만, 남들이 듣는 동안에는 `ended`가 아니다.
+#[test]
+fn joining_just_before_the_end_does_not_end_early() {
+    let mut p = Solo::new(480_000);
+    p.run(2.5, 4);
+    // 곡은 10초. 지금 9.93초째(콜백 2개 = 20 ms 뒤에 귀에 닿는다)
+    p.follow(0, 9.93);
+    p.run(0.03, 4);
+    let st = p.probe.backing().stats().unwrap();
+    assert_eq!(st.state, BackingState::Playing, "{st:?}");
+    p.run(0.1, 4);
+    assert_eq!(p.probe.backing().stats().unwrap().state, BackingState::Ended);
+}
+
+#[test]
+#[ignore = "측정: 합류만 많이 — 2 ms를 넘은 회와 첫 소리까지의 시간 (BAND_SYNC_SEED0·BAND_SYNC_SEEDS)"]
+fn join_scan() {
+    let (s0, n) = (env("BAND_SYNC_SEED0", 1.0) as u64, env("BAND_SYNC_SEEDS", 32.0) as u64);
+    let mut jobs = Vec::new();
+    for dev in DEVICES {
+        for d in DRIFTS {
+            jobs.extend((s0..s0 + n).map(|s| (dev, d, s)));
+        }
+    }
+    let r = par_map(&jobs, |&(dev, d, s)| {
+        let (o, _) = case_run(dev, d, Case::Join { at: 5e6 }, env("BAND_SYNC_SECS", 25.0), s);
+        let t0 = o.first_sound(0.0);
+        let first = o.errs.iter().find(|e| e.0 >= t0).unwrap().1;
+        (summarize(o.errs.iter().map(|e| e.1)), first, (t0 - 5e6) / 1e6, o.settle_s(0.0, f64::INFINITY, ALIGN_MS))
+    });
+    let over = r.iter().filter(|x| x.0.max > ALIGN_MS).count();
+    let w = r.iter().zip(&jobs).max_by(|a, b| a.0 .0.max.total_cmp(&b.0 .0.max)).unwrap();
+    let wait = summarize(r.iter().map(|x| x.2));
+    let maxes = summarize(r.iter().map(|x| x.0.max));
+    let first = summarize(r.iter().map(|x| x.1));
+    println!("합류 {}회 | 2ms 넘음 {over} | 회별 최대의 p95 {:.3} 최대 {:.3} | 첫 소리 p95 {:.3} 최대 {:.3} | 머물기까지 {:.2}s | 첫 소리까지 평균 {:.2} 최대 {:.2}s | 최악 {:?}", r.len(), maxes.p95, maxes.max, first.p95, first.max, r.iter().map(|x| x.3).fold(0.0, f64::max), wait.mean, wait.max, w.1);
+    for (x, j) in r.iter().zip(&jobs).filter(|x| x.0 .0.max > ALIGN_MS).take(12) {
+        println!("   넘음 {j:?}: 첫 {:+.2} 최대 {:.2} 머물기까지 {:.2}s", x.1, x.0.max, x.3);
+    }
+}
+
+#[test]
+#[ignore = "측정: 장치 공백에서 돌아오는 시간"]
+fn gap_scan() {
+    let n = env("BAND_SYNC_SEEDS", 4.0) as u64;
+    for who in [1usize, 0] {
+        for ms in [2.0, 3.0, 5.0, 8.0, 10.0, 15.0, 19.0, 25.0, 50.0, 300.0] {
+            let mut jobs = Vec::new();
+            for dev in DEVICES {
+                for d in DRIFTS {
+                    jobs.extend((1..=n).map(|s| (dev, d, s)));
+                }
+            }
+            let at = 20e6;
+            let r = par_map(&jobs, |&(dev, d, s)| {
+                let (o, _) = case_run(dev, d, Case::Gap { who, at, ms }, 90.0, s);
+                let back = back_within(&o, at);
+                let silent: f64 = o.silent[who].iter().filter(|e| e.0 >= at).map(|e| e.1).sum();
+                (back, silent, o.stats[who].resyncs, o.stats[who].underrun_frames)
+            });
+            let b = summarize(r.iter().map(|x| x.0));
+            let s = summarize(r.iter().map(|x| x.1));
+            println!("공백 who {who} {ms} ms | 2ms 안까지 평균 {:.2} 최대 {:.2}s | 무음 평균 {:.0} 최대 {:.0} ms | 다시 맞춤 {}/{} 회 (최대 {})", b.mean, b.max, s.mean, s.max, r.iter().filter(|x| x.2 > 0).count(), r.len(), r.iter().map(|x| x.2).max().unwrap());
+        }
     }
 }
 
 /// 조건 × 시작 방법마다 시드를 바꿔 돌린 정렬 오차(설계 2.5절 (6)·PR 수치). 나쁜 회선 줄은 "전부"에 넣지 않는다.
 #[test]
-#[ignore = "측정: cargo test --release -p band-engine --test backing_sync -- --ignored --nocapture (BAND_SYNC_SECS·BAND_SYNC_SEEDS)"]
+#[ignore = "측정: cargo test --release -p band-engine --test backing_sync -- --ignored --nocapture (BAND_SYNC_SECS·BAND_SYNC_SEED0·BAND_SYNC_SEEDS)"]
 fn alignment_table() {
-    let (secs, seeds) = (env("BAND_SYNC_SECS", 60.0), env("BAND_SYNC_SEEDS", 8.0) as u64);
-    println!("칸 = 평균 평균|e| p95 최대(ms), 전체 = 평균|e| p95 최대. 서보 = 기준 / 따르는 쪽(10초 뒤)");
-    let mut total = Tally::default();
+    let (secs, s0, seeds) = (env("BAND_SYNC_SECS", 60.0), env("BAND_SYNC_SEED0", 1.0) as u64, env("BAND_SYNC_SEEDS", 8.0) as u64);
+    println!("칸 = 평균 평균|e| p95 최대(ms), 전체 = 평균|e| p95 최대. 서보 = 기준 / 따르는 쪽(10초 뒤). 넘음 = 2 ms를 넘은 회");
+    let (mut total, mut total_over, mut total_n) = (Tally::default(), 0, 0);
+    let cases = [("시작", Case::Start), ("합류", Case::Join { at: 25e6 }), ("다시 맞춤", Case::Gap { who: 1, at: 30e6, ms: 50.0 }), ("RTT 계단", Case::RttStep), ("나쁜 회선", Case::Rough)];
     for dev in DEVICES {
-        for (name, da, db, clk) in DRIFTS {
-            for (what, case, at) in
-                [("시작", Case::Start, 0.0), ("합류", Case::Join, 25e6), ("다시 맞춤", Case::Resync, 30e6), ("RTT 계단", Case::RttStep, 0.0), ("나쁜 회선", Case::Rough, 0.0)]
-            {
+        for drift in DRIFTS {
+            for (what, case) in cases {
+                let jobs: Vec<u64> = (s0..s0 + seeds).collect();
                 let mut t = Tally::default();
-                for seed in 1..=seeds {
-                    let (o, from) = case_run(dev, (da, db, clk), case, at, secs, seed);
+                let mut over = 0;
+                for (o, from) in par_map(&jobs, |&seed| case_run(dev, drift, case, secs, seed)) {
                     t.add(&o, from, f64::INFINITY);
+                    over += o.errs.iter().any(|e| e.0 >= from && e.1.abs() > ALIGN_MS) as usize;
                     if case != Case::Rough {
                         total.add(&o, from, f64::INFINITY);
                     }
                 }
-                t.print(&format!("{}/{}↔{}/{} {name} {what}", dev.0, dev.1, dev.2, dev.3));
+                if case != Case::Rough {
+                    (total_over, total_n) = (total_over + over, total_n + jobs.len());
+                }
+                t.print(&format!("{}/{}↔{}/{} {} {what} 넘음 {over}/{seeds}", dev.0, dev.1, dev.2, dev.3, drift.0));
             }
         }
     }
-    total.print("전부(나쁜 회선 제외)");
-    let all = summarize(total.phases.iter().flatten().copied());
-    assert!(all.max <= ALIGN_MS, "정렬 최대 {:.3} ms", all.max);
+    total.print(&format!("전부(나쁜 회선 제외) 넘음 {total_over}/{total_n}"));
+    assert_eq!(total_over, 0, "2 ms를 넘은 회");
+}
+
+#[test]
+#[ignore = "측정: 켠 직후 장치가 2.8 ms 뛸 때(기울기를 배우는 중)"]
+fn early_jump_scan() {
+    for who in [0usize, 1] {
+        for at in [0.7, 0.95, 1.2, 1.5, 2.0, 2.5, 3.0, 3.5] {
+            let mut jobs = Vec::new();
+            for dev in DEVICES {
+                for d in DRIFTS {
+                    jobs.extend((1..=env("BAND_SYNC_SEEDS", 4.0) as u64).map(|s| (dev, d, s)));
+                }
+            }
+            let r = par_map(&jobs, |&(dev, d, s)| {
+                let (o, _) = case_run(dev, d, Case::Gap { who, at: at * 1e6, ms: 2.8 }, 40.0, s);
+                let m = o.errs.iter().map(|e| e.1.abs()).fold(0.0, f64::max);
+                let half = o.errs.iter().filter(|e| e.0 >= at * 1e6 && e.1.abs() > 1.0).map(|e| e.0 / 1e6 - at).fold(0.0, f64::max);
+                (back_within(&o, at * 1e6), half, m)
+            });
+            let f = |g: fn(&(f64, f64, f64)) -> f64| summarize(r.iter().map(g));
+            let (b, h, m) = (f(|x| x.0), f(|x| x.1), f(|x| x.2));
+            println!("뜀 who {who} @{at} | 2ms 안까지 평균 {:.2} 최대 {:.2} | 1ms 안까지 평균 {:.2} 최대 {:.2} | 오차 최대 {:.2}", b.mean, b.max, h.mean, h.max, m.max);
+        }
+    }
 }

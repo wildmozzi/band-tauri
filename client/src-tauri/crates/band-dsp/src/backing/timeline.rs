@@ -200,8 +200,12 @@ impl DeviceTimeline {
         }
         let solid = total >= SLOPE_SOLID_POINTS && den >= SLOPE_SOLID_LEVERAGE;
         let early = !self.fitted && total >= SLOPE_MIN_POINTS && den >= SLOPE_MIN_LEVERAGE;
-        if solid || early {
-            self.slope = num / den;
+        let s = num / den;
+        if solid {
+            self.slope = s;
+        } else if early {
+            // 점 3~7개의 맞춤이 한도를 넘으면 드리프트가 아니라 문턱(3 ms) 아래의 뜀을 기울기로 읽은 것이다 — 쓰지 않는다(#301 리뷰 L1)
+            self.slope = if s.abs() <= MAX_SLOPE_PPM * 1e-6 { s } else { 0.0 };
         }
         self.fitted |= solid;
     }
@@ -537,6 +541,30 @@ mod tests {
                 assert!((m.wall_us - t).abs() <= 50.0 && (m.slope_ppm - 100.0).abs() <= 20.0, "{jump_us}: {} {}", m.wall_us - t, m.slope_ppm);
             }
         }
+    }
+
+    /// 켠 직후(0.7~1.2초)의 문턱(3 ms) 아래 뜀: 점 3개로 맞춘 기울기가 뜀을 드리프트로 읽지 않는다(#301 리뷰 L1). 편향이 0.5 ms
+    /// 안으로 돌아와 머물 때까지의 시간을 본다.
+    #[test]
+    fn early_jump_is_not_read_as_drift() {
+        let mut worst = 0f64;
+        for (rate, burst) in DEVICES {
+            for jump_us in [2_800.0, -2_800.0] {
+                for at in [0.7, 0.95, 1.2] {
+                    let mut sim = Sim::new(rate, burst, 100.0, 5);
+                    sim.run(at);
+                    sim.base_us += jump_us;
+                    let t_jump = sim.truth(sim.played as f64);
+                    let out = sim.run(30.0);
+                    // 점 3~7개로 맞추는 동안(뜀 뒤 2.5초)에는 한도를 넘는 기울기를 쓰지 않는다
+                    assert!(out.iter().filter(|(t, _)| *t < t_jump + 2.5e6).all(|(_, m)| !m.slope_limited), "{rate} {jump_us} {at}");
+                    let back = out.iter().filter(|(t, m)| (m.wall_us - t).abs() > 500.0).map(|(t, _)| (t - t_jump) / 1e6).fold(0.0, f64::max);
+                    println!("{rate}/{burst} {jump_us:+.0}µs 뜀 @{at}s: 0.5 ms 안까지 {back:.2}s");
+                    worst = worst.max(back);
+                }
+            }
+        }
+        assert!(worst <= 7.5, "{worst:.2}s");
     }
 
     /// 아래로 뛴 관측은 이어서 두 번 보면 다시 시작한다(세대 +1, 기울기 유지). 첫 관측은 이른 관측일 수 있어 넣지 않는다.

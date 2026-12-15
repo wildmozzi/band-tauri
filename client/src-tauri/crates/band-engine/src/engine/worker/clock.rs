@@ -152,7 +152,7 @@ impl DeviceClock {
 }
 
 /// 출력 콜백 타이밍(워커가 매 반복 계산).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct FeedTiming {
     /// 지난 반복 이후 출력 콜백이 돌았다(이번 반복에서 깊이를 잰다).
     pub(crate) new_callback: bool,

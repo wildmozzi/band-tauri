@@ -40,6 +40,7 @@ backing/plan.rs	field	start_us
 backing/plan.rs	field	synced
 backing/plan.rs	method	compose
 backing/plan.rs	method	place
+backing/plan.rs	method	track_pos
 backing/plan.rs	struct	EarMap
 backing/plan.rs	struct	RefClock
 backing/plan.rs	struct	Transport
@@ -84,6 +85,7 @@ clock.rs	field	drift_ppm
 clock.rs	field	extrapolation_us
 clock.rs	field	offset_us
 clock.rs	field	rtt_us
+clock.rs	field	samples
 clock.rs	method	estimate
 clock.rs	method	new
 clock.rs	method	on_plain_pong

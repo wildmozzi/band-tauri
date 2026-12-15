@@ -576,7 +576,11 @@ fn backing_playback_does_not_change_buffer_concealment_or_xruns() {
         let (mut cpu, mut sync_err) = (Vec::new(), Vec::new());
         for i in 0..pairs {
             for playing in if i % 2 == 0 { [false, true] } else { [true, false] } {
+                // 끔·켬 창 모두 앞 창이 끝난 뒤 같은 시간(1.5초 — 시작 여유 1초 + 앞서 채우기)을 두고 잰다(#301 리뷰 L4)
+                let settled = Instant::now() + Duration::from_millis(1500);
+                let settle = || std::thread::sleep(settled.saturating_duration_since(Instant::now()));
                 if !playing {
+                    settle();
                     off.push(window(&b, window_ms));
                     continue;
                 }
@@ -584,6 +588,7 @@ fn backing_playback_does_not_change_buffer_concealment_or_xruns() {
                 let plan = BackingTransport { start_us: Some((a.now_us() + 1e6).round()), ref_peer_id: Some("alice".into()), ..transport(true, (i as u64 % 5) * 96_000) };
                 b.set_backing_transport("song", &plan).unwrap();
                 assert!(wait_until(|| b.stats().backing.is_some_and(|s| s.sync_error_ms.is_some())), "동기 재생 시작 실패");
+                settle();
                 on.push(window(&b, window_ms));
                 let st = b.stats();
                 assert!(st.backing.as_ref().is_some_and(|s| s.state == BackingState::Playing && s.synced));

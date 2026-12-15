@@ -9,7 +9,13 @@
 //! 남는 것은 사상의 잡음·계단이고, 이득은 그것을 얼마나 천천히 따를지를 정한다. 값은 2피어 시뮬레이션
 //! (`band-engine/tests/backing_sync.rs`)으로 확인했다 — 비례 0.5~4배, 적분 0.5~2배에서 정렬 오차가 거의 같다(설계 2.5절 (6)).
 //!
-//! 시간축의 세대(`EarMap::generation`)가 오른 것만으로는 아무것도 하지 않는다. 사상이 실제로 움직인 만큼만 오차로 본다.
+//! 오차가 생기는 까닭은 둘이고 다르게 다룬다(#301 리뷰 M2, 설계 2.5절 (6)):
+//! - **장치 공백**: 내 시간축이 직접 잡아 세대(`EarMap::generation`)를 올린다. 진짜로 밀린 것이므로 빨리 돌아온다 — 4 ms를 넘으면
+//!   바로 다시 맞추고, 그 아래면 돌아올 때까지 보정 한도를 ±1000ppm(약 1.7센트)으로 올린다.
+//! - **기준 시계 추정의 움직임**: 세대가 그대로다. 잡음일 때가 많아 ±300ppm으로 천천히 따르고 20 ms를 넘을 때만 다시 맞춘다.
+//!   여기에 위 값을 쓰면 나쁜 회선에서 무음만 되풀이되고 정렬은 나아지지 않는다.
+//!
+//! 세대가 오른 것만으로는 다시 맞추지 않는다. 사상이 실제로 움직인 만큼만 오차로 본다.
 
 use super::plan::{EarMap, Transport};
 use super::varispeed::TrackPos;
@@ -25,6 +31,13 @@ const DEADBAND: f64 = 0.5;
 const CORR_MAX: f64 = 300e-6;
 /// 이보다 큰 오차(트랙 프레임, 20 ms)는 속도로 따라잡지 않고 다시 맞춘다.
 const RESYNC_FRAMES: f64 = 0.020 * TRACK_RATE;
+/// 세대가 오른 블록(장치 공백 직후)의 다시 맞추기 문턱(트랙 프레임, 4 ms).
+const GAP_RESYNC_FRAMES: f64 = 0.004 * TRACK_RATE;
+/// 공백에서 돌아오는 동안의 PI 보정 한도(비율)와, 다 돌아온 것으로 보는 오차(트랙 프레임, 0.5 ms).
+const GAP_CORR_MAX: f64 = 1000e-6;
+const GAP_DONE_FRAMES: f64 = 0.0005 * TRACK_RATE;
+/// 공백 회복이 이보다 오래 걸리면(트랙 초) 남은 오차는 공백 탓이 아니라고 보고 평소 한도로 돌아간다.
+const GAP_MAX_S: f64 = 5.0;
 
 /// 블록 하나의 판단.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,11 +52,15 @@ pub struct ServoStep {
     pub resync: bool,
 }
 
-/// 서보 상태(적분 하나).
+/// 서보 상태.
 #[derive(Debug, Clone, Default)]
 pub struct Servo {
     /// `∫e' dt`(트랙 프레임·초).
     integral: f64,
+    /// 마지막 블록의 사상 세대(흐름의 첫 블록 전에는 None).
+    generation: Option<u32>,
+    /// 공백에서 돌아오는 중이면 남은 시간(초). 0이면 평소.
+    recover_s: f64,
 }
 
 impl Servo {
@@ -53,7 +70,7 @@ impl Servo {
 
     /// 새 흐름(시작·이동·다시 맞추기): 적분을 버린다. 장치·기준 시계의 기울기는 사상에 있으므로 잃는 것이 없다.
     pub fn reset(&mut self) {
-        self.integral = 0.0;
+        *self = Self::default();
     }
 
     /// 장치 프레임 `frame`부터 `out_frames`개를 낼 블록의 비율. `x` = 리샘플러의 지금 위치. `map.synced`일 때만 부른다 —
@@ -61,14 +78,20 @@ impl Servo {
     pub fn step(&mut self, map: &EarMap, plan: &Transport, frame: u64, x: TrackPos, out_frames: usize) -> ServoStep {
         let r0 = map.feedforward_ratio();
         let e = plan.track_pos(map, frame as f64) - x.as_f64();
-        if e.abs() > RESYNC_FRAMES {
+        let gap = self.generation.replace(map.generation).is_some_and(|g| g != map.generation);
+        if gap {
+            self.recover_s = GAP_MAX_S;
+        }
+        if e.abs() > if gap { GAP_RESYNC_FRAMES } else { RESYNC_FRAMES } {
             return ServoStep { ratio: r0, err_frames: e, limited: false, resync: true };
         }
         let e1 = e - e.clamp(-DEADBAND, DEADBAND);
         let dt = out_frames as f64 * map.b_us * 1e-6;
         let next = self.integral + e1 * dt;
         let want = KP * e1 + KI * next;
-        let c = want.clamp(-CORR_MAX, CORR_MAX);
+        self.recover_s = if e.abs() < GAP_DONE_FRAMES { 0.0 } else { (self.recover_s - dt).max(0.0) };
+        let max = if self.recover_s > 0.0 { GAP_CORR_MAX } else { CORR_MAX };
+        let c = want.clamp(-max, max);
         // 한도에 닿은 동안에는 적분을 멈춘다(와인드업 방지). 한도에서 멀어지는 쪽은 받는다.
         if want == c || e1 * want < 0.0 {
             self.integral = next;
@@ -144,9 +167,9 @@ mod tests {
         let mut s = Servo::new();
         let st = s.step(&EarMap { generation: 9, ..map(0.0, 0.0) }, &PLAN, 0, TrackPos::from_frames(0), BLOCK_FRAMES);
         assert_eq!((st.resync, st.ratio), (false, 1.0));
-        assert!(!s.step(&map(19_900.0, 0.0), &PLAN, 0, TrackPos::from_frames(0), BLOCK_FRAMES).resync);
+        assert!(!s.step(&EarMap { generation: 9, ..map(19_900.0, 0.0) }, &PLAN, 0, TrackPos::from_frames(0), BLOCK_FRAMES).resync);
         for a in [20_100.0, -20_100.0] {
-            assert!(s.step(&map(a, 0.0), &PLAN, 0, TrackPos::from_frames(0), BLOCK_FRAMES).resync, "{a}");
+            assert!(s.step(&EarMap { generation: 9, ..map(a, 0.0) }, &PLAN, 0, TrackPos::from_frames(0), BLOCK_FRAMES).resync, "{a}");
         }
     }
 
@@ -161,15 +184,19 @@ mod tests {
         assert!((st.ratio - 1.0).abs() < 1e-6, "{st:?}");
     }
 
-    /// 입력 한도의 합(장치 1000 + 기준 1000 + PI 300ppm)에서도 리샘플러가 비율을 자르지 않는다.
+    /// 입력 한도의 합(장치 1000 + 기준 1000 + 공백 회복 중 PI 1000ppm)에서도 리샘플러가 비율을 자르지 않는다.
     #[test]
     fn input_limits_never_saturate_the_resampler() {
         let mut v = Varispeed::new(44_100).unwrap();
         let mut s = Servo::new();
         let m = EarMap { a_us: 10_000.0, b_us: 1e6 / 44_100.0 * 1.001 * 1.001, f0: 0, synced: true, generation: 0 };
-        let st = s.step(&m, &PLAN, 0, TrackPos::from_frames(0), BLOCK_FRAMES);
-        assert!(st.limited);
-        assert!((st.ratio / v.nominal_ratio() - 1.0) * 1e6 <= 2302.0);
+        // 세대가 오르고 오차가 4 ms 아래여야 회복 한도로 간다
+        let x = TrackPos::from_f64(PLAN.track_pos(&m, 0.0) - 150.0);
+        s.step(&m, &PLAN, 0, x, BLOCK_FRAMES);
+        let st = s.step(&EarMap { generation: 1, ..m }, &PLAN, 0, x, BLOCK_FRAMES);
+        assert!(st.limited && !st.resync);
+        let ppm = (st.ratio / v.nominal_ratio() - 1.0) * 1e6;
+        assert!((2990.0..=3004.0).contains(&ppm), "{ppm}");
         v.set_ratio(st.ratio);
         assert!((v.ratio() / st.ratio - 1.0).abs() < 3e-6, "{} {}", v.ratio(), st.ratio);
         let before = alloc_probe::count();
@@ -177,6 +204,28 @@ mod tests {
             s.step(&m, &PLAN, f, TrackPos::from_frames(f as i64), BLOCK_FRAMES);
         }
         assert_eq!(alloc_probe::count(), before, "서보는 할당하지 않는다");
+    }
+
+    /// 장치 공백(세대 +1): 4 ms 아래면 ±1000ppm으로 몇 초 안에 돌아오고, 넘으면 다시 맞춘다. 세대가 그대로인 같은 크기의
+    /// 계단(기준 시계 추정)은 ±300ppm으로만 따른다. 세대만 오르고 사상이 그대로면 아무 일도 없다.
+    #[test]
+    fn detected_gap_recovers_fast_but_clock_steps_do_not() {
+        let gap = |ms: f64, g: u32| move |f: u64| EarMap { generation: if f < 48_000 { 0 } else { g }, ..map(if f < 48_000 { 0.0 } else { ms * 1e3 }, 0.0) };
+        let outside = |r: &[(f64, f64, bool)]| r.iter().filter(|x| x.0.abs() > 96.0).count() as f64 * BLOCK_FRAMES as f64 / 48_000.0;
+        let peak = |r: &[(f64, f64, bool)]| r.iter().map(|x| x.1.abs()).fold(0.0, f64::max);
+        let (fast, slow) = (run(20.0, gap(3.9, 1)), run(20.0, gap(3.9, 0)));
+        assert!(outside(&fast) < 2.2 && (peak(&fast) - 1000.0).abs() < 1e-6, "{} {}", outside(&fast), peak(&fast));
+        assert!(outside(&slow) > 6.0 && (peak(&slow) - 300.0).abs() < 1e-6, "{} {}", outside(&slow), peak(&slow));
+        assert!(fast[(10.0 * 48_000.0 / BLOCK_FRAMES as f64) as usize].0.abs() < 12.0, "지나침");
+        assert!(run(5.0, gap(0.0, 7)).iter().all(|x| x.1 == 0.0));
+
+        for (ms, gens, resync) in [(4.1, 1, true), (4.1, 0, false), (19.0, 0, false), (20.1, 0, true)] {
+            let mut s = Servo::new();
+            let x = TrackPos::from_f64(PLAN.track_pos(&map(0.0, 0.0), 0.0));
+            assert!(!s.step(&map(0.0, 0.0), &PLAN, 0, x, BLOCK_FRAMES).resync);
+            let m = EarMap { generation: gens, ..map(ms * 1e3, 0.0) };
+            assert_eq!(s.step(&m, &PLAN, 0, x, BLOCK_FRAMES).resync, resync, "{ms} ms 세대 +{gens}");
+        }
     }
 
     /// 서보 한 걸음의 비용(블록마다 한 번).

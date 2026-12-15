@@ -3,9 +3,9 @@
 //!
 //! 계획은 공통 시간축 위에 있다(설계 2.4절): 워커가 낸 귀 시각 사상(`MapReport`)과 계획(`Transport`)으로 첫 블록의 자리를
 //! 정하고(`try_start` — 시작 전이면 그 프레임, 지났으면 지금 위치에 합류), 블록마다 서보가 비율을 정한다(`produce`, 2.5절 (3)).
-//! - 사상이 없거나 `synced = false`면 시작하지 않고 기다린다. 이미 내던 중이면 마지막 비율로 잇는다(서보·적분을 멈춘다 —
+//! - 사상이 없거나 아직 못 쓰면(`MapReport::ready` — 기준 시계 표본이 모자람 포함) 시작하지 않고 기다린다. 이미 내던 중이면 마지막 비율로 잇는다(서보·적분을 멈춘다 —
 //!   기준 피어가 나가면 서버가 방을 일시정지한다).
-//! - 오차가 20 ms를 넘거나 스레드가 500 ms 넘게 밀렸으면 새 epoch로 지금 위치에 다시 놓는다(다시 맞추기, `resyncs` — 앞서
+//! - 서보가 다시 맞추라고 하거나(오차 20 ms, 장치 공백이면 4 ms) 스레드가 500 ms 넘게 밀렸으면 새 epoch로 지금 위치에 다시 놓는다(다시 맞추기, `resyncs` — 앞서
 //!   채운 양만큼 무음). 시간축의 세대가 오른 것만으로는 다시 맞추지 않는다.
 //!
 //! 시계를 읽지 않는다: 시간은 워커의 사상과 콜백의 재생 프레임으로만 안다(2피어 시뮬레이션이 같은 코드를 가상 시간으로 돈다).
@@ -195,7 +195,7 @@ impl Run {
         if self.plan.is_none() {
             return false;
         }
-        let map = MapReport::read(&self.map, self.ref_tag).filter(|m| m.map.synced);
+        let map = MapReport::read(&self.map, self.ref_tag).filter(MapReport::ready);
         match self.play {
             Some(_) => self.fill(map.as_ref()),
             None => self.try_start(map.as_ref()),
@@ -257,6 +257,7 @@ impl Run {
         if self.play.take().is_some() {
             self.prod.next_epoch();
         }
+        self.ctl.live_seq.store(0, Ordering::Release);
         self.ctl.clear_servo();
     }
 
@@ -293,7 +294,13 @@ impl Run {
                 self.fill(map);
             }
             Placement::Start { .. } | Placement::Stopped | Placement::Unsynced => {}
-            Placement::Ended => self.finish(),
+            // 합류할 자리(앞서 채우는 양 뒤)가 곡 끝을 넘었다. 남은 소리는 못 내지만, 남들이 아직 듣는 동안 `ended`를 알리면 서버가 방을
+            // 멈춰 끝이 잘린다 — 지금 위치도 끝을 넘을 때까지 기다린다(#301 리뷰 L5)
+            Placement::Ended => {
+                if plan.place(&m.map, played, dur) == Placement::Ended {
+                    self.finish();
+                }
+            }
         }
     }
 
@@ -464,5 +471,6 @@ impl Run {
         let ahead = p.next_frame.saturating_sub(self.played()) as i64;
         let x = TrackPos::from_raw(self.vs.position().raw() - self.vs.step_raw() * ahead).floor();
         self.ctl.pos_frames.store(x.clamp(plan.pos_frames as i64, dur.max(plan.pos_frames) as i64) as u64, Ordering::Relaxed);
+        self.ctl.live_seq.store(self.seq, Ordering::Release);
     }
 }

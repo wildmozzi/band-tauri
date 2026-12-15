@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
+use band_dsp::backing::plan::Transport;
 use band_dsp::stats::AtomicF32;
 
 use super::rt::BackingRtShared;
@@ -61,6 +62,8 @@ pub(crate) struct Ctl {
     pub(crate) ended_seq: AtomicU64,
     /// 지금 귀에 닿는 트랙 프레임(스레드가 깰 때마다 갱신). `applied_seq`가 지금 계획일 때만 뜻이 있다.
     pub(crate) pos_frames: AtomicU64,
+    /// 지금 소리를 내는 계획 번호(0 = 안 내는 중 — 시작·동기를 기다리거나 멈춤). `pos_frames`가 들리는 위치인지 가린다.
+    pub(crate) live_seq: AtomicU64,
     /// 다시 맞춘 횟수(곡을 적재한 뒤 누적).
     pub(crate) resyncs: AtomicU64,
     /// 서보 상태(통계): 마지막 블록의 오차(트랙 프레임)와 명목 대비 속도(ppm). 재생 중이 아니면 NaN.
@@ -97,6 +100,7 @@ impl Default for Ctl {
             applied_seq: AtomicU64::new(0),
             ended_seq: AtomicU64::new(0),
             pos_frames: AtomicU64::new(0),
+            live_seq: AtomicU64::new(0),
             resyncs: AtomicU64::new(0),
             err_frames: AtomicF32::new(f32::NAN),
             speed_ppm: AtomicF32::new(f32::NAN),
@@ -209,6 +213,28 @@ impl Ctl {
         let ended = self.ended(&c);
         let pos = if c.playing { self.live_pos().unwrap_or(c.pos) } else { c.pos };
         Some((c, ended, pos))
+    }
+
+    /// 방이 지금 듣는 트랙 위치(조작 값 계산용). 내가 소리를 내고 있으면 그 위치, 시작·합류를 기다리는 중이면 기준 시계로
+    /// 계산한 위치다. 기준 시계를 모르면 None — 계획의 시작 위치를 대신 주면 방 전체가 되감긴다(#301 리뷰 H1).
+    /// `now_us` = 이 엔진의 시계.
+    pub(crate) fn shared_pos(&self, c: &Cmd, now_us: f64) -> Option<u64> {
+        let dur = c.track.as_ref()?.frames;
+        let Some(start_us) = c.start_us.filter(|_| c.playing) else { return Some(c.pos) };
+        if self.ended(c) {
+            return Some(dur);
+        }
+        if self.live_seq.load(Ordering::Acquire) == c.seq {
+            return Some(self.pos_frames.load(Ordering::Relaxed).min(dur));
+        }
+        let plan = Transport { playing: true, pos_frames: c.pos, start_us };
+        let at = match self.map(c).filter(|m| m.map.synced) {
+            // 사상의 기준 프레임은 워커가 낼 때의 재생 프레임이다(5 ms 안쪽)
+            Some(m) => plan.track_pos(&m.map, m.map.f0 as f64),
+            None if c.ref_peer_id.is_none() => c.pos as f64 + (now_us - start_us) * 0.048,
+            None => return None,
+        };
+        Some((at.max(c.pos as f64) as u64).min(dur))
     }
 
     fn rt_raw(&self) -> (u64, u64) {

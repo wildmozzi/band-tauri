@@ -152,15 +152,21 @@ impl Backing {
     /// 조작 값을 계산한다(아무것도 바꾸지 않는다). 조작한 사람이 이 값을 서버로 보내고, 서버가 돌려준 상태를 모두가
     /// `set_transport`로 적용한다.
     /// - 재생: `pos`(없으면 지금 위치, 곡 끝이면 처음)부터 지금 + 1초에.
-    /// - 일시정지: 지금 들리는 위치(`pos`는 보지 않는다).
+    /// - 일시정지: 방이 지금 듣는 위치 — 아직 소리를 못 낸 사람이 눌러도 같다(`pos`는 보지 않는다).
+    /// - 다른 피어를 따르는데 그 시계를 아직 몰라 지금 위치를 알 수 없으면 `backing-unsynced`로 거부한다(일시정지, `pos` 없는 재생).
+    ///   `pos`를 준 재생·이동은 된다.
     /// - 이동: `pos`로. 재생 중이면 지금 + 1초에 이어 재생하고, 멈춰 있으면 멈춘 위치만 옮긴다.
     pub fn plan_transport(&self, track_id: &str, action: BackingAction, pos: Option<u64>, now_us: f64) -> Result<BackingControl, String> {
         self.check_playable()?;
-        let (cmd, ended, at) = self.ctl.progress().ok_or("backing-stale-track: 적재된 곡이 아닙니다")?;
+        let (cmd, ended, _) = self.ctl.progress().ok_or("backing-stale-track: 적재된 곡이 아닙니다")?;
         let track = cmd.track.as_ref().filter(|t| t.id == track_id).ok_or("backing-stale-track: 적재된 곡이 아닙니다")?;
+        let at = || self.ctl.shared_pos(&cmd, now_us).ok_or("backing-unsynced: 기준 연주자의 시계를 아직 몰라 지금 위치를 알 수 없습니다");
         let (playing, pos) = match action {
-            BackingAction::Play => (true, pos.unwrap_or(if at >= track.frames { 0 } else { at })),
-            BackingAction::Pause => (false, at),
+            BackingAction::Play => match pos {
+                Some(p) => (true, p),
+                None => (true, Some(at()?).filter(|p| *p < track.frames).unwrap_or(0)),
+            },
+            BackingAction::Pause => (false, at()?),
             BackingAction::Seek => (cmd.playing && !ended, pos.ok_or("backing-invalid: 이동할 posFrames가 없습니다")?),
         };
         Ok(BackingControl { playing, pos_frames: pos.min(track.frames), start_us: playing.then(|| (now_us + START_LEAD_US).round()) })
@@ -214,7 +220,7 @@ impl Backing {
             ref_peer_id: cmd.ref_peer_id.clone(),
             play_pos_frames: play_pos,
             duration_frames: track.frames,
-            synced: map.is_some_and(|m| m.map.synced),
+            synced: map.is_some_and(|m| m.ready()),
             ref_clock_unsupported: map.is_some_and(|m| m.ref_unsupported),
             sync_error_ms: servo(self.ctl.err_frames.load()).map(|f| f / 48.0),
             speed_ppm: servo(self.ctl.speed_ppm.load()),

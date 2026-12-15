@@ -20,6 +20,11 @@ use band_dsp::stats::AudioCounters;
 /// 발행 간격(µs). 읽는 쪽(`band-backing`)은 10 ms마다 깬다. 사상은 직선이라 조금 오래돼도 값이 틀리지 않는다.
 const PUBLISH_US: f64 = 5_000.0;
 
+/// 기준 피어 시계의 표본이 이만큼 모여야 소리를 시작한다(Ping 500 ms 간격이면 연결 뒤 약 1.8초). 표본 하나의 오프셋 오차는 왕복 두
+/// 방향의 큐잉 차의 절반이라(평균 1 ms 큐잉에서 1.8%가 2 ms를 넘는다) 첫 표본으로 합류하면 첫 소리부터 어긋난다. 넷이면 그 가운데
+/// 왕복이 가장 짧은 것을 고를 수 있다(#301 리뷰 M1, 설계 2.5절 (6)).
+const MIN_REF_SAMPLES: u64 = 4;
+
 pub(super) struct BackingStage {
     rt: BackingSyncRt,
     timeline: DeviceTimeline,
@@ -71,7 +76,7 @@ impl BackingStage {
         let Some(dev) = self.timeline.map() else { return };
         let (tag, ref_peer) = self.rt.reference();
         let site = &stats.lock_sites.peer_clock;
-        let mut ref_unsupported = false;
+        let (mut ref_unsupported, mut settled) = (false, true);
         let reference = match ref_peer {
             None => Some(RefClock::OWN),
             Some(id) => {
@@ -79,13 +84,14 @@ impl BackingStage {
                 let at = wall_us.max(0.0);
                 let est = peer.and_then(|p| p.clock_estimate(at as u64, lock_wait, site));
                 ref_unsupported = est.is_none() && peer.is_some_and(|p| p.clock_unsupported(lock_wait, site));
+                settled = est.is_some_and(|e| e.samples >= MIN_REF_SAMPLES);
                 est.map(|e| RefClock { offset_us: e.offset_us, drift_ppm: e.drift_ppm, at_us: at.floor() })
             }
         };
         // 기준 시계 추정도 ±1000ppm에서 잘린다(`clock.rs`의 `MAX_DRIFT_PPM`)
         let limited = dev.slope_limited || reference.is_some_and(|r| r.drift_ppm.abs() >= MAX_SLOPE_PPM);
         let map = EarMap::compose(&dev, t.out_burst as u32, hidden_us, reference);
-        self.rt.publish(&MapReport { tag, map, limited, ref_unsupported });
+        self.rt.publish(&MapReport { tag, map, limited, ref_unsupported, settled });
         self.published_us = wall_us;
         self.pending = false;
     }
@@ -165,5 +171,36 @@ impl BackingSyncProbe {
     /// `band-backing` 스레드가 한 번 깬다. 돌려주는 값 = 재생 계획이 살아 있는가.
     pub fn feed(&mut self) -> bool {
         self.run.tick()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::backing::sync::RefPlan;
+
+    /// 읽는 순서: 벽시계는 카운터를 **읽은 뒤** 읽는다(#301 리뷰 L3). 벽시계를 읽는 사이 콜백이 하나 더 끝나도 관측은 그 전에 읽은
+    /// 재생 프레임의 것이다 — 순서를 뒤집으면 새 프레임 수에 이른 시각이 붙어 사상의 기준 프레임이 달라진다.
+    #[test]
+    fn wall_clock_is_read_after_the_counters() {
+        let (rt, cell) = BackingSyncRt::new(std::sync::Arc::new(RefPlan::default()));
+        let mut stage = BackingStage::new(rt, 48_000);
+        let c = AudioCounters::default();
+        let callback = || {
+            c.out_cb_begin.fetch_add(1, Ordering::SeqCst);
+            c.out_played_frames.fetch_add(128, Ordering::SeqCst);
+            c.out_cb_end.fetch_add(1, Ordering::SeqCst);
+        };
+        let t = FeedTiming { out_burst: 128, ..Default::default() };
+        callback();
+        stage.service(&c, &WorkerStats::default(), &t, 0.0, None, &mut LockWait::default(), || {
+            callback();
+            10_000.0
+        });
+        let r = MapReport::read(&cell, 1).expect("발행");
+        assert_eq!(r.map.f0, 128, "벽시계를 읽은 뒤의 콜백이 섞였다");
+        // 콜백 도중(begin ≠ end)이면 관측하지 않는다 — 벽시계도 읽지 않는다
+        c.out_cb_begin.fetch_add(1, Ordering::SeqCst);
+        stage.service(&c, &WorkerStats::default(), &t, 0.0, None, &mut LockWait::default(), || panic!("콜백 도중에 관측했다"));
     }
 }
