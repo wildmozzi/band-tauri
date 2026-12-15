@@ -27,6 +27,15 @@ pub mod alloc {
 pub mod engine {
     pub use crate::engine::Engine;
 
+    /// 음원 함께 재생(P2-38): 계약 DTO와 음원 링(무할당 시험이 콜백 쪽 끝을 직접 몬다).
+    pub mod backing {
+        pub mod rt {
+            pub use crate::engine::backing::rt::backing_ring;
+        }
+        pub mod types {
+            pub use crate::engine::backing::types::{BackingState, BackingStemInfo, BackingTransport};
+        }
+    }
     pub mod cpuprof {
         pub use crate::engine::cpuprof::CpuStats;
     }

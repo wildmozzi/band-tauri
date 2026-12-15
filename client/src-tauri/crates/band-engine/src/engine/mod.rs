@@ -4,6 +4,7 @@
 //! 워커 1개, 네트워크 수신/제어 스레드, (구독 시) 믹스 탭 스레드.
 //! `Engine::stop`(또는 drop)은 모든 스레드를 멈추고 join한다.
 
+pub mod backing;
 pub(crate) mod cpuprof;
 pub mod device;
 pub(crate) mod flac;
@@ -104,6 +105,12 @@ pub struct Engine {
     media_settings: Arc<MediaSettings>,
     /// 워커 미디어 명령 큐(추가·제거)와 반환 큐의 제어 평면 쪽 끝(③-a2).
     media_port: MediaPort,
+    /// 음원 함께 재생(P2-38): 저장소·제어(`EngineManager`가 들고 엔진마다 넘긴다)와 이 엔진의 `band-backing` 스레드.
+    /// 장치 레이트가 지원 범위 밖이면 스레드가 없다.
+    backing: Arc<backing::Backing>,
+    backing_feeder: Option<backing::feeder::Feeder>,
+    /// `band-backing` 스레드 CPU 창(`EngineStats.cpu.backingPct`).
+    backing_cpu: Mutex<cpuprof::ThreadCpu>,
 }
 
 impl Engine {
@@ -114,7 +121,7 @@ impl Engine {
         controls: Arc<MixControls>,
         network: Option<(String, NetOptions)>,
     ) -> Result<Engine, String> {
-        Self::start_cancellable(cfg, backend, controls, network, None)
+        Self::start_cancellable(cfg, backend, controls, Arc::new(backing::Backing::default()), network, None)
     }
 
     /// `cancel`이 켜지면 단계 사이(장치 열기 후, STUN 중)에서 일찍 포기한다. 이미 연 장치는 닫고 돌아온다.
@@ -122,6 +129,7 @@ impl Engine {
         cfg: EngineConfig,
         backend: Arc<dyn AudioBackend>,
         controls: Arc<MixControls>,
+        backing: Arc<backing::Backing>,
         network: Option<(String, NetOptions)>,
         cancel: Option<Arc<AtomicBool>>,
     ) -> Result<Engine, String> {
@@ -159,6 +167,9 @@ impl Engine {
         // 녹음 핸드오프(링은 녹음 시작 때 할당해 넘긴다)
         let (rec_rt, rec_ctl) = record::record_port();
         output.attach_record(rec_rt);
+        // 음원 링(P2-38): 여기서 미리 할당·들이고 콜백 쪽 끝을 붙인다. 쓰는 끝은 장치를 연 뒤(레이트를 알고) 스레드에 넘긴다.
+        let (backing_rt, backing_prod) = backing::rt::backing_ring();
+        output.attach_backing(backing_rt);
         let (echo, echo_rt) = measure::echo_port();
         let (media_port, media_port_rt) = media_port();
 
@@ -231,7 +242,12 @@ impl Engine {
                 profile: cfg.jitter_profile(),
             })),
             media_port,
+            backing: backing.clone(),
+            backing_feeder: None,
+            backing_cpu: Mutex::new(cpuprof::ThreadCpu::new(Instant::now(), crate::sys::cpu::tsc_now())),
         };
+        // 음원 스레드(P2-38): 곡이 없으면 잔다. 시작이 뒤에서 실패하면 engine drop(`stop`)이 멈춘다.
+        engine.backing_feeder = backing.attach(backing_prod, counters.clone(), info.out_rate);
         // 48kHz 클릭 파형을 장치 레이트로 읽는 보폭
         metronome.click.step.store(INTERNAL_RATE as f32 / info.out_rate.max(1) as f32);
 
@@ -305,6 +321,11 @@ impl Engine {
 
     pub fn config(&self) -> &EngineConfig {
         &self.cfg
+    }
+
+    /// 음원 함께 재생(P2-38)의 저장소·제어. `EngineManager`가 든 것과 같다(`Engine::start`로 바로 만든 엔진은 자기 것을 갖는다).
+    pub fn backing(&self) -> &Arc<backing::Backing> {
+        &self.backing
     }
 
     pub(crate) fn has_network(&self) -> bool {
@@ -595,6 +616,11 @@ impl Engine {
             log::warn!("엔진 정지: 녹음 마무리를 기다리다 시간 초과");
         }
         self.unsubscribe_mix();
+        // 음원 스레드(P2-38): 멈추고, 재생 중이었으면 그 위치에서 일시정지로 남긴다(곡은 `Backing`에 남는다).
+        if let Some(mut f) = self.backing_feeder.take() {
+            f.stop();
+            self.backing.detach();
+        }
         self.worker_stop.store(true, Ordering::SeqCst);
         if let Some(w) = self.worker.take() {
             if w.join().is_err() {

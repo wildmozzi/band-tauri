@@ -228,7 +228,7 @@ fn doc_fields(doc: &str, name: &str) -> Option<Vec<String>> {
 }
 
 /// 계약 타입 (Rust 구조체, TS interface) 짝. `MarkerTrack`은 TS에서 인라인 타입이라 따로 본다.
-const CONTRACT_PAIRS: [(&str, &str); 34] = [
+const CONTRACT_PAIRS: [(&str, &str); 39] = [
     ("EngineStats", "EngineStats"),
     ("LossShapeStats", "LossShapeStats"),
     ("ResamplerStats", "ResamplerStats"),
@@ -262,6 +262,11 @@ const CONTRACT_PAIRS: [(&str, &str); 34] = [
     ("MetronomeConfig", "MetronomeConfig"),
     ("MetronomePlan", "MetronomePlan"),
     ("MetronomeStats", "MetronomeStats"),
+    ("BackingStemInfo", "BackingStemInfo"),
+    ("BackingTransport", "BackingTransport"),
+    ("BackingPlan", "BackingPlan"),
+    ("BackingInfo", "BackingInfo"),
+    ("BackingStats", "BackingStats"),
     ("MarkerTrack", "RecordMarkerTrackShape"),
 ];
 
@@ -296,7 +301,11 @@ fn contract_types_match_engine_api_and_design_doc() {
             doc_checked += 1;
             let d: BTreeSet<String> = d.into_iter().collect();
             // 발췌가 extends를 쓰면 부모 필드는 발췌에 없다 — 부모의 발췌와 합쳐 본다
-            let d: BTreeSet<String> = if tsn == "MetronomeStats" { d.union(&doc_fields(&doc, "MetronomePlan").unwrap_or_default().into_iter().collect()).cloned().collect() } else { d };
+            let parent = [("MetronomeStats", "MetronomePlan"), ("BackingStats", "BackingPlan")].iter().find(|(c, _)| *c == tsn).map(|(_, p)| *p);
+            let d: BTreeSet<String> = match parent {
+                Some(p) => d.union(&doc_fields(&doc, p).unwrap_or_default().into_iter().collect()).cloned().collect(),
+                None => d,
+            };
             if d != t {
                 problems.push(format!(
                     "문서 interface {tsn}: 문서에만 {:?}, 코드에만 {:?}",
@@ -464,13 +473,13 @@ fn doc_kinds(doc: &str, name: &str) -> Option<Vec<(String, Kind)>> {
 
 /// 계약 감사 2차: 필드의 null·선택 여부.
 /// - 엔진 → 프론트(출력) 타입: Rust `Option` ⇔ TS 타입에 `null`. `?`는 옛 엔진 호환으로 어느 쪽이든 허용한다.
-/// - 프론트 → 엔진(입력) 타입(`EngineConfig`·`RecordOptions`·`MetronomeConfig`·`RelayArgs`): `Option`이 아닌 필드는 TS에서
+/// - 프론트 → 엔진(입력) 타입(`EngineConfig`·`RecordOptions`·`MetronomeConfig`·`RelayArgs`·`BackingStemInfo`·`BackingTransport`): `Option`이 아닌 필드는 TS에서
 ///   `null`일 수 없고(serde가 거부), 기본값(`#[serde(default)]`)도 없으면 빠뜨릴 수 없다(`?` 금지).
 /// - 문서 `interface` 발췌: `| null`은 TS와 같아야 하고, `?`는 입력 타입이면 같아야 한다. 출력 타입은 문서가 엔진 계약(늘 보냄)을
 ///   적고 TS가 옛 엔진 호환으로 `?`를 더 다는 것을 허용한다(EngineStats·PeerStats 등 41필드, 계약 감사 2차 보고).
 #[test]
 fn contract_field_nullability_matches() {
-    const INPUTS: [&str; 4] = ["EngineConfig", "RecordOptions", "MetronomeConfig", "RelayArgs"];
+    const INPUTS: [&str; 6] = ["EngineConfig", "RecordOptions", "MetronomeConfig", "RelayArgs", "BackingStemInfo", "BackingTransport"];
     let srcs = rust_sources();
     let ts = read("client/src/native/engineApi.ts");
     let doc = read("docs/overhaul/native-engine-design.md");

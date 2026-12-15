@@ -6,10 +6,14 @@
 //! 대상: 엔진 패킷 헤더(`packet::Header::parse`)와, 인증을 통과한 **악의적 피어**가 보낼 수 있는 임의 헤더 필드·페이로드를
 //! 받는 지터 버퍼(`insert` → `pop`/`end_burst`, Opus·PCM 디코드·FEC·PLC 포함). 판정: panic 없음, 출력 유한, 끝남.
 //!
-//! 합주실 음원(P2-38)의 Ogg Opus 파서·디코더(다른 연주자가 만든 바이트를 받는다)의 퍼징은 `src/backing/tests.rs`의
-//! `fuzz_ogg_parser_and_decoder`(짧은 판)·`fuzz_ogg_parser_and_decoder_long`(같은 `BAND_FUZZ_LONG`·`BAND_FUZZ_ITERS`)이다.
-//! `backing` 모듈이 아직 크레이트 밖에 공개되지 않아(쓰는 쪽은 E2a) 통합 시험인 이 파일에서 부를 수 없다 — E2a가 공개하면 옮긴다.
+//! 합주실 음원(P2-38)의 Ogg Opus 파서·디코더(`backing::index`·`backing::decoder` — 다른 연주자가 만든 바이트를 받는다):
+//! `fuzz_ogg_parser_and_decoder`(짧은 판)·`fuzz_ogg_parser_and_decoder_long`(같은 `BAND_FUZZ_LONG`·`BAND_FUZZ_ITERS`).
+//! E2a가 모듈을 공개하면서 `src/backing/tests.rs`에서 옮겼다. 엔진이 쓰는 공개 API(`OggOpusStem::parse`·`StemDecoder`)만 부르고,
+//! Ogg 쪽 쓰기·CRC·TOC 길이 규칙은 이 파일에 따로 둔다(구현과 독립된 생성기). 비공개 색인 내용 검사는 `src/backing/tests.rs`의
+//! `random_valid_streams_parse_and_index_agrees`에 남았다.
 
+use band_dsp::backing::decoder::StemDecoder;
+use band_dsp::backing::index::{OggOpusStem, MAX_TRACK_FRAMES};
 use band_dsp::codec::Encoder;
 use band_dsp::config::{CodecKind, HEADER_BYTES, MAX_PAYLOAD_BYTES, TAG_BYTES};
 use band_dsp::jitter::{JitterBuffer, JitterSettings};
@@ -216,4 +220,373 @@ fn jitter_rejects_oversized_payload() {
         b.end_burst(300_000, 300_000, 0.0);
     }
     assert_ne!(jb.stats(), reference.stats(), "상한 그대로의 패킷은 받는다(시험이 거름을 지나는지 확인)");
+}
+
+// ───────────────────────── 합주실 음원: Ogg Opus 파서·디코더 ─────────────────────────
+
+const OGG_SERIAL: u32 = 0x444E_4142;
+const FLAG_CONTINUED: u8 = 0x01;
+const FLAG_BOS: u8 = 0x02;
+const FLAG_EOS: u8 = 0x04;
+const GRANULE_NONE: u64 = u64::MAX;
+/// `OpusHead` 출력 이득 한도(±12 dB, Q7.8).
+const MAX_GAIN_Q8: i16 = 12 * 256;
+/// 디코더 버퍼 상한(설계 2.2절): 120 ms 스테레오 f32 + 가장 긴 패킷(9,000바이트).
+const DECODER_BUFFER_BYTES_MAX: usize = 5760 * 2 * 4 + 9000;
+
+/// Ogg 페이지 CRC(다항식 0x04c11db7, 초기값 0, 반사 없음). CRC 필드(22..26)는 0으로 보고 센다.
+fn ogg_crc(page: &[u8]) -> u32 {
+    let mut crc = 0u32;
+    for (i, &b) in page.iter().enumerate() {
+        let b = if (22..26).contains(&i) { 0 } else { b };
+        crc ^= u32::from(b) << 24;
+        for _ in 0..8 {
+            crc = if crc & 0x8000_0000 != 0 { (crc << 1) ^ 0x04C1_1DB7 } else { crc << 1 };
+        }
+    }
+    crc
+}
+
+/// `bytes[at..]`가 온전한 페이지 모양이면 그 길이.
+fn ogg_page_len(bytes: &[u8], at: usize) -> Option<usize> {
+    let b = bytes.get(at..)?;
+    if b.len() < 27 || &b[..4] != b"OggS" {
+        return None;
+    }
+    let nseg = b[26] as usize;
+    let len = 27 + nseg + b.get(27..27 + nseg)?.iter().map(|&l| l as usize).sum::<usize>();
+    (len <= b.len()).then_some(len)
+}
+
+fn push_lacing(lacing: &mut Vec<u8>, packet_len: usize) {
+    lacing.extend(std::iter::repeat_n(255u8, packet_len / 255));
+    lacing.push((packet_len % 255) as u8);
+}
+
+/// 페이지 하나의 내용(렌더할 때 CRC를 계산한다).
+#[derive(Clone, Debug)]
+struct OggPage {
+    flags: u8,
+    granule: u64,
+    serial: u32,
+    seq: u32,
+    lacing: Vec<u8>,
+    body: Vec<u8>,
+}
+
+impl OggPage {
+    fn of(flags: u8, granule: u64, seq: u32, packet: &[u8]) -> Self {
+        let mut p = OggPage { flags, granule, serial: OGG_SERIAL, seq, lacing: Vec::new(), body: Vec::new() };
+        p.push(packet);
+        p
+    }
+
+    fn push(&mut self, packet: &[u8]) {
+        push_lacing(&mut self.lacing, packet.len());
+        self.body.extend_from_slice(packet);
+    }
+}
+
+fn ogg_render(pages: &[OggPage]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for p in pages {
+        let at = out.len();
+        out.extend_from_slice(b"OggS");
+        out.push(0);
+        out.push(p.flags);
+        out.extend_from_slice(&p.granule.to_le_bytes());
+        out.extend_from_slice(&p.serial.to_le_bytes());
+        out.extend_from_slice(&p.seq.to_le_bytes());
+        out.extend_from_slice(&[0; 4]);
+        out.push(p.lacing.len() as u8);
+        out.extend_from_slice(&p.lacing);
+        out.extend_from_slice(&p.body);
+        let crc = ogg_crc(&out[at..]);
+        out[at + 22..at + 26].copy_from_slice(&crc.to_le_bytes());
+    }
+    out
+}
+
+fn opus_head(channels: u8, pre_skip: u16, gain_q8: i16) -> Vec<u8> {
+    let mut h = b"OpusHead".to_vec();
+    h.push(1);
+    h.push(channels);
+    h.extend_from_slice(&pre_skip.to_le_bytes());
+    h.extend_from_slice(&48_000u32.to_le_bytes());
+    h.extend_from_slice(&gain_q8.to_le_bytes());
+    h.push(0);
+    h
+}
+
+fn opus_tags() -> Vec<u8> {
+    let mut t = b"OpusTags".to_vec();
+    t.extend_from_slice(&4u32.to_le_bytes());
+    t.extend_from_slice(b"band");
+    t.extend_from_slice(&0u32.to_le_bytes());
+    t
+}
+
+/// Opus 패킷이 내는 샘플 수(48 kHz, RFC 6716 3.1절 TOC). 프레임 수 0·120 ms 초과는 `None`.
+fn toc_samples(first: u8, second: Option<u8>) -> Option<u32> {
+    let config = first >> 3;
+    let frame = match config {
+        0..=11 => [480, 960, 1920, 2880][(config & 3) as usize],
+        12..=15 => [480, 960][(config & 1) as usize],
+        _ => [120, 240, 480, 960][(config & 3) as usize],
+    };
+    let count = match first & 3 {
+        0 => 1,
+        1 | 2 => 2,
+        _ => u32::from(second? & 0x3F),
+    };
+    (count > 0 && frame * count <= 5760).then_some(frame * count)
+}
+
+/// 이 TOC의 패킷이 가질 수 있는 가장 긴 바이트 수(설계 2.1절: RFC 6716 코드별 최대와 20 ms당 1,500바이트 중 작은 값).
+fn toc_byte_limit(first: u8, second: Option<u8>) -> Option<usize> {
+    let samples = toc_samples(first, second)? as usize;
+    let rfc = match first & 3 {
+        0 => 1276,
+        1 => 2551,
+        2 => 2553,
+        _ => 1277 * usize::from(second? & 0x3F),
+    };
+    Some(rfc.min(samples * 25 / 16))
+}
+
+/// 패킷들을 쪽에 나눠 담는다. 쪽 k는 세그먼트를 `seg_limits[k % len]`개까지 갖는다(작게 주면 패킷이 쪽을 넘고, 끝나는 패킷이
+/// 없는 쪽은 granule -1). 마지막 쪽은 EOS이고 granule은 자르지 않은 값이다. 돌려주는 값: (쪽들, 마지막 쪽에서 끝나는 패킷 길이 합).
+fn ogg_paginate(head: &[u8], packets: &[Vec<u8>], seg_limits: &[usize]) -> (Vec<OggPage>, u64) {
+    let mut pages = vec![OggPage::of(FLAG_BOS, 0, 0, head), OggPage::of(0, 0, 1, &opus_tags())];
+    // 세그먼트 열: (lacing 값, 조각, 이 세그먼트에서 패킷이 끝나면 그 길이)
+    let mut segs: Vec<(u8, &[u8], Option<u64>)> = Vec::new();
+    for pk in packets {
+        let mut lacing = Vec::new();
+        push_lacing(&mut lacing, pk.len());
+        let mut at = 0;
+        for (i, &l) in lacing.iter().enumerate() {
+            let piece = &pk[at..at + l as usize];
+            at += l as usize;
+            segs.push((l, piece, (i + 1 == lacing.len()).then(|| u64::from(toc_samples(pk[0], pk.get(1).copied()).expect("TOC")))));
+        }
+    }
+    let (mut cum, mut continued, mut last_sum, mut i) = (0u64, false, 0, 0);
+    while i < segs.len() {
+        let limit = seg_limits[(pages.len() - 2) % seg_limits.len()].clamp(1, 255);
+        let chunk = &segs[i..(i + limit).min(segs.len())];
+        i += chunk.len();
+        let ended: u64 = chunk.iter().filter_map(|s| s.2).sum();
+        cum += ended;
+        let mut p = OggPage {
+            flags: if continued { FLAG_CONTINUED } else { 0 },
+            granule: if chunk.iter().any(|s| s.2.is_some()) { cum } else { GRANULE_NONE },
+            serial: OGG_SERIAL,
+            seq: pages.len() as u32,
+            lacing: chunk.iter().map(|s| s.0).collect(),
+            body: chunk.iter().flat_map(|s| s.1.iter().copied()).collect(),
+        };
+        continued = chunk.last().unwrap().2.is_none();
+        if i == segs.len() {
+            p.flags |= FLAG_EOS;
+            last_sum = ended;
+        }
+        pages.push(p);
+    }
+    (pages, last_sum)
+}
+
+/// 아무 바이트나 넣어도: panic 없음, 끝남. 통과한 것은 끝까지 디코드·seek해도 유한한 샘플이 곡 길이만큼 나온다. 통과했으면 true.
+fn ogg_check_any(data: &[u8], rng: &mut StdRng) -> bool {
+    let stem = match OggOpusStem::parse(std::sync::Arc::from(data), MAX_TRACK_FRAMES) {
+        Ok(s) => std::sync::Arc::new(s),
+        Err(e) => {
+            assert!(!e.code().is_empty() && !e.verdict().is_empty());
+            return false;
+        }
+    };
+    assert!((1..=MAX_TRACK_FRAMES).contains(&stem.frames()));
+    assert!(stem.memory_bytes() >= data.len());
+    let targets: Vec<u64> = (0..4).map(|_| rng.gen_range(0..=stem.frames())).collect();
+    let mut d = StemDecoder::new(stem.clone()).unwrap();
+    assert!(d.memory_bytes() <= DECODER_BUFFER_BYTES_MAX);
+    let mut buf = vec![0f32; 2 * 4000];
+    let mut total = 0u64;
+    loop {
+        let n = d.read(&mut buf);
+        assert!(buf[..n * 2].iter().all(|s| s.is_finite()));
+        total += n as u64;
+        if n < 4000 {
+            break;
+        }
+    }
+    assert_eq!(total, stem.frames());
+    assert_eq!(d.position(), stem.frames());
+    for t in targets {
+        d.seek(t);
+        assert_eq!(d.position(), t);
+        let n = d.read(&mut buf);
+        assert_eq!(n as u64, (stem.frames() - t).min(4000));
+        assert!(buf[..n * 2].iter().all(|s| s.is_finite()));
+    }
+    true
+}
+
+/// 무작위로 만든 **올바른** 스트림(패킷 길이·TOC·쪽 나누기·pre-skip·끝 자르기 무작위).
+fn ogg_random_valid(rng: &mut StdRng) -> Vec<OggPage> {
+    let n = rng.gen_range(1..40);
+    let packets: Vec<Vec<u8>> = (0..n)
+        .map(|_| {
+            let len = match rng.gen_range(0..10) {
+                0 => rng.gen_range(1..4),
+                1 => 255 * rng.gen_range(1..4),
+                2 => rng.gen_range(600..3000),
+                _ => rng.gen_range(2..300),
+            };
+            let mut p: Vec<u8> = (0..len).map(|_| rng.gen()).collect();
+            p[0] |= 0x80; // CELT 전용(config 16~31)
+            // 코드 3이면 프레임 수를 1 이상·120 ms 이하로 맞춘다.
+            if p[0] & 3 == 3 {
+                if p.len() < 2 {
+                    p.push(0);
+                }
+                let frame = toc_samples(p[0] & !3, None).unwrap();
+                p[1] = (p[1] & 0xC0) | rng.gen_range(1..=(5760 / frame).min(48)) as u8;
+            }
+            // 바이트 한도 안으로 자른다(긴 패킷은 한도에 딱 맞게 된다).
+            p.truncate(toc_byte_limit(p[0], p.get(1).copied()).unwrap());
+            p
+        })
+        .collect();
+    let limits: Vec<usize> = (0..rng.gen_range(1..5)).map(|_| if rng.gen_bool(0.5) { rng.gen_range(1..6) } else { rng.gen_range(1..256) }).collect();
+    let channels = rng.gen_range(1..=2);
+    let (mut pages, last_sum) = ogg_paginate(&opus_head(channels, 0, 0), &packets, &limits);
+    let last = pages.last_mut().unwrap();
+    last.granule -= rng.gen_range(0..last_sum);
+    // pre-skip은 마지막 granule 미만(곡 길이 ≥ 1 — 끝 자르기가 마지막 쪽 합보다 작으므로 마지막 granule ≥ 1)
+    let pre_skip = if rng.gen_bool(0.5) { 312 } else { rng.gen::<u16>() }.min((last.granule - 1).min(u64::from(u16::MAX)) as u16);
+    pages[0] = OggPage::of(FLAG_BOS, 0, 0, &opus_head(channels, pre_skip, rng.gen_range(-MAX_GAIN_Q8..=MAX_GAIN_Q8)));
+    pages
+}
+
+fn ogg_mutate_pages(pages: &mut Vec<OggPage>, rng: &mut StdRng) {
+    let i = rng.gen_range(0..pages.len());
+    match rng.gen_range(0..12) {
+        0 => pages[i].granule = pages[i].granule.wrapping_add(rng.gen_range(1..2000)),
+        1 => pages[i].granule = if rng.gen_bool(0.5) { GRANULE_NONE } else { rng.gen() },
+        2 => pages[i].flags ^= 1 << rng.gen_range(0..3),
+        3 => {
+            pages.remove(i);
+        }
+        4 => {
+            let p = pages[i].clone();
+            pages.insert(rng.gen_range(0..=pages.len()), p);
+        }
+        5 => {
+            let j = rng.gen_range(0..pages.len());
+            pages.swap(i, j);
+        }
+        6 => pages[i].serial ^= 1,
+        7 if !pages[i].body.is_empty() => {
+            let k = rng.gen_range(0..pages[i].body.len());
+            pages[i].body[k] = rng.gen();
+        }
+        8 if !pages[i].lacing.is_empty() => {
+            // 세그먼트 표를 바꾸고 본문 길이를 맞춘다(패킷 경계가 달라진다).
+            let k = rng.gen_range(0..pages[i].lacing.len());
+            pages[i].lacing[k] = rng.gen();
+            let need: usize = pages[i].lacing.iter().map(|&l| l as usize).sum();
+            pages[i].body.resize(need, 0xFC);
+        }
+        9 => pages[i].push(&[rng.gen(), rng.gen()]),
+        10 if pages[i].lacing.len() < 255 => {
+            pages[i].lacing.push(255);
+            pages[i].body.extend_from_slice(&[0xFC; 255]);
+        }
+        _ => pages[i].granule = pages[i].granule.wrapping_sub(rng.gen_range(1..2000)),
+    }
+}
+
+fn ogg_mutate_bytes(bytes: &mut Vec<u8>, rng: &mut StdRng) {
+    if bytes.is_empty() {
+        return;
+    }
+    match rng.gen_range(0..5) {
+        0 => {
+            let i = rng.gen_range(0..bytes.len());
+            bytes[i] ^= 1 << rng.gen_range(0..8);
+        }
+        1 => bytes.truncate(rng.gen_range(0..bytes.len())),
+        2 => bytes.extend((0..rng.gen_range(1..40)).map(|_| rng.gen::<u8>())),
+        3 => {
+            let i = rng.gen_range(0..bytes.len());
+            bytes.insert(i, rng.gen());
+        }
+        _ => {
+            let i = rng.gen_range(0..bytes.len());
+            bytes.remove(i);
+        }
+    }
+    // 절반은 CRC를 다시 맞춰 파서 안쪽까지 들어가게 한다.
+    if rng.gen_bool(0.5) {
+        let mut at = 0;
+        while let Some(len) = ogg_page_len(bytes, at) {
+            let crc = ogg_crc(&bytes[at..at + len]);
+            bytes[at + 22..at + 26].copy_from_slice(&crc.to_le_bytes());
+            at += len;
+        }
+    }
+}
+
+fn ogg_fuzz(seed: u64, n: usize) {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let (mut valid, mut accepted_mutants, mut rejected) = (0usize, 0usize, 0usize);
+    for i in 0..n {
+        let pages = ogg_random_valid(&mut rng);
+        if i % 4 == 0 {
+            assert!(ogg_check_any(&ogg_render(&pages), &mut rng), "seed {seed:#x} 반복 {i}: 올바른 스트림을 거부");
+            valid += 1;
+            continue;
+        }
+        let mut pages = pages;
+        for _ in 0..rng.gen_range(0..3) {
+            ogg_mutate_pages(&mut pages, &mut rng);
+            if pages.is_empty() {
+                break;
+            }
+        }
+        let mut bytes = ogg_render(&pages);
+        for _ in 0..rng.gen_range(0..3) {
+            ogg_mutate_bytes(&mut bytes, &mut rng);
+        }
+        if rng.gen_range(0..20) == 0 {
+            bytes = (0..rng.gen_range(0..600)).map(|_| rng.gen()).collect();
+            if rng.gen_bool(0.5) && bytes.len() >= 4 {
+                bytes[..4].copy_from_slice(b"OggS");
+            }
+        }
+        if ogg_check_any(&bytes, &mut rng) {
+            accepted_mutants += 1;
+        } else {
+            rejected += 1;
+        }
+    }
+    assert!(valid > 0 && rejected > n / 4, "seed {seed:#x}: 생성기가 치우쳤다(올바름 {valid}, 변이 통과 {accepted_mutants}, 거부 {rejected})");
+}
+
+#[test]
+fn fuzz_ogg_parser_and_decoder() {
+    for s in 0..4u64 {
+        ogg_fuzz(0x0660_0000 + s, iters(1500));
+    }
+}
+
+#[test]
+#[ignore = "긴 퍼징: BAND_FUZZ_LONG=1 cargo test -p band-dsp --release --test fuzz_parsers -- --ignored"]
+fn fuzz_ogg_parser_and_decoder_long() {
+    if !long_enabled("fuzz_ogg_parser_and_decoder_long") {
+        return;
+    }
+    for s in 0..16u64 {
+        ogg_fuzz(0x0660_1000 + s, iters(200_000));
+    }
 }

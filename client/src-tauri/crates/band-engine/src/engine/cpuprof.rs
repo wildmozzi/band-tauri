@@ -29,6 +29,9 @@ pub(crate) const WINDOW: Duration = crate::net::txlat::WINDOW;
 pub struct CpuStats {
     /// 워커 스레드 CPU(%, 코어 1개 = 100, 스레드 사이클 / TSC). Windows x64가 아니거나 워커가 없거나 첫 창 전이면 null.
     pub worker_pct: Option<f32>,
+    /// 음원 스레드(`band-backing`, P2-38) CPU(%, 코어 1개 = 100 — `workerPct`와 같은 방식). 스레드가 없거나(장치 레이트 미지원)
+    /// Windows x64가 아니거나 첫 창 전이면 null. 곡이 없으면 0에 가깝다.
+    pub backing_pct: Option<f32>,
     /// RT 콜백(입력+출력) 실행시간 합 / 창 벽시계(%, 코어 1개 = 100).
     pub callback_load_pct: f32,
     /// 출력 콜백 1회 실행시간 중앙값·99백분위·최대(µs).
@@ -97,6 +100,7 @@ impl CpuSampler {
         let total = d.iter().sum::<u64>().max(1) as f32;
         self.last = CpuStats {
             worker_pct,
+            backing_pct: None,
             callback_load_pct: rt.load_pct,
             callback_p50_us: rt.out_p50_us,
             callback_p99_us: rt.out_p99_us,
@@ -112,6 +116,34 @@ impl CpuSampler {
             worker_fine_nap_pct: d[1] as f32 * 100.0 / total,
             worker_spin_pct: d[2] as f32 * 100.0 / total,
         };
+        self.last
+    }
+}
+
+/// 스레드 하나의 CPU% 창(`CpuSampler`의 워커 CPU와 같은 방식 — 스레드 사이클 증분 / TSC 증분). 음원 스레드용(P2-38).
+#[derive(Debug)]
+pub(crate) struct ThreadCpu {
+    at: Instant,
+    tsc: Option<u64>,
+    cycles: Option<u64>,
+    last: Option<f32>,
+}
+
+impl ThreadCpu {
+    /// `now`·`tsc` = 스레드 생성 전(사이클 기준 0).
+    pub(crate) fn new(now: Instant, tsc: Option<u64>) -> Self {
+        Self { at: now, tsc, cycles: Some(0), last: None }
+    }
+
+    /// 창(`WINDOW`)이 지났으면 회전해 새 값을, 아니면 직전 값을 돌려준다.
+    pub(crate) fn sample(&mut self, now: Instant, tsc: Option<u64>, cycles: Option<u64>) -> Option<f32> {
+        if now.saturating_duration_since(self.at) < WINDOW {
+            return self.last;
+        }
+        self.last = cycle_pct(cycles, self.cycles, tsc, self.tsc);
+        self.at = now;
+        self.tsc = tsc;
+        self.cycles = cycles;
         self.last
     }
 }

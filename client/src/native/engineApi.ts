@@ -169,6 +169,8 @@ export interface SendQueueStats {
 export interface CpuStats {
   /** 워커 스레드 CPU(%, 스레드 사이클 / TSC). 앱 전체 CPU 아님. Windows x64가 아니거나 첫 창 전이면 null */
   workerPct: number | null
+  /** 음원 스레드(`band-backing`, P2-38) CPU(%, 같은 방식). 스레드가 없거나 첫 창 전이면 null, 옛 엔진이면 없음 */
+  backingPct?: number | null
   callbackLoadPct: number
   callbackP50Us: number
   callbackP99Us: number
@@ -430,6 +432,64 @@ export interface EngineStats {
   cpu?: CpuStats
   /** 합주 녹음 상태(P2-4). 녹음 중이 아니면 null, 옛 엔진이면 없음 */
   recording?: RecordStats | null
+  /** 음원 함께 재생 상태(P2-38). 곡이 없으면 null, 옛 엔진이면 없음. 엔진이 꺼져 있어도 적재된 곡이 있으면 나온다 */
+  backing?: BackingStats | null
+}
+
+// ── 음원 함께 재생(P2-38, 설계 1.6절) ──
+
+/** 스템 이름(고정 목록). 분리 전 원곡은 `mix` */
+export type BackingStemName = 'vocals' | 'drums' | 'bass' | 'piano' | 'guitar' | 'other' | 'mix'
+
+/** `engine_backing_begin`에 넘기는 스템 하나: 이름과 파일 크기(바이트) */
+export interface BackingStemInfo {
+  name: BackingStemName
+  bytes: number
+}
+
+/** 적용할 계획. `posFrames` = 트랙 프레임(48 kHz). `startUs`·`refPeerId`는 공통 시간축(E2b)용 — 지금 엔진은 받기만 하고 쓰지 않는다 */
+export interface BackingTransport {
+  playing: boolean
+  posFrames: number
+  startUs?: number | null
+  refPeerId?: string | null
+}
+
+/** 엔진이 적용한 계획 */
+export interface BackingPlan {
+  playing: boolean
+  posFrames: number
+  startUs: number | null
+  refPeerId: string | null
+}
+
+/** `engine_backing_commit` 결과 */
+export interface BackingInfo {
+  trackId: string
+  /** 적재한 스템 이름(고정 목록 순서) */
+  stems: string[]
+  /** 곡 길이(48 kHz 프레임) = 가장 긴 스템 */
+  durationFrames: number
+  /** 압축 파일 + 색인 + 디코더 버퍼(바이트) */
+  memoryBytes: number
+}
+
+/** `EngineStats.backing`. `posFrames`는 지금 들리는 위치(재생 중이면 나아간다) */
+export interface BackingStats extends BackingPlan {
+  trackId: string
+  state: 'ready' | 'playing' | 'paused' | 'ended'
+  durationFrames: number
+  /** 재생할 수 있다(엔진이 돌고 장치 레이트가 지원 범위). 공통 시간축 동기 여부는 E2b부터 */
+  synced: boolean
+  syncErrorMs: number | null
+  speedPpm: number | null
+  speedLimited: number
+  resyncs: number
+  /** 링이 비어 무음을 낸 프레임 누적(엔진 시작부터) */
+  underrunFrames: number
+  /** 제때 못 넣어 버린 프레임 누적 */
+  lateFrames: number
+  memoryBytes: number
 }
 
 /** 녹음 파일 형식: WAV 24비트 정수 PCM(기본) | WAV 32비트 float | FLAC 24비트 무손실(P2-4a, `.flac`) */
@@ -659,11 +719,12 @@ export function isNativeApp(): boolean {
   }
 }
 
-async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+async function invoke<T>(cmd: string, args?: Record<string, unknown> | Uint8Array, options?: { headers: Record<string, string> }): Promise<T> {
   if (!isNativeApp()) {
     throw new Error(`네이티브 엔진은 데스크톱 앱에서만 사용할 수 있습니다 (${cmd})`)
   }
-  return tauriInvoke<T>(cmd, args)
+  // `Uint8Array`는 raw 본문으로 간다(JSON·base64 없음 — 음원 스템·PCM 조각). 머리글은 raw 본문 커맨드만 쓴다
+  return options ? tauriInvoke<T>(cmd, args, options) : tauriInvoke<T>(cmd, args)
 }
 
 /** invoke 에러(Rust `Result<T, String>`의 Err)를 사람이 읽을 문자열로 */
@@ -886,6 +947,63 @@ export function engineRecordPickFolder(): Promise<RecordFolderPick | null> {
 /** 녹음 시작(P2-4): 저장 폴더 아래 세션 폴더에 트랙별 WAV(내 입력, 피어별, 선택: 믹스) */
 export function engineRecordStart(options?: RecordOptions): Promise<RecordStats> {
   return invoke<RecordStats>('engine_record_start', { options: options ?? null })
+}
+
+// ── 음원 함께 재생(P2-38) ──
+
+/** 음원 적재 시작(이전 곡·진행 중 적재는 버린다). 엔진이 꺼져 있어도 된다. 한도를 넘으면 에러 */
+export function engineBackingBegin(trackId: string, stems: BackingStemInfo[], durationFrames: number): Promise<null> {
+  return invoke<null>('engine_backing_begin', { trackId, stems, durationFrames })
+}
+
+/** 스템 하나(Ogg Opus 파일 바이트)를 raw 본문으로 넘긴다. `trackId`는 ASCII */
+export function engineBackingLoadStem(trackId: string, stem: BackingStemName, bytes: Uint8Array): Promise<null> {
+  return invoke<null>('engine_backing_load_stem', bytes, { headers: { trackId, stem } })
+}
+
+/** 색인·검증. 실패하면 적재분을 버리고 에러(`backing-…` 코드로 시작) */
+export function engineBackingCommit(trackId: string): Promise<BackingInfo> {
+  return invoke<BackingInfo>('engine_backing_commit', { trackId })
+}
+
+/** 재생을 멈추고 곡을 내린다 */
+export function engineBackingUnload(): Promise<null> {
+  return invoke<null>('engine_backing_unload')
+}
+
+/** 계획 적용(재생·정지·이동). 지금 계획과 같으면 아무것도 하지 않는다. 실행 중인 엔진에서만 */
+export function engineSetBackingTransport(trackId: string, transport: BackingTransport): Promise<BackingPlan> {
+  return invoke<BackingPlan>('engine_set_backing_transport', { trackId, transport })
+}
+
+/** 트랙 켜기/끄기(방 공통 값을 그대로 적용). 적지 않은 트랙은 그대로 */
+export function engineSetBackingStems(trackId: string, on: Partial<Record<BackingStemName, boolean>>): Promise<null> {
+  return invoke<null>('engine_set_backing_stems', { trackId, on })
+}
+
+/** 음원 전체 음량(0..4)·뮤트·트랙별 음량(0..4). 내 장치 출력에만, 엔진 재시작 간 유지 */
+export function engineSetBackingGain(gain: number, muted: boolean, stems?: Partial<Record<BackingStemName, number>>): Promise<null> {
+  return invoke<null>('engine_set_backing_gain', { gain, muted, stems: stems ?? null })
+}
+
+/** 올릴 파일 변환 시작: 48 kHz 2채널 PCM → Ogg Opus. `totalFrames`가 10분 30초를 넘으면 에러. 엔진이 꺼져 있어도 된다 */
+export function engineBackingEncodeBegin(totalFrames: number): Promise<null> {
+  return invoke<null>('engine_backing_encode_begin', { channels: 2, totalFrames })
+}
+
+/** PCM 조각(f32 LE 인터리브 2채널)을 raw 본문으로 넘긴다. 인코딩이 끝난 뒤 누적 프레임 수를 돌려준다 */
+export function engineBackingEncodePush(pcm: Uint8Array): Promise<{ frames: number }> {
+  return invoke<{ frames: number }>('engine_backing_encode_push', pcm)
+}
+
+/** 변환 끝: Ogg Opus 파일 바이트 */
+export async function engineBackingEncodeFinish(): Promise<Uint8Array> {
+  return new Uint8Array(await invoke<ArrayBuffer>('engine_backing_encode_finish'))
+}
+
+/** 변환 취소 */
+export function engineBackingEncodeCancel(): Promise<null> {
+  return invoke<null>('engine_backing_encode_cancel')
 }
 
 /** 녹음 중 피어 트랙 이름 추가(peerId → 표시 이름). 녹음 중에 들어온 연주자도 닉네임 트랙이 된다 */

@@ -14,7 +14,7 @@ const BITRATE: i32 = 160_000;
 /// 인코더 출력 버퍼(libopus 권장 4000바이트). 20 ms 프레임 하나라 실제 패킷은 1,276바이트를 넘지 않는다.
 const MAX_PACKET: usize = 4000;
 
-pub(crate) struct OggOpusEncoder {
+pub struct OggOpusEncoder {
     enc: opus::Encoder,
     writer: OggOpusWriter,
     /// 아직 프레임 하나가 안 된 입력(2채널 인터리브, 최대 `FRAME`).
@@ -29,7 +29,7 @@ pub(crate) struct OggOpusEncoder {
 
 impl OggOpusEncoder {
     /// `total_frames` = 곡 길이(48 kHz 프레임, 1 이상 — 길이 0은 검사기(`index`)도 거부한다). `serial`은 Ogg 스트림 번호(아무 값).
-    pub(crate) fn new(total_frames: u64, serial: u32) -> Result<Self, String> {
+    pub fn new(total_frames: u64, serial: u32) -> Result<Self, String> {
         if total_frames == 0 {
             return Err("빈 음원".into());
         }
@@ -54,7 +54,7 @@ impl OggOpusEncoder {
     }
 
     /// PCM 조각(2채널 인터리브). `total_frames`를 넘거나 길이가 홀수면 거부한다. 받은 프레임 수를 돌려준다.
-    pub(crate) fn push(&mut self, pcm: &[f32]) -> Result<usize, String> {
+    pub fn push(&mut self, pcm: &[f32]) -> Result<usize, String> {
         if !pcm.len().is_multiple_of(2) {
             return Err("PCM 길이가 2채널 프레임 단위가 아님".into());
         }
@@ -84,7 +84,7 @@ impl OggOpusEncoder {
     }
 
     /// 남은 입력을 0으로 채워 마저 인코딩하고 파일 바이트를 돌려준다. 알린 길이만큼 받지 못했으면 거부한다.
-    pub(crate) fn finish(mut self) -> Result<Vec<u8>, String> {
+    pub fn finish(mut self) -> Result<Vec<u8>, String> {
         if self.pushed != self.total_frames {
             return Err("알린 길이보다 PCM이 적음".into());
         }

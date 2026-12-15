@@ -1,11 +1,12 @@
 # 합주실 음원 함께 재생 — 설계 (P2-38)
 
-작성: 2026-12-14, 기준 `origin/develop`(ee41f159). **상태: 설계 — 미구현.** 코드는 한 줄도 바뀌지 않았다.
-계약(커맨드·시그널링·RT 규칙)의 요약은 [native-engine-design.md](native-engine-design.md) 1.6절·4절·5절에 "설계 — 미구현"으로 적었다. 둘이 다르면 구현 PR에서 계약 문서를 맞춘다.
+작성: 2026-12-14, 기준 `origin/develop`(ee41f159). **상태: 엔진 E1a·E1b·E2a 구현(고정 위치 재생까지), 나머지(공통 시간축·서보 E2b, 서버 S1, 프런트 C1~)는 설계.**
+계약(커맨드·시그널링·RT 규칙)의 요약은 [native-engine-design.md](native-engine-design.md) 1.6절·4절·5절에 있다(구현된 커맨드는 4절 표, 나머지는 "미구현" 표시). 둘이 다르면 구현 PR에서 계약 문서를 맞춘다.
 구현 현황: **E1b**(가변 비율 리샘플러·기울기 보정 시간축·계획 계산, `band-dsp/src/backing`)는 구현됐다 — 정해진 세부와 측정값은 2.5절 (5). 엔진은 아직 쓰지 않는다. PR #297 리뷰 반영(2026-12-15): 시간축 추정기의 구간별 기울기 맞춤·뜀 감지 기준·문턱(기울기를 얻은 뒤 0.4 ms)·이른 관측 처리, 리샘플러 최악 잔차 문구.
 개정(2026-12-14, PR #295 리뷰 반영): 올린 파일 변환을 앱에서 하는 안을 권고하고 서버 변환 강화안을 같이 적음(1.5절), 속도 보정을 음원 전용 가변 비율 리샘플러 + 기울기 보정 시간축으로 다시 설계(2.5절), 조작은 서버가 돌려준 상태로만 적용(3.2절), 저장 키에 환경 접두사(1.3절), 마이크로 새는 소리의 한계 명시(2.6절). 재개정(같은 날, 재리뷰 반영): 웹뷰 디코드 전 길이·크기 확인과 2채널 강제·메모리 정점 0.5 GB(1.5절 A-1), granule과 패킷 길이 합 일치 검사(1.5절 A-5·2.1절), 비율 한도(2.5절 (3)), 인코더 구성(A-3), 추정기·커널 폭 제약(2.5절), E1을 E1a·E1b로 나눔(7절). 이 문서의 수치 가운데 "어림"·"재지 않음"이라고 적은 것은 측정값이 아니다.
 E1a 구현 반영(2026-12-15): **granule 규칙 정정**(1.5절 A-3·2.1절 — granule은 pre-skip을 더한 값이 아니라 끝난 패킷 길이 합이다. RFC 7845 4절·ffmpeg 실측), **pre-roll 80 → 240 ms**(2.1절, 실측), 검사 규칙 세부와 공용 fixture 경로(`fixtures/backing-ogg/`), 디코더 출력 2채널 고정, `backing` 모듈은 E2a 전까지 비공개(2.8절).
 PR #298 리뷰 반영(2026-12-15, 코디네이터 결정 — S1 착수 전에 고정): **패킷 바이트 한도**(RFC 6716 최대와 20 ms당 1,500바이트 가운데 작은 값), **출력 이득 ±12 dB**, **길이 0 거부**(2.1절·1.5절 A-5), 디코더 버퍼를 `memoryBytes`에 포함(2.1절·2.2절), seek 비용 문장 정정(2.1절), SILK·하이브리드 패킷의 seek 오차 실측(2.1절 — 한도 밖) → **CELT 전용만 받는다**(TOC config 16~31, 사유 `opus-mode` — 2.1절·1.5절 A-5), 인코더는 제약 VBR(1.5절 A-3), fixture 통과 23개·거부 79개.
+E2a 구현 반영(2026-12-15): `band-engine/src/engine/backing/`(저장소·`band-backing` 스레드·링·콜백 섞기·인코딩 스레드)와 커맨드 11개, `EngineStats.backing`·`cpu.backingPct`. **계획은 고정 위치**("`posFrames`부터 지금 재생")이고 공통 시간축·서보·`engine_plan_backing_transport`는 E2b다. 코드가 정한 세부와 측정값은 2.9절, 파일 배치는 2.8절. `backing` 모듈 공개(엔진이 쓰는 항목만 `pub`), Ogg 변이 퍼징은 `band-dsp/tests/fuzz_parsers.rs`로 옮겼다.
 
 사용자 결정(BACKLOG P2-38 ③, 2026-12-02)은 고정이다: 조작은 연주자 누구나, 한 번에 한 곡, 재생·정지·위치·트랙 켜기/끄기·템포·음정은 공통, 트랙별 음량만 각자, 템포·음정은 기기마다 미리 변환, 관람자에게 안 들림, 녹음에 안 들어감, 한 곡 50 MB·10분, 교체하거나 방이 끝나면 서버에서 삭제(음원분리 기록 곡은 복사 없이).
 
@@ -194,7 +195,8 @@ PR #298 리뷰 반영(2026-12-15, 코디네이터 결정 — S1 착수 전에 �
 
 - 엔진 쪽 한도: 스템 ≤ 6개, 스템당 ≤ 24 MB, 합계 ≤ 100 MB, 길이 ≤ 10분 30초. 넘으면 커밋 거부(서버 한도가 뚫려도 엔진이 막는다).
 - 내려받는 동안 프론트에 잠깐 같은 바이트가 한 번 더 있다(스템 단위로 넘기고 버린다).
-- 디코드 비용: Opus 스테레오 디코드는 스트림당 1코어의 약 0.3~0.5%로 본다(6개 ≈ 3% 이하). **추정이고 재지 않았다** — E2에서 `EngineStats.cpu`에 스레드 항목을 더해 잰다. GOAL 2절 CPU ≤ 15%에 포함된다.
+- 디코드 비용: Opus 스테레오 디코드는 스트림당 1코어의 약 0.3~0.5%로 봤다(6개 ≈ 3% 이하, 추정). **E2a 실측**(`EngineStats.cpu.backingPct`, 릴리스, 6스템 재생 — 디코드 + 섞기 + 리샘플 합): 1코어의 3.5~6.3%(2.9절). GOAL 2절 CPU ≤ 15%에 포함된다.
+- E2a는 "스템별 디코드 앞서 읽기(1초)" 버퍼를 두지 않는다(필요한 만큼만 디코드해 바로 섞는다 — 스레드에 1,024프레임 조각 버퍼 하나). 음원 링은 장치 레이트 96,000프레임 고정(0.77 MB, 48 kHz에서 2초·192 kHz에서 0.5초 — 앞서 채우는 최대 250 ms보다 크다). 그래서 실제 합계는 표보다 약 2 MB 작다.
 
 ### 2.3 스레드와 데이터 경로
 
@@ -294,7 +296,7 @@ PR #298 리뷰 반영(2026-12-15, 코디네이터 결정 — S1 착수 전에 �
 
 **(5) E1b 구현 결과(2026-12-15) — `band-dsp/src/backing/{varispeed, timeline, plan}.rs`**
 
-코드가 정한 세부와 측정값이다. 엔진은 아직 이 모듈을 쓰지 않는다(E2a부터) — 그래서 지금은 비공개 모듈(`mod backing`, 항목 `pub(crate)`)이고, E2a가 쓰는 항목만 `pub`으로 올린다(공개 표면 래칫).
+코드가 정한 세부와 측정값이다. E2a부터 엔진이 `varispeed`를 쓴다(비율 1.0 고정, 2.9절) — 그 항목만 `pub`이고 `timeline`·`plan`은 엔진 미연결(E2b)이라 `pub(crate)`다(공개 표면 래칫).
 
 *리샘플러(`Varispeed`)*
 - 커널 `h(t) = c·sinc(c·t)·kaiser(t/W)`, `c = min(1, 장치 레이트/48000)`, `W = 32/c`, **Kaiser β = 9.0**, 반폭 `H = ⌈W⌉`(48 kHz 이상 32 → 64탭, 44.1 kHz 35 → 70탭). 512 위상 + 선형 보간, 위상마다 DC 이득 1로 정규화. 스테레오 고정.
@@ -394,9 +396,44 @@ CPU(`cpu_bench`, 스테레오 10초, 256프레임 블록, 릴리스 프로필 = 
 | `band-engine/src/engine/worker/backing_stage.rs` | 시간축 발행(메트로놈 단계 옆) |
 | `manager.rs`, `src/commands.rs` | 저장소 소유, 커맨드 어댑터 |
 
+E2a가 만든 것(`band-engine/src/engine/backing/`): `types.rs`(계약 DTO·한도 — 순수, 어댑터가 쓴다), `store.rs`(적재 begin → load → commit, 검증·`memoryBytes`), `ctl.rs`(커맨드 ↔ 스레드 공유 상태: 계획·트랙 켜기/끄기·음량·진행), `feeder.rs`(`band-backing` 스레드), `rt.rs`(링 2개와 콜백 쪽 끝 `BackingRt::render` — RT), `encode.rs`(올리기 변환 스레드 `band-backing-encode`), `mod.rs`(`Backing` — 위를 묶은 창구, `EngineManager`가 `Arc`로 갖고 엔진마다 넘긴다). 위 표에 없던 `types`·`ctl`·`encode`가 더해졌다. `worker/backing_stage.rs`는 E2b다.
+
 구현 PR에서 [engine-architecture.md](engine-architecture.md)의 파일·스레드·공유 상태 표를 같이 갱신한다.
 
-E1a가 만든 것: `band-dsp/src/backing/{ogg, index, decoder, encoder}.rs`(+ `tests.rs`). 디코더의 "생성 뒤 무할당"은 E1b의 `alloc_probe`(시험 바이너리 전역 계수 할당자)로 `seek`·`read` 구간에서 센다(`decoder_seek_and_read_do_not_allocate` — Rust 할당만, libopus의 C `malloc`은 범위 밖). `encoder.rs`(1.5절 A-3의 Opus 인코더 + Ogg 쓰기 묶음)는 위 표에 없던 파일이다 — 앱 인코더로 만든 fixture(5절)에 필요해 E1a에 넣었고 E2a의 `band-backing-encode` 스레드가 그대로 쓴다. 검사 규칙의 상수는 `ogg.rs`(`is_celt_only`·`packet_byte_limit`·`MAX_PACKET_BYTES`)와 `index.rs`(`MAX_GAIN_Q8`·`MAX_TRACK_FRAMES`)에 있고, E2a는 `memoryBytes`를 `OggOpusStem::memory_bytes` + `StemDecoder::memory_bytes`의 합으로 낸다. **`backing` 모듈은 E2a 전까지 비공개(`mod backing`, 항목 `pub(crate)`)다**: `band-dsp`의 공개 표면은 크레이트 밖에서 쓰는 것만 허용되는데(`dsp_public_surface_is_used_outside`·`public_surface_is_fixed_and_used_outside`) 쓰는 쪽이 E2a라서다. E2a가 쓰는 항목을 `pub`으로 올리고 `backing/mod.rs`의 `allow(dead_code)`를 지우고 표면 목록을 다시 쓴다.
+E1a가 만든 것: `band-dsp/src/backing/{ogg, index, decoder, encoder}.rs`(+ `tests.rs`). 디코더의 "생성 뒤 무할당"은 E1b의 `alloc_probe`(시험 바이너리 전역 계수 할당자)로 `seek`·`read` 구간에서 센다(`decoder_seek_and_read_do_not_allocate` — Rust 할당만, libopus의 C `malloc`은 범위 밖). `encoder.rs`(1.5절 A-3의 Opus 인코더 + Ogg 쓰기 묶음)는 위 표에 없던 파일이다 — 앱 인코더로 만든 fixture(5절)에 필요해 E1a에 넣었고 E2a의 `band-backing-encode` 스레드가 그대로 쓴다. 검사 규칙의 상수는 `ogg.rs`(`is_celt_only`·`packet_byte_limit`·`MAX_PACKET_BYTES`)와 `index.rs`(`MAX_GAIN_Q8`·`MAX_TRACK_FRAMES`)에 있고, E2a는 `memoryBytes`를 `OggOpusStem::memory_bytes` + `StemDecoder::memory_bytes`의 합으로 낸다. **`backing` 모듈은 E2a 전까지 비공개(`mod backing`, 항목 `pub(crate)`)다**: `band-dsp`의 공개 표면은 크레이트 밖에서 쓰는 것만 허용되는데(`dsp_public_surface_is_used_outside`·`public_surface_is_fixed_and_used_outside`) 쓰는 쪽이 E2a라서다. E2a가 그렇게 했다: 엔진이 쓰는 항목(`index`·`decoder`·`encoder`·`varispeed`)을 `pub`으로 올리고 `backing/mod.rs`의 모듈 전체 `allow(dead_code)`를 지웠다(E2b가 쓸 `plan`·`timeline`에만 남김). 표면 목록(`tests/surface/*.txt`)을 다시 썼고, Ogg 변이 퍼징은 `tests/fuzz_parsers.rs`로 옮겼다.
+
+### 2.9 E2a가 정한 것과 측정값
+
+**E2a의 범위**: 한 엔진 안에서 곡을 싣고 틀고 멈추고 옮긴다. 두 엔진의 소리를 맞추는 것(공통 시간축·서보)은 없다.
+
+- **계획(고정 위치)**: `engine_set_backing_transport({ playing: true, posFrames })` = "`posFrames`부터 지금 재생". 스레드가 새 epoch를 열고 첫 블록의 시작 프레임을 `out_played_frames + 앞서 채우는 양`으로 놓는다(그 프레임에 트랙 위치 `posFrames`가 난다 — 장치 프레임 단위로 정확). 그 뒤 위치는 리샘플러가 센 값이다(비율 = 명목 `48000 / 장치 레이트` 고정). `startUs`·`refPeerId`는 받기만 한다. **E2b 이음매**: 시작 자리(`Run::start`)와 블록마다의 비율(`Run::produce`)이 `plan::Transport`·서보가 들어갈 자리다.
+- **같은 계획 다시 적용**: `(곡, playing, posFrames)`가 지금 계획과 같으면 아무것도 하지 않는다. 재생 중 `playing: true, posFrames: X`를 다시 받으면 처음 받은 것과 같은 계획이라 건너뛰지 않는다(위치가 그사이 나아갔어도).
+- **곡 끝**: 마지막 블록의 끝 프레임을 장치가 지나면 스레드가 `ended`로 바꾼다(계획 `playing = false`, 위치 = 곡 길이). 곡 길이 = 가장 긴 스템(짧은 스템은 무음으로 이어진다).
+- **엔진 정지·재시작**: 저장소·트랙 켜기/끄기·음량은 `EngineManager`에 남는다. 재생 중이었으면 그 위치에서 `paused`가 된다(E2b부터는 계획대로 다시 합류). 링과 스레드는 엔진마다 새로 만든다.
+- **장치 레이트**: 리샘플러 지원 범위(44.1~192 kHz) 밖이면 스레드를 만들지 않고 재생을 `backing-unsupported-device`로 거부한다(적재는 된다, `synced: false`).
+- **앞서 채우기**: 100 ms에서 시작, 언더런이 늘 때마다 +20 ms(최대 250 ms), 10초 무사고면 한 단계씩 되돌린다. 스레드는 재생 중 10 ms, 쉬는 동안 200 ms마다 깬다(커맨드가 `unpark`로 바로 깨운다).
+- **다시 맞추기(E2a)**: 스레드가 500 ms 넘게 밀리면(시스템 정지 등) 같은 시작 기준선 위의 지금 자리로 건너뛴다(`resyncs`, 새 epoch).
+- **언더런 판정**: 스레드가 "이 프레임 앞까지는 소리가 이어진다"(`live_until`, 원자값)를 알린다 — 재생 중이면 무한, 곡 끝 블록을 넣기 전에 그 끝 프레임, 멈추면 0. 콜백은 그 앞에서 링이 비었을 때만 `underrunFrames`를 센다(멈춘 뒤·곡 끝 뒤의 빈 링은 세지 않는다).
+- **꺼진 트랙**: 디코드하지 않는다(5 ms 램프로 내린 뒤 쉼). 다시 켜면 지금 위치로 seek해 이어진다(pre-roll 240 ms 디코드 한 번).
+- **`durationFrames`(begin)**: 한도 검사에만 쓴다. 곡 길이는 커밋 때 잰 값이고 둘이 달라도 거부하지 않는다(서버가 적은 길이와 파일이 다를 때 재생을 막을 이유가 없다 — 열린 질문, C1에서 정한다).
+- **인코딩**: `band-backing-encode` 스레드(Windows `THREAD_PRIORITY_BELOW_NORMAL`)가 0.1초 조각마다 양보(`yield_now`)하며 인코딩한다. `push`는 그 조각을 다 인코딩한 뒤 돌아온다(앱이 다음 조각을 보내는 속도가 인코더 속도로 묶인다).
+- **오류 코드**: `backing-invalid`(요청 모양), `backing-too-large`(크기 한도 — 설계에 없던 이름), `backing-too-long`, `backing-unsupported-format`, `backing-unsupported-device`, `backing-stale-track`. 메시지는 `코드: 설명` 꼴이고 형식 오류는 `backing-unsupported-format: <스템> (<검사기 사유>)`.
+
+**측정**(2026-12-15, 개발 PC 릴리스 빌드, 가짜 장치 2엔진 루프백 — `tests/backing.rs`의 `#[ignore]` 시험, 녹음 켬/끔 비교(`tests/record.rs`)와 같은 ABBA 6쌍 × 2초, 기상 지터 1 ms):
+
+| 조건 | 끔: 버퍼 지연 중앙값 / 은닉 / xrun | 켬: 버퍼 지연 중앙값 / 은닉 / xrun |
+|---|---|---|
+| 음원 6스템 재생, buf 128 / 2.5 ms | 6.01 ms / 0 (0.00%) / 0 | 5.99 ms / 0 (0.00%) / 1 |
+| 음원 6스템 재생, buf 256 / 5 ms | 8.53 ms / 0 (0.00%) / 0 | 8.52 ms / 0 (0.00%) / 0 |
+| 올릴 파일 인코딩 중, buf 128 / 2.5 ms | 6.00 ms / 0 (0.00%) / 0 | 6.11 ms / 0 (0.00%) / 1 |
+| 올릴 파일 인코딩 중, buf 256 / 5 ms | 8.59 ms / 0 (0.00%) / 0 | 8.48 ms / 0 (0.00%) / 0 |
+
+- xrun 1은 12개 창 가운데 한 창에서 한 번이다(가짜 장치의 기상 지터 — 판정 규칙은 "생긴 창 수가 끔보다 2개 넘게 많지 않음"). 음원 쪽: 언더런 0프레임, 늦음 0프레임, 다시 맞춤 0, 앞서 채우기 100 ms 그대로.
+- **음원 스레드 CPU**(`cpu.backingPct`, 6스템 재생): 1코어의 3.4~6.7%(48 kHz 3.5~5.1%, 44.1 kHz 3.8~6.0%, 96 kHz 3.6~6.3%). 곡이 없으면 0에 가깝다.
+- **인코딩 속도**: 실시간의 52배(10분 곡 약 12초) — 낮은 우선순위·조각마다 양보한 채.
+- **메모리**(10분 × 6스템, 스템당 12.2 MB): `memoryBytes` 73,600,158(70.2 MB = 압축본 73.0 MB + 색인 + 디코더 버퍼 0.3 MB). 적재(검증·색인) 0.2초. 시험 프로세스 전체 작업 집합은 재생 중 93~96 MB(시험이 든 스템 사본 12 MB와 엔진 기본분 포함).
+- 출력 콜백 p99(6스템 재생 중, 단독 엔진): 7.5~10.5 µs.
+- **재지 않은 것**: 실장비(WASAPI·ASIO)에서의 수치, 웹뷰·GPU 부하가 걸린 상태의 언더런, 디버그 빌드의 스레드 CPU(E1b 측정으로는 리샘플만 약 30%).
 
 ## 3. 시그널링
 

@@ -17,7 +17,7 @@
 | 5 | **B 제어 평면** | 엔진 수명(시작·정지·세대), 측정·녹음·메트로놈 지휘, 통계 조립, 진단 | 커맨드, `band-diag`, 측정, `band-audio`(장치 소유) |
 | 4 | **C 워커 파이프라인**(준RT 데이터 평면) | 입력 → 리샘플 → 인코드 → 송신, 지터 → 디코드·은닉 → 소스 링 공급, 로컬 모니터, 메트로놈 박 예약, 에코 프로브 | `band-worker` |
 | 3 | **D 네트워크** | UDP 소켓, 피어 테이블·홀펀칭, 릴레이, STUN, QoS | `band-net-recv`, `band-net-ctrl`, `band-stun-dns` |
-| 2 | **E 장치 I/O·RT** | 장치 열기·스트림 스레드, RT 콜백(입력 → 링, 소스 링 → 믹스 → 출력), 녹음 RT 링, 메트로놈 클릭 | RT 콜백, `band-wasapi*`, `band-record` |
+| 2 | **E 장치 I/O·RT** | 장치 열기·스트림 스레드, RT 콜백(입력 → 링, 소스 링 → 믹스 → 출력), 녹음 RT 링, 메트로놈 클릭, 음원 함께 재생(`engine/backing`, P2-38) | RT 콜백, `band-wasapi*`, `band-record`, `band-backing` |
 | 1 | 알고리즘·상태 | 스레드·소켓 없는 로직과 자료구조: 코덱, 리샘플러, 지터 버퍼, 믹서 함수, 코덱 전환 정책, 시계 추정, 암호, 통계 카운터, 히스토그램 칸, 가명화 | (부르는 쪽 스레드) |
 | 0 | 공용 기초(플랫폼 호출 포함) | 설정·상수(`config`), 패킷 형식(`packet`), 스레드 우선순위 결과 슬롯(`engine::prio_slot`), OS 호출(`sys::{prio, cpu, time}` — MMCSS·타이머 해상도·스레드 시간·벽시계) | — |
 
@@ -43,6 +43,7 @@
 출력  (RT 출력 콜백) 소스 링들 → 게인·팬(원자값) → 마스터·soft clip → 장치 ─┬→ 믹스 탭 링 → band-mix-tap → 관람자 브릿지
                                                                      ├→ 녹음 링(소스별) → band-record → 파일
                                                                      └→ 메트로놈 클릭(장치 출력에만)
+                                                                        음원(P2-38): band-backing(디코드·섞기·리샘플) → 음원 링 → RT 출력(장치 출력에만, 탭·녹음 제외)
 제어  커맨드 → manager → Engine → 원자값(게인·뮤트·모니터·루프백 보정) / 메트로놈 계획(Mutex + 세대, 워커는 `try_lock` 복사, ②b-6b) / 에코 프로브 큐(소유 이전, ②b-5) / net API
 통계  RT·워커·net 원자값 + 피어별 미디어 통계 스냅샷·메트로놈 상태(seqlock, 워커 발행) → Engine::stats()가 EngineStats로 조립 → 커맨드·band-diag
 ```
@@ -61,6 +62,8 @@
 | `band-worker` | `engine/mod.rs` | 엔진 워커, 엔진 수명 | MMCSS Pro Audio(준RT) | `worker_stop` 원자값, join |
 | `band-mix-tap` | `engine/mod.rs` | 믹스 탭 구독 동안 | 기본 | stop 원자값, join(탭 링 소비자를 돌려받음) |
 | `band-record` | `record.rs` | 녹음 중 | 기본 | 핸드오프 닫기, join |
+| `band-backing` | `engine/backing/feeder.rs` | 음원 디코드 → 섞기 → 리샘플 → 음원 링(P2-38), 엔진 수명(장치 레이트가 44.1~192 kHz일 때). 재생 중 10 ms, 쉬는 동안 200 ms 주기 | 기본 | stop 원자값 + `unpark`, join(`Engine::stop`에서 워커보다 먼저) |
+| `band-backing-encode` | `engine/backing/encode.rs` | 올릴 파일 변환(PCM → Ogg Opus), 변환 하나 동안. 엔진과 무관(`EngineManager`의 `Backing` 소유) | 낮음(`THREAD_PRIORITY_BELOW_NORMAL`) | 채널 닫기(취소·끝), join |
 | 녹음 마무리 | `record.rs` | 정지 뒤 파일 마무리 | 기본 | 끝나면 join |
 | `band-net-recv` | `net/recv_loop.rs`(시작·정지는 `net/mod.rs`) | 수신·복호·지터 삽입, net 수명 | MMCSS Pro Audio(준RT) | stop 원자값 + 자기 주소로 빈 데이터그램, join |
 | `band-net-ctrl` | `net/control_loop.rs`(시작·정지는 `net/mod.rs`) | 홀펀칭·Ping·타임아웃·DSCP·송신 지연 창, net 수명 | 기본 | stop 원자값, join |
@@ -81,6 +84,8 @@
 | 게인·팬·모니터·마스터 | 워커, 커맨드(`MixControls`) | RT 출력 | `AtomicF32` | RT는 읽기만 |
 | 레벨·xrun·재생 프레임·콜백 시작/끝·실행시간 | RT | 워커, 통계 | `AudioCounters` 원자값 | 워커는 콜백 시작=끝일 때만 링 점유량과 짝지음 |
 | 믹스 탭·녹음 샘플 | RT 출력 | `band-mix-tap`, `band-record` | SPSC 링 | 느리면 RT가 버리고 센다 |
+| 음원 블록(머리 `{epoch, start, frames}` + 샘플, `engine/backing/rt.rs`) | `band-backing` | RT 출력(`BackingRt::render`) | SPSC 링 2개(엔진 시작 때 할당·미리 들임) + 원자값(현재 epoch, `live_until`, 언더런·늦음 누적) | 쓰는 쪽은 샘플 먼저·머리 나중. 가득 차면 쓰는 쪽이 기다린다(버리지 않음). 콜백은 옛 epoch 블록을 한 번에 버린다 |
+| 음원 계획·트랙 켜기/끄기·음량(`engine/backing/ctl.rs`) | 커맨드 스레드 | `band-backing` | `Mutex<Cmd>`(계획·곡 `Arc`) + 세대 원자값(스레드는 세대가 바뀔 때만 락) + 원자값 배열(켜기/끄기·음량) | RT는 읽지 않는다. 전체 음량·뮤트는 `MixControls` 원자값(RT가 읽음) |
 | 피어별 수신 큐(`net::media_link`) | net 수신(`MediaTx::push`, `Peer` 안 무경쟁 `Mutex`) | 워커(`PeerMedia::ingest`) | SPSC 링 128 × 1,192B(사전할당) | 가득 차면 새 패킷을 버리고 `rx_dropped`로 센다(③-a3) |
 | 피어별 `JitterBuffer` | 워커만(`PeerMedia` 안, `insert`·`pop`·`end_burst`·`restart`·`set_profile`) | 워커만 | 단독 소유(락 없음) | 생성·해제는 제어 평면(명령·반환 큐). 공급 리샘플러도 같은 `PeerMedia`에 실려 오가며 워커가 슬롯을 준 동안만 `PeerFeed`가 쥔다(⑧ 후속). `tests/architecture.rs`가 `Mutex<JitterBuffer>`를 막는다(③-a3) |
 | 피어 미디어 명령: 추가·제거(`MediaCmd`)와 반환 | 커맨드(`add/remove_peer`) / 워커(반환) | 워커 / 커맨드·통계(`reclaim`) | SPSC 링 용량 16(생산자는 `Mutex<HeapProd>`, 제어 평면끼리만) | 소유 이전(`PeerMedia`). 해제는 제어 평면에서(③-a2) |
@@ -186,7 +191,7 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 
 컴파일러가 순환을 막는 유일한 방법은 크레이트 분리다. 마지막 단계 ⑩으로 한다(9절: `band-dsp` · `band-engine` · 앱 3개). 그 전까지는 이 테스트가 막는다.
 
-**`band-dsp`(⑩-1)**: `client/src-tauri/Cargo.toml`이 워크스페이스 루트이자 앱 패키지이고, 멤버 `crates/band-dsp`가 결정적 코어다 — `config`, `prio_slot`, `codec`, `resample`, `jitter`, `relay_codec`, `mixer`, `peer_media`, `stats`, `rt_timing`, `histo`, `packet`, `clock`, `media_link`, `types`(⑩-0의 dsp 예정 노드 15개). P2-38 E1a에서 `backing`(합주실 음원: Ogg·색인·디코더·인코더, E2a 전까지 비공개 모듈)이 더해졌다. 경로는 평평하다(`band_dsp::jitter`, `band_dsp::packet`) — `engine`·`net`이 옛 경로로 다시 내보내지 않는다. 기준은 계층 번호가 아니라 성질이다(스레드를 만들지 않고, 소켓·파일·장치·OS API를 부르지 않고, 벽시계를 읽지 않는다 — `engine-stage5-10-scope.md` 제안 3). 의존은 `opus`·`rubato`·`ringbuf`·`serde`·`log`뿐이다.
+**`band-dsp`(⑩-1)**: `client/src-tauri/Cargo.toml`이 워크스페이스 루트이자 앱 패키지이고, 멤버 `crates/band-dsp`가 결정적 코어다 — `config`, `prio_slot`, `codec`, `resample`, `jitter`, `relay_codec`, `mixer`, `peer_media`, `stats`, `rt_timing`, `histo`, `packet`, `clock`, `media_link`, `types`(⑩-0의 dsp 예정 노드 15개). P2-38 E1a에서 `backing`(합주실 음원: Ogg·색인·디코더·인코더)이 더해졌고 E2a에서 공개됐다(`pub mod backing` — 엔진이 쓰는 `index`·`decoder`·`encoder`·`varispeed` 항목만 `pub`, `ogg`·`plan`·`timeline`은 `pub(crate)`). 경로는 평평하다(`band_dsp::jitter`, `band_dsp::packet`) — `engine`·`net`이 옛 경로로 다시 내보내지 않는다. 기준은 계층 번호가 아니라 성질이다(스레드를 만들지 않고, 소켓·파일·장치·OS API를 부르지 않고, 벽시계를 읽지 않는다 — `engine-stage5-10-scope.md` 제안 3). 의존은 `opus`·`rubato`·`ringbuf`·`serde`·`log`뿐이다.
 
 `tests/architecture.rs`는 파서 하나로 두 소스(`src`, `crates/band-dsp/src`)를 각자의 노드 표(`NODES`, `DSP_NODES` — 이름이 `band_dsp::`로 시작)로 본다. 앱 쪽의 `band_dsp::…` 경로는 그 노드로 가는 간선이라 계층과 `FORBIDDEN`("net은 `band_dsp::{jitter, mixer, peer_media}`를 쓰지 않는다")이 크레이트 경계를 넘어서도 선다. 반대 방향(`band-dsp` → 앱)과 `band-dsp`가 쓸 수 있는 외부 크레이트는 **컴파일러가 막는다** — 그래서 ⑩-0의 닫힘 검사(`dsp_planned_nodes_are_closed`)와 소스의 외부 크레이트 검사(`dsp_planned_nodes_use_only_dsp_crates`)는 없애고, `band-dsp/Cargo.toml`의 의존 목록을 고정하는 검사(`dsp_crate_uses_only_dsp_deps`)로 바꿨다. 시험 전용 표면은 `band-dsp`의 `test-support` 피처(`band-engine`의 `test-support`가 켠다 — ⑩-1에서는 앱) 뒤에 있고 `DSP_TEST_SUPPORT`로 고정한다(`dsp_test_support_items_are_listed` — 하위 파일의 `impl` 블록 안까지). 컴파일러가 막지 않는 std(스레드 생성·파일·소켓·`Instant::now`·`SystemTime`)는 `dsp_crate_has_no_thread_io_or_clock`이 막는다(예외: `SeqCell::read`의 `yield_now`). `sys::*`·`net::crypto`·`diag::mask`·`wav`·`flac`·`engine::media_port`·`net::txlat`은 `DSP_EXCLUDED`라 `band-dsp`에 같은 이름의 노드가 생기면 실패한다. 워커는 `engine::media_port`(제어 쪽 끝)를 쓰지 않는다(⑨b-2부터 계층 5라 계층 규칙이 막는다 — 전에는 `FORBIDDEN`). 두 크레이트의 공개 표면은 항목 단위 목록(`tests/surface/*.txt`)으로 고정한다(`public_surface_is_fixed_and_used_outside`, ⑨b-2 — `engine-stage5-10-scope.md` 6.3절). 하네스 분리는 ⑩-3이다.
 
@@ -225,7 +230,8 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 | `engine/wasapi/{mod, format, enumerate, stream, probe}.rs` | 자체 WASAPI(이벤트 구동 독점, IAudioClient3): 형식·24비트 변환·오류 분류(`format`), COM 보조·열거(`enumerate`), 스트림·이벤트 루프·엔진용 열기·기본 장치 감시(`stream`, RT 포함), 스모크 프로브(`probe`). `mod.rs`는 옛 경로 `engine::wasapi::…`를 `pub use`로 유지 | WASAPI |
 | `engine/rt.rs` | RT 콜백(입력 → 링, 소스 링 → 믹스 → 출력) | RT 믹스 |
 | `crates/band-dsp/src/resample.rs` | 장치 레이트 ↔ 48kHz | 리샘플 |
-| `crates/band-dsp/src/backing/{varispeed, timeline, plan}.rs` | 음원 함께 재생(P2-38 E1b, 엔진 미연결 — 비공개 모듈): 가변 비율 리샘플러(위치를 직접 세는 sinc 다상 보간), 기울기 보정 장치 시간축, 귀 시각 사상·계획 → 트랙 위치 계산 | 음원 속도 보정·시간축·시작 자리 규칙(backing-track-design 2.4·2.5절) |
+| `crates/band-engine/src/engine/backing/{mod, types, store, ctl, feeder, rt, encode}.rs` | 음원 함께 재생(P2-38 E2a, [backing-track-design.md](backing-track-design.md) 2.8·2.9절): `Backing`(창구 — `EngineManager`가 `Arc`로 갖고 엔진마다 넘긴다), 계약 DTO·한도(`types`, 순수), 적재·검증 저장소(`store`), 커맨드 ↔ 스레드 공유 상태(`ctl`), `band-backing` 스레드(`feeder`), 음원 링과 콜백 쪽 끝(`rt` — `BackingRt::render`만 RT), 올리기 변환 스레드(`encode`) | 음원 재생 경로·링 규약·커맨드(계약 1.6절·4절) |
+| `crates/band-dsp/src/backing/{varispeed, timeline, plan}.rs` | 음원 함께 재생(P2-38 E1b — `varispeed`는 E2a가 쓴다, `timeline`·`plan`은 엔진 미연결(E2b)): 가변 비율 리샘플러(위치를 직접 세는 sinc 다상 보간), 기울기 보정 장치 시간축, 귀 시각 사상·계획 → 트랙 위치 계산 | 음원 속도 보정·시간축·시작 자리 규칙(backing-track-design 2.4·2.5절) |
 | `crates/band-dsp/src/codec.rs` | Opus / PCM16 | 코덱 |
 | `crates/band-dsp/src/relay_codec.rs` | PCM16 설정의 피어별 Opus 자동 전환 정책(릴레이 부하·손실 피드백) | 전환 정책 |
 | `crates/band-dsp/src/jitter/mod.rs` | `JitterBuffer` 상태·수명·공개 API, 패킷 삽입(슬롯 링) | 버퍼 API·슬롯 형식 |
@@ -253,7 +259,7 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 | `sys/alloc.rs` | 시험 바이너리의 계수 할당자(`cfg(any(test, feature = "test-support"))`, `testing::alloc`으로 다시 내보냄. 단위 테스트 바이너리와 하네스 `sim`이 글로벌 할당자로 건다): 표시 구간 안의 할당·해제를 스레드별로 센다 — 워커 루프가 시험 구성에서 반복 하나 전체를 구간으로 감싸고(`engine/tests.rs`가 0을 단언), 하네스가 워커 단계의 할당·해제 0을 단언(⑧ 후속). 워커(계층 4)가 쓰므로 계층 0 | 워커 무할당 증거 |
 | `crates/band-dsp/src/mixer.rs` | 피어 gain/mute/pan, 모니터, 마스터, soft clip | 믹스 |
 | `crates/band-dsp/src/{stats, rt_timing, histo, prio_slot}.rs`, `engine/report.rs` | RT·워커 원자 통계 카운터·seqlock 칸, RT 콜백 타이밍, 지연 히스토그램 칸 함수, 스레드 우선순위 결과 슬롯 / 보고 DTO(`EngineStats`)와 `stats()` 조립 | 통계 계약 |
-| `crates/band-dsp/src/backing/{ogg, index, decoder, encoder}.rs` | 합주실 음원(P2-38 E1a, [backing-track-design.md](backing-track-design.md) 1.5절 A·2.1절): Ogg 페이지 읽기·쓰기·CRC·Opus TOC 길이(`ogg`), 스템 검증(granule 일치 검사)·색인(`index`), 스템 디코더·seek(`decoder`, 생성 뒤 무할당), 올리기 인코더(`encoder`). **아직 쓰는 곳이 없어 비공개 모듈**(`mod backing`)이다 — E2a(`engine/backing`)가 공개한다. 시험(`backing/tests.rs`)은 서버와 같이 쓰는 fixture `fixtures/backing-ogg/`를 읽고 Ogg 파서 퍼징을 포함한다 | 음원 파일 형식·검사 규칙(서버 검사기·fixture와 같이 바뀐다) |
+| `crates/band-dsp/src/backing/{ogg, index, decoder, encoder}.rs` | 합주실 음원(P2-38 E1a, [backing-track-design.md](backing-track-design.md) 1.5절 A·2.1절): Ogg 페이지 읽기·쓰기·CRC·Opus TOC 길이(`ogg`), 스템 검증(granule 일치 검사)·색인(`index`), 스템 디코더·seek(`decoder`, 생성 뒤 무할당), 올리기 인코더(`encoder`). 쓰는 곳은 `engine/backing`(E2a)이다. 시험(`backing/tests.rs`)은 서버와 같이 쓰는 fixture `fixtures/backing-ogg/`를 읽고, Ogg 파서·디코더 변이 퍼징은 `tests/fuzz_parsers.rs`에 있다(공개 API) | 음원 파일 형식·검사 규칙(서버 검사기·fixture와 같이 바뀐다) |
 | `crates/band-dsp/src/peer_media.rs`, `crates/band-dsp/src/media_link.rs`, `crates/band-dsp/src/types.rs` | 피어 미디어 상태(워커 소유)·명령 링 생성 / 수신 큐(net → 워커) / 경로·릴레이 공용 타입·상수 | 미디어 소유, 수신 큐 |
 | `engine/measure/{mod, analysis, loopback, echo}.rs` | 지연 측정: 신호 처리·분석·판정(`analysis`), 하드웨어 루프백 작업(`loopback`), 에코 프로브·측정 스레드 ↔ 워커 큐·작업(`echo`). `mod.rs`는 옛 경로 `engine::measure::…`를 `pub use`로 유지 | 측정 |
 | `engine/metronome/{mod, click, plan, sched}.rs` | 공유 메트로놈: 클릭 생성기(`click`, RT), 계획·검증·상태 DTO(`plan`), 커맨드 ↔ 워커 공유·박 스케줄러(`sched`). `mod.rs`는 옛 경로 `engine::metronome::…`를 `pub use`로 유지 | 메트로놈 |

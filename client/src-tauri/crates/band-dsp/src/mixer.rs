@@ -89,6 +89,9 @@ pub struct MixControls {
     pub click_sound: AtomicU8,
     /// 마디 첫 박(과 /8 묶음 첫 박) 강조(P2-31 ①, 로컬 전용). 끄면 모든 박을 같은 세기로 울린다.
     pub click_accent: AtomicBool,
+    /// 음원 함께 재생(P2-38)의 전체 음량·뮤트(로컬 전용 — 내 장치 출력에만). 출력 콜백이 읽는다.
+    pub backing_gain: AtomicF32,
+    pub backing_muted: AtomicBool,
 }
 
 impl Default for MixControls {
@@ -102,6 +105,8 @@ impl Default for MixControls {
             click_muted: AtomicBool::new(false),
             click_sound: AtomicU8::new(0),
             click_accent: AtomicBool::new(true),
+            backing_gain: AtomicF32::new(1.0),
+            backing_muted: AtomicBool::new(false),
         }
     }
 }

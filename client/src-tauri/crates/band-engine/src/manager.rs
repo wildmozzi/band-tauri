@@ -16,6 +16,8 @@ use parking_lot::Mutex;
 use band_dsp::config::EngineConfig;
 use crate::engine::measure::{EchoReport, LoopbackReport, MeasureVerdict};
 use crate::engine::metronome::{ClickSound, MAX_LOOPBACK_OFFSET_MS, MIN_LOOPBACK_OFFSET_MS};
+use crate::engine::backing::types::{BackingInfo, BackingPlan, BackingStemInfo, BackingTransport};
+use crate::engine::backing::Backing;
 use crate::engine::device::AudioBackend;
 use band_dsp::mixer::{clamp_gain, MixControls};
 use crate::engine::report::{EndedConn, EngineSnapshot, EngineStats};
@@ -84,6 +86,9 @@ pub struct EngineManager {
     loopback_cal: Mutex<Option<(String, f64)>>,
     /// 정지한 합주 엔진의 마지막 연결 이벤트(P1-18). 진단 기록이 `take_ended_conn`으로 가져간다.
     ended_conn: Mutex<Vec<EndedConn>>,
+    /// 음원 함께 재생(P2-38)의 저장소·제어. 엔진을 다시 시작해도(장치 변경·드라이버 리셋) 곡과 트랙별 음량이 남는다 —
+    /// 엔진마다 `band-backing` 스레드와 링을 여기에 붙인다.
+    backing: Arc<Backing>,
 }
 
 /// 측정 진행 표시를 지우는 가드.
@@ -106,6 +111,7 @@ impl EngineManager {
             measure: Mutex::new(None),
             loopback_cal: Mutex::new(None),
             ended_conn: Mutex::new(Vec::new()),
+            backing: Arc::new(Backing::default()),
         }
     }
 
@@ -267,7 +273,7 @@ impl EngineManager {
         }
 
         let network = peer_id.map(|id| (id, self.net_options.clone()));
-        let result = Engine::start_cancellable(config, self.backend.clone(), self.controls.clone(), network, Some(cancel));
+        let result = Engine::start_cancellable(config, self.backend.clone(), self.controls.clone(), self.backing.clone(), network, Some(cancel));
 
         let mut s = self.slot.lock();
         if s.generation != gen {
@@ -451,8 +457,68 @@ impl EngineManager {
     pub fn stats(&self) -> EngineStats {
         match self.slot.lock().phase.engine() {
             Some(e) => e.stats(),
-            None => EngineStats::stopped(),
+            // 엔진이 꺼져 있어도 적재된 곡은 보인다(저장소는 여기 있다)
+            None => EngineStats { backing: self.backing.stats(), ..EngineStats::stopped() },
         }
+    }
+
+    // ── 음원 함께 재생(P2-38, 설계 문서 1.6절·4절) ──
+
+    /// 적재 시작(이전 곡·진행 중 적재는 버린다). 엔진이 꺼져 있어도 된다.
+    pub fn backing_begin(&self, track_id: &str, stems: Vec<BackingStemInfo>, duration_frames: u64) -> Result<(), String> {
+        self.backing.begin(track_id, stems, duration_frames)
+    }
+
+    /// 스템 하나(파일 바이트).
+    pub fn backing_load_stem(&self, track_id: &str, stem: &str, bytes: Vec<u8>) -> Result<(), String> {
+        self.backing.load_stem(track_id, stem, bytes)
+    }
+
+    /// 색인·검증(블로킹 — 스템마다 파일 전체를 훑는다).
+    pub fn backing_commit(&self, track_id: &str) -> Result<BackingInfo, String> {
+        self.backing.commit(track_id)
+    }
+
+    /// 재생을 멈추고 곡을 버린다.
+    pub fn backing_unload(&self) {
+        self.backing.unload();
+    }
+
+    /// 계획 적용. 실행 중인 엔진에서만.
+    pub fn set_backing_transport(&self, track_id: &str, transport: &BackingTransport) -> Result<BackingPlan, String> {
+        self.with_engine(|e| e.backing().set_transport(track_id, transport))
+    }
+
+    /// 트랙 켜기/끄기(방 공통 값).
+    pub fn set_backing_stems(&self, track_id: &str, on: &std::collections::HashMap<String, bool>) -> Result<(), String> {
+        self.backing.set_stems(track_id, on)
+    }
+
+    /// 음원 전체 음량(0..4)·뮤트와 트랙별 음량(0..4). 내 장치 출력에만, 엔진 재시작 간 유지.
+    pub fn set_backing_gain(&self, gain: f32, muted: bool, stems: Option<&std::collections::HashMap<String, f32>>) -> Result<(), String> {
+        if let Some(stems) = stems {
+            self.backing.set_stem_gains(stems)?;
+        }
+        self.controls.backing_gain.store(clamp_gain(gain));
+        self.controls.backing_muted.store(muted, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// 올릴 파일 변환(엔진이 꺼져 있어도 된다). `push`·`finish`는 인코딩이 끝날 때까지 블로킹.
+    pub fn backing_encode_begin(&self, channels: u32, total_frames: u64) -> Result<(), String> {
+        self.backing.encode_begin(channels, total_frames)
+    }
+
+    pub fn backing_encode_push(&self, body: &[u8]) -> Result<u64, String> {
+        self.backing.encode_push(body)
+    }
+
+    pub fn backing_encode_finish(&self) -> Result<Vec<u8>, String> {
+        self.backing.encode_finish()
+    }
+
+    pub fn backing_encode_cancel(&self) {
+        self.backing.encode_cancel();
     }
 }
 

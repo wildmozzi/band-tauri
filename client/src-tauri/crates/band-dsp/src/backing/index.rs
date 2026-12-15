@@ -20,11 +20,11 @@ use super::ogg::{self, PacketCursor, PageError, FLAG_BOS, FLAG_CONTINUED, FLAG_E
 pub(crate) const MAX_GAIN_Q8: i16 = 12 * 256;
 
 /// 엔진이 받는 가장 긴 스템(10분 30초, 설계 2.2절). 서버 한도(10분 + 0.5초)보다 느슨하다 — 서버가 뚫려도 엔진이 막는다.
-pub(crate) const MAX_TRACK_FRAMES: u64 = 630 * 48_000;
+pub const MAX_TRACK_FRAMES: u64 = 630 * 48_000;
 
 /// 거부 사유. `code()`는 fixture 기대 판정 표(`manifest.json`의 `rule`)에 쓰는 고정 문자열이다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OggError {
+pub enum OggError {
     /// 페이지 중간에서 데이터가 끝남(빈 파일 포함).
     Truncated,
     /// 페이지가 `OggS`로 시작하지 않음(Ogg가 아닌 파일 포함).
@@ -82,7 +82,7 @@ pub(crate) enum OggError {
 }
 
 impl OggError {
-    pub(crate) fn code(self) -> &'static str {
+    pub fn code(self) -> &'static str {
         match self {
             OggError::Truncated => "truncated",
             OggError::Capture => "capture",
@@ -115,7 +115,7 @@ impl OggError {
     }
 
     /// 계약의 오류 코드에서 `backing-`을 뗀 것: 길이 초과만 `too-long`, 나머지는 `unsupported-format`.
-    pub(crate) fn verdict(self) -> &'static str {
+    pub fn verdict(self) -> &'static str {
         match self {
             OggError::TooLong => "too-long",
             _ => "unsupported-format",
@@ -146,9 +146,11 @@ pub(crate) struct IndexEntry {
 
 /// 검증을 통과한 스템: 압축 바이트 + 색인.
 #[derive(Debug)]
-pub(crate) struct OggOpusStem {
+pub struct OggOpusStem {
     data: Arc<[u8]>,
     entries: Vec<IndexEntry>,
+    /// 파일의 채널 수(1~2). 디코더는 늘 2채널로 내므로 엔진은 읽지 않는다(시험이 본다).
+    #[allow(dead_code)]
     channels: u8,
     pre_skip: u16,
     /// `OpusHead` 출력 이득(Q7.8 dB).
@@ -161,7 +163,7 @@ pub(crate) struct OggOpusStem {
 
 impl OggOpusStem {
     /// `data`를 끝까지 훑어 검증하고 색인을 만든다. `max_frames`를 넘으면 `TooLong`(엔진은 `MAX_TRACK_FRAMES`).
-    pub(crate) fn parse(data: Arc<[u8]>, max_frames: u64) -> Result<Self, OggError> {
+    pub fn parse(data: Arc<[u8]>, max_frames: u64) -> Result<Self, OggError> {
         let scan = scan(&data, max_frames)?;
         Ok(Self {
             data,
@@ -178,11 +180,13 @@ impl OggOpusStem {
         &self.data
     }
 
+    #[cfg(test)]
     pub(crate) fn entries(&self) -> &[IndexEntry] {
         &self.entries
     }
 
     /// 파일의 채널 수(1~2). 디코더는 늘 2채널로 낸다.
+    #[cfg(test)]
     pub(crate) fn channels(&self) -> u8 {
         self.channels
     }
@@ -195,7 +199,7 @@ impl OggOpusStem {
         self.gain_q8
     }
 
-    pub(crate) fn frames(&self) -> u64 {
+    pub fn frames(&self) -> u64 {
         self.frames
     }
 
@@ -206,7 +210,7 @@ impl OggOpusStem {
     /// 압축 바이트 + 색인이 차지하는 메모리(통계 `memoryBytes`용 — 디코더 쪽 버퍼는 `StemDecoder::memory_bytes`가 센다).
     /// 색인은 보통 압축본의 0.1% 아래지만(쪽이 200 ms~1초) 끝나는 패킷이 하나뿐인 작은 쪽으로 채운 파일에서는 압축본의
     /// 55%까지 커질 수 있다(쪽 최소 29바이트에 색인 한 칸 16바이트) — 그래서 어림이 아니라 실제 크기를 센다.
-    pub(crate) fn memory_bytes(&self) -> usize {
+    pub fn memory_bytes(&self) -> usize {
         self.data.len() + self.entries.capacity() * std::mem::size_of::<IndexEntry>()
     }
 

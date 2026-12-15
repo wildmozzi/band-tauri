@@ -4,8 +4,7 @@
 //! `README.md`). 합성 fixture와 `manifest.json`은 이 파일의 표(`table`)가 만든다. 다시 쓰기:
 //! `BAND_BACKING_FIXTURES_BLESS=1 cargo test -p band-dsp --lib backing::tests::fixtures_match_table`.
 //!
-//! 퍼징 긴 판: `BAND_FUZZ_LONG=1 cargo test -p band-dsp --release --lib backing::tests::fuzz -- --ignored`
-//! (`tests/fuzz_parsers.rs`와 같은 규칙 — 모듈이 아직 비공개라 통합 시험에서 부를 수 없다).
+//! 파서·디코더 변이 퍼징은 `tests/fuzz_parsers.rs`(`fuzz_ogg_parser_and_decoder`, 공개 API)에 있다(E2a에서 옮김).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1317,55 +1316,7 @@ fn length_limits_and_long_index() {
     assert!(buf[20_000..].iter().all(|&s| s == 1.0), "채우지 않은 뒤쪽은 건드리지 않는다");
 }
 
-// ───────────────────────── 퍼징 ─────────────────────────
-
-fn long_enabled(name: &str) -> bool {
-    let on = std::env::var_os("BAND_FUZZ_LONG").is_some_and(|v| v == "1");
-    if !on {
-        eprintln!("{name}: BAND_FUZZ_LONG=1이 아니라 건너뜀");
-    }
-    on
-}
-
-fn iters(default: usize) -> usize {
-    std::env::var("BAND_FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(default)
-}
-
-/// 아무 바이트나 넣어도: panic 없음, 끝남. 통과한 것은 색인이 처음부터 센 것과 같고, 끝까지 디코드·seek해도 유한한 샘플이
-/// 곡 길이만큼 나온다. 통과했으면 true.
-fn check_any(data: &[u8], rng: &mut StdRng) -> bool {
-    let stem = match parse(data) {
-        Ok(s) => Arc::new(s),
-        Err(e) => {
-            assert!(!e.code().is_empty());
-            return false;
-        }
-    };
-    assert!((1..=MAX_TRACK_FRAMES).contains(&stem.frames()));
-    assert!(stem.gain_q8().abs() <= MAX_GAIN_Q8 && stem.max_packet_bytes() <= ogg::MAX_PACKET_BYTES);
-    let targets: Vec<u64> = (0..4).map(|_| rng.gen_range(0..=stem.frames())).collect();
-    check_index(&stem, &targets);
-    let mut d = StemDecoder::new(stem.clone()).unwrap();
-    assert!(d.memory_bytes() <= DECODER_BUFFER_BYTES_MAX);
-    let mut buf = vec![0f32; 2 * 4000];
-    let mut total = 0u64;
-    loop {
-        let n = d.read(&mut buf);
-        assert!(buf[..n * 2].iter().all(|s| s.is_finite()));
-        total += n as u64;
-        if n < 4000 {
-            break;
-        }
-    }
-    assert_eq!(total, stem.frames());
-    for t in targets {
-        d.seek(t);
-        let n = d.read(&mut buf);
-        assert_eq!(n as u64, (stem.frames() - t).min(4000));
-        assert!(buf[..n * 2].iter().all(|s| s.is_finite()));
-    }
-    true
-}
+// ───────────────────────── 무작위 올바른 스트림 ─────────────────────────
 
 /// 무작위로 만든 **올바른** 스트림(패킷 길이·TOC·쪽 나누기·pre-skip·끝 자르기 무작위).
 fn random_valid(rng: &mut StdRng) -> Vec<P> {
@@ -1404,125 +1355,18 @@ fn random_valid(rng: &mut StdRng) -> Vec<P> {
     pages
 }
 
-fn mutate_pages(pages: &mut Vec<P>, rng: &mut StdRng) {
-    let i = rng.gen_range(0..pages.len());
-    match rng.gen_range(0..12) {
-        0 => pages[i].granule = pages[i].granule.wrapping_add(rng.gen_range(1..2000)),
-        1 => pages[i].granule = if rng.gen_bool(0.5) { GRANULE_NONE } else { rng.gen() },
-        2 => pages[i].flags ^= 1 << rng.gen_range(0..3),
-        3 => {
-            pages.remove(i);
-        }
-        4 => {
-            let p = pages[i].clone();
-            pages.insert(rng.gen_range(0..=pages.len()), p);
-        }
-        5 => {
-            let j = rng.gen_range(0..pages.len());
-            pages.swap(i, j);
-        }
-        6 => pages[i].serial ^= 1,
-        7 if !pages[i].body.is_empty() => {
-            let k = rng.gen_range(0..pages[i].body.len());
-            pages[i].body[k] = rng.gen();
-        }
-        8 if !pages[i].lacing.is_empty() => {
-            // 세그먼트 표를 바꾸고 본문 길이를 맞춘다(패킷 경계가 달라진다).
-            let k = rng.gen_range(0..pages[i].lacing.len());
-            pages[i].lacing[k] = rng.gen();
-            let need: usize = pages[i].lacing.iter().map(|&l| l as usize).sum();
-            pages[i].body.resize(need, 0xFC);
-        }
-        9 => pages[i].push(&[rng.gen(), rng.gen()]),
-        10 if pages[i].lacing.len() < 255 => {
-            pages[i].lacing.push(255);
-            pages[i].body.extend_from_slice(&[0xFC; 255]);
-        }
-        _ => pages[i].granule = pages[i].granule.wrapping_sub(rng.gen_range(1..2000)),
-    }
-}
-
-fn mutate_bytes(bytes: &mut Vec<u8>, rng: &mut StdRng) {
-    if bytes.is_empty() {
-        return;
-    }
-    match rng.gen_range(0..5) {
-        0 => {
-            let i = rng.gen_range(0..bytes.len());
-            bytes[i] ^= 1 << rng.gen_range(0..8);
-        }
-        1 => bytes.truncate(rng.gen_range(0..bytes.len())),
-        2 => bytes.extend((0..rng.gen_range(1..40)).map(|_| rng.gen::<u8>())),
-        3 => {
-            let i = rng.gen_range(0..bytes.len());
-            bytes.insert(i, rng.gen());
-        }
-        _ => {
-            let i = rng.gen_range(0..bytes.len());
-            bytes.remove(i);
-        }
-    }
-    // 절반은 CRC를 다시 맞춰 파서 안쪽까지 들어가게 한다.
-    if rng.gen_bool(0.5) {
-        let mut at = 0;
-        while let Some(Ok(len)) = bytes.get(at..).map(|b| ogg::read_page(b, false).map(|p| p.len)) {
-            recrc(bytes, at);
-            at += len;
-        }
-    }
-}
-
-fn fuzz(seed: u64, n: usize) {
-    let mut rng = StdRng::seed_from_u64(seed);
-    let (mut valid, mut accepted_mutants, mut rejected) = (0usize, 0usize, 0usize);
-    for i in 0..n {
-        let pages = random_valid(&mut rng);
-        if i % 4 == 0 {
-            assert!(check_any(&render(&pages), &mut rng), "seed {seed:#x} 반복 {i}: 올바른 스트림을 거부");
-            valid += 1;
-            continue;
-        }
-        let mut pages = pages;
-        for _ in 0..rng.gen_range(0..3) {
-            mutate_pages(&mut pages, &mut rng);
-            if pages.is_empty() {
-                break;
-            }
-        }
-        let mut bytes = render(&pages);
-        for _ in 0..rng.gen_range(0..3) {
-            mutate_bytes(&mut bytes, &mut rng);
-        }
-        if rng.gen_range(0..20) == 0 {
-            bytes = (0..rng.gen_range(0..600)).map(|_| rng.gen()).collect();
-            if rng.gen_bool(0.5) && bytes.len() >= 4 {
-                bytes[..4].copy_from_slice(b"OggS");
-            }
-        }
-        if check_any(&bytes, &mut rng) {
-            accepted_mutants += 1;
-        } else {
-            rejected += 1;
-        }
-    }
-    assert!(valid > 0 && rejected > n / 4, "seed {seed:#x}: 생성기가 치우쳤다(올바름 {valid}, 변이 통과 {accepted_mutants}, 거부 {rejected})");
-}
-
+/// 무작위로 만든 올바른 스트림은 통과하고, 색인이 처음부터 센 것과 같다(비공개 색인 내용 검사 — 변이 퍼징은 공개 API로
+/// `tests/fuzz_parsers.rs`의 `fuzz_ogg_parser_and_decoder`가 한다).
 #[test]
-fn fuzz_ogg_parser_and_decoder() {
-    for s in 0..4u64 {
-        fuzz(0x0660_0000 + s, iters(1500));
-    }
-}
-
-#[test]
-#[ignore = "긴 퍼징: BAND_FUZZ_LONG=1 cargo test -p band-dsp --release --lib backing::tests::fuzz -- --ignored"]
-fn fuzz_ogg_parser_and_decoder_long() {
-    if !long_enabled("fuzz_ogg_parser_and_decoder_long") {
-        return;
-    }
-    for s in 0..16u64 {
-        fuzz(0x0660_1000 + s, iters(200_000));
+fn random_valid_streams_parse_and_index_agrees() {
+    let mut rng = StdRng::seed_from_u64(0x0660_0000);
+    for i in 0..400 {
+        let stem = Arc::new(parse(&render(&random_valid(&mut rng))).unwrap_or_else(|e| panic!("반복 {i}: 올바른 스트림을 거부 {}", e.code())));
+        assert!((1..=MAX_TRACK_FRAMES).contains(&stem.frames()));
+        assert!(stem.gain_q8().abs() <= MAX_GAIN_Q8 && stem.max_packet_bytes() <= ogg::MAX_PACKET_BYTES);
+        let targets: Vec<u64> = (0..4).map(|_| rng.gen_range(0..=stem.frames())).collect();
+        check_index(&stem, &targets);
+        assert!(StemDecoder::new(stem).unwrap().memory_bytes() <= DECODER_BUFFER_BYTES_MAX);
     }
 }
 

@@ -178,6 +178,8 @@ pub struct EngineStats {
     pub cpu: super::cpuprof::CpuStats,
     /// 합주 녹음 상태(P2-4). 녹음 중이 아니면 null.
     pub recording: Option<super::record::RecordStats>,
+    /// 음원 함께 재생 상태(P2-38). 곡이 없으면 null. 엔진이 꺼져 있어도 적재된 곡이 있으면 나온다.
+    pub backing: Option<super::backing::types::BackingStats>,
     /// 하이브리드 CPU 코어 배치(P1-21): 워커·수신 스레드가 P/E/LP-E 코어에서 돈 표본 비율(시작부터 누적). 비Windows는 null.
     pub(crate) core_placement: Option<crate::sys::placement::CorePlacementStats>,
     /// 워커·수신 스레드에 적용한 코어 배치 정책과 결과(P1-21 2단계: HighQoS, P 코어 CPU set). 비Windows·정지 상태는 null.
@@ -214,6 +216,7 @@ impl EngineStats {
             metronome: Default::default(),
             cpu: Default::default(),
             recording: None,
+            backing: None,
             core_placement: None,
             thread_policy: None,
         }
@@ -310,7 +313,7 @@ impl Engine {
         };
         let device_period_ms = period_frames as f32 / self.info.out_rate.max(1) as f32 * 1000.0;
         let worker_cycles = self.worker.as_ref().and_then(crate::sys::cpu::thread_cycles);
-        let cpu = self.cpu.lock().sample(
+        let mut cpu = self.cpu.lock().sample(
             Instant::now(),
             &c.rt_timing,
             crate::sys::cpu::tsc_now(),
@@ -320,6 +323,11 @@ impl Engine {
             super::worker::DEADLINE_GUARD_US,
             std::array::from_fn(|i| ws.naps[i].load(Ordering::Relaxed)),
         );
+        // 음원 스레드 CPU(P2-38): 워커 CPU와 같은 방식(스레드 사이클 / TSC), 자기 창으로 돈다.
+        cpu.backing_pct = self.backing_feeder.as_ref().and_then(|f| {
+            let cycles = f.handle().and_then(crate::sys::cpu::thread_cycles);
+            self.backing_cpu.lock().sample(Instant::now(), crate::sys::cpu::tsc_now(), cycles)
+        });
         let peers = self
             .net
             .as_ref()
@@ -437,6 +445,7 @@ impl Engine {
             cpu,
             // 녹음 락은 짧게만 잡힌다(정지의 기다리는 단계는 락 밖). 정지를 시작하면 null.
             recording: self.recorder.lock().stats(),
+            backing: self.backing.stats(),
             core_placement: ws.placement.stats().map(|worker| crate::sys::placement::CorePlacementStats {
                 worker,
                 net_recv: self.net.as_ref().and_then(|n| n.shared().recv_placement.stats()),

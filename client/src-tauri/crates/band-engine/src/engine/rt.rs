@@ -330,6 +330,10 @@ pub struct OutputRt {
     click: Option<super::metronome::click::ClickRt>,
     /// 합주 녹음 핸드오프(P2-4). 녹음 중일 때만 소스별 샘플(게인 전)과 믹스를 녹음 링에 넣는다.
     rec: Option<super::record::rt_ring::RecordPortRt>,
+    /// 음원 함께 재생(P2-38): 음원 링의 콜백 쪽 끝과 청크 버퍼. 클릭처럼 장치 출력에만 섞는다 — 믹스 탭·녹음 링·측정 자극에는
+    /// 넣지 않는다(설계 2.6절, 설정 없음).
+    backing: Option<super::backing::rt::BackingRt>,
+    backing_buf: Box<[f32]>,
 }
 
 /// 입력 링(입력 콜백 → 워커).
@@ -361,6 +365,8 @@ pub fn output_path(counters: Arc<AudioCounters>, controls: Arc<MixControls>) -> 
         measure: None,
         click: None,
         rec: None,
+        backing: None,
+        backing_buf: vec![0.0f32; RT_CHUNK_FRAMES * 2].into_boxed_slice(),
     };
     (rt, OutputFeed { prods, bank, tap: tap_c })
 }
@@ -379,6 +385,11 @@ impl OutputRt {
     /// 녹음 핸드오프 끝점을 붙인다(엔진 시작 시, 장치를 열기 전).
     pub fn attach_record(&mut self, r: super::record::rt_ring::RecordPortRt) {
         self.rec = Some(r);
+    }
+
+    /// 음원 링의 콜백 쪽 끝을 붙인다(엔진 시작 시, 장치를 열기 전).
+    pub fn attach_backing(&mut self, b: super::backing::rt::BackingRt) {
+        self.backing = Some(b);
     }
 }
 
@@ -592,6 +603,7 @@ impl OutputRt {
         if let Some(p) = self.rec.as_mut() {
             p.poll();
         }
+        let backing_gain = if self.controls.backing_muted.load(Ordering::Relaxed) { 0.0 } else { self.controls.backing_gain.load() };
         self.level_acc = [0.0; MAX_SOURCES];
         let mut sum_sq = 0.0f32;
         let mut underrun = false;
@@ -610,6 +622,11 @@ impl OutputRt {
             }
             for s in 0..MAX_SOURCES {
                 underrun |= self.mix_source(s, n);
+            }
+            // 음원(P2-38): 이 청크의 장치 프레임에 맞는 블록을 꺼낸다. 측정 자극이 출력을 대신하는 동안은 소비만 한다.
+            let mut has_backing = false;
+            if let (Some(b), Some(buf)) = (self.backing.as_mut(), self.backing_buf.get_mut(..want)) {
+                has_backing = b.render(before + done as u64, buf) && !override_out;
             }
             if override_out {
                 // 측정 중: 장치에는 자극만 쓴다(믹스는 탭으로만). 모든 출력 채널에 같은 값.
@@ -637,8 +654,13 @@ impl OutputRt {
                     Some(c) => c.sample(done + i) * click_gain,
                     None => 0.0,
                 };
-                let l = soft_clip((l + click) * master);
-                let r = soft_clip((r + click) * master);
+                // 음원도 장치 출력에만(클릭과 같은 자리): 버스 + 음원 × 음원 전체 음량 + 클릭 × 클릭 음량 → 마스터 → soft clip.
+                let (bl, br) = match (has_backing, self.backing_buf.get(i * 2), self.backing_buf.get(i * 2 + 1)) {
+                    (true, Some(&bl), Some(&br)) => (bl * backing_gain, br * backing_gain),
+                    _ => (0.0, 0.0),
+                };
+                let l = soft_clip((l + bl + click) * master);
+                let r = soft_clip((r + br + click) * master);
                 sum_sq += l * l + r * r;
                 let base = (done + i) * device_channels;
                 let Some(frame) = data.get_mut(base..base + device_channels) else {
