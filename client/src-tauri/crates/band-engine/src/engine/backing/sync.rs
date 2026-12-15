@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 use band_dsp::backing::plan::EarMap;
 use band_dsp::stats::{SeqCell, SeqWriter};
 
-const MAP_WORDS: usize = 5;
+const MAP_WORDS: usize = 6;
 pub(crate) type MapCell = SeqCell<MAP_WORDS>;
 
 const F_SYNCED: u64 = 1;
@@ -41,13 +41,13 @@ impl MapReport {
     fn pack(&self) -> [u64; MAP_WORDS] {
         let flag = |on: bool, f: u64| if on { f } else { 0 };
         let flags = flag(self.map.synced, F_SYNCED) | flag(self.limited, F_LIMITED) | flag(self.ref_unsupported, F_REF_UNSUPPORTED) | flag(self.settled, F_SETTLED);
-        [self.tag, flags | (self.map.generation as u64) << 32, self.map.a_us.to_bits(), self.map.b_us.to_bits(), self.map.f0]
+        [self.tag, flags | (self.map.generation as u64) << 32, self.map.a_us.to_bits(), self.map.b_us.to_bits(), self.map.f0, self.map.jump_us.to_bits()]
     }
 
     fn unpack(w: [u64; MAP_WORDS]) -> Self {
         Self {
             tag: w[0],
-            map: EarMap { a_us: f64::from_bits(w[2]), b_us: f64::from_bits(w[3]), f0: w[4], synced: w[1] & F_SYNCED != 0, generation: (w[1] >> 32) as u32 },
+            map: EarMap { a_us: f64::from_bits(w[2]), b_us: f64::from_bits(w[3]), f0: w[4], synced: w[1] & F_SYNCED != 0, generation: (w[1] >> 32) as u32, jump_us: f64::from_bits(w[5]) },
             limited: w[1] & F_LIMITED != 0,
             ref_unsupported: w[1] & F_REF_UNSUPPORTED != 0,
             settled: w[1] & F_SETTLED != 0,
@@ -163,7 +163,7 @@ mod tests {
         assert!(rt.refresh() && !rt.refresh());
         let r = MapReport {
             tag: rt.reference().0,
-            map: EarMap { a_us: -12.5, b_us: 20.8, f0: u64::MAX - 3, synced: true, generation: 0xFFFF_FFFE },
+            map: EarMap { a_us: -12.5, b_us: 20.8, f0: u64::MAX - 3, synced: true, generation: 0xFFFF_FFFE, jump_us: -7.5 },
             limited: false,
             ref_unsupported: true,
             settled: false,

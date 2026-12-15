@@ -50,7 +50,7 @@ pub struct ClockEstimate {
     /// 직선 무게중심(가중 평균 표본 시각)에서 요청 시각까지의 외삽 거리(µs, PR #34 L6).
     /// 기울기 오차 × 이 거리만큼 오프셋이 어긋난다(예: 50ppm × 5초 = 0.25ms).
     pub extrapolation_us: f64,
-    /// 지금까지 받은 표본 수. 몇 개 안 되면 큐잉이 적은 표본을 고를 여지가 없어 오프셋이 표본 하나의 왕복 비대칭만큼 틀릴 수 있다.
+    /// 지금까지 받은 표본 수(창이 다 빌 만큼 오래 끊겼으면 — 약 17초 — 끊긴 동안 0이고 새 표본부터 다시 센다). 몇 개 안 되면 큐잉이 적은 표본을 고를 여지가 없어 오프셋이 표본 하나의 왕복 비대칭만큼 틀릴 수 있다.
     pub samples: u64,
 }
 
@@ -107,6 +107,7 @@ impl ClockSync {
             if steps > BUCKETS {
                 // 오래 표본이 없었다: 새 기준에서 다시 시작
                 self.bucket_start_us = Some(mid);
+                self.samples = 0;
             }
         }
         if self.cur.is_none_or(|c| s.rtt_us <= c.rtt_us) {
@@ -118,6 +119,8 @@ impl ClockSync {
     /// `at_us`(내 시계)에서의 오프셋 추정. 표본이 없으면 None.
     pub fn estimate(&self, at_us: f64) -> Option<ClockEstimate> {
         let pts = || self.cur.iter().chain(self.prev.iter().flatten());
+        // 다음 표본이 오면 창을 비울 만큼 끊겨 있다(`on_sample`의 `steps > BUCKETS`와 같은 때): 남은 것은 옛 표본뿐이다
+        let stale = self.bucket_start_us.is_some_and(|b| at_us - b >= (BUCKETS + 1) as f64 * BUCKET_US);
         let rtt_min = pts().map(|s| s.rtt_us).fold(f64::INFINITY, f64::min);
         if !rtt_min.is_finite() {
             return None;
@@ -164,7 +167,7 @@ impl ClockSync {
             rtt_us: rtt_min,
             drift_ppm: slope * 1e6,
             extrapolation_us: at_us - t_mean,
-            samples: self.samples,
+            samples: if stale { 0 } else { self.samples },
         })
     }
 }
@@ -268,6 +271,24 @@ mod tests {
         // 요청 시각이 미래로 갈수록 그만큼 늘어난다
         let later = c.estimate(61e6).unwrap();
         assert!((later.extrapolation_us - e.extrapolation_us - 1e6).abs() < 1.0);
+    }
+
+    /// 창이 다 빌 만큼 끊긴 뒤에는 표본 수도 0부터다(#301 재리뷰 L7): 남은 것은 새 표본 하나뿐이라 그 큐잉만큼 틀릴 수 있다.
+    /// 짧은 끊김은 옛 표본이 창에 남으므로 이어 센다.
+    #[test]
+    fn sample_count_restarts_after_a_long_outage() {
+        for (outage_s, want) in [(10.0, 5), (20.0, 1)] {
+            let mut c = ClockSync::new();
+            for k in 0..4 {
+                let t = 1e6 + k as f64 * 500e3;
+                c.on_sample(t, t + 10e3, t + 5e3);
+            }
+            let t = 2.5e6 + outage_s * 1e6;
+            assert_eq!(c.estimate(t).unwrap().samples, want - 1, "{outage_s}초: 새 표본이 오기 전");
+            c.on_sample(t, t + 10e3, t + 5e3);
+            assert_eq!(c.estimate(t + 10e3).unwrap().samples, want, "{outage_s}초");
+            assert!(!c.unsupported());
+        }
     }
 
     #[test]

@@ -40,6 +40,8 @@ pub struct EarMap {
     pub synced: bool,
     /// 장치 시간축이 다시 시작한 횟수(`DeviceMap::generation`).
     pub generation: u32,
+    /// 다시 시작으로 움직인 양의 누적 합(내 시계 µs, `DeviceMap::jump_us`). 서보가 앞뒤의 차로 공백의 크기를 안다.
+    pub jump_us: f64,
 }
 
 impl EarMap {
@@ -58,6 +60,7 @@ impl EarMap {
             f0: dev.f0,
             synced: reference.is_some(),
             generation: dev.generation,
+            jump_us: dev.jump_us,
         }
     }
 
@@ -151,7 +154,7 @@ mod tests {
     use super::*;
 
     fn dev(rate: f64, wall_us: f64, f0: u64, slope_ppm: f64) -> DeviceMap {
-        DeviceMap { wall_us, frame_us: 1e6 / rate * (1.0 + slope_ppm * 1e-6), f0, slope_ppm, slope_limited: false, generation: 3 }
+        DeviceMap { wall_us, frame_us: 1e6 / rate * (1.0 + slope_ppm * 1e-6), f0, slope_ppm, slope_limited: false, generation: 3, jump_us: 0.0 }
     }
 
     /// 기울기 0·내 시계면 메트로놈 `OutClock::ear_time_us`와 같은 식이다: `dev_now + (J + 2n − played)/rate + extra`.

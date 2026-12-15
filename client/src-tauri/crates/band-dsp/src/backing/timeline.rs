@@ -76,10 +76,12 @@ pub struct DeviceMap {
     /// 공백·뜀으로 다시 시작할 때마다 오른다. 오르는 것만으로 다시 맞출 이유는 아니다 — `wall_us`가 실제로 얼마나
     /// 움직였는지는 쓰는 쪽(서보)이 오차로 본다.
     pub generation: u32,
+    /// 다시 시작할 때마다 추정이 움직인 양의 누적 합(µs, 부호 있음). 세대가 오른 앞뒤의 차가 그 공백·뜀의 크기다 — 지터로 세대만
+    /// 오르면 거의 그대로다. 아래로 뛴 것은 절편이 먼저 따라간 만큼(문턱 + 지터 폭까지) 작게 나온다.
+    pub(crate) jump_us: f64,
 }
 
 impl DeviceMap {
-    #[cfg(test)]
     pub(crate) fn wall_at(&self, frame: f64) -> f64 {
         self.wall_us + (frame - self.f0 as f64) * self.frame_us
     }
@@ -114,6 +116,7 @@ pub struct DeviceTimeline {
     low: Point,
     low_n: u8,
     generation: u32,
+    jump_us: f64,
     last_played: u64,
 }
 
@@ -137,6 +140,7 @@ impl DeviceTimeline {
             low: EMPTY,
             low_n: 0,
             generation: 0,
+            jump_us: 0.0,
             last_played: 0,
         }
     }
@@ -235,6 +239,17 @@ impl DeviceTimeline {
         if played_frames == 0 || !wall_us.is_finite() {
             return;
         }
+        let before = self.map();
+        self.take(wall_us, played_frames);
+        // 다시 시작했으면 같은 프레임을 앞뒤 추정이 얼마나 다르게 놓는지가 뜀의 크기다
+        if let (Some(b), Some(a)) = (before, self.map()) {
+            if a.generation != b.generation {
+                self.jump_us += a.wall_us - b.wall_at(a.f0 as f64);
+            }
+        }
+    }
+
+    fn take(&mut self, wall_us: f64, played_frames: u64) {
         let dev_us = played_frames as f64 * self.nominal_frame_us;
         let p = Point { dev_us, off_us: wall_us - dev_us };
         self.last_played = played_frames;
@@ -343,6 +358,7 @@ impl DeviceTimeline {
             slope_ppm: slope * 1e6,
             slope_limited: self.slope.abs() > max,
             generation: self.generation,
+            jump_us: self.jump_us,
         })
     }
 }
@@ -483,6 +499,9 @@ mod tests {
                     println!("{rate}/{burst} 공백 {gap_ms}ms {ppm:+.0}ppm: {:.0}ms 뒤 리셋, 0.3초 뒤 편향 최대 {worst_after:.1}µs", settled / 1000.0);
                     assert!(worst_after <= 100.0, "{rate} {gap_ms}ms {ppm}: 공백 뒤 편향 {worst_after:.1}µs");
                     assert_eq!(before.generation, 0);
+                    // 움직인 양 = 공백의 크기(서보가 4 ms와 견주는 값)
+                    let jump = sim.tl.map().unwrap().jump_us - before.jump_us;
+                    assert!((jump - gap_ms * 1e3).abs() <= 300.0, "{rate} {gap_ms}ms {ppm}: 움직인 양 {jump:.0}µs");
                 }
             }
         }
@@ -514,6 +533,9 @@ mod tests {
                 println!("{rate}/{burst} {jump_us:+.0}µs 뜀: 세대 {gen}, 0.3초 뒤부터 기울기 오차 최대 {slope:.1}ppm, 편향 최대 {bias:.1}µs");
                 assert_eq!(gen, 1, "{rate} {jump_us}");
                 assert!(slope <= 20.0 && bias <= 100.0, "{rate} {jump_us}: {slope} {bias}");
+                // 위로 뛰면 그 크기 그대로다. 아래로 뛰면 최솟값인 절편이 다시 시작 전에 먼저 따라가 문턱 + 지터 폭(0.9 ms)까지 작게 나온다
+                let short = (jump_us - out[out.len() - 1].1.jump_us) * jump_us.signum();
+                assert!((-200.0..=if jump_us > 0.0 { 200.0 } else { 900.0 }).contains(&short), "{rate} {jump_us}: 모자란 양 {short:.0}µs");
             }
         }
     }

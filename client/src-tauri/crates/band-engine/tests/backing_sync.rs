@@ -461,9 +461,12 @@ enum Case {
     Gap { who: usize, at: f64, ms: f64 },
     /// 편도 지연이 20~35초에 15 ms 늘었다 돌아온다(대칭).
     RttStep,
-    /// 큐잉 평균 4 ms(방향마다), 콜백 지터 1 ms — 나쁜 회선.
-    Rough,
+    /// 큐잉 평균(방향마다)과 콜백 지터가 다른 회선.
+    Line { queue_ms: f64, jitter_ms: f64 },
 }
+
+/// 나쁜 회선: 큐잉 평균 4 ms, 콜백 지터 1 ms.
+const ROUGH: Case = Case::Line { queue_ms: 4.0, jitter_ms: 1.0 };
 
 type Device = (u32, usize, u32, usize);
 type Drift = (&'static str, f64, f64, f64);
@@ -475,7 +478,7 @@ fn mix_seed(dev: &Device, drift: &Drift, case: &Case, seed: u64) -> u64 {
         Case::Join { at } => 2.0 + at,
         Case::Gap { who, ms, .. } => 3.0 + *who as f64 * 100.0 + ms * 1000.0,
         Case::RttStep => 4.0,
-        Case::Rough => 5.0,
+        Case::Line { queue_ms, jitter_ms } => 5.0 + (queue_ms - 4.0) + (jitter_ms - 1.0) * 100.0,
     };
     [dev.2 as u64, dev.3 as u64, drift.1.to_bits(), kind.to_bits()].iter().fold(seed, |h, v| {
         let z = (h ^ v).wrapping_mul(0xBF58_476D_1CE4_E5B9).wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -494,10 +497,10 @@ fn case_run(dev: Device, drift: Drift, case: Case, secs: f64, seed: u64) -> (Out
         Case::Join { at } => sc.follower.start_us = at,
         Case::Gap { who, at, ms } => sc.events.push(Event::Gap { who, at, len_us: ms * 1000.0 }),
         Case::RttStep => sc.one_way = rtt_step,
-        Case::Rough => {
-            sc.queue_us = 4_000.0;
-            sc.reference.jitter_us = 1_000.0;
-            sc.follower.jitter_us = 1_000.0;
+        Case::Line { queue_ms, jitter_ms } => {
+            sc.queue_us = queue_ms * 1e3;
+            sc.reference.jitter_us = jitter_ms * 1e3;
+            sc.follower.jitter_us = jitter_ms * 1e3;
         }
     }
     let o = run(&sc);
@@ -646,6 +649,21 @@ fn controls_from_a_waiting_peer_use_the_shared_position() {
     near(p.plan(BackingAction::Pause).unwrap().pos_frames, 64.6);
 }
 
+/// #301 재리뷰 L7: 기준 시계가 오래(20초) 끊긴 뒤의 합류도 새 표본 4개를 기다린다.
+#[test]
+fn join_after_a_long_clock_outage_waits_for_fresh_samples() {
+    let mut p = Solo::new(TRACK_FRAMES);
+    p.run(2.5, 4);
+    p.run(20.0, 4);
+    p.follow(0, 1.0);
+    p.run(0.5, 5);
+    let st = p.probe.backing().stats().unwrap();
+    assert!(!st.synced && st.sync_error_ms.is_none(), "새 표본 하나로 합류했다: {st:?}");
+    p.run(2.0, 8);
+    let st = p.probe.backing().stats().unwrap();
+    assert!(st.synced && st.sync_error_ms.is_some(), "{st:?}");
+}
+
 /// 내 시계가 기준이면 시작을 기다리는 동안에도 거부하지 않는다: 시작 전에는 계획 위치다.
 #[test]
 fn own_clock_controls_never_need_sync() {
@@ -722,6 +740,32 @@ fn gap_scan() {
     }
 }
 
+#[test]
+#[ignore = "측정: 장치 공백이 없는데 다시 맞춘 횟수(콜백 지터·큐잉별, 60초)"]
+fn false_resync_scan() {
+    let (s0, n) = (env("BAND_SYNC_SEED0", 2000.0) as u64, env("BAND_SYNC_SEEDS", 32.0) as u64);
+    for (jitter_ms, queue_ms) in [(1.0, 4.0), (0.3, 8.0), (1.0, 8.0), (1.0, 15.0)] {
+        let mut jobs = Vec::new();
+        for dev in DEVICES {
+            for d in DRIFTS {
+                jobs.extend((s0..s0 + n).map(|s| (dev, d, s)));
+            }
+        }
+        let r = par_map(&jobs, |&(dev, d, s)| {
+            let (o, _) = case_run(dev, d, Case::Line { queue_ms, jitter_ms }, 60.0, s);
+            (o.stats[0].resyncs + o.stats[1].resyncs, summarize(o.errs.iter().map(|e| e.1)))
+        });
+        println!(
+            "공백 없음 지터 {jitter_ms} / 큐잉 {queue_ms} ms | 다시 맞춤 {}회 ({}/{} 회) | p95 평균 {:.3} 최대 {:.3}",
+            r.iter().map(|x| x.0).sum::<u64>(),
+            r.iter().filter(|x| x.0 > 0).count(),
+            r.len(),
+            r.iter().map(|x| x.1.p95).sum::<f64>() / r.len() as f64,
+            r.iter().map(|x| x.1.max).fold(0.0, f64::max)
+        );
+    }
+}
+
 /// 조건 × 시작 방법마다 시드를 바꿔 돌린 정렬 오차(설계 2.5절 (6)·PR 수치). 나쁜 회선 줄은 "전부"에 넣지 않는다.
 #[test]
 #[ignore = "측정: cargo test --release -p band-engine --test backing_sync -- --ignored --nocapture (BAND_SYNC_SECS·BAND_SYNC_SEED0·BAND_SYNC_SEEDS)"]
@@ -729,7 +773,7 @@ fn alignment_table() {
     let (secs, s0, seeds) = (env("BAND_SYNC_SECS", 60.0), env("BAND_SYNC_SEED0", 1.0) as u64, env("BAND_SYNC_SEEDS", 8.0) as u64);
     println!("칸 = 평균 평균|e| p95 최대(ms), 전체 = 평균|e| p95 최대. 서보 = 기준 / 따르는 쪽(10초 뒤). 넘음 = 2 ms를 넘은 회");
     let (mut total, mut total_over, mut total_n) = (Tally::default(), 0, 0);
-    let cases = [("시작", Case::Start), ("합류", Case::Join { at: 25e6 }), ("다시 맞춤", Case::Gap { who: 1, at: 30e6, ms: 50.0 }), ("RTT 계단", Case::RttStep), ("나쁜 회선", Case::Rough)];
+    let cases = [("시작", Case::Start), ("합류", Case::Join { at: 25e6 }), ("다시 맞춤", Case::Gap { who: 1, at: 30e6, ms: 50.0 }), ("RTT 계단", Case::RttStep), ("나쁜 회선", ROUGH)];
     for dev in DEVICES {
         for drift in DRIFTS {
             for (what, case) in cases {
@@ -739,11 +783,11 @@ fn alignment_table() {
                 for (o, from) in par_map(&jobs, |&seed| case_run(dev, drift, case, secs, seed)) {
                     t.add(&o, from, f64::INFINITY);
                     over += o.errs.iter().any(|e| e.0 >= from && e.1.abs() > ALIGN_MS) as usize;
-                    if case != Case::Rough {
+                    if case != ROUGH {
                         total.add(&o, from, f64::INFINITY);
                     }
                 }
-                if case != Case::Rough {
+                if case != ROUGH {
                     (total_over, total_n) = (total_over + over, total_n + jobs.len());
                 }
                 t.print(&format!("{}/{}↔{}/{} {} {what} 넘음 {over}/{seeds}", dev.0, dev.1, dev.2, dev.3, drift.0));

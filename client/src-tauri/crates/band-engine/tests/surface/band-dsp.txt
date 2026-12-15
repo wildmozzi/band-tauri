@@ -33,6 +33,7 @@ backing/plan.rs	field	b_us
 backing/plan.rs	field	drift_ppm
 backing/plan.rs	field	f0
 backing/plan.rs	field	generation
+backing/plan.rs	field	jump_us
 backing/plan.rs	field	offset_us
 backing/plan.rs	field	playing
 backing/plan.rs	field	pos_frames
