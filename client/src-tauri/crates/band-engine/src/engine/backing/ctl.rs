@@ -9,26 +9,45 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
+use band_dsp::backing::plan::Transport;
 use band_dsp::stats::AtomicF32;
 
 use super::rt::BackingRtShared;
 use super::store::BackingTrack;
+use super::sync::{MapCell, MapReport, RefPlan};
 use super::types::STEM_SLOTS;
 
-/// 곡과 계획. E2a의 계획은 고정 위치다: 재생이면 "지금부터 `pos`에서", 정지면 멈춘 위치 `pos`.
+/// 곡과 계획(설계 2.4절). 재생이면 "기준 시계 `start_us`에 트랙 프레임 `pos`가 귀에 닿는다", 정지면 멈춘 위치 `pos`.
 /// 계획은 받은 그대로 둔다(곡 끝에 닿아도 바꾸지 않는다 — 끝났는지는 `Ctl::ended_seq`).
 #[derive(Clone, Default)]
 pub(crate) struct Cmd {
     pub(crate) track: Option<Arc<BackingTrack>>,
     pub(crate) playing: bool,
     pub(crate) pos: u64,
-    /// 계획의 신원(E2a는 타이밍에 쓰지 않는다 — 같은 계획인지 비교하고 그대로 돌려준다).
+    /// 재생 계획이면 늘 있다(비워 보낸 요청은 엔진이 지금 + 1초로 채운다 — `auto_start`).
     pub(crate) start_us: Option<f64>,
+    /// 기준 피어(None = 내 시계).
     pub(crate) ref_peer_id: Option<String>,
+    /// `start_us`를 엔진이 정했다. 같은 요청(`startUs` 없음)을 다시 받았는지 가리는 데 쓴다.
+    pub(crate) auto_start: bool,
+    /// 이 계획의 기준 번호(`RefPlan::set`). 워커가 이 번호로 낸 사상만 쓴다.
+    pub(crate) ref_tag: u64,
     /// 계획 번호. 계획(또는 곡)이 바뀔 때마다 오른다 — 스레드는 번호가 바뀌면 새 epoch로 다시 시작한다.
     pub(crate) seq: u64,
     /// 이 곡에 조작(`set_transport`)이 한 번이라도 있었다(없으면 상태 `ready`).
     pub(crate) touched: bool,
+}
+
+impl Cmd {
+    /// 멈춘 계획으로 바꾼다(위치 `pos`).
+    pub(crate) fn pause_at(&mut self, pos: u64, refs: &RefPlan) {
+        self.playing = false;
+        self.pos = pos;
+        self.start_us = None;
+        self.ref_peer_id = None;
+        self.auto_start = false;
+        self.ref_tag = refs.set(None);
+    }
 }
 
 pub(crate) struct Ctl {
@@ -43,8 +62,19 @@ pub(crate) struct Ctl {
     pub(crate) ended_seq: AtomicU64,
     /// 지금 귀에 닿는 트랙 프레임(스레드가 깰 때마다 갱신). `applied_seq`가 지금 계획일 때만 뜻이 있다.
     pub(crate) pos_frames: AtomicU64,
+    /// 지금 소리를 내는 계획 번호(0 = 안 내는 중 — 시작·동기를 기다리거나 멈춤). `pos_frames`가 들리는 위치인지 가린다.
+    pub(crate) live_seq: AtomicU64,
     /// 다시 맞춘 횟수(곡을 적재한 뒤 누적).
     pub(crate) resyncs: AtomicU64,
+    /// 서보 상태(통계): 마지막 블록의 오차(트랙 프레임)와 명목 대비 속도(ppm). 재생 중이 아니면 NaN.
+    pub(crate) err_frames: AtomicF32,
+    pub(crate) speed_ppm: AtomicF32,
+    /// 속도 한도에 닿은 블록 수(곡을 적재한 뒤 누적).
+    pub(crate) speed_limited: AtomicU64,
+    /// 기준 피어 선택(워커가 읽는다).
+    pub(crate) refs: Arc<RefPlan>,
+    /// 지금 엔진의 워커가 내는 귀 시각 사상. 엔진이 없으면 None.
+    map: Mutex<Option<Arc<MapCell>>>,
     /// 언더런·늦음 수의 기준: 통계 = `carry` + (지금 엔진의 콜백 누적 − `base`). 곡을 적재할 때 0부터 다시 세고,
     /// 엔진을 다시 시작하면(콜백 누적이 0부터) 그때까지의 값을 `carry`로 옮긴다.
     counts_base: Mutex<[u64; 4]>,
@@ -70,7 +100,13 @@ impl Default for Ctl {
             applied_seq: AtomicU64::new(0),
             ended_seq: AtomicU64::new(0),
             pos_frames: AtomicU64::new(0),
+            live_seq: AtomicU64::new(0),
             resyncs: AtomicU64::new(0),
+            err_frames: AtomicF32::new(f32::NAN),
+            speed_ppm: AtomicF32::new(f32::NAN),
+            speed_limited: AtomicU64::new(0),
+            refs: Arc::default(),
+            map: Mutex::new(None),
             counts_base: Mutex::new([0; 4]),
             lead_ms: AtomicU32::new(0),
             attached: AtomicBool::new(false),
@@ -112,34 +148,47 @@ impl Ctl {
     }
 
     /// 스레드가 붙는다(엔진 시작).
-    pub(crate) fn attach(&self, rt: Arc<BackingRtShared>, thread: std::thread::Thread) {
+    pub(crate) fn attach(&self, rt: Arc<BackingRtShared>, map: Arc<MapCell>, thread: Option<std::thread::Thread>) {
         // 새 엔진의 콜백 누적은 0부터다: 지금까지의 값을 carry로 옮긴다
         let (u, l) = self.rt_counts();
         *self.counts_base.lock() = [u, l, 0, 0];
         *self.rt.lock() = Some(rt);
-        *self.waker.lock() = Some(thread);
+        *self.map.lock() = Some(map);
+        *self.waker.lock() = thread;
         self.attached.store(true, Ordering::Release);
     }
 
-    /// 스레드가 떨어졌다(엔진 정지). 재생 중이었으면 지금 위치에서 일시정지로 남긴다 — E2a의 계획은 고정 위치라 엔진이
-    /// 다시 시작해도 저절로 이어 재생하지 않는다(공통 시간축으로 합류하는 것은 E2b).
+    /// 스레드가 떨어졌다(엔진 정지). 다른 피어의 시계를 따르던 재생 계획은 그대로 둔다 — 엔진을 다시 시작하면 그 시계에 맞춰지는
+    /// 대로 지금 위치에 합류한다. **내 시계가 기준이던 계획은 그 위치에서 일시정지로 바꾼다**: `startUs`는 이 엔진의 시계라
+    /// 새 엔진에서는 뜻이 없다(서버도 기준 엔진이 다시 시작하면 방을 일시정지한다 — 설계 3.3절).
     pub(crate) fn detach(&self) {
         self.attached.store(false, Ordering::Release);
         self.unsupported.store(false, Ordering::Release);
         *self.waker.lock() = None;
+        *self.map.lock() = None;
+        self.clear_servo();
         let pos = self.live_pos();
         let ended = &self.ended_seq;
         self.update(|c| {
             // 곡 끝까지 낸 계획은 그대로 둔다(`ended`로 남는다)
-            if !c.playing || ended.load(Ordering::Acquire) == c.seq {
+            if !c.playing || c.ref_peer_id.is_some() || ended.load(Ordering::Acquire) == c.seq {
                 return (false, ());
             }
-            c.playing = false;
-            c.pos = pos.unwrap_or(c.pos);
-            c.start_us = None;
-            c.ref_peer_id = None;
+            c.pause_at(pos.unwrap_or(c.pos), &self.refs);
             (true, ())
         });
+    }
+
+    /// 지금 계획의 기준으로 낸 사상(없으면 None — 엔진이 꺼졌거나 워커가 아직 새 기준으로 내지 않았다).
+    pub(crate) fn map(&self, c: &Cmd) -> Option<MapReport> {
+        let cell = self.map.lock().clone()?;
+        MapReport::read(&cell, c.ref_tag)
+    }
+
+    /// 서보 값을 비운다(재생 중이 아니다).
+    pub(crate) fn clear_servo(&self) {
+        self.err_frames.store(f32::NAN);
+        self.speed_ppm.store(f32::NAN);
     }
 
     /// 스레드가 지금 계획을 적용했으면 그 위치(끝났으면 곡 길이).
@@ -166,6 +215,28 @@ impl Ctl {
         Some((c, ended, pos))
     }
 
+    /// 방이 지금 듣는 트랙 위치(조작 값 계산용). 내가 소리를 내고 있으면 그 위치, 시작·합류를 기다리는 중이면 기준 시계로
+    /// 계산한 위치다. 기준 시계를 모르면 None — 계획의 시작 위치를 대신 주면 방 전체가 되감긴다(#301 리뷰 H1).
+    /// `now_us` = 이 엔진의 시계.
+    pub(crate) fn shared_pos(&self, c: &Cmd, now_us: f64) -> Option<u64> {
+        let dur = c.track.as_ref()?.frames;
+        let Some(start_us) = c.start_us.filter(|_| c.playing) else { return Some(c.pos) };
+        if self.ended(c) {
+            return Some(dur);
+        }
+        if self.live_seq.load(Ordering::Acquire) == c.seq {
+            return Some(self.pos_frames.load(Ordering::Relaxed).min(dur));
+        }
+        let plan = Transport { playing: true, pos_frames: c.pos, start_us };
+        let at = match self.map(c).filter(|m| m.map.synced) {
+            // 사상의 기준 프레임은 워커가 낼 때의 재생 프레임이다(5 ms 안쪽)
+            Some(m) => plan.track_pos(&m.map, m.map.f0 as f64),
+            None if c.ref_peer_id.is_none() => c.pos as f64 + (now_us - start_us) * 0.048,
+            None => return None,
+        };
+        Some((at.max(c.pos as f64) as u64).min(dur))
+    }
+
     fn rt_raw(&self) -> (u64, u64) {
         self.rt.lock().as_ref().map_or((0, 0), |r| (r.underrun_frames.load(Ordering::Relaxed), r.late_frames.load(Ordering::Relaxed)))
     }
@@ -177,11 +248,12 @@ impl Ctl {
         (cu + u.saturating_sub(bu), cl + l.saturating_sub(bl))
     }
 
-    /// 곡을 적재했다: 언더런·늦음·다시 맞춤을 0부터 다시 센다.
+    /// 곡을 적재했다: 언더런·늦음·다시 맞춤·속도 한도를 0부터 다시 센다.
     pub(crate) fn reset_counts(&self) {
         let (u, l) = self.rt_raw();
         *self.counts_base.lock() = [0, 0, u, l];
         self.resyncs.store(0, Ordering::Relaxed);
+        self.speed_limited.store(0, Ordering::Relaxed);
     }
 }
 
@@ -196,7 +268,7 @@ mod tests {
         let ctl = Ctl::default();
         assert_eq!(ctl.rt_counts(), (0, 0), "엔진 없음");
         let a = Arc::new(BackingRtShared::default());
-        ctl.attach(a.clone(), std::thread::current());
+        ctl.attach(a.clone(), Arc::default(), None);
         a.underrun_frames.store(100, Ordering::Relaxed);
         a.late_frames.store(7, Ordering::Relaxed);
         ctl.resyncs.store(3, Ordering::Relaxed);
@@ -211,12 +283,31 @@ mod tests {
         ctl.detach();
         assert_eq!(ctl.rt_counts(), (30, 1), "엔진이 꺼져 있어도 남는다");
         let b = Arc::new(BackingRtShared::default());
-        ctl.attach(b.clone(), std::thread::current());
+        ctl.attach(b.clone(), Arc::default(), None);
         assert_eq!(ctl.rt_counts(), (30, 1));
         b.underrun_frames.store(5, Ordering::Relaxed);
         assert_eq!(ctl.rt_counts(), (35, 1));
         ctl.reset_counts();
         b.late_frames.store(2, Ordering::Relaxed);
         assert_eq!(ctl.rt_counts(), (0, 2));
+    }
+
+    /// 엔진 정지: 다른 피어의 시계를 따르던 재생은 남고(다시 켜면 그 시계로 합류), 내 시계가 기준이던 재생은 그 위치에서
+    /// 일시정지가 된다.
+    #[test]
+    fn detach_keeps_plans_that_follow_a_peer() {
+        for (peer, plays) in [(Some("alice"), true), (None, false)] {
+            let ctl = Ctl::default();
+            ctl.attach(Arc::new(BackingRtShared::default()), Arc::default(), None);
+            ctl.update(|c| {
+                (c.playing, c.pos, c.start_us) = (true, 480, Some(1e6));
+                c.ref_peer_id = peer.map(str::to_owned);
+                c.ref_tag = ctl.refs.set(peer);
+                (true, ())
+            });
+            ctl.detach();
+            let c = ctl.update(|c| (false, c.clone()));
+            assert_eq!((c.playing, c.pos, c.start_us, c.ref_peer_id.as_deref()), (plays, 480, plays.then_some(1e6), peer));
+        }
     }
 }

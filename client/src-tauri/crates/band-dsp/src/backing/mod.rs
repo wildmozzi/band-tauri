@@ -5,22 +5,21 @@
 //! - `varispeed`: 음원 전용 가변 비율 리샘플러(입력 위치를 직접 세는 창 씌운 sinc 다상 보간기, 설계 2.5절 (1))
 //! - `timeline`: 기울기를 보정한 장치 프레임 ↔ 벽시계 추정기(설계 2.5절 (2))
 //! - `plan`: 귀 시각 사상과 계획 → 트랙 위치·시작 프레임 계산(설계 2.4절)
+//! - `servo`: 블록마다의 속도 서보(피드포워드 + PI, 설계 2.5절 (3))
 //!
 //! 스레드·I/O·시계 읽기가 없다. `varispeed`는 `band-backing` 스레드(비RT), `timeline`은 워커(1.5 ms 마감)에서 돈다 — 둘 다
 //! 생성 뒤에는 할당하지 않는다(시험이 센다).
 //!
-//! 쓰는 쪽은 `band-engine/src/engine/backing`(E2a)이다. 공개 표면 래칫(`band-engine/tests/architecture.rs`)이 밖에서 안 쓰는
-//! `pub`을 막으므로 엔진이 부르는 항목만 `pub`이고 나머지는 `pub(crate)`다. `plan`·`timeline`은 E2b(공통 시간축·서보)가
-//! 쓰기 시작할 때까지 크레이트 안에서도 시험만 부른다 — 그 둘에만 `allow(dead_code)`를 둔다.
+//! 쓰는 쪽은 `band-engine/src/engine/backing`(스레드)과 `engine/worker/backing_stage.rs`(시간축 발행)다. 공개 표면 래칫
+//! (`band-engine/tests/architecture.rs`)이 밖에서 안 쓰는 `pub`을 막으므로 엔진이 부르는 항목만 `pub`이고 나머지는 `pub(crate)`다.
 
 pub mod decoder;
 pub mod encoder;
 pub mod index;
 pub(crate) mod ogg;
-#[allow(dead_code)]
-pub(crate) mod plan;
-#[allow(dead_code)]
-pub(crate) mod timeline;
+pub mod plan;
+pub mod servo;
+pub mod timeline;
 pub mod varispeed;
 
 #[cfg(test)]

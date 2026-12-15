@@ -375,3 +375,33 @@ fn metronome_stage_follows_clock_jump_and_ref_change_without_allocating() {
     assert_eq!(allocs, 0, "메트로놈 단계가 할당·해제를 했다");
     assert!(click.clicks.load(Ordering::Relaxed) >= 15, "클릭 {}", click.clicks.load(Ordering::Relaxed));
 }
+
+/// 워커의 음원 시간축 단계(`BackingStage::service`)와 기준 피어 복사(`RefPlan`)도 할당·해제하지 않는다(#301 리뷰 L3): 관측·발행,
+/// 기울기 맞추기(버킷 닫기), 기준 바꾸기(내 시계 ↔ 피어), 장치 공백 뒤 다시 시작.
+#[test]
+fn backing_worker_stage_does_not_allocate() {
+    use band_engine::testing::engine::backing::types::BackingTransport;
+    use band_engine::testing::engine::worker::BackingSyncProbe;
+    let mut p = BackingSyncProbe::new(&["alice", "bob"], 48_000, 128, 480_000, |_| [0.0; 2]).unwrap();
+    let c = p.counters();
+    let mut now = 1_000_000.0;
+    for (i, who) in [None, Some("alice"), Some("bob"), None, Some("alice")].into_iter().enumerate() {
+        let t = BackingTransport { playing: true, pos_frames: i as u64, start_us: Some(0.0), ref_peer_id: who.map(String::from) };
+        p.backing().set_transport("sim", &t, now).unwrap();
+        for id in ["alice", "bob"] {
+            assert!(p.clock_sample(id, now - 9_000.0, now - 1_000.0, 5e6 + now));
+        }
+        let n = rt_allocs(|| {
+            for _ in 0..1_000 {
+                c.out_cb_begin.fetch_add(1, Ordering::SeqCst);
+                c.out_played_frames.fetch_add(128, Ordering::SeqCst);
+                c.out_cb_end.fetch_add(1, Ordering::SeqCst);
+                now += 128e6 / 48_000.0;
+                p.worker(now, 0.0);
+            }
+        });
+        assert_eq!(n, 0, "기준 {who:?}");
+        assert!(p.backing().stats().unwrap().ref_peer_id.as_deref() == who);
+        now += 30_000.0;
+    }
+}

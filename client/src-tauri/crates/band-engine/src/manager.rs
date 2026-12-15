@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use band_dsp::config::EngineConfig;
 use crate::engine::measure::{EchoReport, LoopbackReport, MeasureVerdict};
 use crate::engine::metronome::{ClickSound, MAX_LOOPBACK_OFFSET_MS, MIN_LOOPBACK_OFFSET_MS};
-use crate::engine::backing::types::{BackingInfo, BackingPlan, BackingStemInfo, BackingTransport};
+use crate::engine::backing::types::{BackingAction, BackingControl, BackingInfo, BackingPlan, BackingStemInfo, BackingTransport};
 use crate::engine::backing::Backing;
 use crate::engine::device::AudioBackend;
 use band_dsp::mixer::{clamp_gain, MixControls};
@@ -486,7 +486,12 @@ impl EngineManager {
 
     /// 계획 적용. 실행 중인 엔진에서만.
     pub fn set_backing_transport(&self, track_id: &str, transport: &BackingTransport) -> Result<BackingPlan, String> {
-        self.with_engine(|e| e.backing().set_transport(track_id, transport))
+        self.with_engine(|e| e.set_backing_transport(track_id, transport))
+    }
+
+    /// 조작 값 계산(아무것도 바꾸지 않는다). 실행 중인 엔진에서만.
+    pub fn plan_backing_transport(&self, track_id: &str, action: BackingAction, pos_frames: Option<u64>) -> Result<BackingControl, String> {
+        self.with_engine(|e| e.plan_backing_transport(track_id, action, pos_frames))
     }
 
     /// 트랙 켜기/끄기(방 공통 값).

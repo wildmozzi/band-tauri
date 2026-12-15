@@ -170,6 +170,7 @@ impl Engine {
         // 음원 링(P2-38): 여기서 미리 할당·들이고 콜백 쪽 끝을 붙인다. 쓰는 끝은 장치를 연 뒤(레이트를 알고) 스레드에 넘긴다.
         let (backing_rt, backing_prod) = backing::rt::backing_ring();
         output.attach_backing(backing_rt);
+        let (backing_sync, backing_map) = backing.sync_port();
         let (echo, echo_rt) = measure::echo_port();
         let (media_port, media_port_rt) = media_port();
 
@@ -247,7 +248,7 @@ impl Engine {
             backing_cpu: Mutex::new(cpuprof::ThreadCpu::new(Instant::now(), crate::sys::cpu::tsc_now())),
         };
         // 음원 스레드(P2-38): 곡이 없으면 잔다. 시작이 뒤에서 실패하면 engine drop(`stop`)이 멈춘다.
-        engine.backing_feeder = backing.attach(backing_prod, counters.clone(), info.out_rate);
+        engine.backing_feeder = backing.attach(backing_prod, counters.clone(), backing_map, info.out_rate);
         // 48kHz 클릭 파형을 장치 레이트로 읽는 보폭
         metronome.click.step.store(INTERNAL_RATE as f32 / info.out_rate.max(1) as f32);
 
@@ -295,6 +296,7 @@ impl Engine {
             epoch,
             echo: echo_rt,
             metronome: metronome_rt,
+            backing: backing_sync,
             rec_marks: engine.recorder.lock().marks(),
             media_port: media_port_rt,
             media_settings: engine.media_settings.clone(),
@@ -447,6 +449,16 @@ impl Engine {
         let plan = metronome::MetronomePlan::from_config(c, self.now_us())?;
         self.metronome.set_plan(plan.clone());
         Ok(plan)
+    }
+
+    /// 음원 계획 적용(설계 4절 `engine_set_backing_transport`). `startUs`를 비우면 이 엔진의 시계로 지금 + 1초.
+    pub fn set_backing_transport(&self, track_id: &str, t: &backing::types::BackingTransport) -> Result<backing::types::BackingPlan, String> {
+        self.backing.set_transport(track_id, t, self.now_us())
+    }
+
+    /// 음원 조작 값 계산(설계 4절 `engine_plan_backing_transport`). 아무것도 바꾸지 않는다.
+    pub fn plan_backing_transport(&self, track_id: &str, action: backing::types::BackingAction, pos_frames: Option<u64>) -> Result<backing::types::BackingControl, String> {
+        self.backing.plan_transport(track_id, action, pos_frames, self.now_us())
     }
 
     /// 루프백 보정값(`offsetMs`)으로 메트로놈 클릭의 숨은 출력 지연을 보정한다(PR #34 M2(a)). None이면 해제.

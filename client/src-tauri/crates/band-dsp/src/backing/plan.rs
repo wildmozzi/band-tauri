@@ -10,36 +10,38 @@ use super::varispeed::TrackPos;
 use super::TRACK_RATE;
 
 /// 재생·위치 이동의 시작 여유(µs): 조작한 엔진이 `startUs`를 비우면 지금 + 1초(메트로놈 `DEFAULT_START_LEAD_US`와 같은 값).
-pub(crate) const START_LEAD_US: f64 = 1_000_000.0;
+pub const START_LEAD_US: f64 = 1_000_000.0;
 
 /// 기준 피어 시계 추정(`ClockSync::estimate`의 결과 가운데 쓰는 것).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct RefClock {
+pub struct RefClock {
     /// `at_us`에서 (기준 시계 − 내 시계), µs.
-    pub(crate) offset_us: f64,
+    pub offset_us: f64,
     /// 기준 시계가 내 시계보다 빠른 비율(ppm).
-    pub(crate) drift_ppm: f64,
+    pub drift_ppm: f64,
     /// 추정을 요청한 내 시계 시각(µs).
-    pub(crate) at_us: f64,
+    pub at_us: f64,
 }
 
 impl RefClock {
     /// 내가 기준이다(계획에 `refPeerId` 없음): offset 0, 기울기 0.
-    pub(crate) const OWN: RefClock = RefClock { offset_us: 0.0, drift_ppm: 0.0, at_us: 0.0 };
+    pub const OWN: RefClock = RefClock { offset_us: 0.0, drift_ppm: 0.0, at_us: 0.0 };
 }
 
 /// 장치 프레임 → 기준 시계 귀 시각 사상. 워커가 `SeqCell`로 발행하고 `band-backing` 스레드가 읽는다.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct EarMap {
+pub struct EarMap {
     /// 프레임 `f0`이 귀에 닿는 기준 시계 시각(µs).
-    pub(crate) a_us: f64,
+    pub a_us: f64,
     /// 장치 프레임 하나의 길이(기준 시계 µs) = 명목 주기 × (1 + 장치 기울기) × (1 + 기준 시계 기울기).
-    pub(crate) b_us: f64,
-    pub(crate) f0: u64,
+    pub b_us: f64,
+    pub f0: u64,
     /// 기준 피어 시계 표본이 있다. false면 내지 않는다.
-    pub(crate) synced: bool,
+    pub synced: bool,
     /// 장치 시간축이 다시 시작한 횟수(`DeviceMap::generation`).
-    pub(crate) generation: u32,
+    pub generation: u32,
+    /// 다시 시작으로 움직인 양의 누적 합(내 시계 µs, `DeviceMap::jump_us`). 서보가 앞뒤의 차로 공백의 크기를 안다.
+    pub jump_us: f64,
 }
 
 impl EarMap {
@@ -48,7 +50,7 @@ impl EarMap {
     ///
     /// 콜백이 프레임 `[b, b+n)`을 쓰는 시각이 `dev.wall_at(b+n)`이고 그 버퍼는 장치 출력 버퍼 1개(n)와 h 뒤에 울리므로
     /// 내 시계 귀 시각 = `dev.wall_at(F + 2n) + h`. 기준 시계로는 `+ offset + 기울기 × (그 시각 − 추정 시각)`.
-    pub(crate) fn compose(dev: &DeviceMap, burst_frames: u32, hidden_us: f64, reference: Option<RefClock>) -> Self {
+    pub fn compose(dev: &DeviceMap, burst_frames: u32, hidden_us: f64, reference: Option<RefClock>) -> Self {
         let r = reference.unwrap_or(RefClock::OWN);
         let drift = r.drift_ppm * 1e-6;
         let ear_local = dev.wall_us + 2.0 * burst_frames as f64 * dev.frame_us + hidden_us;
@@ -58,6 +60,7 @@ impl EarMap {
             f0: dev.f0,
             synced: reference.is_some(),
             generation: dev.generation,
+            jump_us: dev.jump_us,
         }
     }
 
@@ -81,15 +84,15 @@ impl EarMap {
 /// 계획의 수치 부분(`refPeerId`는 엔진이 갖는다). 재생 중이면 "기준 시계 `start_us`에 `pos_frames`가 귀에 닿는다",
 /// 정지면 `pos_frames`가 멈춘 위치다.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Transport {
-    pub(crate) playing: bool,
-    pub(crate) pos_frames: u64,
-    pub(crate) start_us: f64,
+pub struct Transport {
+    pub playing: bool,
+    pub pos_frames: u64,
+    pub start_us: f64,
 }
 
 /// 첫 블록을 어디에 놓을지.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Placement {
+pub enum Placement {
     /// 재생 중이 아니다.
     Stopped,
     /// 기준 피어 시계 표본이 없다 — 내지 않는다.
@@ -107,26 +110,19 @@ pub(crate) enum Placement {
 
 impl Transport {
     /// 재생·위치 이동 계획: `now_ref_us`(조작한 엔진의 시계) + 1초에 `pos_frames`부터.
+    #[cfg(test)]
     pub(crate) fn play_from(pos_frames: u64, now_ref_us: f64) -> Self {
         Self { playing: true, pos_frames, start_us: now_ref_us + START_LEAD_US }
     }
 
+    #[cfg(test)]
     pub(crate) fn paused_at(pos_frames: u64) -> Self {
         Self { playing: false, pos_frames, start_us: 0.0 }
     }
 
     /// 장치 프레임 `frame`에 낼 트랙 위치 `p*(F) = posFrames + (earRefUs(F) − startUs) × 48000 / 1e6`(소수, 범위로 자르지 않음).
-    pub(crate) fn track_pos(&self, map: &EarMap, frame: f64) -> f64 {
+    pub fn track_pos(&self, map: &EarMap, frame: f64) -> f64 {
         self.pos_frames as f64 + (map.ear_ref_us(frame) - self.start_us) * TRACK_RATE / 1e6
-    }
-
-    /// 기준 시계 `ref_us`에 귀에 닿는 트랙 프레임(0..=`duration_frames`). 정지면 멈춘 위치. 일시정지 위치·진행 표시에 쓴다.
-    pub(crate) fn pos_at(&self, ref_us: f64, duration_frames: u64) -> u64 {
-        if !self.playing {
-            return self.pos_frames.min(duration_frames);
-        }
-        let p = self.pos_frames as f64 + (ref_us - self.start_us).max(0.0) * TRACK_RATE / 1e6;
-        (p.floor() as u64).min(duration_frames)
     }
 
     /// 첫 블록의 자리. `earliest_frame` = 지금 채울 수 있는 가장 이른 장치 프레임(이미 채운 곳·앞서 채우는 여유 뒤).
@@ -134,7 +130,7 @@ impl Transport {
     /// `p*(F) = posFrames`가 되는 F를 올림한 프레임에서 시작하고(샘플 정확도), 그 프레임이 이미 지났으면 `earliest_frame`에서
     /// `p*(earliest_frame)` 위치로 합류한다. 두 경우 모두 리샘플러 시작 위치는 `p*(frame)`(소수)이라 1프레임 안쪽의 상수
     /// 오차가 없다.
-    pub(crate) fn place(&self, map: &EarMap, earliest_frame: u64, duration_frames: u64) -> Placement {
+    pub fn place(&self, map: &EarMap, earliest_frame: u64, duration_frames: u64) -> Placement {
         if !self.playing {
             return Placement::Stopped;
         }
@@ -151,11 +147,6 @@ impl Transport {
         }
         Placement::Start { frame, x: TrackPos::from_f64(x), joined }
     }
-
-    /// 장치 프레임 `frame`의 위치가 곡 끝을 넘었다(엔진이 스스로 멈추고 `ended`를 낸다).
-    pub(crate) fn ended_at(&self, map: &EarMap, frame: f64, duration_frames: u64) -> bool {
-        self.playing && self.track_pos(map, frame) >= duration_frames as f64
-    }
 }
 
 #[cfg(test)]
@@ -163,7 +154,7 @@ mod tests {
     use super::*;
 
     fn dev(rate: f64, wall_us: f64, f0: u64, slope_ppm: f64) -> DeviceMap {
-        DeviceMap { wall_us, frame_us: 1e6 / rate * (1.0 + slope_ppm * 1e-6), f0, slope_ppm, slope_limited: false, generation: 3 }
+        DeviceMap { wall_us, frame_us: 1e6 / rate * (1.0 + slope_ppm * 1e-6), f0, slope_ppm, slope_limited: false, generation: 3, jump_us: 0.0 }
     }
 
     /// 기울기 0·내 시계면 메트로놈 `OutClock::ear_time_us`와 같은 식이다: `dev_now + (J + 2n − played)/rate + extra`.
@@ -231,8 +222,6 @@ mod tests {
         assert!(want > 1_440_000.0, "30초 넘게 지난 위치");
         // 곡이 그 전에 끝났으면 합류하지 않는다
         assert_eq!(t.place(&m, earliest, 1_440_000), Placement::Ended);
-        assert!(t.ended_at(&m, earliest as f64, 1_440_000));
-        assert!(!t.ended_at(&m, earliest as f64, 28_800_000));
     }
 
     #[test]
@@ -242,17 +231,6 @@ mod tests {
         let unsynced = EarMap::compose(&d, 128, 0.0, None);
         assert_eq!(Transport::paused_at(500).place(&synced, 48_000, 10_000), Placement::Stopped);
         assert_eq!(Transport::play_from(500, 1_000_000.0).place(&unsynced, 48_000, 10_000), Placement::Unsynced);
-        assert!(!Transport::paused_at(20_000).ended_at(&synced, 1e9, 10_000));
-    }
-
-    #[test]
-    fn pos_at_clamps_to_track() {
-        let t = Transport::play_from(96_000, 0.0);
-        assert_eq!(t.pos_at(500_000.0, 480_000), 96_000, "시작 전에는 시작 위치");
-        assert_eq!(t.pos_at(1_000_000.0 + 2_000_000.0, 480_000), 96_000 + 96_000);
-        assert_eq!(t.pos_at(1e12, 480_000), 480_000);
-        assert_eq!(Transport::paused_at(1_234).pos_at(1e12, 480_000), 1_234);
-        assert_eq!(Transport::paused_at(999_999).pos_at(0.0, 480_000), 480_000);
     }
 
     /// 두 기기(48k/128 ↔ 44.1k/441, 서로 다른 시계·기울기)가 같은 계획을 받으면 같은 트랙 프레임이 같은 기준 시각에 귀에 닿는다.

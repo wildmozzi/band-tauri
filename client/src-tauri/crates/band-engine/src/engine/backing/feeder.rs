@@ -1,26 +1,30 @@
 //! `band-backing` 스레드(비RT, 보통 우선순위): 디코드 → 켠 스템 × 내 음량 → 합 → 리샘플(48 kHz → 장치 레이트) → 블록을
 //! 음원 링에 앞서 채운다(설계 2.3절). 엔진 하나에 하나, 곡이 없으면 잔다.
 //!
-//! E2a의 계획은 **고정 위치**다: 재생 명령을 받으면 "지금 + 앞서 채우는 양"의 장치 프레임에 `pos`를 놓고 명목 비율
-//! (48000 / 장치 레이트)로 이어 간다. 공통 시간축(`startUs`·기준 피어)·속도 서보는 E2b가 여기에 붙인다 — 붙는 자리는
-//! `start`(시작 프레임·시작 위치를 정하는 곳)와 `produce`(블록마다 비율을 정하는 곳)다.
+//! 계획은 공통 시간축 위에 있다(설계 2.4절): 워커가 낸 귀 시각 사상(`MapReport`)과 계획(`Transport`)으로 첫 블록의 자리를
+//! 정하고(`try_start` — 시작 전이면 그 프레임, 지났으면 지금 위치에 합류), 블록마다 서보가 비율을 정한다(`produce`, 2.5절 (3)).
+//! - 사상이 없거나 아직 못 쓰면(`MapReport::ready` — 기준 시계 표본이 모자람 포함) 시작하지 않고 기다린다. 이미 내던 중이면 마지막 비율로 잇는다(서보·적분을 멈춘다 —
+//!   기준 피어가 나가면 서버가 방을 일시정지한다).
+//! - 서보가 다시 맞추라고 하거나(오차 20 ms, 장치 공백이면 4 ms) 스레드가 500 ms 넘게 밀렸으면 새 epoch로 지금 위치에 다시 놓는다(다시 맞추기, `resyncs` — 앞서
+//!   채운 양만큼 무음). 시간축의 세대가 오른 것만으로는 다시 맞추지 않는다.
 //!
-//! 장치 프레임 ↔ 트랙 위치는 재생을 시작할 때 정한 한 직선(`anchor`)이다. 스레드가 늦어도 블록은 그 직선 위에 이어서 만들고
-//! (지나간 부분은 콜백이 버린다 — `lateFrames`), 크게 뒤처졌을 때만 같은 직선 위의 "지금 + 앞서 채우는 양"으로 건너뛴다
-//! (다시 맞추기, `resyncs`).
+//! 시계를 읽지 않는다: 시간은 워커의 사상과 콜백의 재생 프레임으로만 안다(2피어 시뮬레이션이 같은 코드를 가상 시간으로 돈다).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use band_dsp::backing::decoder::StemDecoder;
+use band_dsp::backing::plan::{Placement, Transport};
+use band_dsp::backing::servo::Servo;
 use band_dsp::backing::varispeed::{TrackPos, Varispeed, BLOCK_FRAMES};
 use band_dsp::stats::AudioCounters;
 
 use super::ctl::Ctl;
 use super::rt::{BackingProd, RAMP_SECONDS};
 use super::store::BackingTrack;
+use super::sync::{MapCell, MapReport};
 
 /// 스레드가 깨는 간격(재생 중).
 const TICK: Duration = Duration::from_millis(10);
@@ -30,8 +34,14 @@ const IDLE_TICK: Duration = Duration::from_millis(200);
 const LEAD_BASE_MS: u32 = 100;
 const LEAD_STEP_MS: u32 = 20;
 const LEAD_MAX_MS: u32 = 250;
-/// 언더런 없이 이만큼 지나면 여유를 한 단계 되돌린다.
-const LEAD_RELAX: Duration = Duration::from_secs(10);
+/// 언더런 없이 이만큼(장치 시간, ms) 지나면 여유를 한 단계 되돌린다.
+const LEAD_RELAX_MS: u64 = 10_000;
+/// 제때 시작하는 계획의 첫 블록은 재생 위치보다 적어도 이만큼 앞이어야 한다(ms). 더 가까우면(늦게 받음) 앞서 채우는 양만큼 뒤에서
+/// 합류한다 — 첫 블록을 만드는 시간(스템마다 pre-roll 240 ms 디코드)을 남긴다.
+const START_MARGIN_MS: u64 = 30;
+/// 앞서 채우는 양보다 이만큼 일찍 시작 자리를 정한다(ms). 스레드가 두어 번 늦게 깨도 제때 시작하고, 그 전까지는 사상이 나아지기를
+/// 기다린다.
+const START_EARLY_MS: u64 = 30;
 /// 스레드가 재생 위치보다 이만큼 넘게 뒤처지면 이어서 만들지 않고 건너뛴다(ms). 그보다 작으면 이어 만들어 따라잡는다 —
 /// 건너뛰면 스템마다 pre-roll 240 ms를 다시 디코드해야 해서 작은 지각에는 손해다.
 const RESYNC_BEHIND_MS: u64 = 500;
@@ -54,16 +64,13 @@ struct StemDec {
 /// 재생 중인 흐름.
 struct Play {
     epoch: u32,
-    /// 직선의 기준점: 장치 프레임 `anchor_frame`의 트랙 위치가 `anchor_x`.
-    anchor_frame: u64,
-    anchor_x: TrackPos,
-    /// 다음 블록의 시작 프레임(여기까지 링에 넣었다).
+    /// 다음 블록의 시작 프레임(여기까지 링에 넣었다). 그 프레임의 트랙 위치가 리샘플러의 지금 위치다.
     next_frame: u64,
     /// 곡 끝 블록까지 넣었으면 그 끝 프레임.
     end_frame: Option<u64>,
 }
 
-struct Run {
+pub(crate) struct Run {
     ctl: Arc<Ctl>,
     prod: BackingProd,
     counters: Arc<AudioCounters>,
@@ -74,9 +81,19 @@ struct Run {
     track: Option<Arc<BackingTrack>>,
     decs: Vec<StemDec>,
     play: Option<Play>,
+    /// 지금 계획(곡이 있고 재생이면). 끝났거나 정지면 None.
+    plan: Option<Transport>,
+    servo: Servo,
+    /// 적용한 명령의 기준 번호.
+    ref_tag: u64,
+    map: Arc<MapCell>,
     lead_ms: u32,
     seen_underruns: u64,
-    quiet_since: Instant,
+    /// 마지막 언더런(또는 여유를 되돌린 때)의 재생 프레임.
+    quiet_since: u64,
+    /// 시험 신호: 있으면 디코드·섞기 대신 트랙 프레임 → 샘플 함수를 쓴다(위치 부호 톱니, `tests/backing_sync.rs`).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) signal: Option<fn(i64) -> [f32; 2]>,
     mix: Vec<f32>,
     stem_buf: Vec<f32>,
     out: Vec<f32>,
@@ -90,30 +107,10 @@ pub(crate) struct Feeder {
 
 impl Feeder {
     /// 스레드를 만든다. 장치 레이트가 지원 범위 밖이면 만들지 않고 `Err`(엔진은 그대로 돈다 — 음원만 못 튼다).
-    pub(crate) fn spawn(ctl: Arc<Ctl>, prod: BackingProd, counters: Arc<AudioCounters>, out_rate: u32) -> Result<Feeder, String> {
-        let vs = Varispeed::new(out_rate).map_err(|_| format!("backing-unsupported-device: 장치 레이트 {out_rate}Hz"))?;
-        prod.shared().ramp_frames.store(((out_rate as f32 * RAMP_SECONDS) as u32).max(1), Ordering::Relaxed);
-        let stop = Arc::new(AtomicBool::new(false));
+    pub(crate) fn spawn(ctl: Arc<Ctl>, prod: BackingProd, counters: Arc<AudioCounters>, map: Arc<MapCell>, out_rate: u32) -> Result<Feeder, String> {
         let rt_shared = prod.shared().clone();
-        let mut run = Run {
-            ctl: ctl.clone(),
-            prod,
-            counters,
-            vs,
-            out_rate,
-            // 첫 반복에서 지금 곡·계획을 읽게 한다
-            seen_gen: u64::MAX,
-            seq: 0,
-            track: None,
-            decs: Vec::new(),
-            play: None,
-            lead_ms: LEAD_BASE_MS,
-            seen_underruns: 0,
-            quiet_since: Instant::now(),
-            mix: vec![0.0; MIX_CHUNK * 2],
-            stem_buf: vec![0.0; MIX_CHUNK * 2],
-            out: vec![0.0; BLOCK_FRAMES * 2],
-        };
+        let mut run = Run::new(ctl.clone(), prod, counters, map.clone(), out_rate)?;
+        let stop = Arc::new(AtomicBool::new(false));
         let s = stop.clone();
         let handle = std::thread::Builder::new()
             .name("band-backing".into())
@@ -126,7 +123,7 @@ impl Feeder {
                 run.halt();
             })
             .map_err(|e| format!("음원 스레드 생성 실패: {e}"))?;
-        ctl.attach(rt_shared, handle.thread().clone());
+        ctl.attach(rt_shared, map, Some(handle.thread().clone()));
         Ok(Feeder { stop, handle: Some(handle) })
     }
 
@@ -153,6 +150,36 @@ impl Drop for Feeder {
 }
 
 impl Run {
+    pub(crate) fn new(ctl: Arc<Ctl>, prod: BackingProd, counters: Arc<AudioCounters>, map: Arc<MapCell>, out_rate: u32) -> Result<Run, String> {
+        let vs = Varispeed::new(out_rate).map_err(|_| format!("backing-unsupported-device: 장치 레이트 {out_rate}Hz"))?;
+        prod.shared().ramp_frames.store(((out_rate as f32 * RAMP_SECONDS) as u32).max(1), Ordering::Relaxed);
+        Ok(Run {
+            ctl,
+            prod,
+            counters,
+            vs,
+            out_rate,
+            // 첫 반복에서 지금 곡·계획을 읽게 한다
+            seen_gen: u64::MAX,
+            seq: 0,
+            track: None,
+            decs: Vec::new(),
+            play: None,
+            plan: None,
+            servo: Servo::new(),
+            ref_tag: 0,
+            map,
+            lead_ms: LEAD_BASE_MS,
+            seen_underruns: 0,
+            quiet_since: 0,
+            #[cfg(any(test, feature = "test-support"))]
+            signal: None,
+            mix: vec![0.0; MIX_CHUNK * 2],
+            stem_buf: vec![0.0; MIX_CHUNK * 2],
+            out: vec![0.0; BLOCK_FRAMES * 2],
+        })
+    }
+
     fn played(&self) -> u64 {
         self.counters.out_played_frames.load(Ordering::Relaxed)
     }
@@ -161,16 +188,20 @@ impl Run {
         ms * self.out_rate as u64 / 1000
     }
 
-    /// 한 번 깬다. 돌려주는 값 = 재생 중인가(짧은 간격으로 다시 깬다).
-    fn tick(&mut self) -> bool {
+    /// 한 번 깬다. 돌려주는 값 = 재생 계획이 살아 있는가(짧은 간격으로 다시 깬다 — 시작·동기를 기다리는 동안도).
+    pub(crate) fn tick(&mut self) -> bool {
         self.sync_cmd();
         self.adapt_lead();
-        if self.play.is_none() {
+        if self.plan.is_none() {
             return false;
         }
-        self.fill();
+        let map = MapReport::read(&self.map, self.ref_tag).filter(MapReport::ready);
+        match self.play {
+            Some(_) => self.fill(map.as_ref()),
+            None => self.try_start(map.as_ref()),
+        }
         self.publish();
-        self.play.is_some()
+        self.plan.is_some()
     }
 
     /// 곡·계획이 바뀌었으면 받아 적용한다.
@@ -212,9 +243,11 @@ impl Run {
         self.seq = cmd.seq;
         // 곡 끝까지 나간 계획은 다시 틀지 않는다(엔진을 다시 시작해도 `ended`로 남는다)
         let ended = self.ctl.ended_seq.load(Ordering::Acquire) == cmd.seq;
-        if cmd.playing && !ended && self.track.is_some() {
-            self.start(cmd.pos);
-        }
+        self.ref_tag = cmd.ref_tag;
+        self.plan = match cmd.start_us {
+            Some(start_us) if cmd.playing && !ended && self.track.is_some() => Some(Transport { playing: true, pos_frames: cmd.pos, start_us }),
+            _ => None,
+        };
         self.ctl.pos_frames.store(cmd.pos, Ordering::Relaxed);
         self.ctl.applied_seq.store(cmd.seq, Ordering::Release);
     }
@@ -224,6 +257,8 @@ impl Run {
         if self.play.take().is_some() {
             self.prod.next_epoch();
         }
+        self.ctl.live_seq.store(0, Ordering::Release);
+        self.ctl.clear_servo();
     }
 
     /// 스템의 목표 이득: 켜져 있으면 내 음량, 꺼져 있으면 0.
@@ -236,21 +271,51 @@ impl Run {
         }
     }
 
-    /// "지금부터 `pos`에서" 재생을 시작한다. E2b: 시작 프레임과 시작 위치를 계획(`Transport::place`)에서 받는 자리.
-    fn start(&mut self, pos: u64) {
-        let Some(dur) = self.track.as_ref().map(|t| t.frames) else { return };
-        if pos >= dur {
-            self.ctl.ended_seq.store(self.seq, Ordering::Release);
-            return;
-        }
-        let start_frame = self.played() + self.ms_to_frames(self.lead_ms as u64);
-        self.begin_stream(start_frame, TrackPos::from_frames(pos as i64), start_frame, TrackPos::from_frames(pos as i64));
+    /// 곡 끝에 닿았다: 스스로 멈춘다.
+    fn finish(&mut self) {
+        self.ctl.ended_seq.store(self.seq, Ordering::Release);
+        self.halt();
+        self.plan = None;
     }
 
-    /// 새 epoch로 흐름을 연다: 장치 프레임 `frame`에 트랙 위치 `x`. 직선의 기준점은 `(anchor_frame, anchor_x)`.
-    fn begin_stream(&mut self, frame: u64, x: TrackPos, anchor_frame: u64, anchor_x: TrackPos) {
+    /// 첫 블록의 자리를 정해 흐름을 연다(설계 2.4절). 사상이 없으면(동기 전) 다음에 다시 본다. 시작이 아직 멀면 기다린다 —
+    /// 자리는 채우기 직전의 사상으로 정하는 것이 가장 정확하다.
+    fn try_start(&mut self, map: Option<&MapReport>) {
+        let (Some(m), Some(plan), Some(dur)) = (map, self.plan, self.track.as_ref().map(|t| t.frames)) else { return };
+        let played = self.played();
+        let lead = played + self.ms_to_frames(self.lead_ms as u64);
+        let placed = match plan.place(&m.map, played + self.ms_to_frames(START_MARGIN_MS), dur) {
+            Placement::Start { joined: true, .. } => plan.place(&m.map, lead, dur),
+            p => p,
+        };
+        match placed {
+            Placement::Start { frame, x, .. } if frame <= lead + self.ms_to_frames(START_EARLY_MS) => {
+                self.begin_stream(frame, x);
+                self.fill(map);
+            }
+            Placement::Start { .. } | Placement::Stopped | Placement::Unsynced => {}
+            // 합류할 자리(앞서 채우는 양 뒤)가 곡 끝을 넘었다. 남은 소리는 못 내지만, 남들이 아직 듣는 동안 `ended`를 알리면 서버가 방을
+            // 멈춰 끝이 잘린다 — 지금 위치도 끝을 넘을 때까지 기다린다(#301 리뷰 L5)
+            Placement::Ended => {
+                if plan.place(&m.map, played, dur) == Placement::Ended {
+                    self.finish();
+                }
+            }
+        }
+    }
+
+    /// 다시 맞추기: 채운 것을 버리고 지금 위치에 다시 놓는다. 사상이 없으면 동기가 돌아올 때까지 조용하다.
+    fn resync(&mut self, map: Option<&MapReport>) {
+        self.halt();
+        self.ctl.resyncs.fetch_add(1, Ordering::Relaxed);
+        self.try_start(map);
+    }
+
+    /// 새 epoch로 흐름을 연다: 장치 프레임 `frame`에 트랙 위치 `x`.
+    fn begin_stream(&mut self, frame: u64, x: TrackPos) {
         let epoch = self.prod.next_epoch();
         self.vs.reset(x);
+        self.servo.reset();
         // 시작·이동·다시 맞추기에서는 이득을 램프 없이 목표에 둔다(콜백이 3 ms 램프로 올린다)
         for i in 0..self.decs.len() {
             let g = self.target_gain(self.decs[i].slot);
@@ -258,18 +323,18 @@ impl Run {
             self.decs[i].parked = true;
         }
         self.prod.set_live_until(u64::MAX);
-        self.play = Some(Play { epoch, anchor_frame, anchor_x, next_frame: frame, end_frame: None });
+        self.play = Some(Play { epoch, next_frame: frame, end_frame: None });
     }
 
     /// 언더런이 나면 앞서 채우는 양을 20 ms씩 250 ms까지 올리고, 10초 무사고면 한 단계씩 되돌린다.
     fn adapt_lead(&mut self) {
         let u = self.prod.counts().0;
-        let now = Instant::now();
+        let now = self.played();
         if u != self.seen_underruns {
             self.seen_underruns = u;
             self.lead_ms = (self.lead_ms + LEAD_STEP_MS).min(LEAD_MAX_MS);
             self.quiet_since = now;
-        } else if self.lead_ms > LEAD_BASE_MS && now.duration_since(self.quiet_since) >= LEAD_RELAX {
+        } else if self.lead_ms > LEAD_BASE_MS && now.saturating_sub(self.quiet_since) >= self.ms_to_frames(LEAD_RELAX_MS) {
             self.lead_ms -= LEAD_STEP_MS;
             self.quiet_since = now;
         }
@@ -277,32 +342,49 @@ impl Run {
     }
 
     /// 재생 위치보다 `lead_ms` 앞까지 블록을 만든다.
-    fn fill(&mut self) {
+    fn fill(&mut self, map: Option<&MapReport>) {
         let played = self.played();
         let Some(p) = &self.play else { return };
         if let Some(end) = p.end_frame {
             if played >= end {
-                // 곡 끝까지 나갔다: 스스로 멈춘다
-                self.ctl.ended_seq.store(self.seq, Ordering::Release);
-                self.halt();
+                self.finish();
             }
             return;
         }
-        // 크게 뒤처졌으면(스레드가 오래 못 돌았다) 같은 직선 위의 "지금 + 앞서 채우는 양"으로 건너뛴다
+        // 크게 뒤처졌다(스레드가 오래 못 돌았다): 이어 만들지 않고 지금 위치로 건너뛴다
         if p.next_frame + self.ms_to_frames(RESYNC_BEHIND_MS) < played {
-            let (af, ax) = (p.anchor_frame, p.anchor_x);
-            let frame = played + self.ms_to_frames(self.lead_ms as u64);
-            let x = TrackPos::from_raw(ax.raw() + self.vs.step_raw() * (frame - af) as i64);
-            self.begin_stream(frame, x, af, ax);
-            self.ctl.resyncs.fetch_add(1, Ordering::Relaxed);
+            return self.resync(map);
         }
         let until = played + self.ms_to_frames(self.lead_ms as u64) + BLOCK_FRAMES as u64;
-        while self.play.as_ref().is_some_and(|p| p.end_frame.is_none() && p.next_frame < until) && self.prod.has_room(BLOCK_FRAMES) {
+        while let Some(next) = self.play.as_ref().filter(|p| p.end_frame.is_none()).map(|p| p.next_frame) {
+            if next >= until || !self.prod.has_room(BLOCK_FRAMES) {
+                break;
+            }
+            if !self.steer(map, next) {
+                // 같은 사상으로 다시 놓으면 오차가 0이라 되풀이되지 않는다
+                return self.resync(map);
+            }
             self.produce();
         }
     }
 
-    /// 블록 하나(장치 256프레임)를 만들어 링에 넣는다. E2b: 블록마다 서보가 비율을 정하는 자리(`vs.set_ratio`).
+    /// 다음 블록(첫 프레임 `frame`)의 비율을 정한다. 사상이 없으면 마지막 비율을 그대로 쓴다. false = 다시 맞춰야 한다.
+    fn steer(&mut self, map: Option<&MapReport>, frame: u64) -> bool {
+        let (Some(m), Some(plan)) = (map, &self.plan) else { return true };
+        let s = self.servo.step(&m.map, plan, frame, self.vs.position(), BLOCK_FRAMES);
+        if s.resync {
+            return false;
+        }
+        let clamped = self.vs.set_ratio(s.ratio);
+        if s.limited || m.limited || clamped {
+            self.ctl.speed_limited.fetch_add(1, Ordering::Relaxed);
+        }
+        self.ctl.err_frames.store(s.err_frames as f32);
+        self.ctl.speed_ppm.store(((s.ratio / self.vs.nominal_ratio() - 1.0) * 1e6) as f32);
+        true
+    }
+
+    /// 블록 하나(장치 256프레임)를 만들어 링에 넣는다.
     fn produce(&mut self) {
         let Some(dur) = self.track.as_ref().map(|t| t.frames) else { return };
         let mut need = self.vs.input_needed(BLOCK_FRAMES);
@@ -336,6 +418,13 @@ impl Run {
 
     /// 트랙 프레임 `from`부터 `n`프레임을 섞어 `self.mix`에 둔다. 곡 첫머리 앞(음수)·스템 끝 뒤는 0이다.
     fn mix_into(&mut self, from: i64, n: usize) {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(signal) = self.signal {
+            for (o, f) in self.mix[..n * 2].as_chunks_mut::<2>().0.iter_mut().zip(from..) {
+                *o = signal(f);
+            }
+            return;
+        }
         self.mix[..n * 2].fill(0.0);
         for i in 0..self.decs.len() {
             let target = self.target_gain(self.decs[i].slot);
@@ -376,12 +465,12 @@ impl Run {
         }
     }
 
-    /// 지금 들리는 트랙 위치를 알린다(통계의 `playPosFrames`).
+    /// 지금 들리는 트랙 위치를 알린다(통계의 `playPosFrames`): 리샘플러 위치에서 아직 재생하지 않은 만큼 되짚는다.
     fn publish(&mut self) {
-        let Some(p) = &self.play else { return };
-        let Some(dur) = self.track.as_ref().map(|t| t.frames) else { return };
-        let k = self.played().saturating_sub(p.anchor_frame) as i64;
-        let x = TrackPos::from_raw(p.anchor_x.raw() + self.vs.step_raw() * k).floor().clamp(0, dur as i64);
-        self.ctl.pos_frames.store(x as u64, Ordering::Relaxed);
+        let (Some(p), Some(plan), Some(dur)) = (&self.play, &self.plan, self.track.as_ref().map(|t| t.frames)) else { return };
+        let ahead = p.next_frame.saturating_sub(self.played()) as i64;
+        let x = TrackPos::from_raw(self.vs.position().raw() - self.vs.step_raw() * ahead).floor();
+        self.ctl.pos_frames.store(x.clamp(plan.pos_frames as i64, dur.max(plan.pos_frames) as i64) as u64, Ordering::Relaxed);
+        self.ctl.live_seq.store(self.seq, Ordering::Release);
     }
 }

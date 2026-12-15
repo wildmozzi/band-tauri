@@ -33,7 +33,7 @@ pub mod engine {
             pub use crate::engine::backing::rt::backing_ring;
         }
         pub mod types {
-            pub use crate::engine::backing::types::{BackingState, BackingStemInfo, BackingTransport};
+            pub use crate::engine::backing::types::{BackingAction, BackingControl, BackingState, BackingStats, BackingStemInfo, BackingTransport};
         }
     }
     pub mod cpuprof {
@@ -80,7 +80,7 @@ pub mod engine {
         pub use crate::engine::wav::RecordFormat;
     }
     pub mod worker {
-        pub use crate::engine::worker::{CallbackTracker, MetronomeStageProbe, PeerSources, PeerSourcesParts, WorkerStats, Nap, FINE_POLL, POLL};
+        pub use crate::engine::worker::{BackingSyncProbe, CallbackTracker, MetronomeStageProbe, PeerSources, PeerSourcesParts, WorkerStats, Nap, FINE_POLL, POLL};
     }
 }
 

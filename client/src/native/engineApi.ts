@@ -448,8 +448,9 @@ export interface BackingStemInfo {
 }
 
 /**
- * 적용할 계획. `posFrames` = 트랙 프레임(48 kHz). `startUs`·`refPeerId`는 공통 시간축(E2b)용 — 지금 엔진은 타이밍에 쓰지 않고
- * 계획의 신원으로만 본다(같은 값이면 같은 계획 = 아무것도 하지 않음, 다르면 새 계획).
+ * 적용할 계획: "기준 시계 `startUs`(µs)에 트랙 프레임(48 kHz) `posFrames`가 귀에 닿는다". `refPeerId` = 그 시계의 주인
+ * 엔진 peerId(나면 null). 서버가 돌려준 `backing-state`의 값을 그대로 넣는다(내가 기준이면 `refPeerId`만 null로).
+ * 이미 지난 `startUs`면 지금 위치에 합류한다. 재생인데 `startUs`를 비우면 내 시계로 지금 + 1초다.
  */
 export interface BackingTransport {
   playing: boolean
@@ -458,12 +459,22 @@ export interface BackingTransport {
   refPeerId?: string | null
 }
 
-/** 엔진이 적용한 계획: 받은 그대로(`posFrames`만 곡 길이로 자른다). 서버 상태와 비교할 수 있다 */
+/** 엔진이 적용한 계획: 받은 그대로(`posFrames`는 곡 길이로 자르고, 비운 `startUs`는 엔진이 정한 값). 서버 상태와 비교할 수 있다 */
 export interface BackingPlan {
   playing: boolean
   posFrames: number
   startUs: number | null
   refPeerId: string | null
+}
+
+/** `engine_plan_backing_transport`의 조작 */
+export type BackingAction = 'play' | 'pause' | 'seek'
+
+/** `engine_plan_backing_transport` 결과: `backing-control`(op `transport`)에 실을 값. `startUs`는 정수 µs, 멈춤이면 null */
+export interface BackingControl {
+  playing: boolean
+  posFrames: number
+  startUs: number | null
 }
 
 /** `engine_backing_commit` 결과 */
@@ -478,8 +489,10 @@ export interface BackingInfo {
 }
 
 /**
- * `EngineStats.backing`. `posFrames`·`startUs`·`refPeerId`는 적용한 계획 그대로다(재생 중에도 나아가지 않는다).
- * 진행 막대는 `playPosFrames`를 쓴다. `playing`은 지금 실제로 재생 중인지(곡 끝 `ended`면 false)
+ * `EngineStats.backing`. 두 종류가 섞여 있다:
+ * - **계획 값**(`BackingPlan`에서 온 `posFrames`·`startUs`·`refPeerId`): 적용한 계획 그대로. 재생 중에도, 곡이 끝나도 바뀌지 않는다.
+ * - **지금 상태**(`state`·`playing`·`playPosFrames`·`synced` 등): `playing`은 계획의 값이 아니라 `state === 'playing'`이다
+ *   (시작 전 1초와 동기를 기다리는 동안 포함, 곡 끝이면 false). 진행 막대는 `playPosFrames`를 쓴다.
  */
 export interface BackingStats extends BackingPlan {
   trackId: string
@@ -488,12 +501,17 @@ export interface BackingStats extends BackingPlan {
   playPosFrames: number
   /** 곡 길이 = 엔진이 파일에서 잰 값(막대·이동 한도는 이 값으로) */
   durationFrames: number
-  /** 재생할 수 있다(엔진이 돌고 장치 레이트가 지원 범위). 공통 시간축 동기 여부는 E2b부터 */
+  /** 기준 시계에 맞춰졌다. false면 재생 계획이어도 아직 소리를 내지 않는다(맞춰지면 지금 위치로 합류) */
   synced: boolean
+  /** 기준 피어가 시계를 싣지 않는 옛 앱이다 — 이 계획으로는 `synced`가 영원히 false */
+  refClockUnsupported: boolean
+  /** 계획 대비 위치 오차(ms, 양수 = 뒤처짐). 소리를 내는 중이 아니면 null */
   syncErrorMs: number | null
+  /** 명목 대비 재생 속도(ppm). 소리를 내는 중이 아니면 null */
   speedPpm: number | null
+  /** 속도 한도에 닿은 블록(장치 256프레임) 수. 아래 셋과 함께 이 곡을 적재한 뒤 누적 */
   speedLimited: number
-  /** 아래 둘과 함께 이 곡을 적재한 뒤 누적 */
+  /** 다시 맞춘 횟수(오차 20 ms, 장치 공백이면 4 ms 초과 등). 한 번에 앞서 채운 양(80~250 ms)만큼 무음 */
   resyncs: number
   /** 링이 비어 무음을 낸 프레임 누적 */
   underrunFrames: number
@@ -982,11 +1000,19 @@ export function engineBackingUnload(): Promise<null> {
 }
 
 /**
- * 계획 적용(재생·정지·이동). 지금 계획과 같으면(재생 여부·위치·`startUs`·`refPeerId`) 아무것도 하지 않는다.
- * 곡이 끝난 뒤(`ended`) `startUs` 없이 보낸 재생은 같은 값이어도 다시 튼다. 실행 중인 엔진에서만
+ * 계획 적용(재생·정지·이동). 지금 계획과 같으면 아무것도 하지 않는다. 곡이 끝난 뒤(`ended`) `startUs` 없이 보낸 재생은
+ * 같은 값이어도 다시 튼다. 실행 중인 엔진에서만
  */
 export function engineSetBackingTransport(trackId: string, transport: BackingTransport): Promise<BackingPlan> {
   return invoke<BackingPlan>('engine_set_backing_transport', { trackId, transport })
+}
+
+/**
+ * 조작 값 계산(엔진은 바뀌지 않는다): 재생·이동은 지금 + 1초의 `startUs`, 일시정지는 지금 위치. `posFrames`는 재생(없으면 지금 위치,
+ * 곡 끝이면 처음)·이동(필수)에 쓴다. 아직 기준 시계를 모르면 일시정지와 `posFrames` 없는 재생은 `backing-unsynced: …`로 거부된다. 멈춘 채 이동하면 `playing: false`다. 실행 중인 엔진에서만
+ */
+export function enginePlanBackingTransport(trackId: string, action: BackingAction, posFrames?: number): Promise<BackingControl> {
+  return invoke<BackingControl>('engine_plan_backing_transport', { trackId, action, posFrames: posFrames ?? null })
 }
 
 /** 트랙 켜기/끄기(방 공통 값을 그대로 적용). 적지 않은 트랙은 그대로 */
