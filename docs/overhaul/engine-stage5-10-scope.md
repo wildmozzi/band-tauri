@@ -341,7 +341,7 @@ PR 2개: (1) `testing` 모듈 + 테스트 `use` 전환(기계적, 통합 테스�
 
 ```text
 band (앱)                lib.rs · main.rs · commands.rs · build.rs · tauri.conf.json
-  │  tauri, tauri-plugin-{shell, log, process, dialog, updater}, tauri-build, serde, log
+  │  tauri, tauri-plugin-{shell, log, process, dialog, updater}, tauri-build, serde, serde_json, log, base64(IPC 본문 대체 모양만, P2-38 C1)
   ▼
 band-engine              engine::{rt, device, wasapi, record, wav, flac, metronome, measure, worker, cpuprof, report, mod}
   │                      net::{mod, peer, relay, stun, qos, crypto, txlat(나머지)} · sys · diag · manager · settings · testing
