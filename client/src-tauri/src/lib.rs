@@ -70,6 +70,7 @@ pub fn run() {
             commands::engine_backing_commit,
             commands::engine_backing_unload,
             commands::engine_set_backing_transport,
+            commands::engine_plan_backing_transport,
             commands::engine_set_backing_stems,
             commands::engine_set_backing_gain,
             commands::engine_backing_encode_begin,

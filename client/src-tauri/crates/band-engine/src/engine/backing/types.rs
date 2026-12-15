@@ -25,8 +25,8 @@ pub struct BackingStemInfo {
     pub bytes: u64,
 }
 
-/// `engine_set_backing_transport`의 입력. E2a는 `playing`·`pos_frames`만 쓴다("지금부터 재생") — `start_us`·`ref_peer_id`는
-/// 받기만 하고 E2b(공통 시간축)에서 쓴다.
+/// `engine_set_backing_transport`의 입력: "기준 시계 `start_us`에 트랙 프레임 `pos_frames`가 귀에 닿는다"(설계 2.4절).
+/// `start_us`를 비운 재생은 내 시계로 지금 + 1초다. `ref_peer_id` = 시계의 주인(없으면 나).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackingTransport {
@@ -43,8 +43,8 @@ pub struct BackingTransport {
 /// 어댑터가 본문을 복사하기 전에 보고, 조각 하나를 인코딩하는 동안만 변환 락을 쥐므로 취소가 늦지 않는다.
 pub const MAX_ENCODE_CHUNK_BYTES: usize = 10 * 48_000 * 2 * 4;
 
-/// 적용한 계획(받은 그대로 — `pos_frames`만 곡 길이로 자른다). E2a는 `start_us`·`ref_peer_id`를 타이밍에 쓰지 않지만
-/// 계획의 신원으로 저장·비교하고 그대로 돌려준다(화면이 서버 상태와 비교한다).
+/// 적용한 계획(받은 그대로 — `pos_frames`는 곡 길이로 자르고, 비운 `start_us`는 엔진이 정한 값으로 채운다).
+/// 화면이 서버 상태와 비교해 이미 적용한 상태인지 가린다.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackingPlan {
@@ -52,6 +52,24 @@ pub struct BackingPlan {
     pub pos_frames: u64,
     pub start_us: Option<f64>,
     pub ref_peer_id: Option<String>,
+}
+
+/// `engine_plan_backing_transport`의 조작.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BackingAction {
+    Play,
+    Pause,
+    Seek,
+}
+
+/// `engine_plan_backing_transport`의 결과: 서버에 보낼 조작 값(계산만 — 엔진은 바뀌지 않는다). `start_us`는 정수 µs다.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackingControl {
+    pub playing: bool,
+    pub pos_frames: u64,
+    pub start_us: Option<f64>,
 }
 
 /// `engine_backing_commit`의 결과.
@@ -83,7 +101,8 @@ pub enum BackingState {
 pub struct BackingStats {
     pub track_id: String,
     pub state: BackingState,
-    /// 지금 재생 중인가(`state == Playing`).
+    /// **지금 상태**(`state == Playing`): 재생 계획이 살아 있고 엔진이 돈다 — 시작 전 1초와 동기를 기다리는 동안도 포함한다.
+    /// 곡이 끝나거나 엔진이 꺼지면 계획이 재생이어도 false다. 아래 셋(`pos_frames`·`start_us`·`ref_peer_id`)은 **계획 값**이다.
     pub playing: bool,
     /// 적용한 계획 그대로(`BackingPlan`과 같은 값): 재생 중에도 나아가지 않는다. 들리는 위치는 `play_pos_frames`.
     pub pos_frames: u64,
@@ -93,14 +112,17 @@ pub struct BackingStats {
     /// 멈춘 위치, 곡 끝이면 곡 길이.
     pub play_pos_frames: u64,
     pub duration_frames: u64,
-    /// 기준 시계와 맞춰졌는가. E2a는 자기 장치 시계뿐이라 엔진이 돌고 장치 레이트가 지원 범위면 true.
+    /// 계획의 기준 시계에 맞출 수 있는가(장치 시간축이 있고, 다른 피어가 기준이면 그 시계 표본도 있다). false인 동안에는 재생
+    /// 계획이어도 새로 소리를 내지 않는다.
     pub synced: bool,
-    /// 서보 오차(ms)·속도 보정(ppm). E2a에는 서보가 없어 null.
+    /// 기준 피어가 시계를 싣지 않는 옛 엔진이다(이 계획으로는 `synced`가 영원히 false).
+    pub ref_clock_unsupported: bool,
+    /// 지금 만든 블록의 위치 오차(ms, 양수 = 계획보다 뒤처짐)와 명목 대비 속도(ppm). 소리를 내는 중이 아니면 null.
     pub sync_error_ms: Option<f32>,
     pub speed_ppm: Option<f32>,
-    /// 속도 한도에 닿은 블록 수(E2a는 0).
+    /// 속도 한도(장치·기준 시계 기울기 ±1000ppm, 보정 ±300ppm)에 닿은 블록(장치 256프레임) 수.
     pub speed_limited: u64,
-    /// 다시 맞춘 횟수(스레드가 재생 위치보다 크게 뒤처져 건너뛴 횟수). 아래 둘과 함께 이 곡을 적재(커밋)한 뒤 누적.
+    /// 다시 맞춘 횟수(오차 20 ms 초과, 스레드가 500 ms 넘게 밀림). 위아래 누적 값과 함께 이 곡을 적재(커밋)한 뒤 누적.
     pub resyncs: u64,
     /// 링이 비어 무음으로 낸 장치 프레임 수.
     pub underrun_frames: u64,

@@ -18,7 +18,7 @@ use tauri::State;
 
 use band_engine::diag::Diagnostics;
 use band_dsp::config::{DriverKind, EngineConfig};
-use band_engine::engine::backing::types::{BackingInfo, BackingPlan, BackingStemInfo, BackingTransport, MAX_ENCODE_CHUNK_BYTES, MAX_STEM_BYTES};
+use band_engine::engine::backing::types::{BackingAction, BackingControl, BackingInfo, BackingPlan, BackingStemInfo, BackingTransport, MAX_ENCODE_CHUNK_BYTES, MAX_STEM_BYTES};
 use band_engine::engine::measure::{EchoReport, LoopbackReport};
 use band_engine::engine::device::select::SystemBackend;
 use band_engine::engine::device::types::DeviceInfo;
@@ -361,6 +361,18 @@ pub async fn engine_set_backing_transport(state: State<'_, EngineState>, track_i
     blocking(move || m.set_backing_transport(&track_id, &transport)).await
 }
 
+/// 조작 값 계산(서버에 보낼 위치·시작 시각). 아무것도 바꾸지 않는다. 실행 중인 엔진에서만.
+#[tauri::command]
+pub async fn engine_plan_backing_transport(
+    state: State<'_, EngineState>,
+    track_id: String,
+    action: BackingAction,
+    pos_frames: Option<u64>,
+) -> Result<BackingControl, String> {
+    let m = state.0.clone();
+    blocking(move || m.plan_backing_transport(&track_id, action, pos_frames)).await
+}
+
 /// 트랙 켜기/끄기(방 공통 값).
 #[tauri::command]
 pub async fn engine_set_backing_stems(state: State<'_, EngineState>, track_id: String, on: std::collections::HashMap<String, bool>) -> Result<(), String> {
@@ -658,7 +670,7 @@ mod tests {
         let body_end = src.find("#[cfg(test)]").unwrap_or(src.len());
         let src = &src[..body_end];
         let mut guarded: Vec<String> =
-            ["with_engine(", ".stats()", "set_loopback_offset(", "record_start(", "list_devices(", "dirs.0.current(", "backing_", "set_backing_"].iter().map(|s| s.to_string()).collect();
+            ["with_engine(", ".stats()", "set_loopback_offset(", "record_start(", "list_devices(", "dirs.0.current(", "backing_", "set_backing_", "plan_backing_"].iter().map(|s| s.to_string()).collect();
         // `dirs.0.current(`는 녹음 폴더 설정 파일 읽기(디스크). 동기 헬퍼: 최상위 `fn`과 impl 안 `pub fn`(들여쓰기 4칸), `blocking` 자신은 뺀다.
         let helpers: Vec<(String, String)> =
             functions(src, "\nfn ", "\n}\n").into_iter().chain(functions(src, "\n    pub fn ", "\n    }\n")).filter(|(n, _)| n != "blocking").collect();

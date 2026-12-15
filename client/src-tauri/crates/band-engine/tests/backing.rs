@@ -1,8 +1,10 @@
-//! 음원 함께 재생 통합 테스트(P2-38 E2a, 설계 `docs/overhaul/backing-track-design.md` 2.3절·2.6절·2.7절).
+//! 음원 함께 재생 통합 테스트(P2-38 E2a·E2b, 설계 `docs/overhaul/backing-track-design.md` 2.3절·2.6절·2.7절).
 //!
 //! - 결정적: 가짜 장치 엔진에 앱 인코더로 만든 스템을 싣고 재생한다. 장치 출력에만 섞이고 믹스 탭(관람 방송)·녹음 트랙에는
 //!   없다, 트랙 켜기/끄기·트랙별 음량·전체 음량, 계획(재생·정지·이동·곡 끝) 상태, 저장소가 엔진 재시작 뒤에도 남는다,
 //!   올리기 인코더 → 적재 왕복, 지원하지 않는 장치 레이트. 벽시계 품질 임계는 없다(상한 시간은 행 감지용).
+//! - 두 엔진: 다른 피어의 시계를 따라 재생하고, 엔진을 다시 시작하면 저절로 합류한다. 정렬 오차는 가상 시간 시뮬레이션
+//!   (`tests/backing_sync.rs`)이 잰다.
 //! - 실시간(`#[ignore]`): 같은 링크에서 음원 끔/켬, 인코딩 끔/켬 창을 교대로(ABBA) 재서 버퍼 지연·은닉·xrun을 비교한다
 //!   (PR 본문 수치). `cargo test --release --test backing -- --ignored --nocapture --test-threads 1`.
 
@@ -17,7 +19,7 @@ use band_dsp::backing::encoder::OggOpusEncoder;
 use band_dsp::config::{CodecKind, EngineConfig};
 use band_dsp::mixer::MixControls;
 use band_dsp::types::PeerStateKind;
-use band_engine::testing::engine::backing::types::{BackingState, BackingStemInfo, BackingTransport};
+use band_engine::testing::engine::backing::types::{BackingAction, BackingState, BackingStemInfo, BackingTransport};
 use band_engine::testing::engine::device::fake::FakeBackend;
 use band_engine::testing::engine::record::RecordOptions;
 use band_engine::testing::engine::Engine;
@@ -119,8 +121,8 @@ fn backing_reaches_device_but_never_mix_tap_or_recording() {
     e.record_start(RecordOptions { include_mix: true, ..Default::default() }, &dir).unwrap();
 
     let out0 = sink.lock().len();
-    let plan = e.backing().set_transport("song", &transport(true, 0)).unwrap();
-    assert!(plan.playing && plan.pos_frames == 0 && plan.start_us.is_none() && plan.ref_peer_id.is_none());
+    let plan = e.set_backing_transport("song", &transport(true, 0)).unwrap();
+    assert!(plan.playing && plan.pos_frames == 0 && plan.start_us.is_some() && plan.ref_peer_id.is_none(), "비운 startUs는 엔진이 채운다: {plan:?}");
     assert!(wait_until(|| e.stats().backing.is_some_and(|b| b.state == BackingState::Ended)), "곡 끝: {:?}", e.stats().backing);
     let st = e.stats().backing.unwrap();
     assert_eq!((st.pos_frames, st.play_pos_frames, st.duration_frames, st.playing), (0, frames as u64, frames as u64, false));
@@ -160,7 +162,8 @@ fn stem_toggle_stem_gain_and_overall_gain() {
     let e = Engine::start(config(128, 2.5), Arc::new(dev), controls.clone(), None).unwrap();
     let frames = 48_000usize * 8;
     load(&e, "song", &[("drums", &tone_ogg(frames, 300.0, 0.2)), ("bass", &tone_ogg(frames, 2000.0, 0.2))], frames as u64);
-    e.backing().set_transport("song", &transport(true, 0)).unwrap();
+    e.set_backing_transport("song", &transport(true, 0)).unwrap();
+    assert!(wait_until(|| e.stats().backing.is_some_and(|b| b.play_pos_frames > 0)), "시작 여유 1초");
     let amps = |wait_ms: u64| {
         std::thread::sleep(Duration::from_millis(wait_ms));
         (tail_amp(&sink, 48_000.0, 4800, 300.0), tail_amp(&sink, 48_000.0, 4800, 2000.0))
@@ -195,7 +198,7 @@ fn stem_toggle_stem_gain_and_overall_gain() {
     assert_eq!(st.state, BackingState::Playing);
 }
 
-/// 계획(E2a = 고정 위치): 적재 → ready, 재생 → playing(위치가 나아감), 같은 계획은 아무것도 하지 않음, 정지 → paused(그 위치),
+/// 계획: 적재 → ready, 재생 → playing(1초 뒤부터 위치가 나아감), 같은 계획은 아무것도 하지 않음, 정지 → paused(그 위치),
 /// 이동 → 그 위치부터, 곡 끝 → ended(스스로 멈춤), 내리기 → null.
 #[test]
 fn transport_states_follow_the_plan() {
@@ -208,13 +211,16 @@ fn transport_states_follow_the_plan() {
     load(&e, "song", &[("mix", &tone_ogg(frames as usize, 440.0, 0.4))], frames);
     let st = e.stats().backing.unwrap();
     assert_eq!((st.state, st.playing, st.pos_frames, st.play_pos_frames, st.track_id.as_str()), (BackingState::Ready, false, 0, 0, "song"));
-    assert!(st.synced && st.start_us.is_none() && st.sync_error_ms.is_none() && st.speed_ppm.is_none());
-    assert_eq!((st.speed_limited, st.resyncs), (0, 0), "E2a는 속도를 고치지 않는다");
+    assert!(st.start_us.is_none() && st.sync_error_ms.is_none() && st.speed_ppm.is_none() && !st.ref_clock_unsupported);
+    assert_eq!((st.speed_limited, st.resyncs), (0, 0));
+    assert!(wait_until(|| e.stats().backing.is_some_and(|b| b.synced)), "내 시계가 기준이면 장치가 돌자마자 동기다");
     assert!(st.memory_bytes > 46_080, "{}", st.memory_bytes);
-    assert!(e.backing().set_transport("nope", &transport(true, 0)).unwrap_err().starts_with("backing-stale-track"));
+    assert!(e.set_backing_transport("nope", &transport(true, 0)).unwrap_err().starts_with("backing-stale-track"));
 
-    e.backing().set_transport("song", &transport(true, 0)).unwrap();
+    e.set_backing_transport("song", &transport(true, 0)).unwrap();
     assert!(wait_until(|| e.stats().backing.is_some_and(|b| b.state == BackingState::Playing && b.play_pos_frames > 9600)));
+    let st = e.stats().backing.unwrap();
+    assert!(st.synced && st.sync_error_ms.is_some_and(|x| x.abs() < 20.0) && st.speed_ppm.is_some(), "{st:?}");
     // 들리는 위치(`playPosFrames`)는 장치 재생 프레임을 따라 나아가고, 계획의 위치(`posFrames`)는 받은 그대로다
     let p1 = e.stats().backing.unwrap().play_pos_frames;
     std::thread::sleep(Duration::from_millis(300));
@@ -223,13 +229,13 @@ fn transport_states_follow_the_plan() {
     assert!(p2 > p1 + 9600 && p2 < p1 + 48_000, "0.3초 동안 {p1} → {p2}");
     assert_eq!((st.pos_frames, st.playing), (0, true), "계획은 그대로");
     // 같은 계획을 다시 적용해도 다시 시작하지 않는다(새 epoch 없음)
-    e.backing().set_transport("song", &transport(true, 0)).unwrap();
+    e.set_backing_transport("song", &transport(true, 0)).unwrap();
     std::thread::sleep(Duration::from_millis(100));
     assert!(e.stats().backing.unwrap().play_pos_frames > p2, "같은 계획 재적용이 처음으로 되돌렸다");
 
     // 정지: 그 위치에 멈추고 장치 출력이 조용해진다
     let at = e.stats().backing.unwrap().play_pos_frames;
-    let plan = e.backing().set_transport("song", &transport(false, at)).unwrap();
+    let plan = e.set_backing_transport("song", &transport(false, at)).unwrap();
     assert!(!plan.playing && plan.pos_frames == at);
     std::thread::sleep(Duration::from_millis(200));
     let st = e.stats().backing.unwrap();
@@ -238,41 +244,67 @@ fn transport_states_follow_the_plan() {
 
     // 이동 + 재생: 끝 0.3초 전부터 → 곧 곡 끝. 계획은 받은 그대로 남고(`posFrames`), 들리는 위치는 곡 길이, `playing`은 false
     let near_end = frames - 14_400;
-    e.backing().set_transport("song", &transport(true, near_end)).unwrap();
+    e.set_backing_transport("song", &transport(true, near_end)).unwrap();
     assert!(wait_until(|| e.stats().backing.is_some_and(|b| b.state == BackingState::Playing && b.play_pos_frames >= near_end)));
     assert!(wait_until(|| e.stats().backing.is_some_and(|b| b.state == BackingState::Ended)));
     let st = e.stats().backing.unwrap();
     assert_eq!((st.playing, st.pos_frames, st.play_pos_frames), (false, near_end, frames));
 
     // #300 리뷰 M2: 곡이 끝난 뒤 **같은 위치에서** 다시 재생하면 다시 튼다(같은 계획이라고 거르지 않는다)
-    e.backing().set_transport("song", &transport(true, near_end)).unwrap();
+    e.set_backing_transport("song", &transport(true, near_end)).unwrap();
     assert!(wait_until(|| e.stats().backing.is_some_and(|b| b.state == BackingState::Playing)), "끝난 뒤 같은 위치 재생: {:?}", e.stats().backing);
     assert!(wait_until(|| tail_amp(&sink, 48_000.0, 2400, 440.0) > 0.2), "다시 튼 소리가 장치로 나간다");
     assert!(wait_until(|| e.stats().backing.is_some_and(|b| b.state == BackingState::Ended)));
     std::thread::sleep(Duration::from_millis(150));
     assert_eq!(e.stats().backing.unwrap().state, BackingState::Ended, "끝난 뒤 저절로 다시 틀지 않는다");
 
-    // `startUs`·`refPeerId`는 계획의 신원이다: 그대로 돌려주고, 값이 다르면 다른 계획(다시 시작), 같으면 아무것도 하지 않는다.
-    // 서버가 돌려준 같은 상태(`startUs` 있음)는 곡이 끝난 뒤 다시 받아도 다시 틀지 않는다.
-    let served = BackingTransport { playing: true, pos_frames: near_end, start_us: Some(1_000_000.0), ref_peer_id: Some("alice".into()) };
-    let plan = e.backing().set_transport("song", &served).unwrap();
-    assert_eq!((plan.start_us, plan.ref_peer_id.as_deref()), (Some(1_000_000.0), Some("alice")));
-    assert!(wait_until(|| e.stats().backing.is_some_and(|b| b.state == BackingState::Playing)), "신원이 다른 계획은 새 계획이다");
-    let st = e.stats().backing.unwrap();
-    assert_eq!((st.pos_frames, st.start_us, st.ref_peer_id.as_deref()), (near_end, Some(1_000_000.0), Some("alice")));
+    // 서버가 돌려준 상태(`startUs` 있음): 그 시각은 이미 한참 지나 지금 위치가 곡 끝 뒤다 → 바로 ended. 같은 상태를 다시 받아도
+    // 다시 틀지 않는다.
+    let served = BackingTransport { playing: true, pos_frames: near_end, start_us: Some(1_000.0), ref_peer_id: None };
+    let plan = e.set_backing_transport("song", &served).unwrap();
+    assert_eq!((plan.start_us, plan.ref_peer_id.as_deref()), (Some(1_000.0), None));
     assert!(wait_until(|| e.stats().backing.is_some_and(|b| b.state == BackingState::Ended)));
-    e.backing().set_transport("song", &served).unwrap();
+    e.set_backing_transport("song", &served).unwrap();
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(e.stats().backing.unwrap().state, BackingState::Ended, "같은 서버 상태를 다시 받아도 다시 틀지 않는다");
 
+    // 시계를 모르는 기준 피어: 계획만 받아 두고 소리를 내지 않는다(동기되면 합류)
+    let other = BackingTransport { start_us: Some(1_000.0), ref_peer_id: Some("alice".into()), ..transport(true, 0) };
+    let plan = e.set_backing_transport("song", &other).unwrap();
+    assert_eq!((plan.start_us, plan.ref_peer_id.as_deref()), (Some(1_000.0), Some("alice")));
+    std::thread::sleep(Duration::from_millis(400));
+    let st = e.stats().backing.unwrap();
+    assert_eq!((st.state, st.synced, st.play_pos_frames, st.ref_peer_id.as_deref()), (BackingState::Playing, false, 0, Some("alice")));
+    assert!(st.sync_error_ms.is_none() && tail_amp(&sink, 48_000.0, 2400, 440.0) < 0.004, "동기 전에는 무음");
+    // 요청 검사: 기준 피어가 있으면 그 시계의 startUs가 있어야 하고, startUs는 유한한 0 이상
+    for bad in [BackingTransport { start_us: None, ..other.clone() }, BackingTransport { start_us: Some(-1.0), ..other.clone() }, BackingTransport { start_us: Some(f64::NAN), ..other.clone() }] {
+        assert!(e.set_backing_transport("song", &bad).unwrap_err().starts_with("backing-invalid"));
+    }
+
+    // 조작 값 계산은 아무것도 바꾸지 않는다. 멈춘 채 이동하면 멈춘 위치만 옮긴다
+    let now = e.now_us();
+    let c = e.plan_backing_transport("song", BackingAction::Seek, Some(48_000)).unwrap();
+    let start = c.start_us.unwrap();
+    assert!(c.playing && c.pos_frames == 48_000 && start.fract() == 0.0 && (now + 1e6 - 1.0..now + 1.2e6).contains(&start), "{c:?}");
+    assert_eq!(e.stats().backing.unwrap().ref_peer_id.as_deref(), Some("alice"));
+    e.set_backing_transport("song", &transport(false, 24_000)).unwrap();
+    let c = e.plan_backing_transport("song", BackingAction::Seek, Some(48_000)).unwrap();
+    assert_eq!((c.playing, c.pos_frames, c.start_us), (false, 48_000, None));
+    let c = e.plan_backing_transport("song", BackingAction::Pause, None).unwrap();
+    assert_eq!((c.playing, c.pos_frames, c.start_us), (false, 24_000, None));
+    assert_eq!(e.plan_backing_transport("song", BackingAction::Play, None).unwrap().pos_frames, 24_000);
+    assert!(e.plan_backing_transport("song", BackingAction::Seek, None).unwrap_err().starts_with("backing-invalid"));
+    assert!(e.plan_backing_transport("nope", BackingAction::Play, None).unwrap_err().starts_with("backing-stale-track"));
+
     // 곡 길이를 넘는 위치는 곡 끝으로 자른다. 곡 끝에서 재생하면 바로 ended.
-    assert_eq!(e.backing().set_transport("song", &transport(false, frames + 999)).unwrap().pos_frames, frames);
-    e.backing().set_transport("song", &transport(true, frames)).unwrap();
+    assert_eq!(e.set_backing_transport("song", &transport(false, frames + 999)).unwrap().pos_frames, frames);
+    e.set_backing_transport("song", &transport(true, frames)).unwrap();
     assert!(wait_until(|| e.stats().backing.is_some_and(|b| b.state == BackingState::Ended)));
+    assert_eq!(e.plan_backing_transport("song", BackingAction::Play, None).unwrap().pos_frames, 0, "곡 끝에서 재생은 처음부터");
 
     e.backing().unload();
     assert!(e.stats().backing.is_none());
-    assert!(e.backing().set_transport("song", &transport(true, 0)).unwrap_err().starts_with("backing-stale-track"));
+    assert!(e.set_backing_transport("song", &transport(true, 0)).unwrap_err().starts_with("backing-stale-track"));
 }
 
 /// 저장소는 `EngineManager`에 있다: 엔진이 꺼져 있어도 적재·통계가 되고, 엔진을 다시 시작해도(장치 변경·드라이버 리셋) 곡과
@@ -315,7 +347,7 @@ fn store_survives_engine_restart_and_encoder_roundtrip() {
     m.start_monitor_only(config(128, 2.5)).unwrap();
     m.set_backing_transport("up-1", &transport(true, 0)).unwrap();
     assert!(wait_until(|| m.stats().backing.is_some_and(|b| b.state == BackingState::Playing && b.play_pos_frames > 4800)));
-    // 엔진 다시 시작: 곡은 남고, E2a는 그 위치에서 일시정지로 남는다(공통 시간축으로 이어 재생하는 것은 E2b)
+    // 엔진 다시 시작: 곡은 남고, 내 시계가 기준이던 재생은 그 위치에서 일시정지로 남는다(`startUs`의 시계가 사라졌다)
     m.start_monitor_only(config(256, 5.0)).unwrap();
     let st = m.stats().backing.expect("재시작 뒤에도 곡이 남는다");
     assert_eq!((st.state, st.track_id.as_str()), (BackingState::Paused, "up-1"));
@@ -350,7 +382,7 @@ fn device_rate_resampling_and_unsupported_rate() {
     let e = Engine::start(config(128, 2.5), Arc::new(dev), Arc::new(MixControls::default()), None).unwrap();
     let frames = 48_000usize * 3;
     load(&e, "song", &[("mix", &tone_ogg(frames, 1000.0, 0.4))], frames as u64);
-    e.backing().set_transport("song", &transport(true, 0)).unwrap();
+    e.set_backing_transport("song", &transport(true, 0)).unwrap();
     assert!(wait_until(|| e.stats().backing.is_some_and(|b| b.play_pos_frames > 48_000)));
     let a = tail_amp(&sink, 44_100.0, 4410, 1000.0);
     assert!((a - 0.4).abs() < 0.06, "44.1k 장치에서 1 kHz 진폭 {a}");
@@ -360,7 +392,7 @@ fn device_rate_resampling_and_unsupported_rate() {
 
     let e = Engine::start(config(128, 2.5), Arc::new(FakeBackend::silence(32_000)), Arc::new(MixControls::default()), None).unwrap();
     load(&e, "song", &[("mix", &tone_ogg(4800, 1000.0, 0.4))], 4800);
-    let err = e.backing().set_transport("song", &transport(true, 0)).unwrap_err();
+    let err = e.set_backing_transport("song", &transport(true, 0)).unwrap_err();
     assert!(err.starts_with("backing-unsupported-device"), "{err}");
     let st = e.stats();
     assert!(st.running && st.backing.is_some_and(|b| !b.synced && b.state == BackingState::Ready));
@@ -402,6 +434,30 @@ fn pair(cfg: EngineConfig, ba: FakeBackend, bb: FakeBackend) -> (Engine, Engine)
     b.add_peer("alice".into(), &with_candidate(a.descriptor().unwrap(), local_addr(&a))).unwrap();
     assert!(wait_connected(&a) && wait_connected(&b), "연결 실패");
     (a, b)
+}
+
+/// 두 엔진: b가 alice의 시계로 준 시작 시각을 따라 튼다 — 들리는 위치가 alice의 시계가 말하는 위치다(여유는 폴링 시차). alice가
+/// 나가면 `synced`만 거짓이 되고 하던 속도로 잇는다(멈추는 것은 서버 몫 — 설계 3.3절).
+#[test]
+fn follower_plays_on_the_reference_clock_and_holds_when_it_leaves() {
+    let _g = RT_LOCK.lock();
+    let (a, b) = pair(config(256, 5.0), FakeBackend::silence(48_000), FakeBackend::silence(48_000));
+    let frames = 48_000usize * 30;
+    let ogg = tone_ogg(frames, 440.0, 0.2);
+    load(&b, "song", &[("mix", ogg.as_slice())], frames as u64);
+    let start = (a.now_us() + 1e6).round();
+    let plan = BackingTransport { start_us: Some(start), ref_peer_id: Some("alice".into()), ..transport(true, 48_000) };
+    b.set_backing_transport("song", &plan).unwrap();
+    assert!(wait_until(|| b.stats().backing.is_some_and(|s| s.synced && s.sync_error_ms.is_some() && s.play_pos_frames > 48_000)), "합류 실패");
+    std::thread::sleep(Duration::from_millis(500));
+    let s = b.stats().backing.unwrap();
+    let want = 48_000.0 + (a.now_us() - start) * 0.048;
+    assert!((s.play_pos_frames as f64 - want).abs() < 0.1 * 48_000.0, "위치 {} ↔ {want:.0}", s.play_pos_frames);
+    assert!(s.sync_error_ms.unwrap().abs() < 20.0 && !s.ref_clock_unsupported, "{s:?}");
+    b.remove_peer("alice").unwrap();
+    assert!(wait_until(|| b.stats().backing.is_some_and(|s| !s.synced)), "기준을 잃었는데 synced");
+    let p = b.stats().backing.unwrap().play_pos_frames;
+    assert!(wait_until(|| b.stats().backing.is_some_and(|s| s.state == BackingState::Playing && s.play_pos_frames > p + 9_600)), "기준을 잃으면 하던 속도로 잇는다");
 }
 
 /// 한 측정 창의 관찰값(`tests/record.rs`의 녹음 켬/끔 비교와 같은 방식).
@@ -503,7 +559,7 @@ fn link(buf: u32, frame_ms: f32) -> (Engine, Engine, u64) {
     (a, b, seed)
 }
 
-/// 음원 재생(6스템) 끔/켬 비교: 같은 링크에서 ABBA로 버퍼 지연·은닉·xrun을 잰다. 음원 쪽 수치(언더런·늦음·스레드 CPU)도 낸다.
+/// 음원 재생(6스템, 다른 피어의 시계를 따르는 동기 방식) 끔/켬 비교: 같은 링크에서 ABBA로 버퍼 지연·은닉·xrun을 잰다. 음원 쪽 수치(언더런·늦음·스레드 CPU)도 낸다.
 #[test]
 #[ignore = "realtime: 음원 켬/끔 비교(PR 수치). 결정적 짝 backing_reaches_device_but_never_mix_tap_or_recording, engine::backing::rt::tests::*, tests/rt_alloc.rs"]
 fn backing_playback_does_not_change_buffer_concealment_or_xruns() {
@@ -517,26 +573,30 @@ fn backing_playback_does_not_change_buffer_concealment_or_xruns() {
         let stems: Vec<(&str, &[u8])> = STEMS.iter().map(|n| (*n, stem.as_slice())).collect();
         load(&b, "song", &stems, frames as u64);
         let (mut off, mut on) = (Vec::new(), Vec::new());
-        let mut cpu = Vec::new();
+        let (mut cpu, mut sync_err) = (Vec::new(), Vec::new());
         for i in 0..pairs {
             for playing in if i % 2 == 0 { [false, true] } else { [true, false] } {
                 if !playing {
                     off.push(window(&b, window_ms));
                     continue;
                 }
-                b.backing().set_transport("song", &transport(true, (i as u64 % 5) * 96_000)).unwrap();
+                // 동기 방식: b가 alice의 시계에서 시작 시각을 받아 따라간다(서보·리샘플러가 돈다). 소리가 난 뒤부터 잰다
+                let plan = BackingTransport { start_us: Some((a.now_us() + 1e6).round()), ref_peer_id: Some("alice".into()), ..transport(true, (i as u64 % 5) * 96_000) };
+                b.set_backing_transport("song", &plan).unwrap();
+                assert!(wait_until(|| b.stats().backing.is_some_and(|s| s.sync_error_ms.is_some())), "동기 재생 시작 실패");
                 on.push(window(&b, window_ms));
                 let st = b.stats();
-                assert_eq!(st.backing.as_ref().map(|s| s.state), Some(BackingState::Playing));
+                assert!(st.backing.as_ref().is_some_and(|s| s.state == BackingState::Playing && s.synced));
+                sync_err.extend(st.backing.as_ref().and_then(|s| s.sync_error_ms));
                 cpu.extend(st.cpu.backing_pct);
                 let pos = st.backing.unwrap().play_pos_frames;
-                b.backing().set_transport("song", &transport(false, pos)).unwrap();
+                b.set_backing_transport("song", &transport(false, pos)).unwrap();
             }
         }
         let st = b.stats();
         let bs = st.backing.clone().unwrap();
         println!(
-            "BACKING 6스템 buf {buf} / {frame_ms}ms (estLatency {:.2}ms, seed {seed}, {pairs}쌍 × {window_ms}ms ABBA): 끔 {} | 켬 {} | 음원 언더런 {}프레임 늦음 {}프레임 다시 맞춤 {} 앞서 채우기 {}ms 스레드 CPU {:?}% 메모리 {}B",
+            "BACKING 6스템 buf {buf} / {frame_ms}ms (estLatency {:.2}ms, seed {seed}, {pairs}쌍 × {window_ms}ms ABBA): 끔 {} | 켬 {} | 음원 언더런 {}프레임 늦음 {}프레임 다시 맞춤 {} 앞서 채우기 {}ms 스레드 CPU {:?}% 서보 오차 {:?}ms 메모리 {}B",
             st.est_latency_ms,
             line(&off),
             line(&on),
@@ -545,6 +605,7 @@ fn backing_playback_does_not_change_buffer_concealment_or_xruns() {
             bs.resyncs,
             b.backing().lead_ms(),
             cpu.iter().map(|c| format!("{c:.2}")).collect::<Vec<_>>(),
+            sync_err.iter().map(|e| format!("{e:+.2}")).collect::<Vec<_>>(),
             bs.memory_bytes,
         );
         drop(b);
@@ -631,7 +692,7 @@ fn ten_minute_six_stem_memory_and_thread_cpu() {
         load(&e, "song", &stems, frames as u64);
         let commit_s = t0.elapsed().as_secs_f64();
         // 곡 중간부터(색인으로 seek) 재생
-        e.backing().set_transport("song", &transport(true, 300 * 48_000)).unwrap();
+        e.set_backing_transport("song", &transport(true, 300 * 48_000)).unwrap();
         let mut cpu = Vec::new();
         let t0 = Instant::now();
         while t0.elapsed() < Duration::from_millis(hold) {

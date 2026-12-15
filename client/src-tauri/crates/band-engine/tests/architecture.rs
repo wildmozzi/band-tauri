@@ -77,6 +77,8 @@ const NODES: &[(&str, u8)] = &[
     ("engine::backing::ctl", 2),
     ("engine::backing::feeder", 2),
     ("engine::backing::encode", 2),
+    // 워커 → `band-backing`의 귀 시각 사상 슬롯과 기준 피어(E2b).
+    ("engine::backing::sync", 2),
     ("engine::metronome", 2),
     ("engine::metronome::click", 2),
     ("engine::metronome::sched", 2),
@@ -142,7 +144,7 @@ const DSP_NODES: &[(&str, u8)] = &[
     ("band_dsp::clock", 1),
     ("band_dsp::media_link", 1),
     ("band_dsp::types", 1),
-    // 음원 함께 재생(P2-38): Ogg 읽기·쓰기·색인·검증, 스템 디코더, 올리기 인코더, 가변 비율 리샘플러·기울기 보정 시간축·계획 계산. 스레드·I/O·시계 없음.
+    // 음원 함께 재생(P2-38): Ogg 읽기·쓰기·색인·검증, 스템 디코더, 올리기 인코더, 가변 비율 리샘플러·기울기 보정 시간축·계획 계산·속도 서보. 스레드·I/O·시계 없음.
     ("band_dsp::backing", 1),
     // 크레이트 뿌리(`lib.rs` — 모듈 선언뿐)
     ("band_dsp", 1),

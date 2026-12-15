@@ -24,6 +24,7 @@
 //! - `local_path.rs`: 로컬 경로 단계(`LocalPath`: 모니터·탭 공급, 여유 적응, 점유 통계)
 //! - `local.rs`: 로컬 입력 FIFO(`LocalFifo`)
 //! - `metronome_stage.rs`: 메트로놈 단계(`MetronomeStage`: 박 예약 입력·상태 보고)
+//! - `backing_stage.rs`: 음원 시간축 단계(`BackingStage`: 장치 프레임 ↔ 기준 시계 귀 시각 사상 발행, P2-38)
 //! - `device_watch.rs`: 장치 감시 단계(`DeviceWatch`, 드라이버 리셋 요청 디바운스 `ResetWatch`)
 //! - `tests.rs`: 결정적 단위 시뮬레이션
 
@@ -37,6 +38,7 @@ use band_dsp::config::{frame_code_from_samples, EngineConfig, INTERNAL_RATE};
 use super::device::StreamInfo;
 
 use super::measure::echo::{EchoPortRt, EchoRt};
+use super::backing::sync::BackingSyncRt;
 use super::metronome::MetronomeRt;
 use band_dsp::mixer::MixControls;
 use super::record::MarkSink;
@@ -47,6 +49,7 @@ use crate::net::txlat::LockWait;
 use crate::net::{NetShared, PeerTableCopy};
 
 mod auto_codec;
+mod backing_stage;
 mod capture;
 mod clock;
 mod device_watch;
@@ -64,6 +67,7 @@ pub use clock::CallbackTracker;
 pub(crate) use local::LocalFifo;
 pub(crate) use peer_feed::{PeerFeed, DEADLINE_GUARD_US};
 
+use backing_stage::BackingStage;
 use capture::Capture;
 #[cfg(test)]
 use capture::drain_frames;
@@ -79,6 +83,9 @@ pub use peer_sources::{PeerSources, PeerSourcesParts};
 // 메트로놈 단계 시험 입구(`tests/metronome.rs`가 실제 단계를 피어 표 복사본 경로로 돌린다). 제품 빌드에는 없다.
 #[cfg(any(test, feature = "test-support"))]
 pub use metronome_stage::MetronomeStageProbe;
+// 음원 2피어 시뮬레이션(`tests/backing_sync.rs`)의 입구. 제품 빌드에는 없다.
+#[cfg(any(test, feature = "test-support"))]
+pub use backing_stage::BackingSyncProbe;
 
 /// 출력 생산 단위(48kHz 프레임). 1.33ms.
 pub(crate) const OUT_CHUNK: usize = 64;
@@ -166,6 +173,8 @@ pub(crate) struct WorkerParams {
     pub(crate) echo: EchoPortRt,
     /// 공유 메트로놈 계획·상태(P2-3)의 워커 쪽 끝(엔진 ②b-6b: 기다리지 않는다).
     pub(crate) metronome: MetronomeRt,
+    /// 음원 시간축(P2-38)의 워커 쪽 끝: 기준 피어를 받고 사상을 낸다(기다리지 않는다).
+    pub(crate) backing: BackingSyncRt,
     /// 녹음 마커 큐(P2-4a): 녹음 중이면 피어별 은닉·버림을 출력 타임라인 위치로 넣는다.
     pub(crate) rec_marks: Arc<MarkSink>,
     /// 피어 미디어 명령 큐의 워커 쪽 끝(추가·제거, 엔진 ③-a2).
@@ -263,6 +272,7 @@ pub(crate) struct Worker {
     /// 시각 단계(출력 콜백 시각 추정).
     clock: CallbackTracker,
     metro: MetronomeStage,
+    backing: BackingStage,
     peers: PeerSources,
     local: LocalPath,
     watch: DeviceWatch,
@@ -280,7 +290,7 @@ const MAX_DEVICE_RATE: u32 = 384_000;
 impl Worker {
     /// 리샘플러/인코더 생성. 실패하면 엔진 시작을 실패시킨다(리뷰 M10).
     pub(crate) fn new(p: WorkerParams) -> Result<Self, String> {
-        let WorkerParams { cfg, info, in_cons, mut prods, bank, counters, controls, net, stop, stats, epoch, echo, metronome, rec_marks, media_port, media_settings } = p;
+        let WorkerParams { cfg, info, in_cons, mut prods, bank, counters, controls, net, stop, stats, epoch, echo, metronome, backing, rec_marks, media_port, media_settings } = p;
         let frame = cfg.frame_samples();
         let ich = cfg.channels as usize;
         for (what, r) in [("입력", info.in_rate), ("출력", info.out_rate)] {
@@ -318,6 +328,7 @@ impl Worker {
             net: net_side,
             clock: CallbackTracker::new(info.out_rate),
             metro: MetronomeStage::new(metronome),
+            backing: BackingStage::new(backing, info.out_rate),
             peers: PeerSources::new(PeerSourcesParts { prods: peer_prods, port: media_port, settings: media_settings, rec_marks }),
             local,
             watch: DeviceWatch::new(),
@@ -430,6 +441,10 @@ impl Worker {
         // 인자 평가 순서 = 읽는 순서: 벽시계 → 출력 버스트 → (observe 안) 콜백 카운터.
         let timing = self.clock.observe(&c.counters, c.wall_us(), out_burst_dev(&c.info, &c.counters) as usize, c.info.out_rate);
         self.metro.service(&c.info, &c.counters, &c.stats, &timing, self.net.as_ref().map(|n| &n.table.copy), &mut self.lock_wait);
+        // 음원 시간축: 콜백 카운터를 여기서 다시 읽고 **그 뒤에** 벽시계를 읽는다(`timing`의 벽시계는 카운터보다 먼저 읽은 값이다).
+        let hidden_us = self.metro.hidden_out(&c.info, &c.counters, &timing).map_or(0.0, |h| h.0);
+        let table = self.net.as_ref().map(|n| &n.table.copy);
+        self.backing.service(&c.counters, &c.stats, &timing, hidden_us, table, &mut self.lock_wait, || c.epoch.elapsed().as_nanos() as f64 / 1e3);
         let round = self.peers.service(&c.bank, &c.counters, &c.stats, c.info.out_rate, &timing, self.echo.tap_mut());
         self.local.service(&c.info, &c.counters, &c.controls, &c.bank.slots[LOCAL_SOURCE], &c.stats, c.epoch);
         self.local.track_occupancy(c.info.out_rate, &c.stats, self.capture.pending48());

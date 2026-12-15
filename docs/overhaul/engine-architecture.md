@@ -85,6 +85,8 @@
 | 레벨·xrun·재생 프레임·콜백 시작/끝·실행시간 | RT | 워커, 통계 | `AudioCounters` 원자값 | 워커는 콜백 시작=끝일 때만 링 점유량과 짝지음 |
 | 믹스 탭·녹음 샘플 | RT 출력 | `band-mix-tap`, `band-record` | SPSC 링 | 느리면 RT가 버리고 센다 |
 | 음원 블록(머리 `{epoch, start, frames}` + 샘플, `engine/backing/rt.rs`) | `band-backing` | RT 출력(`BackingRt::render`) | SPSC 링 2개(엔진 시작 때 할당·미리 들임) + 원자값(현재 epoch, `live_until`, 언더런·늦음 누적) | 쓰는 쪽은 샘플 먼저·머리 나중. 가득 차면 쓰는 쪽이 기다린다(버리지 않음). 콜백은 옛 epoch 블록을 한 번에 버린다 |
+| 음원 귀 시각 사상(`engine/backing/sync.rs` `MapCell`) | 워커(`BackingStage`, 5 ms마다) | `band-backing`, 통계 | `SeqCell`(기준 번호 + `EarMap`) | 읽는 쪽은 자기 계획의 기준 번호와 같은 값만 쓴다 |
+| 음원 기준 피어(`engine/backing/sync.rs` `RefPlan`) | 커맨드 스레드 | 워커 | 번호 원자값 + `Mutex`(워커는 번호가 바뀔 때만 `try_lock`) | 락을 못 잡으면 다음 반복에 다시 본다 |
 | 음원 계획·트랙 켜기/끄기·음량(`engine/backing/ctl.rs`) | 커맨드 스레드 | `band-backing` | `Mutex<Cmd>`(계획·곡 `Arc`) + 세대 원자값(스레드는 세대가 바뀔 때만 락) + 원자값 배열(켜기/끄기·음량) | RT는 읽지 않는다. 전체 음량·뮤트는 `MixControls` 원자값(RT가 읽음) |
 | 피어별 수신 큐(`net::media_link`) | net 수신(`MediaTx::push`, `Peer` 안 무경쟁 `Mutex`) | 워커(`PeerMedia::ingest`) | SPSC 링 128 × 1,192B(사전할당) | 가득 차면 새 패킷을 버리고 `rx_dropped`로 센다(③-a3) |
 | 피어별 `JitterBuffer` | 워커만(`PeerMedia` 안, `insert`·`pop`·`end_burst`·`restart`·`set_profile`) | 워커만 | 단독 소유(락 없음) | 생성·해제는 제어 평면(명령·반환 큐). 공급 리샘플러도 같은 `PeerMedia`에 실려 오가며 워커가 슬롯을 준 동안만 `PeerFeed`가 쥔다(⑧ 후속). `tests/architecture.rs`가 `Mutex<JitterBuffer>`를 막는다(③-a3) |
@@ -231,7 +233,8 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 | `engine/rt.rs` | RT 콜백(입력 → 링, 소스 링 → 믹스 → 출력) | RT 믹스 |
 | `crates/band-dsp/src/resample.rs` | 장치 레이트 ↔ 48kHz | 리샘플 |
 | `crates/band-engine/src/engine/backing/{mod, types, store, ctl, feeder, rt, encode}.rs` | 음원 함께 재생(P2-38 E2a, [backing-track-design.md](backing-track-design.md) 2.8·2.9절): `Backing`(창구 — `EngineManager`가 `Arc`로 갖고 엔진마다 넘긴다), 계약 DTO·한도(`types`, 순수), 적재·검증 저장소(`store`), 커맨드 ↔ 스레드 공유 상태(`ctl`), `band-backing` 스레드(`feeder`), 음원 링과 콜백 쪽 끝(`rt` — `BackingRt::render`만 RT), 올리기 변환 스레드(`encode`) | 음원 재생 경로·링 규약·커맨드(계약 1.6절·4절) |
-| `crates/band-dsp/src/backing/{varispeed, timeline, plan}.rs` | 음원 함께 재생(P2-38 E1b — `varispeed`는 E2a가 쓴다, `timeline`·`plan`은 엔진 미연결(E2b)): 가변 비율 리샘플러(위치를 직접 세는 sinc 다상 보간), 기울기 보정 장치 시간축, 귀 시각 사상·계획 → 트랙 위치 계산 | 음원 속도 보정·시간축·시작 자리 규칙(backing-track-design 2.4·2.5절) |
+| `crates/band-dsp/src/backing/{varispeed, timeline, plan, servo}.rs` | 음원 함께 재생(P2-38 E1b·E2b): 가변 비율 리샘플러(위치를 직접 세는 sinc 다상 보간), 기울기 보정 장치 시간축, 귀 시각 사상·계획 → 트랙 위치 계산, 속도 서보(피드포워드 + PI) | 음원 속도 보정·시간축·시작 자리 규칙(backing-track-design 2.4·2.5절). 이득·`SLOPE_MIN_POINTS`를 바꾸면 `tests/backing_sync.rs`의 `alignment_table`을 다시 돌린다 |
+| `crates/band-engine/src/engine/backing/sync.rs`, `engine/worker/backing_stage.rs` | 음원 공통 시간축(P2-38 E2b): 기준 피어 선택(`RefPlan`)·사상 슬롯(`MapCell`)과, 워커 반복에서 관측·발행하는 단계(`BackingStage`) | 기준 시계·숨은 출력 지연을 음원에 넘기는 방법. 관측은 재생 프레임을 읽은 **뒤** 벽시계를 읽는다 |
 | `crates/band-dsp/src/codec.rs` | Opus / PCM16 | 코덱 |
 | `crates/band-dsp/src/relay_codec.rs` | PCM16 설정의 피어별 Opus 자동 전환 정책(릴레이 부하·손실 피드백) | 전환 정책 |
 | `crates/band-dsp/src/jitter/mod.rs` | `JitterBuffer` 상태·수명·공개 API, 패킷 삽입(슬롯 링) | 버퍼 API·슬롯 형식 |

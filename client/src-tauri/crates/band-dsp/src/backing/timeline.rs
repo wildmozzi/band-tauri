@@ -5,7 +5,7 @@
 //! 메트로놈에는 괜찮지만 연속 재생의 기준으로는 맞지 않는다. 이 추정기는 같은 관측 `(벽시계, 재생 프레임)`으로
 //! - **기울기 `s`**: 0.5초 버킷마다 최솟값 점(장치 시간, 오프셋) 하나를 두고, 닫힌 버킷 최근 40개(20초)에 직선을 맞춘다
 //!   (최소제곱). 다시 시작(아래)으로 나뉜 **구간마다 절편을 따로 둔 공통 기울기**라, 뜀이 있어도 옛 점을 버리지 않고 뜀의
-//!   크기를 알 필요도 없다. 점이 8개(4초) 모이기 전에는 `s = 0`. 발행하는 값은 ±1000ppm으로 자르고(`slope_limited`),
+//!   크기를 알 필요도 없다. 점이 3개(1.5초) 모이기 전에는 `s = 0`, 8개(4초)부터 믿는 값이다(뜀 문턱을 낮춘다). 발행하는 값은 ±1000ppm으로 자르고(`slope_limited`),
 //!   안에서 기울기를 빼는 데는 자르지 않은 값을 쓴다.
 //! - **절편**: 최근 버킷 4개(2초, 열린 버킷 포함) 가운데 마지막 다시 시작 뒤의 점에서 `s`를 뺀 값의 최솟값.
 //!
@@ -23,7 +23,7 @@
 //!   버린다(PR #297 M1 — `observe`의 읽는 순서 계약).
 //! - 절편 창(2초)에 관측이 하나도 없던 뒤(긴 침묵).
 //!
-//! 문턱은 기울기를 얻기 전 3 ms(`DeviceClock`과 같은 값), 얻은 뒤 0.4 ms다(기울기를 뺀 잔차가 수십 µs라서, PR #297 M4).
+//! 문턱은 믿는 기울기(8점)를 얻기 전 3 ms(`DeviceClock`과 같은 값), 얻은 뒤 0.4 ms다(기울기를 뺀 잔차가 수십 µs라서, PR #297 M4).
 
 /// 버킷 길이(µs).
 const BUCKET_US: f64 = 500_000.0;
@@ -31,13 +31,17 @@ const BUCKET_US: f64 = 500_000.0;
 const SLOPE_BUCKETS: usize = 40;
 /// 절편 창: 닫힌 버킷 수(열린 버킷과 합쳐 2초).
 const INTERCEPT_CLOSED: usize = 3;
-/// 기울기를 쓰기 시작하는 점 수(4초).
-const SLOPE_MIN_POINTS: usize = 8;
-/// 기울기를 쓰기 시작하는 지렛대: 구간별 `Σ(x − x̄)²`의 합(µs²). 이어진 점 5개(0.5초 간격)의 값이다. 다시 시작이 잦아 구간이
-/// 한두 점으로 쪼개지면 점 수만으로는 "받침 없는 맞춤"을 못 거른다.
-const SLOPE_MIN_LEVERAGE: f64 = 10.0 * BUCKET_US * BUCKET_US;
+/// 기울기를 쓰기 시작하는 점 수(1.5초)와 지렛대(구간별 `Σ(x − x̄)²`의 합, µs². 이어진 점 3개의 값). 2피어 시뮬레이션으로 정했다
+/// (설계 2.5절 (6)): 8점이면 켜자마자 튼 ±500ppm 장치가 첫 4초에 2 ms를 넘는다. 점 3개의 기울기 오차는 수십 ppm이라 0으로 두는
+/// 것보다 낫다.
+const SLOPE_MIN_POINTS: usize = 3;
+const SLOPE_MIN_LEVERAGE: f64 = 2.0 * BUCKET_US * BUCKET_US;
+/// 기울기를 믿는 점 수(4초)와 지렛대(이어진 점 5개의 값): 여기부터 뜀 문턱을 낮춘다. 한 번 믿은 뒤에는 이만큼 있을 때만 다시 맞춘다 —
+/// 다시 시작이 잦아 구간이 한두 점으로 쪼개지면 점 수만으로는 "받침 없는 맞춤"을 못 거른다.
+const SLOPE_SOLID_POINTS: usize = 8;
+const SLOPE_SOLID_LEVERAGE: f64 = 10.0 * BUCKET_US * BUCKET_US;
 /// 발행하는 기울기의 한도(ppm). 안에서 기울기를 빼는 데 쓰는 값은 자르지 않는다.
-pub(crate) const MAX_SLOPE_PPM: f64 = 1000.0;
+pub const MAX_SLOPE_PPM: f64 = 1000.0;
 /// 공백 감지용 짧은 창(µs) — `DeviceClock`의 `CLOCK_SHORT_US`와 같은 값.
 const SHORT_US: f64 = 150_000.0;
 /// 뜀 문턱(µs), 기울기를 얻기 전 — `DeviceClock`의 `CLOCK_GAP_US`와 같은 값(드리프트를 모르는 동안의 여유).
@@ -58,29 +62,30 @@ const EMPTY: Point = Point { dev_us: 0.0, off_us: f64::INFINITY };
 
 /// 추정 결과: 장치 프레임 F를 끝으로 한 콜백의 벽시계 시각 = `wall_us + (F − f0) × frame_us`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct DeviceMap {
+pub struct DeviceMap {
     /// 프레임 `f0`의 시각(µs).
-    pub(crate) wall_us: f64,
+    pub wall_us: f64,
     /// 장치 프레임 하나의 길이(µs) = 명목 주기 × (1 + s).
     pub(crate) frame_us: f64,
     /// 기준 프레임(마지막 관측의 누적 재생 프레임).
-    pub(crate) f0: u64,
+    pub f0: u64,
     /// 장치–벽시계 기울기 추정(ppm, 양수 = 장치가 느리다). ±1000에서 자른 값.
     pub(crate) slope_ppm: f64,
     /// 맞춘 기울기가 한도(±1000ppm)를 넘어 잘렸다(`speedLimited` 집계용).
-    pub(crate) slope_limited: bool,
+    pub slope_limited: bool,
     /// 공백·뜀으로 다시 시작할 때마다 오른다. 오르는 것만으로 다시 맞출 이유는 아니다 — `wall_us`가 실제로 얼마나
     /// 움직였는지는 쓰는 쪽(서보)이 오차로 본다.
-    pub(crate) generation: u32,
+    pub generation: u32,
 }
 
 impl DeviceMap {
+    #[cfg(test)]
     pub(crate) fn wall_at(&self, frame: f64) -> f64 {
         self.wall_us + (frame - self.f0 as f64) * self.frame_us
     }
 }
 
-pub(crate) struct DeviceTimeline {
+pub struct DeviceTimeline {
     /// 명목 프레임 주기(µs).
     nominal_frame_us: f64,
     /// 닫힌 버킷 링과 각 점의 구간(그 버킷이 닫힐 때의 세대). `head` = 다음에 쓸 칸(가장 오래된 칸).
@@ -97,7 +102,7 @@ pub(crate) struct DeviceTimeline {
     origin_dev_us: f64,
     /// 맞춘 기울기(비율, 자르지 않은 값). 절편·뜀 감지는 이 값으로 기울기를 뺀다 — 한도를 넘는 장치에서도 잔차가 평평하다.
     slope: f64,
-    /// 기울기를 한 번이라도 맞췄다(뜀 문턱을 낮춘다).
+    /// 믿는 기울기를 얻었다(뜀 문턱을 낮춘다).
     fitted: bool,
     /// 공백 감지용 짧은 창 둘(150 ms, 서로 75 ms 엇갈림)의 시작 시각과 최솟값 점. 엇갈려 두면 공백 뒤 관측만으로 찬 창이
     /// 225 ms + 콜백 하나 안에 닫힌다(창 하나면 300 ms를 조금 넘을 수 있다).
@@ -113,7 +118,7 @@ pub(crate) struct DeviceTimeline {
 }
 
 impl DeviceTimeline {
-    pub(crate) fn new(device_rate: u32) -> Self {
+    pub fn new(device_rate: u32) -> Self {
         Self {
             nominal_frame_us: 1e6 / device_rate.max(1) as f64,
             ring: [EMPTY; SLOPE_BUCKETS],
@@ -193,11 +198,12 @@ impl DeviceTimeline {
             sxx += x * x;
             sxy += x * y;
         }
-        if total < SLOPE_MIN_POINTS || den < SLOPE_MIN_LEVERAGE {
-            return;
+        let solid = total >= SLOPE_SOLID_POINTS && den >= SLOPE_SOLID_LEVERAGE;
+        let early = !self.fitted && total >= SLOPE_MIN_POINTS && den >= SLOPE_MIN_LEVERAGE;
+        if solid || early {
+            self.slope = num / den;
         }
-        self.slope = num / den;
-        self.fitted = true;
+        self.fitted |= solid;
     }
 
     /// `p`에서 새 구간을 시작한다(세대 +1). 닫힌 버킷의 점은 남는다 — 기울기 맞춤이 구간별로 쓰고, 절편은 새 구간만 본다.
@@ -221,7 +227,7 @@ impl DeviceTimeline {
     /// 그것을 전제로 최솟값을 쓴다. 벽시계를 먼저 읽으면 두 읽기 사이에 끝난 콜백이 "이른" 관측을 만든다. 그래도 들어온
     /// 이른 관측은 문턱(기울기를 얻은 뒤 0.4 ms)보다 크면 버리고(이어서 두 번 봐야 아래로 뛴 것으로 본다), 그보다 작으면
     /// 그 크기만큼 절편 창(2초)에 남는다.
-    pub(crate) fn observe(&mut self, wall_us: f64, played_frames: u64) {
+    pub fn observe(&mut self, wall_us: f64, played_frames: u64) {
         if played_frames == 0 || !wall_us.is_finite() {
             return;
         }
@@ -318,7 +324,7 @@ impl DeviceTimeline {
     }
 
     /// 지금 추정. 관측이 하나도 없으면 `None`.
-    pub(crate) fn map(&self) -> Option<DeviceMap> {
+    pub fn map(&self) -> Option<DeviceMap> {
         let m = self.intercept();
         if !m.is_finite() {
             return None;
@@ -425,25 +431,23 @@ mod tests {
         }
     }
 
-    /// 기울기를 쓰기 전(처음 4초)에는 `DeviceClock`과 같은 성질이다: 편향 ≤ 2초 × 드리프트. 4초 뒤 기울기가 들어오는 순간의
-    /// 계단이 그 편향만큼이다(한 번) — 기록해 둔다.
+    /// 처음 1.5초(점 3개 전)는 `DeviceClock`과 같은 성질이다: 기울기 0, 편향 ≤ 지난 시간 × 드리프트. 그 뒤로는 점 3개의 기울기만으로도
+    /// 편향이 0.2 ms 안이고, 기울기가 들어오는 순간의 계단은 그때까지의 편향만큼이다(한 번).
     #[test]
-    fn first_seconds_behave_like_device_clock() {
-        let mut sim = Sim::new(48_000, 128, 500.0, 11);
-        let mut worst = 0f64;
-        for (t, m) in sim.run(3.9) {
-            assert_eq!(m.slope_ppm, 0.0);
-            worst = worst.max((m.wall_us - t).abs());
+    fn slope_arrives_within_two_seconds_and_removes_the_bias() {
+        for (rate, burst) in DEVICES {
+            for ppm in [500.0, -500.0] {
+                let mut sim = Sim::new(rate, burst, ppm, 11);
+                for (t, m) in sim.run(1.4) {
+                    assert_eq!(m.slope_ppm, 0.0);
+                    assert!((m.wall_us - t).abs() <= 1.5 * 500.0 + 50.0, "{rate} {ppm}");
+                }
+                sim.run(0.8);
+                let worst = sim.run(1.7).iter().map(|(t, m)| (m.wall_us - t).abs()).fold(0.0, f64::max);
+                println!("{rate}/{burst} {ppm:+}ppm 2.2~3.9초 편향 최대 {worst:.1}µs, 기울기 {:.0}ppm", sim.tl.map().unwrap().slope_ppm);
+                assert!(worst <= 200.0, "{rate} {ppm}: {worst}");
+            }
         }
-        assert!(worst <= 2.0 * 500.0 + 50.0, "{worst}");
-        let mut prev = sim.tl.map().unwrap();
-        let mut step = 0f64;
-        for (_, m) in sim.run(1.0) {
-            step = step.max((m.wall_at(m.f0 as f64) - prev.wall_at(m.f0 as f64)).abs());
-            prev = m;
-        }
-        println!("+500ppm 4초째 기울기 적용 계단 {step:.1}µs, 그 전 편향 최대 {worst:.1}µs");
-        assert!(step <= 2.0 * 500.0 + 50.0, "{step}");
     }
 
     /// 콜백 공백(5·50·300 ms): 0.3초 안에 다시 맞는다(세대 +1, 기울기 유지). 그 뒤에도 편향이 한도 안이다.

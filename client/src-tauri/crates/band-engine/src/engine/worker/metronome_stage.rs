@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 
 use super::{FeedTiming, WorkerStats};
 use crate::engine::device::StreamInfo;
-use crate::engine::metronome::{choose_hidden_out, hidden_out_latency_us, measured_hidden_out_us, BeatScheduler, MetroReport, MetronomePlan, MetronomeRt, OutClock};
+use crate::engine::metronome::{choose_hidden_out, hidden_out_latency_us, measured_hidden_out_us, BeatScheduler, MetroReport, MetronomePlan, MetronomeRt, OutClock, OutputLatencySource};
 use band_dsp::stats::AudioCounters;
 use crate::net::txlat::LockWait;
 use crate::net::PeerTableCopy;
@@ -31,6 +31,20 @@ pub(super) struct MetronomeStage {
 impl MetronomeStage {
     pub(super) fn new(rt: MetronomeRt) -> Self {
         Self { rt, beats: BeatScheduler::new(), plan: (0, MetronomePlan::default()), stats_at: 0, stats_gen: 0, stats_finished: false }
+    }
+
+    /// 숨은 출력 지연(µs)과 그 출처. 음원 시간축 단계도 같은 값을 쓴다(클릭과 음원이 같은 귀 시각 기준 위에 있게).
+    pub(super) fn hidden_out(&self, info: &StreamInfo, counters: &AudioCounters, t: &FeedTiming) -> Option<(f64, OutputLatencySource)> {
+        let driver = hidden_out_latency_us(info.out_reported_latency_frames, t.out_burst as u64, t.out_rate as f64);
+        // 드라이버가 출력 지연을 알려 주지 않으면 루프백 보정값으로(PR #34 M2(a)). 입력 쪽 보고가 있으면 그만큼 뺀다.
+        let loopback = self.rt.loopback_offset_ms().map(|o| {
+            let in_burst = match counters.in_cb_frames.load(Ordering::Relaxed) {
+                0 => info.buffer_frames,
+                n => n,
+            };
+            measured_hidden_out_us(o, hidden_out_latency_us(info.in_reported_latency_frames, in_burst as u64, info.in_rate as f64))
+        });
+        choose_hidden_out(driver, loopback)
     }
 
     /// 반복마다, `FeedTiming`을 만든 뒤·피어 공급 앞. `peers` = 피어 표 복사본(네트워크가 없으면 None).
@@ -60,16 +74,7 @@ impl MetronomeStage {
             Some(_) => est.map(|e| e.offset_us),
         };
         let rate = t.out_rate as f64;
-        let driver = hidden_out_latency_us(info.out_reported_latency_frames, t.out_burst as u64, rate);
-        // 드라이버가 출력 지연을 알려 주지 않으면 루프백 보정값으로(PR #34 M2(a)). 입력 쪽 보고가 있으면 그만큼 뺀다.
-        let loopback = self.rt.loopback_offset_ms().map(|o| {
-            let in_burst = match counters.in_cb_frames.load(Ordering::Relaxed) {
-                0 => info.buffer_frames,
-                n => n,
-            };
-            measured_hidden_out_us(o, hidden_out_latency_us(info.in_reported_latency_frames, in_burst as u64, info.in_rate as f64))
-        });
-        let hidden = choose_hidden_out(driver, loopback);
+        let hidden = self.hidden_out(info, counters, t);
         let extra_out_us = hidden.map_or(0.0, |h| h.0);
         let clock = OutClock { dev_now_us: t.dev_now_us as f64, played: t.played, rate, burst: t.out_burst as u64, extra_out_us };
         let beat = self.beats.tick(gen, plan, offset, &clock, self.rt.click());

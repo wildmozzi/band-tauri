@@ -228,7 +228,7 @@ fn doc_fields(doc: &str, name: &str) -> Option<Vec<String>> {
 }
 
 /// 계약 타입 (Rust 구조체, TS interface) 짝. `MarkerTrack`은 TS에서 인라인 타입이라 따로 본다.
-const CONTRACT_PAIRS: [(&str, &str); 39] = [
+const CONTRACT_PAIRS: [(&str, &str); 40] = [
     ("EngineStats", "EngineStats"),
     ("LossShapeStats", "LossShapeStats"),
     ("ResamplerStats", "ResamplerStats"),
@@ -265,6 +265,7 @@ const CONTRACT_PAIRS: [(&str, &str); 39] = [
     ("BackingStemInfo", "BackingStemInfo"),
     ("BackingTransport", "BackingTransport"),
     ("BackingPlan", "BackingPlan"),
+    ("BackingControl", "BackingControl"),
     ("BackingInfo", "BackingInfo"),
     ("BackingStats", "BackingStats"),
     ("MarkerTrack", "RecordMarkerTrackShape"),

@@ -4,19 +4,22 @@
 //! - `store`: 음원 저장소(적재·검증·색인)
 //! - `ctl`: 제어 평면 ↔ 스레드 공유 상태(곡·계획·켜기/끄기·음량·진행)
 //! - `feeder`: `band-backing` 스레드(디코드·섞기·리샘플 → 링)
+//! - `sync`: 워커 → 스레드의 귀 시각 사상과 기준 피어 선택
 //! - `rt`: 음원 링과 출력 콜백 쪽 소비
 //! - `encode`: 올릴 파일 변환(`band-backing-encode` 스레드)
 //!
 //! `Backing`은 `EngineManager`가 하나 들고(엔진 재시작 — 장치 변경·드라이버 리셋 — 뒤에도 곡을 다시 받지 않는다) 엔진이
 //! 시작할 때마다 스레드와 링을 붙인다(`attach`).
 //!
-//! **E2a 범위**: 계획은 고정 위치다("지금부터 재생"). 공통 시간축(`startUs`·기준 피어)·속도 서보·합류는 E2b.
+//! 계획은 공통 시간축 위에 있다("기준 시계 `startUs`에 `posFrames`가 귀에 닿는다", 설계 2.4절). `startUs`는 기준 엔진의 시계
+//! (`Engine::now_us`)라 계획을 다루는 호출은 지금 시각을 인자로 받는다 — 이 모듈은 시계를 갖지 않는다.
 
 pub(crate) mod ctl;
 pub(crate) mod encode;
 pub(crate) mod feeder;
 pub mod rt;
 pub(crate) mod store;
+pub(crate) mod sync;
 pub mod types;
 
 use std::collections::HashMap;
@@ -25,6 +28,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
+use band_dsp::backing::plan::START_LEAD_US;
 use band_dsp::mixer::clamp_gain;
 use band_dsp::stats::AudioCounters;
 
@@ -32,7 +36,8 @@ use ctl::Ctl;
 use encode::EncodeJob;
 use feeder::Feeder;
 use store::Store;
-use types::{stem_slot, BackingInfo, BackingPlan, BackingState, BackingStats, BackingStemInfo, BackingTransport};
+use sync::{BackingSyncRt, MapCell};
+use types::{stem_slot, BackingAction, BackingControl, BackingInfo, BackingPlan, BackingState, BackingStats, BackingStemInfo, BackingTransport};
 
 /// 음원 저장소 + 재생 제어 + 변환. 엔진이 꺼져 있어도 적재·변환은 된다.
 #[derive(Default)]
@@ -66,10 +71,7 @@ impl Backing {
         self.ctl.reset_counts();
         self.ctl.update(|c| {
             c.track = Some(track);
-            c.playing = false;
-            c.pos = 0;
-            c.start_us = None;
-            c.ref_peer_id = None;
+            c.pause_at(0, &self.ctl.refs);
             c.touched = false;
             (true, ())
         });
@@ -86,28 +88,40 @@ impl Backing {
     fn drop_track(&self) {
         self.ctl.update(|c| {
             let had = c.track.take().is_some();
-            c.playing = false;
-            c.pos = 0;
-            c.start_us = None;
-            c.ref_peer_id = None;
+            c.pause_at(0, &self.ctl.refs);
             c.touched = false;
             (had, ())
         });
     }
 
-    /// 계획을 적용한다. E2a: `playing`이면 지금부터 `pos_frames`에서 재생, 아니면 `pos_frames`에서 멈춤
-    /// (`start_us`·`ref_peer_id`는 타이밍에 쓰지 않고 계획의 신원으로만 비교·저장한다). 곡 길이를 넘는 위치는 곡 끝으로 자른다.
+    /// 재생할 수 있는 엔진인가.
+    fn check_playable(&self) -> Result<(), String> {
+        if self.ctl.unsupported.load(Ordering::Acquire) {
+            return Err("backing-unsupported-device: 출력 장치 샘플레이트가 44.1~192kHz 밖입니다".into());
+        }
+        if !self.ctl.attached.load(Ordering::Acquire) {
+            return Err("엔진이 실행 중이 아닙니다".into());
+        }
+        Ok(())
+    }
+
+    /// 계획을 적용한다(설계 2.4절). `now_us` = 이 엔진의 시계. 재생이면 "기준 시계 `start_us`에 `pos_frames`가 귀에 닿는다"이고,
+    /// 이미 지났으면 지금 위치에 합류한다. `start_us`를 비우면 내 시계로 지금 + 1초다(그때 `ref_peer_id`는 쓸 수 없다).
+    /// 기준 피어의 시계를 아직 모르면(또는 그 피어가 없으면) 계획만 받아 두고 알게 되는 대로 합류한다(`synced = false`).
+    /// 곡 길이를 넘는 위치는 곡 끝으로 자른다. 정지 계획의 `start_us`·`ref_peer_id`는 버린다.
     ///
-    /// 지금 계획과 같으면(재생 여부·위치·`start_us`·`ref_peer_id` 모두) 아무것도 하지 않는다 — 서버가 돌려준 같은 상태를 다시
-    /// 받아도 처음으로 되돌아가지 않는다. 예외: 곡 끝까지 나간 뒤(`ended`) `start_us` 없이 온 재생 요청은 같은 값이어도
+    /// 지금 계획과 같으면 아무것도 하지 않는다 — 서버가 돌려준 같은 상태를 다시 받아도 처음으로 되돌아가지 않는다.
+    /// `start_us` 없이 온 재생은 앞의 같은 요청과 같은 계획으로 본다. 예외: 곡 끝까지 나간 뒤(`ended`) `start_us` 없이 온 재생은
     /// 새 계획이다(다시 재생 — #300 리뷰 M2. `start_us`가 있으면 같은 서버 상태이므로 그대로 `ended`).
-    pub fn set_transport(&self, track_id: &str, t: &BackingTransport) -> Result<BackingPlan, String> {
+    pub fn set_transport(&self, track_id: &str, t: &BackingTransport, now_us: f64) -> Result<BackingPlan, String> {
+        let ref_peer = t.ref_peer_id.as_deref().filter(|s| t.playing && !s.is_empty());
         if t.playing {
-            if self.ctl.unsupported.load(Ordering::Acquire) {
-                return Err("backing-unsupported-device: 출력 장치 샘플레이트가 44.1~192kHz 밖입니다".into());
+            self.check_playable()?;
+            if t.start_us.is_some_and(|s| !s.is_finite() || s < 0.0) {
+                return Err("backing-invalid: startUs는 0 이상이어야 합니다".into());
             }
-            if !self.ctl.attached.load(Ordering::Acquire) {
-                return Err("엔진이 실행 중이 아닙니다".into());
+            if t.start_us.is_none() && ref_peer.is_some() {
+                return Err("backing-invalid: refPeerId에는 그 피어 시계의 startUs가 있어야 합니다".into());
             }
         }
         self.ctl.update(|c| {
@@ -115,19 +129,41 @@ impl Backing {
                 return (false, Err("backing-stale-track: 적재된 곡이 아닙니다".to_string()));
             };
             let pos = t.pos_frames.min(track.frames);
-            let plan = BackingPlan { playing: t.playing, pos_frames: pos, start_us: t.start_us, ref_peer_id: t.ref_peer_id.clone() };
-            let same = c.touched && c.playing == t.playing && c.pos == pos && c.start_us == t.start_us && c.ref_peer_id == t.ref_peer_id;
-            let replay = t.playing && t.start_us.is_none() && self.ctl.ended_seq.load(Ordering::Acquire) == c.seq;
-            if same && !replay {
-                return (false, Ok(plan));
+            let auto = t.playing && t.start_us.is_none();
+            let replay = auto && self.ctl.ended(c);
+            let same_start = if auto { c.auto_start } else { !t.playing || c.start_us == t.start_us };
+            let same = c.touched && c.playing == t.playing && c.pos == pos && same_start && c.ref_peer_id.as_deref() == ref_peer;
+            let changed = !same || replay;
+            if changed && t.playing {
+                c.playing = true;
+                c.pos = pos;
+                c.start_us = Some(t.start_us.unwrap_or_else(|| (now_us + START_LEAD_US).round()));
+                c.ref_peer_id = ref_peer.map(String::from);
+                c.auto_start = auto;
+                c.ref_tag = self.ctl.refs.set(ref_peer);
+            } else if changed {
+                c.pause_at(pos, &self.ctl.refs);
             }
-            c.playing = t.playing;
-            c.pos = pos;
-            c.start_us = t.start_us;
-            c.ref_peer_id = t.ref_peer_id.clone();
             c.touched = true;
-            (true, Ok(plan))
+            (changed, Ok(BackingPlan { playing: c.playing, pos_frames: c.pos, start_us: c.start_us, ref_peer_id: c.ref_peer_id.clone() }))
         })
+    }
+
+    /// 조작 값을 계산한다(아무것도 바꾸지 않는다). 조작한 사람이 이 값을 서버로 보내고, 서버가 돌려준 상태를 모두가
+    /// `set_transport`로 적용한다.
+    /// - 재생: `pos`(없으면 지금 위치, 곡 끝이면 처음)부터 지금 + 1초에.
+    /// - 일시정지: 지금 들리는 위치(`pos`는 보지 않는다).
+    /// - 이동: `pos`로. 재생 중이면 지금 + 1초에 이어 재생하고, 멈춰 있으면 멈춘 위치만 옮긴다.
+    pub fn plan_transport(&self, track_id: &str, action: BackingAction, pos: Option<u64>, now_us: f64) -> Result<BackingControl, String> {
+        self.check_playable()?;
+        let (cmd, ended, at) = self.ctl.progress().ok_or("backing-stale-track: 적재된 곡이 아닙니다")?;
+        let track = cmd.track.as_ref().filter(|t| t.id == track_id).ok_or("backing-stale-track: 적재된 곡이 아닙니다")?;
+        let (playing, pos) = match action {
+            BackingAction::Play => (true, pos.unwrap_or(if at >= track.frames { 0 } else { at })),
+            BackingAction::Pause => (false, at),
+            BackingAction::Seek => (cmd.playing && !ended, pos.ok_or("backing-invalid: 이동할 posFrames가 없습니다")?),
+        };
+        Ok(BackingControl { playing, pos_frames: pos.min(track.frames), start_us: playing.then(|| (now_us + START_LEAD_US).round()) })
     }
 
     /// 트랙 켜기/끄기(방 공통 값). 모르는 이름은 에러, 이 곡에 없는 이름은 값만 기억한다.
@@ -167,6 +203,8 @@ impl Backing {
             BackingState::Ready
         };
         let (underrun_frames, late_frames) = self.ctl.rt_counts();
+        let map = self.ctl.map(&cmd).filter(|_| attached);
+        let servo = |v: f32| (playing && !v.is_nan()).then_some(v);
         Some(BackingStats {
             track_id: track.id.clone(),
             state,
@@ -176,10 +214,11 @@ impl Backing {
             ref_peer_id: cmd.ref_peer_id.clone(),
             play_pos_frames: play_pos,
             duration_frames: track.frames,
-            synced: attached,
-            sync_error_ms: None,
-            speed_ppm: None,
-            speed_limited: 0,
+            synced: map.is_some_and(|m| m.map.synced),
+            ref_clock_unsupported: map.is_some_and(|m| m.ref_unsupported),
+            sync_error_ms: servo(self.ctl.err_frames.load()).map(|f| f / 48.0),
+            speed_ppm: servo(self.ctl.speed_ppm.load()),
+            speed_limited: self.ctl.speed_limited.load(Ordering::Relaxed),
             resyncs: self.ctl.resyncs.load(Ordering::Relaxed),
             underrun_frames,
             late_frames,
@@ -226,10 +265,15 @@ impl Backing {
         *self.encode.lock() = None;
     }
 
+    /// 이 엔진의 워커가 귀 시각 사상을 낼 끝과, 스레드가 읽을 칸.
+    pub(crate) fn sync_port(&self) -> (BackingSyncRt, Arc<MapCell>) {
+        BackingSyncRt::new(self.ctl.refs.clone())
+    }
+
     /// 엔진 시작: `band-backing` 스레드를 만들어 링의 쓰는 끝을 넘긴다. 장치 레이트가 지원 범위 밖이면 스레드 없이
     /// 돈다(재생 명령이 `backing-unsupported-device`로 거부된다).
-    pub(crate) fn attach(&self, prod: rt::BackingProd, counters: Arc<AudioCounters>, out_rate: u32) -> Option<Feeder> {
-        match Feeder::spawn(self.ctl.clone(), prod, counters, out_rate) {
+    pub(crate) fn attach(&self, prod: rt::BackingProd, counters: Arc<AudioCounters>, map: Arc<MapCell>, out_rate: u32) -> Option<Feeder> {
+        match Feeder::spawn(self.ctl.clone(), prod, counters, map, out_rate) {
             Ok(f) => Some(f),
             Err(e) => {
                 log::warn!("음원 재생을 켤 수 없습니다: {e}");
@@ -239,7 +283,31 @@ impl Backing {
         }
     }
 
-    /// 엔진 정지(스레드를 멈춘 뒤): 재생 중이었으면 그 위치에서 일시정지로 남긴다.
+    /// 시험 입구(`BackingSyncProbe`): 스레드 없이 붙인다 — `Run::tick`을 시험이 가상 시간으로 부른다. 길이 `frames`의 곡을 올리고
+    /// 소리는 디코더 대신 `signal`(트랙 프레임 → 샘플)이 낸다.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn attach_unthreaded(
+        &self,
+        prod: rt::BackingProd,
+        counters: Arc<AudioCounters>,
+        out_rate: u32,
+        frames: u64,
+        signal: fn(i64) -> [f32; 2],
+    ) -> Result<(feeder::Run, BackingSyncRt), String> {
+        let (sync, map) = self.sync_port();
+        let shared = prod.shared().clone();
+        let mut run = feeder::Run::new(self.ctl.clone(), prod, counters, map.clone(), out_rate)?;
+        run.signal = Some(signal);
+        self.ctl.attach(shared, map, None);
+        self.ctl.update(|c| {
+            c.track = Some(Arc::new(store::BackingTrack { id: "sim".into(), stems: Vec::new(), frames, memory_bytes: 0 }));
+            c.pause_at(0, &self.ctl.refs);
+            (true, ())
+        });
+        Ok((run, sync))
+    }
+
+    /// 엔진 정지(스레드를 멈춘 뒤): 내 시계가 기준이던 재생은 그 위치에서 일시정지로 남기고, 다른 피어를 따르던 계획은 둔다.
     pub(crate) fn detach(&self) {
         self.ctl.detach();
     }

@@ -34,6 +34,7 @@ engine/backing/mod.rs	method	encode_cancel
 engine/backing/mod.rs	method	encode_push
 engine/backing/mod.rs	method	lead_ms
 engine/backing/mod.rs	method	load_stem
+engine/backing/mod.rs	method	plan_transport
 engine/backing/mod.rs	method	set_stem_gains
 engine/backing/mod.rs	method	set_stems
 engine/backing/mod.rs	method	set_transport
@@ -52,6 +53,7 @@ engine/backing/rt.rs	struct	BackingProd
 engine/backing/rt.rs	struct	BackingRt
 engine/backing/types.rs	const	MAX_ENCODE_CHUNK_BYTES
 engine/backing/types.rs	const	MAX_STEM_BYTES
+engine/backing/types.rs	enum	BackingAction
 engine/backing/types.rs	enum	BackingState
 engine/backing/types.rs	field	bytes
 engine/backing/types.rs	field	duration_frames
@@ -61,6 +63,7 @@ engine/backing/types.rs	field	name
 engine/backing/types.rs	field	play_pos_frames
 engine/backing/types.rs	field	playing
 engine/backing/types.rs	field	pos_frames
+engine/backing/types.rs	field	ref_clock_unsupported
 engine/backing/types.rs	field	ref_peer_id
 engine/backing/types.rs	field	resyncs
 engine/backing/types.rs	field	speed_limited
@@ -72,6 +75,7 @@ engine/backing/types.rs	field	sync_error_ms
 engine/backing/types.rs	field	synced
 engine/backing/types.rs	field	track_id
 engine/backing/types.rs	field	underrun_frames
+engine/backing/types.rs	struct	BackingControl
 engine/backing/types.rs	struct	BackingInfo
 engine/backing/types.rs	struct	BackingPlan
 engine/backing/types.rs	struct	BackingStats
@@ -278,11 +282,13 @@ engine/mod.rs	method	force_auto_opus
 engine/mod.rs	method	local_port
 engine/mod.rs	method	loopback_job
 engine/mod.rs	method	now_us
+engine/mod.rs	method	plan_backing_transport
 engine/mod.rs	method	record_start
 engine/mod.rs	method	recorder
 engine/mod.rs	method	relay_addr_for_host
 engine/mod.rs	method	remove_peer
 engine/mod.rs	method	safety_code
+engine/mod.rs	method	set_backing_transport
 engine/mod.rs	method	set_echo_mode
 engine/mod.rs	method	set_jitter_profile
 engine/mod.rs	method	set_loopback_offset
@@ -505,6 +511,14 @@ engine/wasapi/probe.rs	field	stream_latency_ms
 engine/wasapi/probe.rs	fn	probe_stream
 engine/wasapi/probe.rs	struct	ProbeReport
 engine/wav.rs	enum	RecordFormat
+engine/worker/backing_stage.rs	method	backing
+engine/worker/backing_stage.rs	method	clock_sample
+engine/worker/backing_stage.rs	method	counters
+engine/worker/backing_stage.rs	method	feed
+engine/worker/backing_stage.rs	method	new
+engine/worker/backing_stage.rs	method	take_rt
+engine/worker/backing_stage.rs	method	worker
+engine/worker/backing_stage.rs	struct	BackingSyncProbe
 engine/worker/clock.rs	const	FINE_POLL
 engine/worker/clock.rs	const	POLL
 engine/worker/clock.rs	enum	Nap
@@ -525,6 +539,7 @@ engine/worker/metronome_stage.rs	method	new
 engine/worker/metronome_stage.rs	method	service
 engine/worker/metronome_stage.rs	struct	MetronomeStageProbe
 engine/worker/mod.rs	struct	WorkerStats
+engine/worker/mod.rs	use	BackingSyncProbe
 engine/worker/mod.rs	use	CallbackTracker
 engine/worker/mod.rs	use	FINE_POLL
 engine/worker/mod.rs	use	MetronomeStageProbe
@@ -570,6 +585,7 @@ manager.rs	method	is_starting
 manager.rs	method	measure_echo
 manager.rs	method	measure_loopback
 manager.rs	method	new
+manager.rs	method	plan_backing_transport
 manager.rs	method	record_set_track_names
 manager.rs	method	record_start
 manager.rs	method	record_stop

@@ -42,7 +42,7 @@ const FRAC_ONE: i64 = 1 << FRAC_BITS;
 pub struct TrackPos(i64);
 
 impl TrackPos {
-    pub fn from_frames(frames: i64) -> Self {
+    pub(crate) fn from_frames(frames: i64) -> Self {
         Self(frames << FRAC_BITS)
     }
 
@@ -64,8 +64,6 @@ impl TrackPos {
         self.0 >> FRAC_BITS
     }
 
-    // 시험과 E2b(계획·서보)가 쓴다 — 엔진(E2a)은 아직 부르지 않는다.
-    #[allow(dead_code)]
     pub(crate) fn as_f64(self) -> f64 {
         self.floor() as f64 + (self.0 & (FRAC_ONE - 1)) as f64 / FRAC_ONE as f64
     }
@@ -165,22 +163,18 @@ impl Varispeed {
     }
 
     /// 커널 반폭(입력 프레임): 출력 하나가 `floor(x)` 뒤로 이만큼, 앞으로 이만큼 − 1을 읽는다.
-    // 시험과 E2b(계획·서보)가 쓴다 — 엔진(E2a)은 아직 부르지 않는다.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn half_width(&self) -> usize {
         self.half
     }
 
     /// 명목 비율(48000 / 장치 레이트).
-    // 시험과 E2b(계획·서보)가 쓴다 — 엔진(E2a)은 아직 부르지 않는다.
-    #[allow(dead_code)]
-    pub(crate) fn nominal_ratio(&self) -> f64 {
+    pub fn nominal_ratio(&self) -> f64 {
         self.nominal
     }
 
     /// 지금 비율(출력 프레임당 입력 프레임). 고정소수로 반올림한 값이다.
-    // 시험과 E2b(계획·서보)가 쓴다 — 엔진(E2a)은 아직 부르지 않는다.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn ratio(&self) -> f64 {
         self.step as f64 / FRAC_ONE as f64
     }
@@ -191,7 +185,7 @@ impl Varispeed {
     }
 
     /// 비율을 정한다(블록 경계에서만 부른다). 명목 대비 ±`MAX_SPEED_PPM`으로 자르고, 잘랐으면 true.
-    pub(crate) fn set_ratio(&mut self, ratio: f64) -> bool {
+    pub fn set_ratio(&mut self, ratio: f64) -> bool {
         let (lo, hi) = (self.nominal * (1.0 - MAX_SPEED_PPM * 1e-6), self.nominal * (1.0 + MAX_SPEED_PPM * 1e-6));
         let limited = !(lo..=hi).contains(&ratio);
         let r = if ratio.is_nan() { self.nominal } else { ratio.clamp(lo, hi) };
