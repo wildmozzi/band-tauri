@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
+import { promises as fsp } from 'fs'
 import {
-  BACKING_HEAD_BYTES, BACKING_MAX_FRAMES, BACKING_TAIL_BYTES, BACKING_TAIL_RETRY_BYTES, lastOggGranule, readOpusHead, validateBackingOgg,
+  BACKING_HEAD_BYTES, BACKING_MAX_FRAMES, BACKING_TAIL_BYTES, BACKING_TAIL_RETRY_BYTES, lastOggGranule, readOpusHead, validateBackingOggFile,
 } from '../lib/backingOgg'
 import { STEM_NAMES, STEM_REF_PREFIX, isSupabaseStorageUrl, stemFormatOf, stemKeyFromRef, type StemName } from '../lib/stemStorage'
 import type { StemSeparationRepository, StemSeparationRow } from '../repositories/stemSeparationRepository'
@@ -44,9 +45,12 @@ export interface BackingTrackOptions {
   storage: StorageAdapter | null
   /** 음원분리 기록(DB + 스템 저장소). 없으면 기록 곡 503 */
   stems: BackingStemRepos | null
-  /** 환경 접두사(`resolveRoomTracksEnv`)와 프로세스 id(`newRoomTracksBootId`) */
-  env: string
+  /** 환경 접두사(`resolveRoomTracksEnv`). null이면(운영인데 `ROOM_TRACKS_ENV`가 없거나 틀림) 올리기를 끈다 — 접두사 없이 쓰고 지우지 않는다 */
+  env: string | null
+  /** 프로세스 id(`newRoomTracksBootId`) */
   bootId: string
+  /** 서버 전체에서 동시에 진행하는 올리기 수(기본 2). 넘으면 503 `backing-busy` */
+  maxConcurrentUploads?: number
   now?: () => number
 }
 
@@ -66,14 +70,36 @@ export function backingTitle(raw: unknown): string {
   return truncateCodePoints(clean, MAX_BACKING_TITLE_LENGTH).trim() || DEFAULT_TITLE
 }
 
+/** 서버 전체 동시 올리기 수: 올리기 하나가 저장 직전에 파일 전체(≤ 20 MB)를 메모리에 올리므로 256 MB VM에서 이 수 × 20 MB가 상한이다 */
+export const BACKING_MAX_CONCURRENT_UPLOADS = 2
+
+/** 올리기를 못 하는 이유(없으면 null) — 시작 로그와 시험용 */
+export type BackingUploadsOff = 'no-env' | 'no-storage' | 'public-storage' | null
+
 const STEM_COLUMNS: Record<StemName, keyof StemSeparationRow> = {
   vocals: 'vocals_url', drums: 'drums_url', bass: 'bass_url', piano: 'piano_url', guitar: 'guitar_url', other: 'other_url',
 }
 
 export function createBackingTrackService(opts: BackingTrackOptions) {
   const now = opts.now ?? Date.now
-  const { env, bootId, storage } = opts
+  const { env, bootId } = opts
+  /**
+   * 올린 곡 저장소. 다음이면 쓰지 않는다(올리기만 503, 기록 곡과 시그널링은 그대로):
+   * - 환경 접두사가 없다(운영인데 `ROOM_TRACKS_ENV` 미설정) — 접두사 없이 쓰면 청소가 남의 객체를 건드릴 수 있다
+   * - 저장소가 없다
+   * - 그 저장소가 **공개 URL을 낸다**(s3 드라이버 + 버킷 루트를 가리키는 `S3_PUBLIC_BASE_URL`) — 올린 곡은 방 연주자에게만
+   *   10분 서명 URL로 줘야 하는데, 공개 도메인이 있으면 key를 아는 누구나 서명 없이 받는다. 이 코드는 `publicUrl`을 URL로 쓰지 않는다
+   */
+  const uploadsOff: BackingUploadsOff = env === null ? 'no-env'
+    : opts.storage === null ? 'no-storage'
+      : opts.storage.publicUrl('probe/mix.ogg') !== null ? 'public-storage' : null
+  const storage = uploadsOff === null ? opts.storage : null
   const ownPrefix = `${env}/${bootId}`
+  /** 저장소에 닿는가: 시작 청소의 목록 읽기가 실패하면(버킷 없음 등) false — 본문을 받기 전에 503을 낸다. 매시 청소가 성공하면 다시 true */
+  let reachable = true
+  const maxUploads = opts.maxConcurrentUploads ?? BACKING_MAX_CONCURRENT_UPLOADS
+  /** 올리기 자리를 잡은 방(방마다 하나 → 크기가 서버 전체 동시 올리기 수) */
+  const uploadingRooms = new Set<string>()
   /** 이 프로세스가 올린 객체 → 올린 시각(ms). 저장소 목록에는 시각이 없어 "2시간 지난" 판정을 여기서 한다 */
   const storedAt = new Map<string, number>()
 
@@ -85,7 +111,7 @@ export function createBackingTrackService(opts: BackingTrackOptions) {
 
   /** 올린 곡 객체 하나 삭제. 자기 환경 접두사 밖의 key는 지우지 않는다(throw) */
   async function deleteObject(key: string): Promise<void> {
-    if (!storage) return
+    if (!storage || env === null) return
     if (!key.startsWith(`${env}/`)) throw new Error(`refusing to delete a room track outside this environment: ${key.slice(0, 80)}`)
     await storage.delete([key])
     storedAt.delete(key)
@@ -104,14 +130,15 @@ export function createBackingTrackService(opts: BackingTrackOptions) {
    * 다른 환경 접두사는 목록조차 읽지 않는다. 지운 수를 돌려준다. 실패는 로그만(다음 시작이 다시 한다)
    */
   async function sweepStartup(): Promise<number> {
-    if (!storage) return 0
+    if (!storage || env === null) return 0
     try {
       const stale = (await storage.list(env)).map(o => o.key).filter(k => k.startsWith(`${env}/`) && !k.startsWith(`${ownPrefix}/`))
       for (let i = 0; i < stale.length; i += 100) await storage.delete(stale.slice(i, i + 100))
       if (stale.length > 0) console.log(`[BACKING] startup sweep removed ${stale.length} room track object(s) left by earlier processes (${env})`)
       return stale.length
     } catch (err) {
-      console.warn('[BACKING] startup sweep failed:', err instanceof Error ? err.message : err)
+      reachable = false
+      console.warn('[BACKING] room-tracks storage is not reachable (missing bucket?) - uploads return 503 until an hourly sweep succeeds:', err instanceof Error ? err.message : err)
       return 0
     }
   }
@@ -126,7 +153,9 @@ export function createBackingTrackService(opts: BackingTrackOptions) {
     try {
       const referenced = new Set(gate.referencedUploadKeys())
       const cutoff = now() - BACKING_ORPHAN_AGE_MS
-      const orphans = (await storage.list(ownPrefix)).map(o => o.key)
+      const listed = await storage.list(ownPrefix)
+      reachable = true
+      const orphans = listed.map(o => o.key)
         .filter(k => k.startsWith(`${ownPrefix}/`) && !referenced.has(k) && (storedAt.get(k) ?? -Infinity) <= cutoff)
       for (let i = 0; i < orphans.length; i += 100) await storage.delete(orphans.slice(i, i + 100))
       for (const k of orphans) storedAt.delete(k)
@@ -140,30 +169,45 @@ export function createBackingTrackService(opts: BackingTrackOptions) {
 
   // ---------- 올리기 ----------
 
-  /** 올리기 전 확인(본문을 받기 전에 부른다): 엔진을 켠 연주자인가 → 저장소가 있는가 */
+  /** 올리기 전 확인(본문을 받기 전에 부른다): 엔진을 켠 연주자인가 → 저장소가 있고 닿는가 */
   function checkUpload(roomId: string, userId: string): BackingGate {
     const gate = needGate()
     if (!gate.canLoad(roomId, userId)) throw notPerformer()
-    if (!storage) throw fail(503, 'backing-storage-unavailable', '음원 저장소가 준비되지 않았습니다. 음원분리 기록의 곡은 쓸 수 있습니다.')
+    if (!storage || !reachable) throw fail(503, 'backing-storage-unavailable', '음원 저장소가 준비되지 않았습니다. 음원분리 기록의 곡은 쓸 수 있습니다.')
     return gate
   }
 
-  /** 방의 올리기 자리를 잡는다(방마다 진행 중인 올리기 하나) — 잡았으면 부른 쪽이 끝에 반드시 `endUpload`를 부른다 */
+  /**
+   * 올리기 자리를 잡는다: 방마다 하나(둘째는 409 `backing-load-busy`), 서버 전체 `maxUploads`개(넘으면 503 `backing-busy`).
+   * 잡았으면 부른 쪽이 끝에 반드시 `endUpload`를 부른다
+   */
   function beginUpload(roomId: string, userId: string): void {
-    if (!checkUpload(roomId, userId).beginUpload(roomId)) throw fail(409, 'backing-load-busy', '다른 곡을 올리는 중입니다. 잠시 후 다시 시도해 주세요.')
+    const gate = checkUpload(roomId, userId)
+    if (!gate.beginUpload(roomId)) throw fail(409, 'backing-load-busy', '다른 곡을 올리는 중입니다. 잠시 후 다시 시도해 주세요.')
+    if (uploadingRooms.size >= maxUploads) {
+      gate.endUpload(roomId)
+      throw fail(503, 'backing-busy', '지금 서버에서 올리는 곡이 많습니다. 잠시 후 다시 시도해 주세요.')
+    }
+    uploadingRooms.add(roomId)
   }
 
+  /** `beginUpload`가 잡은 자리를 푼다(잡지 않았으면 아무 일도 없다 — 여러 번 불러도 된다) */
   function endUpload(roomId: string): void {
+    if (!uploadingRooms.delete(roomId)) return
     opts.gate()?.endUpload(roomId)
   }
 
-  /** 받은 바이트를 검사하고 그대로 저장한 뒤 방에 건다. `beginUpload`와 `endUpload` 사이에서 부른다 */
-  async function upload(roomId: string, userId: string, data: Buffer, title: unknown): Promise<{ trackId: string }> {
+  /**
+   * 받은 임시 파일을 검사하고 바이트 그대로 저장한 뒤 방에 건다. `beginUpload`와 `endUpload` 사이에서 부른다.
+   * 검사는 파일을 조각으로 읽는다(메모리에 조각 하나). 저장할 때만 파일 전체를 올린다(`StorageAdapter.put`이 Buffer를 받는다) —
+   * 검사를 통과한 파일만, 서버 전체 `maxUploads`개까지라 상한은 `maxUploads × 20 MB`다
+   */
+  async function upload(roomId: string, userId: string, filePath: string, title: unknown): Promise<{ trackId: string }> {
     const gate = needGate()
     if (!storage) throw unavailable()
-    const checked = await validateBackingOgg(data, BACKING_MAX_FRAMES)
+    const checked = await validateBackingOggFile(filePath, BACKING_MAX_FRAMES)
     if (!checked.ok) {
-      console.log(`[BACKING] upload rejected in room ${roomId.slice(0, 8)}: ${checked.rule} (${data.length} bytes)`)
+      console.log(`[BACKING] upload rejected in room ${roomId.slice(0, 8)}: ${checked.rule} (${checked.bytes} bytes)`)
       throw checked.verdict === 'too-long' ? tooLong() : unsupported()
     }
     // 검사하는 사이(양보) 나갔으면 저장하지 않는다
@@ -171,7 +215,10 @@ export function createBackingTrackService(opts: BackingTrackOptions) {
     const trackId = randomUUID()
     const key = `${ownPrefix}/${roomId}/${trackId}/${UPLOAD_FILE}`
     storedAt.set(key, now())
+    let bytes: number
     try {
+      const data = await fsp.readFile(filePath)
+      bytes = data.length
       await storage.put(key, data, { contentType: 'audio/ogg' })
     } catch (err) {
       storedAt.delete(key)
@@ -180,7 +227,7 @@ export function createBackingTrackService(opts: BackingTrackOptions) {
     }
     const track: BackingTrack = { trackId, title: backingTitle(title), source: 'upload', stems: [UPLOAD_STEM], durationFrames: checked.frames }
     // 저장하는 사이 요청자가 나갔으면 객체를 지우고 409 (설계 1.2절)
-    if (!gate.commitLoad(roomId, userId, track, { kind: 'upload', key, bytes: data.length })) {
+    if (!gate.commitLoad(roomId, userId, track, { kind: 'upload', key, bytes })) {
       await deleteQuietly(key)
       throw fail(409, 'backing-not-performer', '올리는 사이 합주실을 나갔거나 연주를 멈췄습니다.')
     }
@@ -301,13 +348,14 @@ export function createBackingTrackService(opts: BackingTrackOptions) {
     return { stems, expiresAt }
   }
 
-  return { checkUpload, beginUpload, endUpload, upload, fromStems, urls, deleteObject, sweepStartup, sweepOrphans, env, bootId, hasStorage: storage !== null }
+  return { checkUpload, beginUpload, endUpload, upload, fromStems, urls, deleteObject, sweepStartup, sweepOrphans, env, bootId, hasStorage: storage !== null, uploadsOff }
 }
 
 export type BackingTrackService = ReturnType<typeof createBackingTrackService>
 
 /** 시작 청소를 한 번 돌리고 매시 안전망을 건다. 반환: 멈추는 함수(테스트용) */
 export function scheduleBackingSweeps(service: BackingTrackService): () => void {
+  if (!service.hasStorage) return () => {}
   void service.sweepStartup()
   const timer = setInterval(() => { void service.sweepOrphans() }, BACKING_SWEEP_INTERVAL_MS)
   timer.unref()

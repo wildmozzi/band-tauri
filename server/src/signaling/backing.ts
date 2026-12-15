@@ -276,7 +276,8 @@ export function createBacking(registry: Registry, deps: Pick<WsDeps, 'deleteRoom
       if (action !== 'play' && action !== 'pause' && action !== 'seek') return invalid()
       if (typeof playing !== 'boolean' || (action === 'play' && !playing) || (action === 'pause' && playing)) return invalid()
       if (typeof posFrames !== 'number' || !Number.isInteger(posFrames) || posFrames < 0 || posFrames > b.track.durationFrames) return invalid()
-      if (playing && (typeof startUs !== 'number' || !Number.isFinite(startUs) || startUs < 0 || startUs > Number.MAX_SAFE_INTEGER)) return invalid()
+      // startUs는 정수 µs다(엔진 시계). 소수·범위 밖 값이 전원의 엔진 호출을 실패시키지 않게 여기서 막는다
+      if (playing && (typeof startUs !== 'number' || !Number.isSafeInteger(startUs) || startUs < 0)) return invalid()
       b.transport = playing
         ? { playing: true, posFrames, startUs: startUs as number, refPeerId: client.id }
         : { playing: false, posFrames, startUs: null, refPeerId: null }

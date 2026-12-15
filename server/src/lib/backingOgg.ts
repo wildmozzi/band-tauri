@@ -5,9 +5,11 @@
  * 묶음(`fixtures/backing-ogg/`, 기대 판정 `manifest.json`)을 읽어 판정이 갈라지지 않게 한다(`test/backing-ogg.test.ts`).
  * 규칙을 바꾸면 Rust 쪽·fixture·그 README를 같이 바꾼다. 서버는 libopus가 없어 패킷 안쪽은 보지 않는다(TOC 두 바이트까지).
  *
- * 순수 코드다: 파일·네트워크·시계를 건드리지 않는다. 20 MB를 한 번에 훑으면 이벤트 루프(시그널링과 같은 스레드)를 수십~수백 ms
- * 막으므로 `validateBackingOgg`는 `YIELD_BYTES`마다 양보한다. 시험·작은 입력용 동기판은 `validateBackingOggSync`.
+ * 판정 규칙은 순수 코드다(네트워크·시계 없음, 파일은 `validateBackingOggFile`이 읽기만). 20 MB를 한 번에 훑으면 이벤트 루프(시그널링과 같은 스레드)를 수십~수백 ms
+ * 막으므로 요청 처리에서는 `validateBackingOggFile`(파일을 512 KB 조각으로 읽어 훑고 조각마다 양보 — 전체를 메모리에 올리지 않는다)을 쓴다.
+ * 시험·작은 입력용 동기판은 `validateBackingOggSync`.
  */
+import { promises as fsp } from 'fs'
 
 /** 서버가 받는 가장 긴 곡: 10분 + 0.5초(48 kHz 프레임). 엔진 한도(10분 30초)보다 빡빡하다 */
 export const BACKING_MAX_FRAMES = 28_824_000
@@ -24,8 +26,8 @@ const PAGE_HEADER_BYTES = 27
 const FLAG_CONTINUED = 0x01
 const FLAG_BOS = 0x02
 const FLAG_EOS = 0x04
-/** 이만큼 훑을 때마다 이벤트 루프에 양보한다 */
-const YIELD_BYTES = 512 * 1024
+/** 한 번에 메모리에 올려 훑는 조각 크기. 조각을 바꿀 때마다 이벤트 루프에 양보한다 */
+const SCAN_WINDOW_BYTES = 512 * 1024
 
 /** 거부 사유 코드. `band-dsp`의 `OggError::code()`와 같은 문자열이다(manifest의 `rule`) */
 export type BackingOggRule =
@@ -144,15 +146,33 @@ function singlePacket(data: Buffer, p: Page): boolean {
   return data[p.lacingAt + p.segments - 1] < 255
 }
 
-/** 훑기 본체. 양보할 자리에서 `yield`한다(동기판은 그냥 끝까지 돌린다). Rust `index::scan`과 줄 단위로 대응한다 */
-function* scan(data: Buffer, maxFrames: number): Generator<void, BackingOggResult, void> {
+/** 페이지 하나의 최대 바이트 수(머리 27 + 세그먼트 표 255 + 본문 255 × 255) */
+const MAX_PAGE_BYTES = PAGE_HEADER_BYTES + 255 + 255 * 255
+
+/**
+ * 훑기가 보는 창: 입력의 `[base, base + buf.length)` 조각. 훑기는 페이지를 읽기 전에 "이 위치부터 페이지 하나가 다 들어오는가"를
+ * 확인하고, 아니면 그 위치를 `yield`한다 — 몰이꾼(driver)이 그 위치에서 시작하는 새 조각으로 창을 바꾼다. 그래서 입력 전체를
+ * 메모리에 올리지 않고(파일이면 조각 하나만) 훑을 수 있고, 조각을 바꾸는 자리가 곧 이벤트 루프에 양보하는 자리다.
+ */
+interface ScanWindow { buf: Buffer; base: number }
+
+/** `pos`부터 페이지 하나(또는 입력 끝까지)가 창 안에 있게 한다 */
+function* need(w: ScanWindow, size: number, pos: number): Generator<number, void, void> {
+  const end = Math.min(size, pos + MAX_PAGE_BYTES)
+  if (pos < w.base || end > w.base + w.buf.length) yield pos
+}
+
+/** 훑기 본체. Rust `index::scan`과 줄 단위로 대응한다. `size` = 입력 전체 바이트 수 */
+function* scan(w: ScanWindow, size: number, maxFrames: number): Generator<number, BackingOggResult, void> {
   // 머리 1: `OpusHead` 패킷 하나만 든 BOS 페이지
-  const head = readPage(data, 0)
+  yield* need(w, size, 0)
+  let data = w.buf
+  const head = readPage(data, 0 - w.base)
   if (typeof head === 'string') return fail(head)
   if (!(head.flags & FLAG_BOS)) return fail('bos')
   if (head.flags & FLAG_CONTINUED) return fail('continued')
   const h = head.bodyAt
-  const headLen = head.len - (head.bodyAt - 0)
+  const headLen = head.len - (head.bodyAt - (0 - w.base))
   if (!singlePacket(data, head) || headLen < 19 || data.toString('latin1', h, h + 8) !== 'OpusHead' || data[h + 8] !== 1) return fail('opus-head')
   const channels = data[h + 9]
   if (channels < 1 || channels > 2) return fail('channels')
@@ -166,13 +186,15 @@ function* scan(data: Buffer, maxFrames: number): Generator<void, BackingOggResul
   let pos = head.len
 
   // 머리 2: `OpusTags` 패킷 하나만 든 페이지
-  if (pos >= data.length) return fail('no-eos')
-  const tags = readPage(data, pos)
+  if (pos >= size) return fail('no-eos')
+  yield* need(w, size, pos)
+  data = w.buf
+  const tags = readPage(data, pos - w.base)
   if (typeof tags === 'string') return fail(tags)
   if (tags.serial !== serial) return fail('serial')
   if (tags.flags & FLAG_BOS) return fail('bos')
   if (tags.flags & FLAG_CONTINUED) return fail('continued')
-  const tagsLen = tags.len - (tags.bodyAt - pos)
+  const tagsLen = tags.len - (tags.bodyAt - (pos - w.base))
   if (!singlePacket(data, tags) || tagsLen < 8 || data.toString('latin1', tags.bodyAt, tags.bodyAt + 8) !== 'OpusTags') return fail('opus-tags')
   if (tags.granuleNone || tags.granuleHuge || tags.granule !== 0) return fail('header-granule')
   if (tags.flags & FLAG_EOS) return fail('no-audio')
@@ -188,14 +210,15 @@ function* scan(data: Buffer, maxFrames: number): Generator<void, BackingOggResul
   let pkt1 = 0
   let inPacket = false
   let maxPacketBytes = 0
-  let sinceYield = 0
 
-  while (pos < data.length) {
+  while (pos < size) {
+    yield* need(w, size, pos)
+    data = w.buf
     if (eos) {
       // EOS 뒤: 온전한 페이지면 "마지막이 아닌 EOS", 아니면 남는 바이트
-      return fail(typeof readPage(data, pos) === 'string' ? 'trailing-bytes' : 'eos')
+      return fail(typeof readPage(data, pos - w.base) === 'string' ? 'trailing-bytes' : 'eos')
     }
-    const page = readPage(data, pos)
+    const page = readPage(data, pos - w.base)
     if (typeof page === 'string') return fail(page)
     if (page.serial !== serial) return fail('serial')
     if (page.flags & FLAG_BOS) return fail('bos')
@@ -245,11 +268,6 @@ function* scan(data: Buffer, maxFrames: number): Generator<void, BackingOggResul
       eos = true
     }
     pos += page.len
-    sinceYield += page.len
-    if (sinceYield >= YIELD_BYTES) {
-      sinceYield = 0
-      yield
-    }
   }
   if (!eos) return fail('no-eos')
   // 여기까지 왔으면 granule이 있는 오디오 페이지가 하나 이상이다(EOS 페이지는 끝나는 패킷이 있어야 한다)
@@ -260,22 +278,53 @@ function* scan(data: Buffer, maxFrames: number): Generator<void, BackingOggResul
   return { ok: true, frames, channels, preSkip, gainQ8, maxPacketBytes }
 }
 
-/** 끝까지 한 번에 검사한다(시험·작은 입력). 큰 입력을 요청 처리 중에 부르지 말 것 — `validateBackingOgg`를 쓴다 */
+/** 끝까지 한 번에 검사한다(시험·작은 입력). 큰 입력을 요청 처리 중에 부르지 말 것 — `validateBackingOggFile`을 쓴다 */
 export function validateBackingOggSync(data: Buffer, maxFrames = BACKING_MAX_FRAMES): BackingOggResult {
-  const it = scan(data, maxFrames)
-  for (;;) {
-    const step = it.next()
-    if (step.done) return step.value
-  }
+  // 창이 입력 전체라 훑기가 조각을 달라고 하지 않는다
+  const step = scan({ buf: data, base: 0 }, data.length, maxFrames).next()
+  if (!step.done) throw new Error('backing ogg scan asked for a window it already has')
+  return step.value
 }
 
-/** 조각마다 이벤트 루프에 양보하며 검사한다(요청 처리용). 판정은 동기판과 같다 */
-export async function validateBackingOgg(data: Buffer, maxFrames = BACKING_MAX_FRAMES): Promise<BackingOggResult> {
-  const it = scan(data, maxFrames)
+/** 메모리의 입력을 `SCAN_WINDOW_BYTES` 조각으로 훑으며 조각마다 이벤트 루프에 양보한다. 판정은 동기판과 같다 */
+export async function validateBackingOgg(data: Buffer, maxFrames = BACKING_MAX_FRAMES, windowBytes = SCAN_WINDOW_BYTES): Promise<BackingOggResult> {
+  const span = Math.max(windowBytes, MAX_PAGE_BYTES)
+  const w: ScanWindow = { buf: data.subarray(0, span), base: 0 }
+  const it = scan(w, data.length, maxFrames)
   for (;;) {
     const step = it.next()
     if (step.done) return step.value
     await new Promise<void>(resolve => setImmediate(resolve))
+    w.base = step.value
+    w.buf = data.subarray(step.value, step.value + span)
+  }
+}
+
+/**
+ * 파일을 **조각 단위로 읽어** 검사한다(설계 1.5절 A-5) — 메모리에는 조각 하나(`SCAN_WINDOW_BYTES`)만 올라온다. 조각을 읽는 자리가
+ * 이벤트 루프에 양보하는 자리다. 판정은 동기판과 같다. 반환의 `bytes`는 파일 크기
+ */
+export async function validateBackingOggFile(path: string, maxFrames = BACKING_MAX_FRAMES, windowBytes = SCAN_WINDOW_BYTES): Promise<BackingOggResult & { bytes: number }> {
+  const file = await fsp.open(path, 'r')
+  try {
+    const size = (await file.stat()).size
+    const chunk = Buffer.allocUnsafe(Math.max(windowBytes, MAX_PAGE_BYTES))
+    const w: ScanWindow = { buf: chunk.subarray(0, 0), base: 0 }
+    const it = scan(w, size, maxFrames)
+    for (;;) {
+      const step = it.next()
+      if (step.done) return { ...step.value, bytes: size }
+      let filled = 0
+      while (filled < chunk.length) {
+        const { bytesRead } = await file.read(chunk, filled, chunk.length - filled, step.value + filled)
+        if (bytesRead === 0) break
+        filled += bytesRead
+      }
+      w.base = step.value
+      w.buf = chunk.subarray(0, filled)
+    }
+  } finally {
+    await file.close()
   }
 }
 
@@ -287,6 +336,8 @@ export async function validateBackingOgg(data: Buffer, maxFrames = BACKING_MAX_F
 export const BACKING_TAIL_BYTES = 70 * 1024
 /** 70 KB 안에서 CRC가 맞는 마지막 페이지를 못 찾았을 때 한 번 더 읽는 크기 */
 export const BACKING_TAIL_RETRY_BYTES = 256 * 1024
+/** 꼬리에서 뒤에서부터 살펴보는 `OggS` 후보 수 상한 */
+export const BACKING_TAIL_MAX_CANDIDATES = 64
 /** 머리(`OpusHead` 페이지) 확인에 읽는 크기. `OpusHead` 페이지는 47바이트 안팎이다 */
 export const BACKING_HEAD_BYTES = 512
 
@@ -308,7 +359,8 @@ export function readOpusHead(head: Buffer): { channels: number; preSkip: number 
  */
 export function lastOggGranule(tail: Buffer): number | null {
   let from = tail.length - PAGE_HEADER_BYTES
-  while (from >= 0) {
+  // 후보마다 CRC를 계산하므로 수를 묶는다(본문을 `OggS`로 채운 꼬리가 이벤트 루프를 오래 막지 못하게). 정상 파일은 첫 후보가 답이다
+  for (let tries = 0; from >= 0 && tries < BACKING_TAIL_MAX_CANDIDATES; tries++) {
     const at = tail.lastIndexOf('OggS', from, 'latin1')
     if (at < 0) return null
     const page = readPage(tail, at)

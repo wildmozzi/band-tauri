@@ -23,7 +23,7 @@ import type { StorageAdapter } from './storage/types'
 // 운영에서 PUBLIC_API_URL이 없으면 여기서 실패한다 (게시글 이미지 URL이 상대 경로로 저장되는 것을 막음)
 requirePublicApiUrl()
 
-// 운영에서 ROOM_TRACKS_ENV가 없으면 여기서 실패한다 (운영이 개발 접두사로 돌며 다른 서버의 합주실 음원을 지우는 것을 막음, P2-38)
+// 합주실 음원(P2-38)의 저장 접두사. 운영에서 ROOM_TRACKS_ENV가 없어도 서버는 뜬다 — 올리기만 꺼진다(아래에서 경고 한 번)
 const roomTracksEnv = resolveRoomTracksEnv()
 
 const PORT = Number(process.env.PORT || 8080)
@@ -47,10 +47,16 @@ const backingTracks = createBackingTrackService({
   stems: supabase && stemStorage
     ? { separations: createStemSeparationRepository(supabase), storage: stemStorage, legacy: createSupabaseStorageAdapter(supabase, 'audio-stems') }
     : null,
-  env: roomTracksEnv,
+  env: roomTracksEnv.env,
   bootId: newRoomTracksBootId(),
 })
-console.log(`[BACKING] room tracks: env "${roomTracksEnv}", upload storage ${backingTracks.hasStorage ? 'ready' : 'not configured (uploads return 503)'}`)
+// 올리기를 못 하는 설정이면 시작할 때 한 번만 알린다. 서버·기록 곡·시그널링은 그대로 돈다
+if (backingTracks.uploadsOff === 'no-env') console.warn(roomTracksEnv.warning)
+else if (backingTracks.uploadsOff === 'no-storage') console.warn('[BACKING] room-tracks storage is not configured - room backing-track uploads are disabled (503); history tracks still work')
+else if (backingTracks.uploadsOff === 'public-storage') {
+  console.warn('[BACKING] S3_PUBLIC_BASE_URL makes the room-tracks/ prefix publicly readable - room backing-track uploads are disabled (503). '
+    + 'Point the public domain at the post-images/ prefix only (docs/overhaul/storage.md); history tracks still work')
+} else console.log(`[BACKING] room tracks: env "${roomTracksEnv.env}", upload storage ready`)
 // 시작 청소(자기 환경 접두사의 옛 프로세스 객체)와 매시 안전망. 환경 접두사로 갈라 두었으므로 주 서버가 아니어도 자기 것은 자기가 치운다
 scheduleBackingSweeps(backingTracks)
 

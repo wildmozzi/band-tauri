@@ -41,7 +41,14 @@ export interface BackingTrackRouteOptions {
   uploadsPerUserPerHour?: number
   /** 올리기 본문 상한(기본 20 MB, 테스트 주입) */
   maxUploadBytes?: number
+  /** 올리기 본문 수신 시한(ms): 전체(기본 120초)와 바이트가 오지 않는 시간(기본 15초). 넘으면 408로 끊는다 */
+  uploadTotalTimeoutMs?: number
+  uploadIdleTimeoutMs?: number
 }
+
+/** 본문 수신 시한 기본값. 느린 본문이 방의 올리기 자리를 오래 잡지 못하게 한다(Node 기본 requestTimeout은 300초) */
+const UPLOAD_TOTAL_TIMEOUT_MS = 120_000
+const UPLOAD_IDLE_TIMEOUT_MS = 15_000
 
 const pass: RequestHandler = (_req, _res, next) => next()
 const limitMessage = { success: false, code: 'backing-rate-limited', error: '요청이 너무 많습니다. 잠시 후 다시 시도해주세요.' }
@@ -83,6 +90,9 @@ export function createBackingTracksRouter(service: BackingTrackService | null, o
     })
     : pass
 
+  const totalTimeoutMs = opts.uploadTotalTimeoutMs ?? UPLOAD_TOTAL_TIMEOUT_MS
+  const idleTimeoutMs = opts.uploadIdleTimeoutMs ?? UPLOAD_IDLE_TIMEOUT_MS
+
   const receive = multer({
     storage: multer.diskStorage({
       destination: (_req, _file, cb) => {
@@ -93,66 +103,95 @@ export function createBackingTracksRouter(service: BackingTrackService | null, o
           cb(err as Error, TEMP_DIR)
         }
       },
-      filename: (_req, _file, cb) => cb(null, `${randomUUID()}.upload`),
+      // 이름은 요청마다 서버가 정한 값(res.locals.backingTemp)이다 — 어떻게 끝나든 그 파일을 지울 수 있게
+      filename: (req, _file, cb) => cb(null, (req.res!.locals.backingTemp as string)),
     }),
     // 본문 상한은 받는 도중에 끊는다. 파일 1개 + 짧은 글자 필드(title)만
     limits: { fileSize: maxBytes, files: 1, fields: 4, fieldSize: 4096, parts: 6 },
   }).single('file')
 
-  /** multer를 약속으로: 크기 초과는 'too-large', 그 밖의 형식 오류는 'bad' */
-  const receiveFile = (req: Request, res: Response) => new Promise<'ok' | 'too-large' | 'bad'>(resolve => {
+  /**
+   * multer를 약속으로: 크기 초과는 'too-large', 시한 초과는 'timeout', 그 밖의 형식 오류·끊김은 'bad'.
+   * 시한: 전체 `totalTimeoutMs`, 바이트가 오지 않는 시간 `idleTimeoutMs` — 느린 본문이 방의 올리기 자리를 잡고 있지 못하게
+   */
+  const receiveFile = (req: Request, res: Response) => new Promise<'ok' | 'too-large' | 'timeout' | 'bad'>(resolve => {
+    let done = false
+    const finish = (result: 'ok' | 'too-large' | 'timeout' | 'bad') => {
+      if (done) return
+      done = true
+      clearTimeout(total)
+      clearTimeout(idle)
+      req.off('data', touch)
+      resolve(result)
+    }
+    const expire = () => finish('timeout')
+    const total = setTimeout(expire, totalTimeoutMs)
+    let idle = setTimeout(expire, idleTimeoutMs)
+    const touch = () => {
+      clearTimeout(idle)
+      idle = setTimeout(expire, idleTimeoutMs)
+    }
+    req.on('data', touch)
     receive(req, res, (err: unknown) => {
-      if (!err) return resolve('ok')
-      resolve(err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE' ? 'too-large' : 'bad')
+      if (!err) return finish('ok')
+      finish(err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE' ? 'too-large' : 'bad')
     })
   })
-
-  const unlinkQuietly = (path: string | undefined) => {
-    if (path) fsp.unlink(path).catch(() => {})
-  }
 
   const needService = (_req: Request, res: Response, next: NextFunction) => {
     if (service) return next()
     res.status(503).json({ success: false, code: 'backing-unavailable', error: '음원 기능을 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.' })
   }
 
-  router.post('/:roomId/backing-track/upload', uploadIpLimit, requireAuth, needService, async (req, res, next) => {
+  // 올리기 순서: IP 제한 → 인증 → (본문을 받기 전) 자격·저장소 확인과 올리기 자리(방 1개·서버 전체 2개) → 사용자별 횟수 → 본문 수신(시한) → 검사·저장.
+  // 자리는 응답이 어떻게 끝나든(성공·오류·끊김) 'close'에서 푼다. 사용자별 횟수는 자리를 잡은 뒤에 센다 — 남이 올리는 중이라 받은 409는 세지 않는다
+  router.post('/:roomId/backing-track/upload', uploadIpLimit, requireAuth, needService, (req, res, next) => {
     const params = roomParams.safeParse(req.params)
     if (!params.success) return invalid(res)
     const { roomId } = params.data
-    const userId = res.locals.userId as string
-    // 본문을 받기 전에: 엔진을 켠 연주자인가, 저장소가 있는가 (자격 없는 요청이 20 MB를 디스크에 쓰지 못하게)
     try {
-      service!.checkUpload(roomId, userId)
+      service!.beginUpload(roomId, res.locals.userId as string)
     } catch (error) {
       return sendError(res, error, 'upload')
     }
+    const tempName = `${randomUUID()}.upload`
     res.locals.backingRoomId = roomId
+    res.locals.backingTemp = tempName
+    res.once('close', () => {
+      service!.endUpload(roomId)
+      // 임시 파일은 어떻게 끝났든 지운다(끊긴 요청은 multer가 쓰던 스트림을 닫은 뒤에 지워지도록 한 번 더)
+      const path = join(TEMP_DIR, tempName)
+      const unlink = () => { fsp.unlink(path).catch(() => {}) }
+      unlink()
+      setTimeout(unlink, 1000).unref()
+    })
     next()
   }, uploadUserLimit, async (req, res) => {
     const roomId = res.locals.backingRoomId as string
     const userId = res.locals.userId as string
-    // 방마다 진행 중인 올리기는 하나(둘째는 409)
-    try {
-      service!.beginUpload(roomId, userId)
-    } catch (error) {
-      return sendError(res, error, 'upload')
-    }
     try {
       const received = await receiveFile(req, res)
+      if (received === 'timeout') {
+        service!.endUpload(roomId)
+        // 느린 본문: 응답을 보내고 연결을 끊는다(남은 본문을 기다리지 않는다)
+        res.setHeader('Connection', 'close')
+        res.status(408).json({ success: false, code: 'backing-upload-timeout', error: '올리는 데 너무 오래 걸렸습니다. 다시 시도해 주세요.' })
+        res.once('finish', () => req.destroy())
+        return
+      }
       if (received === 'too-large') {
         res.status(413).json({ success: false, code: 'backing-too-large', error: '올릴 수 있는 크기(20 MB)를 넘었습니다.' })
         return
       }
       if (received === 'bad' || !req.file) return invalid(res)
-      const data = await fsp.readFile(req.file.path)
-      const out = await service!.upload(roomId, userId, data, (req.body as Record<string, unknown> | undefined)?.title)
+      // 파일은 통째로 읽지 않는다: 서비스가 조각으로 읽어 검사하고, 통과한 것만 저장할 때 올린다
+      const out = await service!.upload(roomId, userId, req.file.path, (req.body as Record<string, unknown> | undefined)?.title)
       res.status(201).json({ success: true, ...out })
     } catch (error) {
       sendError(res, error, 'upload')
     } finally {
+      // 'close'보다 먼저 푼다(여러 번 불러도 된다) — 응답을 받은 쪽이 곧바로 다시 올릴 수 있게
       service!.endUpload(roomId)
-      unlinkQuietly(req.file?.path)
     }
   })
 

@@ -54,7 +54,7 @@ export interface AppOptions {
   /** 합주실 음원(P2-38): 올리기·기록 고르기·서명 URL. 기본: 없음(503) — index.ts가 저장소·WS 입구를 묶어 넣는다 */
   backingTracks?: BackingTrackService | null
   /** 합주실 음원 경로 제한(테스트 주입) */
-  backingTrackLimits?: Pick<BackingTrackRouteOptions, 'uploadsPerUserPerHour' | 'maxUploadBytes'>
+  backingTrackLimits?: Omit<BackingTrackRouteOptions, 'rateLimits'>
   /** 운영 경로가 읽는 환경변수(OPS_TOKEN) — 테스트 주입. 기본: process.env */
   opsEnv?: Record<string, string | undefined>
   /** 테스트에서만 false (한 IP에서 많은 요청을 보낸다). 기본: 켬 */

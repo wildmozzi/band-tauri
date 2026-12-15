@@ -7,11 +7,12 @@
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   BACKING_HEAD_BYTES, BACKING_MAX_FRAMES, BACKING_TAIL_BYTES, lastOggGranule, opusIsCeltOnly, opusPacketByteLimit, opusPacketSamples,
-  readOpusHead, validateBackingOgg, validateBackingOggSync,
+  readOpusHead, validateBackingOgg, validateBackingOggFile, validateBackingOggSync,
 } from '../src/lib/backingOgg'
 
 const DIR = join(__dirname, '..', '..', 'fixtures', 'backing-ogg')
@@ -68,24 +69,46 @@ describe('backing Ogg validator — shared fixtures (fixtures/backing-ogg)', () 
     }
   })
 
-  it('the yielding validator gives the same result as the sync one', async () => {
-    for (const file of ['ok/limit-600_5s.ogg', 'ok/app-stereo.ogg', 'bad/crc-body.ogg', 'bad/too-long-631s.ogg', 'bad/packet-size-giant.ogg']) {
-      const data = load(file)
-      assert.deepEqual(await validateBackingOgg(data), validateBackingOggSync(data), file)
+  it('scanning in windows gives the same result as scanning the whole buffer, for every fixture', async () => {
+    // 창을 가장 작게(페이지 하나 크기) 잡아 조각 경계를 최대한 많이 넘긴다
+    for (const f of manifest.fixtures) {
+      const data = load(f.file)
+      assert.deepEqual(await validateBackingOgg(data, undefined, 1), validateBackingOggSync(data), f.file)
     }
   })
 
-  it('does not block the event loop for a whole large file', async () => {
-    // 가장 큰 fixture를 이어 붙이지 않고 그대로: 양보가 한 번 이상 일어나는지만 본다(타이머가 검사 중에 돈다)
+  it('validating a file in chunks gives the same result as the buffer (never loads it whole)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'backing-ogg-test-'))
+    try {
+      const path = join(dir, 'x.ogg')
+      for (const f of manifest.fixtures) {
+        const data = load(f.file)
+        writeFileSync(path, data)
+        for (const windowBytes of [1, 512 * 1024]) {
+          assert.deepEqual(await validateBackingOggFile(path, undefined, windowBytes), { ...validateBackingOggSync(data), bytes: data.length }, f.file)
+        }
+      }
+      // 조각 여러 개에 걸친 큰 입력: 멀쩡한 곡을 지나 3 MB 뒤의 쓰레기까지 가서 같은 사유로 거부한다
+      const big = Buffer.concat([load('ok/app-stereo.ogg'), Buffer.alloc(3 * 1024 * 1024, 7)])
+      writeFileSync(path, big)
+      assert.deepEqual(await validateBackingOggFile(path), { ok: false, verdict: 'unsupported-format', rule: 'trailing-bytes', bytes: big.length })
+      await assert.rejects(validateBackingOggFile(join(dir, 'missing.ogg')))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('yields to the event loop between windows', async () => {
+    // 창마다 양보한다: 작은 창으로 훑는 동안 타이머가 돈다
     const data = load('ok/limit-600_5s.ogg')
     let ticks = 0
     const timer = setInterval(() => { ticks++ }, 0)
     try {
-      for (let i = 0; i < 40 && ticks === 0; i++) await validateBackingOgg(data)
+      for (let i = 0; i < 40 && ticks === 0; i++) await validateBackingOgg(data, undefined, 1)
     } finally {
       clearInterval(timer)
     }
-    assert.ok(data.length < 512 * 1024 || ticks > 0, '512 KB를 넘는 입력이면 검사 중에 타이머가 돌아야 한다')
+    assert.ok(data.length <= 65_307 || ticks > 0, '창 하나보다 큰 입력이면 검사 중에 타이머가 돌아야 한다')
   })
 })
 
@@ -145,6 +168,16 @@ describe('backing Ogg — length from head and tail only (history stems)', () =>
     assert.equal(lastOggGranule(load('bad/no-eos-flag.ogg')), null, 'EOS 없음')
     assert.equal(lastOggGranule(Buffer.alloc(0)), null)
     assert.equal(lastOggGranule(Buffer.from('OggS')), null)
+  })
+
+  it('looks at no more than 64 OggS candidates from the end (bounded work on hostile tails)', () => {
+    const data = load('ok/ffmpeg-stereo.ogg')
+    const want = lastOggGranule(data)
+    assert.ok(want !== null)
+    // 유효한 마지막 페이지 뒤에 가짜 OggS가 63개면 아직 찾고, 64개면 포기한다(그런 꼬리는 어차피 "조각 끝에서 끝나는 페이지"가 아니다)
+    const fake = (n: number) => Buffer.concat([data, Buffer.from('OggS'.repeat(n))])
+    assert.equal(lastOggGranule(fake(64)), null)
+    assert.equal(lastOggGranule(Buffer.from('OggS'.repeat(60_000))), null, '256 KB를 OggS로 채워도 곧 끝난다')
   })
 
   it('a fake OggS inside the last page body does not fool the tail scan', () => {

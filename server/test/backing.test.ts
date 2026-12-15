@@ -9,7 +9,9 @@
  */
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { connect as netConnect } from 'node:net'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer, type Server } from 'http'
 import type { WebSocketServer } from 'ws'
@@ -33,8 +35,11 @@ const OK = 'ok/app-stereo.ogg'
 const OK2 = 'ok/ffmpeg-stereo.ogg'
 const ROOM = '11111111-1111-4111-8111-111111111111'
 const ROOM2 = '22222222-2222-4222-8222-222222222222'
+const ROOM3 = '33333333-3333-4333-8333-333333333333'
 const NO_ROOM = '99999999-9999-4999-8999-999999999999'
-const ROOMS: Record<string, RoomMeta> = { [ROOM]: { hostId: 'host', freeJoin: true }, [ROOM2]: { hostId: 'host2', freeJoin: true } }
+const ROOMS: Record<string, RoomMeta> = {
+  [ROOM]: { hostId: 'host', freeJoin: true }, [ROOM2]: { hostId: 'host2', freeJoin: true }, [ROOM3]: { hostId: 'host3', freeJoin: true },
+}
 const ENV = 'test-env'
 
 const servers: Server[] = []
@@ -82,8 +87,8 @@ interface Rig {
 }
 
 /** 앱 + WS 서버 하나. `storage: null`이면 room-tracks 저장소가 없는 서버 */
-async function rig(opts: { storage?: null; app?: Partial<AppOptions>; bootId?: string } = {}): Promise<Rig> {
-  const tracks = memoryStorage('room-tracks')
+async function rig(opts: { storage?: null; app?: Partial<AppOptions>; bootId?: string; env?: string | null; publicBase?: string; maxConcurrentUploads?: number } = {}): Promise<Rig> {
+  const tracks = memoryStorage('room-tracks', { publicBase: opts.publicBase })
   const stems = memoryStorage('audio-stems')
   const legacy = memoryStorage('audio-stems', { driver: 'supabase', publicBase: 'https://proj.supabase.co/storage/v1/object/public' })
   const rows = new Map<string, StemSeparationRow>()
@@ -93,8 +98,9 @@ async function rig(opts: { storage?: null; app?: Partial<AppOptions>; bootId?: s
     gate: () => (wss ? wsBacking(wss) : null),
     storage: opts.storage === null ? null : tracks.adapter,
     stems: { separations: { findById: async id => rows.get(id) ?? null }, storage: stems.adapter, legacy: legacy.adapter },
-    env: ENV,
+    env: opts.env === undefined ? ENV : opts.env,
     bootId: opts.bootId ?? newRoomTracksBootId(),
+    maxConcurrentUploads: opts.maxConcurrentUploads,
     now: () => clock.now,
   })
   const app = createApp({ rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null, backingTracks: service, ...opts.app })
@@ -275,17 +281,108 @@ describe('backing track — upload (POST /api/rooms/:roomId/backing-track/upload
     await performer(r, 'alice', 1)
     await performer(r, 'bob', 2)
     assert.equal(r.gate.beginUpload(ROOM), true) // 누군가 올리는 중
-    const busy = await upload(r, 'bob', ROOM, fixture(OK))
-    assert.equal(busy.status, 409)
-    assert.equal(await code(busy), 'backing-load-busy')
+    for (let i = 0; i < 3; i++) {
+      const busy = await upload(r, 'bob', ROOM, fixture(OK))
+      assert.equal(busy.status, 409)
+      assert.equal(await code(busy), 'backing-load-busy')
+    }
     r.gate.endUpload(ROOM)
+    // 남이 올리는 중이라 받은 409는 내 횟수에 들지 않는다: bob은 아직 두 번 올릴 수 있다
+    assert.equal((await upload(r, 'bob', ROOM, fixture(OK))).status, 201)
 
     assert.equal((await upload(r, 'alice', ROOM, fixture(OK))).status, 201)
-    assert.equal((await upload(r, 'alice', ROOM, fixture('bad/crc-body.ogg'))).status, 415, '실패한 올리기도 횟수에 든다')
+    assert.equal((await upload(r, 'alice', ROOM, fixture('bad/crc-body.ogg'))).status, 415, '검사에서 떨어진 올리기는 횟수에 든다')
     const third = await upload(r, 'alice', ROOM, fixture(OK))
     assert.equal(third.status, 429)
     assert.equal(await code(third), 'backing-rate-limited')
-    assert.equal((await upload(r, 'bob', ROOM, fixture(OK))).status, 201, '다른 사용자는 따로 센다(bob은 위 409 한 번만 썼다)')
+    assert.equal((await upload(r, 'bob', ROOM, fixture(OK))).status, 201, '다른 사용자는 따로 센다 — 429가 방의 올리기 자리를 잡고 있지도 않다')
+  })
+
+  it('caps uploads in progress across the whole server at 2 (503 backing-busy)', async () => {
+    const r = await rig()
+    await performer(r, 'alice', 1)
+    await performer(r, 'olga', 2, ROOM2)
+    await performer(r, 'pat', 3, ROOM3)
+    // 두 방이 올리는 중(본문을 받는 중이라고 치고 자리만 잡는다)
+    r.service.beginUpload(ROOM, 'alice')
+    r.service.beginUpload(ROOM2, 'olga')
+    const busy = await upload(r, 'pat', ROOM3, fixture(OK))
+    assert.equal(busy.status, 503)
+    assert.equal(await code(busy), 'backing-busy')
+    assert.equal(r.tracks.objects.size, 0)
+    assert.equal(r.gate.beginUpload(ROOM3), true, '거부된 요청이 방의 자리를 잡고 있지 않다')
+    r.gate.endUpload(ROOM3)
+    r.service.endUpload(ROOM)
+    r.service.endUpload(ROOM) // 두 번 풀어도 남의 자리를 풀지 않는다
+    assert.equal((await upload(r, 'pat', ROOM3, fixture(OK))).status, 201, '자리가 나면 받는다')
+    const still = await upload(r, 'olga', ROOM2, fixture(OK))
+    assert.equal(still.status, 409, 'olga의 방은 아직 올리는 중')
+    r.service.endUpload(ROOM2)
+    // 세 방이 동시에 올려도 한 번에 둘까지만 통과하고, 끝난 뒤에는 자리가 전부 풀려 있다
+    const all = await Promise.all([upload(r, 'alice', ROOM, fixture(OK)), upload(r, 'olga', ROOM2, fixture(OK)), upload(r, 'pat', ROOM3, fixture(OK))])
+    const statuses = all.map(x => x.status).sort()
+    assert.ok(statuses.every(x => x === 201 || x === 503) && statuses.filter(x => x === 201).length >= 2, `${statuses}`)
+    for (const [user, room] of [['alice', ROOM], ['olga', ROOM2], ['pat', ROOM3]]) assert.equal((await upload(r, user, room, fixture(OK))).status, 201)
+  })
+
+  it('validates from the temp file in chunks and never keeps a rejected upload in memory or on disk', async () => {
+    const r = await rig()
+    await performer(r, 'alice', 1)
+    // 512 KB 조각 경계를 넘는 큰 파일도 판정이 같다: 멀쩡한 곡 뒤에 쓰레기 3 MB → trailing-bytes(415), 저장 호출 없음
+    const res = await upload(r, 'alice', ROOM, Buffer.concat([fixture(OK), Buffer.alloc(3 * 1024 * 1024, 7)]))
+    assert.equal(res.status, 415)
+    assert.ok(!r.tracks.calls.some(c => c.op === 'put'), '검사에서 떨어지면 저장소에 쓰지 않는다')
+    assert.equal((await upload(r, 'alice', ROOM, fixture(OK))).status, 201)
+    await sleep(1200)
+    const dir = join(tmpdir(), 'band-backing-uploads')
+    assert.deepEqual(existsSync(dir) ? readdirSync(dir) : [], [], '임시 파일이 남지 않는다')
+  })
+
+  it('cuts off a slow body (408) and frees the room slot', async () => {
+    const r = await rig({ app: { backingTrackLimits: { uploadIdleTimeoutMs: 150, uploadTotalTimeoutMs: 5000 } } })
+    await performer(r, 'alice', 1)
+    const { hostname, port } = new URL(r.http)
+    const raw = (trickleMs: number | null) => new Promise<string>((resolve, reject) => {
+      const sock = netConnect(Number(port), hostname)
+      let got = ''
+      let timer: ReturnType<typeof setInterval> | undefined
+      sock.on('data', d => { got += d.toString('latin1') })
+      sock.on('close', () => { clearInterval(timer); resolve(got) })
+      sock.on('error', reject)
+      sock.write([
+        `POST /api/rooms/${ROOM}/backing-track/upload HTTP/1.1`, `Host: ${hostname}:${port}`, 'Authorization: Bearer tok:alice',
+        'Content-Type: multipart/form-data; boundary=xx', 'Content-Length: 500000', '', '',
+      ].join('\r\n'))
+      sock.write('--xx\r\nContent-Disposition: form-data; name="file"; filename="a.ogg"\r\nContent-Type: audio/ogg\r\n\r\nOggS')
+      // 바이트를 조금씩 계속 보내면 "바이트가 오지 않는 시간"은 안 걸리고 전체 시한에 걸린다
+      if (trickleMs !== null) timer = setInterval(() => { if (!sock.destroyed) sock.write('x') }, trickleMs)
+    })
+    const started = Date.now()
+    const idle = await raw(null)
+    assert.match(idle, /^HTTP\/1\.1 408 /)
+    assert.match(idle, /backing-upload-timeout/)
+    assert.ok(Date.now() - started < 3000, '바이트가 오지 않으면 전체 시한을 기다리지 않는다')
+    assert.equal((await upload(r, 'alice', ROOM, fixture(OK))).status, 201, '끊긴 뒤 방의 올리기 자리가 풀려 있다')
+
+    const slow = await rig({ app: { backingTrackLimits: { uploadIdleTimeoutMs: 5000, uploadTotalTimeoutMs: 300 } } })
+    await performer(slow, 'alice', 1)
+    const total = await new Promise<string>((resolve, reject) => {
+      const u = new URL(slow.http)
+      const sock = netConnect(Number(u.port), u.hostname)
+      let got = ''
+      const timer = setInterval(() => { if (!sock.destroyed) sock.write('x') }, 40)
+      sock.on('data', d => { got += d.toString('latin1') })
+      sock.on('close', () => { clearInterval(timer); resolve(got) })
+      sock.on('error', reject)
+      sock.write([
+        `POST /api/rooms/${ROOM}/backing-track/upload HTTP/1.1`, `Host: ${u.host}`, 'Authorization: Bearer tok:alice',
+        'Content-Type: multipart/form-data; boundary=xx', 'Content-Length: 500000', '', '',
+      ].join('\r\n'))
+      sock.write('--xx\r\nContent-Disposition: form-data; name="file"; filename="a.ogg"\r\n\r\nOggS')
+    })
+    assert.match(total, /^HTTP\/1\.1 408 /, '조금씩 계속 보내도 전체 시한에 걸린다')
+    assert.equal((await upload(slow, 'alice', ROOM, fixture(OK))).status, 201)
+    assert.equal(slow.tracks.objects.size, 1)
   })
 
   it('without the room-tracks storage: upload is 503 but history tracks still work', async () => {
@@ -297,6 +394,49 @@ describe('backing track — upload (POST /api/rooms/:roomId/backing-track/upload
     const ok = await fromStems(r, 'alice', ROOM, { separationId: SEP_OWN })
     assert.equal(ok.status, 201)
     assert.ok(await waitSeq(alice, 1))
+  })
+
+  it('without an environment prefix (production with no ROOM_TRACKS_ENV): only uploads are off', async () => {
+    const r = await rig({ env: null })
+    const alice = await performer(r, 'alice', 1)
+    const bob = await performer(r, 'bob', 2)
+    assert.equal(r.service.uploadsOff, 'no-env')
+    const res = await upload(r, 'alice', ROOM, fixture(OK))
+    assert.equal(res.status, 503)
+    assert.equal(await code(res), 'backing-storage-unavailable')
+    // 기록 곡과 시그널링은 그대로 된다
+    const ok = await fromStems(r, 'alice', ROOM, { separationId: SEP_OWN })
+    assert.equal(ok.status, 201)
+    const { trackId } = (await ok.json()) as { trackId: string }
+    bob.send({ type: 'backing-control', trackId, op: 'transport', action: 'play', playing: true, posFrames: 0, startUs: 1 })
+    assert.ok(await waitSeq(alice, 2))
+    assert.equal((await urls(r, 'bob', ROOM, trackId)).status, 200)
+    // 접두사가 없으면 아무것도 쓰지도 지우지도 훑지도 않는다
+    r.tracks.objects.set('prod/boot/x/y/mix.ogg', { body: Buffer.from('x') })
+    assert.equal(await r.service.sweepStartup(), 0)
+    assert.equal(await r.service.sweepOrphans(), 0)
+    await r.service.deleteObject('prod/boot/x/y/mix.ogg')
+    assert.equal(r.tracks.objects.size, 1)
+    assert.equal(r.tracks.calls.length, 0, '저장소를 한 번도 부르지 않는다')
+  })
+
+  it('a storage that would expose room-tracks under a public URL is never used', async () => {
+    // s3 드라이버 + 버킷 루트를 가리키는 S3_PUBLIC_BASE_URL: room-tracks/ 도 서명 없이 읽힌다 → 올리기를 끈다
+    const r = await rig({ publicBase: 'https://files.example' })
+    await performer(r, 'alice', 1)
+    assert.equal(r.service.uploadsOff, 'public-storage')
+    const res = await upload(r, 'alice', ROOM, fixture(OK))
+    assert.equal(res.status, 503)
+    assert.equal(await code(res), 'backing-storage-unavailable')
+    assert.equal(r.tracks.objects.size, 0)
+    assert.equal((await fromStems(r, 'alice', ROOM, { separationId: SEP_OWN })).status, 201)
+    // 정상 설정에서 내주는 URL은 늘 서명 URL이다(publicUrl을 URL로 쓰는 코드가 없다)
+    const ok = await rig()
+    await performer(ok, 'alice', 1)
+    assert.equal(ok.service.uploadsOff, null)
+    const trackId = await load(ok, 'alice')
+    const body = (await (await urls(ok, 'alice', ROOM, trackId)).json()) as { stems: { url: string }[] }
+    assert.match(body.stems[0].url, /^https:\/\/signed\.test\/room-tracks\/.*\?ttl=600$/)
   })
 
   it('a bucket that rejects writes gives 503 and leaves the room without a track', async () => {
@@ -552,6 +692,8 @@ describe('backing-control — who may operate and in what order', () => {
       { ...t, action: 'play', playing: true, posFrames: 0, startUs: -1 },
       { ...t, action: 'play', playing: true, posFrames: 0, startUs: 2 ** 53 },
       { ...t, action: 'play', playing: true, posFrames: 0, startUs: '5' },
+      { ...t, action: 'play', playing: true, posFrames: 0, startUs: 1.5 }, // 정수 µs만
+      { ...t, action: 'seek', playing: true, posFrames: 0, startUs: Number.MAX_SAFE_INTEGER + 2 },
       { type: 'backing-control', trackId, op: 'stem', stem: 'vocals', on: true }, // 그 곡에 없는 스템
       { type: 'backing-control', trackId, op: 'stem', stem: 'mix', on: 'yes' },
       { type: 'backing-control', trackId, op: 'stem', stem: '__proto__', on: true },
@@ -998,45 +1140,70 @@ describe('backing track — storage and deletion', () => {
     assert.ok(deleted.length >= 3 && deleted.every(k => k.startsWith(`${ENV}/`)))
   })
 
-  it('sweeps survive a storage that cannot list (missing bucket)', async () => {
+  it('a storage that cannot list (missing bucket): sweeps survive, uploads are refused before the body until it works', async () => {
     const r = await rig()
+    await performer(r, 'alice', 1)
+    const realList = r.tracks.adapter.list
     r.tracks.adapter.list = async () => { throw new Error('Bucket not found') }
     assert.equal(await r.service.sweepStartup(), 0)
     assert.equal(await r.service.sweepOrphans(), 0)
+    const res = await upload(r, 'alice', ROOM, fixture(OK))
+    assert.equal(res.status, 503)
+    assert.equal(await code(res), 'backing-storage-unavailable')
+    assert.equal((await fromStems(r, 'alice', ROOM, { separationId: SEP_OWN })).status, 201, '기록 곡은 된다')
+    // 버킷이 생긴 뒤 매시 청소가 성공하면 다시 받는다
+    r.tracks.adapter.list = realList
+    assert.equal(await r.service.sweepOrphans(), 0)
+    assert.equal((await upload(r, 'alice', ROOM, fixture(OK))).status, 201)
+
     const none = await rig({ storage: null })
     assert.equal(await none.service.sweepStartup(), 0)
     assert.equal(none.service.hasStorage, false)
+    assert.equal(none.service.uploadsOff, 'no-storage')
   })
 })
 
 describe('ROOM_TRACKS_ENV — environment prefix', () => {
-  it('production refuses to start without it', () => {
-    assert.throws(() => resolveRoomTracksEnv({ NODE_ENV: 'production' }, 'host-a'), /ROOM_TRACKS_ENV is not set/)
-    assert.throws(() => resolveRoomTracksEnv({ NODE_ENV: 'production', ROOM_TRACKS_ENV: '  ' }, 'host-a'), /not set/)
-    assert.equal(resolveRoomTracksEnv({ NODE_ENV: 'production', ROOM_TRACKS_ENV: 'prod' }, 'host-a'), 'prod')
-  })
-
-  it('rejects malformed values everywhere (they would become a storage key segment)', () => {
-    for (const bad of ['Prod', 'a/b', '..', 'a b', 'x'.repeat(33), 'prod_1', 'ünï']) {
-      assert.throws(() => resolveRoomTracksEnv({ ROOM_TRACKS_ENV: bad }, 'h'), /must match/, bad)
-      assert.throws(() => resolveRoomTracksEnv({ NODE_ENV: 'production', ROOM_TRACKS_ENV: bad }, 'h'), /must match/, bad)
+  it('production without it still starts: no prefix (uploads off) and one warning', () => {
+    for (const env of [{ NODE_ENV: 'production' }, { NODE_ENV: 'production', ROOM_TRACKS_ENV: '  ' }]) {
+      const got = resolveRoomTracksEnv(env, 'host-a')
+      assert.equal(got.env, null, '운영이 개발 접두사로 조용히 돌지 않는다')
+      assert.match(got.warning!, /ROOM_TRACKS_ENV is not set/)
+      assert.match(got.warning!, /uploads are disabled/)
     }
-    assert.equal(resolveRoomTracksEnv({ ROOM_TRACKS_ENV: ' staging-2 ' }, 'h'), 'staging-2')
+    assert.deepEqual(resolveRoomTracksEnv({ NODE_ENV: 'production', ROOM_TRACKS_ENV: 'prod' }, 'host-a'), { env: 'prod', warning: null })
   })
 
-  it('defaults to dev-<8 hex of the host name> outside production', () => {
+  it('malformed values never become a storage key segment (no prefix, warning, no throw)', () => {
+    for (const bad of ['Prod', 'a/b', '..', 'a b', 'x'.repeat(33), 'prod_1', 'ünï']) {
+      for (const NODE_ENV of ['production', 'development', undefined]) {
+        const got = resolveRoomTracksEnv({ NODE_ENV, ROOM_TRACKS_ENV: bad }, 'h')
+        assert.equal(got.env, null, bad)
+        assert.match(got.warning!, /must match/, bad)
+      }
+    }
+    assert.deepEqual(resolveRoomTracksEnv({ ROOM_TRACKS_ENV: ' staging-2 ' }, 'h'), { env: 'staging-2', warning: null })
+  })
+
+  it('defaults to dev-<8 hex of host name + port> outside production', () => {
     const a = resolveRoomTracksEnv({}, 'host-a')
-    assert.match(a, /^dev-[0-9a-f]{8}$/)
-    assert.equal(resolveRoomTracksEnv({ NODE_ENV: 'development' }, 'host-a'), a, '같은 호스트는 같은 접두사')
-    assert.notEqual(resolveRoomTracksEnv({}, 'host-b'), a)
+    assert.match(a.env!, /^dev-[0-9a-f]{8}$/)
+    assert.equal(a.warning, null)
+    assert.equal(resolveRoomTracksEnv({ NODE_ENV: 'development', PORT: '8080' }, 'host-a').env, a.env, '같은 호스트·포트는 같은 접두사')
+    assert.notEqual(resolveRoomTracksEnv({}, 'host-b').env, a.env)
+    assert.notEqual(resolveRoomTracksEnv({ PORT: '8081' }, 'host-a').env, a.env, '한 PC의 두 서버(포트가 다름)는 겹치지 않는다')
     assert.notEqual(newRoomTracksBootId(), newRoomTracksBootId())
     assert.match(newRoomTracksBootId(), /^[0-9a-f]{16}$/)
   })
 
-  it('index.ts resolves it at start-up, before the app is built', () => {
+  it('start-up does not depend on it: index.ts never throws on it and the deploy workflow has no preflight for it', () => {
     const index = readFileSync(join(__dirname, '..', 'src', 'index.ts'), 'utf8')
-    assert.match(index, /^const roomTracksEnv = resolveRoomTracksEnv\(\)$/m, '모듈 최상위에서 부른다 → 운영에서 없으면 시작 실패')
-    assert.ok(index.indexOf('resolveRoomTracksEnv()') < index.indexOf('createApp('), '앱을 만들기 전에')
+    assert.match(index, /^const roomTracksEnv = resolveRoomTracksEnv\(\)$/m)
+    assert.match(index, /uploadsOff === 'no-env'\) console\.warn\(roomTracksEnv\.warning\)/, '경고 한 번')
+    const resolver = readFileSync(join(__dirname, '..', 'src', 'lib', 'roomTracksEnv.ts'), 'utf8')
+    assert.ok(!/\bthrow\b(?! *하지)/.test(resolver.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')), 'resolveRoomTracksEnv는 throw하지 않는다')
+    const workflow = readFileSync(join(__dirname, '..', '..', '.github', 'workflows', 'deploy-server.yml'), 'utf8')
+    assert.ok(!workflow.includes('ROOM_TRACKS_ENV'), '배포가 이 값(과 버킷 승인)에 묶이지 않는다')
   })
 })
 
