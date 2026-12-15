@@ -14,7 +14,8 @@
 export const LOGICAL_BUCKETS = ['audio-stems', 'post-images'] as const
 /** 이전 스크립트(scripts/migrate-storage.ts)가 다루는 버킷 */
 export type MigratableBucket = typeof LOGICAL_BUCKETS[number]
-export type LogicalBucket = MigratableBucket | 'avatars'
+/** `room-tracks`(합주실 음원, P2-38)는 방이 비면 지우는 임시 객체라 이전 대상이 아니다 */
+export type LogicalBucket = MigratableBucket | 'avatars' | 'room-tracks'
 
 export type StorageDriver = 'supabase' | 's3'
 

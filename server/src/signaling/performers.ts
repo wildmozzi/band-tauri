@@ -141,6 +141,8 @@ export interface StartPerformingSvc extends PerformersSvc {
 export interface StopPerformingSvc extends PerformersSvc {
   requests: { dropInstrumentChange(roomId: string, clientId: string, host: Client | null): void }
   nativeSession: { revokeRelay(c: Client): void }
+  /** 음원(P2-38): 연주를 멈추면 준비 표시를 지우고, 재생의 기준이었으면 일시정지 */
+  backing: { onPerformerStopped(roomId: string, clientId: string): void }
 }
 
 /** `start-performing` — S3: wsService handleMessage의 분기 본문을 그대로 옮겼다 (분기 조건 `&& roomId`는 첫 줄로) */
@@ -233,5 +235,6 @@ export function handleStopPerforming(ctx: Ctx<StopPerformingSvc>, _msg: Msg) {
   }
   console.log(`[STOP-PERFORMING] ${id.slice(0, 8)} (${client.member.nickname}) stopped performing`)
   broadcastToRoom(roomId, id, { type: 'performer-updated', oderId: id, nickname: client.member.nickname, instrument: undefined, isPerforming: false })
+  ctx.svc.backing.onPerformerStopped(roomId, id)
   return
 }

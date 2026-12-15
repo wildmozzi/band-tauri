@@ -10,6 +10,7 @@ import { AUTH_TIMEOUT_MS, MAX_MESSAGE_BYTES, MAX_PENDING_MESSAGES, MAX_PENDING_R
 import { DEFAULT_LIMITS, type Client, type WsDeps, type WsLimits, type WsOptions } from '../signaling/types'
 import { TokenBucket } from '../signaling/rateLimit'
 import { createMetronome } from '../signaling/metronome'
+import { createBacking, type BackingGate } from '../signaling/backing'
 import { clientIp } from '../signaling/connection'
 import { supabaseDeps } from '../signaling/supabaseDeps'
 import { createRegistry, send, type ActivityCounts } from '../signaling/registry'
@@ -80,6 +81,8 @@ export { parseMetronomeState } from '../signaling/metronome'
 export { jwtExpiryMs } from '../signaling/auth'
 export { roomDeps } from '../signaling/roomDeps'
 export type { ActivityCounts } from '../signaling/registry'
+export type { BackingGate, BackingOrigin } from '../signaling/backing'
+export type { BackingTrack } from '../signaling/protocol'
 
 /** 서버별 운영 집계 함수 (P1-17①). 상태 맵은 내보내지 않고 숫자만 돌려주는 함수를 건다 */
 const activityByServer = new WeakMap<WebSocketServer, () => ActivityCounts>()
@@ -89,6 +92,14 @@ export function wsActivity(wss: WebSocketServer): ActivityCounts | null {
   return activityByServer.get(wss)?.() ?? null
 }
 
+
+/** 서버별 합주실 음원 입구 (P2-38). 상태 맵은 내보내지 않고 함수만 건다 — routes/backingTracks.ts가 쓴다 */
+const backingByServer = new WeakMap<WebSocketServer, BackingGate>()
+
+/** 이 WS 서버의 음원 입구(올리기·고르기·서명 URL의 권한 판정과 반영). 모르는 서버면 null */
+export function wsBacking(wss: WebSocketServer): BackingGate | null {
+  return backingByServer.get(wss) ?? null
+}
 
 /** 받아들이지 않는 연결: 닫힘 코드는 보내되(클라이언트가 사유를 안다) 상대가 close에 답하지 않아도 곧 끊는다.
  *  close만 하면 ws가 최대 30초 wss.clients에 남겨 전체 정원을 차지한다(#187 리뷰 L) */
@@ -132,6 +143,7 @@ export function initializeWebSocket(
   const password = createPassword(limits, scryptGate)
   const performers = createPerformers(roomMeta, insecureDevMode)
   const metronome = createMetronome(registry, roomMeta, deps, limits)
+  const backing = createBacking(registry, deps)
   const nativeSession = createNativeSession(registry, env, options.relaySender)
   const participantTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /** IP(IPv4) 또는 IPv6 /64 → 동시 연결 수. IPv6는 한 사용자가 /64를 통째로 받아 주소를 바꿔 가며 상한을 넘을 수 있어 묶는다 */
@@ -144,13 +156,14 @@ export function initializeWebSocket(
    */
   const svc: SignalingServices = {
     env, deps, limits, insecureDevMode,
-    registry, roomMeta, requests, capacity, password, performers, metronome, nativeSession, resume,
+    registry, roomMeta, requests, capacity, password, performers, metronome, backing, nativeSession, resume,
     participantTimers, verifyAuth,
   }
 
   // maxPayload 초과 시 ws가 연결을 1009로 끊는다
   const wss = new WebSocketServer({ server, maxPayload: MAX_MESSAGE_BYTES })
   activityByServer.set(wss, () => registry.activityCounts(resume.isSuspended))
+  backingByServer.set(wss, backing)
 
   if (insecureDevMode) {
     console.warn('[WS][SECURITY] INSECURE dev mode (NODE_ENV=development, ALLOW_INSECURE_WS=1, no Supabase): client-sent userId/isHost are trusted.')
