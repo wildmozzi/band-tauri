@@ -137,7 +137,11 @@ export function createApp(options: AppOptions = {}) {
 
   // 헬스체크
   app.get('/health', (_req, res) => {
-    res.json({ status: 'ok', timestamp: new Date().toISOString() })
+    // backingUploads: 합주실 음원 올리기가 켜져 있는가(P2-38). 운영에 ROOM_TRACKS_ENV·버킷이 없으면 서버는 뜨고 올리기만 꺼지므로
+    // 시작 로그 말고도 여기서 보이게 한다. 값: 'on' | 'off:no-env' | 'off:no-storage' | 'off:public-storage' | 'off:unreachable' | 'off:not-wired'
+    const b = options.backingTracks
+    const backingUploads = !b ? 'off:not-wired' : b.uploadsOff ? `off:${b.uploadsOff}` : b.isReachable() ? 'on' : 'off:unreachable'
+    res.json({ status: 'ok', timestamp: new Date().toISOString(), backingUploads })
   })
 
   return app

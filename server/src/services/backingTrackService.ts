@@ -132,13 +132,15 @@ export function createBackingTrackService(opts: BackingTrackOptions) {
   async function sweepStartup(): Promise<number> {
     if (!storage || env === null) return 0
     try {
-      const stale = (await storage.list(env)).map(o => o.key).filter(k => k.startsWith(`${env}/`) && !k.startsWith(`${ownPrefix}/`))
+      const listed = await storage.list(env)
+      reachable = true
+      const stale = listed.map(o => o.key).filter(k => k.startsWith(`${env}/`) && !k.startsWith(`${ownPrefix}/`))
       for (let i = 0; i < stale.length; i += 100) await storage.delete(stale.slice(i, i + 100))
       if (stale.length > 0) console.log(`[BACKING] startup sweep removed ${stale.length} room track object(s) left by earlier processes (${env})`)
       return stale.length
     } catch (err) {
       reachable = false
-      console.warn('[BACKING] room-tracks storage is not reachable (missing bucket?) - uploads return 503 until an hourly sweep succeeds:', err instanceof Error ? err.message : err)
+      console.warn('[BACKING] room-tracks storage is not reachable (missing bucket?) - uploads return 503 until a sweep succeeds:', err instanceof Error ? err.message : err)
       return 0
     }
   }
@@ -179,9 +181,10 @@ export function createBackingTrackService(opts: BackingTrackOptions) {
 
   /**
    * 올리기 자리를 잡는다: 방마다 하나(둘째는 409 `backing-load-busy`), 서버 전체 `maxUploads`개(넘으면 503 `backing-busy`).
-   * 잡았으면 부른 쪽이 끝에 반드시 `endUpload`를 부른다
+   * 돌려주는 함수가 **이 요청이 잡은 자리**를 푼다 — 한 번만 듣는다(두 번 불러도 그사이 같은 방의 다음 올리기가 잡은 자리를 풀지 않는다).
+   * 부른 쪽은 검사·저장이 **다 끝난 뒤에**(클라이언트가 먼저 끊겨도) 푼다. 그래야 서버 전체 상한이 메모리 상한이 된다
    */
-  function beginUpload(roomId: string, userId: string): void {
+  function beginUpload(roomId: string, userId: string): () => void {
     const gate = checkUpload(roomId, userId)
     if (!gate.beginUpload(roomId)) throw fail(409, 'backing-load-busy', '다른 곡을 올리는 중입니다. 잠시 후 다시 시도해 주세요.')
     if (uploadingRooms.size >= maxUploads) {
@@ -189,28 +192,34 @@ export function createBackingTrackService(opts: BackingTrackOptions) {
       throw fail(503, 'backing-busy', '지금 서버에서 올리는 곡이 많습니다. 잠시 후 다시 시도해 주세요.')
     }
     uploadingRooms.add(roomId)
-  }
-
-  /** `beginUpload`가 잡은 자리를 푼다(잡지 않았으면 아무 일도 없다 — 여러 번 불러도 된다) */
-  function endUpload(roomId: string): void {
-    if (!uploadingRooms.delete(roomId)) return
-    opts.gate()?.endUpload(roomId)
+    let held = true
+    return () => {
+      if (!held) return
+      held = false
+      uploadingRooms.delete(roomId)
+      opts.gate()?.endUpload(roomId)
+    }
   }
 
   /**
-   * 받은 임시 파일을 검사하고 바이트 그대로 저장한 뒤 방에 건다. `beginUpload`와 `endUpload` 사이에서 부른다.
+   * 받은 임시 파일을 검사하고 바이트 그대로 저장한 뒤 방에 건다. `beginUpload`로 잡은 자리를 풀기 전에 부른다.
    * 검사는 파일을 조각으로 읽는다(메모리에 조각 하나). 저장할 때만 파일 전체를 올린다(`StorageAdapter.put`이 Buffer를 받는다) —
-   * 검사를 통과한 파일만, 서버 전체 `maxUploads`개까지라 상한은 `maxUploads × 20 MB`다
+   * 검사를 통과한 파일만, 서버 전체 `maxUploads`개까지라 상한은 `maxUploads × 20 MB`다.
+   * `aborted`(요청이 끊겼는가)는 검사 앞과 저장 앞에서 본다: 끊긴 요청은 거기서 그만둔다(499). 저장을 시작한 뒤에 끊기면
+   * 끝까지 마치고 방에 건다(올린 사람은 WS로 `backing-state`를 받는다) — 그동안 자리는 부른 쪽이 계속 잡고 있다
    */
-  async function upload(roomId: string, userId: string, filePath: string, title: unknown): Promise<{ trackId: string }> {
+  async function upload(roomId: string, userId: string, filePath: string, title: unknown, aborted: () => boolean = () => false): Promise<{ trackId: string }> {
     const gate = needGate()
     if (!storage) throw unavailable()
+    const gone = () => fail(499, 'backing-upload-aborted', '올리기가 끊겼습니다.')
+    if (aborted()) throw gone()
     const checked = await validateBackingOggFile(filePath, BACKING_MAX_FRAMES)
     if (!checked.ok) {
       console.log(`[BACKING] upload rejected in room ${roomId.slice(0, 8)}: ${checked.rule} (${checked.bytes} bytes)`)
       throw checked.verdict === 'too-long' ? tooLong() : unsupported()
     }
-    // 검사하는 사이(양보) 나갔으면 저장하지 않는다
+    // 검사하는 사이(양보) 요청이 끊겼거나 방을 나갔으면 저장하지 않는다(파일 전체를 메모리에 올리기 전)
+    if (aborted()) throw gone()
     if (!gate.canLoad(roomId, userId)) throw fail(409, 'backing-not-performer', '올리는 사이 합주실을 나갔거나 연주를 멈췄습니다.')
     const trackId = randomUUID()
     const key = `${ownPrefix}/${roomId}/${trackId}/${UPLOAD_FILE}`
@@ -348,16 +357,35 @@ export function createBackingTrackService(opts: BackingTrackOptions) {
     return { stems, expiresAt }
   }
 
-  return { checkUpload, beginUpload, endUpload, upload, fromStems, urls, deleteObject, sweepStartup, sweepOrphans, env, bootId, hasStorage: storage !== null, uploadsOff }
+  return { checkUpload, beginUpload, upload, fromStems, urls, deleteObject, sweepStartup, sweepOrphans, env, bootId, hasStorage: storage !== null, uploadsOff, isReachable: () => reachable }
 }
 
 export type BackingTrackService = ReturnType<typeof createBackingTrackService>
 
-/** 시작 청소를 한 번 돌리고 매시 안전망을 건다. 반환: 멈추는 함수(테스트용) */
-export function scheduleBackingSweeps(service: BackingTrackService): () => void {
+/** 시작 청소가 실패했을 때 다시 해 보는 간격: 1분부터 두 배씩, 6번(1·2·4·8·16·32분). 그 뒤는 매시 청소가 맡는다 */
+export const BACKING_STARTUP_RETRY_MS = 60_000
+export const BACKING_STARTUP_RETRIES = 6
+
+/**
+ * 시작 청소를 돌리고 매시 안전망을 건다. 시작 청소의 목록 읽기가 실패하면(일시적인 네트워크 오류, 아직 없는 버킷) 올리기가 꺼지는데,
+ * 한 시간을 기다리지 않도록 짧은 간격으로 다시 해 본다(성공하면 올리기가 켜진다). 반환: 멈추는 함수(테스트용)
+ */
+export function scheduleBackingSweeps(service: BackingTrackService, retryBaseMs = BACKING_STARTUP_RETRY_MS, retries = BACKING_STARTUP_RETRIES): () => void {
   if (!service.hasStorage) return () => {}
-  void service.sweepStartup()
+  let stopped = false
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  const attempt = async (n: number) => {
+    await service.sweepStartup()
+    if (stopped || service.isReachable() || n >= retries) return
+    retryTimer = setTimeout(() => { void attempt(n + 1) }, retryBaseMs * 2 ** n)
+    retryTimer.unref()
+  }
+  void attempt(0)
   const timer = setInterval(() => { void service.sweepOrphans() }, BACKING_SWEEP_INTERVAL_MS)
   timer.unref()
-  return () => clearInterval(timer)
+  return () => {
+    stopped = true
+    clearTimeout(retryTimer)
+    clearInterval(timer)
+  }
 }

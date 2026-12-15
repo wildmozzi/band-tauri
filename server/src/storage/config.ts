@@ -51,7 +51,8 @@ export function createStorageAdapter(
   supabase: SupabaseClient | null,
 ): StorageAdapter | null {
   if (cfg.driver === 's3') return createS3StorageAdapter(cfg.s3, bucket)
-  return supabase ? createSupabaseStorageAdapter(supabase, bucket) : null
+  // room-tracks(합주실에 올린 음원, P2-38)는 비공개 버킷이다: 공개 URL을 만들지 않는다(서명 GET만). 다른 버킷은 공개 버킷(기존 동작)
+  return supabase ? createSupabaseStorageAdapter(supabase, bucket, bucket === 'room-tracks' ? { publicBucket: false } : {}) : null
 }
 
 const cache = new Map<LogicalBucket, StorageAdapter | null>()

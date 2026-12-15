@@ -20,7 +20,8 @@ import { setTokenVerifier } from '../src/lib/auth'
 import { BACKING_MAX_UPLOAD_BYTES } from '../src/lib/backingOgg'
 import { newRoomTracksBootId, resolveRoomTracksEnv } from '../src/lib/roomTracksEnv'
 import type { StemSeparationRow } from '../src/repositories/stemSeparationRepository'
-import { BACKING_ORPHAN_AGE_MS, backingTitle, createBackingTrackService } from '../src/services/backingTrackService'
+import { BACKING_ORPHAN_AGE_MS, backingTitle, createBackingTrackService, scheduleBackingSweeps } from '../src/services/backingTrackService'
+import { createStorageAdapter } from '../src/storage/config'
 import { initializeWebSocket, wsBacking, type BackingGate, type RoomMeta } from '../src/services/wsService'
 import type { StorageAdapter } from '../src/storage/types'
 import { memoryStorage } from './fakes/memoryStorage'
@@ -87,7 +88,7 @@ interface Rig {
 }
 
 /** 앱 + WS 서버 하나. `storage: null`이면 room-tracks 저장소가 없는 서버 */
-async function rig(opts: { storage?: null; app?: Partial<AppOptions>; bootId?: string; env?: string | null; publicBase?: string; maxConcurrentUploads?: number } = {}): Promise<Rig> {
+async function rig(opts: { storage?: null; app?: Partial<AppOptions>; bootId?: string; env?: string | null; publicBase?: string; maxConcurrentUploads?: number; tracksAdapter?: StorageAdapter } = {}): Promise<Rig> {
   const tracks = memoryStorage('room-tracks', { publicBase: opts.publicBase })
   const stems = memoryStorage('audio-stems')
   const legacy = memoryStorage('audio-stems', { driver: 'supabase', publicBase: 'https://proj.supabase.co/storage/v1/object/public' })
@@ -96,7 +97,7 @@ async function rig(opts: { storage?: null; app?: Partial<AppOptions>; bootId?: s
   let wss: WebSocketServer | null = null
   const service = createBackingTrackService({
     gate: () => (wss ? wsBacking(wss) : null),
-    storage: opts.storage === null ? null : tracks.adapter,
+    storage: opts.storage === null ? null : opts.tracksAdapter ?? tracks.adapter,
     stems: { separations: { findById: async id => rows.get(id) ?? null }, storage: stems.adapter, legacy: legacy.adapter },
     env: opts.env === undefined ? ENV : opts.env,
     bootId: opts.bootId ?? newRoomTracksBootId(),
@@ -304,20 +305,24 @@ describe('backing track — upload (POST /api/rooms/:roomId/backing-track/upload
     await performer(r, 'olga', 2, ROOM2)
     await performer(r, 'pat', 3, ROOM3)
     // 두 방이 올리는 중(본문을 받는 중이라고 치고 자리만 잡는다)
-    r.service.beginUpload(ROOM, 'alice')
-    r.service.beginUpload(ROOM2, 'olga')
+    const releaseA = r.service.beginUpload(ROOM, 'alice')
+    const releaseB = r.service.beginUpload(ROOM2, 'olga')
     const busy = await upload(r, 'pat', ROOM3, fixture(OK))
     assert.equal(busy.status, 503)
     assert.equal(await code(busy), 'backing-busy')
     assert.equal(r.tracks.objects.size, 0)
     assert.equal(r.gate.beginUpload(ROOM3), true, '거부된 요청이 방의 자리를 잡고 있지 않다')
     r.gate.endUpload(ROOM3)
-    r.service.endUpload(ROOM)
-    r.service.endUpload(ROOM) // 두 번 풀어도 남의 자리를 풀지 않는다
+    releaseA()
     assert.equal((await upload(r, 'pat', ROOM3, fixture(OK))).status, 201, '자리가 나면 받는다')
+    // 자리는 요청마다 한 번만 풀린다: 같은 방의 다음 올리기가 잡은 자리를 옛 요청이 다시 풀 수 없다
+    const releaseA2 = r.service.beginUpload(ROOM, 'alice')
+    releaseA()
+    assert.equal((await upload(r, 'alice', ROOM, fixture(OK))).status, 409, '옛 해제를 다시 불러도 새 자리는 그대로')
+    releaseA2()
     const still = await upload(r, 'olga', ROOM2, fixture(OK))
     assert.equal(still.status, 409, 'olga의 방은 아직 올리는 중')
-    r.service.endUpload(ROOM2)
+    releaseB()
     // 세 방이 동시에 올려도 한 번에 둘까지만 통과하고, 끝난 뒤에는 자리가 전부 풀려 있다
     const all = await Promise.all([upload(r, 'alice', ROOM, fixture(OK)), upload(r, 'olga', ROOM2, fixture(OK)), upload(r, 'pat', ROOM3, fixture(OK))])
     const statuses = all.map(x => x.status).sort()
@@ -338,51 +343,144 @@ describe('backing track — upload (POST /api/rooms/:roomId/backing-track/upload
     assert.deepEqual(existsSync(dir) ? readdirSync(dir) : [], [], '임시 파일이 남지 않는다')
   })
 
-  it('cuts off a slow body (408) and frees the room slot', async () => {
-    const r = await rig({ app: { backingTrackLimits: { uploadIdleTimeoutMs: 150, uploadTotalTimeoutMs: 5000 } } })
-    await performer(r, 'alice', 1)
-    const { hostname, port } = new URL(r.http)
-    const raw = (trickleMs: number | null) => new Promise<string>((resolve, reject) => {
+  /** 본문을 다 보내지 않는 raw 요청. 서버가 끊을 때까지 기다린다(시험 쪽은 스스로 닫지 않는다). 소켓 오류(RST)는 실패가 아니다 */
+  function slowUpload(r: Rig, trickleMs: number | null): Promise<{ text: string; ms: number }> {
+    const { hostname, port, host } = new URL(r.http)
+    const started = Date.now()
+    return new Promise(resolve => {
       const sock = netConnect(Number(port), hostname)
-      let got = ''
-      let timer: ReturnType<typeof setInterval> | undefined
-      sock.on('data', d => { got += d.toString('latin1') })
-      sock.on('close', () => { clearInterval(timer); resolve(got) })
-      sock.on('error', reject)
+      let text = ''
+      const timer = trickleMs === null ? undefined : setInterval(() => { if (sock.writable) sock.write('x') }, trickleMs)
+      const done = () => { clearInterval(timer); resolve({ text, ms: Date.now() - started }) }
+      sock.on('data', d => { text += d.toString('latin1') })
+      // 서버가 408 뒤 소켓을 끊으면 읽지 않은 본문 때문에 RST가 올 수 있다(Windows에서 ECONNRESET) — 응답을 못 받고 끊긴 것도 정상 결과다
+      sock.on('error', () => {})
+      sock.on('close', done)
       sock.write([
-        `POST /api/rooms/${ROOM}/backing-track/upload HTTP/1.1`, `Host: ${hostname}:${port}`, 'Authorization: Bearer tok:alice',
+        `POST /api/rooms/${ROOM}/backing-track/upload HTTP/1.1`, `Host: ${host}`, 'Authorization: Bearer tok:alice',
         'Content-Type: multipart/form-data; boundary=xx', 'Content-Length: 500000', '', '',
       ].join('\r\n'))
       sock.write('--xx\r\nContent-Disposition: form-data; name="file"; filename="a.ogg"\r\nContent-Type: audio/ogg\r\n\r\nOggS')
-      // 바이트를 조금씩 계속 보내면 "바이트가 오지 않는 시간"은 안 걸리고 전체 시한에 걸린다
-      if (trickleMs !== null) timer = setInterval(() => { if (!sock.destroyed) sock.write('x') }, trickleMs)
     })
-    const started = Date.now()
-    const idle = await raw(null)
-    assert.match(idle, /^HTTP\/1\.1 408 /)
-    assert.match(idle, /backing-upload-timeout/)
-    assert.ok(Date.now() - started < 3000, '바이트가 오지 않으면 전체 시한을 기다리지 않는다')
-    assert.equal((await upload(r, 'alice', ROOM, fixture(OK))).status, 201, '끊긴 뒤 방의 올리기 자리가 풀려 있다')
+  }
 
-    const slow = await rig({ app: { backingTrackLimits: { uploadIdleTimeoutMs: 5000, uploadTotalTimeoutMs: 300 } } })
-    await performer(slow, 'alice', 1)
-    const total = await new Promise<string>((resolve, reject) => {
-      const u = new URL(slow.http)
-      const sock = netConnect(Number(u.port), u.hostname)
-      let got = ''
-      const timer = setInterval(() => { if (!sock.destroyed) sock.write('x') }, 40)
-      sock.on('data', d => { got += d.toString('latin1') })
-      sock.on('close', () => { clearInterval(timer); resolve(got) })
-      sock.on('error', reject)
+  it('cuts off a slow body (408) and frees the room slot', async () => {
+    // 판정은 서버 쪽 결과로 한다: 시한에 걸렸다는 알림, 자리 해제, 다음 올리기 성공. 클라이언트가 408 본문을 받았는지는 운에 달려 있다(RST)
+    for (const [what, limits, trickle] of [
+      ['바이트가 오지 않음', { uploadIdleTimeoutMs: 150, uploadTotalTimeoutMs: 20_000 }, null],
+      ['조금씩 계속 보냄', { uploadIdleTimeoutMs: 20_000, uploadTotalTimeoutMs: 300 }, 40],
+    ] as const) {
+      const outcomes: string[] = []
+      const r = await rig({ app: { backingTrackLimits: { ...limits, onUploadOutcome: o => outcomes.push(o) } } })
+      await performer(r, 'alice', 1)
+      const { text, ms } = await slowUpload(r, trickle)
+      assert.ok(await waitFor(() => outcomes.includes('released')), what)
+      assert.deepEqual(outcomes, ['timeout', 'released'], `${what}: 서버가 시한으로 끊고 자리를 풀었다`)
+      assert.ok(ms < 5000, `${what}: 다른 쪽 시한(20초)을 기다리지 않는다 (${ms} ms)`)
+      assert.ok(text === '' || /^HTTP\/1\.1 408 /.test(text), `${what}: 응답을 받았다면 408이다`)
+      if (text) assert.match(text, /backing-upload-timeout/)
+      assert.equal(r.tracks.objects.size, 0)
+      assert.equal((await upload(r, 'alice', ROOM, fixture(OK))).status, 201, `${what}: 방의 올리기 자리가 풀려 있다`)
+    }
+  })
+
+  it('a client that disconnects mid-upload keeps its slots until the server is really done (the cap holds)', async () => {
+    const outcomes: string[] = []
+    const r = await rig({ maxConcurrentUploads: 1, app: { backingTrackLimits: { onUploadOutcome: o => outcomes.push(o) } } })
+    const alice = await performer(r, 'alice', 1)
+    await performer(r, 'olga', 2, ROOM2)
+    // 저장이 오래 걸리는 저장소: put이 시작되면 알리고, 시험이 풀어 줄 때까지 기다린다
+    const realPut = r.tracks.adapter.put
+    let putStarted = false
+    let finishPut = () => {}
+    r.tracks.adapter.put = async (...args) => {
+      putStarted = true
+      await new Promise<void>(resolve => { finishPut = resolve })
+      return realPut(...args)
+    }
+    // 본문을 다 보낸 뒤(서버가 저장을 시작한 뒤) 응답을 기다리지 않고 끊는다
+    const ctl = new AbortController()
+    const form = new FormData()
+    form.append('title', 't')
+    form.append('file', new Blob([new Uint8Array(fixture(OK))]), 'x.ogg')
+    const pending = fetch(`${r.http}/api/rooms/${ROOM}/backing-track/upload`, { method: 'POST', headers: bearer('alice'), body: form, signal: ctl.signal })
+      .then(() => 'answered', () => 'aborted')
+    assert.ok(await waitFor(() => putStarted), '저장이 시작됐다')
+    ctl.abort()
+    assert.equal(await pending, 'aborted')
+    await sleep(150)
+    // 끊겼어도 저장이 도는 동안 자리(방·서버 전체)는 그대로다
+    assert.deepEqual(outcomes, [], '아직 풀지 않았다')
+    const sameRoom = await upload(r, 'alice', ROOM, fixture(OK))
+    assert.equal(sameRoom.status, 409, '같은 방: 아직 올리는 중')
+    const otherRoom = await upload(r, 'olga', ROOM2, fixture(OK))
+    assert.equal(otherRoom.status, 503, '다른 방: 서버 전체 상한(여기서는 1)이 그대로 지켜진다')
+    assert.equal(await code(otherRoom), 'backing-busy')
+    // 저장이 끝나면 방에 걸리고(올린 사람은 WS로 안다) 그제야 자리가 풀린다
+    finishPut()
+    assert.ok(await waitFor(() => outcomes.includes('released')))
+    assert.deepEqual(outcomes, ['released'], '한 번만 푼다')
+    assert.ok(await waitSeq(alice, 1))
+    assert.equal(lastState(alice).by.action, 'load')
+    r.tracks.adapter.put = realPut
+    assert.equal((await upload(r, 'olga', ROOM2, fixture(OK))).status, 201)
+  })
+
+  it('a client that disconnects before the store starts is dropped there (nothing stored, slot freed)', async () => {
+    const outcomes: string[] = []
+    const r = await rig({ app: { backingTrackLimits: { onUploadOutcome: o => outcomes.push(o) } } })
+    await performer(r, 'alice', 1)
+    // 본문 일부만 보내고 끊는다
+    const { hostname, port, host } = new URL(r.http)
+    await new Promise<void>(resolve => {
+      const sock = netConnect(Number(port), hostname)
+      sock.on('error', () => {})
+      sock.on('close', () => resolve())
       sock.write([
-        `POST /api/rooms/${ROOM}/backing-track/upload HTTP/1.1`, `Host: ${u.host}`, 'Authorization: Bearer tok:alice',
+        `POST /api/rooms/${ROOM}/backing-track/upload HTTP/1.1`, `Host: ${host}`, 'Authorization: Bearer tok:alice',
         'Content-Type: multipart/form-data; boundary=xx', 'Content-Length: 500000', '', '',
       ].join('\r\n'))
-      sock.write('--xx\r\nContent-Disposition: form-data; name="file"; filename="a.ogg"\r\n\r\nOggS')
+      sock.write('--xx\r\nContent-Disposition: form-data; name="file"; filename="a.ogg"\r\n\r\nOggS', () => setTimeout(() => sock.destroy(), 50))
     })
-    assert.match(total, /^HTTP\/1\.1 408 /, '조금씩 계속 보내도 전체 시한에 걸린다')
-    assert.equal((await upload(slow, 'alice', ROOM, fixture(OK))).status, 201)
-    assert.equal(slow.tracks.objects.size, 1)
+    assert.ok(await waitFor(() => outcomes.includes('released')))
+    assert.deepEqual(outcomes, ['released'])
+    assert.ok(!r.tracks.calls.some(c => c.op === 'put'))
+    assert.equal(r.gate.current(ROOM), null)
+    assert.equal((await upload(r, 'alice', ROOM, fixture(OK))).status, 201)
+  })
+
+  it('the default supabase driver builds a private room-tracks adapter: uploads are allowed and no public URL exists', async () => {
+    // 실제 어댑터 생성 경로(storage/config.ts)를 쓴다 — 네트워크 없이 가짜 Supabase 클라이언트만 넣는다
+    const stored = new Map<string, Buffer>()
+    const calls: string[] = []
+    const fakeSupabase = {
+      storage: {
+        from: (bucket: string) => ({
+          upload: async (key: string, body: Buffer) => { calls.push(`upload ${bucket}/${key}`); stored.set(key, body); return { data: { path: key }, error: null } },
+          list: async () => ({ data: [], error: null }),
+          remove: async (keys: string[]) => { for (const k of keys) stored.delete(k); return { data: [], error: null } },
+          createSignedUrl: async (key: string, ttl: number) => ({ data: { signedUrl: `https://proj.supabase.co/storage/v1/object/sign/${bucket}/${key}?token=t&ttl=${ttl}` }, error: null }),
+          getPublicUrl: (key: string) => { calls.push(`getPublicUrl ${key}`); return { data: { publicUrl: `https://proj.supabase.co/storage/v1/object/public/${bucket}/${key}` } } },
+        }),
+      },
+    }
+    const adapter = createStorageAdapter({ driver: 'supabase' }, 'room-tracks', fakeSupabase as never)!
+    assert.equal(adapter.driver, 'supabase')
+    assert.equal(adapter.publicUrl('prod/boot/room/track/mix.ogg'), null, 'room-tracks에는 공개 URL이 없다')
+    // 다른 버킷은 기존대로 공개 버킷이다(이 변경이 건드리지 않는다)
+    assert.match(createStorageAdapter({ driver: 'supabase' }, 'audio-stems', fakeSupabase as never)!.publicUrl('u/s/vocals.ogg')!, /\/object\/public\/audio-stems\//)
+
+    const r = await rig({ tracksAdapter: adapter })
+    await performer(r, 'alice', 1)
+    assert.equal(r.service.uploadsOff, null, '기본 드라이버에서 올리기가 꺼지지 않는다')
+    assert.equal(r.service.hasStorage, true)
+    assert.equal(await r.service.sweepStartup(), 0)
+    const trackId = await load(r, 'alice')
+    assert.deepEqual([...stored.keys()], [`${ENV}/${r.service.bootId}/${ROOM}/${trackId}/mix.ogg`])
+    const body = (await (await urls(r, 'alice', ROOM, trackId)).json()) as { stems: { url: string }[] }
+    assert.match(body.stems[0].url, /\/object\/sign\/room-tracks\/.*ttl=600/, '서명 URL만 내준다')
+    assert.ok(!body.stems[0].url.includes('/object/public/'))
+    assert.ok(!calls.some(c => c.startsWith('getPublicUrl') && c.includes(trackId)), '올린 곡의 공개 URL을 만든 적이 없다')
   })
 
   it('without the room-tracks storage: upload is 503 but history tracks still work', async () => {
@@ -1156,10 +1254,60 @@ describe('backing track — storage and deletion', () => {
     assert.equal(await r.service.sweepOrphans(), 0)
     assert.equal((await upload(r, 'alice', ROOM, fixture(OK))).status, 201)
 
+    // 올리기 상태는 /health에서 보인다(시작 로그를 못 봐도)
+    const health = async (x: Rig) => ((await (await fetch(`${x.http}/health`)).json()) as { status: string; backingUploads: string })
+    assert.deepEqual([(await health(r)).status, (await health(r)).backingUploads], ['ok', 'on'])
+    r.tracks.adapter.list = async () => { throw new Error('down') }
+    await r.service.sweepStartup()
+    assert.equal((await health(r)).backingUploads, 'off:unreachable')
+    assert.equal((await health(await rig({ env: null }))).backingUploads, 'off:no-env')
+    assert.equal((await health(await rig({ publicBase: 'https://files.example' }))).backingUploads, 'off:public-storage')
+
     const none = await rig({ storage: null })
+    assert.equal((await health(none)).backingUploads, 'off:no-storage')
     assert.equal(await none.service.sweepStartup(), 0)
     assert.equal(none.service.hasStorage, false)
     assert.equal(none.service.uploadsOff, 'no-storage')
+  })
+})
+
+describe('backing track — startup sweep retry', () => {
+  it('retries a failed startup sweep soon with backoff, and uploads come back without waiting for the hourly sweep', async () => {
+    const r = await rig()
+    await performer(r, 'alice', 1)
+    const realList = r.tracks.adapter.list
+    const at: number[] = []
+    const t0 = Date.now()
+    let failures = 3 // 처음 세 번은 실패(일시적인 네트워크 오류)
+    r.tracks.adapter.list = async prefix => {
+      at.push(Date.now() - t0)
+      if (failures-- > 0) throw new Error('fetch failed')
+      return realList(prefix)
+    }
+    r.tracks.objects.set(`${ENV}/boot-old/${ROOM}/t/mix.ogg`, { body: Buffer.from('x') })
+    const stop = scheduleBackingSweeps(r.service, 40, 6) // 40 → 80 → 160 ms
+    try {
+      assert.ok(await waitFor(() => at.length >= 1))
+      assert.equal(r.service.isReachable(), false)
+      assert.equal((await upload(r, 'alice', ROOM, fixture(OK))).status, 503, '닿지 않는 동안은 본문 전에 503')
+      assert.ok(await waitFor(() => r.service.isReachable(), 3000), '다시 해 봐서 성공하면 켜진다')
+      assert.equal(at.length, 4)
+      assert.ok(at[3] - at[2] > at[1] - at[0], `간격이 늘어난다: ${at}`)
+      assert.ok(!r.tracks.objects.has(`${ENV}/boot-old/${ROOM}/t/mix.ogg`), '성공한 시도가 시작 청소를 마친다')
+      assert.equal((await upload(r, 'alice', ROOM, fixture(OK))).status, 201)
+      await sleep(400)
+      assert.equal(at.length, 4, '성공한 뒤에는 다시 하지 않는다')
+    } finally {
+      stop()
+    }
+    // 계속 실패하면 정해진 횟수에서 멈춘다(그 뒤는 매시 청소)
+    const dead = await rig()
+    let tries = 0
+    dead.tracks.adapter.list = async () => { tries++; throw new Error('Bucket not found') }
+    const stopDead = scheduleBackingSweeps(dead.service, 5, 3)
+    await sleep(300)
+    stopDead()
+    assert.equal(tries, 4, '처음 1번 + 다시 3번')
   })
 })
 

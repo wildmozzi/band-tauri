@@ -44,6 +44,8 @@ export interface BackingTrackRouteOptions {
   /** 올리기 본문 수신 시한(ms): 전체(기본 120초)와 바이트가 오지 않는 시간(기본 15초). 넘으면 408로 끊는다 */
   uploadTotalTimeoutMs?: number
   uploadIdleTimeoutMs?: number
+  /** 올리기 요청의 서버 쪽 결과 알림(테스트용): 수신 시한에 걸림 / 자리를 풂 */
+  onUploadOutcome?: (what: 'timeout' | 'released') => void
 }
 
 /** 본문 수신 시한 기본값. 느린 본문이 방의 올리기 자리를 오래 잡지 못하게 한다(Node 기본 requestTimeout은 300초) */
@@ -143,37 +145,37 @@ export function createBackingTracksRouter(service: BackingTrackService | null, o
     res.status(503).json({ success: false, code: 'backing-unavailable', error: '음원 기능을 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.' })
   }
 
+  /** 미들웨어 하나를 핸들러 안에서 돌린다. 미들웨어가 직접 응답했으면(429) false */
+  const passes = (mw: RequestHandler, req: Request, res: Response) => new Promise<boolean>((resolve, reject) => {
+    res.once('finish', () => resolve(false))
+    mw(req, res, err => (err ? reject(err) : resolve(true)))
+  })
+
   // 올리기 순서: IP 제한 → 인증 → (본문을 받기 전) 자격·저장소 확인과 올리기 자리(방 1개·서버 전체 2개) → 사용자별 횟수 → 본문 수신(시한) → 검사·저장.
-  // 자리는 응답이 어떻게 끝나든(성공·오류·끊김) 'close'에서 푼다. 사용자별 횟수는 자리를 잡은 뒤에 센다 — 남이 올리는 중이라 받은 409는 세지 않는다
-  router.post('/:roomId/backing-track/upload', uploadIpLimit, requireAuth, needService, (req, res, next) => {
+  // 사용자별 횟수는 자리를 잡은 뒤에 센다 — 남이 올리는 중이라 받은 409는 세지 않는다.
+  // **자리와 임시 파일은 이 핸들러의 finally에서만 푼다**: 클라이언트가 먼저 끊겨도 검사·저장이 끝날 때까지 자리를 잡고 있어야
+  // 서버 전체 상한(= 메모리 상한)이 지켜진다. 'close'는 "끊겼다"는 표시만 남긴다 — 검사·저장 앞에서 그만두게
+  router.post('/:roomId/backing-track/upload', uploadIpLimit, requireAuth, needService, async (req, res) => {
     const params = roomParams.safeParse(req.params)
     if (!params.success) return invalid(res)
     const { roomId } = params.data
+    const userId = res.locals.userId as string
+    let release: () => void
     try {
-      service!.beginUpload(roomId, res.locals.userId as string)
+      release = service!.beginUpload(roomId, userId)
     } catch (error) {
       return sendError(res, error, 'upload')
     }
     const tempName = `${randomUUID()}.upload`
-    res.locals.backingRoomId = roomId
     res.locals.backingTemp = tempName
-    res.once('close', () => {
-      service!.endUpload(roomId)
-      // 임시 파일은 어떻게 끝났든 지운다(끊긴 요청은 multer가 쓰던 스트림을 닫은 뒤에 지워지도록 한 번 더)
-      const path = join(TEMP_DIR, tempName)
-      const unlink = () => { fsp.unlink(path).catch(() => {}) }
-      unlink()
-      setTimeout(unlink, 1000).unref()
-    })
-    next()
-  }, uploadUserLimit, async (req, res) => {
-    const roomId = res.locals.backingRoomId as string
-    const userId = res.locals.userId as string
+    let aborted = false
+    res.once('close', () => { if (!res.writableEnded) aborted = true })
     try {
+      if (!await passes(uploadUserLimit, req, res)) return
       const received = await receiveFile(req, res)
       if (received === 'timeout') {
-        service!.endUpload(roomId)
-        // 느린 본문: 응답을 보내고 연결을 끊는다(남은 본문을 기다리지 않는다)
+        // 느린 본문: 응답을 보내고 연결을 끊는다(남은 본문을 기다리지 않는다). 클라이언트는 408 대신 연결 끊김을 볼 수도 있다
+        opts.onUploadOutcome?.('timeout')
         res.setHeader('Connection', 'close')
         res.status(408).json({ success: false, code: 'backing-upload-timeout', error: '올리는 데 너무 오래 걸렸습니다. 다시 시도해 주세요.' })
         res.once('finish', () => req.destroy())
@@ -185,13 +187,18 @@ export function createBackingTracksRouter(service: BackingTrackService | null, o
       }
       if (received === 'bad' || !req.file) return invalid(res)
       // 파일은 통째로 읽지 않는다: 서비스가 조각으로 읽어 검사하고, 통과한 것만 저장할 때 올린다
-      const out = await service!.upload(roomId, userId, req.file.path, (req.body as Record<string, unknown> | undefined)?.title)
+      const out = await service!.upload(roomId, userId, req.file.path, (req.body as Record<string, unknown> | undefined)?.title, () => aborted)
       res.status(201).json({ success: true, ...out })
     } catch (error) {
       sendError(res, error, 'upload')
     } finally {
-      // 'close'보다 먼저 푼다(여러 번 불러도 된다) — 응답을 받은 쪽이 곧바로 다시 올릴 수 있게
-      service!.endUpload(roomId)
+      release()
+      opts.onUploadOutcome?.('released')
+      // 임시 파일은 어떻게 끝났든 지운다(끊긴 요청은 multer가 쓰던 스트림을 닫은 뒤에 지워지도록 한 번 더)
+      const path = join(TEMP_DIR, tempName)
+      const unlink = () => { fsp.unlink(path).catch(() => {}) }
+      unlink()
+      setTimeout(unlink, 1000).unref()
     }
   })
 
