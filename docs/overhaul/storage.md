@@ -10,7 +10,7 @@ Supabase 무료 한도(Storage 1GB, Egress 5GB/월)를 넘기 전에 env 전환�
 | `audio-stems` | 음원분리 스템 (`${userId}/${separationId}/${stem}.ogg\|wav`) | 같은 이름 버킷 | `S3_BUCKET` 안 `audio-stems/` 접두사 |
 | `post-images` | 게시글 이미지 (`${userId}/${ms}-${uuid}.${ext}`) | 같은 이름 버킷 | `S3_BUCKET` 안 `post-images/` 접두사 |
 | `avatars` | 프로필 사진 (P2-12, key 형식은 게시글 이미지와 같음) | 같은 이름 버킷 (migrations 014) | `S3_BUCKET` 안 `avatars/` 접두사 |
-| `room-tracks` | 합주실에 올린 음원 (P2-38, `<환경>/<bootId>/<roomId>/<trackId>/mix.ogg`) — 방이 비면 지우는 임시 객체. 이전 스크립트 대상 아님 | 같은 이름 **비공개** 버킷 (**아직 없음** — [사람], 아래 "합주실 음원") | `S3_BUCKET` 안 `room-tracks/` 접두사 (준비 없음) |
+| `room-tracks` | 합주실에 올린 음원 (P2-38, `<환경>/<bootId>/<roomId>/<trackId>/mix.ogg`) — 방이 비면 지우는 임시 객체. 이전 스크립트 대상 아님 | 같은 이름 **비공개** 버킷 (2026-12-15 운영 생성 — 20 MB·`audio/ogg`, 클라이언트 정책 없음) | `S3_BUCKET` 안 `room-tracks/` 접두사 (준비 없음) |
 
 - 서버 코드: `server/src/storage/` — `StorageAdapter`(put/get/head/서명 GET·PUT URL/publicUrl/delete/list), `SupabaseStorageAdapter`(기본), `S3Adapter`(`@aws-sdk/client-s3`).
 - 드라이버 선택: `STORAGE_DRIVER=supabase|s3` (설정이 틀리면 서버가 기동 시 실패한다. Supabase로 조용히 떨어지지 않는다). env 목록은 `server/.env.example`.

@@ -9,6 +9,8 @@ primary_region = 'nrt'  # Tokyo (서울 없으면 가장 가까운 리전)
 [env]
   PORT = '8080'
   NODE_ENV = 'production'
+  # 합주실에 올린 음원의 저장소 key 첫 세그먼트(P2-38, docs/overhaul/storage.md "합주실 음원"). 없으면 운영 서버는 뜨지만 올리기가 꺼진다
+  ROOM_TRACKS_ENV = 'prod'
 
 [http_service]
   internal_port = 8080
