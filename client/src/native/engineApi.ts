@@ -747,11 +747,12 @@ export function isNativeApp(): boolean {
   }
 }
 
-async function invoke<T>(cmd: string, args?: Record<string, unknown> | Uint8Array, options?: { headers: Record<string, string> }): Promise<T> {
+/** 커맨드 호출(이름은 글자 그대로 넘긴다 — `contract_tests.rs`가 소스에서 찾아 대조한다). native 안의 래퍼 모듈만 쓴다 */
+export async function invoke<T>(cmd: string, args?: Record<string, unknown> | Uint8Array, options?: { headers: Record<string, string> }): Promise<T> {
   if (!isNativeApp()) {
     throw new Error(`네이티브 엔진은 데스크톱 앱에서만 사용할 수 있습니다 (${cmd})`)
   }
-  // `Uint8Array`는 raw 본문으로 간다(JSON·base64 없음 — 음원 스템·PCM 조각). 머리글은 raw 본문 커맨드만 쓴다
+  // `Uint8Array`는 raw 본문으로 간다(음원 스템·PCM 조각 — raw가 막혔을 때의 대체는 backingEngine). 머리글은 raw 본문 커맨드만 쓴다
   return options ? tauriInvoke<T>(cmd, args, options) : tauriInvoke<T>(cmd, args)
 }
 
@@ -977,73 +978,7 @@ export function engineRecordStart(options?: RecordOptions): Promise<RecordStats>
   return invoke<RecordStats>('engine_record_start', { options: options ?? null })
 }
 
-// ── 음원 함께 재생(P2-38) ──
-
-/** 음원 적재 시작(이전 곡·진행 중 적재는 버린다). 엔진이 꺼져 있어도 된다. 한도를 넘으면 에러 */
-export function engineBackingBegin(trackId: string, stems: BackingStemInfo[], durationFrames: number): Promise<null> {
-  return invoke<null>('engine_backing_begin', { trackId, stems, durationFrames })
-}
-
-/** 스템 하나(Ogg Opus 파일 바이트, 24 MB까지)를 raw 본문으로 넘긴다. `trackId`는 ASCII. 실패하면 같은 스템을 다시 보낼 수 있다 */
-export function engineBackingLoadStem(trackId: string, stem: BackingStemName, bytes: Uint8Array): Promise<null> {
-  return invoke<null>('engine_backing_load_stem', bytes, { headers: { trackId, stem } })
-}
-
-/** 색인·검증. 실패하면 적재분을 버리고 에러(`backing-…` 코드로 시작) */
-export function engineBackingCommit(trackId: string): Promise<BackingInfo> {
-  return invoke<BackingInfo>('engine_backing_commit', { trackId })
-}
-
-/** 재생을 멈추고 곡을 내린다 */
-export function engineBackingUnload(): Promise<null> {
-  return invoke<null>('engine_backing_unload')
-}
-
-/**
- * 계획 적용(재생·정지·이동). 지금 계획과 같으면 아무것도 하지 않는다. 곡이 끝난 뒤(`ended`) `startUs` 없이 보낸 재생은
- * 같은 값이어도 다시 튼다. 실행 중인 엔진에서만
- */
-export function engineSetBackingTransport(trackId: string, transport: BackingTransport): Promise<BackingPlan> {
-  return invoke<BackingPlan>('engine_set_backing_transport', { trackId, transport })
-}
-
-/**
- * 조작 값 계산(엔진은 바뀌지 않는다): 재생·이동은 지금 + 1초의 `startUs`, 일시정지는 지금 위치. `posFrames`는 재생(없으면 지금 위치,
- * 곡 끝이면 처음)·이동(필수)에 쓴다. 아직 기준 시계를 모르면 일시정지와 `posFrames` 없는 재생은 `backing-unsynced: …`로 거부된다. 멈춘 채 이동하면 `playing: false`다. 실행 중인 엔진에서만
- */
-export function enginePlanBackingTransport(trackId: string, action: BackingAction, posFrames?: number): Promise<BackingControl> {
-  return invoke<BackingControl>('engine_plan_backing_transport', { trackId, action, posFrames: posFrames ?? null })
-}
-
-/** 트랙 켜기/끄기(방 공통 값을 그대로 적용). 적지 않은 트랙은 그대로 */
-export function engineSetBackingStems(trackId: string, on: Partial<Record<BackingStemName, boolean>>): Promise<null> {
-  return invoke<null>('engine_set_backing_stems', { trackId, on })
-}
-
-/** 음원 전체 음량(0..4)·뮤트·트랙별 음량(0..4). 내 장치 출력에만, 엔진 재시작 간 유지 */
-export function engineSetBackingGain(gain: number, muted: boolean, stems?: Partial<Record<BackingStemName, number>>): Promise<null> {
-  return invoke<null>('engine_set_backing_gain', { gain, muted, stems: stems ?? null })
-}
-
-/** 올릴 파일 변환 시작: 48 kHz 2채널 PCM → Ogg Opus. `totalFrames`가 10분 30초를 넘으면 에러. 엔진이 꺼져 있어도 된다 */
-export function engineBackingEncodeBegin(totalFrames: number): Promise<null> {
-  return invoke<null>('engine_backing_encode_begin', { channels: 2, totalFrames })
-}
-
-/** PCM 조각(f32 LE 인터리브 2채널, 조각당 10초 = 3,840,000바이트까지)을 raw 본문으로 넘긴다. 인코딩이 끝난 뒤 이 조각의 프레임 수를 돌려준다 */
-export function engineBackingEncodePush(pcm: Uint8Array): Promise<{ frames: number }> {
-  return invoke<{ frames: number }>('engine_backing_encode_push', pcm)
-}
-
-/** 변환 끝: Ogg Opus 파일 바이트 */
-export async function engineBackingEncodeFinish(): Promise<Uint8Array> {
-  return new Uint8Array(await invoke<ArrayBuffer>('engine_backing_encode_finish'))
-}
-
-/** 변환 취소 */
-export function engineBackingEncodeCancel(): Promise<null> {
-  return invoke<null>('engine_backing_encode_cancel')
-}
+// 음원 함께 재생(P2-38)의 커맨드 래퍼는 데스크톱 지연 묶음에만 싣으려고 backingEngine.ts에 있다(타입은 위 "음원 함께 재생" 절)
 
 /** 녹음 중 피어 트랙 이름 추가(peerId → 표시 이름). 녹음 중에 들어온 연주자도 닉네임 트랙이 된다 */
 export function engineRecordSetTrackNames(trackNames: Record<string, string>): Promise<void> {
