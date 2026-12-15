@@ -15,6 +15,11 @@ export interface WsDeps {
   /** 방 정보. 방이 없으면 null, 조회 자체가 실패하면 throw(호출부가 "방 없음"과 구분해 판단을 보류할 수 있게, PR #53 H1) */
   fetchRoomMeta: (roomId: string) => Promise<RoomMeta | null>
   updateParticipants: (roomId: string, count: number) => Promise<void>
+  /**
+   * 올린 합주실 음원 객체 삭제(P2-38, 설계 backing-track-design 1.3절). key는 `commitLoad`가 받은 값 그대로다 — 조립부가 자기 환경
+   * 접두사(`room-tracks/<환경>/`)에 묶은 함수를 넣으므로 시그널링은 다른 접두사를 지울 수 없다. 없으면 삭제하지 않는다(저장소 미설정)
+   */
+  deleteRoomTrack?: (key: string) => Promise<void>
 }
 
 export interface WsLimits {
@@ -225,6 +230,11 @@ export interface Client {
      */
     starting?: boolean
     cancelledStart?: boolean
+  }
+  /** backing: 음원 조작 버킷과 native-descriptor 순번(처음 쓸 때 만든다). 순번 = 이 서버에서 그 연결이 마지막으로 descriptor를 보낸 차례 */
+  backing?: {
+    control: TokenBucket
+    descriptorOrder: number
   }
   /** nativeSession: 엔진 바인딩. stop-performing이 ssrc를 지운다 — 1.2-5 */
   native: {

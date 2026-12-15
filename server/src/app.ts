@@ -22,6 +22,8 @@ import { createPostsRouter, type PostUserLimits } from './routes/posts'
 import { createPostService } from './services/postService'
 import { createPostRepository, type PostRepository } from './repositories/postRepository'
 import { createOpsRouter } from './routes/ops'
+import { createBackingTracksRouter, type BackingTrackRouteOptions } from './routes/backingTracks'
+import type { BackingTrackService } from './services/backingTrackService'
 import type { ActivityCounts } from './signaling/registry'
 
 export interface AppOptions {
@@ -49,6 +51,10 @@ export interface AppOptions {
   profilePhotoMetadata?: ProfilePhotoMetadata | null
   /** 운영 집계(GET /api/ops/activity, P1-17①). 기본: 없음(503). index.ts가 WS 서버를 만든 뒤 값을 돌려준다 */
   activity?: () => ActivityCounts | null
+  /** 합주실 음원(P2-38): 올리기·기록 고르기·서명 URL. 기본: 없음(503) — index.ts가 저장소·WS 입구를 묶어 넣는다 */
+  backingTracks?: BackingTrackService | null
+  /** 합주실 음원 경로 제한(테스트 주입) */
+  backingTrackLimits?: Pick<BackingTrackRouteOptions, 'uploadsPerUserPerHour' | 'maxUploadBytes'>
   /** 운영 경로가 읽는 환경변수(OPS_TOKEN) — 테스트 주입. 기본: process.env */
   opsEnv?: Record<string, string | undefined>
   /** 테스트에서만 false (한 IP에서 많은 요청을 보낸다). 기본: 켬 */
@@ -98,6 +104,8 @@ export function createApp(options: AppOptions = {}) {
   app.use('/api', limit ?? apiLimiter)
   app.use('/api/music', musicRoutes)
   app.use('/api/payment', limit ?? paymentLimiter, createPaymentRouter(options.subscriptionService, options.paymentOrderService))
+  // 합주실 음원은 방 API보다 먼저 건다(자기 제한·인증을 쓴다). 여기서 맞지 않는 경로는 아래 방 API로 넘어간다
+  app.use('/api/rooms', createBackingTracksRouter(options.backingTracks ?? null, { rateLimits: options.rateLimits, ...options.backingTrackLimits }))
   app.use('/api/rooms', createRoomsRouter(options.roomService))
   app.use('/api/ops', createOpsRouter(options.activity ?? (() => null), options.opsEnv))
   const imageStorage = options.imageStorage !== undefined ? options.imageStorage : getDefaultStorage('post-images')

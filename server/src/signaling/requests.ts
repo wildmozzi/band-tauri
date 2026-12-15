@@ -289,6 +289,7 @@ export function handleCancelInstrumentChangeRequest(ctx: Ctx<RequestsSvc>, _msg:
 export interface DemoteSvc extends RequestsSvc {
   nativeSession: { clearNative(c: Client): void; revokeRelay(c: Client): void }
   metronome: { onEngineDown(roomId: string, clientId: string): void }
+  backing: { onPerformerStopped(roomId: string, clientId: string): void }
 }
 
 /**
@@ -303,6 +304,7 @@ export interface DemoteSvc extends RequestsSvc {
  *      isPerforming=false를 보고 대상 앱이 스스로 맞춘다(#180 리뷰 M-1)
  *   5. 대상 외 전원에게 performer-updated(isPerforming=false) — stop-performing과 같은 모양
  *   6. 연주자·엔진 켠 참가자에게 native-leave(from=대상) — 각 엔진이 곧바로 대상 피어를 뺀다(대상 클라이언트의 native-leave를 기다리지 않음)
+ *   7. 음원(P2-38): 대상의 준비 표시 삭제, 대상이 재생의 기준이었으면 일시정지 → 연주자에게 backing-state(by.action = 'ref-lost')
  */
 export async function handleDemotePerformer(ctx: Ctx<DemoteSvc>, msg: Msg) {
   const { ws, client } = ctx
@@ -351,4 +353,6 @@ export async function handleDemotePerformer(ctx: Ctx<DemoteSvc>, msg: Msg) {
     if (peer.id === target.id) continue
     if (isPerformer(peer) || peer.native.active) send(peer.conn.ws, { type: 'native-leave', from: target.id })
   }
+  // 7 (P2-38) 음원 준비 표시를 지우고, 대상이 재생의 기준이었으면 일시정지를 남은 연주자에게 알린다
+  ctx.svc.backing.onPerformerStopped(roomId, target.id)
 }

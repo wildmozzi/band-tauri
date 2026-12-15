@@ -10,10 +10,19 @@ Supabase 무료 한도(Storage 1GB, Egress 5GB/월)를 넘기 전에 env 전환�
 | `audio-stems` | 음원분리 스템 (`${userId}/${separationId}/${stem}.ogg\|wav`) | 같은 이름 버킷 | `S3_BUCKET` 안 `audio-stems/` 접두사 |
 | `post-images` | 게시글 이미지 (`${userId}/${ms}-${uuid}.${ext}`) | 같은 이름 버킷 | `S3_BUCKET` 안 `post-images/` 접두사 |
 | `avatars` | 프로필 사진 (P2-12, key 형식은 게시글 이미지와 같음) | 같은 이름 버킷 (migrations 014) | `S3_BUCKET` 안 `avatars/` 접두사 |
+| `room-tracks` | 합주실에 올린 음원 (P2-38, `<환경>/<bootId>/<roomId>/<trackId>/mix.ogg`) — 방이 비면 지우는 임시 객체. 이전 스크립트 대상 아님 | 같은 이름 **비공개** 버킷 (**아직 없음** — [사람], 아래 "합주실 음원") | `S3_BUCKET` 안 `room-tracks/` 접두사 (준비 없음) |
 
 - 서버 코드: `server/src/storage/` — `StorageAdapter`(put/get/head/서명 GET·PUT URL/publicUrl/delete/list), `SupabaseStorageAdapter`(기본), `S3Adapter`(`@aws-sdk/client-s3`).
 - 드라이버 선택: `STORAGE_DRIVER=supabase|s3` (설정이 틀리면 서버가 기동 시 실패한다. Supabase로 조용히 떨어지지 않는다). env 목록은 `server/.env.example`.
 - 클라이언트는 저장소에 직접 쓰지 않는다.
+
+### 합주실 음원 (`room-tracks`, P2-38)
+- 올리기: 앱이 Ogg Opus로 바꾼 파일(≤ 20 MB)을 서버가 받아 구조·길이만 검사하고 **바이트 그대로** `put`한다(`POST /api/rooms/:roomId/backing-track/upload`). 클라이언트는 저장소에 직접 쓰지 않는다. 내려받기는 그 방 연주자에게만 주는 **10분짜리 서명 GET URL**이다(공개 URL 없음).
+- 음원분리 기록에서 고른 곡은 복사하지 않는다 — `audio-stems`의 원래 객체를 가리키고 위 "스템" 규칙으로 URL을 준다(수명만 10분).
+- **환경 접두사**: key 첫 세그먼트는 `ROOM_TRACKS_ENV`(`[a-z0-9-]{1,32}`)다. 없으면 `dev-<호스트 이름 해시 8자>`, **운영(`NODE_ENV=production`)에서 없으면 서버가 시작하지 않는다.** 서버는 **자기 환경 접두사 안의 객체만** 지운다 — 개발·로컬 서버가 운영과 같은 저장소를 봐도 운영의 곡을 지우지 않는다. 같은 저장소를 보는 서버끼리 이 값이 겹치면 서로의 곡을 지우므로 배포마다 다른 값을 쓴다.
+- 지우는 때: 곡 교체, 내리기, 방이 빌 때, 서버 시작 때(자기 환경의 옛 `bootId` 객체 전부), 매시(자기 `<환경>/<bootId>/` 안에서 방이 가리키지 않고 올린 지 2시간 지난 것). 삭제 실패는 로그만 남기고 매시 청소가 치운다.
+- 버킷이 없으면(supabase 드라이버에서 `room-tracks` 버킷을 아직 안 만듦) **올리기만 503**(`backing-storage-unavailable`)이고 음원분리 기록의 곡은 그대로 쓸 수 있다.
+- 운영 준비([사람] — 승인 뒤, 코드 병합과 따로): ① supabase 드라이버면 `room-tracks` **비공개** 버킷 생성(클라이언트 정책 없음 — 서버 service_role만 쓴다), s3 드라이버면 준비 없음. ② `server/fly.toml` `[env]`에 `ROOM_TRACKS_ENV = "prod"`(또는 fly secrets). **②가 없으면 이 코드가 들어간 서버는 운영에서 시작하지 않는다** — `deploy-server.yml`의 사전 확인이 배포를 막는다. 설계: [backing-track-design.md](backing-track-design.md) 1.3절·6절 결정 6.
 
 ### 스템
 - 업로드: 서버가 인코딩 후 `put`. DB `*_url`에는 **참조**를 저장한다. 공개 URL이 있으면 공개 URL(Supabase는 지금과 같음), 없으면 `storage://audio-stems/<key>`.

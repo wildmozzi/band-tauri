@@ -1,6 +1,7 @@
 # 합주실 음원 함께 재생 — 설계 (P2-38)
 
-작성: 2026-12-14, 기준 `origin/develop`(ee41f159). **상태: 설계 — 미구현.** 코드는 한 줄도 바뀌지 않았다.
+작성: 2026-12-14, 기준 `origin/develop`(ee41f159). **상태: 서버(S1)·`band-dsp` 일부(E1a·E1b) 구현, 엔진·앱은 미구현.**
+구현 현황 — **S1**(2026-12-15, 서버): 이 문서 1.1~1.3절·1.5절 A-5·3절이 구현됐다 — `room-tracks` 버킷 타입·환경 접두사·삭제, HTTP 3개(`routes/backingTracks.ts`·`services/backingTrackService.ts`), 올리기 검사기(`lib/backingOgg.ts`), `signaling/backing.ts`. 구현하며 정해진 세부와 설계와 다른 점은 **3.7절**. 운영 버킷 생성·`ROOM_TRACKS_ENV` 설정은 하지 않았다(6절 결정 6, [사람]).
 계약(커맨드·시그널링·RT 규칙)의 요약은 [native-engine-design.md](native-engine-design.md) 1.6절·4절·5절에 "설계 — 미구현"으로 적었다. 둘이 다르면 구현 PR에서 계약 문서를 맞춘다.
 구현 현황: **E1b**(가변 비율 리샘플러·기울기 보정 시간축·계획 계산, `band-dsp/src/backing`)는 구현됐다 — 정해진 세부와 측정값은 2.5절 (5). 엔진은 아직 쓰지 않는다. PR #297 리뷰 반영(2026-12-15): 시간축 추정기의 구간별 기울기 맞춤·뜀 감지 기준·문턱(기울기를 얻은 뒤 0.4 ms)·이른 관측 처리, 리샘플러 최악 잔차 문구.
 개정(2026-12-14, PR #295 리뷰 반영): 올린 파일 변환을 앱에서 하는 안을 권고하고 서버 변환 강화안을 같이 적음(1.5절), 속도 보정을 음원 전용 가변 비율 리샘플러 + 기울기 보정 시간축으로 다시 설계(2.5절), 조작은 서버가 돌려준 상태로만 적용(3.2절), 저장 키에 환경 접두사(1.3절), 마이크로 새는 소리의 한계 명시(2.6절). 재개정(같은 날, 재리뷰 반영): 웹뷰 디코드 전 길이·크기 확인과 2채널 강제·메모리 정점 0.5 GB(1.5절 A-1), granule과 패킷 길이 합 일치 검사(1.5절 A-5·2.1절), 비율 한도(2.5절 (3)), 인코더 구성(A-3), 추정기·커널 폭 제약(2.5절), E1을 E1a·E1b로 나눔(7절). 이 문서의 수치 가운데 "어림"·"재지 않음"이라고 적은 것은 측정값이 아니다.
@@ -485,6 +486,38 @@ interface BackingState {
 | 엔진 패킷 포맷 | **바뀌지 않는다**(음원은 네트워크로 가지 않고, 시계는 기존 Pong을 쓴다) |
 
 배포 순서: 서버(`main` 병합 — 사람 승인) → 앱. `develop`에서는 순서가 상관없다.
+
+### 3.7 S1 구현 메모 — 정해진 세부와 설계와 다른 점
+
+구현: `server/src/signaling/backing.ts`(상태·조작), `services/backingTrackService.ts`(곡 넣기·서명 URL·저장·청소), `routes/backingTracks.ts`(HTTP), `lib/backingOgg.ts`(검사기), `lib/roomTracksEnv.ts`(환경 접두사). 시험: `server/test/backing.test.ts`·`backing-ogg.test.ts`·`signaling-units.test.ts`.
+
+**정해진 세부**(설계가 비워 둔 곳)
+
+- **정지 상태의 `transport`**: `{ playing: false, posFrames, startUs: null, refPeerId: null }`. 재생 중일 때만 `startUs`(숫자)·`refPeerId`(누른 연결의 clientId)가 있다. `startUs`의 상한은 `Number.MAX_SAFE_INTEGER`(2^53 − 1)다.
+- **`by.action`**: `load`·`play`·`pause`·`seek`·`stem`·`unload`·`ended`·`ref-lost`. **`by.reason`**: `ref-lost`일 때 `left`(기준 연주자의 퇴장·연주 중단·관람자로 내려짐·`native-leave`·같은 사용자의 새 연결로 대체) / `engine-restart`(새 ssrc), `unload`일 때 `source-gone`(기록 곡 원본이 사라짐 — 이때 `by.clientId`는 URL을 요청한 연주자).
+- **상태는 곡을 내린 뒤에도 남는다**(`track: null`, `seq` 유지). 방이 빌 때 지운다 — 내린 뒤 엔진을 켠 연주자도 `native-descriptor` 때 "곡 없음"을 받고 `seq`가 뒤로 가지 않는다. 한 번도 곡을 넣지 않은 방은 상태가 없어 재전송도 없다.
+- **`ended`**: `seq`가 정수가 아니면 `backing-invalid`, 지금 `seq`가 아니거나 재생 중이 아니면 **조용히 버린다**(여러 엔진이 동시에 보내는 것이 정상이라 오류로 알리지 않는다).
+- **`backing-ready`**: 지금 곡이 아닌 `trackId`는 조용히 버린다(받는 사이 곡이 바뀐 흔한 경합). `status`가 틀리면 `backing-invalid`. 같은 값을 다시 보내면 알리지 않는다. `code`는 서버 로그에만 남기고(64자, 글자·숫자·`-`·`_`만) 중계하지 않는다. 준비 표시는 **퇴장·연주 중단·관람자로 내려짐** 때 지우고 `native-leave`(엔진만 내림) 때는 둔다 — 음원 저장소가 엔진 재시작 뒤에도 남기 때문이다(1.4절). 준비 표시만 바뀌면 `backing-ready-state`, 같은 순간에 `backing-state`가 나가면 그 안의 `ready`로 갈음한다.
+- **거부 응답**: `error` 뒤에 현재 `backing-state`를 보내는 것은 보낸 연결이 **연주자**일 때뿐이다(관람자·익명에게는 `error`만). 방 밖의 연결이 보낸 `backing-*`는 응답 없이 무시한다. 조작 버킷(초당 5회)은 권한 확인 뒤, 내용 검증 앞에서 쓴다(틀린 조작도 센다). `backing-ready`는 조작 버킷을 쓰지 않는다(일반 메시지 버킷만).
+- **기준 이탈 위치 어림**: `posFrames + floor(max(0, 지금 − 그 재생을 반영한 서버 시각 − 1000 ms) × 48)`을 `0..durationFrames`로 자른다. "재생을 반영한 시각"은 재생 중 이동(`seek`, `playing: true`) 때도 새로 잡는다.
+- **HTTP 오류 본문**: `{ success: false, code, error }`. 3.2절에 없는 코드: `backing-too-large`(413, 본문 20 MB 초과 — 길이 초과 `backing-too-long`과 구분), `backing-source-not-found`(404, 기록이 없거나 남의 것이거나 미완료·만료 — 넷을 구분해 알려 주지 않는다), `backing-source-gone`(404, 쓰던 기록 곡의 원본이 사라짐), `backing-storage-unavailable`(503, `room-tracks` 저장소가 없거나 쓰기 실패), `backing-unavailable`(503, WS 서버·DB를 쓸 수 없음), `backing-rate-limited`(429), `backing-invalid`(400, id 모양·본문). `trackId`가 지금 곡이 아닌 URL 요청은 404 `backing-stale-track`. 올리기·고르기 성공은 둘 다 **201**.
+- **id 모양**: `roomId`·`trackId`·`separationId`는 UUID 모양(8-4-4-4-12 hex)만 받는다(저장소 key의 세그먼트가 된다). `trackId`는 서버가 만든 UUID v4다.
+- **제목**: 올린 곡은 multipart `title`, 기록 곡은 `original_filename`. 제어 문자를 공백으로 바꾸고 앞뒤 공백을 뗀 뒤 100 UTF-16 코드 유닛(코드 포인트 경계)으로 자른다. 비면 `제목 없음`.
+- **올리기 순서**: 인증 → (본문을 받기 전) 엔진 켠 연주자·저장소 확인 → 사용자별 시간당 10회 → 방의 올리기 자리(409) → multer로 임시 파일(이름은 서버 UUID) → 검사(512 KB마다 이벤트 루프에 양보) → 저장 → `commitLoad`. 사용자별 횟수는 자격 확인을 통과한 시도마다 센다(검사에서 떨어진 것도). 검사하는 사이와 저장하는 사이에 자격을 잃었으면 409 `backing-not-performer`이고 저장한 객체는 지운다.
+- **기록 곡의 길이**: 스템 **하나**(행에 있는 첫 스템)의 머리 512바이트(`OpusHead` — 채널 1~2·매핑 0·이득 ±12 dB, pre-skip)와 꼬리 70 KB(안 되면 256 KB)를 읽어 `마지막 granule − pre-skip`. 꼬리에서 찾는 페이지는 **CRC가 맞고, 조각 끝에서 끝나고, EOS이고, granule이 있는** 마지막 페이지다. 스템마다 `head`로 크기를 읽어 URL 응답의 `bytes`로 준다. 기록 곡은 서버가 전체를 훑지 않으므로 구조 검사(2.1절)는 엔진의 몫이다.
+- **매시 청소의 "2시간"**: `StorageAdapter.list`에 시각이 없어 **이 프로세스가 올린 시각**(메모리)으로 센다. 자기 `<환경>/<bootId>/` 안의 객체는 전부 이 프로세스가 올린 것이라 충분하다. 기록에 없는 key는 오래된 것으로 본다.
+- **청소는 주 서버가 아니어도 돈다**(`RUN_MAINTENANCE_JOBS`와 무관): 환경 접두사로 갈라 두었으므로 각 서버가 자기 것만 치운다.
+- **배포 사전 확인**: `deploy-server.yml`이 `PUBLIC_API_URL`처럼 `ROOM_TRACKS_ENV`도 배포 전에 확인한다(없으면 배포를 막는다 — 운영 서버가 시작 직후 종료하는 것을 피한다). fly 설정은 읽기만 한다.
+
+**설계와 다른 점**
+
+1. **한 방에서 한 사용자의 연결은 하나다.** 1.2절은 "웹 관람 탭 + 데스크톱"처럼 한 사용자가 같은 방에 연결을 여럿 가질 수 있다고 적었지만, 지금 서버는 같은 `userId`가 같은 방에 다시 들어오면 **옛 연결을 내보낸다**(`membership` 5단계 중복 정리). 그래서 "가장 최근에 `native-descriptor`를 보낸 연결" 규칙은 구현은 했지만(전제에 기대지 않게) 실제로는 연결이 하나뿐이다. 옛 연결이 재생의 기준이었으면 대체되는 순간 `ref-lost`(`left`)로 일시정지한다.
+2. **라우트 파일**: 1.2절은 `routes/rooms.ts`가 입구를 주입받는다고 적었지만 `routes/backingTracks.ts`를 따로 두고 같은 `/api/rooms` 아래에 먼저 건다. 방 API 라우터는 라우터 전체에 IP 제한(분당 30회)을 걸어서, 연주자마다 곡이 바뀔 때 부르는 URL 요청과 섞이면 같은 공유기 뒤 6명이 한도를 나눠 쓰게 된다. 음원 경로의 IP 제한: 올리기는 기존 `uploadLimiter`(분당 10회), 고르기·URL은 분당 60회.
+3. **주입 함수**: 1.3절의 `deps.listRoomTracks`는 만들지 않았다. 목록이 필요한 것은 청소뿐이고 청소는 시그널링이 아니라 서비스(`backingTrackService`)에 있다. 시그널링에는 `deps.deleteRoomTrack(key)`만 들어가고, 서비스의 삭제 함수가 key가 `<환경>/`으로 시작하는지 확인한다(아니면 지우지 않고 오류).
+4. **방 존재 확인(DB)**: HTTP 경로에서 `rooms`를 다시 조회하지 않는다. 요청자가 그 방의 연주자로 `registry`에 있다는 것이 곧 입장 때 서버가 방을 확인했다는 뜻이다.
+5. **1.5절 B의 "S1에서 잰다"**(ffmpeg RSS·변환 시간·변환 중 시그널링 지연): A안(앱에서 변환)으로 구현했으므로 **재지 않았다** — 서버는 ffmpeg를 돌리지 않는다. B안을 다시 꺼낼 때 잰다.
+
+**검사기 대조 결과**: `fixtures/backing-ogg/manifest.json`의 102개(통과 23·거부 79) 전부에서 판정·길이·채널·pre-skip이 맞고, 거부 사유(`rule`)도 전부 `band-dsp`와 같다(검사 순서를 그대로 옮겼다). 서버와 엔진이 갈리는 것은 설계대로 길이 한도뿐이다(`ok/long-600_6s.ogg` — 서버 `too-long`). manifest와 Rust 구현 사이의 불일치는 찾지 못했다.
 
 ## 4. 화면 (데스크톱 앱 합주실, B8 배치)
 

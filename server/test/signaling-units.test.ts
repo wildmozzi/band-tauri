@@ -19,6 +19,7 @@ import { createPerformers, handleStartPerforming, type StartPerformingSvc } from
 import { DEFAULT_LIMITS } from '../src/signaling/types'
 import { ScryptGate, hashRoomPassword } from '../src/lib/roomPassword'
 import { createMetronome, metronomeHostChanged } from '../src/signaling/metronome'
+import { createBacking } from '../src/signaling/backing'
 import { createNativeSession } from '../src/signaling/nativeSession'
 import { verifyRelayRevoke, verifyRelayToken } from '../src/services/relayToken'
 import { admitToRoom, handleLeave, sendRoomState, type MembershipSvc } from '../src/signaling/membership'
@@ -598,6 +599,7 @@ function membershipSvc(): MembershipSvc {
     password: createPassword(DEFAULT_LIMITS, new ScryptGate(2, 16)),
     performers: createPerformers(roomMeta, false),
     metronome: createMetronome(registry, roomMeta, deps, DEFAULT_LIMITS),
+    backing: createBacking(registry, deps),
     nativeSession: createNativeSession(registry, {}),
     requests: createRequests(),
     deps,
@@ -677,6 +679,7 @@ function demoteSvc(): DemoteSvc {
     performers: createPerformers(roomMeta, false),
     nativeSession: createNativeSession(registry, {}),
     metronome: createMetronome(registry, roomMeta, deps, DEFAULT_LIMITS),
+    backing: createBacking(registry, deps),
   }
 }
 
@@ -765,13 +768,119 @@ describe('state ownership (S4-3)', () => {
     const svc = membershipSvc()
     const owners: Record<string, object> = {
       registry: svc.registry, roomMeta: svc.roomMeta, capacity: svc.capacity, password: svc.password, performers: svc.performers,
-      metronome: svc.metronome, nativeSession: svc.nativeSession, requests: svc.requests, resume: createResume(svc.registry),
+      metronome: svc.metronome, backing: svc.backing, nativeSession: svc.nativeSession, requests: svc.requests, resume: createResume(svc.registry),
     }
     for (const [name, api] of Object.entries(owners)) {
       for (const [key, value] of Object.entries(api)) {
         assert.ok(typeof value === 'function', `${name}.${key} must be a function, not shared state`)
       }
     }
+  })
+})
+
+describe('backing (P2-38) — reference loss and actor choice', () => {
+  const track = { trackId: 't1', title: 'T', source: 'upload' as const, stems: ['mix'], durationFrames: 48_000 * 60 }
+  function setup() {
+    const reg = createRegistry()
+    const clock = { now: 1_000_000 }
+    const deleted: string[] = []
+    const backing = createBacking(reg, { deleteRoomTrack: async key => { deleted.push(key) } }, () => clock.now)
+    const a = fakeClient('a', { userId: 'ua', isPerforming: true, nativeActive: true, nativeSsrc: 1 })
+    const b = fakeClient('b', { userId: 'ub', isPerforming: true, nativeActive: true, nativeSsrc: 2 })
+    seat(reg, 'r', a, b)
+    assert.equal(backing.commitLoad('r', 'ua', track, { kind: 'upload', key: 'env/boot/r/t1/mix.ogg', bytes: 10 }), true)
+    return { reg, clock, backing, a, b, deleted }
+  }
+  const last = (c: Client) => sentTo(c).filter(m => m.type === 'backing-state').at(-1) as any
+  const play = (posFrames: number, startUs: number) => ({ type: 'backing-control', trackId: 't1', op: 'transport', action: 'play', playing: true, posFrames, startUs })
+
+  it('estimates the pause position from server time only: pos + max(0, elapsed − 1 s) × 48 frames/ms, clamped', () => {
+    const cases: [number, number, number][] = [
+      // [지난 시간 ms, 재생 위치, 기대 위치]
+      [0, 1000, 1000],
+      [999, 1000, 1000], // 시작 여유(1초) 안: 아직 소리가 나기 전
+      [1000, 1000, 1000],
+      [1500, 1000, 1000 + 500 * 48],
+      [11_000, 0, 10_000 * 48],
+      [3_600_000, 0, track.durationFrames], // 곡 길이에서 자른다
+    ]
+    for (const [elapsed, pos, want] of cases) {
+      const { backing, a, b, clock } = setup()
+      // startUs는 터무니없는 값: 서버가 위치 계산에 쓰면 결과가 달라진다
+      backing.control(a.conn.ws, a, 'r', play(pos, Number.MAX_SAFE_INTEGER))
+      assert.equal(last(b).transport.startUs, Number.MAX_SAFE_INTEGER, '중계는 그대로')
+      clock.now += elapsed
+      backing.onEngineDown('r', 'a')
+      const s = last(b)
+      assert.deepEqual(s.transport, { playing: false, posFrames: want, startUs: null, refPeerId: null }, `elapsed ${elapsed}`)
+      assert.deepEqual([s.by.clientId, s.by.nickname, s.by.action, s.by.reason, s.by.at], ['a', 'N-a', 'ref-lost', 'left', clock.now])
+      assert.equal(s.seq, 3)
+      // 이미 멈췄으니 다시 불러도 그대로
+      backing.onEngineDown('r', 'a')
+      backing.onMemberLeft('r', 'a')
+      assert.equal(last(b).seq, 3)
+    }
+  })
+
+  it('a seek while playing restarts the estimate from the seek', () => {
+    const { backing, a, b, clock } = setup()
+    backing.control(a.conn.ws, a, 'r', play(0, 1))
+    clock.now += 30_000
+    backing.control(b.conn.ws, b, 'r', { ...play(96_000, 2), action: 'seek' })
+    clock.now += 3000
+    backing.onEngineDown('r', 'a') // 기준은 이제 b다
+    assert.equal(last(a).transport.playing, true)
+    backing.onDescriptor(b, 'r', true)
+    assert.deepEqual(last(a).transport, { playing: false, posFrames: 96_000 + 2000 * 48, startUs: null, refPeerId: null })
+    assert.equal(last(a).by.reason, 'engine-restart')
+  })
+
+  it('picks, among one user’s engine-on performer connections, the one that sent native-descriptor last', () => {
+    const { reg, backing, a, b } = setup()
+    // 같은 사용자의 연결 둘(실제 서버는 한 방에서 옛 연결을 내보내지만, 판정은 그 전제에 기대지 않는다)
+    const a2 = fakeClient('a2', { userId: 'ua', isPerforming: true, nativeActive: true, nativeSsrc: 3 })
+    const a3 = fakeClient('a3', { userId: 'ua', isPerforming: false, nativeActive: true }) // 관람 탭
+    seat(reg, 'r', a2, a3)
+    backing.onDescriptor(a2, 'r', false)
+    backing.onDescriptor(a, 'r', false)
+    const t2 = { ...track, trackId: 't2' }
+    assert.equal(backing.commitLoad('r', 'ua', t2, { kind: 'stems', separationId: 's', ownerUserId: 'ua', bytes: { mix: 1 } }), true)
+    assert.equal(last(b).by.clientId, 'a', '가장 최근에 descriptor를 보낸 연결')
+    backing.onDescriptor(a2, 'r', false)
+    assert.equal(backing.commitLoad('r', 'ua', { ...track, trackId: 't3' }, { kind: 'stems', separationId: 's', ownerUserId: 'ua', bytes: { mix: 1 } }), true)
+    assert.equal(last(b).by.clientId, 'a2')
+    assert.equal(sentTo(a3).filter(m => m.type === 'backing-state').length, 0, '연주자가 아닌 연결에는 보내지 않는다')
+    // 엔진을 켠 연주자 연결이 없으면 걸 수 없다
+    a.native.active = false
+    a2.perform.isPerforming = false
+    assert.equal(backing.canLoad('r', 'ua'), false)
+    assert.equal(backing.isRoomPerformer('r', 'ua'), true)
+    assert.equal(backing.commitLoad('r', 'ua', track, { kind: 'upload', key: 'k', bytes: 1 }), false)
+    assert.equal(backing.canLoad('other-room', 'ub'), false)
+  })
+
+  it('commitLoad deletes the replaced upload through the injected function only, and survives a failing delete', async () => {
+    const { backing, deleted } = setup()
+    backing.commitLoad('r', 'ub', { ...track, trackId: 't2' }, { kind: 'stems', separationId: 's', ownerUserId: 'ub', bytes: { mix: 1 } })
+    backing.commitLoad('r', 'ub', { ...track, trackId: 't3' }, { kind: 'upload', key: 'env/boot/r/t3/mix.ogg', bytes: 1 })
+    backing.onRoomEmpty('r')
+    await sleep(5)
+    assert.deepEqual(deleted, ['env/boot/r/t1/mix.ogg', 'env/boot/r/t3/mix.ogg'], '기록 곡은 지우지 않는다')
+    assert.equal(backing.current('r'), null)
+    assert.deepEqual(backing.referencedUploadKeys(), [])
+
+    const reg = createRegistry()
+    const failing = createBacking(reg, { deleteRoomTrack: async () => { throw new Error('down') } })
+    const c = fakeClient('c', { userId: 'uc', isPerforming: true, nativeActive: true })
+    seat(reg, 'r', c)
+    failing.commitLoad('r', 'uc', track, { kind: 'upload', key: 'k1', bytes: 1 })
+    failing.commitLoad('r', 'uc', { ...track, trackId: 't2' }, { kind: 'upload', key: 'k2', bytes: 1 })
+    await sleep(5)
+    assert.equal(failing.current('r')!.track.trackId, 't2')
+    // 삭제 함수가 없는 서버(저장소 미설정)도 그대로 돈다
+    const none = createBacking(reg, {})
+    none.commitLoad('r', 'uc', track, { kind: 'upload', key: 'k1', bytes: 1 })
+    none.onRoomEmpty('r')
   })
 })
 
@@ -867,6 +976,7 @@ describe('start-performing resend vs demote race (#225 review M-1)', () => {
       performers,
       nativeSession: createNativeSession(registry, {}),
       metronome: createMetronome(registry, hostMeta, open, DEFAULT_LIMITS),
+      backing: createBacking(registry, open),
       limits: DEFAULT_LIMITS,
       insecureDevMode: false,
     }
