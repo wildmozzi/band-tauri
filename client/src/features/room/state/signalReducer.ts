@@ -118,7 +118,27 @@ function withoutKey<T>(obj: Record<string, T>, key: string): Record<string, T> {
 const UNHANDLED: SignalResult = { handled: false, patch: null, effects: [] }
 
 export function reduceRoomSignal(s: RoomState, p: SignalPayload, ctx: SignalContext): SignalResult {
-  return reduceChat(s, p, ctx) ?? reduceRequests(s, p) ?? reduceJoinError(s, p, ctx) ?? reduceParticipants(s, p, ctx) ?? UNHANDLED
+  return reduceChat(s, p, ctx) ?? reduceBackingPending(p) ?? reduceRequests(s, p) ?? reduceJoinError(s, p, ctx) ?? reduceParticipants(s, p, ctx) ?? UNHANDLED
+}
+
+// --- 합주실 음원 함께 재생 (P2-38) — 아직 연결하지 않음 ---
+// 서버(S1)가 먼저 들어가 이 메시지들을 보낼 수 있다. 화면·엔진 연결은 **P2-38 C1**에서 한다. 그때까지는 받아서 버린다
+// (상태를 바꾸지 않고 효과도 없다). C1이 이 함수를 실제 처리로 바꾼다.
+
+/**
+ * 서버가 음원 조작을 거부할 때 보내는 code(P2-38). C1 전에는 문구가 없고, 다른 서버 에러처럼 `server-error` 효과로 기록만 된다.
+ * C1이 사용자 문구를 붙일 때 이 목록을 그 대응표로 바꾼다
+ */
+export const BACKING_ERROR_CODES_PENDING_C1 = ['backing-not-performer', 'backing-stale-track', 'backing-invalid', 'backing-rate-limited'] as const
+
+function reduceBackingPending(p: SignalPayload): SignalResult | null {
+  switch (p.type) {
+    case 'backing-state':
+    case 'backing-ready-state':
+      return { handled: true, patch: null, effects: [] }
+    default:
+      return null
+  }
 }
 
 // --- 채팅 ---

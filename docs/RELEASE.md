@@ -135,6 +135,7 @@ Actions → "Deploy Server to Fly.io" → Run workflow(브랜치 `main`)로 수�
 - 관람자만 있으면 배포해도 되지만 그 관람자는 재연결을 겪는다. 피할 수 있으면 `--strict`로 기다린다.
 - 시그널링 서버는 **1대 고정**이다(`fly scale count`를 늘리지 않는다). 확인 경로는 요청을 받은 머신 한 대의 숫자만 본다.
 - `fly secrets set`·`fly deploy`·머신 재시작도 같은 규칙이다(secrets 변경도 머신을 재시작한다 — 미리 넣을 때는 `--stage`).
+- 배포는 합주실에 올린 음원도 지운다(P2-38): 새 인스턴스는 시작할 때 같은 환경(`ROOM_TRACKS_ENV`)의 옛 인스턴스 객체를 지우므로, 배포가 겹치는 동안 옛 인스턴스의 방에서 곡을 새로 받는 사람은 실패한다(이미 받은 사람은 계속 재생). 운영에 `ROOM_TRACKS_ENV`나 `room-tracks` 버킷이 없어도 **서버는 뜨고 배포도 막히지 않는다** — 음원 올리기만 꺼지고(503) 시작 로그에 경고가 한 번 남으며 `GET /health`의 `backingUploads`가 `off:…`로 보인다([overhaul/storage.md](overhaul/storage.md) "합주실 음원").
 - 웹(Vercel)·데스크톱 릴리스는 이 규칙과 무관하다(합주는 데스크톱 엔진 + 서버 시그널링). 단 DB 마이그레이션이 함께면 [DEPLOY-CUTOVER.md](DEPLOY-CUTOVER.md) 순서를 따른다.
 
 ### 연주 인원 확인 수단

@@ -1,5 +1,6 @@
 import { createRelayUdpSender, type RelayPacketSender } from '../services/relayRevoke'
 import { deriveRelayBindKey, isValidSsrc, relayConfigFromEnv, signRelayRevoke, signRelayToken } from '../services/relayToken'
+import type { Backing } from './backing'
 import type { Ctx } from './ctx'
 import { parseCandidates, parseEngineKey } from './descriptor'
 import type { Metronome } from './metronome'
@@ -126,6 +127,7 @@ export interface NativeSessionSvc {
   registry: Registry
   nativeSession: NativeSession
   metronome: Metronome
+  backing: Backing
 }
 
 /** `native-descriptor` — S3: wsService handleMessage의 분기 본문을 그대로 옮겼다 */
@@ -171,6 +173,9 @@ export function handleNativeDescriptor(ctx: Ctx<NativeSessionSvc>, msg: Msg) {
   // 엔진이 (다시) 떴다: 방장이 켠 메트로놈이 있으면 지금 상태를 알려 준다(늦게 들어온 연주자, 엔진 재시작).
   // 방장 확인(DB)은 비동기라 descriptor 중계를 늦추지 않게 따로 돈다
   void replayMetronome(client, roomId)
+  // 음원(P2-38)도 같은 자리: 지금 상태를 이 연결에 다시 보낸다(늦은 입장). 이 엔진이 재생의 기준이었는데 새 ssrc로 떴으면
+  // startUs(옛 엔진 시계)가 무의미하므로 일시정지를 전원에게 알린다
+  ctx.svc.backing.onDescriptor(client, roomId, prevSsrc !== undefined && ssrc !== prevSsrc)
   // 서버가 아는 필드만 다시 구성한다(클라이언트가 descriptor 안에 넣은 from/userId 등은 버림). from은 서버의 clientId
   const out = { type: 'native-descriptor', from: id, descriptor: { ssrc, key, candidates } }
   if (msg.to !== undefined) {
@@ -214,5 +219,7 @@ export function handleNativeLeave(ctx: Ctx<NativeSessionSvc>, _msg: Msg) {
     if (peer.id === id) continue
     if (isPerformer(peer) || peer.native.active) send(peer.conn.ws, { type: 'native-leave', from: id })
   }
+  // 이 엔진이 음원 재생의 기준이었으면 일시정지(P2-38, 설계 3.3절) — native-leave 중계 뒤에 알린다
+  ctx.svc.backing.onEngineDown(roomId, id)
   return
 }

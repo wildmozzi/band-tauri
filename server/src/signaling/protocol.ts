@@ -110,6 +110,63 @@ export interface MetronomeState {
 
 export interface EngineCandidate { kind: 'lan' | 'public'; addr: string }
 
+// ---------- 합주실 음원 함께 재생 (P2-38, 계약: native-engine-design.md 5절, 상세: backing-track-design.md 3절) ----------
+
+/** 음원 조작 버킷: 일반 메시지 버킷에 더해 연결당 초당 이만큼(설계 3.1절) */
+export const BACKING_CONTROL_BURST = 5
+export const BACKING_CONTROL_PER_SEC = 5
+/** 곡 제목 상한(UTF-16 코드 유닛) */
+export const MAX_BACKING_TITLE_LENGTH = 100
+/** `backing-ready`의 `code` 상한(기록용 — 중계하지 않는다) */
+export const MAX_BACKING_READY_CODE_LENGTH = 64
+
+/** 방에 올라온 곡. 스템 이름: 기록 곡은 `vocals`·`drums`·`bass`·`piano`·`guitar`·`other` 중 있는 것, 올린 곡은 `mix` 하나 */
+export interface BackingTrack {
+  trackId: string
+  title: string
+  source: 'stems' | 'upload'
+  stems: string[]
+  /** 곡 길이(48 kHz 프레임, 1 이상) */
+  durationFrames: number
+}
+
+/**
+ * 재생 계획: "기준 시계 `startUs`에 트랙 프레임 `posFrames`가 귀에 닿는다". 정지면 `posFrames`가 멈춘 위치이고
+ * `startUs`·`refPeerId`는 null이다. `refPeerId` = 재생·이동을 누른 연결의 clientId(= 그 엔진 peerId) — 서버가 붙인다
+ */
+export interface BackingTransport {
+  playing: boolean
+  posFrames: number
+  startUs: number | null
+  refPeerId: string | null
+}
+
+export type BackingAction = 'load' | 'play' | 'pause' | 'seek' | 'stem' | 'unload' | 'ended' | 'ref-lost'
+/** `ref-lost`: `left`(기준 연주자가 나갔거나 연주·엔진을 멈춤)·`engine-restart`(기준 엔진이 새 ssrc로 다시 뜸). `unload`: `source-gone`(기록 곡이 만료·삭제됨) */
+export type BackingReason = 'left' | 'engine-restart' | 'source-gone'
+export type BackingReadyStatus = 'loading' | 'ready' | 'error'
+
+/** 마지막 조작. 전부 서버가 만든다(nickname = 서버가 아는 닉네임, at = 서버 시각 ms) */
+export interface BackingBy {
+  clientId: string
+  nickname: string
+  action: BackingAction
+  reason?: BackingReason
+  at: number
+}
+
+/** S→C `backing-state`의 본문(3.1절 상태 전체) */
+export interface BackingState {
+  /** 방마다 1부터, 조작이 반영될 때마다 +1. 앱은 더 큰 seq만 적용한다(error에 딸려 온 상태는 같아도 다시 적용) */
+  seq: number
+  track: BackingTrack | null
+  transport: BackingTransport
+  stemsOn: Record<string, boolean>
+  by: BackingBy
+  /** clientId → 준비 상태. 곡이 바뀌면 비고, 연주자가 나가거나 연주를 멈추면 그 항목이 빠진다 */
+  ready: Record<string, BackingReadyStatus>
+}
+
 // ---------- 송신 메시지(서버 → 클라이언트) ----------
 // 모양의 기준은 서버 코드와 test/fixtures/ws-transcript.json이다. 서버 send는 아직 이 타입으로 검사하지 않는다
 // (S3은 위치만 옮겨 아직 하지 않음 — S4 이후). 지금은 e2e mock(client/e2e/mocks/signaling.ts)이 이 타입으로 맞춰 mock이 서버와 어긋나면 e2e tsc가 실패한다.
@@ -135,6 +192,8 @@ export type ServerError =
   | ErrorOf<'password-rate-limited' | 'password-busy' | 'room-unavailable', { roomId: string; retryAfterMs: number }>
   | ErrorOf<'room-full', { reason: 'room-full' | 'anonymous-limit'; roomId: string; maxParticipants: number }>
   | ErrorOf<'login-required' | 'chat-login-required' | 'perform-not-approved' | 'room-full-performers' | 'descriptor-invalid' | 'key-conflict' | 'ssrc-conflict' | 'metronome-invalid' | 'metronome-host-only' | 'demote-not-performer'>
+  /** 음원 조작 거부(P2-38). 연주자에게는 곧이어 현재 `backing-state`를 보낸다(곡이 한 번도 없던 방이면 없음) */
+  | ErrorOf<'backing-not-performer' | 'backing-stale-track' | 'backing-invalid' | 'backing-rate-limited'>
 
 /** 방 안 브로드캐스트(broadcastToRoom)가 붙이는 보낸 사람 표시. 둘 다 보낸 사람의 clientId */
 type FromSender = { oderId: string; from: string }
@@ -178,3 +237,7 @@ export type ServerMessage =
   | { type: 'participant-instrument-changed'; oderId: string; instrument: string }
   /** 방장이 나를 관람자로 내렸다 (P2-9): 엔진 연주를 멈추고 관람 모드로 */
   | { type: 'demoted-to-viewer' }
+  /** 음원 상태 전체 (P2-38). 같은 방 연주자에게만 — 조작이 반영될 때(보낸 사람 포함), 엔진을 (다시) 켠 연주자에게, 거부 응답 뒤에 */
+  | ({ type: 'backing-state' } & BackingState)
+  /** 준비 상태만 바뀜 (P2-38). seq를 올리지 않는다 */
+  | { type: 'backing-ready-state'; trackId: string; ready: Record<string, BackingReadyStatus> }

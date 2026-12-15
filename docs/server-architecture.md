@@ -82,6 +82,7 @@ server/src/signaling/
   nativeSession.ts  G: native-descriptor, native-leave, relay-token-request, 키·ssrc 바인딩, 릴레이 토큰 발급·회수(revokeRelay, P2-14c)
   descriptor.ts     G: parseEngineKey, parseCandidates (순수)
   metronome.ts      H: metronomes, parseMetronomeState, 중계·재전송·이양 정지
+  backing.ts        H2: 합주실 음원(P2-38) — backings(곡 + 조작 상태·seq), backing-control·backing-ready, 늦은 입장 재전송, 기준 엔진 이탈 일시정지, HTTP 쪽 입구(BackingGate)
   requests.ts       I: 참여 요청, 악기 변경 요청
   chat.ts           J
   viewerRelay.ts    K: offer/answer/ice-candidate
@@ -101,15 +102,15 @@ server/src/signaling/
 0  protocol · types · rateLimit · descriptor · ctx    (순수. 계층 0 밖의 signaling 모듈을 모름)
    roomDeps · supabaseDeps                           (WsDeps 어댑터, S1. 계층 0)
 1  registry · roomMeta                                (공유 조회)
-2  capacity · password · performers · metronome · requests · nativeSession · chat · viewerRelay
+2  capacity · password · performers · metronome · backing · requests · nativeSession · chat · viewerRelay
 3  membership · resume · auth                         (2의 정리 함수를 순서대로 부른다)
 4  dispatch · connection
 5  index                                             (실제: 조립부 services/wsService.ts, signaling 밖)
 ```
 
-계층 2의 모듈끼리는 1.2절에 적은 간선만 허용한다: `nativeSession → metronome`(재전송·ssrc 변경 정지), `requests → performers`(승인 기록, 악기 변경), `performers → nativeSession`(연주 중단 시 ssrc 삭제). 이 세 간선은 **허용 목록**으로 고정한다(2.5절 검사).
+계층 2의 모듈끼리는 1.2절에 적은 간선만 허용한다: `nativeSession → metronome`(재전송·ssrc 변경 정지), `nativeSession → backing`(음원 상태 재전송·기준 엔진 이탈, P2-38), `requests → performers`(승인 기록, 악기 변경), `performers → nativeSession`(연주 중단 시 ssrc 삭제). 이 네 간선은 **허용 목록**으로 고정한다(2.5절 검사). `performers`(연주 중단)·`requests`(연주자 내리기)가 음원에 알리는 것은 import 없이 구조 타입(`StopPerformingSvc`·`DemoteSvc`의 `backing.onPerformerStopped`)으로 한다.
 
-계층 3 안에도 순서가 있다(S4-1): **membership < resume < auth**. 허용 간선은 `resume → membership`(유예 만료 때 `handleLeave(close)`, 재개 때 `sendRoomState` — 2.6절·1.2-6)과 `auth → resume`(auth 메시지의 `resumeClientId`로 재개) 두 개이고, 계층 2의 세 간선과 같은 허용 목록에 둔다. 역방향 `membership → resume`·`resume → auth`는 순환이라 금지하고 음성 테스트로 고정한다. 그런데 membership의 중복 연결 정리는 유예 해제(`resume.drop`, 2.2절 표)를 불러야 한다. 이 한 곳만 import 대신 `svc.resume`(`createResume`가 만든 객체)을 `MembershipSvc`에 `{ drop(c): void }` 구조 타입으로 적어 부른다(순환 방지용 주입). 재개 흐름의 인증 필드(`authState`·`tokenExp`·만료 타이머)는 auth가 정하므로 resume은 auth를 모른다: auth가 `attachSession`(resume) → 인증 필드·만료 타이머(auth) → `announceResumed`(resume) 순으로 부른다.
+계층 3 안에도 순서가 있다(S4-1): **membership < resume < auth**. 허용 간선은 `resume → membership`(유예 만료 때 `handleLeave(close)`, 재개 때 `sendRoomState` — 2.6절·1.2-6)과 `auth → resume`(auth 메시지의 `resumeClientId`로 재개) 두 개이고, 계층 2의 네 간선과 같은 허용 목록에 둔다. 역방향 `membership → resume`·`resume → auth`는 순환이라 금지하고 음성 테스트로 고정한다. 그런데 membership의 중복 연결 정리는 유예 해제(`resume.drop`, 2.2절 표)를 불러야 한다. 이 한 곳만 import 대신 `svc.resume`(`createResume`가 만든 객체)을 `MembershipSvc`에 `{ drop(c): void }` 구조 타입으로 적어 부른다(순환 방지용 주입). 재개 흐름의 인증 필드(`authState`·`tokenExp`·만료 타이머)는 auth가 정하므로 resume은 auth를 모른다: auth가 `attachSession`(resume) → 인증 필드·만료 타이머(auth) → `announceResumed`(resume) 순으로 부른다.
 
 계층 0 안의 간선(예: `descriptor → protocol`의 타입 import, `supabaseDeps → roomDeps`)은 허용한다. 계층 0은 실행 상태가 없는 순수 코드라 서로 참조해도 결합이 생기지 않는다.
 
@@ -130,6 +131,7 @@ server/src/signaling/
 | `participantTimers` | `membership` | 없음 |
 | `approvals` | `performers` | `hasApproval`, `approve`, `onLeave(reason)` |
 | `metronomes` | `metronome` | `replayTo`, `dropIfHostChanged`, `onEngineRestart`, `onEngineDown`, `onRoomEmpty` |
+| `backings`(방 → 곡·재생 계획·`seq`·준비 표시), `uploading`(올리는 중인 방), `Client.backing`(조작 버킷·descriptor 순번) | `backing` | `onDescriptor`·`onEngineDown`(nativeSession), `onPerformerStopped`(performers·requests), `onMemberLeft`·`onRoomEmpty`(membership), HTTP 쪽 `BackingGate`(`canLoad`·`isRoomPerformer`·`beginUpload`/`endUpload`·`commitLoad`·`current`·`sourceGone`·`referencedUploadKeys` — 조립부가 `wsBacking(wss)`로 내놓는다) |
 | `performRequests`, `instrumentChangeRequests` | `requests` | `pendingFor(roomId)`(room-state), `onLeave`, `onRoomEmpty` |
 | `relayConfig` | `nativeSession` | 없음 |
 
@@ -152,6 +154,8 @@ interface Client {
 
 **실제(설계와 다른 점 1)**: `Client`는 위 여섯 묶음 그대로다(`signaling/types.ts`). 한 가지만 다르다 — 개발 모드의 `userId` 채택은 `auth.adoptInsecureUserId()`로 옮기지 않고 `membership.handleJoin` 첫머리에 남겼다. 계층 3 안 순서가 membership < resume < auth(2.1절)라 membership이 auth를 부를 수 없기 때문이다. 이 경로는 `isInsecureDevMode`일 때만 열리고 `Client` 주석에 유일한 예외로 적었다. "다른 모듈에는 읽기 전용"도 타입(`readonly`)으로 강제하지 않았다 — 쓰는 곳은 auth(검증·승격)와 이 개발 모드 경로뿐이고 `grep "auth.userId ="`로 감사한다.
 
+**권한 판정의 예외 — 메모리 `registry`**(P2-38): CLAUDE.md의 "신원은 JWT, 권한은 DB"에서 **방 멤버십**은 예외다. 방에 누가 있고 누가 연주자인지는 DB에 없다(`rooms` 행에는 인원 수뿐). 그래서 "이 방의 연주자인가"는 이 서버 메모리의 `registry`로 판정한다 — 거기 들어가는 연결은 JWT로 검증된 것뿐이고(`auth`), 연주자 여부는 서버가 승인·기록한 값이다. 이 예외를 쓰는 곳: 메트로놈 중계 대상, 릴레이 토큰 발급, 그리고 합주실 음원의 HTTP 3개(`routes/backingTracks.ts` — 올리기·기록 고르기는 "그 방에서 엔진을 켠 연주자", 서명 URL은 "그 방의 연주자")와 `backing-control`·`backing-ready`. HTTP 라우트는 `registry`를 직접 보지 않고 `BackingGate`의 함수(`userId`는 `requireAuth`가 검증한 값)만 부른다. DB로 판정하는 것은 그대로다: 방장(`rooms.host_id`), 음원분리 기록의 소유(`stem_separations.user_id`). 클라이언트가 보낸 `userId`·`isHost`·`from`은 어느 경로에서도 읽지 않는다.
+
 **퇴장 정리는 이벤트 버스가 아니라 `membership.leave()` 안의 고정된 호출 순서**로 쓴다. 순서가 곧 메시지 순서(1.2-1)이기 때문에 눈에 보여야 한다.
 
 ```ts
@@ -163,9 +167,11 @@ function handleLeave(svc, client, roomId, reason) {
   capacity.onLeave(client, roomId, reason, approved)                             // 3 자리 예약(연주 중이었거나 approved), 재입장 기록
   requests.onLeave(roomId, id, registry.findRoomHost(roomId))                    // 4 방장에게 *-cancelled
   registry.broadcastLeft(roomId, id)                                             // 5 participant-left
-  metronome.onMemberLeft(roomId, id)                                             // 6
+  metronome.onMemberLeft(roomId, id); backing.onMemberLeft(roomId, id)           // 6 음원: 준비 표시 삭제, 기준이면 일시정지 → backing-state
   if (registry.roomSize(roomId) === 0) {                                         // 7
-    registry.deleteRoom(roomId); requests.onRoomEmpty(roomId); metronome.onRoomEmpty(roomId); roomMeta.forget(roomId)
+    registry.deleteRoom(roomId); requests.onRoomEmpty(roomId); metronome.onRoomEmpty(roomId)
+    backing.onRoomEmpty(roomId)                                                  //   음원 상태 + 올린 곡 삭제 (P2-38)
+    roomMeta.forget(roomId)
   }
 }
 ```
@@ -194,6 +200,7 @@ const handlers: Record<string, Handler> = {
   'chat': handleChat,                                                           // chat
   'request-perform': handleRequestPerform, 'approve-perform': handleApprovePerform,  // requests … 요청 계열 8개
   'demote-performer': handleDemotePerformer,                                    // requests (P2-9 연주자 내리기)
+  'backing-control': handleBackingControl, 'backing-ready': handleBackingReady,  // backing (P2-38 합주실 음원)
 }
 ```
 
@@ -216,6 +223,7 @@ const handlers: Record<string, Handler> = {
 | 승인(`approvals`) | 방장이 A에서 승인해도 B에 붙은 사용자는 `perform-not-approved` |
 | 키·ssrc 바인딩 | 인스턴스가 다르면 같은 키·ssrc 충돌을 못 본다(위장 방지가 방 전체에서 성립하지 않음) |
 | 메트로놈 상태 | 늦게 들어온 연주자가 다른 인스턴스에서는 재전송을 못 받는다 |
+| 음원 상태·조작 순서(`backings`, P2-38) | `seq`와 "마지막 조작이 이긴다"는 인스턴스 안에서만 성립한다. 다른 인스턴스의 연주자는 곡·재생 계획을 못 받고, HTTP 요청이 다른 인스턴스로 가면 `backing-not-performer`(403)다. 올린 곡은 `room-tracks/<환경>/<bootId>/…`에 두고 **시작할 때 같은 환경의 다른 bootId 객체를 지우므로** 두 대가 같은 `ROOM_TRACKS_ENV`를 쓰면 서로의 곡을 지운다 |
 | 비밀번호 실패 제한·scrypt 게이트 | 한도가 인스턴스 수만큼 늘어난다 |
 | IP당 연결 수 | 위와 같음 |
 | `current_participants` 쓰기 | 각 인스턴스가 자기 방 크기로 덮어쓴다. 시작할 때 `resetAllParticipantCounts()`가 **다른 인스턴스가 쓴 값까지 0으로** 만든다 |
@@ -241,6 +249,7 @@ const handlers: Record<string, Handler> = {
 | `ws-transcript.test.ts` | 메시지 포맷 불변 기준(3.2절) | S0에서 추가 |
 | `ws-identity.test.ts` | 모듈별 신원 불신 테스트(아래 표) 중 빈 것 | S0에서 추가 |
 | `signaling-units.test.ts` | 소켓 없이: `capacity`(자리 계산), `metronome.dropIfHostChanged`, `roomMeta`(캐시·진행 중 조회), `descriptor` | 해당 모듈이 떨어져 나오는 단계에서 추가 |
+| `backing.test.ts`, `backing-ogg.test.ts` | 합주실 음원(P2-38): HTTP 3개의 권한·입력 검사, 조작 순서·거부·준비 상태·늦은 입장·기준 이탈, 올린 곡 삭제와 환경 접두사 / 올리기 검사기를 `fixtures/backing-ogg` 전체로 엔진과 대조 | P2-38 S1에서 추가 |
 | `signaling-architecture.test.ts` | `signaling/*.ts`의 import 간선이 2.1절 계층·허용 목록 안인지 검사(엔진 `tests/architecture.rs`와 같은 역할, 예외 목록은 고정 상수) | S2에서 추가 |
 
 서버에는 ESLint가 없다. 경계 검사 하나 때문에 린트 도구를 들이지 않고, import 문을 읽는 60줄 남짓의 테스트로 강제한다(D0-3 "규칙은 도구가 강제").
@@ -258,6 +267,7 @@ const handlers: Record<string, Handler> = {
 | requests | 승인·거절은 DB 방장만 | 승인 흐름은 `ws.test.ts` H1 안에 있음 | **빈 곳**: 비방장이 보낸 `approve-perform`/`approve-instrument-change`가 무시됨, 악기 변경 요청 흐름 전체 |
 | nativeSession | 중계 descriptor의 `from`은 서버가 붙임, 안의 `from`/`userId` 버림, 키·ssrc는 JWT 사용자에 묶임, 릴레이 토큰의 `memberId`는 검증된 `userId` | `ws.test.ts` "rejects another user's descriptor…relays server-built fields only", `relay-token.test.ts` "issues a token bound to room, verified userId, and descriptor ssrc" | 있음 |
 | metronome | 방장은 DB로 판정, `from`은 서버가 붙임. 선택 필드 `bars`(P2-29, 1..999)는 있으면 검증해 중계·재전송하고 없으면 옛 모양 그대로 | `ws.test.ts` "relays only the host's valid metronome…", "relays and replays the bar limit (P2-29), keeps the old shape without it, rejects bad values" | 있음 |
+| backing | 조작·준비는 그 방의 인증된 연주자 + 엔진 켬만(관람자·익명·엔진 끈 연주자 `backing-not-performer`, 방 밖 무시). `by`·`refPeerId`·`seq`는 서버가 붙이고 메시지의 `from`·`by`·`refPeerId`·`userId`는 버림. HTTP는 토큰의 `userId`만(본문의 `userId`·`isHost` 무시), 남의 음원분리 기록 거부. 기준 이탈 때 위치는 서버 시각으로만(클라이언트 `startUs` 안 씀) | `backing.test.ts` "rejects everyone who is not an engine-on performer…", "applies operations in arrival order, bumps seq, and stamps identity itself", "rejects spectators, anonymous members and engine-off performers…", "rejects other people’s, expired…records", `signaling-units.test.ts` "estimates the pause position from server time only…" | 있음 |
 | chat | `nickname`·`from`·`timestamp`를 서버가 새로 구성. 보내는 사람은 JWT로 검증한 로그인 연결만(익명은 `chat-login-required`, 클라이언트가 보낸 신원 필드 무시) | `ws.test.ts` "rebuilds chat messages and drops non-string payloads", "P2-14c: anonymous viewers cannot chat" | 있음 |
 | viewerRelay | `from` 덮어씀, 방 밖·비연주자 사이 중계 차단 | `ws.test.ts` "does not relay offers between two non-performers" | 있음. **빈 곳**: 클라이언트가 보낸 `from`이 덮어써지는지, 다른 방 대상(`to`) 차단 |
 

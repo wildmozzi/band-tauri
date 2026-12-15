@@ -1,4 +1,5 @@
 import { handleAuth, type AuthSvc } from './auth'
+import { handleBackingControl, handleBackingReady, type BackingSvc } from './backing'
 import { handleChat } from './chat'
 import type { Ctx } from './ctx'
 import { handleJoin, handleLeaveMessage } from './membership'
@@ -23,7 +24,7 @@ import { handleViewerSignal } from './viewerRelay'
  * 서버 인스턴스 하나의 공용 서비스. 조립부(wsService)가 한 번 만들고, 모든 연결의 ctx.svc가 **이 객체 하나**를 가리킨다.
  * 각 핸들러 모듈은 자기가 쓰는 조각(…Svc)만 타입으로 적는다. 이 타입은 그 조각들을 모두 만족해야 한다(아래 handlers 표가 검사).
  */
-export interface SignalingServices extends AuthSvc, PerformersSvc, NativeSessionSvc, MetronomeSvc, RequestsSvc {
+export interface SignalingServices extends AuthSvc, PerformersSvc, NativeSessionSvc, MetronomeSvc, RequestsSvc, BackingSvc {
   env: Env
 }
 
@@ -65,6 +66,8 @@ const handlers: Record<string, Handler> = Object.assign(Object.create(null) as R
   'reject-instrument-change': handleRejectInstrumentChange,
   'cancel-instrument-change-request': handleCancelInstrumentChangeRequest,
   'demote-performer': handleDemotePerformer,
+  'backing-control': handleBackingControl,
+  'backing-ready': handleBackingReady,
   'leave': handleLeaveMessage,
 } satisfies Record<string, Handler>)
 

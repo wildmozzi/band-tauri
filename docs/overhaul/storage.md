@@ -10,10 +10,22 @@ Supabase 무료 한도(Storage 1GB, Egress 5GB/월)를 넘기 전에 env 전환�
 | `audio-stems` | 음원분리 스템 (`${userId}/${separationId}/${stem}.ogg\|wav`) | 같은 이름 버킷 | `S3_BUCKET` 안 `audio-stems/` 접두사 |
 | `post-images` | 게시글 이미지 (`${userId}/${ms}-${uuid}.${ext}`) | 같은 이름 버킷 | `S3_BUCKET` 안 `post-images/` 접두사 |
 | `avatars` | 프로필 사진 (P2-12, key 형식은 게시글 이미지와 같음) | 같은 이름 버킷 (migrations 014) | `S3_BUCKET` 안 `avatars/` 접두사 |
+| `room-tracks` | 합주실에 올린 음원 (P2-38, `<환경>/<bootId>/<roomId>/<trackId>/mix.ogg`) — 방이 비면 지우는 임시 객체. 이전 스크립트 대상 아님 | 같은 이름 **비공개** 버킷 (**아직 없음** — [사람], 아래 "합주실 음원") | `S3_BUCKET` 안 `room-tracks/` 접두사 (준비 없음) |
 
 - 서버 코드: `server/src/storage/` — `StorageAdapter`(put/get/head/서명 GET·PUT URL/publicUrl/delete/list), `SupabaseStorageAdapter`(기본), `S3Adapter`(`@aws-sdk/client-s3`).
 - 드라이버 선택: `STORAGE_DRIVER=supabase|s3` (설정이 틀리면 서버가 기동 시 실패한다. Supabase로 조용히 떨어지지 않는다). env 목록은 `server/.env.example`.
 - 클라이언트는 저장소에 직접 쓰지 않는다.
+
+### 합주실 음원 (`room-tracks`, P2-38)
+- 올리기: 앱이 Ogg Opus로 바꾼 파일(≤ 20 MB)을 서버가 받아 구조·길이만 검사하고 **바이트 그대로** `put`한다(`POST /api/rooms/:roomId/backing-track/upload`). 클라이언트는 저장소에 직접 쓰지 않는다. 내려받기는 그 방 연주자에게만 주는 **10분짜리 서명 GET URL**이다(공개 URL 없음).
+- 음원분리 기록에서 고른 곡은 복사하지 않는다 — `audio-stems`의 원래 객체를 가리키고 위 "스템" 규칙으로 URL을 준다(수명만 10분).
+- **환경 접두사**: key 첫 세그먼트는 `ROOM_TRACKS_ENV`(`[a-z0-9-]{1,32}`)다. 없으면 `dev-<호스트 이름 + 포트 해시 8자>`, **운영(`NODE_ENV=production`)에서 없으면(또는 형식이 틀리면) 서버는 뜨지만 올리기가 꺼진다**(시작 로그에 경고 한 번 — 운영이 개발 접두사로 조용히 돌지 않게). 서버는 **자기 환경 접두사 안의 객체만** 지운다 — 개발·로컬 서버가 운영과 같은 저장소를 봐도 운영의 곡을 지우지 않는다. 같은 저장소를 보는 서버끼리 이 값이 겹치면 서로의 곡을 지우므로 배포마다 다른 값을 쓴다.
+- 지우는 때: 곡 교체, 내리기, 방이 빌 때, 서버 시작 때(자기 환경의 옛 `bootId` 객체 전부), 매시(자기 `<환경>/<bootId>/` 안에서 방이 가리키지 않고 올린 지 2시간 지난 것). 삭제 실패는 로그만 남기고 매시 청소가 치운다.
+- **올리기가 꺼지는 경우**(전부 503 `backing-storage-unavailable`, 음원분리 기록의 곡과 재생 조작은 그대로 된다): 환경 접두사가 없다 / 저장소가 없다 / 버킷이 없다(supabase 드라이버에서 `room-tracks` 버킷을 아직 안 만듦 — 시작 때 목록 읽기가 실패하면 끄고, 1분부터 간격을 늘려 6번 다시 해 본 뒤 매시 청소가 맡는다. 성공하면 다시 켠다) / **저장소가 공개 URL을 낸다**(아래).
+- **올린 곡에는 공개 URL이 없어야 한다.** s3 드라이버에서 `S3_PUBLIC_BASE_URL`이 버킷 루트를 가리키면 `room-tracks/`도 서명 없이 읽힌다(key는 서명 URL에 그대로 보인다). 그 설정이면 서버가 **올리기를 끈다** — 공개 도메인을 `post-images/` 접두사에만 연결하면 다시 켜진다. 서버는 올린 곡의 URL로 서명 GET만 쓴다. supabase 드라이버는 `room-tracks` 어댑터를 비공개 버킷으로 만들어 공개 URL이 아예 없다(버킷도 비공개로 만들어야 한다).
+- 올리기가 켜져 있는지는 `GET /health`의 `backingUploads`로 본다: `on` / `off:no-env`(운영에 `ROOM_TRACKS_ENV` 없음) / `off:no-storage` / `off:public-storage` / `off:unreachable`(버킷 없음·저장소 오류).
+- 서버 전체에서 동시에 진행하는 올리기는 2개다(넘으면 503 `backing-busy`). 본문 수신 시한은 전체 120초·무응답 15초다(408 `backing-upload-timeout`).
+- 운영 준비([사람] — 승인 뒤, 코드 병합과 따로): ① supabase 드라이버면 `room-tracks` **비공개** 버킷 생성(클라이언트 정책 없음 — 서버 service_role만 쓴다), s3 드라이버면 준비 없음. ② `server/fly.toml` `[env]`에 `ROOM_TRACKS_ENV = "prod"`(또는 fly secrets). **①②가 없어도 서버는 뜨고 배포도 막히지 않는다** — 올리기만 꺼져 있다가, 둘 다 준비된 뒤의 서버 시작부터 켜진다. 설계: [backing-track-design.md](backing-track-design.md) 1.3절·6절 결정 6.
 
 ### 스템
 - 업로드: 서버가 인코딩 후 `put`. DB `*_url`에는 **참조**를 저장한다. 공개 URL이 있으면 공개 URL(Supabase는 지금과 같음), 없으면 `storage://audio-stems/<key>`.
@@ -85,7 +97,7 @@ Garage나 MinIO를 쓸 때는 `S3_ENDPOINT=http://host:3900`, `S3_REGION=garage`
 
 ## 주의
 - **supabase 드라이버 배포 선행 조건 [사람]**: `post-images` 버킷에 `file_size_limit` 5MB와 `allowed_mime_types`(jpeg/png/webp/gif)를 건다. `/complete`를 건너뛴 pending 업로드도 공개 버킷에서는 정리 전(최대 3시간)까지 보일 수 있기 때문이다.
-- `S3_PUBLIC_BASE_URL`이 버킷 루트를 가리키면 `audio-stems/`도 공개된다(지금 Supabase 공개 버킷과 같은 수준). 스템을 비공개로 두려면 커스텀 도메인을 `post-images/` 접두사에만 연결하거나 공개 URL 없이 운영한다.
+- `S3_PUBLIC_BASE_URL`이 버킷 루트를 가리키면 `audio-stems/`도 공개된다(지금 Supabase 공개 버킷과 같은 수준). 스템을 비공개로 두려면 커스텀 도메인을 `post-images/` 접두사에만 연결하거나 공개 URL 없이 운영한다. 같은 설정에서 `room-tracks/`(합주실에 올린 음원)도 공개되므로 서버는 그때 **올리기를 받지 않는다**(위 "합주실 음원").
 - `PUBLIC_API_URL` 리다이렉트 URL을 `posts.images`에 저장하므로, API 도메인을 바꾸면 그 이미지 URL도 바꿔야 한다. 커스텀 도메인 `S3_PUBLIC_BASE_URL`을 쓰는 것이 낫다.
 - 서버를 P3-10 이전 버전으로 되돌리면 `storage://` 참조로 저장된 스템은 재생되지 않는다. supabase 드라이버로 운영하는 동안에는 공개 URL을 저장하므로 영향이 없다.
 - 클라이언트 배포가 끝나면 Supabase `post-images` 버킷의 authenticated INSERT 정책은 필요 없다. 정책 제거는 운영 DB 변경이므로 사람이 한다.
