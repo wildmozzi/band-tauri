@@ -71,6 +71,10 @@ export class DeferredPerformSession implements PerformSessionApi {
     for (const l of this.listeners) l(st)
   }
 
+  get backing(): PerformSessionApi['backing'] {
+    return this.current.backing
+  }
+
   getState(): PerformState {
     return this.current.getState()
   }

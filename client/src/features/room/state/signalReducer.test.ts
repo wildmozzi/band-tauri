@@ -296,14 +296,3 @@ describe('reduceRoomSignal — 재개 뒤 내 연주 상태 맞추기 (P2-9, #18
     expect(r.effects.some((e) => e.type === 'demoted')).toBe(false)
   })
 })
-
-describe('reduceRoomSignal — 합주실 음원(P2-38, C1 전)', () => {
-  it('backing-state·backing-ready-state는 받아서 버린다(상태·효과 없음). 거부 code는 일반 서버 에러로 기록된다', () => {
-    for (const type of ['backing-state', 'backing-ready-state']) {
-      expect(reduceRoomSignal(inRoom(), { type, seq: 1, trackId: 't' }, ctx())).toEqual({ handled: true, patch: null, effects: [] })
-    }
-    const r = reduceRoomSignal(inRoom(), { type: 'error', code: 'backing-stale-track', message: 'm' }, ctx())
-    expect(r.patch).toBeNull()
-    expect(r.effects).toEqual([{ type: 'server-error', code: 'backing-stale-track', message: 'm' }])
-  })
-})

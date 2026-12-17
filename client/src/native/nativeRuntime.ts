@@ -4,6 +4,7 @@
  * 이 파일을 정적으로 import하지 말 것 — runtimeLoader로만 쓴다.
  */
 import { engineAddPeer, engineRemovePeer, engineSetInputMuted, engineSetMetronome, engineSetPeerGain, engineSetRelay, engineStart, engineStats, engineStop } from './engineApi'
+import { tauriBackingEngine } from './backingEngine'
 import { reapplyLoopbackOffsetInBackground } from './loopbackOffsetStore'
 import { MixBroadcaster, MixSource } from './mixBridge'
 import { PerformSession, type EngineBackend, type SessionEnv } from './performSession'
@@ -23,6 +24,7 @@ export const tauriEngineBackend: EngineBackend = {
   setInputMuted: engineSetInputMuted,
   setMetronome: engineSetMetronome,
   stats: engineStats,
+  backing: tauriBackingEngine,
 }
 
 export function createPerformSession(env: SessionEnv): PerformSession {

@@ -164,11 +164,16 @@ test('빌드된 CSS의 미디어 쿼리에 범위 문법이 없다', () => {
  * 앱 업데이트 본체(native/updater·@tauri-apps/plugin-updater — 배너는 UpdateNoticeGate가 데스크톱에서만 지연 로드)와
  * 진단 내보내기 버튼(features/settings 공개 API가 데스크톱에서만 지연 로드), perf/lazy-updater.
  * 내 클릭 볼륨·소리 저장값(native/metronomePrefs — RoomProvider가 데스크톱에서만 동적 import), PR #296 리뷰 M-1
+ * 음원 함께 재생(P2-38 C1): 엔진 커맨드·내 음량 저장·오류 문구(nativeRuntime 안)와 서버 호출(features/room/backingApi)
  */
 const DESKTOP_ONLY_MARKERS = [
   'band.loopbackOffset.',
   'band.metronomeGain.',
   'band.metronomeSound.',
+  'band.backingGain.',
+  'engine_backing_begin',
+  '/backing-track/',
+  '다른 곡을 올리는 중입니다',
   '출력 지연 보정: 없음',
   'plugin:updater|check',
   '업데이트 다운로드 실패',

@@ -5,6 +5,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo } from 'react'
 import { isNativeApp, type EngineStats, type MetronomeBeatUnit, type MetronomeClickSound, type PeerStats } from '../../../native/engineApi'
+import type { BackingCommands } from '../../../native/backingSession'
 import type { FirstAudioSummary } from '../../../native/firstAudio'
 import type { HostMetronomeTicket } from '../../../native/performSession'
 import type { RoomSessionStore, RoomSnapshot } from './roomSessionStore'
@@ -61,6 +62,9 @@ export interface RoomActions {
   setMetronomeVolume: (volume: number, muted: boolean) => void
   /** 내 클릭 소리·첫 박 강조(P2-31) — 내 귀에만. 사용자별로 저장한다 */
   setMetronomeSound: (sound: MetronomeClickSound, accent: boolean) => void
+
+  /** 음원 함께 재생(P2-38) 명령. 데스크톱 앱이 아니면 null */
+  backing: () => BackingCommands | null
 
   setMixVolume: (peerId: string, volume: number) => void
   setMixPan: (peerId: string, pan: number) => void
@@ -286,6 +290,20 @@ export function useRoomMetronome() {
     setMetronomeSound: actions.setMetronomeSound,
     setMetronomeDraft,
   }
+}
+
+const selectBacking = (s: RoomSnapshot) => ({
+  view: s.perform.backing ?? null,
+  performerIds: Object.keys(s.derived.peerInstruments).join(','),
+})
+
+/**
+ * 음원 함께 재생(P2-38)의 서버 상태·적재·오류와 명령. 화면은 파생값까지 주는 `hooks/useBackingControls`를 쓴다.
+ * 재생 위치·동기(500ms마다 바뀜)는 `useRoomEngineStats`로 따로 구독한다
+ */
+export function useRoomBacking() {
+  const { store, actions } = useRoomRuntime()
+  return { ...useRoomSelector(store, selectBacking), commands: actions.backing }
 }
 
 /**
