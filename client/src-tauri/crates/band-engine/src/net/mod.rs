@@ -529,14 +529,20 @@ impl Net {
         let mut n = Net::start("probe".into(), &opts)?;
         n.stop();
         for (i, id) in ids.iter().enumerate() {
-            let desc = LocalDescriptor {
-                ssrc: 100 + i as u32,
-                key: LocalDescriptor::encode_key(&KeyPair::generate().public_bytes()),
-                candidates: vec![Candidate { kind: CandidateKind::Lan, addr: "127.0.0.1:9".into() }],
-            };
-            n.add_peer((*id).into(), &desc, band_dsp::media_link::media_link(PeerKey::from_raw(i as u64 + 1)).0)?;
+            n.add_stopped_peer(id, i as u32)?;
         }
         Ok(n)
+    }
+
+    /// `stopped_with_peers`의 피어 하나(`i` = 그 안의 순번).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn add_stopped_peer(&self, id: &str, i: u32) -> Result<(), String> {
+        let desc = LocalDescriptor {
+            ssrc: 100 + i,
+            key: LocalDescriptor::encode_key(&KeyPair::generate().public_bytes()),
+            candidates: vec![Candidate { kind: CandidateKind::Lan, addr: "127.0.0.1:9".into() }],
+        };
+        self.add_peer(id.into(), &desc, band_dsp::media_link::media_link(PeerKey::from_raw(i as u64 + 1)).0).map(|_| ())
     }
 
     /// 시험 입구(test-support): 피어 `id`의 시계 추정기에 표본 하나를 넣는다 — 수신 스레드가 시계 실은 Pong에서 하는 일

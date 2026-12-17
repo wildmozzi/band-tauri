@@ -8,7 +8,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use band_dsp::backing::encoder::OggOpusEncoder;
 use band_dsp::config::{CodecKind, EngineConfig};
+use band_engine::testing::engine::backing::types::{BackingStemInfo, BackingTransport};
 use band_engine::testing::engine::cpuprof::CpuStats;
 use band_engine::testing::sys::cpu::{cycle_pct, process_cycles, tsc_now};
 use band_engine::testing::engine::device::fake::FakeBackend;
@@ -142,6 +144,29 @@ pub fn sum_placement(stats: &[band_engine::testing::engine::report::EngineStats]
     Some(acc)
 }
 
+/// `BAND_CPU_BACKING=1`이면 모든 엔진이 6스템 음원을 재생한 채 잰다(P2-38 E3 — 켬·끔의 차가 음원의 CPU 몫). 기준은 엔진 0의 시계다.
+fn play_backing(engines: &[Engine], secs: u64) {
+    let frames = secs * 48_000;
+    let mut enc = OggOpusEncoder::new(frames, 0x4241_434B).unwrap();
+    let pcm: Vec<f32> = (0..frames).flat_map(|i| [(i as f32 * 220.0 * std::f32::consts::TAU / 48_000.0).sin() * 0.1; 2]).collect();
+    for c in pcm.chunks(96_000) {
+        enc.push(c).unwrap();
+    }
+    let stem = enc.finish().unwrap();
+    let names = ["vocals", "drums", "bass", "piano", "guitar", "other"];
+    let start_us = Some((engines[0].now_us() + 2e6).round());
+    for (i, e) in engines.iter().enumerate() {
+        let b = e.backing();
+        b.begin("song", names.map(|n| BackingStemInfo { name: n.into(), bytes: stem.len() as u64 }).to_vec(), frames).unwrap();
+        for n in names {
+            b.load_stem("song", n, stem.clone()).unwrap();
+        }
+        b.commit("song").unwrap();
+        let ref_peer_id = (i > 0).then(|| "p0".to_string());
+        e.set_backing_transport("song", &BackingTransport { playing: true, pos_frames: 0, start_us, ref_peer_id }).unwrap();
+    }
+}
+
 /// 구성 하나를 잰다: 엔진 6개를 띄워 풀메시로 잇고, `warmup` 예열 뒤 `measure` 창을 잰다(끝나면 엔진을 멈춘다).
 pub fn run(codec: CodecKind, frame_ms: f32, force_auto: bool, warmup: Duration, measure: Duration) -> Row {
     run_n(PEERS, codec, frame_ms, force_auto, warmup, measure)
@@ -179,6 +204,10 @@ pub fn run_n(n: usize, codec: CodecKind, frame_ms: f32, force_auto: bool, warmup
         for e in &engines {
             e.force_auto_opus(true).unwrap();
         }
+    }
+    let backing = std::env::var("BAND_CPU_BACKING").is_ok_and(|v| v.trim() == "1");
+    if backing {
+        play_backing(&engines, (warmup + measure).as_secs() + 15);
     }
     // 예열·안정화(지터 버퍼 수렴, 조건부 고정의 감지 구간) 후 창을 한 번 회전해 기준을 맞춘다. 예열 구간의 xrun은 집계에서
     // 빼고 따로 낸다(정책마다 같은 규칙 — #258 재리뷰 M1). 예열 중에는 250ms마다 조건부 고정의 첫 풀림을 본다(측정 창 안에서는
@@ -220,6 +249,13 @@ pub fn run_n(n: usize, codec: CodecKind, frame_ms: f32, force_auto: bool, warmup
     let (p1, k1) = (process_cycles(), tsc_now());
     let wts: Vec<_> = engines.iter().map(|e| e.take_worker_timing()).collect();
     let cpus: Vec<CpuStats> = stats.iter().map(|s| s.cpu).collect();
+    if backing {
+        for s in &stats {
+            let b = s.backing.as_ref().unwrap();
+            assert!(b.synced && b.sync_error_ms.is_some(), "음원이 재생 중이 아니다: {b:?}");
+        }
+        println!("음원 6스템 재생 중: 엔진별 음원 스레드 CPU {:?}%, 서보 오차 {:?}ms, 언더런 {:?}프레임", stats.iter().map(|s| s.cpu.backing_pct).collect::<Vec<_>>(), stats.iter().map(|s| s.backing.as_ref().and_then(|b| b.sync_error_ms)).collect::<Vec<_>>(), stats.iter().map(|s| s.backing.as_ref().map(|b| b.underrun_frames)).collect::<Vec<_>>());
+    }
     for c in &cpus {
         assert!(c.window_ms >= measure.as_millis() as f32 * 0.9, "창 회전: {c:?}");
         assert!(c.callbacks > 0, "{c:?}");

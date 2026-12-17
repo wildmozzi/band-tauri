@@ -335,7 +335,8 @@ impl Run {
             self.lead_ms = (self.lead_ms + LEAD_STEP_MS).min(LEAD_MAX_MS);
             self.quiet_since = now;
         } else if self.lead_ms > LEAD_BASE_MS && now.saturating_sub(self.quiet_since) >= self.ms_to_frames(LEAD_RELAX_MS) {
-            self.lead_ms -= LEAD_STEP_MS;
+            // 상한(250)에서 20씩 내리면 기본값에 딱 떨어지지 않는다
+            self.lead_ms = (self.lead_ms - LEAD_STEP_MS).max(LEAD_BASE_MS);
             self.quiet_since = now;
         }
         self.ctl.lead_ms.store(self.lead_ms, Ordering::Relaxed);

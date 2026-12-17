@@ -39,6 +39,10 @@ use band_engine::testing::sys::cpu::{cycle_pct, process_cycles, tsc_now};
 use parking_lot::Mutex;
 use serde_json::json;
 
+#[path = "support/rss.rs"]
+mod rss;
+use rss::rss_bytes;
+
 const PEERS: usize = 6;
 const WARMUP: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_secs(1);
@@ -150,38 +154,6 @@ fn addr(e: &Engine) -> SocketAddr {
 
 fn with_candidate(d: &LocalDescriptor, a: SocketAddr) -> LocalDescriptor {
     LocalDescriptor { candidates: vec![Candidate { kind: CandidateKind::Lan, addr: a.to_string() }], ..d.clone() }
-}
-
-/// 프로세스 작업 집합(RSS, 바이트). Windows 전용, 실패하면 None.
-#[cfg(windows)]
-fn rss_bytes() -> Option<u64> {
-    #[repr(C)]
-    #[derive(Default)]
-    struct ProcessMemoryCounters {
-        cb: u32,
-        page_fault_count: u32,
-        peak_working_set_size: usize,
-        working_set_size: usize,
-        quota_peak_paged_pool_usage: usize,
-        quota_paged_pool_usage: usize,
-        quota_peak_non_paged_pool_usage: usize,
-        quota_non_paged_pool_usage: usize,
-        pagefile_usage: usize,
-        peak_pagefile_usage: usize,
-    }
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn K32GetProcessMemoryInfo(process: isize, counters: *mut ProcessMemoryCounters, cb: u32) -> i32;
-    }
-    let mut c = ProcessMemoryCounters { cb: std::mem::size_of::<ProcessMemoryCounters>() as u32, ..Default::default() };
-    // SAFETY: -1은 현재 프로세스 의사 핸들(닫지 않는다). 출력은 크기를 맞춘 지역 구조체.
-    let ok = unsafe { K32GetProcessMemoryInfo(-1, &mut c, c.cb) };
-    (ok != 0).then_some(c.working_set_size as u64)
-}
-
-#[cfg(not(windows))]
-fn rss_bytes() -> Option<u64> {
-    None
 }
 
 /// 정렬된 표본의 분위수(최근접 순위). 비었으면 NaN.

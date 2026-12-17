@@ -11,10 +11,13 @@
 //!   공칭 시각보다 0..지터만큼 늦게 불린다. 공백은 원점을 민다.
 //! - **정렬 오차** = 같은 트랙 프레임이 두 기기에서 귀에 닿는 참 시각의 차(따르는 쪽 − 기준).
 //!
-//! E3가 이어 쓸 자리: 시나리오는 `Scenario`(피어 사양·회선·사건 목록), 판정 값은 `Outcome`이다. 10분 드리프트·늦은 입장·공백·
-//! 시계 뜀 사례는 `Scenario`를 더 만들면 된다.
+//! 시나리오는 `Scenario`(피어 사양·회선·사건 목록), 판정 값은 `Outcome`이다. 10분 드리프트·합류·공백·시계 뜀·회선 계단·기준 이탈(E3)은
+//! `backing_sync/e3.rs`에 있다.
 //!
-//! 표(PR·설계 문서 수치): `cargo test --release -p band-engine --test backing_sync -- --ignored --nocapture`.
+//! 표(PR·설계 문서 수치): `cargo test --release -p band-engine --test backing_sync -- --ignored --nocapture --test-threads 1`.
+
+#[path = "backing_sync/e3.rs"]
+mod e3;
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -84,8 +87,45 @@ struct PeerSpec {
 enum Event {
     /// 기준이 재생을 누른다(트랙 위치). 따르는 쪽은 `signal_us` 뒤에 계획을 받는다.
     Play { at: f64, pos: u64 },
+    /// `who`가 재생을 누른다: 그 사람이 새 기준이 되고 상대는 `signal_us` 뒤에 계획을 받는다. 위치가 없으면 지금 위치.
+    PlayBy { who: usize, at: f64, pos: Option<u64> },
+    /// 서버가 방을 이 위치에 멈춘다(기준 이탈, 설계 3.3절). 남은 사람이 `signal_us / 2` 뒤에 받는다.
+    ServerPause { at: f64, pos: u64 },
     /// 한쪽 장치가 이만큼 멈춘다(원점이 밀린다). `who` 0 = 기준, 1 = 따르는 쪽.
     Gap { who: usize, at: f64, len_us: f64 },
+    /// 한쪽 엔진 시계가 이만큼 뛴다(장치·소리는 그대로).
+    ClockJump { who: usize, at: f64, us: f64 },
+    /// 한쪽이 방을 나간다(엔진 정지). `back`(참 시각 µs)이 있으면 그때 새 엔진으로 다시 들어온다(새 시간축·새 `ClockSync`).
+    Leave { who: usize, at: f64, back: Option<f64> },
+    /// 따르는 쪽이 기준 피어를 잃는다(피어 제거). 기준의 장치는 참값으로 계속 돈다.
+    LoseRef { at: f64 },
+    /// 한쪽 `band-backing` 스레드가 이만큼 멈춘다.
+    Stall { who: usize, at: f64, len_us: f64 },
+}
+
+impl Event {
+    fn at(&self) -> f64 {
+        match *self {
+            Event::Play { at, .. }
+            | Event::PlayBy { at, .. }
+            | Event::ServerPause { at, .. }
+            | Event::Gap { at, .. }
+            | Event::ClockJump { at, .. }
+            | Event::Leave { at, .. }
+            | Event::LoseRef { at }
+            | Event::Stall { at, .. } => at,
+        }
+    }
+}
+
+/// `[from, to)` 동안 회선이 바뀐다: 방향마다 더해지는 지연(µs — 따르는 쪽 → 기준, 기준 → 따르는 쪽), 또는 끊김(Ping이 모두 사라진다).
+#[derive(Clone, Copy)]
+struct Detour {
+    from: f64,
+    to: f64,
+    out_us: f64,
+    back_us: f64,
+    cut: bool,
 }
 
 struct Scenario {
@@ -94,8 +134,13 @@ struct Scenario {
     /// 참 시각 τ에서의 기본 편도 지연(µs)과 큐잉 평균(방향별 지수 분포).
     one_way: fn(f64) -> f64,
     queue_us: f64,
+    detours: Vec<Detour>,
     signal_us: f64,
+    /// 시각 순서.
     events: Vec<Event>,
+    /// 기준도 따르는 쪽의 시계를 잰다(기준이 바뀌는 시나리오).
+    both_ways: bool,
+    track_frames: u64,
     secs: f64,
     seed: u64,
 }
@@ -106,6 +151,11 @@ struct SimPeer {
     out: OutputRt,
     buf: Vec<f32>,
     rng: Rng,
+    /// 지금까지 뛴 엔진 시계(µs).
+    jumped_us: f64,
+    /// 나갔다(다시 들어올 때까지 아무것도 돌지 않는다).
+    gone: bool,
+    track_frames: u64,
     origin_us: f64,
     frames: u64,
     next_cb: f64,
@@ -120,11 +170,15 @@ struct SimPeer {
     silent: Vec<(f64, f64)>,
     /// (참 시각, 서보 오차 ms).
     servo: Vec<(f64, f64)>,
+    /// 명목 대비 속도의 최소·최대(ppm).
+    speed: (f64, f64),
+    /// 앞서 채우는 양이 바뀐 때(참 시각 µs, ms).
+    lead: Vec<(f64, u32)>,
 }
 
 impl SimPeer {
-    fn new(spec: PeerSpec, peers: &[&str], seed: u64) -> Self {
-        let mut probe = BackingSyncProbe::new(peers, spec.rate, spec.buffer, TRACK_FRAMES, saw).unwrap();
+    fn new(spec: PeerSpec, seed: u64, track_frames: u64) -> Self {
+        let mut probe = BackingSyncProbe::new(&["ref"], spec.rate, spec.buffer, track_frames, saw).unwrap();
         let (mut out, _feed) = output_path(probe.counters(), Arc::new(MixControls::default()));
         out.attach_backing(probe.take_rt().unwrap());
         Self {
@@ -133,6 +187,9 @@ impl SimPeer {
             out,
             buf: vec![0.0; spec.buffer * 2],
             rng: Rng(seed | 1),
+            jumped_us: 0.0,
+            gone: false,
+            track_frames,
             origin_us: spec.start_us,
             frames: 0,
             next_cb: spec.start_us,
@@ -143,15 +200,31 @@ impl SimPeer {
             heard: Vec::new(),
             silent: Vec::new(),
             servo: Vec::new(),
+            speed: (0.0, 0.0),
+            lead: Vec::new(),
         }
+    }
+
+    /// 새 엔진으로 다시 들어온다(`back` = 첫 콜백의 참 시각). 들은 것은 이어서 쌓는다.
+    fn rejoin(&mut self, back: f64) {
+        let seed = self.rng.0.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let spec = PeerSpec { start_us: back, ..self.spec };
+        let mut new = Self::new(spec, seed, self.track_frames);
+        new.jumped_us = self.jumped_us;
+        (new.heard, new.silent, new.servo) = (std::mem::take(&mut self.heard), std::mem::take(&mut self.silent), std::mem::take(&mut self.servo));
+        (new.speed, new.lead) = (self.speed, std::mem::take(&mut self.lead));
+        *self = new;
     }
 
     /// 내 엔진 시계(µs).
     fn clock(&self, tau: f64) -> f64 {
-        tau * (1.0 + self.spec.sys_ppm * 1e-6) + self.spec.sys_offset_us
+        tau * (1.0 + self.spec.sys_ppm * 1e-6) + self.spec.sys_offset_us + self.jumped_us
     }
 
     fn next(&self) -> f64 {
+        if self.gone {
+            return f64::INFINITY;
+        }
         self.next_cb.min(self.next_poll).min(self.next_feed)
     }
 
@@ -207,8 +280,14 @@ impl SimPeer {
             self.next_poll = tau + 500.0 + self.rng.f() * 700.0;
         } else {
             self.probe.feed();
-            if let Some(e) = self.stats().sync_error_ms {
+            let st = self.stats();
+            if let (Some(e), Some(v)) = (st.sync_error_ms, st.speed_ppm) {
                 self.servo.push((tau, e as f64));
+                self.speed = (self.speed.0.min(v as f64), self.speed.1.max(v as f64));
+            }
+            let lead = self.probe.backing().lead_ms();
+            if self.lead.last().is_none_or(|l| l.1 != lead) {
+                self.lead.push((tau, lead));
             }
             // 10 ms 수면 + 기상 지연, 가끔 15.6 ms 격자만큼
             self.next_feed = tau + 10_000.0 + if self.rng.f() < 0.02 { 15_600.0 } else { self.rng.f() * 1_000.0 };
@@ -242,6 +321,10 @@ struct Outcome {
     servo: [Vec<(f64, f64)>; 2],
     stats: [BackingStats; 2],
     silent: [Vec<(f64, f64)>; 2],
+    /// 콜백마다 (귀에 닿는 참 시각 µs, 트랙 위치) — `SimPeer::heard`.
+    heard: [Vec<(f64, f64)>; 2],
+    speed: [(f64, f64); 2],
+    lead: [Vec<(f64, u32)>; 2],
 }
 
 impl Outcome {
@@ -286,62 +369,146 @@ fn align(reference: &[(f64, f64)], follower: &[(f64, f64)]) -> Vec<(f64, f64)> {
     out
 }
 
+/// 피어 하나가 상대 시계를 재는 Ping/Pong.
+struct Pinger {
+    next: f64,
+    /// (도착 참 시각, 보낸 때의 내 시계, 상대 시계).
+    pongs: VecDeque<(f64, f64, f64)>,
+    rng: Rng,
+}
+
+impl Pinger {
+    fn arrival(&self) -> f64 {
+        self.pongs.iter().map(|p| p.0).fold(f64::INFINITY, f64::min)
+    }
+}
+
 fn run(sc: &Scenario) -> Outcome {
-    let mut net = Rng(sc.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let mut a = SimPeer::new(sc.reference, &[], sc.seed.wrapping_mul(0xD1B5_4A32_D192_ED03));
-    let mut b = SimPeer::new(sc.follower, &["ref"], sc.seed.wrapping_mul(0x94D0_49BB_1331_11EB));
-    let mut pongs: VecDeque<(f64, f64, f64)> = VecDeque::new();
-    // 피어 연결 0.3초 뒤부터 500 ms마다 Ping
-    let mut next_ping = a.spec.start_us.max(b.spec.start_us) + 300_000.0;
+    let net = |k: u64| Rng(sc.seed.wrapping_add(k).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut peers = [
+        SimPeer::new(sc.reference, sc.seed.wrapping_mul(0xD1B5_4A32_D192_ED03), sc.track_frames),
+        SimPeer::new(sc.follower, sc.seed.wrapping_mul(0x94D0_49BB_1331_11EB), sc.track_frames),
+    ];
+    // 피어 연결 0.3초 뒤부터 500 ms마다 Ping. [0] = 기준이 재는 것(`both_ways`만), [1] = 따르는 쪽이 재는 것
+    let linked = sc.reference.start_us.max(sc.follower.start_us) + 300_000.0;
+    let ping0 = if sc.both_ways { linked + 170_000.0 } else { f64::INFINITY };
+    let mut pings = [ping0, linked].into_iter().zip([1 << 40, 0]).map(|(next, k)| Pinger { next, pongs: VecDeque::new(), rng: net(k) }).collect::<Vec<_>>();
+    // 한 방향 지연. `from` = 보내는 쪽(1 = 따르는 쪽 → 기준)
+    let path = |tau: f64, from: usize| {
+        let extra = |d: &Detour| if from == 1 { d.out_us } else { d.back_us };
+        (sc.one_way)(tau) + sc.detours.iter().filter(|d| (d.from..d.to).contains(&tau)).map(extra).sum::<f64>()
+    };
+    let cut = |tau: f64| sc.detours.iter().any(|d| d.cut && (d.from..d.to).contains(&tau));
     let mut events: VecDeque<Event> = sc.events.iter().copied().collect();
-    // 따르는 쪽에 닿을 계획: (참 시각, 계획)
-    let mut pending: Option<(f64, BackingTransport)> = None;
+    // 방의 상태: (기준의 자리, 계획). 닿을 계획: (참 시각, 받는 쪽, 계획)
+    let mut room: Option<(usize, BackingTransport)> = None;
+    let mut pending: Vec<(f64, usize, BackingTransport)> = Vec::new();
     let end = sc.secs * 1e6;
     loop {
-        let ev = events.front().map_or(f64::INFINITY, |e| match e {
-            Event::Play { at, .. } | Event::Gap { at, .. } => *at,
-        });
-        let pong = pongs.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
-        let plan = pending.as_ref().map_or(f64::INFINITY, |p| p.0);
-        let tau = a.next().min(b.next()).min(next_ping).min(pong).min(ev).min(plan);
+        let ev = events.front().map_or(f64::INFINITY, Event::at);
+        let plan = pending.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+        let ping = pings[0].next.min(pings[1].next);
+        let pong = pings[0].arrival().min(pings[1].arrival());
+        let tau = peers[0].next().min(peers[1].next()).min(ping).min(pong).min(ev).min(plan);
         if tau > end {
             break;
         }
         if tau == ev {
             match events.pop_front().unwrap() {
-                Event::Play { pos, .. } => {
-                    let now = a.clock(tau);
-                    let back = a.probe.backing();
-                    let c = back.plan_transport("sim", BackingAction::Play, Some(pos), now).unwrap();
+                e @ (Event::Play { .. } | Event::PlayBy { .. }) => {
+                    let (who, pos) = match e {
+                        Event::PlayBy { who, pos, .. } => (who, pos),
+                        Event::Play { pos, .. } => (0, Some(pos)),
+                        _ => unreachable!(),
+                    };
+                    let now = peers[who].clock(tau);
+                    let back = peers[who].probe.backing();
+                    let c = back.plan_transport("sim", BackingAction::Play, pos, now).unwrap();
                     let t = BackingTransport { playing: c.playing, pos_frames: c.pos_frames, start_us: c.start_us, ref_peer_id: None };
                     back.set_transport("sim", &t, now).unwrap();
-                    // 따르는 쪽 엔진이 아직 안 켜졌으면 켜진 뒤(입장)
-                    let at = (tau + sc.signal_us).max(b.spec.start_us + sc.signal_us);
-                    pending = Some((at, BackingTransport { ref_peer_id: Some("ref".into()), ..t }));
+                    let t = BackingTransport { ref_peer_id: Some("ref".into()), ..t };
+                    room = Some((who, t.clone()));
+                    // 받는 쪽 엔진이 아직 안 켜졌으면 켜진 뒤(입장)
+                    let to = 1 - who;
+                    if !peers[to].gone {
+                        pending.retain(|p| p.1 != to);
+                        pending.push(((tau + sc.signal_us).max(peers[to].spec.start_us + sc.signal_us), to, t));
+                    }
                 }
-                Event::Gap { who, len_us, .. } => [&mut a, &mut b][who].gap = Some((tau, len_us)),
+                Event::ServerPause { pos, .. } => {
+                    let t = BackingTransport { playing: false, pos_frames: pos, start_us: None, ref_peer_id: None };
+                    room = Some((0, t.clone()));
+                    pending = (0..2).filter(|w| !peers[*w].gone).map(|w| (tau + sc.signal_us / 2.0, w, t.clone())).collect();
+                }
+                Event::Gap { who, len_us, .. } => peers[who].gap = Some((tau, len_us)),
+                Event::ClockJump { who, us, .. } => peers[who].jumped_us += us,
+                Event::Leave { who, back, .. } => {
+                    pending.retain(|p| p.1 != who);
+                    for p in &mut pings {
+                        p.pongs.clear();
+                    }
+                    // 남은 쪽의 피어 객체도 새로 만들어진다(새 ssrc) — 시계 추정을 이어 쓰지 않는다
+                    peers[1 - who].probe.reset_peer("ref");
+                    peers[who].gone = true;
+                    pings[0].next = f64::INFINITY;
+                    pings[1].next = f64::INFINITY;
+                    if let Some(back) = back {
+                        peers[who].rejoin(back);
+                        pings[1].next = back + 300_000.0;
+                        if sc.both_ways {
+                            pings[0].next = back + 470_000.0;
+                        }
+                        // 들어오면 서버가 지금 상태를 보낸다(3.4절). 그사이 조작이 있으면 아래 `plan`에서 그 상태를 준다
+                        if let Some((_, t)) = &room {
+                            pending.push((back + sc.signal_us, who, t.clone()));
+                        }
+                    }
+                }
+                Event::LoseRef { .. } => {
+                    peers[1].probe.remove_peer("ref");
+                    pings[1].next = f64::INFINITY;
+                    pings[1].pongs.clear();
+                }
+                Event::Stall { who, len_us, .. } => peers[who].next_feed = peers[who].next_feed.max(tau + len_us),
             }
         } else if tau == plan {
-            let (_, t) = pending.take().unwrap();
-            let now = b.clock(tau);
-            b.probe.backing().set_transport("sim", &t, now).unwrap();
-        } else if tau == next_ping {
-            let d1 = (sc.one_way)(tau) + net.exp(sc.queue_us);
-            let remote = a.clock(tau + d1);
-            let d2 = (sc.one_way)(tau + d1) + net.exp(sc.queue_us);
-            pongs.push_back((tau + d1 + d2, b.clock(tau), remote));
-            next_ping = tau + 500_000.0;
+            let i = pending.iter().position(|p| p.0 == plan).unwrap();
+            let (_, who, _) = pending.remove(i);
+            let (owner, t) = room.clone().unwrap();
+            assert!(!t.playing || owner != who, "자기가 기준인 계획을 받았다(엔진이 새것이면 서버가 멈췄어야 한다)");
+            let now = peers[who].clock(tau);
+            peers[who].probe.backing().set_transport("sim", &t, now).unwrap();
+        } else if tau == ping {
+            let me = if tau == pings[1].next { 1 } else { 0 };
+            let d1 = path(tau, me) + pings[me].rng.exp(sc.queue_us);
+            let remote = peers[1 - me].clock(tau + d1);
+            let d2 = path(tau + d1, 1 - me) + pings[me].rng.exp(sc.queue_us);
+            if !cut(tau) {
+                let t0 = peers[me].clock(tau);
+                pings[me].pongs.push_back((tau + d1 + d2, t0, remote));
+            }
+            pings[me].next = tau + 500_000.0;
         } else if tau == pong {
-            let i = pongs.iter().position(|p| p.0 == pong).unwrap();
-            let (arr, t0, remote) = pongs.remove(i).unwrap();
-            assert!(b.probe.clock_sample("ref", t0, b.clock(arr), remote));
-        } else if tau == a.next() {
-            a.step(tau);
+            let me = if tau == pings[1].arrival() { 1 } else { 0 };
+            let i = pings[me].pongs.iter().position(|p| p.0 == pong).unwrap();
+            let (arr, t0, remote) = pings[me].pongs.remove(i).unwrap();
+            assert!(peers[me].probe.clock_sample("ref", t0, peers[me].clock(arr), remote));
+        } else if tau == peers[0].next() {
+            peers[0].step(tau);
         } else {
-            b.step(tau);
+            peers[1].step(tau);
         }
     }
-    Outcome { errs: align(&a.heard, &b.heard), stats: [a.stats(), b.stats()], servo: [a.servo, b.servo], silent: [a.silent, b.silent] }
+    let [a, b] = peers;
+    Outcome {
+        errs: align(&a.heard, &b.heard),
+        stats: [a.stats(), b.stats()],
+        servo: [a.servo, b.servo],
+        silent: [a.silent, b.silent],
+        heard: [a.heard, b.heard],
+        speed: [a.speed, b.speed],
+        lead: [a.lead, b.lead],
+    }
 }
 
 fn peer(rate: u32, buffer: usize, sys_ppm: f64, dev_vs_sys_ppm: f64) -> PeerSpec {
@@ -371,7 +538,7 @@ fn rtt_step(tau: f64) -> f64 {
 }
 
 fn scenario(reference: PeerSpec, follower: PeerSpec, secs: f64) -> Scenario {
-    Scenario { reference, follower, one_way: lan, queue_us: 1_000.0, signal_us: 150_000.0, events: vec![Event::Play { at: 2e6, pos: 0 }], secs, seed: 1 }
+    Scenario { reference, follower, one_way: lan, queue_us: 1_000.0, detours: Vec::new(), signal_us: 150_000.0, events: vec![Event::Play { at: 2e6, pos: 0 }], both_ways: false, track_frames: TRACK_FRAMES, secs, seed: 1 }
 }
 
 /// 소리 시작(합류·다시 맞춤) 뒤 구간별로 모은 판정 값.
@@ -480,6 +647,10 @@ fn mix_seed(dev: &Device, drift: &Drift, case: &Case, seed: u64) -> u64 {
         Case::RttStep => 4.0,
         Case::Line { queue_ms, jitter_ms } => 5.0 + (queue_ms - 4.0) + (jitter_ms - 1.0) * 100.0,
     };
+    mix(dev, drift, kind, seed)
+}
+
+fn mix(dev: &Device, drift: &Drift, kind: f64, seed: u64) -> u64 {
     [dev.2 as u64, dev.3 as u64, drift.1.to_bits(), kind.to_bits()].iter().fold(seed, |h, v| {
         let z = (h ^ v).wrapping_mul(0xBF58_476D_1CE4_E5B9).wrapping_add(0x9E37_79B9_7F4A_7C15);
         z ^ (z >> 29)
@@ -604,6 +775,16 @@ impl Solo {
             }
             self.probe.worker(self.now, 0.0);
             self.probe.feed();
+        }
+    }
+
+    /// 콜백만 돌고 `band-backing` 스레드는 멈춰 있다.
+    fn stall(&mut self, secs: f64) {
+        let mut buf = vec![0.0; 960];
+        for _ in 0..(secs * 100.0) as u32 {
+            self.out.process(&mut buf, 2);
+            self.now += 10_000.0;
+            self.probe.worker(self.now, 0.0);
         }
     }
 
