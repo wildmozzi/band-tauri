@@ -80,7 +80,8 @@ export class BackingSession {
   /** 엔진에 커밋된 곡(엔진 재시작 뒤에도 남는다) */
   private loaded: { trackId: string; durationFrames: number } | null = null
   private loading: { trackId: string; abort: AbortController } | null = null
-  private upload: { abort: AbortController; done: Promise<void> } | null = null
+  /** sending: 변환이 끝나 서버에 올리는 중(이때만 서버가 이 올리기의 곡을 알 수 있다) */
+  private upload: { abort: AbortController; done: Promise<void>; sending: boolean } | null = null
   /** 내가 올린 곡의 바이트: 그 곡을 실을 때 한 번 쓰고 버린다(올리기 응답과 서버 상태 중 어느 쪽이 먼저 올지 모른다) */
   private own: { trackId: string; bytes: Uint8Array } | null = null
   /** 서버에 마지막으로 알린 준비 상태. 같은 값을 되풀이해 보내지 않는다 */
@@ -200,6 +201,7 @@ export class BackingSession {
       const bytes = await this.convert(file, this.engine, { signal, onProgress: (progress) => this.patch({ upload: { phase: 'converting', progress } }) })
       signal.throwIfAborted()
       this.patch({ upload: { phase: 'uploading', progress: null } })
+      mine.sending = true
       const http = await this.env.http()
       const { trackId } = await http.upload(roomId, bytes, file.name.replace(/\.[^.]+$/, ''), signal)
       if (!signal.aborted) this.own = { trackId, bytes }
@@ -207,7 +209,7 @@ export class BackingSession {
     const done = run().catch((err: unknown) => {
       if (!signal.aborted) this.fail(backingErrorCode(err), err instanceof Error ? err.message : undefined)
     })
-    const mine = { abort, done }
+    const mine = { abort, done, sending: false }
     this.upload = mine
     await done
     if (this.upload !== mine) return
@@ -400,12 +402,13 @@ export class BackingSession {
 
   private async load(track: BackingTrack, signal: AbortSignal): Promise<number> {
     // 내가 올린 곡이면 만든 바이트를 그대로 쓴다. 상태(WS)가 올리기 응답(HTTP)보다 먼저 왔으면 응답을 기다려 본다
+    // 응답을 기다리는 것은 올리는 중인 것이 있고 아직 바이트가 없을 때만(변환 중인 다른 파일의 곡일 수는 없다). 다른 곡의 바이트는 건드리지 않는다
     if (track.source === 'upload' && this.view?.server?.by.clientId === this.env.getSelfId()) {
-      await this.upload?.done
+      if (this.own?.trackId !== track.trackId && this.upload?.sending) await this.upload.done
       signal.throwIfAborted()
       const own = this.own
-      this.own = null
       if (own?.trackId === track.trackId) {
+        this.own = null
         return this.hand(track, [{ name: track.stems[0], bytes: own.bytes.length }], async (store) => store(track.stems[0], own.bytes), signal)
       }
     }

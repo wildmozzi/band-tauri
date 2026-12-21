@@ -30,6 +30,7 @@ const MESSAGES: Record<string, string> = {
   'backing-failed': '음원을 처리하지 못했습니다. 다시 시도해 주세요.',
   // 이 앱
   'backing-file-too-large': '50 MB보다 큰 파일은 올릴 수 없습니다.',
+  'backing-too-many-channels': '5.1처럼 채널이 많은 파일은 지금은 짧은 곡만 넣을 수 있습니다(5.1은 3분 30초까지). 스테레오로 바꾼 파일을 골라 주세요.',
   'backing-file-unreadable': '파일을 열 수 없습니다. 손상되지 않은 음원 파일인지 확인해 주세요.',
   'backing-server-unsupported': '서버가 아직 음원 함께 재생을 지원하지 않습니다.',
   'backing-login-required': '로그인이 만료되었습니다. 다시 로그인해 주세요.',

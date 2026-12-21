@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
-import { CHUNK_FRAMES, convertFile, downmixChunk, MAX_SOURCE_BYTES, type AudioReader } from './backingConvert'
+import { CHUNK_FRAMES, convertFile, downmixChunk, MAX_CHANNEL_SECONDS, MAX_SOURCE_BYTES, type AudioReader } from './backingConvert'
 import { RawIpcLostError } from './backingEngine'
 
 const audio = (channels: number, length: number) =>
   ({ numberOfChannels: channels, length, getChannelData: () => new Float32Array(Math.min(length, CHUNK_FRAMES * 3)).fill(0.25) }) as unknown as AudioBuffer
 
-function setup(seconds: number, decoded: AudioBuffer | Error = audio(2, 1000)) {
+function setup(seconds: number, decoded: AudioBuffer | Error = audio(2, 1000), channels: number | null = null) {
   const reader = {
     duration: vi.fn<AudioReader['duration']>(async () => seconds),
+    channels: vi.fn<AudioReader['channels']>(async () => channels),
     decode: vi.fn<AudioReader['decode']>(async () => {
       if (decoded instanceof Error) throw decoded
       return decoded
@@ -32,6 +33,16 @@ describe('convertFile — 디코드하기 전에 거른다', () => {
     const t = setup(seconds)
     await expect(t.run()).rejects.toMatchObject({ code })
     expect(t.reader.decode).not.toHaveBeenCalled()
+  })
+
+  it('채널이 많고 긴 파일(5.1 3분 30초 초과)은 디코드하지 않는다', async () => {
+    const t = setup(MAX_CHANNEL_SECONDS / 6 + 1, audio(6, 100), 6)
+    await expect(t.run()).rejects.toMatchObject({ code: 'backing-too-many-channels' })
+    expect(t.reader.decode).not.toHaveBeenCalled()
+    for (const [seconds, channels] of [[MAX_CHANNEL_SECONDS / 6, 6], [600, 2], [600, null]] as const) {
+      const ok = setup(seconds, audio(2, 100), channels)
+      await expect(ok.run()).resolves.toEqual(new Uint8Array([1]))
+    }
   })
 
   it('50 MB 초과는 길이도 보지 않는다', async () => {

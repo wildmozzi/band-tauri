@@ -7,11 +7,17 @@
 import { RawIpcLostError, type BackingEncoder } from './backingEngine'
 import { BACKING_RATE } from './backingLogic'
 import { BackingError } from './backingMessages'
+import { probeChannels } from './backingProbe'
 
 /** 고른 파일 크기 상한 */
 export const MAX_SOURCE_BYTES = 50 * 1024 * 1024
 /** 10분 + 여유 30초. 디코드한 크기(2채널 f32 242 MB)도 이 값이 묶는다. 서버는 10분 0.5초까지만 받는다 */
 export const MAX_SOURCE_SECONDS = 630
+/**
+ * 채널 수 × 길이(초) 상한 = 2채널 10분 30초. 디코드 정점이 채널 수에 비례해서(10분 5.1 AAC 약 2.5 GB) 5.1은 3분 30초까지만 받는다.
+ * 엔진 스트리밍 변환(C1b) 전의 임시 장치(#302 리뷰 Medium-2)
+ */
+export const MAX_CHANNEL_SECONDS = 2 * MAX_SOURCE_SECONDS
 const METADATA_TIMEOUT_MS = 5000
 /** 엔진에 한 번에 넘기는 프레임(10초 = 3,840,000바이트, 엔진 상한) */
 export const CHUNK_FRAMES = 10 * BACKING_RATE
@@ -22,6 +28,8 @@ export interface AudioReader {
   duration(file: Blob): Promise<number>
   /** 48 kHz로 디코드. 넘긴 버퍼는 더 쓸 수 없다 */
   decode(data: ArrayBuffer): Promise<AudioBuffer>
+  /** 파일 머리로 어림한 채널 수. 모르면 null */
+  channels(file: Blob): Promise<number | null>
 }
 
 export const browserAudioReader: AudioReader = {
@@ -45,6 +53,7 @@ export const browserAudioReader: AudioReader = {
     })
   },
   decode: (data) => new OfflineAudioContext(2, 1, BACKING_RATE).decodeAudioData(data),
+  channels: probeChannels,
 }
 
 const HALF_POWER = Math.SQRT1_2
@@ -104,6 +113,9 @@ export async function convertFile(file: Blob, encoder: BackingEncoder, opts: Con
   signal?.throwIfAborted()
   if (!Number.isFinite(seconds) || seconds <= 0) throw new BackingError('backing-unsupported-format', '길이를 알 수 없음')
   if (seconds > MAX_SOURCE_SECONDS) throw new BackingError('backing-too-long')
+  const channels = await reader.channels(file)
+  signal?.throwIfAborted()
+  if (channels !== null && channels > 2 && channels * seconds > MAX_CHANNEL_SECONDS) throw new BackingError('backing-too-many-channels', `${channels}채널 ${seconds}초`)
 
   const data = await file.arrayBuffer().catch(() => {
     throw new BackingError('backing-file-unreadable')

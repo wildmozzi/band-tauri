@@ -17,7 +17,7 @@ afterEach(() => {
 
 const settle = () => vi.advanceTimersByTimeAsync(0)
 
-function harness() {
+function harness(convert: () => Promise<Uint8Array> = async () => new Uint8Array([7, 7])) {
   const log: string[] = []
   const call = (name: string) =>
     vi.fn(async (...args: unknown[]) => {
@@ -63,7 +63,7 @@ function harness() {
     isRunning: () => env.running,
     http: async () => http,
     onChange: (v) => { seen.view = v },
-  }, { convert: async () => new Uint8Array([7, 7]) })
+  }, { convert })
 
   const state = (seq: number, over: Record<string, unknown> = {}) => session.handleSignal({
     type: 'backing-state',
@@ -354,6 +354,33 @@ describe('곡 넣기', () => {
     await settle()
     expect(h.http.urls).not.toHaveBeenCalled()
     expect(h.view?.load.status).toBe('ready')
+  })
+
+  it('다른 파일을 변환하는 중이면 올리기를 기다리지 않고 내려받는다', async () => {
+    const h = harness(() => new Promise(() => {}))
+    const old = { ...mine, track: { ...mine.track, trackId: 'old' } }
+    h.session.engineStarted()
+    void h.session.uploadFile(file)
+    await settle()
+    expect(h.view?.upload?.phase).toBe('checking') // 변환 중(아직 올리지 않음)
+    h.state(1, old)
+    await settle()
+    expect(h.http.urls).toHaveBeenCalledWith('room', 'old', expect.anything())
+    expect(h.view?.load.status).toBe('ready')
+  })
+
+  it('다른 곡을 실을 때 내 곡의 바이트를 버리지 않는다', async () => {
+    const h = harness()
+    const old = { ...mine, track: { ...mine.track, trackId: 'old' } }
+    h.session.engineStarted()
+    await h.session.uploadFile(file)
+    h.state(1, old)
+    await settle()
+    expect(h.http.urls).toHaveBeenCalledTimes(1)
+    h.state(2, mine)
+    await settle()
+    expect(h.http.urls).toHaveBeenCalledTimes(1) // mine은 남겨 둔 바이트로
+    expect(h.engine.loadStem).toHaveBeenLastCalledWith('mine', 'mix', new Uint8Array([7, 7]))
   })
 
   it('실패는 문구로 남고 다시 올릴 수 있다. 취소는 조용하다', async () => {
