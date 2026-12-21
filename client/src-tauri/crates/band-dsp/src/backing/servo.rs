@@ -13,7 +13,8 @@
 //! - **장치 공백**: 내 시간축이 직접 잡아 다시 시작하고(세대 +1) 움직인 양(`EarMap::jump_us`)을 알린다. 진짜로 밀린 것이므로
 //!   빨리 돌아온다 — 움직인 양이 4 ms를 넘으면 바로 다시 맞추고, 1~4 ms면 돌아올 때까지 보정 한도를 ±1000ppm(약 1.7센트)으로
 //!   올린다. 보는 것은 **움직인 양**이지 전체 오차가 아니다: 콜백 지터로 세대만 오른 순간에 기준 시계 추정이 마침 4 ms 틀려
-//!   있으면 공백이 없는데도 소리가 끊긴다(#301 재리뷰 M3).
+//!   있으면 공백이 없는데도 소리가 끊긴다(#301 재리뷰 M3). 작은 공백이 이어지면 앞 공백에서 다 돌아오기 전의 것은 더해서 본다
+//!   (E3 — 따로 보면 2 ms 공백 10번이 쌓인 20 ms를 평소 한도로 34초 동안 따라간다).
 //! - **기준 시계 추정의 움직임**: 움직인 양에 들지 않는다. 잡음일 때가 많아 ±300ppm으로 천천히 따르고 20 ms를 넘을 때만 다시 맞춘다.
 //!   여기에 위 값을 쓰면 나쁜 회선에서 무음만 되풀이되고 정렬은 나아지지 않는다.
 //!
@@ -55,7 +56,7 @@ pub struct ServoStep {
     pub err_frames: f64,
     /// PI 보정이 한도에 닿았다.
     pub limited: bool,
-    /// 오차가 20 ms(장치 공백이 사상을 4 ms 넘게 움직인 직후면 4 ms)를 넘었다: 이 블록을 만들지 말고 `p*`로 옮겨 다시 시작한다(`reset`도 부른다).
+    /// 오차가 20 ms(장치 공백이 사상을 4 ms 넘게 움직인 직후면 4 ms — 앞 공백에서 돌아오는 중이면 그때부터 움직인 합으로 본다)를 넘었다: 이 블록을 만들지 말고 `p*`로 옮겨 다시 시작한다(`reset`도 부른다).
     pub resync: bool,
 }
 
@@ -69,6 +70,8 @@ pub struct Servo {
     /// 이어진 다시 시작들이 사상을 움직인 양(µs)과 마지막 것에서 지난 시간(초).
     moved_us: f64,
     moved_ago_s: f64,
+    /// 공백 회복을 시작한 뒤 사상이 움직인 양의 합(µs). 다 돌아오면 다음 공백부터 새로 센다.
+    owed_us: f64,
     /// 공백에서 돌아오는 중이면 남은 시간(초). 0이면 평소.
     recover_s: f64,
 }
@@ -95,9 +98,12 @@ impl Servo {
             if self.moved_ago_s > GAP_JOIN_S {
                 self.moved_us = 0.0;
             }
-            self.moved_us += map.jump_us - jump_us;
+            let moved = map.jump_us - jump_us;
+            self.moved_us += moved;
             self.moved_ago_s = 0.0;
-            gap = self.moved_us.abs() > GAP_RESYNC_US;
+            self.owed_us = if self.recover_s > 0.0 { self.owed_us + moved } else { self.moved_us };
+            // 앞 공백과의 합은 이번 것도 공백일 때만 본다: 돌아오는 중에 지터로 세대만 오른 것(움직임 1 ms 이하)에 끊지 않는다(PR #303 리뷰 M1).
+            gap = self.moved_us.abs() > GAP_RESYNC_US || (self.moved_us.abs() > GAP_MIN_US && self.owed_us.abs() > GAP_RESYNC_US);
             if self.moved_us.abs() > GAP_MIN_US {
                 self.recover_s = GAP_MAX_S;
             }
@@ -267,14 +273,43 @@ mod tests {
             assert!(!step(&mut s, 3_000.0, 1, 3_000.0).resync);
         }
         assert!(step(&mut s, 6_000.0, 2, 6_000.0).resync);
-        // 1초 떨어진 3 ms 둘은 다른 일이다
+        // 1초 떨어진 3 ms 둘: 첫째에서 다 돌아왔으면 다른 일이고, 돌아오는 중이면 더해서 본다(E3)
+        for (between_us, resync) in [(0.0, false), (2_000.0, true)] {
+            let mut s = Servo::new();
+            step(&mut s, 0.0, 0, 0.0);
+            step(&mut s, 3_000.0, 1, 3_000.0);
+            for _ in 0..190 {
+                assert!(!step(&mut s, between_us, 1, 3_000.0).resync);
+            }
+            assert_eq!(step(&mut s, 5_000.0, 2, 6_000.0).resync, resync, "{between_us}");
+        }
+        // 회복하는 중이라도 지터로 세대만 오르면(움직임이 작다) 큰 오차에 끊지 않는다
         let mut s = Servo::new();
         step(&mut s, 0.0, 0, 0.0);
-        step(&mut s, 3_000.0, 1, 3_000.0);
-        for _ in 0..190 {
-            step(&mut s, 3_000.0, 1, 3_000.0);
+        step(&mut s, 2_000.0, 1, 2_000.0);
+        for g in 2..12 {
+            assert!(!step(&mut s, 6_000.0, g, 2_000.0 + (g % 2) as f64 * 500.0).resync, "{g}");
         }
-        assert!(!step(&mut s, 5_000.0, 2, 6_000.0).resync);
+    }
+
+    /// PR #303 리뷰 M1(닫힌 루프): 작은 공백 몇 번 뒤 돌아오는 중이라 합(`owed`)이 4 ms를 넘어 있어도, 기준 시계 추정이 계단으로
+    /// 움직여 오차가 4 ms를 넘은 때 지터로 세대만 오르면(움직임 0) 다시 맞추지 않는다. 합은 이번 것도 공백일 때만 본다.
+    #[test]
+    fn a_generation_bump_while_recovering_from_a_burst_does_not_resync() {
+        // (공백 수, 간격 초, 추정 계단 µs): 리뷰의 두 경우 — 오차 4.6 ms·합 5.7 ms, 오차 5.2 ms·합 7.6 ms
+        for (n, every, step_us) in [(3u32, 1.0, 1_500.0), (5, 1.6, 2_500.0)] {
+            let last = n as f64 * every;
+            let r = run(last + 6.0, |f| {
+                let t = f as f64 / 48_000.0;
+                let gaps = ((t / every).floor() as u32).min(n);
+                let jump_us = gaps as f64 * 1_900.0;
+                let generation = gaps + u32::from(t >= last + 0.6);
+                let a_us = jump_us + if t >= last + 0.5 { step_us } else { 0.0 };
+                EarMap { generation, jump_us, ..map(a_us, 0.0) }
+            });
+            let at = |sec: f64| r[(sec * 48_000.0 / BLOCK_FRAMES as f64) as usize].0;
+            assert!(at(last + 0.6).abs() > GAP_RESYNC_FRAMES, "세대가 오를 때 오차가 4 ms를 넘어야 리뷰의 경우다: {n}");
+        }
     }
 
     /// 서보 한 걸음의 비용(블록마다 한 번).

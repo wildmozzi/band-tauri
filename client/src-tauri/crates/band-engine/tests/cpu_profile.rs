@@ -7,6 +7,7 @@
 //!
 //! 실행(수치는 release 기준이 의미 있다):
 //! `cargo test --release --test cpu_profile -- --ignored --nocapture`
+//! `BAND_CPU_BACKING=1`이면 모든 엔진이 6스템 음원을 재생한 채 잰다(P2-38 — 끔과의 차가 음원 몫).
 //!
 //! 전·후 비교(ADR D6, P1-21b): `BAND_CPU_PIN=pe`(LP-E를 뺀 P+E에 고정 — 반복당 비용) / 비움(고정 없음 — 배치 확률)으로 돌리고,
 //! 구성마다 찍는 `CSV|` 줄(열 이름 `CSVHEAD|`)을 `scripts/cpu-compare.mjs`가 모아 통계를 낸다. 방법: `docs/overhaul/cpu-measure.md`.

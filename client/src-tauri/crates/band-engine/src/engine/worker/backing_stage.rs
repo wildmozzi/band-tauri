@@ -162,6 +162,19 @@ impl BackingSyncProbe {
         self.net.inject_clock_sample(peer, t0_us, t3_us, remote_us)
     }
 
+    /// 피어가 나갔다. 워커는 다음 반복부터 그 시계를 모른다.
+    pub fn remove_peer(&mut self, peer: &str) {
+        self.net.remove_peer(peer);
+        self.net.shared().refresh_copy(&mut self.copy);
+    }
+
+    /// 피어가 새 엔진으로 다시 들어왔다: 시계 추정기가 빈 새 피어로 바꾼다.
+    pub fn reset_peer(&mut self, peer: &str) {
+        self.remove_peer(peer);
+        self.net.add_stopped_peer(peer, 0).expect("시험 피어");
+        self.net.shared().refresh_copy(&mut self.copy);
+    }
+
     /// 워커 반복 한 번(내 시계 `now_us`). `hidden_us` = 보정할 숨은 출력 지연.
     pub fn worker(&mut self, now_us: f64, hidden_us: f64) {
         let t = self.tracker.observe(&self.counters, now_us.max(0.0) as u64, self.buffer, self.out_rate);
