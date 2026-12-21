@@ -462,17 +462,21 @@ fn repeated_joins_land_within_two_ms_every_time() {
 }
 
 /// 작은 공백이 이어져도 쌓이지 않는다: 2 ms 공백 8번(0.5초마다) 뒤 2초 안에 2 ms 안. 따로 보던 때는 10번 뒤 약 34초가 걸렸다(`gap_burst_scan`).
+/// 따르는 쪽과 기준 쪽(`who` 0) 둘 다 본다.
 #[test]
 fn a_burst_of_small_gaps_does_not_pile_up() {
     let (at, n) = (6e6, 8);
     let last = at + (n - 1) as f64 * 0.5e6;
-    let mut sc = room(DEVICES[0], DRIFTS[2], 31.0, 14.0, 1);
-    sc.events.extend(burst(1, at, n, 500.0, 2.0));
-    let o = run(&sc);
-    let back = back_within(&o, last);
-    assert!(back <= 2.0, "마지막 공백 뒤 {back:.2}초");
-    let peak = worst(o.within(at, f64::INFINITY));
-    assert!(peak < 8.0 && o.stats[0].resyncs == 0 && (1..=4).contains(&o.stats[1].resyncs), "최대 {peak:.2} ms, {:?}", o.stats[1]);
+    for who in [1, 0] {
+        let mut sc = room(DEVICES[0], DRIFTS[2], 31.0, 14.0, 1);
+        sc.events.extend(burst(who, at, n, 500.0, 2.0));
+        let o = run(&sc);
+        let back = back_within(&o, last);
+        assert!(back <= 2.0, "{who}: 마지막 공백 뒤 {back:.2}초");
+        let peak = worst(o.within(at, f64::INFINITY));
+        let (other, hit) = (&o.stats[1 - who], &o.stats[who]);
+        assert!(peak < 8.0 && other.resyncs == 0 && (1..=4).contains(&hit.resyncs), "{who}: 최대 {peak:.2} ms, {hit:?}");
+    }
 }
 
 /// 엔진 시계가 10 ms 뛰거나 회선이 한 방향으로만 4 ms 늘어도 어긋남은 그 크기(한 방향이면 절반 — 원리상 볼 수 없다)로 묶이고 다시
