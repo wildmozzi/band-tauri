@@ -14,6 +14,10 @@ import {
   type ResampleQuality,
   type ThreadPolicyConfig,
 } from './engineApi'
+import { DEFAULT_ENGINE_CONFIG, DEFAULT_THREAD_POLICY, JITTER_PROFILE_DEFAULT } from './engineConfigDefaults'
+
+// 기본값은 첫 화면 묶음에도 실리는 작은 조각(engineConfigDefaults)에 있다 — 이 파일은 설정 화면·엔진 시작 때 받는 지연 묶음이다
+export { DEFAULT_ENGINE_CONFIG, DEFAULT_THREAD_POLICY, JITTER_PROFILE_DEFAULT }
 
 export const DRIVER_OPTIONS: { id: DriverKind; label: string; desc: string }[] = [
   { id: 'asio', label: 'ASIO', desc: '오디오 인터페이스 전용 드라이버 (최저 지연)' },
@@ -26,37 +30,12 @@ export const BUFFER_OPTIONS = [32, 64, 128, 256, 512, 1024]
 export const BUFFER_MIN = 32
 export const BUFFER_MAX = 1024
 export const JITTER_MAX_LIMIT_MS = 500
-/** 지터 버퍼 프로필 기본값(균형). 0 = 저지연, 1 = 안정 */
-export const JITTER_PROFILE_DEFAULT = 0.5
 export const OPUS_BITRATE_MIN = 6_000
 export const OPUS_BITRATE_MAX = 510_000
 
 /** Opus 비트레이트: 정수이고 6k..510k일 때만 유효 */
 export function isValidOpusBitrate(v: unknown): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= OPUS_BITRATE_MIN && v <= OPUS_BITRATE_MAX
-}
-
-/**
- * 엔진 스레드 정책 기본값(P1-21 3단계, 사용자 결정 2026-11-21): 절전 끄기(HighQoS) 켬, P 코어 묶기 끔.
- * 엔진(`ThreadPolicyConfig::default()`)과 같은 값이다. 저장값이 없는 PC·옛 설정이 이 값으로 시작한다.
- */
-export const DEFAULT_THREAD_POLICY: Readonly<ThreadPolicyConfig> = Object.freeze({ highQos: true, preferPCores: false })
-
-export const DEFAULT_ENGINE_CONFIG: EngineConfig = {
-  inputDriver: 'wasapiShared',
-  outputDriver: 'wasapiShared',
-  inputDevice: null,
-  outputDevice: null,
-  bufferSize: 128,
-  frameMs: 5,
-  codec: 'opus',
-  channels: 1,
-  inputChannels: [0],
-  jitterMinMs: 0,
-  jitterMaxMs: 80,
-  jitterProfile: JITTER_PROFILE_DEFAULT,
-  resampleQuality: 'auto',
-  threadPolicy: { ...DEFAULT_THREAD_POLICY },
 }
 
 /** 리샘플러 품질 선택지(P2-17e, 오디오 설정 "리샘플러 품질") */
