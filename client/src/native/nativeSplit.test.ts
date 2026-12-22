@@ -17,12 +17,13 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   mixBridge: ['native/nativeRuntime.ts'],
   sessionLogic: ['native/performSession.ts'],
   // 데스크톱 연주 중에만 나오는 문구(#263 리뷰 M-1) — 첫 화면 모듈이 값으로 import하면 웹 첫 묶음에 다시 실린다
-  performMessages: ['native/performSession.ts'],
+  performMessages: ['native/performSession.ts', 'native/deviceRecovery.ts'],
   // 음원 함께 재생(P2-38): 엔진 커맨드·내려받기·파일 변환·오류 문구. 서버 호출(backingApi)은 RoomProvider가 동적 import한다
   backingSession: ['native/performSession.ts'],
   // 연주 세션의 하위 객체(#308 H1): 세션만 값으로 import한다
   performRelay: ['native/performSession.ts'],
   peerConnector: ['native/performSession.ts'],
+  deviceRecovery: ['native/performSession.ts'],
   performErrorText: ['native/performSession.ts', 'native/performRelay.ts', 'native/peerConnector.ts'],
   backingEngine: ['native/nativeRuntime.ts', 'native/backingConvert.ts'],
   backingConvert: ['native/backingSession.ts'],
