@@ -493,23 +493,199 @@ fn median(mut v: Vec<f32>) -> f32 {
     if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 }
 }
 
-/// 켬/끔 판정(`tests/record.rs` `judge`와 같은 규칙 — 그 규칙의 결정적 검사는 거기 있다): 붙은 쌍의 버퍼 지연 차이 중앙값이
-/// 반 프레임(최소 1 ms) 안, xrun·은닉이 생긴 창 수가 끔 쪽보다 2개 넘게 많지 않음.
-fn judge(frame_ms: f32, off: &[Window], on: &[Window]) -> Result<(), String> {
+/// xrun·은닉이 생긴 창 수: 첫 판에서 켬 쪽이 끔 쪽보다 이만큼까지 많으면 그대로 통과, 넘으면 더 재 본다([`Verdict::More`]).
+/// 예전(#303까지)에는 2를 넘으면 실패였다. 오판율은 합친 판이 맡으므로 1로 낮춰 약한 회귀를 더 많이 다시 재게 했다(#305 리뷰 M1).
+const BAD_WINDOW_SLACK: usize = 1;
+/// 첫 판에서 바로 실패로 볼 부호 검정 유의수준(쌍이 7개 이상일 때만 닿는다). 합친 판에서 첫 판에 걸리지 않았던 지표에도 쓴다.
+const ALPHA_FIRST: f64 = 0.01;
+/// 합친 판에서 첫 판에 걸렸던 지표의 유의수준.
+const ALPHA_EXTENDED: f64 = 0.05;
+
+type Count = fn(&Window) -> u64;
+const COUNTS: [(&str, Count); 2] = [("xrun", |w| w.xruns), ("은닉", |w| w.concealed)];
+
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    Pass,
+    Fail(String),
+    /// 생긴 창 수 여유를 넘었지만 배경 xrun으로도 설명되는 정도 — 같은 수의 쌍을 더 재서 합친 판으로 다시 판정한다.
+    /// 걸린 지표 이름과 까닭
+    More(Vec<&'static str>, String),
+}
+
+/// X ~ Bin(n, 1/2)일 때 P(X ≥ k).
+fn binom_tail_half(k: usize, n: usize) -> f64 {
+    let mut c = 1.0f64; // C(n, 0)
+    let mut sum = 0.0;
+    for i in 0..=n {
+        if i >= k {
+            sum += c;
+        }
+        c = c * (n - i) as f64 / (i + 1) as f64;
+    }
+    sum / 2f64.powi(n as i32)
+}
+
+/// 켬/끔 판정(#303 리뷰 L4, #305 리뷰 M1·L1). `off[i]`·`on[i]`는 붙어 있는 쌍이다. `flagged`가 None이면 첫 판, Some이면 합친 판
+/// (첫 판에서 [`Verdict::More`]가 된 지표 목록).
+/// - 버퍼 지연: 쌍 차이 중앙값이 반 프레임(최소 1 ms) 안(`tests/record.rs` `judge`와 같은 규칙). 두 판 모두 넘으면 바로 실패.
+/// - xrun·은닉, 첫 판: 생긴 창 수가 끔 쪽보다 [`BAD_WINDOW_SLACK`]개 넘게 많지 않으면 통과. 넘으면 짝이 어긋난 쌍(켬만 생김 /
+///   끔만 생김)의 정확 부호 검정(McNemar)이 [`ALPHA_FIRST`]보다 작을 때만 바로 실패하고, 아니면 [`Verdict::More`]. 고정 여유만으로
+///   실패시키던 예전 규칙(+2)은 배경 xrun 비율을 몰라, 배경이 창의 30%쯤인 판에서 음원과 무관하게 6쌍 5.5%·8쌍 8%·배경 50%면
+///   10%가 실패했다(PR #303 BAAB 씨앗 12: 끔 1/8 → 켬 4/8, 합계는 끔 8 · 켬 6).
+/// - 합친 판(같은 수의 쌍을 더 잰 뒤): 첫 판에 걸린 지표는 부호 검정이 [`ALPHA_EXTENDED`]보다 작으면 실패. 걸리지 않았던 지표는
+///   첫 판과 같은 [`ALPHA_FIRST`]로만 본다(다른 지표 때문에 다시 잰 것을 그 지표의 문턱을 낮추는 데 쓰지 않는다).
+///
+/// 오판율·검출력(몬테카를로 4만 회 — 창마다 배경 xrun 확률 pb가 켬·끔에 같고, 회귀는 켬 창에 확률 q로 xrun을 더함. 숫자는
+/// "예전 → 이 규칙"): 무관(q 0)에서 6쌍 pb 0.3 0.055 → 0.013, 8쌍 pb 0.3 0.084 → 0.016, 8쌍 pb 0.5 0.104 → 0.019 — **약 1~2%**다.
+/// 첫 판이 이미 켬 쪽으로 기운 표본을 골라 오고 합친 판이 그 자료를 다시 쓰므로 `P(재측정) × 0.05`보다 크다. 다시 재는 비율은
+/// 6쌍 pb 0.3에서 17%. 회귀 검출: 강한 회귀(8쌍 pb 0 q 0.5)는 0.854 → 0.939로 오히려 늘고, 배경이 많은 약한 회귀는 준다
+/// (8쌍 pb 0.3 q 0.3 0.344 → 0.177, 6쌍 0.231 → 0.121, q 0.5는 8쌍 0.573 → 0.449). 여유를 2로 두면 오판율은 0.8~1.6%로 조금 낮지만
+/// 약한 회귀가 더 준다(8쌍 pb 0.3 q 0.3 0.144). 약한 회귀는 짧은 판으로는 잘 못 잡으니 긴 판(`BAND_BACKING_PAIRS`·`_WINDOW_MS`)으로 본다.
+fn judge(frame_ms: f32, off: &[Window], on: &[Window], flagged: Option<&[&str]>) -> Verdict {
+    assert_eq!(off.len(), on.len(), "ABBA 쌍");
     let tol = (frame_ms / 2.0).max(1.0);
     let d = median(off.iter().zip(on).map(|(f, n)| n.buf_ms - f.buf_ms).collect());
     if d.abs() > tol {
-        return Err(format!("버퍼 지연 변화(쌍 차이 중앙값) {d:+.2}ms > 허용 {tol:.2}ms"));
+        return Verdict::Fail(format!("버퍼 지연 변화(쌍 차이 중앙값) {d:+.2}ms > 허용 {tol:.2}ms"));
     }
-    type Count = fn(&Window) -> u64;
-    let checks: [(&str, Count); 2] = [("xrun", |w| w.xruns), ("은닉", |w| w.concealed)];
-    for (what, f) in checks {
+    let (mut more, mut why) = (Vec::new(), Vec::new());
+    for (what, f) in COUNTS {
         let bad = |ws: &[Window]| ws.iter().filter(|w| f(w) > 0).count();
-        if bad(on) > bad(off) + 2 {
-            return Err(format!("{what} 생긴 창 증가: 끔 {}/{} → 켬 {}/{}", bad(off), off.len(), bad(on), on.len()));
+        let (b_off, b_on) = (bad(off), bad(on));
+        let up = off.iter().zip(on).filter(|(o, n)| f(n) > 0 && f(o) == 0).count();
+        let down = off.iter().zip(on).filter(|(o, n)| f(o) > 0 && f(n) == 0).count();
+        let p = binom_tail_half(up, up + down);
+        let msg = format!("{what} 생긴 창: 끔 {b_off}/{} → 켬 {b_on}/{} (켬만 {up}쌍 · 끔만 {down}쌍, 부호 검정 p={p:.3})", off.len(), on.len());
+        match flagged {
+            Some(fl) => {
+                let alpha = if fl.contains(&what) { ALPHA_EXTENDED } else { ALPHA_FIRST };
+                if p < alpha {
+                    return Verdict::Fail(format!("{msg} < {alpha}(더 잰 판)"));
+                }
+            }
+            None if b_on > b_off + BAD_WINDOW_SLACK => {
+                if p < ALPHA_FIRST {
+                    return Verdict::Fail(format!("{msg} < {ALPHA_FIRST}"));
+                }
+                more.push(what);
+                why.push(msg);
+            }
+            None => {}
         }
     }
-    Ok(())
+    if more.is_empty() { Verdict::Pass } else { Verdict::More(more, why.join("; ")) }
+}
+
+/// 첫 판 → (필요하면) 같은 수의 쌍을 더 재서 합친 판. `measure(시작 쌍 번호, 쌍 수, off, on)`가 창을 덧붙인다 — 두 번째 판은
+/// 쌍 번호 n부터라 ABBA/BAAB 차례가 이어진다.
+fn judge_with_retry(what: &str, frame_ms: f32, n: usize, off: &mut Vec<Window>, on: &mut Vec<Window>, mut measure: impl FnMut(usize, usize, &mut Vec<Window>, &mut Vec<Window>)) -> Result<(), String> {
+    measure(0, n, off, on);
+    match judge(frame_ms, off, on, None) {
+        Verdict::Pass => Ok(()),
+        Verdict::Fail(e) => Err(e),
+        Verdict::More(flagged, why) => {
+            println!("{what}: 첫 판 여유 초과({why}) — {n}쌍을 더 재서 합친 판으로 다시 판정");
+            measure(n, n, off, on);
+            match judge(frame_ms, off, on, Some(&flagged)) {
+                Verdict::Pass => Ok(()),
+                Verdict::Fail(e) => Err(e),
+                Verdict::More(..) => unreachable!("합친 판은 More를 내지 않는다"),
+            }
+        }
+    }
+}
+
+fn win(buf_ms: f32, concealed: u64, xruns: u64) -> Window {
+    Window { buf_ms, concealed, xruns, produced: 800 }
+}
+
+fn xr(xruns: &[u64]) -> Vec<Window> {
+    xruns.iter().map(|&x| win(6.0, 0, x)).collect()
+}
+
+/// 판정 규칙의 결정적 검사(#303 리뷰 L4, #305 리뷰 M1·L1): 배경 xrun으로 첫 판 여유를 넘긴 회는 더 잰 판에서 통과하고, 음원이 정말 xrun·은닉·
+/// 지연을 늘리는 경우는 첫 판이든 합친 판이든 실패한다.
+#[test]
+fn judge_retries_background_noise_but_keeps_catching_regressions() {
+    assert!((binom_tail_half(0, 0) - 1.0).abs() < 1e-12);
+    assert!((binom_tail_half(4, 4) - 1.0 / 16.0).abs() < 1e-12);
+    assert!((binom_tail_half(4, 5) - 6.0 / 32.0).abs() < 1e-12);
+
+    // PR #303 BAAB 씨앗 12(128): 끔 1/8(한 창에 8회 몰림) → 켬 4/8(합 6). 첫 판은 여유 초과지만 실패가 아니다
+    let off1 = xr(&[0, 0, 0, 0, 8, 0, 0, 0]);
+    let on1 = xr(&[1, 0, 2, 0, 0, 1, 0, 2]);
+    assert!(matches!(judge(2.5, &off1, &on1, None), Verdict::More(f, m) if f == ["xrun"] && m.contains("xrun")));
+    // 더 잰 8쌍은 같은 배경(양쪽에 비슷하게 흩어짐) — 합친 판은 통과
+    let (mut off, mut on) = (off1.clone(), on1.clone());
+    off.extend(xr(&[0, 1, 0, 0, 0, 2, 0, 1]));
+    on.extend(xr(&[0, 0, 1, 0, 0, 0, 1, 0]));
+    assert_eq!(judge(2.5, &off, &on, Some(&["xrun"])), Verdict::Pass);
+    // 다른 세 회의 창 수(끔 4·2·3 / 켬 2·2·3)처럼 여유 안이면 첫 판에서 끝난다
+    assert_eq!(judge(2.5, &xr(&[1, 0, 1, 0, 1, 0, 1, 0]), &xr(&[0, 1, 0, 0, 0, 1, 0, 0]), None), Verdict::Pass);
+    // 한 창 몰림(러너 한 번 끊김)은 첫 판에서 통과
+    let quiet = xr(&[0; 6]);
+    assert_eq!(judge(2.5, &quiet, &xr(&[3, 0, 0, 0, 0, 0]), None), Verdict::Pass);
+    // 여유 1: 끔 0 → 켬 2창이면 더 재 본다(예전 여유 2에서는 통과)
+    assert!(matches!(judge(2.5, &quiet, &xr(&[1, 0, 1, 0, 0, 0]), None), Verdict::More(..)));
+
+    // 회귀: 켬 창 대부분(4/6)에서 xrun. 6쌍으로는 부호 검정이 0.01에 닿지 않아 More, 더 잰 6쌍에서도 이어지면 실패
+    let reg = xr(&[1, 2, 1, 0, 1, 0]);
+    assert!(matches!(judge(2.5, &quiet, &reg, None), Verdict::More(..)));
+    let (mut off, mut on) = (quiet.clone(), reg.clone());
+    off.extend(xr(&[0, 0, 0, 1, 0, 0]));
+    on.extend(xr(&[1, 0, 1, 1, 2, 0]));
+    assert!(matches!(judge(2.5, &off, &on, Some(&["xrun"])), Verdict::Fail(m) if m.contains("xrun")));
+    // 쌍이 많으면(긴 판 10쌍) 첫 판에서 바로 실패
+    assert!(matches!(judge(2.5, &xr(&[0; 10]), &xr(&[1, 1, 2, 1, 1, 0, 1, 1, 1, 0]), None), Verdict::Fail(_)));
+    // 은닉도 같은 규칙
+    let cc: Vec<_> = [1, 2, 0, 1, 3, 0, 1, 1, 0, 2, 1, 0].iter().map(|&c| win(6.0, c, 0)).collect();
+    assert!(matches!(judge(2.5, &xr(&[0; 12]), &cc, Some(&["은닉"])), Verdict::Fail(m) if m.contains("은닉")));
+    // L1: 합친 판에서 첫 판에 걸리지 않았던 지표는 0.01로만 본다 — 켬만 5쌍(p = 1/32)인 은닉은 xrun 때문에 다시 잰 판이면 통과,
+    // 은닉 때문에 다시 잰 판이면 실패
+    let mild: Vec<_> = [1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0].iter().map(|&c| win(6.0, c, 0)).collect();
+    assert_eq!(judge(2.5, &xr(&[0; 12]), &mild, Some(&["xrun"])), Verdict::Pass);
+    assert!(matches!(judge(2.5, &xr(&[0; 12]), &mild, Some(&["은닉"])), Verdict::Fail(m) if m.contains("은닉")));
+    // 걸리지 않았던 지표도 0.01보다 작으면 실패(cc: 켬만 8쌍, p = 1/256)
+    assert!(matches!(judge(2.5, &xr(&[0; 12]), &cc, Some(&["xrun"])), Verdict::Fail(m) if m.contains("은닉")));
+    // 버퍼 지연이 한 프레임 늘면 첫 판에서 바로 실패
+    for frame_ms in [2.5f32, 5.0] {
+        let worse: Vec<_> = quiet.iter().map(|w| win(w.buf_ms + frame_ms, 0, 0)).collect();
+        assert!(matches!(judge(frame_ms, &quiet, &worse, None), Verdict::Fail(m) if m.contains("버퍼 지연")), "{frame_ms}");
+    }
+}
+
+/// `judge_with_retry`의 이음(#305 리뷰 L2): 미리 정한 판을 덧붙이는 가짜 `measure`로 네 경로를 고정한다 — 첫 판 통과·첫 판 실패는
+/// 다시 재지 않고, More면 두 번째 판을 쌍 번호 n부터 같은 n쌍 재며, 합친 판의 결과(통과·실패)를 그대로 낸다.
+#[test]
+fn judge_with_retry_measures_again_only_after_more() {
+    fn run(batches: &[(Vec<Window>, Vec<Window>)]) -> (Result<(), String>, Vec<(usize, usize)>, usize) {
+        let (mut off, mut on, mut calls) = (Vec::new(), Vec::new(), Vec::new());
+        let n = batches[0].0.len();
+        let r = judge_with_retry("시험", 2.5, n, &mut off, &mut on, |from, k, off, on| {
+            let (o, x) = &batches[calls.len()];
+            calls.push((from, k));
+            off.extend_from_slice(o);
+            on.extend_from_slice(x);
+        });
+        (r, calls, off.len())
+    }
+    let quiet = xr(&[0; 6]);
+    // 첫 판 통과: 한 번만 잰다
+    let (r, calls, len) = run(&[(quiet.clone(), xr(&[1, 0, 0, 0, 0, 0]))]);
+    assert_eq!((r, calls, len), (Ok(()), vec![(0, 6)], 6));
+    // 첫 판 실패(버퍼 지연): 다시 재지 않는다
+    let worse: Vec<_> = quiet.iter().map(|w| win(w.buf_ms + 2.5, 0, 0)).collect();
+    let (r, calls, _) = run(&[(quiet.clone(), worse)]);
+    assert!(r.unwrap_err().contains("버퍼 지연"));
+    assert_eq!(calls, vec![(0, 6)]);
+    // More → 합친 판 통과: 두 번째 판은 쌍 6부터 6쌍
+    let (r, calls, len) = run(&[(quiet.clone(), xr(&[1, 0, 1, 0, 1, 0])), (xr(&[1, 0, 1, 0, 0, 0]), xr(&[0, 0, 0, 1, 0, 0]))]);
+    assert_eq!((r, calls, len), (Ok(()), vec![(0, 6), (6, 6)], 12));
+    // More → 합친 판 실패
+    let (r, calls, _) = run(&[(quiet.clone(), xr(&[1, 2, 1, 0, 1, 0])), (xr(&[0, 0, 0, 1, 0, 0]), xr(&[1, 0, 1, 1, 2, 0]))]);
+    assert!(r.unwrap_err().contains("더 잰 판"));
+    assert_eq!(calls, vec![(0, 6), (6, 6)]);
 }
 
 fn line(ws: &[Window]) -> String {
@@ -580,7 +756,7 @@ fn backing_playback_does_not_change_buffer_concealment_or_xruns() {
         load(&b, "song", &stems, frames as u64);
         let (mut off, mut on) = (Vec::new(), Vec::new());
         let (mut cpu, mut sync_err) = (Vec::new(), Vec::new());
-        for i in 0..pairs {
+        let measure = |from: usize, n: usize, off: &mut Vec<Window>, on: &mut Vec<Window>| for i in from..from + n {
             for playing in if (i + flip).is_multiple_of(2) { [false, true] } else { [true, false] } {
                 // 끔·켬 창 모두 앞 창이 끝난 뒤 같은 시간(1.5초 — 시작 여유 1초 + 앞서 채우기)을 두고 잰다(#301 리뷰 L4)
                 let settled = Instant::now() + Duration::from_millis(1500);
@@ -603,7 +779,9 @@ fn backing_playback_does_not_change_buffer_concealment_or_xruns() {
                 let pos = st.backing.unwrap().play_pos_frames;
                 b.set_backing_transport("song", &transport(false, pos)).unwrap();
             }
-        }
+        };
+        let verdict = judge_with_retry(&format!("BACKING buf {buf}"), frame_ms, pairs, &mut off, &mut on, measure);
+        let pairs = off.len();
         let st = b.stats();
         let bs = st.backing.clone().unwrap();
         println!(
@@ -621,7 +799,7 @@ fn backing_playback_does_not_change_buffer_concealment_or_xruns() {
         );
         drop(b);
         drop(a);
-        if let Err(e) = judge(frame_ms, &off, &on) {
+        if let Err(e) = verdict {
             panic!("buf {buf} / {frame_ms}ms (seed {seed}): 음원 재생 중 {e}");
         }
     }
@@ -640,7 +818,7 @@ fn encoding_does_not_change_buffer_concealment_or_xruns() {
         let b = Arc::new(b);
         let (mut off, mut on) = (Vec::new(), Vec::new());
         let (mut encoded_s, mut wall_s) = (0.0f64, 0.0f64);
-        for i in 0..pairs {
+        let measure = |from: usize, n: usize, off: &mut Vec<Window>, on: &mut Vec<Window>| for i in from..from + n {
             for encoding in if i % 2 == 0 { [false, true] } else { [true, false] } {
                 if !encoding {
                     off.push(window(&b, window_ms));
@@ -669,7 +847,9 @@ fn encoding_does_not_change_buffer_concealment_or_xruns() {
                 encoded_s += s;
                 wall_s += w;
             }
-        }
+        };
+        let verdict = judge_with_retry(&format!("ENCODE buf {buf}"), frame_ms, pairs, &mut off, &mut on, measure);
+        let pairs = off.len();
         let est = b.stats().est_latency_ms;
         println!(
             "ENCODE buf {buf} / {frame_ms}ms (estLatency {est:.2}ms, seed {seed}, {pairs}쌍 × {window_ms}ms ABBA): 끔 {} | 켬 {} | 인코딩 {encoded_s:.0}초 분량 / {wall_s:.1}초 (실시간의 {:.0}배)",
@@ -679,7 +859,7 @@ fn encoding_does_not_change_buffer_concealment_or_xruns() {
         );
         drop(b);
         drop(a);
-        if let Err(e) = judge(frame_ms, &off, &on) {
+        if let Err(e) = verdict {
             panic!("buf {buf} / {frame_ms}ms (seed {seed}): 인코딩 중 {e}");
         }
     }

@@ -25,6 +25,8 @@ const LAZY_ENTRIES = {
   rooms: ['./form/index.ts'],
   payment: ['./account/index.ts'],
 }
+// native 밖에서 engineApi를 동적 import하는 식(no-restricted-syntax 선택자 조각)
+const ENGINE_API_IMPORT = 'ImportExpression[source.value=/native\\/engineApi$/]'
 const boundaryZones = [
   // ① 기능 내부 파일은 그 기능 안에서만. 밖(다른 기능·app·native·shared)에서는 index.ts로만
   ...FEATURES.flatMap((name) => [
@@ -156,6 +158,50 @@ export default defineConfig([
       'import-x/no-restricted-paths': ['error', { zones: boundaryZones }],
       // ⑤ 순환 금지(기능 간 index 순환 포함). 외부 패키지는 보지 않는다
       'import-x/no-cycle': ['error', { ignoreExternal: true }],
+    },
+  },
+  {
+    // 엔진 커맨드는 native/* 래퍼로만 부른다(#302 리뷰 Low-3). `contract_tests.rs`가 native 소스에서 커맨드 이름을 찾아
+    // Rust 쪽과 대조하고, 지연 묶음 경계도 native 래퍼 단위다 — 기능 쪽에서 `invoke`를 직접 부르면 둘 다 빠져나간다.
+    files: ['src/**/*.ts', 'src/**/*.tsx'],
+    ignores: ['src/native/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: '@tauri-apps/api/core', importNames: ['invoke'], message: 'Tauri invoke는 native/* 래퍼 안에서만 쓴다.' },
+          ],
+          patterns: [
+            {
+              group: ['**/native/engineApi'],
+              importNames: ['invoke'],
+              message: 'engineApi.invoke는 native/* 래퍼 안에서만 쓴다. 필요한 커맨드는 native에 래퍼 함수를 더해 부른다.',
+            },
+          ],
+        },
+      ],
+      // 동적 import()는 no-restricted-imports가 보지 않는다(#305 리뷰 L3). Tauri core는 통째로, engineApi는 invoke를 꺼내는 꼴만 막는다
+      // (engineApi의 다른 이름을 지연 import하는 것은 허용)
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'ImportExpression[source.value=/^@tauri-apps\\/api\\/core$/]',
+          message: 'Tauri core는 native/* 래퍼 안에서만 import한다(동적 import 포함).',
+        },
+        {
+          selector: `MemberExpression[property.name='invoke'] > AwaitExpression.object > ${ENGINE_API_IMPORT}`,
+          message: 'engineApi.invoke는 native/* 래퍼 안에서만 쓴다(동적 import 포함).',
+        },
+        {
+          selector: `VariableDeclarator:has(ObjectPattern > Property[key.name='invoke']) > AwaitExpression.init > ${ENGINE_API_IMPORT}`,
+          message: 'engineApi.invoke는 native/* 래퍼 안에서만 쓴다(동적 import 포함).',
+        },
+        {
+          selector: `CallExpression[callee.property.name='then'] > MemberExpression.callee > ${ENGINE_API_IMPORT}.object`,
+          message: 'engineApi를 동적 import해 .then으로 받지 않는다(invoke 검사를 비켜 간다). await import(...)로 필요한 이름만 꺼낸다.',
+        },
+      ],
     },
   },
 ])

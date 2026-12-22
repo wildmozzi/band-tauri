@@ -586,6 +586,7 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
 | `engine_cancel_measure` | — | `null` — 진행 중인 측정 취소(진행 중인 측정 커맨드는 "취소" 에러로 끝난다) |
 | `diag_export` | — | `string | null` — 진단 내보내기(P2-5). Rust 쪽 저장 대화상자(zip 필터)를 열고 고른 경로에 진단 zip을 쓴 뒤 그 경로를 돌려준다. 취소하면 `null`. 경로는 프론트가 넘기지 않는다(임의 경로 쓰기 방지). 대화상자는 호출한 창에 모달로 붙고, 진행 중에 다시 부르면 "이미 진단을 내보내는 중입니다" 에러 |
 
+- 음원 커맨드의 `{ base64 }` 본문 한도(`load_stem` 24 MB, `encode_push` 조각 상한)는 **디코드 전, IPC 수신 뒤**에 건다(#302 리뷰 Low-2): postMessage 경로에서는 Tauri가 JSON 본문 전체(크기의 약 4/3)를 먼저 `serde_json::Value`로 만든 뒤 커맨드가 길이를 본다. 그래서 한도가 막는 것은 디코드한 사본뿐이고, 한도를 넘는 본문도 거부되기 전에 그만큼 메모리를 잠깐 쓴다. 보내는 쪽이 앱 자신의 웹뷰라 DoS 위험은 낮다고 보고 받아들인다(raw 경로도 본문을 다 받은 뒤 검사하는 같은 구조).
 - 레벨 값(`inputLevel`, `outputLevel`, `PeerStats.level`)은 0..1 선형 RMS.
 - `PeerStats.targetMs` = 지터 버퍼 목표 깊이(1.2절 최종 목표). `bufferMs`가 이 값을 따라간다. `concealPct` = 최근 5초 은닉 프레임 / 생산 프레임(%, 손실 + 늦은 패킷 + 언더런, GOAL 2절 지표). `corrTimePct` = 최근 5초 중 깊이 보정(샘플 버림·삽입) 모드였던 패킷 비율(%), `maxCorrCents` = 재생 시작 이후 보정의 최대 국소 피치 편차(센트, 상한 약 4.3).
 - `engine_subscribe_mix` 채널은 JSON 배열이 아닌 **raw 바이트**(`tauri::ipc::InvokeResponseBody::Raw`, f32 LE 인터리브)로 보낸다.
