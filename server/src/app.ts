@@ -1,7 +1,7 @@
 import express from 'express'
 import cors from 'cors'
 import helmet from 'helmet'
-import { createMusicRouter } from './routes/music'
+import { createMusicRouter, type MusicRouteOptions } from './routes/music'
 import { createPaymentRouter } from './routes/payment'
 import type { SubscriptionService } from './services/subscriptionService'
 import { createRoomsRouter } from './routes/rooms'
@@ -25,6 +25,7 @@ import { createPostRepository, type PostRepository } from './repositories/postRe
 import { createOpsRouter } from './routes/ops'
 import { createBackingTracksRouter, type BackingTrackRouteOptions } from './routes/backingTracks'
 import type { BackingTrackService } from './services/backingTrackService'
+import { getDefaultStemSeparationService, type StemSeparationService } from './services/stemSeparationService'
 import type { ActivityCounts } from './signaling/registry'
 
 export interface AppOptions {
@@ -56,6 +57,10 @@ export interface AppOptions {
   backingTracks?: BackingTrackService | null
   /** 합주실 음원 경로 제한(테스트 주입) */
   backingTrackLimits?: Omit<BackingTrackRouteOptions, 'rateLimits'>
+  /** 음원분리 기록 저장·조회·삭제 (테스트에서 메모리 저장소 주입). 기본: Supabase */
+  stemSeparation?: StemSeparationService
+  /** 음원 분리 함수 (테스트에서 가짜 주입). 기본: DEMUCS_PROVIDER의 provider */
+  separateStems?: MusicRouteOptions['separate']
   /** 운영 경로가 읽는 환경변수(OPS_TOKEN) — 테스트 주입. 기본: process.env */
   opsEnv?: Record<string, string | undefined>
   /** 테스트에서만 false (한 IP에서 많은 요청을 보낸다). 기본: 켬 */
@@ -101,7 +106,10 @@ export function createApp(options: AppOptions = {}) {
   // API 라우트
   const limit = options.rateLimits === false ? passthrough : null
   app.use('/api', limit ?? apiLimiter)
-  app.use('/api/music', createMusicRouter({ rateLimits: options.rateLimits }))
+  app.use('/api/music', createMusicRouter(
+    options.stemSeparation ?? getDefaultStemSeparationService(),
+    { rateLimits: options.rateLimits, separate: options.separateStems },
+  ))
   app.use('/api/payment', limit ?? paymentLimiter, createPaymentRouter(options.subscriptionService, options.paymentOrderService))
   // 합주실 음원은 방 API보다 먼저 건다(자기 제한·인증을 쓴다). 여기서 맞지 않는 경로는 아래 방 API로 넘어간다
   app.use('/api/rooms', createBackingTracksRouter(options.backingTracks ?? null, { rateLimits: options.rateLimits, ...options.backingTrackLimits }))
