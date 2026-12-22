@@ -4,6 +4,7 @@ import * as path from 'path'
 import * as fs from 'fs'
 import { v4 as uuidv4 } from 'uuid'
 import { requireAuth, getUserIdFromRequest } from '../lib/auth'
+import { passthrough } from '../lib/http'
 import { uploadLimiter } from '../lib/rateLimits'
 import {
   UPLOAD_DIR,
@@ -102,7 +103,7 @@ const upload = multer({
  * POST /api/music/upload-score
  * 악보 파일 업로드 및 처리
  */
-router.post('/upload-score', uploadLimiter, requireAuth, upload.single('file'), async (req: Request, res: Response) => {
+router.post('/upload-score', requireAuth, upload.single('file'), async (req: Request, res: Response) => {
   let uploadedFilePath: string | null = null
   const userId = res.locals.userId as string
 
@@ -320,7 +321,7 @@ router.delete('/file/:filename', requireAuth, (req: Request, res: Response) => {
  * POST /api/music/separate-stems
  * MP3 파일을 세션별로 분리 (vocals, drums, bass, other 등)
  */
-router.post('/separate-stems', uploadLimiter, requireAuth, upload.single('file'), async (req: Request, res: Response) => {
+router.post('/separate-stems', requireAuth, upload.single('file'), async (req: Request, res: Response) => {
   try {
     if (!req.file) {
       return res.status(400).json({
@@ -490,4 +491,14 @@ router.delete('/stem-separation/:id', async (req: Request, res: Response) => {
   }
 })
 
-export default router
+/**
+ * /api/music 라우터. 올리기 두 경로(악보·음원 분리)는 requireAuth보다 먼저 IP 제한(uploadLimiter)을 거친다.
+ * rateLimits: false면 그 제한을 끈다 — 예전엔 이 옵션을 무시해 테스트에서 끌 수 없었다(#307 4번).
+ * 라우트 본문은 아직 모듈 전역 router에 있다(팩토리 정리는 6번).
+ */
+export function createMusicRouter(opts: { rateLimits?: boolean } = {}) {
+  const outer = express.Router()
+  outer.post(['/upload-score', '/separate-stems'], opts.rateLimits === false ? passthrough : uploadLimiter)
+  outer.use(router)
+  return outer
+}

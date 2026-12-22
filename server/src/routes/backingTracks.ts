@@ -4,15 +4,13 @@ import { mkdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express'
-import { rateLimit } from 'express-rate-limit'
 import multer from 'multer'
 import { z } from 'zod'
 import { requireAuth } from '../lib/auth'
 import { BACKING_MAX_UPLOAD_BYTES } from '../lib/backingOgg'
+import { limiter, passthrough, sendServiceError } from '../lib/http'
 import { uploadLimiter } from '../lib/rateLimits'
-import { RepositoryError, StoreUnavailableError } from '../repositories/errors'
 import type { BackingTrackService } from '../services/backingTrackService'
-import { ServiceError } from '../services/errors'
 
 /**
  * 합주실 음원 API (P2-38 S1) — HTTP 입출력과 입력 검증만. 설계: docs/overhaul/backing-track-design.md 1.2절.
@@ -52,18 +50,13 @@ export interface BackingTrackRouteOptions {
 const UPLOAD_TOTAL_TIMEOUT_MS = 120_000
 const UPLOAD_IDLE_TIMEOUT_MS = 15_000
 
-const pass: RequestHandler = (_req, _res, next) => next()
 const limitMessage = { success: false, code: 'backing-rate-limited', error: '요청이 너무 많습니다. 잠시 후 다시 시도해주세요.' }
 
+const unavailableBody = { success: false, code: 'backing-unavailable', error: '음원 기능을 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.' }
+
 function sendError(res: Response, error: unknown, what: string) {
-  if (error instanceof ServiceError) {
-    res.status(error.status).json(error.body)
-    return
-  }
-  if (error instanceof StoreUnavailableError || error instanceof RepositoryError) {
-    res.status(503).json({ success: false, code: 'backing-unavailable', error: '음원 기능을 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.' })
-    return
-  }
+  // 음원만 RepositoryError(일시 DB 오류)도 503 — 다른 라우트는 500(#307 4번, 통일은 따로 정한다)
+  if (sendServiceError(res, error, unavailableBody, { repositoryErrorUnavailable: true })) return
   console.error(`[BACKING] ${what} failed:`, error instanceof Error ? error.message : error)
   res.status(500).json({ success: false, code: 'backing-failed', error: '음원을 처리하지 못했습니다.' })
 }
@@ -79,18 +72,15 @@ export function createBackingTracksRouter(service: BackingTrackService | null, o
   const maxBytes = opts.maxUploadBytes ?? BACKING_MAX_UPLOAD_BYTES
 
   // 고르기·URL 받기: IP당 분당 60회(연주자마다 곡이 바뀔 때 한 번 + 만료 재요청). 올리기는 기존 uploadLimiter(IP당 분당 10회)
-  const ipLimit = limitsOn ? rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false, message: limitMessage }) : pass
-  const uploadIpLimit = limitsOn ? uploadLimiter : pass
-  const uploadUserLimit = limitsOn || opts.uploadsPerUserPerHour !== undefined
-    ? rateLimit({
-      windowMs: 60 * 60_000,
-      limit: opts.uploadsPerUserPerHour ?? 10,
-      standardHeaders: 'draft-7',
-      legacyHeaders: false,
-      message: { ...limitMessage, error: '곡을 너무 자주 올리고 있습니다. 잠시 후 다시 시도해주세요.' },
-      keyGenerator: (_req, res) => `backing-upload:${String(res.locals.userId)}`,
-    })
-    : pass
+  const ipLimit = limiter({ enabled: limitsOn, windowMs: 60_000, limit: 60, message: limitMessage })
+  const uploadIpLimit = limitsOn ? uploadLimiter : passthrough
+  const uploadUserLimit = limiter({
+    enabled: limitsOn || opts.uploadsPerUserPerHour !== undefined,
+    windowMs: 60 * 60_000,
+    limit: opts.uploadsPerUserPerHour ?? 10,
+    perUser: 'backing-upload',
+    message: { ...limitMessage, error: '곡을 너무 자주 올리고 있습니다. 잠시 후 다시 시도해주세요.' },
+  })
 
   const totalTimeoutMs = opts.uploadTotalTimeoutMs ?? UPLOAD_TOTAL_TIMEOUT_MS
   const idleTimeoutMs = opts.uploadIdleTimeoutMs ?? UPLOAD_IDLE_TIMEOUT_MS

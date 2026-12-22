@@ -1,6 +1,6 @@
-import { Router, type NextFunction, type Request, type Response } from 'express'
-import { rateLimit } from 'express-rate-limit'
+import { Router, type Response } from 'express'
 import { requireAuth } from '../lib/auth'
+import { limiter } from '../lib/http'
 import { AVATAR_MAX_BYTES } from '../lib/avatarStorage'
 import { POST_IMAGE_UPLOAD_TTL_SEC, POST_IMAGE_VIEW_TTL_SEC, isPostImageOwner, newPostImageKey, postImageKeyFromParams } from '../lib/imageStorage'
 import type { StorageAdapter } from '../storage/types'
@@ -27,21 +27,13 @@ export function createAvatarRouter(
 ) {
   const router = Router()
   const quota = opts.quota ?? new UploadQuota(AVATAR_QUOTA)
-  const passthrough = (_req: Request, _res: Response, next: NextFunction) => next()
-  const limitMessage = { success: false, error: '요청이 너무 많습니다. 잠시 후 다시 시도해주세요.' }
-  const ipLimiter = opts.rateLimits === false
-    ? passthrough
-    : rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false, message: limitMessage })
-  const perUser = opts.rateLimits === false && !opts.perUserPerMinute
-    ? passthrough
-    : rateLimit({
-      windowMs: 60_000,
-      limit: opts.perUserPerMinute ?? 10,
-      standardHeaders: 'draft-7',
-      legacyHeaders: false,
-      message: limitMessage,
-      keyGenerator: (_req, res) => `avatar:${String(res.locals.userId)}`,
-    })
+  const ipLimiter = limiter({ enabled: opts.rateLimits !== false, windowMs: 60_000, limit: 30 })
+  const perUser = limiter({
+    enabled: opts.rateLimits !== false || !!opts.perUserPerMinute,
+    windowMs: 60_000,
+    limit: opts.perUserPerMinute ?? 10,
+    perUser: 'avatar',
+  })
 
   const unavailable = (res: Response) =>
     res.status(503).json({ success: false, error: '파일 저장소가 설정되지 않았습니다.' })
