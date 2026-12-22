@@ -158,4 +158,27 @@ export default defineConfig([
       'import-x/no-cycle': ['error', { ignoreExternal: true }],
     },
   },
+  {
+    // 엔진 커맨드는 native/* 래퍼로만 부른다(#302 리뷰 Low-3). `contract_tests.rs`가 native 소스에서 커맨드 이름을 찾아
+    // Rust 쪽과 대조하고, 지연 묶음 경계도 native 래퍼 단위다 — 기능 쪽에서 `invoke`를 직접 부르면 둘 다 빠져나간다.
+    files: ['src/**/*.ts', 'src/**/*.tsx'],
+    ignores: ['src/native/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: '@tauri-apps/api/core', importNames: ['invoke'], message: 'Tauri invoke는 native/* 래퍼 안에서만 쓴다.' },
+          ],
+          patterns: [
+            {
+              group: ['**/native/engineApi'],
+              importNames: ['invoke'],
+              message: 'engineApi.invoke는 native/* 래퍼 안에서만 쓴다. 필요한 커맨드는 native에 래퍼 함수를 더해 부른다.',
+            },
+          ],
+        },
+      ],
+    },
+  },
 ])
