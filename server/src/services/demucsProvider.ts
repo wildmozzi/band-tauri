@@ -106,6 +106,17 @@ async function separateWithLocal(
       })
     }, LOCAL_TIMEOUT_MS)
 
+    // 실행 파일이 없을 때(ENOENT 등): 리스너가 없으면 처리되지 않은 'error'로 서버가 죽는다.
+    // 일반 분리 실패로 돌려준다(원문은 로그에만 — 라우트는 고정 문구로 답한다). 뒤따르는 close의 resolve는 무시된다.
+    demucs.on('error', (err) => {
+      clearTimeout(timeout)
+      console.error('[DEMUCS-Local] 프로세스 시작 실패:', err)
+      resolve({
+        success: false,
+        error: 'demucs process failed to start'
+      })
+    })
+
     demucs.on('close', (code) => {
       clearTimeout(timeout)
       if (code !== 0) {

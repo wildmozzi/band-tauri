@@ -12,34 +12,55 @@ import * as path from 'path'
 
 const provider = path.join(__dirname, '..', 'src', 'services', 'demucsProvider.ts').replace(/\\/g, '/')
 
+/** local 분리를 별도 Node 프로세스에서 한 번 돌린다. 30초 안에 안 끝나면 exitCode -1 */
+async function runLocal(pythonPath: string): Promise<{ exitCode: number | null; out: string; err: string; ms: number }> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'band-demucs-timer-'))
+  const input = path.join(dir, 'song.mp3')
+  fs.writeFileSync(input, Buffer.from([0x49, 0x44, 0x33, 0x03]))
+  const script = `
+    const { separateAudioWithProvider } = await import(${JSON.stringify('file:///' + provider.replace(/^\//, ''))})
+    const r = await separateAudioWithProvider(${JSON.stringify(input)})
+    process.stdout.write('RESULT ' + JSON.stringify(r) + '\\n')
+  `
+  const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+    env: { ...process.env, DEMUCS_PROVIDER: 'local', PYTHON_PATH: pythonPath },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let out = ''
+  let err = ''
+  child.stdout.on('data', d => { out += d })
+  child.stderr.on('data', d => { err += d })
+  const started = Date.now()
+  const exitCode = await new Promise<number | null>((resolve) => {
+    const guard = setTimeout(() => { child.kill(); resolve(-1) }, 30_000)
+    child.on('close', code => { clearTimeout(guard); resolve(code) })
+  })
+  fs.rmSync(dir, { recursive: true, force: true })
+  return { exitCode, out, err, ms: Date.now() - started }
+}
+
+function result(out: string): { success: boolean; error?: string } {
+  const line = out.split('\n').find(l => l.startsWith('RESULT '))
+  assert.ok(line, out)
+  return JSON.parse(line.slice(7))
+}
+
 describe('demucsProvider local: 30-minute timeout is cleared when the process ends', () => {
   it('the host process exits right after a failed local run (no lingering timer)', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'band-demucs-timer-'))
-    const input = path.join(dir, 'song.mp3')
-    fs.writeFileSync(input, Buffer.from([0x49, 0x44, 0x33, 0x03]))
-    const script = `
-      const { separateAudioWithProvider } = await import(${JSON.stringify('file:///' + provider.replace(/^\//, ''))})
-      const r = await separateAudioWithProvider(${JSON.stringify(input)})
-      process.stdout.write('RESULT ' + JSON.stringify({ success: r.success, timeout: /Timeout/.test(r.error ?? ''), code: /failed with code 1/.test(r.error ?? '') }) + '\\n')
-    `
-    const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
-      env: { ...process.env, DEMUCS_PROVIDER: 'local', PYTHON_PATH: process.execPath },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    let out = ''
-    child.stdout.on('data', d => { out += d })
-    const started = Date.now()
-    const exitCode = await new Promise<number | null>((resolve) => {
-      const guard = setTimeout(() => { child.kill(); resolve(-1) }, 30_000)
-      child.on('close', code => { clearTimeout(guard); resolve(code) })
-    })
-    fs.rmSync(dir, { recursive: true, force: true })
+    const { exitCode, out } = await runLocal(process.execPath)
     assert.notEqual(exitCode, -1, `host process still alive after 30s (timer not cleared). stdout: ${out}`)
     assert.equal(exitCode, 0)
-    const line = out.split('\n').find(l => l.startsWith('RESULT '))
-    assert.ok(line, out)
     // 결과는 예전과 같다: 스크립트가 0이 아닌 코드로 끝나면 `demucs failed with code N` 실패
-    assert.deepEqual(JSON.parse(line.slice(7)), { success: false, timeout: false, code: true })
-    assert.ok(Date.now() - started < 30_000)
+    const r = result(out)
+    assert.equal(r.success, false)
+    assert.match(r.error ?? '', /^demucs failed with code 1/)
+  })
+
+  it('a missing Python (spawn ENOENT) is a normal failure: no crash, no lingering timer', async () => {
+    const { exitCode, out, err } = await runLocal(path.join(os.tmpdir(), 'band-no-such-python-xyz'))
+    assert.notEqual(exitCode, -1, `host process still alive after 30s. stdout: ${out}`)
+    assert.equal(exitCode, 0, `host process crashed: ${err}`)
+    assert.deepEqual(result(out), { success: false, error: 'demucs process failed to start' })
+    assert.match(err, /ENOENT/, 'raw error goes to console.error')
   })
 })
