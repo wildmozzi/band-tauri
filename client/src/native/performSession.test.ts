@@ -941,6 +941,42 @@ describe('PerformSession 릴레이 토큰 (P1-4b)', () => {
     await session.stop()
   })
 
+  // PerformRelay.stopped()는 실패 사유 사본을 알리지 않고 지운다 — 세션의 정지가 같은 때 relayError를 지우는 것이 짝이다(#313 리뷰 L-1)
+  it('릴레이 설정 실패 사유는 정지하면 지워진다', async () => {
+    const { session, start, engine } = setup()
+    await start()
+    engine.relayFail = '허용되지 않는 릴레이 주소'
+    session.handleSignal({ ...relayMsg(1, Math.floor(Date.now() / 1000) + 120), expiresIn: 120 })
+    for (let i = 0; i < 3; i++) await flush()
+    expect(session.getState().relayError).toBe('허용되지 않는 릴레이 주소')
+    await session.stop()
+    expect(session.getState().relayError).toBeNull()
+  })
+
+  it('릴레이 설정 실패 사유는 엔진 재시작(restarting) 때도 지워지고, 새 엔진에서 남아 있지 않다', async () => {
+    const { session, start, engine } = setup()
+    await start()
+    engine.relayFail = '허용되지 않는 릴레이 주소'
+    session.handleSignal({ ...relayMsg(1, Math.floor(Date.now() / 1000) + 120), expiresIn: 120 })
+    for (let i = 0; i < 3; i++) await flush()
+    expect(session.getState().relayError).toBe('허용되지 않는 릴레이 주소')
+    const seen: (string | null | undefined)[] = []
+    const off = session.subscribe((s) => { if (s.phase === 'restarting') seen.push(s.relayError) })
+    session.handleSignal({ type: 'error', code: 'ssrc-conflict' })
+    for (let i = 0; i < 5; i++) await flush()
+    off()
+    expect(session.getState().phase).toBe('running')
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.every((e) => e === null)).toBe(true) // 재시작 앞 정지에서 이미 지웠다
+    expect(session.getState().relayError).toBeNull()
+    // 새 엔진(ssrc 2)의 첫 성공은 지울 것이 없고, 다시 실패하면 그 사유가 보인다(사본도 같이 지워졌다)
+    engine.relayFail = '다른 사유'
+    session.handleSignal({ ...relayMsg(2, Math.floor(Date.now() / 1000) + 120), expiresIn: 120 })
+    for (let i = 0; i < 3; i++) await flush()
+    expect(session.getState().relayError).toBe('다른 사유')
+    await session.stop()
+  })
+
   it('만료 60초 전(짧은 수명이면 절반)에 relay-token-request, 응답이 없으면 다시 요청, 새 토큰이 오면 다시 예약', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(1_700_000_000_000))
@@ -999,6 +1035,47 @@ describe('PerformSession 릴레이 토큰 (P1-4b)', () => {
     expect(session.getState().phase).toBe('idle')
     expect(session.getState().error).toBe(KEY_CONFLICT_REPEAT_MESSAGE)
     expect(engine.calls.filter((c) => c.startsWith('start:'))).toHaveLength(2)
+  })
+
+  // L1(#308): 30초 판정은 주입한 시계로 잰다(벽시계 Date.now가 아니라)
+  it('key-conflict가 30초 뒤에 또 오면 반복이 아니다 → 다시 재시작', async () => {
+    const { session, start, engine, clock } = setup()
+    await start()
+    session.handleSignal({ type: 'error', code: 'key-conflict' })
+    for (let i = 0; i < 5; i++) await flush()
+    clock.now += 30_000
+    session.handleSignal({ type: 'error', code: 'key-conflict' })
+    for (let i = 0; i < 5; i++) await flush()
+    expect(session.getState().phase).toBe('running')
+    expect(session.getState().error).toBe(KEY_CONFLICT_MESSAGE)
+    expect(engine.calls.filter((c) => c.startsWith('start:'))).toHaveLength(3)
+
+    clock.now += 29_999 // 방금 재시작한 때부터 다시 잰다
+    session.handleSignal({ type: 'error', code: 'key-conflict' })
+    for (let i = 0; i < 5; i++) await flush()
+    expect(session.getState().phase).toBe('idle')
+    expect(session.getState().error).toBe(KEY_CONFLICT_REPEAT_MESSAGE)
+  })
+
+  // L1(#308): 즉시 요청의 간격도 주입한 시계로 — 타이머를 기다리지 않고 통계만으로 다시 요청하는 길
+  it('릴레이 즉시 요청 간격(relayRetryMs)은 세션 시계로 잰다', async () => {
+    vi.useFakeTimers()
+    try {
+      const { session, start, types, engine, clock } = setup()
+      await start()
+      const requests = () => types().filter((t) => t === 'relay-token-request').length
+      engine.relayStats = { state: 'expired', addr: '1.2.3.4:3478', rttMs: 20, txKbps: 100, overBudget: false }
+      await session.pollStats()
+      clock.now += 19
+      await session.pollStats()
+      expect(requests()).toBe(1)
+      clock.now += 1
+      await session.pollStats()
+      expect(requests()).toBe(2)
+      await session.stop()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('key-conflict 반복 판정은 사용자가 다시 시작하면 초기화된다(PR #48 L2)', async () => {

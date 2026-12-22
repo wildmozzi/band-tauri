@@ -124,6 +124,18 @@ client/src/
 3. **명령은 안정 참조.** `joinRoom`·`sendChatMessage` 같은 함수는 `useCallback`/ref로 고정해 소비자의 effect·memo가 쓸데없이 다시 돌지 않게 한다.
 4. **신원은 서버가 붙인 값만.** 시그널링 메시지의 `from`/`oderId`는 서버가 붙인 값만 쓰고, 다른 클라이언트가 보낸 `isHost`/`userId`를 권한 근거로 쓰지 않는다(CLAUDE.md 서버 규칙의 클라이언트 쪽 짝).
 
+### 연주 세션의 하위 객체 (#308 H1)
+
+`PerformSession`은 엔진 시작·정지 큐와 세대 번호, 시그널 분배, 화면에 내보내는 상태(`PerformState`)만 갖는다. 한 가지 일(릴레이 토큰, 음원 …)의 타이머·필드는 하위 객체가 갖고, 세션은 수명만 알려 준다. 본보기는 `BackingSession`과 `PerformRelay`(`native/performRelay.ts`)다. 새 조각(피어 재시도·장치 복구·메트로놈)도 같은 모양으로 뗀다.
+
+- **파일**: `native/` 바로 아래, 한 조각에 한 파일과 그 시험 파일(`performRelay.ts` + `performRelay.test.ts`). 세션만 값으로 import하므로 `nativeSplit.test.ts`의 `RUNTIME_ONLY`에 더한다.
+- **받는 것**: 자기가 쓰는 엔진 커맨드만 담은 좁은 인터페이스(`RelayEngine`), 세션이 만들어 주는 host, 옵션(`now`는 세션의 시계 그대로). host에는 통로(`send`·`enqueue`)와 조회(`isRunning`·`generation`), 그리고 상태를 알리는 콜백만 둔다. 하위 객체는 `PerformSession`을 import하지 않고 세션의 필드를 직접 만지지 않는다.
+- **세션이 부르는 수명 이벤트**: `engineStarted(…)`(엔진이 뜸 — 시작·재시작), `stopped()`(엔진이 멈춤 — 재시작 앞 정지 포함), `onStats(stats)`(500ms 통계), `handleSignal(payload)`(자기 신호), `dispose()`(타이머 정리). 필요한 것만 둔다.
+- **엔진 커맨드는 세션의 큐로**(`host.enqueue`). 시작·정지와 한 줄로 서야 순서가 꼬이지 않는다. 기다린 뒤에는 `host.generation()`이 그대로인지 보고, 바뀌었으면 옛 엔진의 결과라 버린다.
+- **상태의 주인은 세션**이다. 하위 객체는 바뀔 때 콜백으로 알리고(`onError` → `PerformState.relayError`), 세션이 정지하면서 함께 지우는 값은 `stopped()`에서 자기 사본만 지운다(다시 알리지 않는다).
+- **시계는 하나**: 메모리 안에서 "앞 사건에서 얼마나 지났나"를 보는 간격·반복 판정은 주입한 `now()`로 잰다(시험이 시계 하나만 돌리면 된다, #308 L1). 벽시계 `Date.now()`는 서버 시각(`expiresAt`·`serverNow`)과 비교하거나 저장할 때만 쓴다 — 예: `relayLogic.parseRelayToken`. `now()`는 단조 시계라 서버 시각과 맞댈 수 없다.
+- **시험**: 하위 객체는 가짜 host로 단위 시험하고, 세션에 붙었을 때의 순서(재시작·정지와 겹칠 때)는 `performSession.test.ts`가 바깥 API로 본다. 옮길 때 `performSession.test.ts`의 기존 시험은 바꾸지 않는다.
+
 ## 4. 합주실 데이터 흐름
 
 ```
