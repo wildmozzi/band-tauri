@@ -58,8 +58,8 @@
 | `band-wasapi` | `wasapi/stream.rs` | 자체 WASAPI 스트림, 엔진 수명 | MMCSS Pro Audio | stop 원자값 + 이벤트, join |
 | `band-wasapi-watch` | `wasapi/stream.rs` | 기본 장치 변경 감시(0.5초) | 기본 | stop 원자값, join |
 | `band-wasapi-enum`, `band-wasapi-probe` | `wasapi/{enumerate, probe}.rs` | 장치 열거·프로브(COM 격리), 호출 동안 | 기본 | 끝나면 join |
-| `band-audio` | `engine/mod.rs` | 장치 열기·스트림 가드 소유(cpal `Stream`이 `!Send`, ASIO/COM), 엔진 수명 | 기본 | `audio_stop` 원자값, join |
-| `band-worker` | `engine/mod.rs` | 엔진 워커, 엔진 수명 | MMCSS Pro Audio(준RT) | `worker_stop` 원자값, join |
+| `band-audio` | `engine/startup.rs`(`open_audio`) | 장치 열기·스트림 가드 소유(cpal `Stream`이 `!Send`, ASIO/COM), 엔진 수명 | 기본 | `audio_stop` 원자값, join |
+| `band-worker` | `engine/startup.rs`(`spawn_worker`) | 엔진 워커, 엔진 수명 | MMCSS Pro Audio(준RT) | `worker_stop` 원자값, join |
 | `band-mix-tap` | `engine/mod.rs` | 믹스 탭 구독 동안 | 기본 | stop 원자값, join(탭 링 소비자를 돌려받음) |
 | `band-record` | `record.rs` | 녹음 중 | 기본 | 핸드오프 닫기, join |
 | `band-backing` | `engine/backing/feeder.rs` | 음원 디코드 → 섞기 → 리샘플 → 음원 링(P2-38), 엔진 수명(장치 레이트가 44.1~192 kHz일 때). 재생 중 10 ms, 쉬는 동안 200 ms 주기 | 기본 | stop 원자값 + `unpark`, join(`Engine::stop`에서 워커보다 먼저) |
@@ -226,7 +226,8 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 | `lib.rs` | Tauri 빌더, 커맨드 등록 | 커맨드 추가 |
 | `commands.rs` | Tauri 커맨드(얇은 어댑터) | 커맨드 계약 |
 | `manager.rs` | 엔진 수명(시작·정지 락 밖, 세대 번호), 측정·녹음 지휘 | 수명 규칙 |
-| `engine/mod.rs` | `Engine` 파사드: 스레드 소유, 공개 API, 통계 조립 | 엔진 API |
+| `engine/mod.rs` | `Engine` 파사드: 스레드 소유, 공개 API, 시작·정지 순서(`start_cancellable`·`stop`) | 엔진 API, 시작·정지 순서 |
+| `engine/startup.rs` | 엔진 시작 단계(#309 H2): 링·큐 할당과 끝 나누기(`RtPorts::build` → 콜백·워커·`band-backing`·제어 쪽 묶음), 장치 열기 + 레이트 검사(`open_audio`), 네트워크(`start_network`), 워커(`spawn_worker`) | 링·큐로 이어지는 기능 추가(11절 "시작 순서") |
 | `crates/band-dsp/src/config.rs` | `EngineConfig`, 검증, 상수 | 설정 계약 |
 | `engine/device.rs` | `AudioBackend`, 백엔드 선택, cpal 백엔드(ASIO 우회), 가짜 장치 | 장치 지원 |
 | `engine/wasapi/{mod, format, enumerate, stream, probe}.rs` | 자체 WASAPI(이벤트 구동 독점, IAudioClient3): 형식·24비트 변환·오류 분류(`format`), COM 보조·열거(`enumerate`), 스트림·이벤트 루프·엔진용 열기·기본 장치 감시(`stream`, RT 포함), 스모크 프로브(`probe`). `mod.rs`는 옛 경로 `engine::wasapi::…`를 `pub use`로 유지 | WASAPI |
@@ -396,6 +397,7 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 | Stopping | 슬롯에서 꺼낸 엔진을 락 밖에서 정지(`retire`: join + 합주 엔진의 마지막 연결 이벤트) | 슬롯 밖 지역 변수(`Phase::leave`가 돌려준 엔진) | — |
 
 - **세대 번호**: `start`/`stop`마다 오른다. 블로킹 시작이 끝났을 때 세대가 다르면 결과를 버리고(`start_lock`을 쥔 채 정지해 장치를 놓은 뒤) "취소됨"을 돌려준다. 이전 시작은 `cancel` 원자값으로 일찍 포기한다.
+- **시작 순서**(Starting 안, `Engine::start_cancellable` — 단계 함수는 `engine/startup.rs`, #309 H2). 순서가 계약이다: 설정 검증 → 스레드 정책(`PolicyRequest::for_config`) → 1ms 타이머 → ① `RtPorts::build`(링·큐를 모두 할당하고 끝을 콜백·워커·`band-backing`·제어 쪽 묶음으로 나눔) → ② `open_audio`(`band-audio` 스레드가 장치를 열고, 장치 레이트가 범위 밖이면 여기서 거절) → `Engine::assemble`(이 뒤로 실패하면 `Engine` drop = `stop`이 시작된 것을 정리) → `band-backing` 스레드 → 〔취소 확인〕 → ③ `start_network`(네트워크가 있을 때만: 소켓·STUN·net 스레드) → 〔취소 확인〕 → ④ `spawn_worker`(리샘플러·인코더 초기화 뒤 `band-worker`). 정지(`Engine::stop`)는 녹음 마무리 → 믹스 탭 → `band-backing` → 워커 → net → 피어 미디어 해제 → 오디오 → 타이머 순이다. **링·큐로 콜백이나 워커와 이어지는 기능을 더할 때는 `RtPorts::build`와 그 끝을 쥘 묶음(`WorkerPorts` 등)만 고친다** — 시작 함수의 순서는 건드리지 않는다. `Engine`의 필드는 성격별로 묶여 있다: 스레드 핸들(`Threads`), 측정 끝점(`MeasureCtl`), 피어 미디어 등록부(`PeerRegistry`).
 - **누가 전이시키는가**: Idle↔Starting↔Running·Stopping은 커맨드(`manager`). Running↔Degraded는 엔진 스레드(워커의 장치 감시, `band-wasapi`)가 원자값으로 보고만 하고, 정지·재시작 결정은 프론트(`performSession`: `running=false`가 이어지면 정지, L7)가 한다. 엔진이 스스로 재시작하지 않는다(자체 WASAPI의 일시 오류 스트림 재시작은 Running 안의 일).
 - **사례**:
 

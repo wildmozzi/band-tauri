@@ -312,7 +312,7 @@ impl Engine {
             n => n,
         };
         let device_period_ms = period_frames as f32 / self.info.out_rate.max(1) as f32 * 1000.0;
-        let worker_cycles = self.worker.as_ref().and_then(crate::sys::cpu::thread_cycles);
+        let worker_cycles = self.threads.worker.as_ref().and_then(crate::sys::cpu::thread_cycles);
         let mut cpu = self.cpu.lock().sample(
             Instant::now(),
             &c.rt_timing,
@@ -324,7 +324,7 @@ impl Engine {
             std::array::from_fn(|i| ws.naps[i].load(Ordering::Relaxed)),
         );
         // 음원 스레드 CPU(P2-38): 워커 CPU와 같은 방식(스레드 사이클 / TSC), 자기 창으로 돈다.
-        cpu.backing_pct = self.backing_feeder.as_ref().and_then(|f| {
+        cpu.backing_pct = self.threads.backing.as_ref().and_then(|f| {
             let cycles = f.handle().and_then(crate::sys::cpu::thread_cycles);
             self.backing_cpu.lock().sample(Instant::now(), crate::sys::cpu::tsc_now(), cycles)
         });
@@ -334,8 +334,8 @@ impl Engine {
             .map(|n| {
                 // 등록부 락을 먼저 잡고 net 피어 표를 읽는다: 추가·제거도 같은 순서로 잡으므로 두 표가 맞는 순간을 본다.
                 // 워커가 돌려보낸 제거 항목은 여기서도 해제한다(추가·제거가 한동안 없을 때, 설계 7.3절).
-                self.media_port.reclaim();
-                let reg = self.media.lock();
+                self.peers.port.reclaim();
+                let reg = self.peers.list.lock();
                 n.peers()
                     .iter()
                     .filter_map(|p| {
@@ -514,7 +514,7 @@ impl Engine {
     pub fn peer_jitter_stats(&self) -> Vec<(String, jitter::JitterStats)> {
         self.net
             .as_ref()
-            .map(|_| self.media.lock().iter().map(|m| (m.peer_id.clone(), m.stats().js)).collect())
+            .map(|_| self.peers.list.lock().iter().map(|m| (m.peer_id.clone(), m.stats().js)).collect())
             .unwrap_or_default()
     }
 }
