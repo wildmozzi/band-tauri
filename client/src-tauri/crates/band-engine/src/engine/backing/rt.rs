@@ -10,7 +10,7 @@
 //!   램프를 0까지 내린 뒤 나머지를 버린다 — 내림은 콜백 경계·블록 경계를 넘어 이어진다(콜백이 램프보다 짧거나 지금 블록의
 //!   남은 부분이 램프보다 짧아도 끝까지 내린다, #300 리뷰 M1). 옛 샘플이 이어지지 않으면(언더런 중) 거기서 끊는다.
 //!
-//! 링은 엔진 시작 때 가장 큰 경우(192 kHz · 0.5초)로 할당하고 한 바퀴 0으로 채워 페이지를 들인다.
+//! 링은 엔진 시작 때 가장 큰 경우(상한 레이트 `MAX_DEVICE_RATE` 192 kHz · 0.5초)로 할당하고 한 바퀴 0으로 채워 페이지를 들인다.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -18,8 +18,10 @@ use std::sync::Arc;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::{HeapCons, HeapProd, HeapRb};
 
-/// 샘플 링 용량(프레임): 앞서 채우기 최대 250 ms + 블록 여유를 192 kHz에서도 담는다(0.5초).
-const RING_FRAMES: usize = 96_000;
+use band_dsp::config::MAX_DEVICE_RATE;
+
+/// 샘플 링 용량(프레임): 앞서 채우기 최대 250 ms + 블록 여유를 상한 레이트(192 kHz)에서도 담는다(0.5초, #309 M1).
+const RING_FRAMES: usize = MAX_DEVICE_RATE as usize / 2;
 /// 블록 길이(장치 프레임). `band_dsp::backing::varispeed::BLOCK_FRAMES`와 같다(스레드가 그 단위로 만든다).
 const BLOCK_FRAMES: usize = 256;
 /// 머리 링 칸 수.

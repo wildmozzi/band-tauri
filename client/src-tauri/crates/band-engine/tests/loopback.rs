@@ -1021,6 +1021,19 @@ fn worker_init_failure_fails_start() {
     assert!(err.contains("레이트"), "{err}");
 }
 
+/// 192 kHz 초과 장치는 시작을 거절하고, 장치 설정을 192 kHz 이하로 바꾸라고 알린다(#309 M1 — 링 크기가 상한 레이트에서 나온다).
+/// 상한 그대로(192 kHz)는 받는다.
+#[test]
+fn device_rate_above_max_is_rejected_with_guidance() {
+    let _g = RT_LOCK.lock();
+    let silent = || Arc::new(|_: u64, _: usize, buf: &mut [f32]| buf.fill(0.0));
+    let r = Engine::start(config(128, 5.0), Arc::new(FakeBackend::new(384_000, silent())), Arc::new(MixControls::default()), None);
+    let err = r.err().unwrap_or_default();
+    assert!(err.contains("384000Hz") && err.contains("192kHz 이하로"), "{err}");
+    let e = Engine::start(config(128, 5.0), Arc::new(FakeBackend::new(192_000, silent())), Arc::new(MixControls::default()), None);
+    assert!(e.is_ok_and(|e| e.stats().running), "192 kHz 장치는 받는다");
+}
+
 #[test]
 #[ignore = "realtime: 결정적 짝 engine::worker::tests::callback_mix_sim_output_stalls_do_not_accumulate_latency"]
 fn output_underruns_do_not_accumulate_latency() {

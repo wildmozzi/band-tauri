@@ -106,6 +106,7 @@ codec.rs	method	set_loss_perc
 config.rs	const	HEADER_BYTES
 config.rs	const	INTERNAL_RATE
 config.rs	const	LOCAL_SOURCE
+config.rs	const	MAX_DEVICE_RATE
 config.rs	const	MAX_PACKET_BYTES
 config.rs	const	MAX_PAYLOAD_BYTES
 config.rs	const	MAX_SOURCES

@@ -18,14 +18,18 @@ use std::time::Instant;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::{HeapCons, HeapProd, HeapRb};
 
+use band_dsp::config::MAX_DEVICE_RATE;
 use band_dsp::mixer::{soft_clip, MixControls};
 use band_dsp::stats::{AtomicF32, AudioCounters};
 
 /// 콜백 내부 처리 단위(프레임). 스크래치 버퍼 크기를 결정한다.
 const RT_CHUNK_FRAMES: usize = 256;
 
-/// 링 용량: 192kHz × 2ch × 0.25초. 장치 레이트와 무관하게 충분하다.
-pub(crate) const RING_CAPACITY: usize = 192_000 / 4 * 2;
+/// 장치 레이트 상한(`band_dsp::config::MAX_DEVICE_RATE`, 그보다 높은 장치는 워커가 거절). 아래 링 용량은 모두 이 값에서 계산한다(#309 M1).
+const MAX_RATE: usize = MAX_DEVICE_RATE as usize;
+
+/// 입력 링 용량: 상한 레이트(192kHz) × 2ch × 0.25초. 지원하는 장치 레이트(상한 이하)에서는 늘 0.25초 이상이다.
+pub(crate) const RING_CAPACITY: usize = MAX_RATE / 4 * 2;
 
 /// 제곱합 → 0..1 선형 RMS. 샘플이 없으면 0.
 #[inline]
@@ -96,10 +100,10 @@ impl RtSample for u16 {
 // 지연 측정(P1-1) RT 끝점. 비RT 쪽 절차·분석은 `measure/`(`loopback`·`echo`·`analysis`).
 // ============================================================================
 
-/// 측정 자극 링 용량(장치 레이트 모노 샘플): 192kHz에서 0.25초.
-pub(crate) const STIM_RING_CAPACITY: usize = 192_000 / 4;
-/// 측정 녹음 링 용량(장치 레이트 모노 샘플): 192kHz에서 0.5초. 측정 스레드가 계속 비운다.
-pub(crate) const CAPTURE_RING_CAPACITY: usize = 192_000 / 2;
+/// 측정 자극 링 용량(장치 레이트 모노 샘플): 상한 레이트에서 0.25초.
+pub(crate) const STIM_RING_CAPACITY: usize = MAX_RATE / 4;
+/// 측정 녹음 링 용량(장치 레이트 모노 샘플): 상한 레이트에서 0.5초. 측정 스레드가 계속 비운다.
+pub(crate) const CAPTURE_RING_CAPACITY: usize = MAX_RATE / 2;
 
 /// 측정 제어(측정 스레드 ↔ 입·출력 콜백). 모두 원자값이다.
 ///
@@ -253,10 +257,10 @@ pub struct InputRt {
 
 pub use band_dsp::config::MAX_SOURCES;
 pub use band_dsp::config::LOCAL_SOURCE;
-/// 소스 링 용량(장치 레이트 스테레오 샘플): 192kHz에서 0.1초.
-pub(crate) const SOURCE_RING_CAPACITY: usize = 192_000 / 10 * 2;
-/// 믹스 탭 링 용량(장치 레이트 스테레오 샘플): 192kHz에서 0.5초.
-pub(crate) const TAP_RING_CAPACITY: usize = 192_000 / 2 * 2;
+/// 소스 링 용량(장치 레이트 스테레오 샘플): 상한 레이트에서 0.1초.
+pub(crate) const SOURCE_RING_CAPACITY: usize = MAX_RATE / 10 * 2;
+/// 믹스 탭 링 용량(장치 레이트 스테레오 샘플): 상한 레이트에서 0.5초.
+pub(crate) const TAP_RING_CAPACITY: usize = MAX_RATE / 2 * 2;
 
 /// 슬롯 상태: 비어 있음(콜백이 읽지 않음).
 pub const SLOT_FREE: u8 = 0;

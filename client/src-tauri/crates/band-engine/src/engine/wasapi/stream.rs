@@ -23,7 +23,7 @@ use super::enumerate::{
     activate, default_endpoint_id, endpoint_id, enumerator, err, find_device, friendly_name, mix_format, pick_exclusive_format, ComGuard,
 };
 use super::format::{classify, f32_to_i24, i24_to_f32, ErrClass, SampleKind, ShareMode, StreamFormat};
-use band_dsp::config::EngineConfig;
+use band_dsp::config::{EngineConfig, MAX_DEVICE_RATE};
 use crate::engine::device::types::{device_name_from_id, device_tag, StreamInfo};
 use crate::engine::rt::{InputRt, OutputRt};
 use band_dsp::stats::AudioCounters;
@@ -31,7 +31,7 @@ use band_dsp::stats::AudioCounters;
 const HNS_PER_SEC: f64 = 10_000_000.0;
 /// 변환 버퍼(f32 샘플): 무음 캡처 패킷의 0, 24비트 패킹 변환. 독점 192kHz 8채널 50ms도 덮는다.
 /// 더 큰 패킷은 이 크기로 나눠 처리한다.
-pub(super) const SCRATCH_SAMPLES: usize = 192_000 / 20 * 8;
+pub(super) const SCRATCH_SAMPLES: usize = MAX_DEVICE_RATE as usize / 20 * 8;
 /// 이벤트 대기 타임아웃. 이 시간 동안 이벤트가 없으면 스트림 상태를 확인한다(L1).
 const WAIT_TIMEOUT_MS: u32 = 100;
 /// 같은 방향 연속 일시 오류가 이 횟수면 그 스트림을 재시작한다.
