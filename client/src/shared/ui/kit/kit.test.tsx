@@ -322,6 +322,46 @@ describe('Meter', () => {
 })
 
 describe('Slider', () => {
+  // onCommit(#327 리뷰 H1): 재생 위치처럼 놓을 때만 보내는 조작 — 값이 바뀐 끌기·키에서만
+  it('onCommit: 끌어서 값이 바뀐 뒤 놓을 때, 값을 바꾸는 키를 뗄 때만 한 번 부른다', () => {
+    const onCommit = vi.fn()
+    function Seek() {
+      const [v, setV] = useState(10)
+      return <Slider label="위치" value={v} min={0} max={100} onChange={setV} onCommit={onCommit} />
+    }
+    render(<Seek />)
+    const input = screen.getByRole('slider', { name: '위치' })
+    // Tab으로 들어온 keyup, 수식키, 다른 키: 보내지 않는다
+    for (const key of ['Tab', 'Shift', 'Control', 'a', 'Enter']) {
+      fireEvent.keyDown(input, { key })
+      fireEvent.keyUp(input, { key })
+    }
+    // 제자리를 누르고 놓음(값 그대로), 누름 없이 온 pointerup: 보내지 않는다
+    fireEvent.pointerDown(input)
+    fireEvent.pointerUp(input)
+    fireEvent.pointerUp(input)
+    // 방향키를 눌렀지만 값이 그대로(끝에 닿음 등)
+    fireEvent.keyDown(input, { key: 'ArrowLeft' })
+    fireEvent.keyUp(input, { key: 'ArrowLeft' })
+    expect(onCommit).not.toHaveBeenCalled()
+
+    // 끄는 동안에는 보내지 않고, 놓을 때 한 번
+    fireEvent.pointerDown(input)
+    fireEvent.change(input, { target: { value: '30' } })
+    fireEvent.change(input, { target: { value: '40' } })
+    expect(onCommit).not.toHaveBeenCalled()
+    fireEvent.pointerUp(input)
+    expect(onCommit.mock.calls).toEqual([[40]])
+
+    // 방향키를 누르고 있는 동안(반복)에는 보내지 않고, 뗄 때 한 번
+    fireEvent.keyDown(input, { key: 'ArrowRight' })
+    fireEvent.change(input, { target: { value: '41' } })
+    fireEvent.keyDown(input, { key: 'ArrowRight', repeat: true })
+    fireEvent.change(input, { target: { value: '42' } })
+    fireEvent.keyUp(input, { key: 'ArrowRight' })
+    expect(onCommit.mock.calls).toEqual([[40], [42]])
+  })
+
   it('네이티브 range — 이름·범위·값 글자·방향, 숫자로 알린다', () => {
     const onChange = vi.fn()
     const { container } = render(
