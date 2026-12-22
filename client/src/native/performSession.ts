@@ -16,7 +16,9 @@
  *   새 키로 재시작하고 안내한다(30초 안에 반복되면 정지). descriptor-invalid는 정지하고 안내.
  *
  * 하위 객체(`BackingSession`·`PerformRelay`·`PeerConnector`·`DeviceRecovery`): 한 가지 일의 타이머·필드를 따로 갖고, 이 클래스는 수명 이벤트
- * (`engineStarted`·`stopped`·`onStats`·`handleSignal`)만 넘긴다. 규칙: docs/frontend-architecture.md 3절.
+ * (`engineStarted`·`stopped`·`onStats`·`handleSignal`)만 넘긴다. `DeviceRecovery`는 `stopped` 대신 `cancel()`(바깥 정지에만 — 재시작 앞
+ * 정지에는 부르지 않는다)과 `startFailed`(재시작 중의 엔진 시작 실패 사유)를 받고, 세션은 재시작 중인지 `active`로 묻는다.
+ * 규칙: docs/frontend-architecture.md 3절.
  */
 import type { EngineConfig, EngineStats, LocalDescriptor, MetronomeBeatUnit, MetronomeConfig, MetronomePlan, RelayConfig } from './engineApi'
 import {

@@ -94,7 +94,10 @@ export class DeviceRecovery<S extends RecoverableStart> {
   private resetTimes: number[] = []
   /** 장치 재시작 중 마지막 엔진 시작 실패 사유(리셋 재시작이 전부 실패했을 때 안내에 붙인다) */
   private lastError: string | null = null
-  /** 세션에 마지막으로 알린 안내 띠 */
+  /**
+   * 세션에 마지막으로 알린 안내 띠 — `PerformState.deviceNotice`의 사본. 전제: 세션은 deviceNotice를 `onNotice`로만 쓴다.
+   * 세션이 (`stop()` 등에서) deviceNotice를 직접 지우면 이 사본과 어긋나, 같은 문구를 다시 띄울 때 "바뀌지 않았다"로 보고 알리지 않는다
+   */
   private notice: string | null = null
   private noticeTimer: ReturnType<typeof setTimeout> | null = null
 
