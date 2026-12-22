@@ -23,6 +23,7 @@ pub(crate) mod wasapi;
 pub(crate) mod wav;
 pub(crate) mod worker;
 
+use crate::error::Code;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -214,7 +215,7 @@ impl Engine {
         // 48kHz 클릭 파형을 장치 레이트로 읽는 보폭
         engine.metronome.click.step.store(INTERNAL_RATE as f32 / info.out_rate.max(1) as f32);
         if cancelled() {
-            return Err("엔진 시작이 취소되었습니다".into());
+            return Err(Code::EngineStartCancelled.err("엔진 시작이 취소되었습니다").into());
         }
 
         // ③ 네트워크(있을 때만): 소켓·STUN·net 스레드.
@@ -222,7 +223,7 @@ impl Engine {
             engine.net = Some(startup::start_network(peer_id, opts, &engine.cfg, cancel.as_ref(), &thread_policy, &engine.counters, &info)?);
         }
         if cancelled() {
-            return Err("엔진 시작이 취소되었습니다".into());
+            return Err(Code::EngineStartCancelled.err("엔진 시작이 취소되었습니다").into());
         }
 
         // ④ 워커. 엔진 시계는 net이 있으면 net epoch이다(지터 도착 시각·Ping과 같은 기준).

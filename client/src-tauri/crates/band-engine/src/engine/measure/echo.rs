@@ -1,6 +1,7 @@
 //! 에코 피어 측정(`engine_set_echo_mode`·`engine_measure_echo_peer`): 워커가 쥐는 프로브(`EchoProbe`), 측정 스레드 ↔ 워커
 //! 큐(`EchoPort`·`EchoRt`), 측정 작업(`EchoJob`). 왕복 식은 `measure` 모듈 문서.
 
+use crate::error::Code;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -10,7 +11,7 @@ use ringbuf::traits::{Consumer, Producer, Split};
 use ringbuf::{HeapCons, HeapProd, HeapRb};
 use serde::Serialize;
 
-use super::analysis::{analyze_echo, click_template, echo_message, echo_summary, summarize, MeasureVerdict, CANCELLED, MAX_ECHO_MS, MAX_PEER_ECHO_DELAY_US};
+use super::analysis::{analyze_echo, click_template, echo_message, echo_summary, summarize, MeasureVerdict, cancelled, MAX_ECHO_MS, MAX_PEER_ECHO_DELAY_US};
 use band_dsp::codec::Encoder;
 use band_dsp::config::{CodecKind, INTERNAL_RATE, MAX_PAYLOAD_BYTES};
 use crate::net::NetShared;
@@ -258,7 +259,7 @@ impl EchoPort {
     /// 측정 시작: 이미 측정 중이면 거부하고, 아니면 새 측정 번호를 준다. 끝나면 반드시 `end`.
     pub(crate) fn begin(&self) -> Result<u32, String> {
         if self.busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
-            return Err("이미 에코 측정 중입니다".into());
+            return Err(Code::MeasureBusy.err("이미 에코 측정 중입니다").into());
         }
         Ok(self.next_id.fetch_add(1, Ordering::Relaxed) + 1)
     }
@@ -493,7 +494,7 @@ impl EchoJob {
         let t0 = Instant::now();
         while t0.elapsed() < d {
             if cancel.load(Ordering::Relaxed) {
-                return Err(CANCELLED.into());
+                return Err(cancelled());
             }
             std::thread::sleep(Duration::from_millis(10));
         }

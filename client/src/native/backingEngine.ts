@@ -10,8 +10,8 @@
  * 3. 묻고 보내는 사이에 막히면: 스템은 다시 보내면 되고(같은 스템은 바꿔 넣는다), 원본 조각은 이미 붙었을 수 있어
  *    `RawIpcLostError`로 알려 부른 쪽이 변환을 처음부터 다시 한다(조각이 두 번 들어가지 않게).
  */
+import { engineErrorCode } from './engineErrors'
 import {
-  engineErrorMessage,
   invoke,
   type BackingAction,
   type BackingControl,
@@ -43,7 +43,7 @@ export function resetRawIpcForTest(): void {
   rawBlocked = false
 }
 
-const isRawRequired = (err: unknown): boolean => engineErrorMessage(err).startsWith(RAW_REQUIRED)
+const isRawRequired = (err: unknown): boolean => engineErrorCode(err) === RAW_REQUIRED
 
 /** 바이트 → base64. 3의 배수씩 끊어 이어 붙인다(한 번에 넘기면 인자 수 한도를 넘는다) */
 export function toBase64(bytes: Uint8Array): string {

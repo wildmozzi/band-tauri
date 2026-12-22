@@ -22,6 +22,11 @@ pub mod alloc {
     pub use crate::sys::alloc::{counted, Counting};
 }
 
+/// 오류 코드(#309 H1): 시험은 오류 문장이 아니라 `Code::of(&err)`로 종류를 본다.
+pub mod error {
+    pub use crate::error::Code;
+}
+
 /// 엔진(`crate::engine`)에서 테스트가 쓰는 것. `worker`의 `PeerSources`·`PeerSourcesParts`·`POLL`·`FINE_POLL`은 이 구성
 /// (`test-support`)에서만 크레이트 밖에 보인다(하네스 `tests/sim`, ⑩-3).
 pub mod engine {

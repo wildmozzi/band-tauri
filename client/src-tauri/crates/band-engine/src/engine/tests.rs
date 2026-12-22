@@ -408,8 +408,9 @@ fn out_of_range_device_is_rejected_before_backing_thread_and_network() {
     assert!(reached_net.contains("UDP 바인드 실패"), "{reached_net}");
     // 범위 밖: 네트워크에 닿기 전에 레이트로 거절한다.
     let rejected = start_err(384_000);
+    assert_eq!(Code::of(&rejected), Some(Code::DeviceRateUnsupported), "{rejected}");
     assert!(rejected.contains("384000Hz") && rejected.contains("192kHz 이하로"), "{rejected}");
     // 음원 스레드 단계에도 닿지 않았다: 닿았다면 384 kHz는 음원 지원 밖이라 `backing-unsupported-device` 표시가 남는다.
     let playable = backing.plan_transport("none", backing::types::BackingAction::Play, None, 0.0).unwrap_err();
-    assert_eq!(playable, "엔진이 실행 중이 아닙니다");
+    assert_eq!(Code::of(&playable), Some(Code::EngineNotRunning));
 }

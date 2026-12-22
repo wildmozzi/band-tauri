@@ -22,6 +22,7 @@ pub(crate) mod store;
 pub(crate) mod sync;
 pub mod types;
 
+use crate::error::Code;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -57,7 +58,7 @@ pub struct Backing {
 fn job_of(slot: &mut Option<ConvertJob>, id: u32) -> Result<&mut ConvertJob, String> {
     match slot.as_mut() {
         Some(job) if job.id() == id => Ok(job),
-        Some(_) => Err("backing-stale-convert: 다른 파일의 변환이 시작됐습니다".into()),
+        Some(_) => Err(Code::BackingStaleConvert.err("다른 파일의 변환이 시작됐습니다").into()),
         None => Err(no_convert()),
     }
 }
@@ -116,10 +117,10 @@ impl Backing {
     /// 재생할 수 있는 엔진인가.
     fn check_playable(&self) -> Result<(), String> {
         if self.ctl.unsupported.load(Ordering::Acquire) {
-            return Err("backing-unsupported-device: 출력 장치 샘플레이트가 44.1~192kHz 밖입니다".into());
+            return Err(Code::BackingUnsupportedDevice.err("출력 장치 샘플레이트가 44.1~192kHz 밖입니다").into());
         }
         if !self.ctl.attached.load(Ordering::Acquire) {
-            return Err("엔진이 실행 중이 아닙니다".into());
+            return Err(Code::EngineNotRunning.err("엔진이 실행 중이 아닙니다").into());
         }
         Ok(())
     }
@@ -137,15 +138,15 @@ impl Backing {
         if t.playing {
             self.check_playable()?;
             if t.start_us.is_some_and(|s| !s.is_finite() || s < 0.0) {
-                return Err("backing-invalid: startUs는 0 이상이어야 합니다".into());
+                return Err(Code::BackingInvalid.err("startUs는 0 이상이어야 합니다").into());
             }
             if t.start_us.is_none() && ref_peer.is_some() {
-                return Err("backing-invalid: refPeerId에는 그 피어 시계의 startUs가 있어야 합니다".into());
+                return Err(Code::BackingInvalid.err("refPeerId에는 그 피어 시계의 startUs가 있어야 합니다").into());
             }
         }
         self.ctl.update(|c| {
             let Some(track) = c.track.as_ref().filter(|tr| tr.id == track_id) else {
-                return (false, Err("backing-stale-track: 적재된 곡이 아닙니다".to_string()));
+                return (false, Err(Code::BackingStaleTrack.err("적재된 곡이 아닙니다").to_string()));
             };
             let pos = t.pos_frames.min(track.frames);
             let auto = t.playing && t.start_us.is_none();
@@ -177,16 +178,16 @@ impl Backing {
     /// - 이동: `pos`로. 재생 중이면 지금 + 1초에 이어 재생하고, 멈춰 있으면 멈춘 위치만 옮긴다.
     pub fn plan_transport(&self, track_id: &str, action: BackingAction, pos: Option<u64>, now_us: f64) -> Result<BackingControl, String> {
         self.check_playable()?;
-        let (cmd, ended, _) = self.ctl.progress().ok_or("backing-stale-track: 적재된 곡이 아닙니다")?;
-        let track = cmd.track.as_ref().filter(|t| t.id == track_id).ok_or("backing-stale-track: 적재된 곡이 아닙니다")?;
-        let at = || self.ctl.shared_pos(&cmd, now_us).ok_or("backing-unsynced: 기준 연주자의 시계를 아직 몰라 지금 위치를 알 수 없습니다");
+        let (cmd, ended, _) = self.ctl.progress().ok_or_else(|| Code::BackingStaleTrack.err("적재된 곡이 아닙니다"))?;
+        let track = cmd.track.as_ref().filter(|t| t.id == track_id).ok_or_else(|| Code::BackingStaleTrack.err("적재된 곡이 아닙니다"))?;
+        let at = || self.ctl.shared_pos(&cmd, now_us).ok_or_else(|| Code::BackingUnsynced.err("기준 연주자의 시계를 아직 몰라 지금 위치를 알 수 없습니다"));
         let (playing, pos) = match action {
             BackingAction::Play => match pos {
                 Some(p) => (true, p),
                 None => (true, Some(at()?).filter(|p| *p < track.frames).unwrap_or(0)),
             },
             BackingAction::Pause => (false, at()?),
-            BackingAction::Seek => (cmd.playing && !ended, pos.ok_or("backing-invalid: 이동할 posFrames가 없습니다")?),
+            BackingAction::Seek => (cmd.playing && !ended, pos.ok_or_else(|| Code::BackingInvalid.err("이동할 posFrames가 없습니다"))?),
         };
         Ok(BackingControl { playing, pos_frames: pos.min(track.frames), start_us: playing.then(|| (now_us + START_LEAD_US).round()) })
     }
@@ -194,9 +195,9 @@ impl Backing {
     /// 트랙 켜기/끄기(방 공통 값). 모르는 이름은 에러, 이 곡에 없는 이름은 값만 기억한다.
     pub fn set_stems(&self, track_id: &str, on: &HashMap<String, bool>) -> Result<(), String> {
         if self.ctl.cmd().track.is_none_or(|t| t.id != track_id) {
-            return Err("backing-stale-track: 적재된 곡이 아닙니다".into());
+            return Err(Code::BackingStaleTrack.err("적재된 곡이 아닙니다").into());
         }
-        let slots = on.iter().map(|(name, v)| stem_slot(name).map(|s| (s, *v)).ok_or_else(|| format!("backing-invalid: 모르는 스템 이름 {name}"))).collect::<Result<Vec<_>, _>>()?;
+        let slots = on.iter().map(|(name, v)| stem_slot(name).map(|s| (s, *v)).ok_or_else(|| Code::BackingInvalid.err(format!("모르는 스템 이름 {name}")))).collect::<Result<Vec<_>, _>>()?;
         for (slot, v) in slots {
             self.ctl.stem_on[slot].store(v, Ordering::Relaxed);
         }
@@ -205,7 +206,7 @@ impl Backing {
 
     /// 트랙별 음량(0..4, 각자 — 엔진 재시작·곡 교체 간 유지). 모르는 이름은 에러.
     pub fn set_stem_gains(&self, gains: &HashMap<String, f32>) -> Result<(), String> {
-        let slots = gains.iter().map(|(name, g)| stem_slot(name).map(|s| (s, *g)).ok_or_else(|| format!("backing-invalid: 모르는 스템 이름 {name}"))).collect::<Result<Vec<_>, _>>()?;
+        let slots = gains.iter().map(|(name, g)| stem_slot(name).map(|s| (s, *g)).ok_or_else(|| Code::BackingInvalid.err(format!("모르는 스템 이름 {name}")))).collect::<Result<Vec<_>, _>>()?;
         for (slot, g) in slots {
             self.ctl.stem_gain[slot].store(clamp_gain(g));
         }
@@ -332,7 +333,7 @@ impl Backing {
             Ok(result) => result,
             Err(job) => {
                 *slot = Some(job);
-                Err("backing-convert-busy: 아직 변환 중입니다".into())
+                Err(Code::BackingConvertBusy.err("아직 변환 중입니다").into())
             }
         }
     }

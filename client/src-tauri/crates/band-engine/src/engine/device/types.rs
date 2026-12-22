@@ -1,5 +1,6 @@
 //! 장치 값 타입과 순수 함수(계층 1). `wasapi`·워커·측정·보고가 쓴다.
 
+use crate::error::Code;
 use serde::Serialize;
 
 use band_dsp::config::{DriverKind, MAX_DEVICE_RATE};
@@ -84,14 +85,14 @@ impl StreamInfo {
     pub(crate) fn check_rates(&self) -> Result<(), String> {
         for (what, r) in [("입력", self.in_rate), ("출력", self.out_rate)] {
             if r > MAX_DEVICE_RATE {
-                return Err(format!(
+                return Err(Code::DeviceRateUnsupported.err(format!(
                     "{what} 장치 샘플레이트 {r}Hz는 지원하지 않습니다(최대 {}kHz). 장치 설정(Windows 소리 설정의 기본 형식 또는 오디오 인터페이스 제어판)에서 {}kHz 이하로 바꾼 뒤 다시 시작해 주세요",
                     MAX_DEVICE_RATE / 1000,
                     MAX_DEVICE_RATE / 1000
-                ));
+                )).into());
             }
             if r < MIN_DEVICE_RATE {
-                return Err(format!("지원하지 않는 {what} 장치 레이트: {r}Hz"));
+                return Err(Code::DeviceRateUnsupported.err(format!("지원하지 않는 {what} 장치 레이트: {r}Hz")).into());
             }
         }
         Ok(())
@@ -171,8 +172,13 @@ mod tests {
         assert!(high.contains("출력 장치 샘플레이트 384000Hz") && high.contains("192kHz 이하로"), "{high}");
         let high_in = info(192_001, 48_000).check_rates().unwrap_err();
         assert!(high_in.contains("입력 장치 샘플레이트 192001Hz"), "{high_in}");
-        assert_eq!(info(7_999, 48_000).check_rates().unwrap_err(), "지원하지 않는 입력 장치 레이트: 7999Hz");
-        assert_eq!(info(48_000, 0).check_rates().unwrap_err(), "지원하지 않는 출력 장치 레이트: 0Hz");
+        let low_in = info(7_999, 48_000).check_rates().unwrap_err();
+        assert!(low_in.contains("입력") && low_in.contains("7999Hz"), "{low_in}");
+        let low_out = info(48_000, 0).check_rates().unwrap_err();
+        assert!(low_out.contains("출력") && low_out.contains("0Hz"), "{low_out}");
+        for e in [&high, &high_in, &low_in, &low_out] {
+            assert_eq!(Code::of(e), Some(Code::DeviceRateUnsupported), "{e}");
+        }
     }
 
     #[test]

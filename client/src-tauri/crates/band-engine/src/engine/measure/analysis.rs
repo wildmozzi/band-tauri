@@ -1,6 +1,7 @@
 //! 측정 신호 처리·판정(순수 계산): 처프·FFT 상호상관·피크 검출, 루프백·에코 분석, 판정과 메시지. 측정 스레드도 워커도
 //! 모른다 — `loopback`·`echo`가 이것을 쓴다(한 방향).
 
+use crate::error::Code;
 use rustfft::num_complex::Complex;
 use rustfft::FftPlanner;
 use serde::Serialize;
@@ -283,7 +284,14 @@ fn verdict_with(runs: usize, detected: usize, clipped: bool, spread: Option<f64>
     }
 }
 
-pub(super) const CANCELLED: &str = "측정이 취소되었습니다";
+pub(super) fn cancelled() -> String {
+    Code::MeasureCancelled.err("측정이 취소되었습니다").into()
+}
+
+/// 취소로 끝난 오류인가(코드로 가른다).
+pub(super) fn is_cancelled(e: &str) -> bool {
+    Code::of(e) == Some(Code::MeasureCancelled)
+}
 
 /// 이보다 긴 왕복은 찾지 않는다(장치 안전 여유 포함 넉넉히).
 pub(crate) const MAX_LOOPBACK_MS: f64 = 400.0;

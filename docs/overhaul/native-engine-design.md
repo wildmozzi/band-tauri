@@ -310,7 +310,7 @@
 - **음량**: 트랙 켜기/끄기(방 공통)와 트랙별 음량(로컬)은 `band-backing` 스레드가 링 앞에서 적용한다(80~120 ms 뒤 반영). 전체 음량·뮤트(로컬)는 콜백 원자값이고 `MixControls`에 있어 엔진 재시작 간 유지된다.
 - **수명**: 음원 저장소는 `EngineManager`가 갖는다(엔진 재시작 뒤에도 유지). 패킷 포맷(2절)은 바뀌지 않는다.
 - **곡 길이**: 엔진이 파일에서 잰 값(`BackingInfo.durationFrames` = 가장 긴 스템)이 기준이다. 모든 피어가 같은 바이트에서 재므로 서로 어긋나지 않는다. `engine_backing_begin`의 `durationFrames`(서버 메타데이터)는 한도 검사에만 쓰고, 잰 값과 달라도 거부하지 않는다(로그만 남긴다) — 화면은 막대·이동 한도를 `BackingInfo.durationFrames`로 잡는다.
-- **오류 코드**(커맨드 에러 문자열의 앞머리, `코드: 설명` 꼴): `backing-invalid`(요청 모양·모르는 이름·크기 불일치), `backing-raw-required`(raw 본문 커맨드가 raw도 `{ base64 }`도 아닌 본문을 받음 — 아래 4절), `backing-too-large`(크기 한도: 스템 24 MB·합계 100 MB·PCM 조각 10초), `backing-too-long`(10분 30초 초과), `backing-unsupported-format`(Ogg Opus 검사 실패 — `: <스템> (<사유>)`), `backing-unsupported-device`(장치 레이트가 44.1~192 kHz 밖), `backing-stale-track`(적재된·적재 중인 곡이 아님), `backing-unsynced`(기준 피어의 시계를 아직 몰라 지금 위치를 계산할 수 없음 — `engine_plan_backing_transport`의 일시정지와 `posFrames` 없는 재생만).
+- **오류 코드**(커맨드 에러 문자열의 앞머리, `코드: 설명` 꼴 — 엔진 전체 코드 표는 4절 "오류 코드"): `backing-invalid`(요청 모양·모르는 이름·크기 불일치), `backing-raw-required`(raw 본문 커맨드가 raw도 `{ base64 }`도 아닌 본문을 받음 — 아래 4절), `backing-too-large`(크기 한도: 스템 24 MB·합계 100 MB·PCM 조각 10초), `backing-too-long`(10분 30초 초과), `backing-unsupported-format`(Ogg Opus 검사 실패 — `: <스템> (<사유>)`), `backing-unsupported-device`(장치 레이트가 44.1~192 kHz 밖), `backing-stale-track`(적재된·적재 중인 곡이 아님), `backing-unsynced`(기준 피어의 시계를 아직 몰라 지금 위치를 계산할 수 없음 — `engine_plan_backing_transport`의 일시정지와 `posFrames` 없는 재생만).
 - **출력 레벨**: `EngineStats.outputLevel`에는 클릭처럼 음원도 포함된다(장치로 나가는 소리의 레벨).
 - 2단계(템포·음정)는 각 기기에서 미리 변환한 뒤 같은 재생기로 낸다. 위치는 늘 원곡 프레임으로 센다(계획에 `tempo`만 추가).
 
@@ -469,7 +469,33 @@ off len 필드
 ## 4. Tauri 커맨드 (`commands.rs`) — 프론트 계약
 
 모든 커맨드는 `Result<T, String>`. 필드명은 camelCase로 직렬화(`#[serde(rename_all = "camelCase")]`).
-모든 커맨드는 `async`(UI 스레드 밖)로 실행된다. `engine_start`의 STUN·장치 열기는 엔진 락 밖에서 하므로, 시작 중에도 다른 커맨드가 막히지 않는다(시작 중 엔진 상태 커맨드는 "엔진 시작 중입니다" 에러, `engine_stats`는 `running: false`). 시작 중 `engine_stop`이나 새 `engine_start`가 오면 진행 중인 시작은 취소된다(장치 열기 뒤·STUN 중에 일찍 포기). 시작은 직렬화되어 새 시작은 이전 시작이 장치·포트를 놓은 뒤에 연다.
+모든 커맨드는 `async`(UI 스레드 밖)로 실행된다. `engine_start`의 STUN·장치 열기는 엔진 락 밖에서 하므로, 시작 중에도 다른 커맨드가 막히지 않는다(시작 중 엔진 상태 커맨드는 `engine-starting` 에러, `engine_stats`는 `running: false`). 시작 중 `engine_stop`이나 새 `engine_start`가 오면 진행 중인 시작은 취소된다(장치 열기 뒤·STUN 중에 일찍 포기, 그 시작은 `engine-start-cancelled` 에러). 시작은 직렬화되어 새 시작은 이전 시작이 장치·포트를 놓은 뒤에 연다.
+
+**오류 코드**(#309 H1): 커맨드의 `Err` 문자열은 `"코드: 설명"` 꼴이다 — 코드는 소문자 kebab-case 고정 이름(화면·시험이 오류 종류를 가르는 계약), 설명은 사람이 읽는 한국어 문장(언제든 다듬을 수 있다 — **문장을 비교하지 않는다**). 아직 코드가 없는 오류는 설명만 온다(파일을 건드릴 때 차례로 옮긴다). 정의는 `crates/band-engine/src/error.rs`의 `Code` 하나이고, 프론트는 `client/src/native/engineErrors.ts`(코드 목록·`engineErrorCode`·`isEngineError` — 데스크톱 지연 묶음 전용), `engineApi.ts`의 `engineErrorMessage`(화면에는 코드를 뗀 설명만 보인다 — 웹 첫 묶음에 실리므로 코드의 첫 낱말 `engine`·`measure`·`device`·`backing`만 본다)와 음원 문구 `backingMessages.ts`가 읽는다. 아래 표·`Code`·프론트 목록이 같은지는 `src/contract_tests.rs`가 대조한다.
+
+| 코드 | 뜻 | 내는 곳 |
+|---|---|---|
+| `engine-not-running` | 엔진이 꺼져 있다(시작 전·정지 뒤) | 실행 중인 엔진이 필요한 모든 커맨드 |
+| `engine-starting` | 엔진이 시작하는 중이라 아직 받을 수 없다(잠깐 뒤 다시) | 위와 같음 |
+| `engine-start-cancelled` | 시작이 끝나기 전에 정지·새 시작이 와서 이 시작을 버렸다(실패가 아니다) | `engine_start`·`engine_test_start` |
+| `device-open-failed` | 오디오 장치를 열지 못했다(없는 장치·독점·드라이버 오류·응답 없음). 설명 = 백엔드가 준 사유 | `engine_start`·`engine_test_start` |
+| `device-rate-unsupported` | 장치는 열렸지만 샘플레이트가 지원 범위(8~192 kHz) 밖 | `engine_start`·`engine_test_start` |
+| `measure-busy` | 다른 측정(루프백·에코)이 진행 중 | `engine_measure_loopback`·`engine_measure_echo_peer` |
+| `measure-cancelled` | 측정을 취소했다(`engine_cancel_measure`, 실패가 아니다) | 위와 같음 |
+| `backing-invalid` | 음원 요청이 올바르지 않다(인자·순서·크기 불일치) | `engine_backing_*`·`engine_set_backing_*` |
+| `backing-too-large` | 스템·조각·합계가 크기 한도를 넘는다 | `engine_backing_begin`·`load_stem`·`commit`·`convert_push` |
+| `backing-too-long` | 10분 30초를 넘는 곡 | `engine_backing_begin`·`commit`·`convert_*` |
+| `backing-file-too-large` | 변환할 원본 파일이 50 MB를 넘는다 | `engine_backing_convert_begin` |
+| `backing-unsupported-format` | 열 수 없는 형식·검증 실패·소리 없음 | `engine_backing_commit`·`convert_*` |
+| `backing-unsupported-channels` | 열 수 없는 채널 구성(다채널 AAC·9채널 이상) | `engine_backing_convert_open` |
+| `backing-unsupported-device` | 출력 장치 레이트가 음원 지원 범위(44.1~192 kHz) 밖 | `engine_set_backing_transport`·`engine_plan_backing_transport` |
+| `backing-stale-track` | 지금 곡(적재분)이 아니다 | `engine_backing_load_stem`·`commit`·`engine_set_backing_*`·`engine_plan_backing_transport` |
+| `backing-stale-convert` | 다른 파일의 변환이 시작됐다 | `engine_backing_convert_*` |
+| `backing-unsynced` | 기준 연주자의 시계를 아직 모른다 | `engine_plan_backing_transport` |
+| `backing-raw-required` | raw 본문이나 base64가 필요하다(IPC가 숫자 배열로 떨어짐) | raw 본문 커맨드(`load_stem`·`convert_push`) |
+| `backing-cancelled` | 변환을 취소했다 | `engine_backing_convert_*` |
+| `backing-convert-busy` | 아직 변환 중 | `engine_backing_convert_finish` |
+| `backing-convert-crashed` | 변환기가 죽었거나 멈췄다 | `engine_backing_convert_*` |
 
 ```ts
 type DriverKind = 'asio' | 'wasapiShared' | 'wasapiExclusive'
@@ -587,7 +613,7 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
 | `engine_measure_loopback` | `{ runs?: number }` | `LoopbackReport` — 하드웨어 루프백 왕복(P1-1). 실행 중인 엔진(보통 테스트 모드)에서 `runs`회(기본 8, 1..=20, 반복당 약 0.7초). 측정 동안 장치 출력은 자극만 낸다(모니터·피어 소리 없음). 입·출력 레이트가 다르면 에러, 네트워크 세션 중(합주 중)이면 에러. 판정이 `ok`이고 `offsetMs`가 −50..200이면 그 장치 구성의 메트로놈 출력 지연 보정으로 기억한다(`engine_set_loopback_offset`, 1.4절) |
 | `engine_set_echo_mode` | `{ peerId: string, enabled: boolean }` | `null` — 에코하는 쪽의 동의/해제. 켜기는 그 피어가 지금 요청 중(`PeerStats.echoRequested`)일 때만 된다(아니면 에러). 상대 요청이 끝나면 엔진이 스스로 끈다 |
 | `engine_measure_echo_peer` | `{ peerId: string, runs?: number, waitMs?: number }` | `EchoReport` — 측정하는 쪽. 그 피어에게 에코를 요청하고 동의를 `waitMs`(기본 30000, 최대 120000)까지 기다린 뒤 클릭 `runs`개(기본 8)로 잰다. 동의가 없으면 "수락하지 않았습니다" 에러 |
-| `engine_cancel_measure` | — | `null` — 진행 중인 측정 취소(진행 중인 측정 커맨드는 "취소" 에러로 끝난다) |
+| `engine_cancel_measure` | — | `null` — 진행 중인 측정 취소(진행 중인 측정 커맨드는 `measure-cancelled` 에러로 끝난다) |
 | `diag_export` | — | `string | null` — 진단 내보내기(P2-5). Rust 쪽 저장 대화상자(zip 필터)를 열고 고른 경로에 진단 zip을 쓴 뒤 그 경로를 돌려준다. 취소하면 `null`. 경로는 프론트가 넘기지 않는다(임의 경로 쓰기 방지). 대화상자는 호출한 창에 모달로 붙고, 진행 중에 다시 부르면 "이미 진단을 내보내는 중입니다" 에러 |
 
 - 음원 커맨드의 `{ base64 }` 본문 한도(`load_stem` 24 MB, `encode_push` 조각 상한)는 **디코드 전, IPC 수신 뒤**에 건다(#302 리뷰 Low-2): postMessage 경로에서는 Tauri가 JSON 본문 전체(크기의 약 4/3)를 먼저 `serde_json::Value`로 만든 뒤 커맨드가 길이를 본다. 그래서 한도가 막는 것은 디코드한 사본뿐이고, 한도를 넘는 본문도 거부되기 전에 그만큼 메모리를 잠깐 쓴다. 보내는 쪽이 앱 자신의 웹뷰라 DoS 위험은 낮다고 보고 받아들인다(raw 경로도 본문을 다 받은 뒤 검사하는 같은 구조).

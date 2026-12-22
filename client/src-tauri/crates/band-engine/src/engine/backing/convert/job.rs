@@ -5,6 +5,7 @@
 //! 자식이 앱보다 오래 남지 않게(PR #306 재리뷰 M-1): 자식은 Windows Job Object(`sys::job`, 닫으면 끝남 + 메모리 상한)에 들고,
 //! 변환 중 출력 프레임이 `STALL_TIMEOUT` 동안 늘지 않으면(해독기 무한 루프 등) 자식을 끝내고 그 변환을 실패로 돌린다.
 
+use crate::error::Code;
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
 
-use super::pipeline::CANCELLED;
+use super::pipeline::cancelled;
 use super::proto;
 use super::worker::{self, CONVERT_WORKER_ARG};
 use crate::engine::backing::types::{BackingConvertProbe, BackingConvertState, BackingConvertStatus, MAX_CONVERT_CHUNK_BYTES, MAX_SOURCE_BYTES};
@@ -91,7 +92,7 @@ impl Shared {
         if !stalled {
             return;
         }
-        g.result = Some(Err(format!("backing-convert-crashed: 변환기가 {}초 동안 진행하지 않아 멈췄습니다", self.stall.as_secs())));
+        g.result = Some(Err(Code::BackingConvertCrashed.err(format!("변환기가 {}초 동안 진행하지 않아 멈췄습니다", self.stall.as_secs())).into()));
         self.changed.notify_all();
         drop(g);
         self.kill();
@@ -99,11 +100,11 @@ impl Shared {
 }
 
 fn crashed() -> String {
-    "backing-convert-crashed: 파일을 해독하다 변환기가 멈췄습니다(손상된 파일일 수 있습니다)".into()
+    Code::BackingConvertCrashed.err("파일을 해독하다 변환기가 멈췄습니다(손상된 파일일 수 있습니다)").into()
 }
 
 fn wrong_stage(what: &str) -> String {
-    format!("backing-invalid: 지금은 {what}할 수 없습니다")
+    Code::BackingInvalid.err(format!("지금은 {what}할 수 없습니다")).into()
 }
 
 pub(crate) struct ConvertJob {
@@ -137,7 +138,7 @@ impl ProbeWait {
             if self.0.changed.wait_until(&mut g, deadline).timed_out() {
                 drop(g);
                 self.0.kill();
-                return Err("backing-convert-crashed: 파일을 여는 데 너무 오래 걸립니다".into());
+                return Err(Code::BackingConvertCrashed.err("파일을 여는 데 너무 오래 걸립니다").into());
             }
         }
         g.probe.clone().unwrap_or_else(|| Err(crashed()))
@@ -148,10 +149,10 @@ impl ConvertJob {
     /// `source_bytes` = 고른 파일 크기(50 MB까지). 작업자를 띄우고 크기를 알린다. `stall` = 정지 감시 시간(제품 `STALL_TIMEOUT`).
     pub(crate) fn begin(id: u32, source_bytes: u64, how: &ConvertWorker, stall: Duration) -> Result<Self, String> {
         if source_bytes == 0 {
-            return Err("backing-invalid: 빈 파일".into());
+            return Err(Code::BackingInvalid.err("빈 파일").into());
         }
         if source_bytes > MAX_SOURCE_BYTES {
-            return Err(format!("backing-file-too-large: {source_bytes}바이트({MAX_SOURCE_BYTES}바이트까지)"));
+            return Err(Code::BackingFileTooLarge.err(format!("{source_bytes}바이트({MAX_SOURCE_BYTES}바이트까지)")).into());
         }
         let spawn_err = |e: std::io::Error| format!("음원 변환기를 띄우지 못했습니다: {e}");
         let cancel = Arc::new(AtomicBool::new(false));
@@ -232,7 +233,7 @@ impl ConvertJob {
             return Err(wrong_stage("원본을 받을"));
         }
         if self.sent + body.len() as u64 > self.total {
-            return Err(format!("backing-invalid: 알린 크기({}바이트)보다 많이 받았습니다", self.total));
+            return Err(Code::BackingInvalid.err(format!("알린 크기({}바이트)보다 많이 받았습니다", self.total)).into());
         }
         self.write(body)?;
         self.sent += body.len() as u64;
@@ -245,7 +246,7 @@ impl ConvertJob {
             return Err(wrong_stage("열"));
         }
         if self.sent != self.total {
-            return Err(format!("backing-invalid: 원본을 {}/{}바이트만 받았습니다", self.sent, self.total));
+            return Err(Code::BackingInvalid.err(format!("원본을 {}/{}바이트만 받았습니다", self.sent, self.total)).into());
         }
         Ok(ProbeWait(self.shared.clone()))
     }
@@ -303,7 +304,7 @@ impl Drop for ConvertJob {
 
 /// 열기를 기다리는 사이 변환이 버려졌다(취소·새 변환).
 pub(crate) fn open_abandoned() -> String {
-    CANCELLED.into()
+    cancelled()
 }
 
 /// 작업자 출력 읽기(`band-backing-convert-io` 스레드). 마지막 틀 없이 끝나면 작업자가 죽은 것이다.
@@ -360,7 +361,7 @@ fn read_worker(mut output: Box<dyn Read + Send>, shared: &Shared) {
 /// 원본 조각 크기 검사(복사하기 전).
 pub(crate) fn check_chunk(body: &[u8]) -> Result<(), String> {
     if body.len() > MAX_CONVERT_CHUNK_BYTES {
-        return Err(format!("backing-too-large: 원본 조각 {}바이트(조각당 {MAX_CONVERT_CHUNK_BYTES}바이트까지)", body.len()));
+        return Err(Code::BackingTooLarge.err(format!("원본 조각 {}바이트(조각당 {MAX_CONVERT_CHUNK_BYTES}바이트까지)", body.len())).into());
     }
     Ok(())
 }

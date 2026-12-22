@@ -1,5 +1,5 @@
 // 문구가 빠진 오류 code가 없게: 서버(WS·HTTP)와 엔진 소스의 code를 모아 대조한다
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -21,11 +21,10 @@ describe('음원 오류 문구', () => {
   })
 
   it('엔진이 내는 code에 모두 문구가 있다', () => {
-    const dir = 'client/src-tauri/crates/band-engine/src/engine/backing'
-    const files = readdirSync(join(ROOT, dir), { recursive: true }).map(String).filter((f) => f.endsWith('.rs')).map((f) => `${dir}/${f}`)
-    const src = [...files, 'client/src-tauri/src/commands.rs', 'client/src-tauri/crates/band-engine/src/manager.rs'].map(read).join('\n')
-    const codes = new Set([...src.matchAll(/"(backing-[a-z-]+): /g)].map((m) => m[1]))
-    expect(codes.size).toBeGreaterThanOrEqual(6)
+    // 엔진의 코드는 한 곳에 모여 있다(#309 H1): error.rs의 `codes!` 목록(`Name => "code",`)
+    const src = read('client/src-tauri/crates/band-engine/src/error.rs')
+    const codes = new Set([...src.matchAll(/=> "(backing-[a-z-]+)",/g)].map((m) => m[1]))
+    expect(codes.size).toBeGreaterThanOrEqual(14)
     expect([...codes].filter((c) => !BACKING_ERROR_CODES.includes(c))).toEqual([])
   })
 
