@@ -5,28 +5,10 @@ import { act, cleanup, render } from '@testing-library/react'
 import { useContext } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { PerformSession } from '../../../native/performSession'
 
-const h = vi.hoisted(() => {
-  const state = {
-    phase: 'idle', instrument: null, sessionId: null, error: null, stats: null, inputMuted: false, relayError: null, metronome: null,
-  }
-  const session = {
-    getState: () => state,
-    subscribe: () => () => {},
-    handleSignal: () => false,
-    welcome: async () => {},
-    connectionLost: () => {},
-    stop: async () => {},
-    performerAppeared: () => {},
-    peerGone: () => {},
-    clearError: () => {},
-    setPeerGain: () => {},
-    setInputMuted: () => {},
-    setHostMetronome: async () => true,
-    updateInstrument: () => {},
-    dispose: () => {},
-  }
+const h = await vi.hoisted(async () => {
+  const { createFakePerformSession } = await import('../../../native/testing/fakePerformSession')
+  const session = createFakePerformSession()
   /** 설정하면 getSession이 이 Promise가 풀릴 때까지 기다린다 (토큰 대기 중 닫힘 재현) */
   const auth = {
     tokenGate: null as Promise<void> | null,
@@ -46,7 +28,7 @@ vi.mock('../../settings', () => {
 })
 vi.mock('../../../native/updaterGate', () => ({ setUpdaterInRoom: () => {} }))
 vi.mock('../../../native/useNativeSession', () => ({
-  useNativeSession: () => ({ session: h.session as unknown as PerformSession }),
+  useNativeSession: () => ({ session: h.session }),
 }))
 // 엔진 믹스 소스·관람 방송 (Provider는 runtimeLoader.createMixBridge로 만든다)
 vi.mock('../../../native/runtimeLoader', () => ({

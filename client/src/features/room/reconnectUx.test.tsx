@@ -5,31 +5,13 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { PerformSession } from '../../native/performSession'
 import { FakeWebSocket, type Sent } from '../../shared/test/fakeWebSocket'
 import { createTestQueryClient } from '../../shared/test/queryWrapper'
 import type { DetailRoom } from './roomDetailModel'
 
-const h = vi.hoisted(() => {
-  const state = {
-    phase: 'idle', instrument: null, sessionId: null, error: null, stats: null, inputMuted: false, relayError: null, metronome: null,
-  }
-  const session = {
-    getState: () => state,
-    subscribe: () => () => {},
-    handleSignal: () => false,
-    welcome: async () => {},
-    connectionLost: () => {},
-    stop: async () => {},
-    performerAppeared: () => {},
-    peerGone: () => {},
-    clearError: () => {},
-    setPeerGain: () => {},
-    setInputMuted: () => {},
-    setHostMetronome: async () => true,
-    updateInstrument: () => {},
-    dispose: () => {},
-  }
+const h = await vi.hoisted(async () => {
+  const { createFakePerformSession } = await import('../../native/testing/fakePerformSession')
+  const session = createFakePerformSession()
   const room = {
     id: 'r1', title: '재연결 테스트 방', description: null, host_id: 'h1', max_participants: 8, current_participants: 1,
     status: 'open', genre: '록', tags: [], free_join: true, instrument_slots: [{ instrument: 'vocal', count: 1 }],
@@ -48,7 +30,7 @@ vi.mock('../settings', async (importOriginal) => {
 })
 vi.mock('../../native/updaterGate', () => ({ setUpdaterInRoom: () => {} }))
 vi.mock('../../native/useNativeSession', () => ({
-  useNativeSession: () => ({ session: h.session as unknown as PerformSession }),
+  useNativeSession: () => ({ session: h.session }),
 }))
 // 엔진 믹스 소스·관람 방송 (Provider는 runtimeLoader.createMixBridge로 만든다)
 vi.mock('../../native/runtimeLoader', () => ({

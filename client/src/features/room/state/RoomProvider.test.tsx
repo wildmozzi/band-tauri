@@ -4,37 +4,11 @@ import { act, cleanup, render } from '@testing-library/react'
 import { Profiler, useContext } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { PerformSession } from '../../../native/performSession'
 import type { SignalPayload } from './useSignaling'
 
-const h = vi.hoisted(() => {
-  const listeners = new Set<(s: unknown) => void>()
-  let state = {
-    phase: 'idle', instrument: null, sessionId: null, error: null, stats: null, inputMuted: false, relayError: null, metronome: null,
-  } as Record<string, unknown>
-  const session = {
-    getState: () => state,
-    subscribe: (l: (s: unknown) => void) => {
-      listeners.add(l)
-      return () => listeners.delete(l)
-    },
-    set(patch: Record<string, unknown>) {
-      state = { ...state, ...patch }
-      listeners.forEach((l) => l(state))
-    },
-    handleSignal: () => false,
-    welcome: async () => {},
-    connectionLost: () => {},
-    stop: async () => {},
-    performerAppeared: () => {},
-    peerGone: () => {},
-    clearError: () => {},
-    setPeerGain: () => {},
-    setInputMuted: () => {},
-    setHostMetronome: async () => true,
-    updateInstrument: () => {},
-    dispose: () => {},
-  }
+const h = await vi.hoisted(async () => {
+  const { createFakePerformSession } = await import('../../../native/testing/fakePerformSession')
+  const session = createFakePerformSession()
   return {
     session,
     signaling: { handlers: null as null | { onMessage: (p: SignalPayload) => void }, send: vi.fn() },
@@ -57,7 +31,7 @@ vi.mock('../../settings', () => {
 vi.mock('../../../native/updaterGate', () => ({ setUpdaterInRoom: h.setInRoom }))
 vi.mock('../../../native/useNativeSession', () => ({
   // 실제 훅처럼 세션 상태는 돌려주지 않는다(Provider는 스토어 미러에서 읽는다)
-  useNativeSession: () => ({ session: h.session as unknown as PerformSession }),
+  useNativeSession: () => ({ session: h.session }),
 }))
 // 엔진 믹스 소스·관람 방송 (Provider는 runtimeLoader.createMixBridge로 만든다)
 vi.mock('../../../native/runtimeLoader', () => ({
@@ -250,7 +224,7 @@ describe('RoomProvider', () => {
 
   it('음소거(마스터·내 입력)는 다음 방으로 이어지지 않고, 같은 세션의 미니 플레이어 왕복에는 유지된다. 볼륨은 그대로', () => {
     const setInputMuted = vi.fn()
-    ;(h.session as unknown as { setInputMuted: typeof setInputMuted }).setInputMuted = setInputMuted
+    h.session.setInputMuted = setInputMuted
     act(() => joinRoom('r1'))
     act(() => {
       actions.setMasterVolume(0.4)
