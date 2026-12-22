@@ -8,17 +8,14 @@ import { supabaseAdmin as supabase } from './lib/supabase'
 import type { WebSocketServer } from 'ws'
 import { initializeWebSocket, wsActivity, wsBacking } from './services/wsService'
 import { scheduleCleanup } from './services/cleanupService'
-import { getDefaultSubscriptionService, scheduleSubscriptionJobs } from './services/subscriptionService'
-import { createDefaultPaymentOrderService, scheduleOrderJobs } from './services/paymentOrderService'
+import { scheduleSubscriptionJobs } from './services/subscriptionService'
+import { scheduleOrderJobs } from './services/paymentOrderService'
 import { createRoomRepository } from './repositories/roomRepository'
 import { requirePublicApiUrl } from './lib/securityConfig'
 import { shouldRunMaintenance } from './lib/maintenanceMode'
-import { newRoomTracksBootId, resolveRoomTracksEnv } from './lib/roomTracksEnv'
-import { createBackingTrackService, scheduleBackingSweeps } from './services/backingTrackService'
-import { createStemSeparationRepository } from './repositories/stemSeparationRepository'
-import { createSupabaseStorageAdapter } from './storage/supabaseAdapter'
-import { getDefaultStorage } from './storage/config'
-import type { StorageAdapter } from './storage/types'
+import { resolveRoomTracksEnv } from './lib/roomTracksEnv'
+import { scheduleBackingSweeps } from './services/backingTrackService'
+import { createBackingTracks, createServices } from './composition'
 
 // 운영에서 PUBLIC_API_URL이 없으면 여기서 실패한다 (게시글 이미지 URL이 상대 경로로 저장되는 것을 막음)
 requirePublicApiUrl()
@@ -31,25 +28,9 @@ const PORT = Number(process.env.PORT || 8080)
 // 운영 집계(GET /api/ops/activity, P1-17①)는 아래에서 WS 서버를 만든 뒤부터 값을 돌려준다
 let wss: WebSocketServer | null = null
 
-// 합주실 음원(P2-38): 올린 곡은 `room-tracks/<환경>/<bootId>/…`에 둔다. 저장소가 없으면(버킷 미준비 포함) 올리기만 503이다
-const optionalStorage = (bucket: 'room-tracks' | 'audio-stems'): StorageAdapter | null => {
-  try {
-    return getDefaultStorage(bucket)
-  } catch (err) {
-    console.warn(`[BACKING] storage for ${bucket} is not available:`, err instanceof Error ? err.message : err)
-    return null
-  }
-}
-const stemStorage = optionalStorage('audio-stems')
-const backingTracks = createBackingTrackService({
-  gate: () => (wss ? wsBacking(wss) : null),
-  storage: optionalStorage('room-tracks'),
-  stems: supabase && stemStorage
-    ? { separations: createStemSeparationRepository(supabase), storage: stemStorage, legacy: createSupabaseStorageAdapter(supabase, 'audio-stems') }
-    : null,
-  env: roomTracksEnv.env,
-  bootId: newRoomTracksBootId(),
-})
+// 운영 객체는 composition.ts가 한 번 만든다. HTTP 앱과 주기 작업이 같은 서비스 객체를 쓴다
+// 합주실 음원(P2-38): 저장소가 없으면(버킷 미준비 포함) 올리기만 503이다
+const backingTracks = createBackingTracks(() => (wss ? wsBacking(wss) : null), roomTracksEnv, supabase)
 // 올리기를 못 하는 설정이면 시작할 때 한 번만 알린다. 서버·기록 곡·시그널링은 그대로 돈다
 if (backingTracks.uploadsOff === 'no-env') console.warn(roomTracksEnv.warning)
 else if (backingTracks.uploadsOff === 'no-storage') console.warn('[BACKING] room-tracks storage is not configured - room backing-track uploads are disabled (503); history tracks still work')
@@ -60,7 +41,8 @@ else if (backingTracks.uploadsOff === 'public-storage') {
 // 시작 청소(자기 환경 접두사의 옛 프로세스 객체)와 매시 안전망. 환경 접두사로 갈라 두었으므로 주 서버가 아니어도 자기 것은 자기가 치운다
 scheduleBackingSweeps(backingTracks)
 
-const app = createApp({ activity: () => (wss ? wsActivity(wss) : null), backingTracks })
+const services = createServices({}, supabase)
+const app = createApp({ ...services, activity: () => (wss ? wsActivity(wss) : null), backingTracks })
 /** 시그널링에 넘길 음원 삭제 함수: 자기 환경 접두사에 묶여 있다(서비스가 key를 다시 확인한다) */
 const backingDeps = { deleteRoomTrack: (key: string) => backingTracks.deleteObject(key) }
 
@@ -79,8 +61,8 @@ if (supabase) {
         (err) => console.error('[DB] Failed to reset participants:', err instanceof Error ? err.message : err),
       )
     scheduleCleanup(supabase)
-    scheduleSubscriptionJobs()
-    scheduleOrderJobs(createDefaultPaymentOrderService(getDefaultSubscriptionService()))
+    scheduleSubscriptionJobs(services.subscriptionService)
+    scheduleOrderJobs(services.paymentOrderService)
   } else {
     console.log(`[MAINT] 전역 유지보수(참가자 수 초기화·갱신, 정리·구독·주문 주기 작업) 건너뜀: ${maintenance.reason}`)
   }

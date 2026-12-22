@@ -19,7 +19,7 @@ import { safeUnlink, tryDecodeFilename } from '../lib/files'
 import { convertMp3ToMidi } from '../services/amtService'
 import { separateAudioWithProvider, currentProvider, type SeparationResult } from '../services/demucsProvider'
 import { convertPdfToMusicXml } from '../services/omrService'
-import { getDefaultStemSeparationService, type StemSeparationService } from '../services/stemSeparationService'
+import type { StemSeparationService } from '../services/stemSeparationService'
 import { separationIdParams, uploadFilenameParams } from './schemas'
 
 /**
@@ -99,10 +99,10 @@ export interface MusicRouteOptions {
 
 /**
  * /api/music 라우터. 올리기 두 경로(악보·음원 분리)는 requireAuth보다 먼저 IP 제한(uploadLimiter)을 거친다.
- * rateLimits: false면 그 제한을 끈다(#307 4번). stems·separate는 주입할 수 있다(#307 6번) — 기본값은 예전과 같은 기본 서비스·provider.
+ * rateLimits: false면 그 제한을 끈다(#307 4번). stems·separate는 주입할 수 있다(#307 6번) — separate 기본값은 DEMUCS_PROVIDER의 provider, stems는 조립(composition.ts)이 넘긴다.
  */
 export function createMusicRouter(
-  stems: StemSeparationService = getDefaultStemSeparationService(),
+  stems: StemSeparationService,
   opts: MusicRouteOptions = {},
 ) {
   const separate = opts.separate ?? ((filePath: string) => separateAudioWithProvider(filePath))

@@ -3,12 +3,9 @@ import { PLAN_PRICES } from '../types/payment'
 import { ConflictError } from '../repositories/errors'
 import type { PaidPlan, SubscriptionRecord } from '../repositories/subscriptionRepository'
 import {
-  createSupabasePaymentOrderRepository,
-  createUnavailablePaymentOrderRepository,
   type PaymentOrderRecord,
   type PaymentOrderRepository,
 } from '../repositories/paymentOrderRepository'
-import { supabaseAdmin } from '../lib/supabase'
 import { ServiceError } from './errors'
 import { quotePlanChange, type PlanChangeKind, type PlanQuote, type PlanState } from './planChange'
 import { scheduledPassView, userSubscriptionView, type ScheduledPassView, type SubscriptionService, type UserSubscriptionView } from './subscriptionService'
@@ -259,10 +256,4 @@ export function scheduleOrderJobs(service: PaymentOrderService) {
       (err) => console.error('[PAYMENT] 만료 주문 정리 실패:', err instanceof Error ? err.message : String(err)),
     )
   }, ORDER_CLEANUP_INTERVAL_MS).unref()
-}
-
-/** 운영 기본 인스턴스: Supabase 미설정이면 주문 API가 503 */
-export function createDefaultPaymentOrderService(subscriptions: SubscriptionService): PaymentOrderService {
-  const repo = supabaseAdmin ? createSupabasePaymentOrderRepository(supabaseAdmin) : createUnavailablePaymentOrderRepository()
-  return new PaymentOrderService(repo, subscriptions)
 }
