@@ -6,7 +6,7 @@ use crate::error::Code;
 use std::sync::Arc;
 
 use band_dsp::backing::decoder::StemDecoder;
-use band_dsp::backing::index::{OggOpusStem, MAX_TRACK_FRAMES};
+use band_dsp::backing::index::{OggError, OggOpusStem, MAX_TRACK_FRAMES};
 
 use super::types::{stem_slot, BackingInfo, BackingStemInfo, MAX_STEMS, MAX_STEM_BYTES, MAX_TOTAL_BYTES};
 
@@ -132,7 +132,11 @@ impl Store {
         let mut memory = 0u64;
         for (info, data) in p.stems {
             let data = data.ok_or_else(|| Code::BackingInvalid.err(format!("{} 스템을 받지 못했습니다", info.name)))?;
-            let stem = OggOpusStem::parse(data, MAX_TRACK_FRAMES).map_err(|e| format!("backing-{}: {} ({})", e.verdict(), info.name, e.code()))?;
+            // 길이 초과만 `backing-too-long`, 나머지 검사 실패는 `backing-unsupported-format`.
+            let stem = OggOpusStem::parse(data, MAX_TRACK_FRAMES).map_err(|e| {
+                let code = if matches!(e, OggError::TooLong) { Code::BackingTooLong } else { Code::BackingUnsupportedFormat };
+                code.err(format!("{} ({})", info.name, e.code()))
+            })?;
             let stem = Arc::new(stem);
             // 디코더를 한 번 만들어 본다: 만들 수 있는지와 버퍼 크기(`memoryBytes`에 든다). 재생용 디코더는 스레드가 따로 만든다.
             let dec = StemDecoder::new(stem.clone()).map_err(|e| Code::BackingUnsupportedFormat.err(format!("{} ({e})", info.name)))?;

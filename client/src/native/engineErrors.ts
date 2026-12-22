@@ -21,8 +21,19 @@ export const ENGINE_ERROR_CODES = [
 
 export type EngineErrorCode = (typeof ENGINE_ERROR_CODES)[number]
 
-/** `"코드: 설명"`의 코드(소문자 kebab-case)와 설명 */
+/** `"머리: 설명"` 꼴(머리가 소문자 kebab-case) — 머리가 아는 코드일 때만 코드다(`split`) */
 const CODED = /^([a-z]+(?:-[a-z]+)+): ([\s\S]*)$/
+
+/** 아는 코드인가: 위 목록이거나 음원 코드(`backing-…`, 문구는 backingMessages). Rust `Code::of`처럼 모르는 머리는 코드로 보지 않는다 */
+function isKnownCode(head: string): boolean {
+  return (ENGINE_ERROR_CODES as readonly string[]).includes(head) || head.startsWith('backing-')
+}
+
+/** 글을 코드와 설명으로. 아는 코드가 없으면(옛 오류, 우연히 `어떤-말: …`로 시작하는 문장) 코드 없이 글 그대로 */
+function split(text: string): { code: string | null; message: string } {
+  const m = CODED.exec(text)
+  return m && isKnownCode(m[1]) ? { code: m[1], message: m[2] } : { code: null, message: text }
+}
 
 /** invoke 에러(문자열·Error·그 밖의 값)의 글 그대로(코드 포함) */
 function rawText(err: unknown): string {
@@ -37,7 +48,7 @@ function rawText(err: unknown): string {
 
 /** 오류의 코드. 코드 없는 오류(옛 오류, 엔진 밖에서 난 예외)는 null. 음원 코드(`backing-…`)도 그대로 준다 */
 export function engineErrorCode(err: unknown): string | null {
-  return CODED.exec(rawText(err))?.[1] ?? null
+  return split(rawText(err)).code
 }
 
 /** 그 코드의 오류인가 */
@@ -47,6 +58,5 @@ export function isEngineError(err: unknown, code: EngineErrorCode): boolean {
 
 /** 사람이 읽을 글: 코드가 있으면 뗀 설명만(안내·로그용). 코드가 없으면 글 그대로 */
 export function engineErrorMessage(err: unknown): string {
-  const text = rawText(err)
-  return CODED.exec(text)?.[2] ?? text
+  return split(rawText(err)).message
 }

@@ -580,12 +580,17 @@ fn error_codes_are_not_hand_written() {
     let base = root().join("client").join("src-tauri");
     walk(&base.join("src"), &["rs"], &mut files);
     walk(&base.join("crates"), &["rs"], &mut files);
+    // 코드의 첫 낱말(`engine`·`measure`·`device`·`backing`)
+    let families: BTreeSet<&str> = Code::ALL.iter().filter_map(|c| c.as_str().split('-').next()).collect();
     let mut bad = Vec::new();
     for f in files.iter().filter(|p| !p.components().any(|c| c.as_os_str() == "tests") && !p.ends_with("error.rs") && !p.ends_with("contract_tests.rs")) {
         let src = std::fs::read_to_string(f).unwrap_or_default();
         for (n, line) in src.lines().enumerate() {
             let code_line = !line.trim_start().starts_with("//") && !line.contains("assert") && !line.contains("starts_with");
-            if code_line && Code::ALL.iter().any(|c| line.contains(&format!("\"{}: ", c.as_str()))) {
+            // 다 적힌 코드(`"backing-invalid: …"`)와, 코드 글자를 이어 붙이는 꼴(`"backing-{}: …"`·`"engine-{kind}: …"` — #323 리뷰 M1).
+            let literal = Code::ALL.iter().any(|c| line.contains(&format!("\"{}: ", c.as_str())));
+            let built = families.iter().any(|f| line.contains(&format!("\"{f}-{{")));
+            if code_line && (literal || built) {
                 bad.push(format!("{}:{}", f.display(), n + 1));
             }
         }

@@ -17,7 +17,8 @@ describe('엔진 오류 읽기', () => {
   })
 
   it('코드 없는 오류는 code가 null이고 글은 그대로', () => {
-    for (const text of ['알 수 없는 피어', 'jitterProfile은 0..1 범위여야 합니다: 2', 'UDP 바인드 실패: os error 10048', 'engine-starting', 'Error: boom']) {
+    // 모르는 kebab 머리(`some-thing: …`)는 코드가 아니다 — 앞부분을 떼지 않는다(Rust `Code::of`와 같게, #323 리뷰 L1)
+    for (const text of ['some-thing: 그대로 보여야 한다', 'engine-new-code: 모르는 코드', '알 수 없는 피어', 'jitterProfile은 0..1 범위여야 합니다: 2', 'UDP 바인드 실패: os error 10048', 'engine-starting', 'Error: boom']) {
       expect(engineErrorCode(text)).toBeNull()
       expect(engineErrorMessage(text)).toBe(text)
     }

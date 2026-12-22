@@ -52,7 +52,7 @@ pub(crate) struct SymphoniaSource {
 }
 
 fn unsupported(what: impl std::fmt::Display) -> String {
-    Code::BackingUnsupportedFormat.err(format!("{what}")).into()
+    Code::BackingUnsupportedFormat.err(what.to_string()).into()
 }
 
 impl SymphoniaSource {

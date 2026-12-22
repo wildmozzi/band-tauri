@@ -34,6 +34,7 @@ macro_rules! codes {
     };
 }
 
+// 아래 줄 모양(이름, 화살표, 따옴표 친 코드, 쉼표)을 바꾸지 말 것: 프론트 시험(`engineErrors.test.ts`·`backingMessages.test.ts`)이 이 줄을 정규식으로 읽는다.
 codes! {
     // --- 엔진 수명 ---
     /// 엔진이 꺼져 있다(시작 전이거나 정지 뒤).
