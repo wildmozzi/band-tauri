@@ -36,6 +36,7 @@ const LAYERS: Record<string, number> = {
  * 계층 2(1.2절): 재전송·ssrc 변경 정지, 승인 기록·악기 변경, 연주 중단 시 ssrc 삭제, 음원 상태 재전송·기준 엔진 이탈(P2-38).
  * 계층 3(S4-1, 순서 membership < resume < auth): 유예 만료 퇴장·재개 room-state(resume → membership), auth 메시지의 재개(auth → resume).
  * 역방향(membership → resume, resume → auth)은 순환이라 금지 — membership의 중복 연결 정리는 svc.resume.drop 구조 타입으로 부른다(2.2절).
+ * 계층 4(2.3절): 연결 수명이 순차 체인 안에서 디스패치를 부른다(connection → dispatch). 역방향은 순환이라 금지.
  */
 const SAME_LAYER_ALLOWED = new Set([
   'nativeSession->metronome',
@@ -44,6 +45,7 @@ const SAME_LAYER_ALLOWED = new Set([
   'performers->nativeSession',
   'resume->membership',
   'auth->resume',
+  'connection->dispatch',
 ])
 
 /** signaling이 import해도 되는 `src/services/*` (2.1절: relayToken·relayRevoke는 Rust 릴레이와 맞춘 형식·제어 패킷 송신이라 services에 남는다) */

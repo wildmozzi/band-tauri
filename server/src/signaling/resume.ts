@@ -17,7 +17,7 @@ import type { Client, WsLimits } from './types'
  * membership은 이 모듈을 import하지 않는다(순환). 중복 연결 정리는 svc.resume.drop으로 부른다(설계 2.2).
  *
  * P1-16: 서버가 옛 소켓의 닫힘을 아직 모르는(반쯤 열린) 연결도 재개 대상이다(findLive). 새 연결을 붙인 뒤
- * 옛 소켓을 끊는다(attachSession). 옛 소켓의 close는 `client.conn.ws`가 이미 새 소켓이라 "대체됨"으로 보고 무시한다(조립부).
+ * 옛 소켓을 끊는다(attachSession). 옛 소켓의 close는 `client.conn.ws`가 이미 새 소켓이라 "대체됨"으로 보고 무시한다(signaling/connection).
  *
  * P2-18c: 익명 관람자도 재개한다. 신원(JWT)이 없으므로 서버가 익명 auth-result에 실어 보낸 1회용 재개 토큰
  * (무작위 256비트, 서버는 SHA-256만 쥔다)과 그 연결이 있던 방이 맞을 때만 같은 clientId로 붙인다(findAnon).
