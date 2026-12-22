@@ -20,6 +20,7 @@ vi.mock('../../hooks/usePerformControls', () => ({
 }))
 vi.mock('./performerUiLoader', () => ({
   MetronomeSection: () => <div data-testid="metronome" />,
+  BackingSection: () => <div data-testid="backing" />,
   EngineRecording: ({ peers, roomTitle }: { peers: unknown; roomTitle: string }) => <div data-testid="engine-recording">{JSON.stringify({ peers, roomTitle })}</div>,
 }))
 vi.mock('./Mixer', () => ({
@@ -88,6 +89,7 @@ describe('DesktopRoom 배선', () => {
   it('연주 중: 메트로놈·엔진 녹음·에코 요청 안내가 있고, 엔진 녹음에는 다른 연주자의 id와 이름(없으면 "연주자 abcd")·방 제목이 간다', () => {
     renderRoom(false)
     expect(screen.getByTestId('metronome')).toBeTruthy()
+    expect(screen.getByTestId('backing')).toBeTruthy()
     expect(screen.getByTestId('echo-requests')).toBeTruthy()
     expect(JSON.parse(screen.getByTestId('engine-recording').textContent!)).toEqual({
       peers: [
@@ -103,6 +105,7 @@ describe('DesktopRoom 배선', () => {
     store = new RoomSessionStore(initialRoomState())
     renderRoom(false)
     expect(screen.queryByTestId('metronome')).toBeNull()
+    expect(screen.queryByTestId('backing')).toBeNull()
     expect(screen.queryByTestId('engine-recording')).toBeNull()
     expect(screen.getByRole('region', { name: '방송 녹음' })).toBeTruthy()
   })

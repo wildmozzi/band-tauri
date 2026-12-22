@@ -402,18 +402,55 @@ describe('곡 넣기', () => {
     expect(h.view).toMatchObject({ upload: null, error: null })
   })
 
-  it('품질 경고를 보고 올리지 않기로 하면 오류 없이 끝나고, 물을 때는 경고 문구로 묻는다', async () => {
-    const confirm = vi.fn(() => false)
-    vi.stubGlobal('window', { confirm })
-    const h = harness(async (_file, _engine, opts) => {
+  // 품질 경고(HE-AAC 등)는 화면이 묻는다: 단계가 confirming이 되고 answerReduced가 답한다
+  const warned = () =>
+    harness(async (_file, _engine, opts) => {
       if (!(await opts.confirmReduced?.('he-aac-v2'))) throw new BackingError('backing-declined')
       return new Uint8Array([1])
     })
+
+  it('품질 경고가 있으면 화면에 묻고, 올리지 않기로 하면 오류 없이 끝난다', async () => {
+    const h = warned()
     h.session.engineStarted()
-    await h.session.uploadFile(file)
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('모노'))
+    const done = h.session.uploadFile(file)
+    await settle()
+    expect(h.view?.upload).toEqual({ phase: 'confirming', progress: null, name: file.name, warning: 'he-aac-v2' })
+    h.session.answerReduced(false)
+    expect(await done).toBe(false)
     expect(h.view).toMatchObject({ upload: null, error: null })
     expect(h.http.upload).not.toHaveBeenCalled()
-    vi.unstubAllGlobals()
+  })
+
+  it('품질 경고에 예라고 하면 이어서 올리고, 올렸다고 알린다', async () => {
+    const h = warned()
+    h.session.engineStarted()
+    const done = h.session.uploadFile(file)
+    await settle()
+    h.session.answerReduced(true)
+    expect(h.view?.upload).toEqual({ phase: 'converting', progress: null, name: file.name, warning: undefined })
+    expect(await done).toBe(true)
+    expect(h.http.upload).toHaveBeenCalledTimes(1)
+    expect(h.view).toMatchObject({ upload: null, error: null })
+  })
+
+  it('품질 경고를 묻는 중에 취소하면 아니오로 끝나고, 늦은 답은 무시한다', async () => {
+    const h = warned()
+    h.session.engineStarted()
+    const done = h.session.uploadFile(file)
+    await settle()
+    h.session.cancelUpload()
+    expect(await done).toBe(false)
+    h.session.answerReduced(true)
+    expect(h.view).toMatchObject({ upload: null, error: null })
+    expect(h.http.upload).not.toHaveBeenCalled()
+  })
+
+  it('기록 곡 고르기는 넣었는지를 돌려준다', async () => {
+    const h = harness()
+    h.session.engineStarted()
+    expect(await h.session.chooseHistory('sep-1')).toBe(true)
+    h.http.fromStems.mockRejectedValueOnce(new BackingError('backing-source-not-found'))
+    expect(await h.session.chooseHistory('sep-2')).toBe(false)
+    expect(h.view?.error?.code).toBe('backing-source-not-found')
   })
 })

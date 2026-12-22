@@ -15,7 +15,7 @@ import { instrumentUsage, performerName, type DetailRoom } from '../../roomDetai
 import { AudioFallbackBanner } from '../AudioFallbackBanner'
 import { DeviceNoticeBanner } from '../DeviceNoticeBanner'
 import { InstrumentChangeModal, InstrumentSelectModal } from '../InstrumentModals'
-import { EngineRecording, MetronomeSection } from './performerUiLoader'
+import { BackingSection, EngineRecording, MetronomeSection } from './performerUiLoader'
 import { ReconnectBanner } from '../ReconnectBanner'
 import { RecordingsModal } from '../RecordingsModal'
 import { RoomChat } from '../RoomChat'
@@ -96,6 +96,8 @@ export function DesktopRoom({
       <div className={styles.body}>
         <aside className={styles.side} aria-label="메트로놈과 녹음">
           {isPerforming ? <MetronomeSection isHost={isHost} /> : <p className={styles.sideHint}>연주에 참여하면 메트로놈과 멀티트랙 녹음을 쓸 수 있어요.</p>}
+          {/* 음원 함께 재생(P2-38): 연주 중에만 */}
+          {isPerforming && <BackingSection />}
           {/* 녹음: 연주 중이면 엔진 멀티트랙(P2-4), 관람 중이면 듣고 있는 방송 믹스 */}
           {isPerforming ? (
             <EngineRecording peers={otherPerformers} roomTitle={room.title} isHost={isHost} userId={user?.id ?? null} />

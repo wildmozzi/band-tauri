@@ -85,6 +85,12 @@ const ROOM = [
   'view=viewer',
   'view=web',
   'view=web-host',
+  // 음원 함께 재생(P2-38): 곡 없음·변환 중·재생 중·맞추는 중·받지 못함
+  'view=performer&backing=empty',
+  'view=performer&backing=converting',
+  'view=performer&backing=playing',
+  'view=performer&backing=unsynced',
+  'view=performer&backing=error',
   'view=mini',
   'view=mini-performer',
   'view=web&dialog=info',

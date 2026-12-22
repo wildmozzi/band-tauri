@@ -2,7 +2,7 @@
  * 음원 함께 재생(P2-38)의 순수 로직 — 서버 메시지 해석, 서버 상태 → 엔진 계획, 엔진 통계와의 비교, 화면 상태.
  * 계약: docs/overhaul/backing-track-design.md 3절(타입의 기준은 server/src/signaling/protocol.ts). 스레드·I/O·타이머 없음.
  */
-import type { BackingAction, BackingStats, BackingStemName, BackingTransport } from './engineApi'
+import type { BackingAction, BackingConvertWarning, BackingStats, BackingStemName, BackingTransport } from './engineApi'
 import type { BackingGain } from './backingPrefs'
 
 /** 엔진이 아는 스템 이름(engine `STEM_NAMES` 순서) */
@@ -64,11 +64,22 @@ export interface BackingView {
   load: BackingLoad
   /** 보냈고 아직 서버 답이 없는 내 조작 */
   pending: BackingOp | null
-  /** 내가 곡을 넣는 중: 파일 확인 → 변환 → 올리기, 또는 기록 고르기. progress는 0..1(모르면 null) */
-  upload: { phase: 'checking' | 'converting' | 'uploading' | 'choosing'; progress: number | null } | null
+  /** 내가 곡을 넣는 중(없으면 null) */
+  upload: BackingUpload | null
   /** 내 음량(나만) */
   gain: BackingGain
   error: { code: string; message: string } | null
+}
+
+/**
+ * 곡을 넣는 단계: 파일 확인 → (품질 경고가 있으면 답을 기다림 `confirming`) → 변환 → 올리기, 또는 기록 고르기.
+ * progress는 0..1(모르면 null), `name`은 고른 파일 이름, `warning`은 `confirming`일 때 물을 경고
+ */
+export interface BackingUpload {
+  phase: 'checking' | 'confirming' | 'converting' | 'uploading' | 'choosing'
+  progress: number | null
+  name?: string
+  warning?: BackingConvertWarning
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -151,7 +162,7 @@ export function backingStatusOf(view: BackingView | null, stats: BackingStats | 
   const track = view?.server?.track
   if (!view || !track) {
     if (!view?.upload) return 'empty'
-    return view.upload.phase === 'checking' || view.upload.phase === 'converting' ? 'converting' : 'uploading'
+    return view.upload.phase === 'uploading' || view.upload.phase === 'choosing' ? 'uploading' : 'converting'
   }
   if (view.load.status === 'error') return 'error'
   if (view.load.status !== 'ready' || stats?.trackId !== track.trackId) return 'downloading'
