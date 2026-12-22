@@ -11,6 +11,8 @@ export interface SliderProps {
   'aria-describedby'?: string
   value: number
   onChange: (value: number) => void
+  /** 끌기를 놓거나 키를 뗐을 때 한 번(그때의 값). 값이 바뀔 때마다 보내면 안 되는 조작(재생 위치 이동)에 쓴다 */
+  onCommit?: (value: number) => void
   min?: number
   max?: number
   step?: number
@@ -43,6 +45,7 @@ export function Slider({
   'aria-describedby': describedBy,
   value,
   onChange,
+  onCommit,
   min = 0,
   max = 1,
   step = 0.01,
@@ -82,6 +85,8 @@ export function Slider({
         value={safe}
         disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
+        onPointerUp={onCommit && ((e) => onCommit(Number(e.currentTarget.value)))}
+        onKeyUp={onCommit && ((e) => onCommit(Number(e.currentTarget.value)))}
       />
       <span className={cx(base.dimTarget, styles.track)} data-part="track" aria-hidden="true">
         <span className={styles.fill} data-part="fill" />
