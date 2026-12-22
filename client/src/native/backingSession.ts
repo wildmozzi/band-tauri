@@ -21,9 +21,10 @@ import {
   type BackingReadyStatus,
   type BackingServerState,
   type BackingTrack,
+  type BackingUpload,
   type BackingView,
 } from './backingLogic'
-import { BackingError, backingErrorCode, backingErrorText, backingWarningText } from './backingMessages'
+import { BackingError, backingErrorCode, backingErrorText } from './backingMessages'
 import { loadBackingGain, normalizeBackingGain, saveBackingGain, type BackingGain } from './backingPrefs'
 
 export interface BackingStemUrl {
@@ -59,12 +60,12 @@ export interface BackingSessionOptions {
   /** 엔진을 켠 뒤 이 시간 안에 상태가 오지 않으면 방에 곡이 없는 것으로 보고 남은 곡을 내린다 */
   noStateMs?: number
   convert?: (file: Blob, engine: BackingEngine, opts: ConvertOptions) => Promise<Uint8Array>
-  /** 품질 경고(HE-AAC 등)를 보고 올릴지 묻는다. 기본은 앱 확인 창(C2 화면이 바꿔 끼운다) */
+  /** 품질 경고(HE-AAC 등)를 보고 올릴지 묻는다. 기본은 화면에 묻는다: `upload.phase`가 `confirming`이 되고 `answerReduced`가 답한다 */
   confirmReduced?: (warning: BackingConvertWarning) => Promise<boolean>
 }
 
 /** 화면(C2)이 부르는 명령. 실패는 던지지 않고 `BackingView.error`로 나간다 */
-export type BackingCommands = Pick<BackingSession, 'play' | 'pause' | 'seek' | 'setStem' | 'unload' | 'uploadFile' | 'cancelUpload' | 'chooseHistory' | 'retryLoad' | 'setGain' | 'clearError'>
+export type BackingCommands = Pick<BackingSession, 'play' | 'pause' | 'seek' | 'setStem' | 'unload' | 'uploadFile' | 'cancelUpload' | 'answerReduced' | 'chooseHistory' | 'retryLoad' | 'setGain' | 'clearError'>
 
 const DOWNLOADS_AT_ONCE = 3
 /** 다시 하면 될 수 있는 적재 실패(회선·서버 일시 오류, 덜 받은 파일). 나머지(곡이 바뀜·원본 없음·엔진이 형식을 거부)는 다시 해도 같다 */
@@ -86,6 +87,8 @@ export class BackingSession {
   private upload: { abort: AbortController; done: Promise<void>; sending: boolean } | null = null
   /** 내가 올린 곡의 바이트: 그 곡을 실을 때 한 번 쓰고 버린다(올리기 응답과 서버 상태 중 어느 쪽이 먼저 올지 모른다) */
   private own: { trackId: string; bytes: Uint8Array } | null = null
+  /** 품질 경고의 답을 기다리는 중이면 그 답을 받는 함수 */
+  private reducedAnswer: ((ok: boolean) => void) | null = null
   /** 서버에 마지막으로 알린 준비 상태. 같은 값을 되풀이해 보내지 않는다 */
   private reported: string | null = null
   /** 곡 끝을 알린 `seq` */
@@ -105,7 +108,7 @@ export class BackingSession {
     this.retryDelays = opts.retryDelaysMs ?? [1000, 2000, 4000]
     this.noStateMs = opts.noStateMs ?? 10_000
     this.convert = opts.convert ?? convertFile
-    this.confirmReduced = opts.confirmReduced ?? ((warning) => Promise.resolve(window.confirm(backingWarningText(warning))))
+    this.confirmReduced = opts.confirmReduced ?? ((warning) => this.askReduced(warning))
   }
 
   // ---------------------------------------------------------------- 수명(PerformSession이 부른다)
@@ -195,24 +198,27 @@ export class BackingSession {
     this.control('unload', {})
   }
 
-  /** 내 PC의 파일: 확인 → 변환 → 올리기. 곡이 걸리는 것은 서버가 보내는 상태로 안다 */
-  async uploadFile(file: File): Promise<void> {
-    const roomId = this.startAdding('checking')
-    if (!roomId) return
+  /** 내 PC의 파일: 확인 → 변환 → 올리기. 곡이 걸리는 것은 서버가 보내는 상태로 안다. 올렸으면 true(취소·거절·실패는 false) */
+  async uploadFile(file: File): Promise<boolean> {
+    const roomId = this.startAdding('checking', file.name)
+    if (!roomId) return false
     const abort = new AbortController()
     const { signal } = abort
+    let sent = false
     const run = async () => {
       const bytes = await this.convert(file, this.engine, {
         signal,
-        onProgress: (progress) => this.patch({ upload: { phase: 'converting', progress } }),
+        onProgress: (progress) => this.patchUpload({ phase: 'converting', progress }),
         confirmReduced: this.confirmReduced,
       })
       signal.throwIfAborted()
-      this.patch({ upload: { phase: 'uploading', progress: null } })
+      this.patchUpload({ phase: 'uploading', progress: null })
       mine.sending = true
       const http = await this.env.http()
       const { trackId } = await http.upload(roomId, bytes, file.name.replace(/\.[^.]+$/, ''), signal)
-      if (!signal.aborted) this.own = { trackId, bytes }
+      if (signal.aborted) return
+      this.own = { trackId, bytes }
+      sent = true
     }
     const done = run().catch((err: unknown) => {
       // 품질 경고를 보고 올리지 않기로 했으면 오류가 아니다
@@ -222,27 +228,41 @@ export class BackingSession {
     const mine = { abort, done, sending: false }
     this.upload = mine
     await done
-    if (this.upload !== mine) return
+    if (this.upload !== mine) return false
     this.upload = null
     this.patch({ upload: null })
+    return sent
   }
 
   cancelUpload(): void {
     this.upload?.abort.abort()
     this.upload = null
+    this.answerReduced(false)
     this.patch({ upload: null })
   }
 
-  /** 내 음원분리 기록의 곡 */
-  async chooseHistory(separationId: string): Promise<void> {
+  /** 품질 경고(`upload.phase === 'confirming'`)의 답: 예면 변환을 이어 가고, 아니오면 오류 없이 그친다 */
+  answerReduced(ok: boolean): void {
+    const answer = this.reducedAnswer
+    this.reducedAnswer = null
+    if (!answer) return
+    if (ok) this.patchUpload({ phase: 'converting', progress: null, warning: undefined })
+    answer(ok)
+  }
+
+  /** 내 음원분리 기록의 곡. 넣었으면 true */
+  async chooseHistory(separationId: string): Promise<boolean> {
     const roomId = this.startAdding('choosing')
-    if (!roomId) return
+    if (!roomId) return false
+    let ok = true
     try {
       await (await this.env.http()).fromStems(roomId, separationId)
     } catch (err) {
+      ok = false
       this.fail(backingErrorCode(err), err instanceof Error ? err.message : undefined)
     }
     this.patch({ upload: null })
+    return ok
   }
 
   /** 내려받기가 실패한 뒤 다시 */
@@ -368,15 +388,29 @@ export class BackingSession {
   }
 
   /** 곡 넣기를 시작할 수 있으면 방 id */
-  private startAdding(phase: 'checking' | 'choosing'): string | null {
+  private startAdding(phase: 'checking' | 'choosing', name?: string): string | null {
     const roomId = this.env.getRoomId()
     if (!this.view || this.view.upload || !roomId) return null
     if (!this.env.isRunning()) {
       this.fail('backing-not-performer')
       return null
     }
-    this.patch({ upload: { phase, progress: null }, error: null })
+    this.patch({ upload: { phase, progress: null, ...(name ? { name } : {}) }, error: null })
     return roomId
+  }
+
+  /** 넣는 중인 곡의 단계만 바꾼다(파일 이름은 남긴다). 그사이 취소됐으면 아무것도 하지 않는다 */
+  private patchUpload(fields: Partial<BackingUpload>): void {
+    const upload = this.view?.upload
+    if (upload) this.patch({ upload: { ...upload, ...fields } })
+  }
+
+  /** 품질 경고를 화면에 묻는다. 답은 `answerReduced`(취소하면 아니오) */
+  private askReduced(warning: BackingConvertWarning): Promise<boolean> {
+    return new Promise((resolve) => {
+      this.reducedAnswer = resolve
+      this.patchUpload({ phase: 'confirming', progress: null, warning })
+    })
   }
 
   // ---------------------------------------------------------------- 내려받아 엔진에 싣기
