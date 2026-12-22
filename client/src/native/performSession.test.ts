@@ -21,8 +21,8 @@ import {
   KEY_CONFLICT_MESSAGE,
   KEY_CONFLICT_REPEAT_MESSAGE,
 } from './performMessages'
+import { deviceResetFailedMessage } from './deviceRecovery'
 import {
-  deviceResetFailedMessage,
   PerformSession,
   type EngineBackend,
   type PerformSessionOptions,
@@ -1489,5 +1489,154 @@ describe('PerformSession 음원 함께 재생 연결 (P2-38)', () => {
     expect(t.session.handleSignal({ type: 'error', code: 'backing-not-performer', message: 'm' })).toBe(true)
     expect(t.session.getState()).toMatchObject({ phase: 'running', error: null, backing: { error: { code: 'backing-not-performer' } } })
     await t.session.stop()
+  })
+})
+
+describe('PerformSession 장치 재시작 경로 — 세션과 DeviceRecovery가 맞물리는 곳 (#308 H1)', () => {
+  /** 통계가 deviceLost를 2번 연속 보고한다(디바운스) → 재시작 시작. 다시 연 엔진은 정상 통계를 낸다 */
+  async function loseDevice(session: PerformSession, engine: FakeEngine) {
+    engine.statsRunning = false
+    engine.deviceLost = true
+    engine.running = false
+    await session.pollStats()
+    await session.pollStats()
+    engine.statsRunning = true
+    engine.deviceLost = false
+  }
+  const starts = (engine: FakeEngine) => engine.calls.filter((c) => c.startsWith('start:')).length
+
+  it('방장 메트로놈이 울리는 중 장치 분실: 정지를 먼저 알리고, 다시 연 엔진에서 같은 BPM·박자로 새 박 0을 알린다', async () => {
+    const { session, start, sent, engine } = setup({ others: ['B'] })
+    await start()
+    await session.setHostMetronome(true, 90, 3)
+    sent.length = 0
+    await loseDevice(session, engine)
+    // 재시작 앞 정지: 따르는 쪽이 옛 startUs로 계속 돌지 않게 정지부터 알린다. 연주 중단은 알리지 않는다
+    expect(sent).toEqual([{ type: 'metronome', state: { running: false, bpm: 90, beatsPerBar: 3, startUs: 0 } }])
+    expect(session.getState()).toMatchObject({ phase: 'restarting', metronome: null })
+    await vi.waitFor(() => expect(session.getState().metronome).toMatchObject({ running: true, bpm: 90, beatsPerBar: 3, leaderId: null }))
+    expect(session.getState()).toMatchObject({ phase: 'running', deviceNotice: DEVICE_RECOVERED_MESSAGE })
+    expect(sent.map((m) => m.type)).toEqual(['metronome', 'start-performing', 'native-descriptor', 'metronome'])
+    expect(last(sent)).toEqual({ type: 'metronome', state: { running: true, bpm: 90, beatsPerBar: 3, startUs: 777_000 } })
+    expect(last(engine.metronomeConfigs)).toEqual({ running: true, bpm: 90, beatsPerBar: 3 })
+    await session.stop()
+  })
+
+  it('방장 메트로놈 + 장치 분실: 첫 시도가 실패해도 기억은 남아, 성공한 시도에서 한 번만 다시 켠다', async () => {
+    const { session, start, sent, engine } = setup()
+    await start()
+    await session.setHostMetronome(true, 100, 4)
+    sent.length = 0
+    engine.startFailures = 1
+    await loseDevice(session, engine)
+    await vi.waitFor(() => expect(session.getState().phase).toBe('running'))
+    await vi.waitFor(() => expect(session.getState().metronome).toMatchObject({ running: true, bpm: 100 }))
+    expect(starts(engine)).toBe(3)
+    const metros = sent.filter((m) => m.type === 'metronome')
+    expect(metros.map((m) => (m.state as { running: boolean }).running)).toEqual([false, true])
+    expect(session.getState().error).toBeNull()
+    await session.stop()
+  })
+
+  it('방장 메트로놈 + 장치 재시작이 모두 실패: 새 계획을 알리지 않고 연주 중단만 알린다', async () => {
+    const { session, start, sent, engine } = setup()
+    await start()
+    await session.setHostMetronome(true, 100, 4)
+    sent.length = 0
+    engine.startFailures = 99
+    await loseDevice(session, engine)
+    await vi.waitFor(() => expect(session.getState().phase).toBe('idle'))
+    expect(sent.map((m) => m.type)).toEqual(['metronome', 'native-leave', 'stop-performing'])
+    expect(session.getState()).toMatchObject({ error: DEVICE_LOST_FAILED_MESSAGE, metronome: null, instrument: null, sessionId: null })
+    expect(session.getState().deviceNotice ?? null).toBeNull()
+  })
+
+  it('정한 마디만 울리던 계획(카운트인)은 장치 재시작 뒤 다시 켜지 않는다(P2-29)', async () => {
+    const { session, start, sent, engine } = setup()
+    await start()
+    await session.setHostMetronome(true, 120, 4, 2)
+    sent.length = 0
+    await loseDevice(session, engine)
+    await vi.waitFor(() => expect(session.getState().phase).toBe('running'))
+    await flush()
+    const metros = sent.filter((m) => m.type === 'metronome')
+    expect(metros).toHaveLength(1) // 정지 알림뿐
+    expect(metros[0]).toMatchObject({ state: { running: false } })
+    expect(session.getState().metronome ?? null).toBeNull()
+    await session.stop()
+  })
+
+  it('옛 세대: 재시작이 엔진을 여는 중에 사용자가 멈추면 그 엔진을 닫고, 성공 안내도 다음 시도도 없다', async () => {
+    const { session, start, engine, types } = setup()
+    await start()
+    engine.holdStart = true
+    await loseDevice(session, engine)
+    await vi.waitFor(() => expect(starts(engine)).toBe(2)) // 재시작의 엔진 시작이 진행 중
+    const stopping = session.stop()
+    expect(session.getState()).toMatchObject({ phase: 'idle', deviceNotice: null })
+    engine.holdStart = false
+    engine.finishStart()
+    await stopping
+    await sleep(30)
+    // 늦게 뜬 엔진은 닫혔고(시작 2번 · 정지: 재시작 앞 + 버려진 엔진), 다시 열지 않는다
+    expect(starts(engine)).toBe(2)
+    expect(engine.running).toBe(false)
+    expect(session.getState()).toMatchObject({ phase: 'idle', error: null, instrument: null })
+    expect(session.getState().deviceNotice ?? null).toBeNull()
+    expect(types().slice(-2)).toEqual(['native-leave', 'stop-performing'])
+    expect(types().filter((t) => t === 'start-performing')).toHaveLength(1)
+  })
+
+  it('옛 세대: 재시작이 엔진을 여는 중에 방을 나가면(roomId 없음) 다음 시도를 하지 않고 조용히 끝난다', async () => {
+    const { session, start, engine, env, types } = setup()
+    await start()
+    engine.holdStart = true
+    await loseDevice(session, engine)
+    await vi.waitFor(() => expect(starts(engine)).toBe(2))
+    const before = types().length
+    env.roomId = null
+    engine.holdStart = false
+    engine.finishStart()
+    await vi.waitFor(() => expect(session.getState().phase).toBe('idle'))
+    await sleep(30)
+    expect(engine.running).toBe(false)
+    expect(session.getState().error).toBe(DEVICE_LOST_FAILED_MESSAGE)
+    // 방을 나간 뒤라 남은 시도는 방 없음으로 열리지 않는다(엔진 시작 없음)
+    expect(starts(engine)).toBe(2)
+    expect(types().slice(before)).toEqual(['native-leave', 'stop-performing'])
+  })
+
+  it('장치 분실 디바운스는 엔진이 새로 뜨면 처음부터 센다 — 재시작 앞뒤의 한 번씩은 합쳐지지 않는다', async () => {
+    const { session, start, engine } = setup()
+    await start()
+    engine.statsRunning = false
+    engine.deviceLost = true
+    await session.pollStats() // 옛 엔진에서 한 번
+    engine.statsRunning = true
+    engine.deviceLost = false
+    session.handleSignal({ type: 'error', code: 'ssrc-conflict' }) // 엔진만 다시 시작
+    await vi.waitFor(() => expect(starts(engine)).toBe(2))
+    await vi.waitFor(() => expect(session.getState().phase).toBe('running'))
+    engine.statsRunning = false
+    engine.deviceLost = true
+    await session.pollStats() // 새 엔진에서 한 번 — 연속 2번이 아니다
+    expect(session.getState()).toMatchObject({ phase: 'running' })
+    expect(session.getState().deviceNotice ?? null).toBeNull()
+    await session.pollStats() // 새 엔진에서 두 번째 → 재시작
+    expect(session.getState()).toMatchObject({ phase: 'restarting', deviceNotice: DEVICE_RECOVERING_MESSAGE })
+    await session.stop()
+  })
+
+  it('재시작이 끝난 뒤의 ssrc 충돌 재시작은 장치 재시작과 무관하게 평소처럼 돈다(재시작 중 표시가 남지 않는다)', async () => {
+    const { session, start, engine, types } = setup()
+    await start()
+    await loseDevice(session, engine)
+    await vi.waitFor(() => expect(session.getState().phase).toBe('running'))
+    engine.startFail = 'no device'
+    session.handleSignal({ type: 'error', code: 'ssrc-conflict' })
+    await vi.waitFor(() => expect(session.getState().phase).toBe('idle'))
+    // 장치 재시작 중이 아니므로 시작 실패는 오류로 보이고, 서버에 연주 중단을 알린다(#208 재리뷰 L-7)
+    expect(session.getState().error).toBe('오디오 엔진 시작 실패: no device')
+    expect(types().slice(-2)).toEqual(['native-leave', 'stop-performing'])
   })
 })

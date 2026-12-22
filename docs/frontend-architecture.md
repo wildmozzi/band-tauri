@@ -126,10 +126,11 @@ client/src/
 
 ### 연주 세션의 하위 객체 (#308 H1)
 
-`PerformSession`은 엔진 시작·정지 큐와 세대 번호, 시그널 분배, 화면에 내보내는 상태(`PerformState`)만 갖는다. 한 가지 일(릴레이 토큰, 음원 …)의 타이머·필드는 하위 객체가 갖고, 세션은 수명만 알려 준다. 본보기는 `BackingSession`과 `PerformRelay`(`native/performRelay.ts`), `PeerConnector`(`native/peerConnector.ts` — engine_add_peer와 실패 재시도)다. 새 조각(장치 복구·메트로놈)도 같은 모양으로 뗀다.
+`PerformSession`은 엔진 시작·정지 큐와 세대 번호, 시그널 분배, 화면에 내보내는 상태(`PerformState`)만 갖는다. 한 가지 일(릴레이 토큰, 음원 …)의 타이머·필드는 하위 객체가 갖고, 세션은 수명만 알려 준다. 본보기는 `BackingSession`과 `PerformRelay`(`native/performRelay.ts`), `PeerConnector`(`native/peerConnector.ts` — engine_add_peer와 실패 재시도), `DeviceRecovery`(`native/deviceRecovery.ts` — 장치 분실·드라이버 리셋 자동 재시작)다. 새 조각(메트로놈)도 같은 모양으로 뗀다.
 
 - **파일**: `native/` 바로 아래, 한 조각에 한 파일과 그 시험 파일(`performRelay.ts` + `performRelay.test.ts`). 세션만 값으로 import하므로 `nativeSplit.test.ts`의 `RUNTIME_ONLY`에 더한다.
 - **받는 것**: 자기가 쓰는 엔진 커맨드만 담은 좁은 인터페이스(`RelayEngine`), 세션이 만들어 주는 host, 옵션(`now`는 세션의 시계 그대로). host에는 통로(`send`·`enqueue`)와 조회(`isRunning`·`generation`), 그리고 상태를 알리는 콜백만 둔다. 통로·조회 넷은 `native/performHost.ts`의 `PerformHost`로 세션이 한 번만 만들고, 조각마다 자기 콜백을 얹어 넘긴다 — 각 조각의 host 형식은 그중 쓰는 것만 고른다(`Pick<PerformHost, …>`). 하위 객체는 `PerformSession`을 import하지 않고 세션의 필드를 직접 만지지 않는다.
+- **엔진을 멈추고 다시 여는 일은 세션의 것**이다(세대·큐·서버 알림·방장 메트로놈 기억이 걸려 있다). `DeviceRecovery`는 엔진 커맨드를 직접 부르지 않고 host의 `stopForRestart`·`restartWith`·`stopWithError`·`gaveUp`으로 세션에 시킨다 — 언제·어떤 설정으로 다시 열지(디바운스, 반복 상한, 재시도 사다리, 대기 중 취소)만 정한다. 세션은 재시작 중인지(`active`)만 묻고, 바깥 정지 때 `cancel()`을 부른다. 재시작 깃발을 상태 하나로 모으는 일(#308 H2)은 따로 한다.
 - **세션이 부르는 수명 이벤트**: `engineStarted(…)`(엔진이 뜸 — 시작·재시작), `stopped()`(엔진이 멈춤 — 재시작 앞 정지 포함), `onStats(stats)`(500ms 통계), `handleSignal(payload)`(자기 신호), `dispose()`(타이머 정리). 필요한 것만 둔다.
 - **엔진 커맨드는 세션의 큐로**(`host.enqueue`). 시작·정지와 한 줄로 서야 순서가 꼬이지 않는다. 기다린 뒤에는 `host.generation()`이 그대로인지 보고, 바뀌었으면 옛 엔진의 결과라 버린다.
 - **상태의 주인은 세션**이다. 순수 상태기계(`sessionLogic.NativeSignalMachine`)와 첫 소리 추적도 세션이 갖는다 — `PeerConnector`는 결과를 콜백(`onAdded`·`onAddFailed`·`onRetryDue`)으로 알릴 뿐이다. 하위 객체는 바뀔 때 콜백으로 알리고(`onError` → `PerformState.relayError`), 세션이 정지하면서 함께 지우는 값은 `stopped()`에서 자기 사본만 지운다(다시 알리지 않는다).

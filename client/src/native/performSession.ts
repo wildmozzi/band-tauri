@@ -9,11 +9,13 @@
  *   재연결이 오래 안 되면 정지.
  * - engine_add_peer 실패는 백오프 재시도 (M1, 하위 객체 `PeerConnector` — peerConnector.ts), engine_stats.running=false가 이어지면 정지 (L7)
  * - 모든 엔진 커맨드(start 포함)는 하나의 큐로 직렬화 (L6)
+ * - engine_stats가 장치 분실·드라이버 리셋을 알리면 정지하지 않고 엔진만 다시 연다(하위 객체 `DeviceRecovery` — deviceRecovery.ts).
+ *   엔진을 멈추고 다시 여는 일(`stopForRestart`·`restartWith`)은 이 클래스에 있고, 언제·어떤 설정으로 부를지를 그 객체가 정한다.
  * - 릴레이(P1-4b) 토큰 받기·갱신은 하위 객체 `PerformRelay`(performRelay.ts)가 맡는다.
  *   서버가 ssrc-conflict를 보내면 엔진을 새 ssrc로 다시 시작한다. key-conflict(P1-1c, 다른 사용자가 내 공개키를 먼저 등록)도
  *   새 키로 재시작하고 안내한다(30초 안에 반복되면 정지). descriptor-invalid는 정지하고 안내.
  *
- * 하위 객체(`BackingSession`·`PerformRelay`·`PeerConnector`): 한 가지 일의 타이머·필드를 따로 갖고, 이 클래스는 수명 이벤트
+ * 하위 객체(`BackingSession`·`PerformRelay`·`PeerConnector`·`DeviceRecovery`): 한 가지 일의 타이머·필드를 따로 갖고, 이 클래스는 수명 이벤트
  * (`engineStarted`·`stopped`·`onStats`·`handleSignal`)만 넘긴다. 규칙: docs/frontend-architecture.md 3절.
  */
 import type { EngineConfig, EngineStats, LocalDescriptor, MetronomeBeatUnit, MetronomeConfig, MetronomePlan, RelayConfig } from './engineApi'
@@ -34,23 +36,13 @@ import { NativeSignalMachine, isValidDescriptor, type SessionAction } from './se
 import { BackingSession, type BackingHttp } from './backingSession'
 import { PerformRelay } from './performRelay'
 import { PeerConnector } from './peerConnector'
+import { DeviceRecovery } from './deviceRecovery'
 import type { PerformHost } from './performHost'
 import { errorText } from './performErrorText'
 import type { BackingEngine } from './backingEngine'
 import type { BackingView } from './backingLogic'
-import { isBackingSignal, performErrorFromCode, DESCRIPTOR_INVALID_MESSAGE, DEVICE_RECOVERING_MESSAGE, DEVICE_RESET_RECOVERING_MESSAGE } from './performSignals'
-import {
-  KEY_CONFLICT_MESSAGE,
-  KEY_CONFLICT_REPEAT_MESSAGE,
-  DEVICE_RECOVERED_MESSAGE,
-  DEVICE_RECOVERED_DEFAULT_MESSAGE,
-  DEVICE_LOST_FAILED_MESSAGE,
-  DEVICE_LOST_REPEAT_MESSAGE,
-  DEVICE_RESET_RECOVERED_MESSAGE,
-  DEVICE_RESET_REPEAT_MESSAGE,
-  DEVICE_RESET_FAILED_MESSAGE,
-  DEVICE_RESET_RETRY_DELAYS_MS,
-} from './performMessages'
+import { isBackingSignal, performErrorFromCode, DESCRIPTOR_INVALID_MESSAGE } from './performSignals'
+import { KEY_CONFLICT_MESSAGE, KEY_CONFLICT_REPEAT_MESSAGE, DEVICE_RESET_RETRY_DELAYS_MS } from './performMessages'
 // 웹에서도 쓰는 신호 해석·문구는 첫 묶음의 가벼운 모듈(performSignals)에, 데스크톱 연주 중에만 나오는 문구는 이 묶음의
 // performMessages에 있다(웹 관람 묶음 분리, #263 리뷰 M-1). 문구·신호 해석은 그 두 모듈에서 바로 import한다
 
@@ -163,21 +155,6 @@ export interface PerformSessionOptions {
   deviceNoticeMs?: number
 }
 
-/** 같은 드라이버의 기본 장치(장치 id null, 입력 채널 처음부터) — 쓰던 장치가 사라졌을 때 */
-export function withDefaultDevices(config: EngineConfig): EngineConfig {
-  return {
-    ...config,
-    inputDevice: null,
-    outputDevice: null,
-    inputChannels: config.channels === 2 ? [0, 1] : [0],
-  }
-}
-
-/** 리셋 재시작이 모두 실패했을 때 안내: 고정 문구 + (있으면) 마지막 엔진 시작 실패 사유 */
-export function deviceResetFailedMessage(lastError: string | null): string {
-  return lastError ? `${DEVICE_RESET_FAILED_MESSAGE} (${lastError})` : DEVICE_RESET_FAILED_MESSAGE
-}
-
 /** 이 시간 안에 key-conflict가 또 오면 재시작 반복 대신 정지 */
 const KEY_CONFLICT_REPEAT_MS = 30_000
 
@@ -195,7 +172,7 @@ export class PerformSession {
   private lastStart: StartOptions | null = null
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private deadStats = 0
-  /** 통계 요청이 진행 중(느린 응답): 다음 틱은 건너뛴다 — 같은 표본으로 deadStats·deviceLostPolls를 두 번 세지 않고 블로킹 풀에 쌓지 않는다(#214 리뷰 L4) */
+  /** 통계 요청이 진행 중(느린 응답): 다음 틱은 건너뛴다 — 같은 표본으로 deadStats·장치 분실 디바운스를 두 번 세지 않고 블로킹 풀에 쌓지 않는다(#214 리뷰 L4) */
   private statsInFlight = false
   /** 마지막 key-conflict 재시작 시각(ms, `now` 기준) — 반복 재시작 방지 */
   private lastKeyConflictAt = -Infinity
@@ -206,20 +183,6 @@ export class PerformSession {
   private readonly now: () => number
   /** 연주 시작 → 첫 피어 소리 추적(P1-20). 엔진을 시작할 때마다 새로, 정지하면 null */
   private firstAudio: FirstAudioTrack | null = null
-  /** 장치 분실 자동 재시작 중. 바깥(사용자·퇴장)에서 stop하면 false가 되어 재시작을 그만둔다 */
-  private recoveringDevice = false
-  /**
-   * 장치 재시작(recoverFromDeviceLoss) 세대. 재시작을 시작할 때와 바깥 정지(사용자·퇴장) 때 오른다 — 대기 중이던 옛 반복문이
-   * 깨어났을 때 그사이 정지 → 다시 시작 → 새 재시작이 있었으면(recoveringDevice가 다시 true) 제 것이 아님을 안다(#263 리뷰 L-4)
-   */
-  private recoveryEpoch = 0
-  /** deviceLost를 연속으로 본 폴링 수(디바운스) */
-  private deviceLostPolls = 0
-  /** 최근 장치 분실 시각들(반복 판정) */
-  private deviceLostTimes: number[] = []
-  /** 최근 드라이버 리셋 재시작 시각들(반복 판정, 장치 분실과 따로) */
-  private deviceResetTimes: number[] = []
-  private deviceNoticeTimer: ReturnType<typeof setTimeout> | null = null
   /** 마디 수 제한이 있는 내(방장) 메트로놈이 끝나는 때 정지를 알리는 타이머(P2-29) */
   private metronomeEndTimer: ReturnType<typeof setTimeout> | null = null
   /** 내(방장) 메트로놈 계획 번호(켤 때마다 1씩). 정지 타이머·카운트인이 "지금 계획이 내가 건 것인지" 본다(PR #294 M-1) */
@@ -228,33 +191,19 @@ export class PerformSession {
   private hostMetronomeChain: Promise<unknown> = Promise.resolve()
   /** 재시작 앞 정지에서 기억해 둔 방장 메트로놈(새 엔진에서 같은 BPM·박자로 다시 켠다) */
   private hostedMetronomeForRestart: { bpm: number; beatsPerBar: number; beatUnit?: MetronomeBeatUnit } | null = null
-  private readonly deviceRecoveryDelays: number[]
-  private readonly deviceLostWindowMs: number
-  private readonly deviceLostMaxRecoveries: number
-  private readonly deviceResetWindowMs: number
-  private readonly deviceResetMaxRecoveries: number
-  private readonly deviceResetRetryDelays: number[]
-  /** 장치 재시작 중 마지막 엔진 시작 실패 사유(리셋 재시작이 전부 실패했을 때 안내에 붙인다) */
-  private lastRecoveryError: string | null = null
-  private readonly deviceNoticeMs: number
   /** 음원 함께 재생(P2-38): 서버 상태 적용·곡 적재·조작. 엔진이나 환경이 지원하지 않으면 null */
   readonly backing: BackingSession | null
   /** 릴레이 토큰(P1-4b): 받기·갱신 타이머·요청 간격 */
   private readonly relay: PerformRelay
   /** 피어 연결: engine_add_peer와 실패 재시도 타이머·시도 수 */
   private readonly peerConnector: PeerConnector
+  /** 장치 분실·드라이버 리셋 자동 재시작: 디바운스·반복 상한·재시작 사다리·안내 띠 타이머 */
+  private readonly deviceRecovery: DeviceRecovery<StartOptions>
 
   constructor(private readonly engine: EngineBackend, private readonly env: SessionEnv, opts: PerformSessionOptions = {}) {
     this.reconnectTimeoutMs = opts.reconnectTimeoutMs ?? 35_000
     this.deadStatsThreshold = opts.deadStatsThreshold ?? 2
     this.now = opts.now ?? (() => performance.now())
-    this.deviceRecoveryDelays = opts.deviceRecoveryDelaysMs ?? [500, 1500]
-    this.deviceLostWindowMs = opts.deviceLostWindowMs ?? 60_000
-    this.deviceLostMaxRecoveries = opts.deviceLostMaxRecoveries ?? 3
-    this.deviceResetWindowMs = opts.deviceResetWindowMs ?? 60_000
-    this.deviceResetMaxRecoveries = opts.deviceResetMaxRecoveries ?? 8
-    this.deviceResetRetryDelays = opts.deviceResetRetryDelaysMs ?? DEVICE_RESET_RETRY_DELAYS_MS
-    this.deviceNoticeMs = opts.deviceNoticeMs ?? 8000
     this.backing = engine.backing && env.backing
       ? new BackingSession(engine.backing, {
           ...env.backing,
@@ -283,6 +232,31 @@ export class PerformSession {
       onAddFailed: (peerId) => this.machine.addPeerFailed(peerId),
       onRetryDue: (peerId) => this.runActions(this.machine.retryAddPeer(peerId)),
     }, { retryDelaysMs: opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS })
+    this.deviceRecovery = new DeviceRecovery<StartOptions>({
+      isRunning: host.isRunning,
+      getSelfId: () => env.getSelfId(),
+      lastStart: () => this.lastStart,
+      stopForRestart: () => this.stopForRestart(),
+      restartWith: (start) => this.restartWith(start),
+      stopWithError: (error) => this.stop({ notify: true, error }),
+      gaveUp: (error) => {
+        this.hostedMetronomeForRestart = null
+        this.env.send({ type: 'native-leave' })
+        this.env.send({ type: 'stop-performing' })
+        this.setState({ phase: 'idle', instrument: null, sessionId: null, error })
+      },
+      onNotice: (deviceNotice) => this.setState({ deviceNotice }),
+    }, {
+      now: this.now,
+      lostPollsToRecover: this.deadStatsThreshold,
+      lostDelaysMs: opts.deviceRecoveryDelaysMs ?? [500, 1500],
+      lostWindowMs: opts.deviceLostWindowMs ?? 60_000,
+      lostMaxRecoveries: opts.deviceLostMaxRecoveries ?? 3,
+      resetWindowMs: opts.deviceResetWindowMs ?? 60_000,
+      resetMaxRecoveries: opts.deviceResetMaxRecoveries ?? 8,
+      resetDelaysMs: opts.deviceResetRetryDelaysMs ?? DEVICE_RESET_RETRY_DELAYS_MS,
+      noticeMs: opts.deviceNoticeMs ?? 8000,
+    })
   }
 
   // ---------------------------------------------------------------- 상태
@@ -355,8 +329,8 @@ export class PerformSession {
       } catch (err) {
         if (gen === this.gen) {
           // 장치 분실 재시작의 시도 실패는 오류로 보이지 않는다 — 다음 시도(기본 장치)를 하거나 전부 실패하면 안내한다 (#208 리뷰 L-4)
-          if (this.recoveringDevice) {
-            this.lastRecoveryError = errorText(err)
+          if (this.deviceRecovery.active) {
+            this.deviceRecovery.startFailed(errorText(err))
             this.setState({ phase: 'restarting' })
           } else {
             if (!userInitiated) this.restartFailedUnannounced = true
@@ -373,7 +347,7 @@ export class PerformSession {
         if (gen === this.gen) {
           this.gen++
           // 장치 재시작 중이고 아직 같은 방이면(새 clientId로 바뀐 것뿐) 다음 시도가 새 id로 연다
-          if (this.recoveringDevice && this.env.getRoomId() === roomId) {
+          if (this.deviceRecovery.active && this.env.getRoomId() === roomId) {
             this.setState({ phase: 'restarting' })
           } else {
             if (!userInitiated && !stale) this.restartFailedUnannounced = true
@@ -389,7 +363,7 @@ export class PerformSession {
       }
 
       this.deadStats = 0
-      this.deviceLostPolls = 0
+      this.deviceRecovery.engineStarted()
       this.relay.engineStarted(descriptor.ssrc)
       this.setState({ phase: 'running' })
       // 엔진이 뜬 뒤에 연주 시작 알림 → descriptor 브로드캐스트 (서버가 연주자로 인정해야 중계함)
@@ -412,11 +386,7 @@ export class PerformSession {
   async stop(opts: { notify?: boolean; error?: string | null; forRestart?: boolean } = {}): Promise<void> {
     const { notify = true, error = null, forRestart = false } = opts
     if (!forRestart) {
-      this.recoveryEpoch++ // 대기 중인 재시작 반복문은 깨어나서 그만둔다 — 그 뒤 새 재시작이 시작돼 있어도(#263 리뷰 L-4)
-      if (this.recoveringDevice) {
-        this.recoveringDevice = false
-        this.setDeviceNotice(null)
-      }
+      this.deviceRecovery.cancel() // 진행 중인 장치 재시작을 그만두게 한다(대기 중인 반복문 포함, #263 리뷰 L-4)
       this.hostedMetronomeForRestart = null // (#208 리뷰 L-2)
     }
     // 재시작 중(서버는 아직 연주자로 안다)에 멈추면 서버에도 연주 중단을 알린다
@@ -588,7 +558,7 @@ export class PerformSession {
     // 장치 분실 재시작 중이면 그 재시작에 맡긴다: 재시작은 엔진을 열 때 지금 clientId를 읽어 start-performing·descriptor를
     // 다시 알리므로 재개(같은 id)든 새 id든 따로 다시 열 필요가 없다. 여기서 또 열면 재시작이 그 엔진을 끄고 다시 열어
     // 피어 재연결이 한 번 더 일어났다 (#208 재리뷰 L-6)
-    if (this.recoveringDevice) return
+    if (this.deviceRecovery.active) return
     if (resumed && clientId === this.state.sessionId && this.state.phase === 'running') {
       this.backing?.resumed()
       this.runActions(this.machine.reannounce(this.env.getOtherPerformers()))
@@ -608,7 +578,7 @@ export class PerformSession {
     // 다시 열지 못해 멈췄다(엔진 시작 실패 등): 재시작 앞 정지는 서버에 알리지 않았으므로 지금 알린다 —
     // 아니면 서버는 계속 연주자로 알고 다른 사람에게 이 사람이 연주 중으로 보였다 (#208 재리뷰 L-7).
     // 그사이 사용자가 멈췄거나(이미 알림) 장치 재시작이 이어받았으면 보내지 않는다
-    if (!ok && this.state.phase === 'idle' && !this.recoveringDevice && this.restartFailedUnannounced) {
+    if (!ok && this.state.phase === 'idle' && !this.deviceRecovery.active && this.restartFailedUnannounced) {
       this.env.send({ type: 'native-leave' })
       this.env.send({ type: 'stop-performing' })
     }
@@ -827,22 +797,13 @@ export class PerformSession {
       this.statsInFlight = false
     }
     if (gen !== this.gen || this.state.phase !== 'running') return
+    // 장치 분실·드라이버 리셋은 정지하지 않고 엔진만 다시 연다(DeviceRecovery가 디바운스·재시작). "엔진이 죽었다"로 세지 않는다
+    if (this.deviceRecovery.onStats(stats)) {
+      this.deadStats = 0
+      return
+    }
     if (!stats.running) {
-      // 장치 분실(헤드폰 연결로 기본 장치 변경, 공유 모드 포맷 변경, USB 분리): 합주를 끝내지 않고 엔진만 다시 연다.
-      // 복구되지 않는 스트림 오류(streamFailed)와 원인 모를 정지는 아래처럼 정지한다 (#206 후보, 엔진 계약 native-engine-design.md deviceLost)
-      // 한 번의 통계로는 재시작하지 않는다: 콜백이 잠깐(1초) 멈춘 것도 deviceLost로 보이고 곧 풀린다 —
-      // 재시작은 피어 재연결·메트로놈 새 박 0·녹음 종료를 부르므로 deadStatsThreshold번 연속일 때만 (#208 리뷰 L-1)
-      // 드라이버 리셋 요청(deviceReset, P1-11)은 엔진이 이미 디바운스했고 풀리지 않는 값이라 첫 통계에서 바로 다시 연다
-      if (stats.deviceLost && !stats.streamFailed && this.lastStart) {
-        this.deadStats = 0
-        this.deviceLostPolls++
-        if (stats.deviceReset || this.deviceLostPolls >= this.deadStatsThreshold) {
-          this.deviceLostPolls = 0
-          void this.recoverFromDeviceLoss(stats.deviceReset ? 'reset' : 'lost')
-        }
-        return
-      }
-      this.deviceLostPolls = 0
+      // 복구되지 않는 스트림 오류(streamFailed)와 원인 모를 정지
       this.deadStats++
       if (this.deadStats >= this.deadStatsThreshold) {
         await this.stop({ notify: true, error: '오디오 엔진이 멈췄습니다 (장치 분리 등). 연주를 다시 시작해주세요.' })
@@ -850,7 +811,6 @@ export class PerformSession {
       return
     }
     this.deadStats = 0
-    this.deviceLostPolls = 0
     if (this.firstAudio) this.firstAudio = noteStats(this.firstAudio, stats.peers, addedAtAtRequest)
     this.setState({ stats, firstAudio: summarizeFirstAudio(this.firstAudio, stats.peers) })
     this.clearFinishedRemoteMetronome(stats)
@@ -858,94 +818,8 @@ export class PerformSession {
     this.relay.onStats(stats)
   }
 
-  /**
-   * 장치 분실 자동 재시작. 서버 세션·연주자 상태는 그대로 두고(stop-performing을 보내지 않음) 엔진만 다시 연다 — 같은 clientId라
-   * 다른 연주자는 새 descriptor로 다시 붙고, 관람 방송은 엔진이 다시 뜨면 방송 담당이 다시 offer한다.
-   * 짧은 시간에 반복되면(장치가 계속 흔들림) 재시작하지 않고 정지한다. 사유에 따라 다시 여는 사다리가 다르다:
-   * - 'lost'(장치 분실): 1) 같은 설정으로 다시 시도, 2) 장치를 지정했으면 마지막 시도는 기본 장치로(쓰던 장치가 사라졌을 수 있다),
-   *   3) 모두 실패하면 정지·안내. 반복 상한 60초에 3번.
-   * - 'reset'(드라이버 리셋 요청 — ASIO 제어판 버퍼 크기 변경 등, 엔진 deviceReset): 장치는 그대로 있고 드라이버가 재설정하느라
-   *   잠깐 열리지 않을 뿐이다. **같은 장치로만** 간격을 늘려 가며 여러 번 시도하고(deviceResetRetryDelays), 모두 실패해도 기본 장치로
-   *   넘어가지 않는다 — ASIO의 "기본 장치"는 목록의 첫 드라이버(ASIO4ALL 등)라 조용히 다른 드라이버로 바뀌고 lastStart가 그것으로
-   *   굳었다(#261 재리뷰 M1). 실패하면 DEVICE_RESET_FAILED_MESSAGE로 정지하고 lastStart(쓰던 장치 설정)는 그대로 둔다.
-   *   반복 상한은 장치 분실과 따로 더 넉넉하게 센다(기본 60초에 8번, #261 리뷰 M1).
-   * 저장된 장치가 이 PC에 없어 시작할 때 기본 장치로 여는 폴백(#251, prepareRunConfig)은 이 경로와 무관하다(연주 시작 전 판단).
-   */
-  private async recoverFromDeviceLoss(reason: 'lost' | 'reset' = 'lost'): Promise<void> {
-    const last = this.lastStart
-    if (this.recoveringDevice || !last || this.state.phase !== 'running') return
-    const isReset = reason === 'reset'
-    const now = this.now()
-    const [windowMs, max] = isReset ? [this.deviceResetWindowMs, this.deviceResetMaxRecoveries] : [this.deviceLostWindowMs, this.deviceLostMaxRecoveries]
-    const times = (isReset ? this.deviceResetTimes : this.deviceLostTimes).filter((t) => now - t < windowMs)
-    times.push(now)
-    if (isReset) this.deviceResetTimes = times
-    else this.deviceLostTimes = times
-    if (times.length > max) {
-      await this.stop({ notify: true, error: isReset ? DEVICE_RESET_REPEAT_MESSAGE : DEVICE_LOST_REPEAT_MESSAGE })
-      return
-    }
-
-    this.recoveringDevice = true
-    const epoch = ++this.recoveryEpoch
-    // 바깥 정지(사용자·퇴장)가 있었으면 이 반복문은 끝이다 — 그 뒤 다시 시작해 새 재시작이 돌고 있어도 끼어들지 않는다(#263 리뷰 L-4)
-    const cancelled = () => epoch !== this.recoveryEpoch || !this.recoveringDevice
-    this.lastRecoveryError = null
-    this.setDeviceNotice(isReset ? DEVICE_RESET_RECOVERING_MESSAGE : DEVICE_RECOVERING_MESSAGE)
-    // 참고(#208 리뷰 L-5): 장치 분실에서 기본 장치로 대체해 성공하면 lastStart가 기본 장치 설정이 된다 — 이후 재시작(ssrc/clientId)도
-    // 지금 실제로 쓰는 장치로 연다(사라진 장치를 다시 고르지 않음). 사용자가 다시 시작하면 그때 설정을 쓴다.
-    // 리셋 재시작은 늘 `last` 그대로 열므로 lastStart가 바뀌지 않는다
-    const delays = isReset ? this.deviceResetRetryDelays : this.deviceRecoveryDelays
-    const hasExplicitDevice = last.config.inputDevice !== null || last.config.outputDevice !== null
-    let retriedForNewId = false
-    for (let i = 0; i < delays.length; i++) {
-      const useDefault = !isReset && hasExplicitDevice && i === delays.length - 1
-      const opts: StartOptions = useDefault ? { ...last, config: withDefaultDevices(last.config) } : last
-      if (this.getState().phase === 'running') await this.stopForRestart() // getState: 위 guard의 좁힘을 피해 await 뒤 실제 값
-      await new Promise((r) => setTimeout(r, delays[i]))
-      if (cancelled()) return // 그 사이 사용자가 멈추거나 나갔다
-      const idBefore = this.env.getSelfId()
-      const ok = await this.restartWith(opts)
-      if (cancelled()) return
-      // 시도 중에 clientId가 바뀌어(재연결) 버려진 시도는 세지 않고 같은 시도를 한 번 더 한다(새 id로)
-      if (!ok && this.env.getSelfId() !== idBefore && !retriedForNewId) {
-        retriedForNewId = true
-        i--
-        continue
-      }
-      if (ok) {
-        this.recoveringDevice = false
-        const recovered = isReset ? DEVICE_RESET_RECOVERED_MESSAGE : DEVICE_RECOVERED_MESSAGE
-        this.setDeviceNotice(useDefault ? DEVICE_RECOVERED_DEFAULT_MESSAGE : recovered, this.deviceNoticeMs)
-        return
-      }
-      if (isReset) console.warn(`[Native] 드라이버 리셋 재시작 ${i + 1}/${delays.length}번째 시도 실패: ${this.lastRecoveryError ?? '알 수 없음'}`)
-    }
-    // 모두 실패: 서버에 연주 중단을 알린다(재시작 앞 정지는 알리지 않았다)
-    this.recoveringDevice = false
-    this.hostedMetronomeForRestart = null
-    this.setDeviceNotice(null)
-    this.env.send({ type: 'native-leave' })
-    this.env.send({ type: 'stop-performing' })
-    // 리셋: 다른 장치로 바꾸지 않았다는 것과 마지막 실패 사유를 알린다. lastStart는 쓰던 장치 그대로다
-    const error = isReset ? deviceResetFailedMessage(this.lastRecoveryError) : DEVICE_LOST_FAILED_MESSAGE
-    this.setState({ phase: 'idle', instrument: null, sessionId: null, error })
-  }
-
-  private setDeviceNotice(notice: string | null, clearAfterMs?: number) {
-    if (this.deviceNoticeTimer) clearTimeout(this.deviceNoticeTimer)
-    this.deviceNoticeTimer = null
-    if ((this.state.deviceNotice ?? null) !== notice) this.setState({ deviceNotice: notice })
-    if (notice && clearAfterMs !== undefined) {
-      this.deviceNoticeTimer = setTimeout(() => {
-        this.deviceNoticeTimer = null
-        if (this.state.deviceNotice === notice) this.setState({ deviceNotice: null })
-      }, clearAfterMs)
-    }
-  }
-
   dispose(): void {
-    if (this.deviceNoticeTimer) clearTimeout(this.deviceNoticeTimer)
+    this.deviceRecovery.dispose()
     this.clearMetronomeEndTimer()
     this.peerConnector.dispose()
     this.clearReconnectTimer()
