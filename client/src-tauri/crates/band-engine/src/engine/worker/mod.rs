@@ -34,7 +34,7 @@ use std::time::Instant;
 
 use ringbuf::{HeapCons, HeapProd};
 
-use band_dsp::config::{frame_code_from_samples, EngineConfig, INTERNAL_RATE, MAX_DEVICE_RATE};
+use band_dsp::config::{frame_code_from_samples, EngineConfig, INTERNAL_RATE};
 use super::device::StreamInfo;
 
 use super::measure::echo::{EchoPortRt, EchoRt};
@@ -152,22 +152,14 @@ const DIAG_TIMING: bool = cfg!(feature = "test-support");
 // 워커
 // ============================================================================
 
-/// `Worker::new`의 입력. 소유권이 넘어가는 끝(`in_cons`·`prods`·`media_port`)과 공유 읽기 전용 값이 섞여 있으므로 단계에
-/// 그대로 주지 않는다 — `Worker::new`가 `WorkerCtx`(조정자 묶음)와 단계들에 나눠 준다.
-pub(crate) struct WorkerParams {
-    pub(crate) cfg: EngineConfig,
-    pub(crate) info: StreamInfo,
+/// 엔진 시작 때 미리 할당한 링·큐의 **워커 쪽 끝**(소유권이 워커로 넘어온다). `engine::startup::RtPorts::build`가 콜백 쪽·제어
+/// 쪽 끝과 함께 만든다 — 링·큐로 워커와 이어지는 기능을 더하면 여기에 끝 하나를 더한다(#309 H2).
+pub(crate) struct WorkerPorts {
+    /// 입력 링(입력 콜백 → 워커)의 소비자.
     pub(crate) in_cons: HeapCons<f32>,
     /// 소스 링 생산자(슬롯별)와 공유 상태. 믹스 탭 소비자는 엔진이 가진다.
     pub(crate) prods: Vec<HeapProd<f32>>,
     pub(crate) bank: Arc<SourceBank>,
-    pub(crate) counters: Arc<AudioCounters>,
-    pub(crate) controls: Arc<MixControls>,
-    pub(crate) net: Option<Arc<NetShared>>,
-    pub(crate) stop: Arc<AtomicBool>,
-    pub(crate) stats: Arc<WorkerStats>,
-    /// 지터 버퍼 수신 시각과 같은 기준(µs)의 시계.
-    pub(crate) epoch: Instant,
     /// 에코 측정(P1-1) 프로브 큐의 워커 쪽 끝(엔진 ②b-5): 프로브를 받으면 그 피어에게 내 입력 대신 무음 + 클릭을 보내고,
     /// 그 피어 소리의 재생 시각을 모은다.
     pub(crate) echo: EchoPortRt,
@@ -175,10 +167,25 @@ pub(crate) struct WorkerParams {
     pub(crate) metronome: MetronomeRt,
     /// 음원 시간축(P2-38)의 워커 쪽 끝: 기준 피어를 받고 사상을 낸다(기다리지 않는다).
     pub(crate) backing: BackingSyncRt,
-    /// 녹음 마커 큐(P2-4a): 녹음 중이면 피어별 은닉·버림을 출력 타임라인 위치로 넣는다.
-    pub(crate) rec_marks: Arc<MarkSink>,
     /// 피어 미디어 명령 큐의 워커 쪽 끝(추가·제거, 엔진 ③-a2).
     pub(crate) media_port: MediaPortRt,
+}
+
+/// `Worker::new`의 입력: 소유권이 넘어가는 끝(`ports`)과, 엔진과 나눠 쓰는 값(`Arc`·`Copy`). 단계에 그대로 주지 않는다 —
+/// `Worker::new`가 `WorkerCtx`(조정자 묶음)와 단계들에 나눠 준다.
+pub(crate) struct WorkerParams {
+    pub(crate) cfg: EngineConfig,
+    pub(crate) info: StreamInfo,
+    pub(crate) ports: WorkerPorts,
+    pub(crate) counters: Arc<AudioCounters>,
+    pub(crate) controls: Arc<MixControls>,
+    pub(crate) net: Option<Arc<NetShared>>,
+    pub(crate) stop: Arc<AtomicBool>,
+    pub(crate) stats: Arc<WorkerStats>,
+    /// 지터 버퍼 수신 시각과 같은 기준(µs)의 시계.
+    pub(crate) epoch: Instant,
+    /// 녹음 마커 큐(P2-4a): 녹음 중이면 피어별 은닉·버림을 출력 타임라인 위치로 넣는다.
+    pub(crate) rec_marks: Arc<MarkSink>,
     /// 지터 프로필(원자값, 워커가 반복마다 비교해 적용).
     pub(crate) media_settings: Arc<MediaSettings>,
 }
@@ -283,27 +290,14 @@ pub(crate) struct Worker {
     lock_wait: LockWait,
 }
 
-/// 지원하는 장치 레이트 하한. 상한은 `band_dsp::config::MAX_DEVICE_RATE`(192 kHz — 링 크기가 그 값에서 나온다, #309 M1).
-const MIN_DEVICE_RATE: u32 = 8_000;
-
 impl Worker {
-    /// 리샘플러/인코더 생성. 실패하면 엔진 시작을 실패시킨다(리뷰 M10).
+    /// 리샘플러/인코더 생성. 실패하면 엔진 시작을 실패시킨다(리뷰 M10). 장치 레이트 범위는 여기서 보지 않는다 — 엔진 시작이
+    /// 장치를 연 직후 `StreamInfo::check_rates`로 걸렀다(#309 M1).
     pub(crate) fn new(p: WorkerParams) -> Result<Self, String> {
-        let WorkerParams { cfg, info, in_cons, mut prods, bank, counters, controls, net, stop, stats, epoch, echo, metronome, backing, rec_marks, media_port, media_settings } = p;
+        let WorkerParams { cfg, info, ports, counters, controls, net, stop, stats, epoch, rec_marks, media_settings } = p;
+        let WorkerPorts { in_cons, mut prods, bank, echo, metronome, backing, media_port } = ports;
         let frame = cfg.frame_samples();
         let ich = cfg.channels as usize;
-        for (what, r) in [("입력", info.in_rate), ("출력", info.out_rate)] {
-            if r > MAX_DEVICE_RATE {
-                return Err(format!(
-                    "{what} 장치 샘플레이트 {r}Hz는 지원하지 않습니다(최대 {}kHz). 장치 설정(Windows 소리 설정의 기본 형식 또는 오디오 인터페이스 제어판)에서 {}kHz 이하로 바꾼 뒤 다시 시작해 주세요",
-                    MAX_DEVICE_RATE / 1000,
-                    MAX_DEVICE_RATE / 1000
-                ));
-            }
-            if r < MIN_DEVICE_RATE {
-                return Err(format!("지원하지 않는 {what} 장치 레이트: {r}Hz"));
-            }
-        }
         if prods.len() != MAX_SOURCES {
             return Err("소스 링 수가 맞지 않습니다".into());
         }
