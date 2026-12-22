@@ -22,7 +22,8 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   backingSession: ['native/performSession.ts'],
   // 연주 세션의 하위 객체(#308 H1): 세션만 값으로 import한다
   performRelay: ['native/performSession.ts'],
-  performErrorText: ['native/performSession.ts', 'native/performRelay.ts'],
+  peerConnector: ['native/performSession.ts'],
+  performErrorText: ['native/performSession.ts', 'native/performRelay.ts', 'native/peerConnector.ts'],
   backingEngine: ['native/nativeRuntime.ts', 'native/backingConvert.ts'],
   backingConvert: ['native/backingSession.ts'],
   backingPrefs: ['native/backingSession.ts'],

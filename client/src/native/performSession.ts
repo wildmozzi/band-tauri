@@ -7,13 +7,13 @@
  * - 서버가 start-performing을 거부(perform-not-approved / room-full-performers / login-required)하면 롤백 (H3)
  * - WS 끊김: 엔진은 유지. welcome.resumed면 descriptor만 재전송, 아니면 새 clientId로 재시작 (M6).
  *   재연결이 오래 안 되면 정지.
- * - engine_add_peer 실패는 백오프 재시도 (M1), engine_stats.running=false가 이어지면 정지 (L7)
+ * - engine_add_peer 실패는 백오프 재시도 (M1, 하위 객체 `PeerConnector` — peerConnector.ts), engine_stats.running=false가 이어지면 정지 (L7)
  * - 모든 엔진 커맨드(start 포함)는 하나의 큐로 직렬화 (L6)
  * - 릴레이(P1-4b) 토큰 받기·갱신은 하위 객체 `PerformRelay`(performRelay.ts)가 맡는다.
  *   서버가 ssrc-conflict를 보내면 엔진을 새 ssrc로 다시 시작한다. key-conflict(P1-1c, 다른 사용자가 내 공개키를 먼저 등록)도
  *   새 키로 재시작하고 안내한다(30초 안에 반복되면 정지). descriptor-invalid는 정지하고 안내.
  *
- * 하위 객체(`BackingSession`·`PerformRelay`): 한 가지 일의 타이머·필드를 따로 갖고, 이 클래스는 수명 이벤트
+ * 하위 객체(`BackingSession`·`PerformRelay`·`PeerConnector`): 한 가지 일의 타이머·필드를 따로 갖고, 이 클래스는 수명 이벤트
  * (`engineStarted`·`stopped`·`onStats`·`handleSignal`)만 넘긴다. 규칙: docs/frontend-architecture.md 3절.
  */
 import type { EngineConfig, EngineStats, LocalDescriptor, MetronomeBeatUnit, MetronomeConfig, MetronomePlan, RelayConfig } from './engineApi'
@@ -33,6 +33,7 @@ import { entryLeadMs, newFirstAudioTrack, noteAddPeer, notePeerLeft, noteStats, 
 import { NativeSignalMachine, isValidDescriptor, type SessionAction } from './sessionLogic'
 import { BackingSession, type BackingHttp } from './backingSession'
 import { PerformRelay } from './performRelay'
+import { PeerConnector } from './peerConnector'
 import { errorText } from './performErrorText'
 import type { BackingEngine } from './backingEngine'
 import type { BackingView } from './backingLogic'
@@ -191,8 +192,6 @@ export class PerformSession {
   /** start/stop 세대. stop이나 새 start가 오면 이전 start 결과는 버린다 */
   private gen = 0
   private lastStart: StartOptions | null = null
-  private retryTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  private retryAttempts = new Map<string, number>()
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private deadStats = 0
   /** 통계 요청이 진행 중(느린 응답): 다음 틱은 건너뛴다 — 같은 표본으로 deadStats·deviceLostPolls를 두 번 세지 않고 블로킹 풀에 쌓지 않는다(#214 리뷰 L4) */
@@ -201,7 +200,6 @@ export class PerformSession {
   private lastKeyConflictAt = -Infinity
   /** 따르는 방장 메트로놈(from = 방장 엔진 peerId) */
   private remoteMetronome: { from: string; state: MetronomeSignalState } | null = null
-  private readonly retryDelays: number[]
   private readonly reconnectTimeoutMs: number
   private readonly deadStatsThreshold: number
   private readonly now: () => number
@@ -242,9 +240,10 @@ export class PerformSession {
   readonly backing: BackingSession | null
   /** 릴레이 토큰(P1-4b): 받기·갱신 타이머·요청 간격 */
   private readonly relay: PerformRelay
+  /** 피어 연결: engine_add_peer와 실패 재시도 타이머·시도 수 */
+  private readonly peerConnector: PeerConnector
 
   constructor(private readonly engine: EngineBackend, private readonly env: SessionEnv, opts: PerformSessionOptions = {}) {
-    this.retryDelays = opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS
     this.reconnectTimeoutMs = opts.reconnectTimeoutMs ?? 35_000
     this.deadStatsThreshold = opts.deadStatsThreshold ?? 2
     this.now = opts.now ?? (() => performance.now())
@@ -272,6 +271,14 @@ export class PerformSession {
       enqueue: (fn) => this.enqueue(fn),
       onError: (relayError) => this.setState({ relayError }),
     }, { retryMs: opts.relayRetryMs ?? 10_000, now: this.now })
+    this.peerConnector = new PeerConnector(engine, {
+      generation: () => this.gen,
+      enqueue: (fn) => this.enqueue(fn),
+      beforeAdd: (peerId) => this.noteAddPeer(peerId),
+      onAdded: (peerId) => this.machine.addPeerSucceeded(peerId),
+      onAddFailed: (peerId) => this.machine.addPeerFailed(peerId),
+      onRetryDue: (peerId) => this.runActions(this.machine.retryAddPeer(peerId)),
+    }, { retryDelaysMs: opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS })
   }
 
   // ---------------------------------------------------------------- 상태
@@ -417,7 +424,7 @@ export class PerformSession {
     }
     this.gen++ // 진행 중인 start는 완료 시 엔진을 닫고 실패 처리한다
     this.machine.stopped()
-    this.clearRetries()
+    this.peerConnector.stopped()
     this.clearReconnectTimer()
     this.relay.stopped()
     // 연주자가 아니면 서버가 메트로놈을 보내지 않으므로 잊는다(다시 시작하면 서버가 현재 상태를 보내 준다)
@@ -536,7 +543,7 @@ export class PerformSession {
   }
 
   peerGone(peerId: string): void {
-    this.clearRetry(peerId)
+    this.peerConnector.peerGone(peerId)
     // 방장(메트로놈 기준)이 사라지면 시각 기준이 없다 → 멈춤
     if (this.remoteMetronome?.from === peerId) {
       const { state } = this.remoteMetronome
@@ -936,7 +943,7 @@ export class PerformSession {
   dispose(): void {
     if (this.deviceNoticeTimer) clearTimeout(this.deviceNoticeTimer)
     this.clearMetronomeEndTimer()
-    this.clearRetries()
+    this.peerConnector.dispose()
     this.clearReconnectTimer()
     this.relay.dispose()
     if (this.state.phase !== 'idle') void this.stop({ notify: true })
@@ -954,7 +961,7 @@ export class PerformSession {
           this.env.send({ type: 'native-descriptor', to: action.peerId, descriptor: action.descriptor })
           break
         case 'addPeer':
-          this.addPeer(action.peerId, action.descriptor)
+          this.peerConnector.add(action.peerId, action.descriptor)
           break
         case 'removePeer':
           this.enqueue(() => this.engine.removePeer(action.peerId)).catch((err) => console.warn('[Native] remove_peer 실패:', errorText(err)))
@@ -966,57 +973,15 @@ export class PerformSession {
     }
   }
 
-  private addPeer(peerId: string, descriptor: LocalDescriptor) {
-    const gen = this.gen
-    this.enqueue(() => {
-      // 엔진 firstAudioMs의 기준(engine_add_peer 호출 시각). 큐에서 실제로 부르는 순간에 잰다.
-      // 입장 → 이 호출(entryLeadMs)도 같은 순간으로 엔진에 넘겨 진단 결과표가 "입장 후 첫 소리"를 가른다(GOAL 3-3)
-      let lead: number | null = null
-      if (gen === this.gen && this.firstAudio) {
-        const now = this.now()
-        this.firstAudio = noteAddPeer(this.firstAudio, peerId, now)
-        lead = entryLeadMs(this.firstAudio, peerId, now)
-      }
-      return this.engine.addPeer(peerId, descriptor, lead)
-    })
-      .then(() => {
-        if (gen !== this.gen) return
-        this.machine.addPeerSucceeded(peerId)
-        this.retryAttempts.delete(peerId)
-      })
-      .catch((err) => {
-        if (gen !== this.gen) return
-        console.warn(`[Native] add_peer(${peerId.slice(0, 8)}) 실패:`, errorText(err))
-        this.machine.addPeerFailed(peerId)
-        this.scheduleRetry(peerId)
-      })
-  }
-
-  private scheduleRetry(peerId: string) {
-    const attempt = this.retryAttempts.get(peerId) ?? 0
-    if (attempt >= this.retryDelays.length) {
-      this.retryAttempts.delete(peerId)
-      return
-    }
-    this.retryAttempts.set(peerId, attempt + 1)
-    this.clearRetry(peerId, false)
-    this.retryTimers.set(peerId, setTimeout(() => {
-      this.retryTimers.delete(peerId)
-      this.runActions(this.machine.retryAddPeer(peerId))
-    }, this.retryDelays[attempt]))
-  }
-
-  private clearRetry(peerId: string, resetAttempts = true) {
-    const t = this.retryTimers.get(peerId)
-    if (t) clearTimeout(t)
-    this.retryTimers.delete(peerId)
-    if (resetAttempts) this.retryAttempts.delete(peerId)
-  }
-
-  private clearRetries() {
-    for (const t of this.retryTimers.values()) clearTimeout(t)
-    this.retryTimers.clear()
-    this.retryAttempts.clear()
+  /**
+   * 큐에서 engine_add_peer를 부르는 순간(PeerConnector가 알린다): 엔진 firstAudioMs의 기준 시각을 첫 소리 추적에 적는다.
+   * 입장 → 이 호출(entryLeadMs)도 같은 순간으로 돌려줘 엔진에 넘긴다 — 진단 결과표가 "입장 후 첫 소리"를 가른다(GOAL 3-3)
+   */
+  private noteAddPeer(peerId: string): number | null {
+    if (!this.firstAudio) return null
+    const now = this.now()
+    this.firstAudio = noteAddPeer(this.firstAudio, peerId, now)
+    return entryLeadMs(this.firstAudio, peerId, now)
   }
 
   private clearReconnectTimer() {
