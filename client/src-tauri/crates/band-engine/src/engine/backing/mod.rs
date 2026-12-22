@@ -49,6 +49,8 @@ pub struct Backing {
     convert_worker: Mutex<ConvertWorker>,
     /// 마지막으로 준 변환 번호(1부터). 앱이 옛 변환으로 새 변환을 건드리지 못하게 모든 변환 커맨드가 받는다(리뷰 L1).
     convert_ids: AtomicU32,
+    /// 변환 정지 감시 시간(없으면 `STALL_TIMEOUT`). 시험만 바꾼다.
+    convert_stall: Mutex<Option<std::time::Duration>>,
 }
 
 /// 번호가 맞는 지금 변환. 다른 변환이 이미 시작됐으면 `backing-stale-convert`.
@@ -265,7 +267,8 @@ impl Backing {
         let mut slot = self.convert.lock();
         *slot = None;
         let id = self.convert_ids.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
-        *slot = Some(ConvertJob::begin(id, source_bytes, &self.convert_worker.lock())?);
+        let stall = self.convert_stall.lock().unwrap_or(convert::job::STALL_TIMEOUT);
+        *slot = Some(ConvertJob::begin(id, source_bytes, &self.convert_worker.lock(), stall)?);
         Ok(id)
     }
 
@@ -278,14 +281,37 @@ impl Backing {
         job_of(&mut self.convert.lock(), id)?.push(body)
     }
 
-    /// 다 받은 원본을 열어 모양(형식·채널·길이·품질 경고)을 알려 준다. 실패하면 그 변환은 끝난다.
+    /// 다 받은 원본을 열어 모양(형식·채널·길이·품질 경고)을 알려 준다. 실패하면 그 변환은 끝난다. 작업자를 기다리는 동안
+    /// (최대 30초)은 변환 슬롯의 락을 놓는다 — 취소·새 변환·상태가 막히지 않는다(PR #306 재리뷰 M-2). 그사이 버려졌으면 `backing-cancelled`.
     pub fn convert_open(&self, id: u32) -> Result<BackingConvertProbe, String> {
+        let wait = {
+            let mut slot = self.convert.lock();
+            match job_of(&mut slot, id)?.open() {
+                Ok(w) => w,
+                Err(e) => {
+                    *slot = None;
+                    return Err(e);
+                }
+            }
+        };
+        let probe = wait.wait();
         let mut slot = self.convert.lock();
-        let r = job_of(&mut slot, id)?.open();
-        if r.is_err() {
-            *slot = None;
+        match slot.as_mut() {
+            Some(job) if job.id() == id => {
+                job.opened(&probe);
+                if probe.is_err() {
+                    *slot = None;
+                }
+                probe
+            }
+            _ => Err(convert::job::open_abandoned()),
         }
-        r
+    }
+
+    /// 시험: 변환 정지 감시 시간(다음 `convert_begin`부터).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_convert_stall_timeout(&self, stall: std::time::Duration) {
+        *self.convert_stall.lock() = Some(stall);
     }
 
     /// 변환을 시작한다(`open` 뒤).

@@ -45,6 +45,7 @@ engine/backing/mod.rs	method	convert_status
 engine/backing/mod.rs	method	lead_ms
 engine/backing/mod.rs	method	load_stem
 engine/backing/mod.rs	method	plan_transport
+engine/backing/mod.rs	method	set_convert_stall_timeout
 engine/backing/mod.rs	method	set_convert_worker
 engine/backing/mod.rs	method	set_stem_gains
 engine/backing/mod.rs	method	set_stems

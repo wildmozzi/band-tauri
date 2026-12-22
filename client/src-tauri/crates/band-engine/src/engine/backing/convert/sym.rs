@@ -103,7 +103,8 @@ impl SymphoniaSource {
         });
         // 프레임 수가 없으면(MP4 timescale ≠ 샘플레이트 등, 리뷰 L3) 트랙 시간 길이로 어림한다 — 거부·진행률에만
         let length_hint = match (frames, track_duration, time_base) {
-            (None, Some(d), Some(tb)) => Some((d.get() as u128 * tb.numer.get() as u128 * rate as u128 / tb.denom.get() as u128) as u64),
+            // 터무니없는 값은 잘리지 않고 최대로(사전 거부를 피하지 못하게, 재리뷰 L-c)
+            (None, Some(d), Some(tb)) => Some(u64::try_from(d.get() as u128 * tb.numer.get() as u128 * rate as u128 / tb.denom.get() as u128).unwrap_or(u64::MAX)),
             _ => None,
         };
         let info = SourceInfo { container, codec: codec_name, rate, layout, frames, length_hint, warning };

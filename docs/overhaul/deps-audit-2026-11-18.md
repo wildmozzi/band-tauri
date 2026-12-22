@@ -25,7 +25,7 @@
 | 7 | 낮음 | Rust `quick-xml` 0.38 (tauri-utils → plist) | RUSTSEC-2026-0194·0195 DoS | 빌드·코드 생성 때 우리 plist만 파싱 | tauri 쪽 갱신을 기다림 |
 | 8 | 정보 | Rust `rkyv` 0.7 (tauri-plugin-log → byte-unit → rust_decimal) | RUSTSEC-2026-0235 | Cargo.lock에만 있고 기능이 꺼져 빌드 그래프(`cargo tree -e normal`)에 없음 | 없음(상위 갱신 때 사라짐) |
 | 9 | 정보 | Rust unmaintained/unsound 경고 | audiopus_sys·chrono·pin-utils·proc-macro-error(유지 중단), glib 0.18(tauri GTK, Linux 전용)·tokio(수정됨)·rand 0.8(0.8.6으로 수정) | Windows 대상 빌드에 영향 없음 | audiopus_sys는 Opus 바인딩 교체 검토(엔진) |
-| 10 | 정보(새 의존, 2026-12-22 P2-38 C1b) | Rust `symphonia` 0.6.1(MPL-2.0, 하위 크레이트 12개) | 알려진 RUSTSEC 없음(추가 시점). **사용자가 고른 파일**(깨졌을 수 있다)을 푸는 파서다 | 해독은 **자식 프로세스**에서만 돈다(제품 — 앱 실행 파일 + `--band-backing-convert-worker`, `engine/backing/convert/worker.rs`). 릴리스가 `panic = "abort"`라 같은 프로세스에서 panic하면 합주 중 앱이 끝나기 때문이다(6번 이유로 unwind로 바꾸지 않는다). 자식이 죽으면 그 변환만 `backing-unsupported-format` 실패. 회귀 시험: fixture 변이 퍼징 `band-engine/tests/backing_convert_fuzz.rs`(`BAND_FUZZ_ITERS`·`BAND_FUZZ_LONG`) | Symphonia를 올릴 때 긴 퍼징을 돌린다. MPL-2.0 고지(`THIRD-PARTY-NOTICES.md`)가 설치본에 실리는지 배포 전 확인 |
+| 10 | 정보(새 의존, 2026-12-22 P2-38 C1b) | Rust `symphonia` 0.6.1(MPL-2.0, 하위 크레이트 12개) | 알려진 RUSTSEC 없음(추가 시점). **사용자가 고른 파일**(깨졌을 수 있다)을 푸는 파서다 | 해독은 **자식 프로세스**에서만 돈다(제품 — 앱 실행 파일 + `--band-backing-convert-worker`, `engine/backing/convert/worker.rs`). 릴리스가 `panic = "abort"`라 같은 프로세스에서 panic하면 합주 중 앱이 끝나기 때문이다(6번 이유로 unwind로 바꾸지 않는다). 자식이 죽거나 20초 동안 진행하지 않으면 그 변환만 `backing-convert-crashed` 실패. 자식은 Job Object(닫으면 끝남·메모리 1 GiB)에 든다. 회귀 시험: fixture 변이 퍼징 `band-engine/tests/backing_convert_fuzz.rs`(`BAND_FUZZ_ITERS`·`BAND_FUZZ_LONG`) | Symphonia를 올릴 때 긴 퍼징을 돌린다. MPL-2.0 고지(`THIRD-PARTY-NOTICES.md`)가 설치본에 실리는지 배포 전 확인 |
 
 ## 노후(메이저) 요약
 

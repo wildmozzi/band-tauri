@@ -6,6 +6,7 @@
 mod convert;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use band_engine::testing::engine::backing::types::BackingConvertState;
@@ -18,7 +19,7 @@ fn worker(args: &[&str]) -> Backing {
     b
 }
 
-const CRASHED: &str = "backing-unsupported-format: 파일을 해독하다 변환기가 멈췄습니다";
+const CRASHED: &str = "backing-convert-crashed: 파일을 해독하다 변환기가 멈췄습니다";
 
 #[test]
 fn child_process_converts_like_in_process() {
@@ -67,4 +68,57 @@ fn cancel_kills_the_child_and_a_new_conversion_follows() {
     assert!(t1.elapsed() < Duration::from_secs(2), "취소가 늦다 {:?}", t1.elapsed());
     assert!(b.convert_status(id).is_err());
     convert(&b, &fixture("tone.ogg")).unwrap();
+}
+
+/// 변환 중 출력이 늘지 않으면(해독기 무한 루프) 정지 감시가 작업자를 끝내고 실패로 돌린다(PR #306 재리뷰 M-1).
+/// 두 모양: 출력이 아예 끊김(`--hang-on G`), 진행률 스레드는 살아 같은 값을 계속 보냄(`--freeze-progress`).
+#[test]
+fn stalled_worker_is_killed_and_reported() {
+    for args in [&["--hang-on", "G"][..], &["--freeze-progress"][..]] {
+        let b = worker(args);
+        b.set_convert_stall_timeout(Duration::from_secs(1));
+        let (id, _) = receive_and_open(&b, &long_mp3(60.0)).unwrap();
+        b.convert_start(id).unwrap();
+        let t0 = Instant::now();
+        wait_finished(&b, id);
+        assert!(t0.elapsed() < Duration::from_secs(10), "{args:?}: 정지 감시가 늦다 {:?}", t0.elapsed());
+        let e = b.convert_finish(id).unwrap_err();
+        assert!(e.starts_with("backing-convert-crashed") && e.contains("진행하지 않아"), "{args:?}: {e}");
+        // 같은 Backing으로 다음 변환은 된다
+        b.set_convert_worker(ConvertWorker::Process { exe: PathBuf::from(env!("CARGO_BIN_EXE_band-convert-worker")), args: vec![] });
+        convert(&b, &fixture("tone.flac")).unwrap();
+    }
+}
+
+/// 열기를 기다리는 동안(작업자가 응답하지 않음) 상태·취소·새 변환이 막히지 않고, 취소하면 기다리던 열기가 바로 끝난다(재리뷰 M-2).
+#[test]
+fn waiting_for_open_does_not_block_other_commands() {
+    let b = Arc::new(worker(&["--hang-on", "P"]));
+    let src = fixture("tone.mp3");
+    let id = b.convert_begin(src.len() as u64).unwrap();
+    b.convert_push(id, &src).unwrap();
+    let opener = {
+        let b = b.clone();
+        std::thread::spawn(move || {
+            let t0 = Instant::now();
+            (b.convert_open(id), t0.elapsed())
+        })
+    };
+    std::thread::sleep(Duration::from_millis(300));
+    let t = Instant::now();
+    assert_eq!(b.convert_status(id).unwrap().state, BackingConvertState::Receiving);
+    b.convert_cancel(id);
+    assert!(t.elapsed() < Duration::from_secs(1), "상태·취소가 열기에 막혔다 {:?}", t.elapsed());
+    let (r, waited) = opener.join().unwrap();
+    assert!(r.unwrap_err().starts_with("backing-cancelled"));
+    assert!(waited < Duration::from_secs(5), "취소 뒤에도 열기가 기다렸다 {waited:?}");
+}
+
+/// 작업자는 메모리 상한이 있는 Job Object 안에서 돈다: 2 GiB를 잡으려는 작업자는 그 변환만 실패한다.
+#[cfg(windows)]
+#[test]
+fn worker_memory_is_capped_by_the_job_object() {
+    let b = worker(&["--hog"]);
+    let e = receive_and_open(&b, &fixture("tone.flac")).unwrap_err();
+    assert!(e.starts_with(CRASHED), "{e}");
 }
