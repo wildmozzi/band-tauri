@@ -40,6 +40,16 @@ interface FakeQuote {
 /** 지금부터 days일 뒤(앞)의 시각 */
 const iso = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString()
 
+/** JSON 본문만 읽는다. 파일 올리기(multipart)는 본문을 보지 않는다 */
+function jsonBody(text: string | null): unknown {
+  if (!text) return undefined
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
 export class FakeApi {
   readonly calls: ApiCall[] = []
   private handlers = new Map<string, ApiHandler>()
@@ -216,7 +226,7 @@ export class FakeApi {
     const call: ApiCall = {
       method: req.method(),
       path: url.pathname,
-      body: req.postData() ? req.postDataJSON() : undefined,
+      body: jsonBody(req.postData()),
       userId: userFromToken(auth?.startsWith('Bearer ') ? auth.slice(7) : undefined)?.id ?? null,
     }
     this.calls.push(call)

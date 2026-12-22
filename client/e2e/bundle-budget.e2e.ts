@@ -31,6 +31,9 @@ const PERFORMER_UI_MARKERS: [chunk: RegExp, marker: string][] = [
   [/^performerUi-.*\.js$/, '공유 메트로놈'],
   [/^performerUi-.*\.js$/, '저장 폴더 확인 중'],
   [/^performerUi-.*\.js$/, '마이크 끄기'],
+  // 음원 함께 재생 화면(P2-38 C2): 음원 칸·고르기 대화상자
+  [/^performerUi-.*\.js$/, '음원 고르기'],
+  [/^performerUi-.*\.js$/, '헤드폰으로 들으세요'],
   [/^EchoMeasure-.*\.js$/, '에코 측정을 요청했습니다'],
   // 엔진 진단 줄 문구(engineDiagFormat — 송신 큐·릴레이, #250): engineDiagLines와 함께 지연 묶음에만
   [/^performerUi-.*\.js$/, '송신 큐 p99'],
