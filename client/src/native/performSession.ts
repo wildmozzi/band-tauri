@@ -19,6 +19,9 @@
  * (`engineStarted`·`stopped`·`onStats`·`handleSignal`)만 넘긴다. `DeviceRecovery`는 `stopped` 대신 `cancel()`(바깥 정지에만 — 재시작 앞
  * 정지에는 부르지 않는다)과 `startFailed`(재시작 중의 엔진 시작 실패 사유)를 받고, 세션은 재시작 중인지 `active`로 묻는다.
  * 규칙: docs/frontend-architecture.md 3절.
+ *
+ * 재시작(#308 H2): 엔진 시작이 실패했을 때 무엇을 할지, 재시작이 남겨 둔 일(다시 켤 방장 메트로놈·서버에 밀린 연주 중단 알림)은
+ * 순수 모듈 restartLogic의 상태 `RestartState` 하나와 그 함수로 정한다. 이 클래스는 그 결과대로 엔진·서버에 시킬 뿐이다.
  */
 import type { EngineConfig, EngineStats, LocalDescriptor, MetronomeBeatUnit, MetronomeConfig, MetronomePlan, RelayConfig } from './engineApi'
 import {
@@ -40,6 +43,18 @@ import { PerformRelay } from './performRelay'
 import { PeerConnector } from './peerConnector'
 import { DeviceRecovery } from './deviceRecovery'
 import type { PerformHost } from './performHost'
+import {
+  NO_RESTART,
+  engineStarted,
+  forgetHostedMetronome,
+  startFailed,
+  startFailureOutcome,
+  stopForRestart,
+  stopNoticeDue,
+  stopNoticeSent,
+  type RestartState,
+  type StartFailure,
+} from './restartLogic'
 import { errorText } from './performErrorText'
 import type { BackingEngine } from './backingEngine'
 import type { BackingView } from './backingLogic'
@@ -191,8 +206,8 @@ export class PerformSession {
   private hostPlanSeq = 0
   /** 방장 메트로놈 설정을 한 번에 하나씩(메트로놈 칸·녹음 카운트인·정지 타이머·재시작이 겹쳐도 순서대로, PR #294 M-1) */
   private hostMetronomeChain: Promise<unknown> = Promise.resolve()
-  /** 재시작 앞 정지에서 기억해 둔 방장 메트로놈(새 엔진에서 같은 BPM·박자로 다시 켠다) */
-  private hostedMetronomeForRestart: { bpm: number; beatsPerBar: number; beatUnit?: MetronomeBeatUnit } | null = null
+  /** 재시작이 남겨 둔 일: 새 엔진에서 다시 켤 방장 메트로놈, 서버에 밀린 연주 중단 알림. 바꾸는 규칙은 restartLogic에 있다 */
+  private restartState: RestartState = NO_RESTART
   /** 음원 함께 재생(P2-38): 서버 상태 적용·곡 적재·조작. 엔진이나 환경이 지원하지 않으면 null */
   readonly backing: BackingSession | null
   /** 릴레이 토큰(P1-4b): 받기·갱신 타이머·요청 간격 */
@@ -242,7 +257,7 @@ export class PerformSession {
       restartWith: (start) => this.restartWith(start),
       stopWithError: (error) => this.stop({ notify: true, error }),
       gaveUp: (error) => {
-        this.hostedMetronomeForRestart = null
+        this.restartState = forgetHostedMetronome(this.restartState)
         this.env.send({ type: 'native-leave' })
         this.env.send({ type: 'stop-performing' })
         this.setState({ phase: 'idle', instrument: null, sessionId: null, error })
@@ -306,7 +321,7 @@ export class PerformSession {
     if (this.state.phase === 'restarting' && userInitiated) return false
     if (userInitiated) {
       this.lastKeyConflictAt = -Infinity
-      this.hostedMetronomeForRestart = null // 옛 재시작이 남긴 방장 메트로놈을 새 세션에 켜지 않는다 (#208 리뷰 L-2)
+      this.restartState = forgetHostedMetronome(this.restartState) // 옛 재시작이 남긴 방장 메트로놈을 새 세션에 켜지 않는다 (#208 리뷰 L-2)
     }
     const selfId = this.env.getSelfId()
     const roomId = this.env.getRoomId()
@@ -331,13 +346,8 @@ export class PerformSession {
       } catch (err) {
         if (gen === this.gen) {
           // 장치 분실 재시작의 시도 실패는 오류로 보이지 않는다 — 다음 시도(기본 장치)를 하거나 전부 실패하면 안내한다 (#208 리뷰 L-4)
-          if (this.deviceRecovery.active) {
-            this.deviceRecovery.startFailed(errorText(err))
-            this.setState({ phase: 'restarting' })
-          } else {
-            if (!userInitiated) this.restartFailedUnannounced = true
-            this.setState({ phase: 'idle', instrument: null, sessionId: null, error: `오디오 엔진 시작 실패: ${errorText(err)}` })
-          }
+          if (this.deviceRecovery.active) this.deviceRecovery.startFailed(errorText(err))
+          this.startFailed('engine-error', userInitiated, roomId, `오디오 엔진 시작 실패: ${errorText(err)}`)
         }
         return false
       }
@@ -348,23 +358,14 @@ export class PerformSession {
         await this.engine.stop().catch(() => {})
         if (gen === this.gen) {
           this.gen++
-          // 장치 재시작 중이고 아직 같은 방이면(새 clientId로 바뀐 것뿐) 다음 시도가 새 id로 연다
-          if (this.deviceRecovery.active && this.env.getRoomId() === roomId) {
-            this.setState({ phase: 'restarting' })
-          } else {
-            if (!userInitiated && !stale) this.restartFailedUnannounced = true
-            this.setState({
-              phase: 'idle',
-              instrument: null,
-              sessionId: null,
-              error: stale ? null : '엔진이 올바르지 않은 연결 정보를 반환했습니다.',
-            })
-          }
+          if (stale) this.startFailed('superseded', userInitiated, roomId, null)
+          else this.startFailed('invalid-descriptor', userInitiated, roomId, '엔진이 올바르지 않은 연결 정보를 반환했습니다.')
         }
         return false
       }
 
       this.deadStats = 0
+      this.restartState = engineStarted(this.restartState)
       this.deviceRecovery.engineStarted()
       this.relay.engineStarted(descriptor.ssrc)
       this.setState({ phase: 'running' })
@@ -381,6 +382,24 @@ export class PerformSession {
   }
 
   /**
+   * 지금 세대의 엔진 시작이 실패했다: 장치 재시작이 이어 가면 'restarting'을 유지하고, 아니면 idle로 내린다(restartLogic.startFailureOutcome).
+   * 재시작 경로가 스스로 멈춘 것이면 서버에 알릴 것이 밀렸다고 적어 둔다 — 알리는 것은 restart()가 한다
+   */
+  private startFailed(failure: StartFailure, userInitiated: boolean, roomId: string, error: string | null): void {
+    const outcome = startFailureOutcome(failure, {
+      userInitiated,
+      deviceRestart: this.deviceRecovery.active,
+      sameRoom: this.env.getRoomId() === roomId,
+    })
+    if (outcome === 'keep-restarting') {
+      this.setState({ phase: 'restarting' })
+      return
+    }
+    this.restartState = startFailed(this.restartState, outcome)
+    this.setState({ phase: 'idle', instrument: null, sessionId: null, error })
+  }
+
+  /**
    * notify=true면 native-leave + stop-performing 전송.
    * forRestart는 재시작(장치 분실·ssrc/key 충돌·새 clientId)이 안에서 부르는 정지만 쓴다: phase를 'restarting'으로 두고(악기 유지)
    * 서버에 알리지 않는다. 그 밖의 정지(사용자·퇴장·다른 오류)는 진행 중인 재시작을 그만두게 하고, 재시작 중이었으면 서버에도 알린다
@@ -389,7 +408,7 @@ export class PerformSession {
     const { notify = true, error = null, forRestart = false } = opts
     if (!forRestart) {
       this.deviceRecovery.cancel() // 진행 중인 장치 재시작을 그만두게 한다(대기 중인 반복문 포함, #263 리뷰 L-4)
-      this.hostedMetronomeForRestart = null // (#208 리뷰 L-2)
+      this.restartState = forgetHostedMetronome(this.restartState) // (#208 리뷰 L-2)
     }
     // 재시작 중(서버는 아직 연주자로 안다)에 멈추면 서버에도 연주 중단을 알린다
     const wasRunning = this.state.phase === 'running' || (this.state.phase === 'restarting' && !forRestart)
@@ -580,38 +599,31 @@ export class PerformSession {
     // 다시 열지 못해 멈췄다(엔진 시작 실패 등): 재시작 앞 정지는 서버에 알리지 않았으므로 지금 알린다 —
     // 아니면 서버는 계속 연주자로 알고 다른 사람에게 이 사람이 연주 중으로 보였다 (#208 재리뷰 L-7).
     // 그사이 사용자가 멈췄거나(이미 알림) 장치 재시작이 이어받았으면 보내지 않는다
-    if (!ok && this.state.phase === 'idle' && !this.deviceRecovery.active && this.restartFailedUnannounced) {
+    if (stopNoticeDue(this.restartState, { restarted: ok, idle: this.state.phase === 'idle', deviceRestart: this.deviceRecovery.active })) {
+      this.restartState = stopNoticeSent(this.restartState)
       this.env.send({ type: 'native-leave' })
       this.env.send({ type: 'stop-performing' })
     }
-    this.restartFailedUnannounced = false
   }
 
-  /** startEngine이 재시작 경로(userInitiated=false)에서 실패해 idle로 끝났다 — restart()가 서버에 알릴지 판단 */
-  private restartFailedUnannounced = false
-
-  /** 방장 메트로놈을 기억해 둔 채 알림 없이 엔진을 멈춘다(재시작 앞 단계) */
+  /** 방장 메트로놈을 기억해 둔 채(따르는 쪽에는 정지를 알리고) 알림 없이 엔진을 멈춘다(재시작 앞 단계) */
   private async stopForRestart(): Promise<void> {
-    // 방장이 켠 메트로놈: startUs는 엔진 시계 기준이라 새 엔진에서는 의미가 없다(PR #36 M1).
-    // 먼저 정지를 알리고(따르는 쪽이 옛 startUs로 계속 돌지 않게), 새 엔진이 뜨면 같은 BPM·박자로 새 박 0을 알린다.
-    // 마디 수 제한이 있던 메트로놈(카운트인 등)은 새 엔진에서 다시 켜지 않는다 — 처음부터 다시 세면 안 되는 일회성 계획이다(P2-29).
-    const m = this.state.metronome
-    const hosted = m && m.leaderId === null && m.running ? { bpm: m.bpm, beatsPerBar: m.beatsPerBar, beatUnit: m.beatUnit } : null
-    if (hosted) {
-      if (!m?.bars) this.hostedMetronomeForRestart = hosted
-      this.env.send({ type: 'metronome', state: { running: false, bpm: hosted.bpm, beatsPerBar: hosted.beatsPerBar, startUs: 0 } })
+    const { state, metronomeToStop } = stopForRestart(this.restartState, this.state.metronome)
+    this.restartState = state
+    if (metronomeToStop) {
+      this.env.send({ type: 'metronome', state: { running: false, bpm: metronomeToStop.bpm, beatsPerBar: metronomeToStop.beatsPerBar, startUs: 0 } })
     }
     await this.stop({ notify: false, forRestart: true })
   }
 
-  /** 엔진을 (멈추고) opts로 다시 시작. 성공하면 true */
+  /** 엔진을 (멈추고) opts로 다시 시작. 성공하면 true — 기억해 둔 방장 메트로놈을 새 엔진에서 다시 켠다 */
   private async restartWith(opts: StartOptions): Promise<boolean> {
     if (this.state.phase === 'running' || this.state.phase === 'starting') await this.stopForRestart()
-    const ok = await this.startEngine(opts, false)
-    const hosted = this.hostedMetronomeForRestart
-    if (ok) this.hostedMetronomeForRestart = null
-    if (ok && hosted) await this.setHostMetronome(true, hosted.bpm, hosted.beatsPerBar, null, hosted.beatUnit)
-    return ok
+    if (!(await this.startEngine(opts, false))) return false
+    const hosted = this.restartState.hostedMetronome
+    this.restartState = forgetHostedMetronome(this.restartState)
+    if (hosted) await this.setHostMetronome(true, hosted.bpm, hosted.beatsPerBar, null, hosted.beatUnit)
+    return true
   }
 
   // ---------------------------------------------------------------- 엔진 제어

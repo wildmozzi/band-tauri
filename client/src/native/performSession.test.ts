@@ -1969,3 +1969,95 @@ describe('PerformSession 겹친 재시작 — 재시작 상태를 하나로 모�
     })
   })
 })
+
+describe('PerformSession 재시작이 남겨 둔 일 — 세션과 restartLogic이 맞물리는 곳 (#308 H2)', () => {
+  const startCalls = (engine: FakeEngine) => engine.calls.filter((c) => c.startsWith('start:'))
+  const count = (types: string[], type: string) => types.filter((t) => t === type).length
+  async function ssrcRestart(session: PerformSession, engine: FakeEngine, starts: number) {
+    session.handleSignal({ type: 'error', code: 'ssrc-conflict' })
+    await vi.waitFor(() => expect(startCalls(engine)).toHaveLength(starts))
+    await vi.waitFor(() => expect(session.getState().phase).toBe('running'))
+    await flush()
+  }
+
+  it('재시작으로 다시 켠 방장 메트로놈은 한 번 쓰면 잊는다 — 그 뒤 끈 메트로놈을 다음 재시작이 켜지 않는다', async () => {
+    const { session, start, engine, sent } = setup()
+    await start()
+    await session.setHostMetronome(true, 100, 4)
+    await ssrcRestart(session, engine, 2)
+    await vi.waitFor(() => expect(session.getState().metronome).toMatchObject({ running: true, bpm: 100 }))
+    await session.setHostMetronome(false, 100, 4)
+    sent.length = 0
+    await ssrcRestart(session, engine, 3)
+    await sleep(30)
+    expect(sent.filter((m) => m.type === 'metronome')).toHaveLength(0)
+    expect(session.getState().metronome ?? null).toBeNull()
+  })
+
+  it('재시작 실패로 연주 중단을 알린 뒤에는 밀린 알림이 없다 — 다시 시작한 뒤 재시작 중에 방을 나가도(버려진 시작) 또 알리지 않는다', async () => {
+    const { session, start, engine, env, types } = setup()
+    await start()
+    engine.startFailures = 1
+    session.handleSignal({ type: 'error', code: 'ssrc-conflict' })
+    await vi.waitFor(() => expect(session.getState().phase).toBe('idle'))
+    await flush()
+    expect(count(types(), 'stop-performing')).toBe(1)
+    await start()
+    engine.holdStart = true
+    session.handleSignal({ type: 'error', code: 'ssrc-conflict' })
+    await vi.waitFor(() => expect(startCalls(engine)).toHaveLength(4))
+    env.roomId = null // 재시작이 엔진을 여는 중 퇴장
+    engine.holdStart = false
+    engine.finishStart()
+    await vi.waitFor(() => expect(session.getState().phase).toBe('idle'))
+    await sleep(30)
+    expect(session.getState().error).toBeNull()
+    expect(engine.running).toBe(false)
+    expect(count(types(), 'stop-performing')).toBe(1)
+    expect(count(types(), 'native-leave')).toBe(1)
+  })
+
+  it('겹친 재시작에서 한쪽이 실패하고 다른 쪽이 연주를 이으면 밀린 알림은 사라진다 — 뒤의 버려진 재시작이 연주 중단을 알리지 않는다', async () => {
+    const { session, start, engine, env, types } = setup()
+    await start()
+    engine.startFailures = 1
+    session.handleSignal({ type: 'error', code: 'ssrc-conflict' }) // 재시작 앞 정지가 줄에 있다
+    env.selfId = 'me2'
+    await session.welcome('me2', false)
+    await vi.waitFor(() => expect(session.getState().phase).toBe('running'))
+    await sleep(30)
+    expect(session.getState()).toMatchObject({ sessionId: 'me2', error: null })
+    expect(count(types(), 'stop-performing')).toBe(0)
+    const starts = startCalls(engine).length
+    engine.holdStart = true
+    session.handleSignal({ type: 'error', code: 'ssrc-conflict' })
+    await vi.waitFor(() => expect(startCalls(engine)).toHaveLength(starts + 1))
+    env.roomId = null
+    engine.holdStart = false
+    engine.finishStart()
+    await vi.waitFor(() => expect(session.getState().phase).toBe('idle'))
+    await sleep(30)
+    expect(count(types(), 'stop-performing')).toBe(0)
+    expect(count(types(), 'native-leave')).toBe(0)
+  })
+
+  it('장치 재시작이 엔진을 여는 중 방을 나가면 그 시작은 버려져 곧바로 idle이 된다(재시작 중으로 남지 않는다) — 포기 안내는 그 뒤다', async () => {
+    const { session, start, engine, env } = setup()
+    await start()
+    engine.holdStart = true
+    engine.statsRunning = false
+    engine.deviceLost = true
+    engine.running = false
+    await session.pollStats()
+    await session.pollStats()
+    await vi.waitFor(() => expect(startCalls(engine)).toHaveLength(2))
+    const seen: { phase: string; error: string | null }[] = []
+    session.subscribe((s) => seen.push({ phase: s.phase, error: s.error }))
+    env.roomId = null
+    engine.holdStart = false
+    engine.finishStart()
+    await vi.waitFor(() => expect(session.getState().error).toBe(DEVICE_LOST_FAILED_MESSAGE))
+    expect(seen[0]).toEqual({ phase: 'idle', error: null })
+    expect(startCalls(engine)).toHaveLength(2)
+  })
+})

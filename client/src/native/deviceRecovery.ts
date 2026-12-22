@@ -3,7 +3,7 @@
  * (PerformRelay·PeerConnector와 같은 방식, docs/frontend-architecture.md 3절 "연주 세션의 하위 객체").
  *
  * - 통계(`onStats`)에서 장치 분실을 가려내고(디바운스), 재시작 사다리를 돈다: 대기 → 다시 열기 → 실패하면 다음 시도.
- * - 반복 상한(장치 분실·리셋 따로), 재시작 중 표시(`active`), 대기 중 취소(`cancel`), 안내 띠와 그 타이머를 갖는다.
+ * - 반복 상한(장치 분실·리셋 따로), 지금 돌고 있는 재시작(`run` — 있으면 재시작 중 `active`), 대기 중 취소(`cancel`), 안내 띠와 그 타이머를 갖는다.
  *
  * 엔진을 멈추고 다시 여는 일 자체(`stopForRestart`·`restartWith` — 세대·큐·방장 메트로놈 기억)는 세션의 것이다. 여기는 그것을
  * 언제·어떤 설정으로 부를지만 정하고, 결과(안내 띠, 포기)를 콜백으로 알린다. 화면 상태(`PerformState.deviceNotice`)의 주인은 세션이다.
@@ -20,6 +20,7 @@ import {
   DEVICE_RESET_FAILED_MESSAGE,
 } from './performMessages'
 import { DEVICE_RECOVERING_MESSAGE, DEVICE_RESET_RECOVERING_MESSAGE } from './performSignals'
+import { newDeviceRestartRun, type DeviceRestartReason, type DeviceRestartRun } from './restartLogic'
 
 /** 같은 드라이버의 기본 장치(장치 id null, 입력 채널 처음부터) — 쓰던 장치가 사라졌을 때 */
 export function withDefaultDevices(config: EngineConfig): EngineConfig {
@@ -79,21 +80,18 @@ export interface DeviceRecoveryOptions {
 }
 
 export class DeviceRecovery<S extends RecoverableStart> {
-  /** 장치 분실 자동 재시작 중. 바깥(사용자·퇴장)에서 stop하면 false가 되어 재시작을 그만둔다 */
-  private recovering = false
   /**
-   * 장치 재시작(recover) 세대. 재시작을 시작할 때와 바깥 정지(사용자·퇴장) 때 오른다 — 대기 중이던 옛 반복문이
-   * 깨어났을 때 그사이 정지 → 다시 시작 → 새 재시작이 있었으면(recovering이 다시 true) 제 것이 아님을 안다(#263 리뷰 L-4)
+   * 지금 돌고 있는 장치 재시작(없으면 null — 재시작 중이 아니다). 재시작을 시작할 때 새로 만들고, 끝나거나(성공·포기) 바깥에서
+   * 정지하면(사용자·퇴장) 비운다. 대기 중이던 옛 반복문은 깨어났을 때 이것이 제 `run`인지 본다 — 그사이 정지 → 다시 시작 →
+   * 새 재시작이 있었으면(다른 객체) 제 것이 아님을 안다(#263 리뷰 L-4). 마지막 엔진 시작 실패 사유도 여기 있다(재시작마다 새로)
    */
-  private epoch = 0
+  private run: DeviceRestartRun | null = null
   /** deviceLost를 연속으로 본 폴링 수(디바운스) */
   private lostPolls = 0
   /** 최근 장치 분실 시각들(반복 판정) */
   private lostTimes: number[] = []
   /** 최근 드라이버 리셋 재시작 시각들(반복 판정, 장치 분실과 따로) */
   private resetTimes: number[] = []
-  /** 장치 재시작 중 마지막 엔진 시작 실패 사유(리셋 재시작이 전부 실패했을 때 안내에 붙인다) */
-  private lastError: string | null = null
   /**
    * 세션에 마지막으로 알린 안내 띠 — `PerformState.deviceNotice`의 사본. 전제: 세션은 deviceNotice를 `onNotice`로만 쓴다.
    * 세션이 (`stop()` 등에서) deviceNotice를 직접 지우면 이 사본과 어긋나, 같은 문구를 다시 띄울 때 "바뀌지 않았다"로 보고 알리지 않는다
@@ -107,7 +105,7 @@ export class DeviceRecovery<S extends RecoverableStart> {
 
   /** 장치 재시작이 돌고 있는가 — 세션은 그동안 시작 실패를 오류로 보이지 않고, welcome·restart()의 다시 열기를 이 재시작에 맡긴다 */
   get active(): boolean {
-    return this.recovering
+    return this.run !== null
   }
 
   /** 엔진이 떴다(시작·재시작) */
@@ -117,7 +115,7 @@ export class DeviceRecovery<S extends RecoverableStart> {
 
   /** 재시작 중의 엔진 시작이 실패했다(세션은 오류로 보이지 않는다, #208 리뷰 L-4) — 사유만 기억한다 */
   startFailed(error: string): void {
-    this.lastError = error
+    if (this.run) this.run.lastError = error
   }
 
   /**
@@ -125,9 +123,8 @@ export class DeviceRecovery<S extends RecoverableStart> {
    * 대기 중인 재시작 반복문은 깨어나서 그만둔다 — 그 뒤 새 재시작이 시작돼 있어도(#263 리뷰 L-4)
    */
   cancel(): void {
-    this.epoch++
-    if (this.recovering) {
-      this.recovering = false
+    if (this.run) {
+      this.run = null
       this.setNotice(null)
     }
   }
@@ -149,7 +146,7 @@ export class DeviceRecovery<S extends RecoverableStart> {
     this.lostPolls++
     if (stats.deviceReset || this.lostPolls >= this.opts.lostPollsToRecover) {
       this.lostPolls = 0
-      void this.recover(stats.deviceReset ? 'reset' : 'lost')
+      void this.recover(stats.deviceReset ? 'device-reset' : 'device-lost')
     }
     return true
   }
@@ -165,19 +162,19 @@ export class DeviceRecovery<S extends RecoverableStart> {
    * 장치 분실 자동 재시작. 서버 세션·연주자 상태는 그대로 두고(stop-performing을 보내지 않음) 엔진만 다시 연다 — 같은 clientId라
    * 다른 연주자는 새 descriptor로 다시 붙고, 관람 방송은 엔진이 다시 뜨면 방송 담당이 다시 offer한다.
    * 짧은 시간에 반복되면(장치가 계속 흔들림) 재시작하지 않고 정지한다. 사유에 따라 다시 여는 사다리가 다르다:
-   * - 'lost'(장치 분실): 1) 같은 설정으로 다시 시도, 2) 장치를 지정했으면 마지막 시도는 기본 장치로(쓰던 장치가 사라졌을 수 있다),
+   * - 'device-lost'(장치 분실): 1) 같은 설정으로 다시 시도, 2) 장치를 지정했으면 마지막 시도는 기본 장치로(쓰던 장치가 사라졌을 수 있다),
    *   3) 모두 실패하면 정지·안내. 반복 상한 60초에 3번.
-   * - 'reset'(드라이버 리셋 요청 — ASIO 제어판 버퍼 크기 변경 등, 엔진 deviceReset): 장치는 그대로 있고 드라이버가 재설정하느라
+   * - 'device-reset'(드라이버 리셋 요청 — ASIO 제어판 버퍼 크기 변경 등, 엔진 deviceReset): 장치는 그대로 있고 드라이버가 재설정하느라
    *   잠깐 열리지 않을 뿐이다. **같은 장치로만** 간격을 늘려 가며 여러 번 시도하고(resetDelaysMs), 모두 실패해도 기본 장치로
    *   넘어가지 않는다 — ASIO의 "기본 장치"는 목록의 첫 드라이버(ASIO4ALL 등)라 조용히 다른 드라이버로 바뀌고 lastStart가 그것으로
    *   굳었다(#261 재리뷰 M1). 실패하면 DEVICE_RESET_FAILED_MESSAGE로 정지하고 lastStart(쓰던 장치 설정)는 그대로 둔다.
    *   반복 상한은 장치 분실과 따로 더 넉넉하게 센다(기본 60초에 8번, #261 리뷰 M1).
    * 저장된 장치가 이 PC에 없어 시작할 때 기본 장치로 여는 폴백(#251, prepareRunConfig)은 이 경로와 무관하다(연주 시작 전 판단).
    */
-  private async recover(reason: 'lost' | 'reset'): Promise<void> {
+  private async recover(reason: DeviceRestartReason): Promise<void> {
     const last = this.host.lastStart()
-    if (this.recovering || !last || !this.host.isRunning()) return
-    const isReset = reason === 'reset'
+    if (this.run || !last || !this.host.isRunning()) return
+    const isReset = reason === 'device-reset'
     const now = this.opts.now()
     const [windowMs, max] = isReset ? [this.opts.resetWindowMs, this.opts.resetMaxRecoveries] : [this.opts.lostWindowMs, this.opts.lostMaxRecoveries]
     const times = (isReset ? this.resetTimes : this.lostTimes).filter((t) => now - t < windowMs)
@@ -189,11 +186,10 @@ export class DeviceRecovery<S extends RecoverableStart> {
       return
     }
 
-    this.recovering = true
-    const epoch = ++this.epoch
+    const run = newDeviceRestartRun(reason)
+    this.run = run
     // 바깥 정지(사용자·퇴장)가 있었으면 이 반복문은 끝이다 — 그 뒤 다시 시작해 새 재시작이 돌고 있어도 끼어들지 않는다(#263 리뷰 L-4)
-    const cancelled = () => epoch !== this.epoch || !this.recovering
-    this.lastError = null
+    const cancelled = () => this.run !== run
     this.setNotice(isReset ? DEVICE_RESET_RECOVERING_MESSAGE : DEVICE_RECOVERING_MESSAGE)
     // 참고(#208 리뷰 L-5): 장치 분실에서 기본 장치로 대체해 성공하면 lastStart가 기본 장치 설정이 된다 — 이후 재시작(ssrc/clientId)도
     // 지금 실제로 쓰는 장치로 연다(사라진 장치를 다시 고르지 않음). 사용자가 다시 시작하면 그때 설정을 쓴다.
@@ -217,18 +213,18 @@ export class DeviceRecovery<S extends RecoverableStart> {
         continue
       }
       if (ok) {
-        this.recovering = false
+        this.run = null
         const recovered = isReset ? DEVICE_RESET_RECOVERED_MESSAGE : DEVICE_RECOVERED_MESSAGE
         this.setNotice(useDefault ? DEVICE_RECOVERED_DEFAULT_MESSAGE : recovered, this.opts.noticeMs)
         return
       }
-      if (isReset) console.warn(`[Native] 드라이버 리셋 재시작 ${i + 1}/${delays.length}번째 시도 실패: ${this.lastError ?? '알 수 없음'}`)
+      if (isReset) console.warn(`[Native] 드라이버 리셋 재시작 ${i + 1}/${delays.length}번째 시도 실패: ${run.lastError ?? '알 수 없음'}`)
     }
     // 모두 실패: 세션이 서버에 연주 중단을 알린다(재시작 앞 정지는 알리지 않았다)
-    this.recovering = false
+    this.run = null
     this.setNotice(null)
     // 리셋: 다른 장치로 바꾸지 않았다는 것과 마지막 실패 사유를 알린다. lastStart는 쓰던 장치 그대로다
-    this.host.gaveUp(isReset ? deviceResetFailedMessage(this.lastError) : DEVICE_LOST_FAILED_MESSAGE)
+    this.host.gaveUp(isReset ? deviceResetFailedMessage(run.lastError) : DEVICE_LOST_FAILED_MESSAGE)
   }
 
   private setNotice(notice: string | null, clearAfterMs?: number) {
