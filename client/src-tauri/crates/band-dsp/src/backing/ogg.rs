@@ -20,10 +20,13 @@ pub(crate) const MAX_PACKET_SAMPLES: u32 = 5760;
 
 const CAPTURE: &[u8; 4] = b"OggS";
 
-/// `OpusHead` 패킷(RFC 7845 5.1)에서 우리가 쓰는 칸. 저장 검사기(`index::OggOpusStem::parse`)와 엔진의 파일 변환
-/// (`convert/opus_track.rs`)이 **같은 규칙**으로 읽는다(#309 L4 — 한쪽만 고쳐 "변환은 받았는데 색인이 거절"하는 일이 없게).
+/// `OpusHead` 패킷(RFC 7845 5.1)에서 우리가 쓰는 칸. 저장 검사기(`index::OggOpusStem::parse`)와 엔진의 파일 변환 입력
+/// (`convert/opus_track.rs` — 사용자가 올린 .opus/.ogg)이 **같은 해석기·같은 칸 규칙**을 쓴다(#309 L4: 규칙을 한 곳에 둔다).
+/// 변환 결과는 입력의 머리와 상관없이 우리 인코더가 새 머리(버전 1·이득 0)로 다시 쓰므로, 입력 머리 때문에 색인이 거절하는 일은 없다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpusHead {
+    /// 버전 칸(1~15 — 상위 4비트가 0, RFC 7845 5.1).
+    pub version: u8,
     /// 1~2(매핑 0만).
     pub channels: u8,
     /// 앞에서 버릴 프레임(48 kHz).
@@ -33,12 +36,14 @@ pub struct OpusHead {
 }
 
 impl OpusHead {
-    /// 엄격하게 읽는다: 길이 ≥ 19·매직 `OpusHead`·버전 1(`OpusHead`), 채널 1~2(`Channels`), 매핑 0(`Mapping`),
-    /// 출력 이득 ±12 dB(`Gain`). 우리 두 출처(ffmpeg·앱 인코더)는 늘 이 범위다 — 밖의 특이한 파일은 "지원하지 않는 형식"이다.
+    /// 읽는다: 길이 ≥ 19·매직 `OpusHead`·버전 1~15(`OpusHead` — RFC 7845 5.1: 상위 4비트가 0인 버전은 호환이라 받는다(SHOULD),
+    /// 0과 16 이상은 거절), 채널 1~2(`Channels`), 매핑 0(`Mapping`), 출력 이득 ±12 dB(`Gain`, 사용자 결정 — 엄격).
+    /// 저장된 스템은 여기에 더해 버전 1만 받는다(`index::scan` — 서버 검사기·공용 fixture `head-version-2.ogg`와 같은 저장 규칙).
     pub fn parse(h: &[u8]) -> Result<Self, OggError> {
-        if h.len() < 19 || &h[..8] != b"OpusHead" || h[8] != 1 {
+        if h.len() < 19 || &h[..8] != b"OpusHead" || h[8] == 0 || h[8] & 0xF0 != 0 {
             return Err(OggError::OpusHead);
         }
+        let version = h[8];
         let channels = h[9];
         if !(1..=2).contains(&channels) {
             return Err(OggError::Channels);
@@ -51,7 +56,7 @@ impl OpusHead {
         if !(-MAX_GAIN_Q8..=MAX_GAIN_Q8).contains(&gain_q8) {
             return Err(OggError::Gain);
         }
-        Ok(Self { channels, pre_skip, gain_q8 })
+        Ok(Self { version, channels, pre_skip, gain_q8 })
     }
 }
 
