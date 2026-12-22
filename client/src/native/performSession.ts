@@ -34,6 +34,7 @@ import { NativeSignalMachine, isValidDescriptor, type SessionAction } from './se
 import { BackingSession, type BackingHttp } from './backingSession'
 import { PerformRelay } from './performRelay'
 import { PeerConnector } from './peerConnector'
+import type { PerformHost } from './performHost'
 import { errorText } from './performErrorText'
 import type { BackingEngine } from './backingEngine'
 import type { BackingView } from './backingLogic'
@@ -264,16 +265,19 @@ export class PerformSession {
           onChange: (backing) => this.setState({ backing }),
         })
       : null
-    this.relay = new PerformRelay(engine, {
+    // 하위 객체가 함께 쓰는 통로·조회는 한 번만 만들고, 조각마다 자기 콜백을 얹는다(#313 리뷰 L-3)
+    const host: PerformHost = {
       send: (p) => env.send(p),
       isRunning: () => this.state.phase === 'running',
       generation: () => this.gen,
       enqueue: (fn) => this.enqueue(fn),
+    }
+    this.relay = new PerformRelay(engine, {
+      ...host,
       onError: (relayError) => this.setState({ relayError }),
     }, { retryMs: opts.relayRetryMs ?? 10_000, now: this.now })
     this.peerConnector = new PeerConnector(engine, {
-      generation: () => this.gen,
-      enqueue: (fn) => this.enqueue(fn),
+      ...host,
       beforeAdd: (peerId) => this.noteAddPeer(peerId),
       onAdded: (peerId) => this.machine.addPeerSucceeded(peerId),
       onAddFailed: (peerId) => this.machine.addPeerFailed(peerId),

@@ -11,6 +11,7 @@
  */
 import type { LocalDescriptor } from './engineApi'
 import { errorText } from './performErrorText'
+import type { PerformHost } from './performHost'
 
 /** 이 객체가 쓰는 엔진 커맨드(EngineBackend의 부분) */
 export interface PeerEngine {
@@ -19,11 +20,7 @@ export interface PeerEngine {
 }
 
 /** 연주 세션이 넘겨 주는 통로와 조회. 세션의 필드는 직접 만지지 않는다 */
-export interface PeerConnectorHost {
-  /** 세션의 start/stop 세대. 기다리는 사이 바뀌었으면 그 결과는 옛 엔진의 것이라 버린다 */
-  generation(): number
-  /** 세션의 엔진 커맨드 큐(시작·정지와 한 줄로) */
-  enqueue<T>(fn: () => Promise<T>): Promise<T>
+export interface PeerConnectorHost extends Pick<PerformHost, 'generation' | 'enqueue'> {
   /**
    * 큐에서 engine_add_peer를 부르기 직전(세대가 그대로일 때만). 세션이 그 순간을 첫 소리 추적에 적고
    * 입장 → 이 호출(entryLeadMs)을 돌려준다(모르면 null)
