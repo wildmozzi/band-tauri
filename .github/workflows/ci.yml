@@ -631,8 +631,9 @@ jobs:
         timeout-minutes: 1
         run: |
           echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-          # 러너 이미지 OS(ubuntu24 등). OS 의존 패키지 캐시 키에 쓴다
-          echo "image=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
+          # 러너 이미지 OS·버전(ubuntu26-20261214.36 등). OS 의존 패키지 캐시 키에 쓴다 — 버전이 빠지면 새 이미지가 옛 이미지의
+          # .deb 캐시를 적중해, 이미지가 이미 올린 패키지(libgbm1 등)와 버전이 어긋난 옛 .deb가 dpkg를 망가뜨린다(2026-12-21)
+          echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
           echo "runner image: ${ImageOS:-?} ${ImageVersion:-?}"
       - name: Restore Playwright browsers
         id: pw-cache
@@ -650,7 +651,7 @@ jobs:
       # 전부 막혔다. 실패를 허용하면(#73) 한국어 폰트(fonts-wqy-zenhei — install-deps가 까는 유일한 한글 글꼴)가 빠져
       # 시각 회귀가 두부 글자로 실패한다. 그래서 install-deps가 실제로 받은 .deb를 캐시해 두고 dpkg로 오프라인 설치한다.
       # - 같은 패키지·같은 버전이 깔리므로 렌더링이 apt 경로와 같다 → linux 기준 이미지를 바꿀 필요가 없다.
-      # - 캐시 미적중(Playwright 버전·러너 OS가 바뀜) 또는 오프라인 설치 실패면 apt 경로(install-deps, 재시도·시간 제한).
+      # - 캐시 미적중(Playwright 버전·러너 이미지가 바뀜) 또는 오프라인 설치 실패면 apt 경로(install-deps, 재시도·시간 제한).
       # - 캐시 범위: PR은 자기 PR·base 브랜치(overhaul)·기본 브랜치(main) 캐시를 읽는다. overhaul에서 수동 실행하면 채워진다.
       - name: Restore OS deps (.deb 캐시)
         id: deps-cache
@@ -692,13 +693,20 @@ jobs:
             | sudo tee /etc/apt/apt.conf.d/99pw-osdeps >/dev/null
           sudo rm -f /etc/apt/apt.conf.d/docker-clean
           # 호스티드 이미지는 미러 목록(mirror+file)의 첫 순위가 azure 미러다. 그 DNS가 죽으면 이 경로(=캐시 시드)도 막히므로
-          # 공식 아카이브·kernel.org 미러를 앞에 두고 azure는 마지막으로. 순서가 고정이라 결정적이다(noble 패키지 버전은 미러 간 같다).
+          # 공식 아카이브·kernel.org 미러를 앞에 두고 azure는 마지막으로. 순서가 고정이라 결정적이다(같은 릴리스의 패키지 버전은
+          # 미러 간 같다 — 러너 OS가 바뀌어도 코드네임을 적지 않으니 그대로 맞다).
           if [ -f /etc/apt/apt-mirrors.txt ]; then
             echo "기존 미러 목록:" && cat /etc/apt/apt-mirrors.txt
             printf '%s\tpriority:%s\n' http://archive.ubuntu.com/ubuntu/ 1 http://mirrors.edge.kernel.org/ubuntu/ 2 \
               http://azure.archive.ubuntu.com/ubuntu/ 3 | sudo tee /etc/apt/apt-mirrors.txt
           fi
           sudo rm -f /var/cache/apt/archives/*.deb
+          # 오프라인 설치가 실패했으면 dpkg에 설정 안 된 패키지가 남아(예: 이미지가 libgbm1을 올렸는데 캐시의 옛 libegl-mesa0가
+          # 옛 libgbm1을 요구) install-deps의 apt-get install이 'unmet dependencies'로 멈춘다. 색인을 받고 먼저 고쳐 둔다.
+          if [ "${{ steps.deps-offline.outcome }}" = "failure" ]; then
+            sudo apt-get update
+            sudo apt-get install -f -y
+          fi
           npx playwright install-deps chromium webkit
           dir="$HOME/.cache/pw-osdeps"
           rm -rf "$dir" && mkdir -p "$dir"
