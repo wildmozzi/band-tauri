@@ -32,24 +32,19 @@ demucs --help
 
 도움말이 나오면 성공!
 
-## 4단계: 프로젝트 코드 수정
+## 4단계: 서버 설정
 
-### 파일 1: `server/src/services/demucsService.ts`
+코드는 고칠 필요가 없다. 음원 분리는 `server/src/services/demucsProvider.ts` 한 곳에서 하고,
+`DEMUCS_PROVIDER` 환경변수로 방식을 고른다(`server/.env`):
 
-기존 파일을 `demucsService-python.ts`의 내용으로 교체:
+```env
+# local(기본): server/demucs_separate.py 를 Python으로 실행
+DEMUCS_PROVIDER=local
+# python 실행 파일이 PATH의 python/python3가 아니면 지정
+# PYTHON_PATH=C:/Python311/python.exe
 
-1. `demucsService-python.ts` 파일 열기
-2. 전체 내용 복사
-3. `demucsService.ts` 파일에 붙여넣기 (기존 내용 덮어쓰기)
-
-### 파일 2: `server/src/routes/music.ts`
-
-상단에 import 확인:
-```typescript
-import { separateAudioStems } from '../services/demucsService'
+# 그 밖의 방식: huggingface(HF_SPACE_URL), replicate(REPLICATE_API_TOKEN)
 ```
-
-변경 없음! 그대로 사용하면 됩니다.
 
 ## 5단계: 서버 재시작
 

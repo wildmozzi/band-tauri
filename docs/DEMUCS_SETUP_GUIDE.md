@@ -85,27 +85,12 @@ HTTP_PORT=3001
 PORT=8080
 ```
 
-### 5단계: 실제 API 코드 활성화
+### 5단계: 서버의 음원 분리 방식 확인
 
-`server/src/services/demucsService.ts` 파일을 열고:
-
-1. **50-70번째 줄 근처의 실제 API 호출 코드 주석 해제**:
-```typescript
-// 이 부분의 주석을 제거 (/* ... */ 제거)
-const formData = new FormData()
-formData.append('audio', fs.createReadStream(mp3FilePath))
-formData.append('model', 'htdemucs')
-// ... (계속)
-```
-
-2. **80-100번째 줄 근처의 데모 코드 주석 처리**:
-```typescript
-// 이 부분을 주석으로 변경
-/*
-console.log('[DEMUCS] 데모 모드: 더미 MIDI 파일 생성')
-// ... (계속)
-*/
-```
+코드는 고칠 필요가 없다. 서버의 음원 분리는 `server/src/services/demucsProvider.ts` 한 곳에서 하고,
+`DEMUCS_PROVIDER` 환경변수(`local` 기본 · `huggingface` · `replicate`)로 방식을 고른다.
+지금 코드는 `DEMUCS_API_URL`을 읽지 않는다 — 위 Docker API 서버를 서버에 연결하는 경로는 없다.
+로컬에서 쓰려면 아래 "Python 직접 사용"을 따라 `DEMUCS_PROVIDER=local`로 둔다.
 
 ### 6단계: 서버 재시작
 
@@ -144,28 +129,11 @@ demucs path/to/your/song.mp3
 
 출력 파일 위치: `separated/htdemucs/song_name/`
 
-### 4단계: 프로젝트 통합 (선택)
+### 4단계: 프로젝트 통합
 
-`server/python-demucs-example.py` 스크립트를 사용하여 Node.js에서 호출:
-
-```typescript
-import { spawn } from 'child_process'
-
-const python = spawn('python', [
-  'python-demucs-example.py',
-  inputFilePath,
-  outputDirectory,
-  'htdemucs'
-])
-
-python.stdout.on('data', (data) => {
-  console.log(`stdout: ${data}`)
-})
-
-python.on('close', (code) => {
-  console.log(`Process exited with code ${code}`)
-})
-```
+따로 코드를 붙일 필요는 없다. `DEMUCS_PROVIDER=local`(기본)이면 `server/src/services/demucsProvider.ts`가
+`server/demucs_separate.py`를 Python으로 실행한다. Python 실행 파일이 PATH의 `python`/`python3`가 아니면
+`server/.env`에 `PYTHON_PATH`를 지정한다.
 
 ---
 
