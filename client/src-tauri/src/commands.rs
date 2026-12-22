@@ -27,7 +27,7 @@ use band_engine::engine::device::types::DeviceInfo;
 use band_engine::engine::metronome::plan::{ClickSound, MetronomeConfig, MetronomePlan};
 use band_engine::engine::record::sidecar::{RecordOptions, RecordStats, RecordSummary};
 use band_engine::engine::report::EngineStats;
-use band_engine::manager::EngineManager;
+use band_engine::manager::{ConvertWorker, EngineManager};
 use band_engine::net::peer::LocalDescriptor;
 use band_engine::net::NetOptions;
 use band_engine::settings::{RecordDir, RECORD_DIR_FILE};
@@ -38,7 +38,14 @@ pub struct EngineState(Arc<EngineManager>);
 impl Default for EngineState {
     fn default() -> Self {
         // 자체 WASAPI(독점·저지연 공유) 우선, 실패 시 cpal(P1-0)
-        Self(Arc::new(EngineManager::new(Arc::new(SystemBackend::new()), NetOptions::default())))
+        let manager = EngineManager::new(Arc::new(SystemBackend::new()), NetOptions::default());
+        // 올릴 파일 변환은 자식 프로세스(이 실행 파일 + 작업자 인자, `main.rs`)에서 — 해독기 panic이 합주 중인 앱을 끝내지 않게.
+        // 실행 파일 경로를 모르면(드묾) 같은 프로세스 스레드로 남긴다.
+        match ConvertWorker::current_exe() {
+            Ok(worker) => manager.set_convert_worker(worker),
+            Err(e) => log::warn!("음원 변환 작업자 경로를 알 수 없어 같은 프로세스에서 변환합니다: {e}"),
+        }
+        Self(Arc::new(manager))
     }
 }
 
@@ -410,55 +417,61 @@ pub async fn engine_set_backing_gain(
     blocking(move || m.set_backing_gain(gain, muted, stems.as_ref())).await
 }
 
-/// 올릴 파일 변환 시작: 원본 크기(50 MB까지). 엔진이 꺼져 있어도 된다.
+/// 올릴 파일 변환 시작: 원본 크기(50 MB까지). 변환 번호를 돌려준다 — 아래 커맨드는 모두 그 번호를 받는다(옛 변환이 새 변환을
+/// 건드리지 못하게). 엔진이 꺼져 있어도 된다.
 #[tauri::command]
-pub async fn engine_backing_convert_begin(state: State<'_, EngineState>, source_bytes: u64) -> Result<(), String> {
+pub async fn engine_backing_convert_begin(state: State<'_, EngineState>, source_bytes: u64) -> Result<u32, String> {
     let m = state.0.clone();
     blocking(move || m.backing_convert_begin(source_bytes)).await
 }
 
-/// 원본 조각: raw 본문(4 MiB까지). 받은 바이트 수.
+/// 원본 조각: raw 본문(4 MiB까지), 머리글 `convertId`. 받은 바이트 수. 빈 본문은 머리글 없이 `{ received: 0 }`(raw 확인).
 #[tauri::command]
 pub async fn engine_backing_convert_push(state: State<'_, EngineState>, request: Request<'_>) -> Result<serde_json::Value, String> {
     let body = body_bytes(request.body(), MAX_CONVERT_CHUNK_BYTES)?;
+    let id = if body.is_empty() { 0 } else { convert_id(&request)? };
     let m = state.0.clone();
-    blocking(move || m.backing_convert_push(&body).map(|received| serde_json::json!({ "received": received }))).await
+    blocking(move || m.backing_convert_push(id, &body).map(|received| serde_json::json!({ "received": received }))).await
+}
+
+fn convert_id(request: &Request<'_>) -> Result<u32, String> {
+    header(request, "convertId")?.parse().map_err(|_| "backing-invalid: 머리글 convertId가 숫자가 아닙니다".to_string())
 }
 
 /// 다 받은 원본을 열어 모양·품질 경고를 알린다.
 #[tauri::command]
-pub async fn engine_backing_convert_open(state: State<'_, EngineState>) -> Result<BackingConvertProbe, String> {
+pub async fn engine_backing_convert_open(state: State<'_, EngineState>, convert_id: u32) -> Result<BackingConvertProbe, String> {
     let m = state.0.clone();
-    blocking(move || m.backing_convert_open()).await
+    blocking(move || m.backing_convert_open(convert_id)).await
 }
 
-/// 변환 스레드 시작.
+/// 변환 시작.
 #[tauri::command]
-pub async fn engine_backing_convert_start(state: State<'_, EngineState>) -> Result<(), String> {
+pub async fn engine_backing_convert_start(state: State<'_, EngineState>, convert_id: u32) -> Result<(), String> {
     let m = state.0.clone();
-    blocking(move || m.backing_convert_start()).await
+    blocking(move || m.backing_convert_start(convert_id)).await
 }
 
 /// 진행 상태.
 #[tauri::command]
-pub async fn engine_backing_convert_status(state: State<'_, EngineState>) -> Result<BackingConvertStatus, String> {
+pub async fn engine_backing_convert_status(state: State<'_, EngineState>, convert_id: u32) -> Result<BackingConvertStatus, String> {
     let m = state.0.clone();
-    blocking(move || m.backing_convert_status()).await
+    blocking(move || m.backing_convert_status(convert_id)).await
 }
 
 /// 변환 결과: raw 응답(Ogg Opus 파일 바이트).
 #[tauri::command]
-pub async fn engine_backing_convert_finish(state: State<'_, EngineState>) -> Result<Response, String> {
+pub async fn engine_backing_convert_finish(state: State<'_, EngineState>, convert_id: u32) -> Result<Response, String> {
     let m = state.0.clone();
-    blocking(move || m.backing_convert_finish().map(Response::new)).await
+    blocking(move || m.backing_convert_finish(convert_id).map(Response::new)).await
 }
 
-/// 변환 취소(없으면 아무것도 하지 않는다).
+/// 변환 취소(그 번호가 지금 변환이 아니면 아무것도 하지 않는다).
 #[tauri::command]
-pub async fn engine_backing_convert_cancel(state: State<'_, EngineState>) -> Result<(), String> {
+pub async fn engine_backing_convert_cancel(state: State<'_, EngineState>, convert_id: u32) -> Result<(), String> {
     let m = state.0.clone();
     blocking(move || {
-        m.backing_convert_cancel();
+        m.backing_convert_cancel(convert_id);
         Ok(())
     })
     .await
@@ -731,24 +744,32 @@ mod tests {
             wav.extend_from_slice(part);
         }
         let (a, b) = wav.split_at(wav.len() / 2);
-        call("engine_backing_convert_begin", json(serde_json::json!({ "sourceBytes": wav.len() })), &[]).unwrap();
-        call("engine_backing_convert_push", InvokeBody::Raw(a.to_vec()), &[]).unwrap();
+        let InvokeResponseBody::Json(id) = call("engine_backing_convert_begin", json(serde_json::json!({ "sourceBytes": wav.len() })), &[]).unwrap() else {
+            panic!("JSON 응답이 아니다");
+        };
+        let cid = [("convertId", id.as_str())];
+        let with_id = || json(serde_json::json!({ "convertId": id.parse::<u32>().unwrap() }));
+        let missing = call("engine_backing_convert_push", InvokeBody::Raw(a.to_vec()), &[]).unwrap_err();
+        assert!(missing.starts_with("backing-invalid"), "{missing}");
+        let stale = call("engine_backing_convert_push", InvokeBody::Raw(a.to_vec()), &[("convertId", "999")]).unwrap_err();
+        assert!(stale.starts_with("backing-stale-convert"), "{stale}");
+        call("engine_backing_convert_push", InvokeBody::Raw(a.to_vec()), &cid).unwrap();
         // 받는 중의 확인용 빈 본문은 아무것도 바꾸지 않는다
         call("engine_backing_convert_push", InvokeBody::Raw(vec![]), &[]).unwrap();
-        let numbers = call("engine_backing_convert_push", json(serde_json::json!(b)), &[]).unwrap_err();
+        let numbers = call("engine_backing_convert_push", json(serde_json::json!(b)), &cid).unwrap_err();
         assert!(numbers.starts_with("backing-raw-required"), "{numbers}");
         let b64 = |bytes: &[u8]| json(serde_json::json!({ "base64": base64::engine::general_purpose::STANDARD.encode(bytes) }));
-        call("engine_backing_convert_push", b64(b), &[]).unwrap();
-        let big = call("engine_backing_convert_push", b64(&vec![0u8; MAX_CONVERT_CHUNK_BYTES + 8]), &[]).unwrap_err();
+        call("engine_backing_convert_push", b64(b), &cid).unwrap();
+        let big = call("engine_backing_convert_push", b64(&vec![0u8; MAX_CONVERT_CHUNK_BYTES + 8]), &cid).unwrap_err();
         assert!(big.starts_with("backing-too-large"), "{big}");
-        let InvokeResponseBody::Json(probe) = call("engine_backing_convert_open", json(serde_json::json!({})), &[]).unwrap() else {
+        let InvokeResponseBody::Json(probe) = call("engine_backing_convert_open", with_id(), &[]).unwrap() else {
             panic!("JSON 응답이 아니다");
         };
         assert!(probe.contains("\"channels\":2") && probe.contains("\"warning\":null"), "{probe}");
-        call("engine_backing_convert_start", json(serde_json::json!({})), &[]).unwrap();
+        call("engine_backing_convert_start", with_id(), &[]).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
-            let InvokeResponseBody::Json(st) = call("engine_backing_convert_status", json(serde_json::json!({})), &[]).unwrap() else {
+            let InvokeResponseBody::Json(st) = call("engine_backing_convert_status", with_id(), &[]).unwrap() else {
                 panic!("JSON 응답이 아니다");
             };
             if st.contains("\"state\":\"finished\"") {
@@ -757,7 +778,7 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "변환이 끝나지 않는다: {st}");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let InvokeResponseBody::Raw(ogg) = call("engine_backing_convert_finish", json(serde_json::json!({})), &[]).unwrap() else {
+        let InvokeResponseBody::Raw(ogg) = call("engine_backing_convert_finish", with_id(), &[]).unwrap() else {
             panic!("raw 응답이 아니다");
         };
         assert_eq!(&ogg[..4], b"OggS");

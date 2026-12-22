@@ -15,6 +15,9 @@ pub(crate) struct SourceInfo {
     pub(crate) layout: Vec<Speaker>,
     /// 길이(`rate` 프레임). 머리에 없으면 `None`. 거짓일 수 있다 — 거부에만 쓰고 끝은 해독이 정한다.
     pub(crate) frames: Option<u64>,
+    /// `frames`가 없을 때 컨테이너의 시간 길이로 어림한 길이(`rate` 프레임, MP4 timescale ≠ 샘플레이트 등). 정확하지 않다 —
+    /// 해독 전 10분 30초 거부와 진행률에만 쓴다.
+    pub(crate) length_hint: Option<u64>,
     pub(crate) warning: Option<ReducedQuality>,
 }
 

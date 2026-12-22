@@ -46,7 +46,8 @@ describe('raw 본문과 postMessage 대체 경로 (L6)', () => {
   it('이미 막혔으면 큰 본문을 숫자 배열로 보내지 않고 base64로, 그 뒤로는 확인도 하지 않는다', async () => {
     blockFrom = 0
     await engineBackingLoadStem('t1', 'mix', bytes)
-    await expect(engineBackingConvertPush(bytes)).resolves.toEqual({ received: 16 })
+    await expect(engineBackingConvertPush(3, bytes)).resolves.toEqual({ received: 16 })
+    expect(calls[2].headers).toEqual({ convertId: '3' })
     expect(calls.map((c) => c.cmd)).toEqual(['engine_backing_convert_push', 'engine_backing_load_stem', 'engine_backing_convert_push'])
     expect(calls[1]).toMatchObject({ body: { base64: Buffer.from(bytes).toString('base64') }, headers: { trackId: 't1', stem: 'mix' } })
   })
@@ -59,15 +60,15 @@ describe('raw 본문과 postMessage 대체 경로 (L6)', () => {
     resetRawIpcForTest()
     calls = []
     blocked = false
-    await expect(engineBackingConvertPush(bytes)).rejects.toBeInstanceOf(RawIpcLostError)
+    await expect(engineBackingConvertPush(3, bytes)).rejects.toBeInstanceOf(RawIpcLostError)
     expect(calls).toHaveLength(2)
   })
 
   it('변환 결과는 ArrayBuffer로 와도 숫자 배열로 와도 같은 바이트다', async () => {
     const want = new Uint8Array([79, 103, 103])
-    expect(await engineBackingConvertFinish()).toEqual(want)
+    expect(await engineBackingConvertFinish(3)).toEqual(want)
     blocked = true
-    expect(await engineBackingConvertFinish()).toEqual(want)
+    expect(await engineBackingConvertFinish(3)).toEqual(want)
   })
 
   it('toBase64는 조각 경계를 넘어도 표준 base64와 같다', () => {

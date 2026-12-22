@@ -27,6 +27,12 @@ diag/report/shape.rs	type	Shapes
 diag/timeline.rs	fn	to_jsonl
 diag/timeline.rs	struct	Ring
 diag/timeline.rs	struct	Sample
+engine/backing/convert/job.rs	enum	ConvertWorker
+engine/backing/convert/job.rs	method	current_exe
+engine/backing/convert/mod.rs	method	convert_bytes
+engine/backing/convert/mod.rs	method	serve
+engine/backing/convert/worker.rs	const	CONVERT_WORKER_ARG
+engine/backing/convert/worker.rs	fn	convert_worker_main
 engine/backing/mod.rs	method	begin
 engine/backing/mod.rs	method	commit
 engine/backing/mod.rs	method	convert_begin
@@ -39,6 +45,7 @@ engine/backing/mod.rs	method	convert_status
 engine/backing/mod.rs	method	lead_ms
 engine/backing/mod.rs	method	load_stem
 engine/backing/mod.rs	method	plan_transport
+engine/backing/mod.rs	method	set_convert_worker
 engine/backing/mod.rs	method	set_stem_gains
 engine/backing/mod.rs	method	set_stems
 engine/backing/mod.rs	method	set_transport
@@ -611,6 +618,7 @@ manager.rs	method	record_stop
 manager.rs	method	set_backing_gain
 manager.rs	method	set_backing_stems
 manager.rs	method	set_backing_transport
+manager.rs	method	set_convert_worker
 manager.rs	method	set_input_muted
 manager.rs	method	set_loopback_offset
 manager.rs	method	set_master_gain
@@ -629,6 +637,9 @@ manager.rs	method	stop_monitor_only
 manager.rs	method	take_ended_conn
 manager.rs	method	with_engine
 manager.rs	struct	EngineManager
+manager.rs	use	CONVERT_WORKER_ARG
+manager.rs	use	ConvertWorker
+manager.rs	use	convert_worker_main
 net/connlog.rs	enum	ConnOutcome
 net/connlog.rs	enum	ConnPhase
 net/connlog.rs	field	ms

@@ -122,49 +122,53 @@ export function engineSetBackingGain(gain: number, muted: boolean, stems?: Parti
   return invoke<null>('engine_set_backing_gain', { gain, muted, stems: stems ?? null })
 }
 
-/** 올릴 파일 변환 시작: 원본 `sourceBytes`바이트(50 MB까지)를 받을 자리. 진행 중이던 변환은 버린다. 엔진이 꺼져 있어도 된다 */
-export function engineBackingConvertBegin(sourceBytes: number): Promise<null> {
-  return invoke<null>('engine_backing_convert_begin', { sourceBytes })
+/**
+ * 올릴 파일 변환 시작: 원본 `sourceBytes`바이트(50 MB까지)를 받을 작업자를 띄우고 **변환 번호**를 돌려준다. 아래 커맨드는 모두
+ * 그 번호를 받는다 — 취소한 옛 업로드가 늦게 부른 커맨드가 새 변환을 건드리지 않는다(`backing-stale-convert`, 취소는 무시).
+ * 진행 중이던 변환은 버린다. 엔진이 꺼져 있어도 된다
+ */
+export function engineBackingConvertBegin(sourceBytes: number): Promise<number> {
+  return invoke<number>('engine_backing_convert_begin', { sourceBytes })
 }
 
 /** 원본 조각(4 MiB까지)을 raw 본문으로. 받은 바이트 수. 보내는 도중 raw가 막히면 `RawIpcLostError` — 변환을 `begin`부터 다시 한다 */
-export function engineBackingConvertPush(chunk: Uint8Array): Promise<{ received: number }> {
-  return sendRaw(chunk, false, (body) => invoke<{ received: number }>('engine_backing_convert_push', body))
+export function engineBackingConvertPush(convertId: number, chunk: Uint8Array): Promise<{ received: number }> {
+  return sendRaw(chunk, false, (body) => invoke<{ received: number }>('engine_backing_convert_push', body, { headers: { convertId: String(convertId) } }))
 }
 
-/** 다 받은 원본을 열어 모양·품질 경고. 실패하면(형식·채널·길이) 그 변환은 끝난다 */
-export function engineBackingConvertOpen(): Promise<BackingConvertProbe> {
-  return invoke<BackingConvertProbe>('engine_backing_convert_open')
+/** 다 받은 원본을 열어 모양·품질 경고. 실패하면(형식·채널·길이·변환기가 멈춤) 그 변환은 끝난다 */
+export function engineBackingConvertOpen(convertId: number): Promise<BackingConvertProbe> {
+  return invoke<BackingConvertProbe>('engine_backing_convert_open', { convertId })
 }
 
-/** 변환 스레드 시작(`open` 뒤) */
-export function engineBackingConvertStart(): Promise<null> {
-  return invoke<null>('engine_backing_convert_start')
+/** 변환 시작(`open` 뒤) */
+export function engineBackingConvertStart(convertId: number): Promise<null> {
+  return invoke<null>('engine_backing_convert_start', { convertId })
 }
 
-export function engineBackingConvertStatus(): Promise<BackingConvertStatus> {
-  return invoke<BackingConvertStatus>('engine_backing_convert_status')
+export function engineBackingConvertStatus(convertId: number): Promise<BackingConvertStatus> {
+  return invoke<BackingConvertStatus>('engine_backing_convert_status', { convertId })
 }
 
 /** 끝난 변환의 Ogg Opus 바이트(실패면 그 에러). raw가 막힌 페이지에서는 숫자 배열로 온다 — `Uint8Array`가 둘 다 받는다 */
-export async function engineBackingConvertFinish(): Promise<Uint8Array> {
-  return new Uint8Array(await invoke<ArrayBuffer | number[]>('engine_backing_convert_finish'))
+export async function engineBackingConvertFinish(convertId: number): Promise<Uint8Array> {
+  return new Uint8Array(await invoke<ArrayBuffer | number[]>('engine_backing_convert_finish', { convertId }))
 }
 
-/** 변환 취소 */
-export function engineBackingConvertCancel(): Promise<null> {
-  return invoke<null>('engine_backing_convert_cancel')
+/** 변환 취소(그 번호가 지금 변환이 아니면 아무것도 하지 않는다) */
+export function engineBackingConvertCancel(convertId: number): Promise<null> {
+  return invoke<null>('engine_backing_convert_cancel', { convertId })
 }
 
 /** 올릴 파일 변환이 쓰는 조각(backingConvert) */
 export interface BackingConverter {
-  convertBegin(sourceBytes: number): Promise<unknown>
-  convertPush(chunk: Uint8Array): Promise<{ received: number }>
-  convertOpen(): Promise<BackingConvertProbe>
-  convertStart(): Promise<unknown>
-  convertStatus(): Promise<BackingConvertStatus>
-  convertFinish(): Promise<Uint8Array>
-  convertCancel(): Promise<unknown>
+  convertBegin(sourceBytes: number): Promise<number>
+  convertPush(convertId: number, chunk: Uint8Array): Promise<{ received: number }>
+  convertOpen(convertId: number): Promise<BackingConvertProbe>
+  convertStart(convertId: number): Promise<unknown>
+  convertStatus(convertId: number): Promise<BackingConvertStatus>
+  convertFinish(convertId: number): Promise<Uint8Array>
+  convertCancel(convertId: number): Promise<unknown>
 }
 
 /** BackingSession이 쓰는 엔진 표면(시험에서 가짜로 바꾼다) */

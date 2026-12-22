@@ -32,8 +32,10 @@ export interface ConvertOptions {
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-async function send(file: Blob, engine: BackingConverter, { signal, onProgress }: ConvertOptions): Promise<void> {
-  await engine.convertBegin(file.size)
+/** 원본을 다 넘기고 변환 번호를 돌려준다. 번호는 받자마자 `begun`으로도 알린다(보내다 실패해도 그 변환을 버릴 수 있게) */
+async function send(file: Blob, engine: BackingConverter, { signal, onProgress }: ConvertOptions, begun: (id: number) => void): Promise<number> {
+  const id = await engine.convertBegin(file.size)
+  begun(id)
   for (let at = 0; at < file.size; at += SOURCE_CHUNK_BYTES) {
     signal?.throwIfAborted()
     const chunk = await file
@@ -42,9 +44,10 @@ async function send(file: Blob, engine: BackingConverter, { signal, onProgress }
       .catch(() => {
         throw new BackingError('backing-file-unreadable')
       })
-    await engine.convertPush(new Uint8Array(chunk))
+    await engine.convertPush(id, new Uint8Array(chunk))
     onProgress?.(RECEIVE_SHARE * Math.min(1, (at + SOURCE_CHUNK_BYTES) / file.size))
   }
+  return id
 }
 
 /** 고른 파일 → 올릴 Ogg Opus 바이트. 실패는 `BackingError`·엔진 커맨드 에러(`backing-…`), 취소는 `AbortError`, 경고를 거절하면 `DECLINED` */
@@ -52,31 +55,36 @@ export async function convertFile(file: Blob, engine: BackingConverter, opts: Co
   const { signal, onProgress, confirmReduced, sleep = wait } = opts
   if (file.size > MAX_SOURCE_BYTES) throw new BackingError('backing-file-too-large')
   if (file.size === 0) throw new BackingError('backing-file-unreadable')
+  // 이 업로드의 변환 번호. 실패·취소 때 이 번호만 버린다(새 업로드가 시작한 변환은 건드리지 않는다)
+  let id: number | null = null
+  const begun = (n: number) => {
+    id = n
+  }
   try {
     try {
-      await send(file, engine, opts)
+      id = await send(file, engine, opts, begun)
     } catch (err) {
       // 조각을 보내는 도중 raw IPC가 막혔다: 처음부터 다시 하면 대체 경로로 간다(한 번)
       if (!(err instanceof RawIpcLostError)) throw err
-      await send(file, engine, opts)
+      id = await send(file, engine, opts, begun)
     }
-    const probe = await engine.convertOpen()
+    const probe = await engine.convertOpen(id)
     signal?.throwIfAborted()
     if (probe.warning && !(await confirmReduced?.(probe.warning))) throw new BackingError(DECLINED)
     signal?.throwIfAborted()
-    await engine.convertStart()
+    await engine.convertStart(id)
     for (;;) {
-      const status = await engine.convertStatus()
+      const status = await engine.convertStatus(id)
       if (status.state === 'finished') break
       onProgress?.(RECEIVE_SHARE + (1 - RECEIVE_SHARE) * status.progress)
       await sleep(POLL_MS)
       signal?.throwIfAborted()
     }
-    const bytes = await engine.convertFinish()
+    const bytes = await engine.convertFinish(id)
     onProgress?.(1)
     return bytes
   } catch (err) {
-    await engine.convertCancel().catch(() => {})
+    if (id !== null) await engine.convertCancel(id).catch(() => {})
     throw err
   }
 }

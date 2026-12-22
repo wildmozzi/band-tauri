@@ -47,7 +47,7 @@ pub const MAX_CONVERT_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 /// `engine_backing_convert_open`의 응답: 연 파일의 모양. `sample_rate`·`channels`는 해독기가 내는 값(HE-AAC는 코어).
 /// `duration_frames` = 머리로 어림한 48 kHz 길이(없으면 `None` — 끝은 해독이 정한다). `warning`: `"he-aac"` | `"he-aac-v2"` |
 /// `"low-rate"` — 고음이 줄어든 소리로 변환된다(v2는 모노). 앱이 사용자에게 묻고 `start`한다.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackingConvertProbe {
     pub container: String,

@@ -96,13 +96,13 @@ fn wav_variants() {
 #[test]
 fn low_rate_aac_carries_warning() {
     let b = Backing::default();
-    let probe = receive_and_open(&b, &fixture("tone-aac-22k.m4a")).unwrap();
+    let (id, probe) = receive_and_open(&b, &fixture("tone-aac-22k.m4a")).unwrap();
     assert_eq!((probe.sample_rate, probe.warning.as_deref()), (22_050, Some("low-rate")));
     // 경고를 보고도 올리기로 하면 끝까지 간다
-    b.convert_start().unwrap();
-    wait_finished(&b);
+    b.convert_start(id).unwrap();
+    wait_finished(&b, id);
     // 인코더 지연·끝 채움이 원본 레이트 1024샘플씩 — 22.05 kHz에서 48 kHz 약 4,460프레임
-    assert_len("22k", &decode(b.convert_finish().unwrap()), 1.5, 4_600);
+    assert_len("22k", &decode(b.convert_finish(id).unwrap()), 1.5, 4_600);
 }
 
 #[test]
@@ -116,15 +116,15 @@ fn rejects_bad_input_before_decoding() {
     let liar = wav(48_000, 2, 16, 4_800, 0, Some(20 * 60 * 48_000), |_, _| 0.0);
     assert!(receive_and_open(&b, &liar).unwrap_err().starts_with("backing-too-long"));
     // 알린 크기보다 많이 보내기·다 받기 전에 열기
-    b.convert_begin(10).unwrap();
-    assert!(b.convert_push(&[0; 11]).unwrap_err().starts_with("backing-invalid"));
-    b.convert_push(&[0; 4]).unwrap();
-    assert!(b.convert_open().unwrap_err().starts_with("backing-invalid"));
+    let id = b.convert_begin(10).unwrap();
+    assert!(b.convert_push(id, &[0; 11]).unwrap_err().starts_with("backing-invalid"));
+    b.convert_push(id, &[0; 4]).unwrap();
+    assert!(b.convert_open(id).unwrap_err().starts_with("backing-invalid"));
     // 빈 조각(앱의 raw 확인)은 변환이 없어도 된다
-    b.convert_cancel();
-    assert_eq!(b.convert_push(&[]).unwrap(), 0);
-    assert!(b.convert_push(&[1]).is_err());
-    assert!(b.convert_status().is_err() && b.convert_finish().is_err());
+    b.convert_cancel(id);
+    assert_eq!(b.convert_push(0, &[]).unwrap(), 0);
+    assert!(b.convert_push(id, &[1]).is_err());
+    assert!(b.convert_status(id).is_err() && b.convert_finish(id).is_err());
 }
 
 /// 잘린 파일은 읽은 곳까지 쓴다.
@@ -141,21 +141,21 @@ fn truncated_mp3_converts_what_is_there() {
 fn progress_and_cancel() {
     let b = Backing::default();
     let src = long_mp3(240.0);
-    receive_and_open(&b, &src).unwrap();
-    b.convert_start().unwrap();
+    let (id, _) = receive_and_open(&b, &src).unwrap();
+    b.convert_start(id).unwrap();
     let t0 = std::time::Instant::now();
     let mut seen = 0.0;
     while seen == 0.0 && t0.elapsed().as_secs() < 30 {
-        let st = b.convert_status().unwrap();
+        let st = b.convert_status(id).unwrap();
         seen = st.progress;
         assert!(matches!(st.state, BackingConvertState::Running | BackingConvertState::Finished));
     }
     assert!(seen > 0.0 && seen < 1.0, "진행률 {seen}");
-    if b.convert_status().unwrap().state == BackingConvertState::Running {
-        assert!(b.convert_finish().unwrap_err().starts_with("backing-convert-busy"));
+    if b.convert_status(id).unwrap().state == BackingConvertState::Running {
+        assert!(b.convert_finish(id).unwrap_err().starts_with("backing-convert-busy"));
     }
-    b.convert_cancel();
-    assert!(b.convert_status().is_err());
+    b.convert_cancel(id);
+    assert!(b.convert_status(id).is_err());
     // 취소 뒤 새 변환은 그대로 된다
     convert(&b, &fixture("tone.flac")).unwrap();
 }
@@ -167,13 +167,41 @@ fn over_length_mp3_is_rejected() {
     let b = Backing::default();
     let err = match receive_and_open(&b, &long_mp3(640.0)) {
         Err(e) => e,
-        Ok(_) => {
-            b.convert_start().unwrap();
-            wait_finished(&b);
-            b.convert_finish().unwrap_err()
+        Ok((id, _)) => {
+            b.convert_start(id).unwrap();
+            wait_finished(&b, id);
+            b.convert_finish(id).unwrap_err()
         }
     };
     assert!(err.starts_with("backing-too-long"), "{err}");
+}
+
+/// MP4 timescale이 샘플레이트와 다르면 Symphonia가 프레임 수를 주지 않는다 — 그래도 트랙 시간 길이(표본 표 `stts` 합 ÷
+/// timescale)로 어림해 10분 30초 초과를 해독 전에 거부한다(리뷰 L3). fixture의 `mdhd` timescale과 `stts` 간격을 고쳐 만든다.
+#[test]
+fn m4a_with_other_timescale_is_measured_and_long_ones_rejected_early() {
+    let be = |b: &[u8], at: usize| u32::from_be_bytes(b[at..at + 4].try_into().unwrap());
+    let retime = |timescale: u32, delta_mul: u32| {
+        let mut b = fixture("tone-aac.m4a");
+        let m = b.windows(4).position(|w| w == b"mdhd").expect("mdhd");
+        assert_eq!(b[m + 4], 0, "mdhd 버전 0");
+        b[m + 16..m + 20].copy_from_slice(&timescale.to_be_bytes());
+        let t = b.windows(4).position(|w| w == b"stts").expect("stts");
+        for e in 0..be(&b, t + 8) as usize {
+            let at = t + 12 + e * 8 + 4;
+            let d = be(&b, at) * delta_mul;
+            b[at..at + 4].copy_from_slice(&d.to_be_bytes());
+        }
+        b
+    };
+    let b = Backing::default();
+    // 2 × 44.1 kHz timescale(간격도 2배): 같은 1.5초(+ AAC 앞 지연)
+    let (_, probe) = receive_and_open(&b, &retime(88_200, 2)).unwrap();
+    let f = probe.duration_frames.expect("어림 길이");
+    assert!((72_000..72_000 + 4_000).contains(&f), "{f}");
+    // timescale 100에 간격 그대로: 약 680초로 보인다 → 해독 전에 거부
+    let e = receive_and_open(&b, &retime(100, 1)).unwrap_err();
+    assert!(e.starts_with("backing-too-long"), "{e}");
 }
 
 /// 실제 HE-AAC 파일(저장소에 넣지 않는다): `BAND_HEAAC_DIR`의 `*.mp4`·`*.m4a`를 모두 끝까지 변환하고 경고·길이를 적는다.

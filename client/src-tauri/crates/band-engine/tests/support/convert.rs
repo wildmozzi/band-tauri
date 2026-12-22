@@ -75,23 +75,24 @@ pub fn long_mp3(seconds: f64) -> Vec<u8> {
 
 /// 엔진 변환을 끝까지(조각 1 MiB). 열기 응답과 결과를 돌려준다.
 pub fn convert(b: &Backing, bytes: &[u8]) -> Result<(BackingConvertProbe, Vec<u8>), String> {
-    let probe = receive_and_open(b, bytes)?;
-    b.convert_start()?;
-    wait_finished(b);
-    Ok((probe, b.convert_finish()?))
+    let (id, probe) = receive_and_open(b, bytes)?;
+    b.convert_start(id)?;
+    wait_finished(b, id);
+    Ok((probe, b.convert_finish(id)?))
 }
 
-pub fn receive_and_open(b: &Backing, bytes: &[u8]) -> Result<BackingConvertProbe, String> {
-    b.convert_begin(bytes.len() as u64)?;
+/// 받기 → 열기. 변환 번호와 열기 응답.
+pub fn receive_and_open(b: &Backing, bytes: &[u8]) -> Result<(u32, BackingConvertProbe), String> {
+    let id = b.convert_begin(bytes.len() as u64)?;
     for c in bytes.chunks(1 << 20) {
-        b.convert_push(c)?;
+        b.convert_push(id, c)?;
     }
-    b.convert_open()
+    Ok((id, b.convert_open(id)?))
 }
 
-pub fn wait_finished(b: &Backing) {
+pub fn wait_finished(b: &Backing, id: u32) {
     let t0 = Instant::now();
-    while b.convert_status().unwrap().state != BackingConvertState::Finished {
+    while b.convert_status(id).unwrap().state != BackingConvertState::Finished {
         assert!(t0.elapsed() < Duration::from_secs(300), "변환이 끝나지 않는다");
         std::thread::sleep(Duration::from_millis(2));
     }

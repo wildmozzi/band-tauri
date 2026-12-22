@@ -63,8 +63,9 @@ struct Sink {
 }
 
 impl Sink {
-    /// 꺼낼 수 있는 만큼 인코딩한다. `cap` = 넣을 수 있는 총 프레임(넘는 출력은 버린다 — 곡 끝 꼬리. 상한이 곡 길이 한도면 에러).
-    fn drain(&mut self, cap: u64, ctl: &Control) -> Result<(), String> {
+    /// 꺼낼 수 있는 만큼 인코딩한다. `cap` = 넣을 수 있는 총 프레임. 넘는 출력은 `overflow_is_error`면 에러(해독 중 — 곡 길이
+    /// 한도), 아니면 버린다(끝의 필터 꼬리 — 길이가 정확히 한도여도 거짓 에러가 나지 않게, 리뷰 L2).
+    fn drain(&mut self, cap: u64, overflow_is_error: bool, ctl: &Control) -> Result<(), String> {
         while self.rs.available() > 0 {
             if ctl.cancelled() {
                 return Err(CANCELLED.into());
@@ -73,7 +74,7 @@ impl Sink {
             let mut pcm = &self.slice[..n * 2];
             let room = cap.saturating_sub(self.enc.pushed()) as usize;
             if pcm.len() / 2 > room {
-                if cap == MAX_TRACK_FRAMES {
+                if overflow_is_error {
                     return Err(too_long());
                 }
                 pcm = &pcm[..room * 2];
@@ -111,8 +112,8 @@ pub(crate) fn run(src: &mut dyn AudioSource, ctl: &Control, serial: u32) -> Resu
         stereo.clear();
         mix.apply(block, &mut stereo);
         sink.rs.push(&stereo);
-        sink.drain(MAX_TRACK_FRAMES, ctl)?;
-        let p = match info.frames {
+        sink.drain(MAX_TRACK_FRAMES, true, ctl)?;
+        let p = match info.frames.or(info.length_hint) {
             Some(total) if total > 0 => in_frames as f64 / total as f64,
             _ => src.read_ratio(),
         };
@@ -130,7 +131,7 @@ pub(crate) fn run(src: &mut dyn AudioSource, ctl: &Control, serial: u32) -> Resu
     while sink.enc.pushed() + (sink.rs.available() as u64) < target {
         sink.rs.push(&zeros);
     }
-    sink.drain(target, ctl)?;
+    sink.drain(target, false, ctl)?;
     if sink.enc.pushed() != target {
         return Err(format!("음원 변환 길이가 어긋남({} ≠ {target})", sink.enc.pushed()));
     }
@@ -166,7 +167,7 @@ mod tests {
 
     impl Tone {
         fn new(rate: u32, layout: Vec<Speaker>, frames: u64, block: usize) -> Self {
-            let info = SourceInfo { container: "test", codec: "pcm", rate, layout, frames: Some(frames), warning: None::<ReducedQuality> };
+            let info = SourceInfo { container: "test", codec: "pcm", rate, layout, frames: Some(frames), length_hint: None, warning: None::<ReducedQuality> };
             Self { info, left: frames, block, freq: 1_000.0, at: 0, buf: Vec::new() }
         }
     }
@@ -263,5 +264,24 @@ mod tests {
         let ctl = Control::default();
         ctl.cancel();
         assert_eq!(run(&mut Tone::new(48_000, vec![Speaker::FrontCenter], 48_000, 960), &ctl, 1).unwrap_err(), CANCELLED);
+    }
+
+    /// 리뷰 L2: 끝 꼬리에서 상한(`target`)을 넘는 출력은 잘라 내고 에러가 아니다 — 결과가 정확히 10분 30초여도. 해독 중에는
+    /// 상한을 넘으면 에러다. (10분 30초를 실제로 변환하면 디버그 시험이 너무 길어 작은 상한으로 두 뜻을 본다.)
+    #[test]
+    fn tail_overflow_is_cut_but_decode_overflow_is_too_long() {
+        let ctl = Control::default();
+        let new_sink = || Sink {
+            rs: StreamResampler::new(44_100, OUT_RATE, 2, ResampleQuality::HighQuality).unwrap(),
+            enc: OggOpusEncoder::open(MAX_TRACK_FRAMES, 0, 1).unwrap(),
+            slice: vec![0.0; SLICE_FRAMES * 2],
+        };
+        let mut sink = new_sink();
+        sink.rs.push(&vec![0.0; 2 * 44_100]);
+        sink.drain(1_000, false, &ctl).unwrap();
+        assert_eq!(sink.enc.pushed(), 1_000);
+        let mut sink = new_sink();
+        sink.rs.push(&vec![0.0; 2 * 44_100]);
+        assert!(sink.drain(1_000, true, &ctl).unwrap_err().starts_with("backing-too-long"));
     }
 }

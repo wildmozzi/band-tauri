@@ -20,6 +20,7 @@ const MESSAGES: Record<string, string> = {
   'backing-unsupported-channels': '채널 구성을 열 수 없는 파일입니다(5.1 같은 다채널 AAC·9채널 이상). 스테레오로 바꾸거나 FLAC·WAV·ALAC 파일을 골라 주세요.',
   'backing-cancelled': '파일 변환을 취소했습니다.',
   'backing-convert-busy': '아직 파일을 변환하는 중입니다.',
+  'backing-stale-convert': '다른 파일의 변환이 시작돼 이 파일의 변환을 멈췄습니다.',
   // 서버
   'backing-not-performer': '연주 중인 사람만 음원을 넣거나 조작할 수 있습니다.',
   'backing-rate-limited': '음원을 너무 자주 조작했습니다. 잠시 뒤 다시 시도해 주세요.',

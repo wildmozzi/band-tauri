@@ -817,12 +817,25 @@ interface BackingState {
 
 ### 3.9 C1b 구현 노트 (엔진 스트리밍 변환)
 
-**모듈**(`band-engine/src/engine/backing/convert/`, 비RT만 — RT 콜백·`band-dsp`에 I/O·스레드를 넣지 않았다): `source`(해독기 트레잇 `AudioSource`, `open`), `sym`(Symphonia 구현 — 탐색·트랙 고르기·AAC 준비·패킷 해독), `aac`(ASC 읽기·HE-AAC 판정·LC 코어 설정 쓰기), `opus_track`(Ogg Opus — OpusHead·pre-skip·출력 이득), `media`(받은 바이트를 Symphonia 입력으로), `downmix`(위치별 계수), `pipeline`(다운믹스 → 리샘플 → 인코드, 진행·취소), `job`(받기·열기·스레드·결과의 상태기계). 커맨드는 `Backing::convert_*` → `EngineManager` → `commands.rs`(얇은 래퍼, 블로킹 풀). 앱: `native/backingConvert.ts`(조각 보내기·경고 확인·진행 폴링·취소), 지연 묶음 그대로.
+**모듈**(`band-engine/src/engine/backing/convert/`, 비RT만 — RT 콜백·`band-dsp`에 I/O·스레드를 넣지 않았다): `source`(해독기 트레잇 `AudioSource`, `open`), `sym`(Symphonia 구현 — 탐색·트랙 고르기·AAC 준비·패킷 해독), `aac`(ASC 읽기·HE-AAC 판정·LC 코어 설정 쓰기), `opus_track`(Ogg Opus — OpusHead·pre-skip·출력 이득), `media`(받은 바이트를 Symphonia 입력으로), `downmix`(위치별 계수), `pipeline`(다운믹스 → 리샘플 → 인코드, 진행·취소), `worker`(작업자 쪽: 받기·열기·변환), `proto`(작업자 ↔ 엔진 바이트 약속), `job`(엔진 쪽: 작업자 띄우기·조각 나르기·결과).
+
+**작업자 프로세스**(PR #306 리뷰 M1): 릴리스 빌드는 `panic = "abort"`다(ringbuf RUSTSEC-2026-0293을 "해당 없음"으로 본 근거의 하나 — `deps-audit-2026-11-18.md` 6번). 해독기(Symphonia)는 사용자가 고른, 깨졌을 수 있는 파일을 푸는 파서라 같은 프로세스에서 panic하면 **합주 중인 앱이 통째로 끝나고** 모든 피어 연결이 끊긴다. 고른 방법과 이유:
+- **자식 프로세스(채택)**: 엔진이 앱 실행 파일을 `--band-backing-convert-worker`로 다시 띄운다(`main.rs`가 Tauri 전에 이 인자를 보고 `convert_worker_main`만 돈다, 창·콘솔 없음, `BELOW_NORMAL_PRIORITY_CLASS`). 엔진 ↔ 작업자는 표준 입출력의 틀(`proto`): 엔진이 원본 조각을 흘려 넣고, 작업자가 열기 응답·진행률(100 ms)·결과를 돌려준다. 작업자가 죽으면(panic·abort·OOM) 출력이 닫히고 엔진은 그 변환만 `backing-unsupported-format: 파일을 해독하다 변환기가 멈췄습니다…`로 돌린다. 취소·새 변환은 자식을 `kill`한다(조각 경계를 기다리지 않는다). 따로 배포할 실행 파일(sidecar)이 없고 서명·설치 구성도 그대로다. 비용: 변환마다 프로세스 시작 수십 ms, 결과(≤ 13 MB)를 파이프로 한 번 복사.
+- unwind로 바꾸기(버림): panic 전략은 크레이트마다 고를 수 없고 최종 바이너리에 하나다. 앱 전체를 unwind로 바꾸면 RT 콜백의 동작은 같지만(콜백은 panic하지 않는 규칙), ringbuf 판단의 재검토 조건 ③이 걸리고 `catch_unwind`로도 해독기의 abort(스택 넘침·OOM)는 막지 못한다.
+- 같은 프로세스 스레드(`ConvertWorker::InProcess`)는 시험·측정에만 쓴다(같은 `worker::serve`를 파이프로).
+
+메모리: 엔진(앱) 프로세스에는 원본이 쌓이지 않는다(받는 대로 작업자에게 흘린다) — 끝에 결과 Ogg(10분 ≈ 12 MB) 하나. 아래 측정의 힙 정점(원본 + 약 13 MB)은 이제 **작업자 프로세스**의 값이다(측정 시험은 같은 코드를 시험 프로세스 안에서 돈다).
+
+**변환 번호**(리뷰 L1): `convert_begin`이 번호를 주고 나머지 커맨드가 그 번호를 받는다. 업로드를 취소하고 곧바로 새 파일을 고르면 옛 업로드의 `convert_cancel`·`convert_push`가 늦게 도착할 수 있는데, 번호가 다르면 취소는 무시되고 나머지는 `backing-stale-convert`로 거부된다.
+
+**퍼징**(리뷰 M1): `tests/backing_convert_fuzz.rs`가 fixture 11개 + 시험이 만든 WAV 2개를 덮어쓰기·비트 뒤집기·0xFF·자르기(전체 또는 앞 4 KiB)로 망가뜨려 작업자 쪽 전체를 이 스레드에서 돌린다(panic 없음·끝남). 기본은 원본마다 12개(`BAND_FUZZ_ITERS`), 긴 판 `BAND_FUZZ_LONG=1`은 300개. 작업자 프로세스 경로(정상·열다 죽음·변환하다 죽음·취소)는 `tests/backing_convert_process.rs`(시험용 작업자 `band-convert-worker`, 제품 빌드에는 없음). 커맨드는 `Backing::convert_*` → `EngineManager` → `commands.rs`(얇은 래퍼, 블로킹 풀). 앱: `native/backingConvert.ts`(조각 보내기·경고 확인·진행 폴링·취소), 지연 묶음 그대로.
 
 **정해진 세부**
 - 원본은 엔진 메모리에 한 번만 있다(받는 버퍼 = 해독 입력, 사본 없음). 출력은 인코더가 늘려 가는 Ogg 버퍼(10분 ≈ 12 MB).
 - 엔진 인코더(`band-dsp/backing/encoder.rs`)에 **열린 길이** 모드(`OggOpusEncoder::open`)를 더했다: 해독이 끝나야 길이를 알기 때문이다. 상한(10분 30초)을 넘는 순간 `backing-too-long`.
 - 손상된 패킷은 64개까지 건너뛰고(그 자리는 빠진다), 파일이 중간에 끊기면 거기까지 쓴다.
+- 머리에 프레임 수가 없는 MP4(timescale ≠ 샘플레이트 — Symphonia는 이때 프레임 수를 주지 않는다)는 트랙 시간 길이(표본 표 합 ÷ timescale)로 어림해 10분 30초 초과를 해독 전에 거부하고 진행률에 쓴다(리뷰 L3). 끝은 여전히 해독이 정한다.
+- 결과가 정확히 10분 30초여도 끝의 필터 꼬리를 잘라 낼 뿐 거부하지 않는다(리뷰 L2 — 해독 중 한도 초과만 `backing-too-long`).
 - **AAC 앞 무음**: isomp4는 edit list를 읽지 않아 AAC 인코더 지연(1024~2048 샘플, 약 23~46 ms)이 곡 앞에 남는다. 모든 피어가 같은 바이트를 재생하므로 정렬에는 영향이 없다.
 - 품질 경고를 "아니오"로 끝내면 오류 문구 없이 올리기를 그친다(`backing-declined`). 확인 창은 지금 `window.confirm`이고 C2 화면이 바꿔 끼운다(`BackingSessionOptions.confirmReduced`).
 
@@ -882,7 +895,7 @@ C1 웹뷰 정점(712 MB·1.19 GB·2.54 GB)에서 **원본 + 약 13 MB**로 줄�
 | CPU | `cpu_profile` 6피어 + 6스템 | 증가분 기록(GOAL 15% 안) |
 | 서버 | `server/test/backing.test.ts` + `ws-identity`·`signaling-architecture` | 관람자·익명·방 밖 사용자의 조작과 URL 요청 거부, 남의 기록 고르기 거부, 클라이언트가 보낸 `userId`·닉네임 무시, 연결 여러 개인 사용자 판정, 동시 조작의 seq 순서, 옛 곡 조작 거부, 늦은 입장 재전송, 기준 이탈·엔진 재시작 → 일시정지(클라이언트 `startUs`를 어림에 쓰지 않음), 방이 비면 삭제 호출, **다른 환경 접두사의 객체는 시작·매시 청소 뒤에도 남음**, `ROOM_TRACKS_ENV` 없는 운영 시작 실패 |
 | 서버 올리기 검사 | 같은 파일 | 20 MB 초과 중단, **형식을 속인 파일**(확장자 ogg·내용 mp3/m3u8/HTML), CRC 틀림, 스트림 둘, `OpusHead` 없음·채널 3, **길이를 속인 것**(granule 10분 초과, 끝에 남는 바이트), **granule ≠ 패킷 길이 합**(엔진과 같은 fixture 묶음) 거부. B안을 쓰면 1.5절 B의 8번 시험을 더한다 |
-| 엔진 변환(C1b) | `convert/*` 단위 시험, `tests/backing_convert.rs`(형식별 작은 fixture `fixtures/backing-convert/`, 긴 것은 시험 때 만든다), `tests/backing_convert_memory.rs`, `native/backingConvert.test.ts` | 다운믹스 계수(모노·5.1·7.1·LFE 버림), 레이트별 길이·위치(위상으로 ±1.5프레임), HE-AAC ASC 판정(실제 ASC 바이트), 형식마다 길이·채널·소리 위치, 다채널 AAC 거부, 잘린 파일, 진행·취소, 머리로 10분 30초 초과 거부, 2분 mp3 힙 정점 < 원본 + 결과 + 16 MB. 앱: 4 MiB 조각, 경고 확인(아니오면 시작하지 않음), 취소·실패 때 `convert_cancel`, raw 막힘 때 한 번 다시 |
+| 엔진 변환(C1b) | `convert/*` 단위 시험, `tests/backing_convert.rs`(형식별 작은 fixture `fixtures/backing-convert/`, 긴 것은 시험 때 만든다), `tests/backing_convert_memory.rs`, `tests/backing_convert_fuzz.rs`(fixture 변이 퍼징), `tests/backing_convert_process.rs`(작업자 프로세스·죽음·취소), `native/backingConvert.test.ts` | 다운믹스 계수(모노·5.1·7.1·LFE 버림), 레이트별 길이·위치(위상으로 ±1.5프레임), HE-AAC ASC 판정(실제 ASC 바이트), 형식마다 길이·채널·소리 위치, 다채널 AAC 거부, 잘린 파일, 진행·취소, 머리로 10분 30초 초과 거부, 2분 mp3 힙 정점 < 원본 + 결과 + 16 MB. 앱: 4 MiB 조각, 경고 확인(아니오면 시작하지 않음), 취소·실패 때 `convert_cancel`, raw 막힘 때 한 번 다시 |
 | 프런트 | `backingLogic.test.ts`, `signalReducer.test.ts`, `BackingSection.test.tsx`, `e2e/desktop-room` 기준 이미지 | seq 역전 무시, **조작은 돌아온 상태로만 적용**(동시 조작에서 엔진 호출 1번), 일시정지 먼저 적용 뒤 같은 상태는 무시, 거부 뒤 서버 상태 재적용, `refPeerId` = 자기면 null, 상태별 화면, 헤드폰 안내 |
 
 **[사람] 확인**(HUMAN-CHECKS에 추가, 구현 뒤 모아서):

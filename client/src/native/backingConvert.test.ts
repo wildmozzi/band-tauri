@@ -10,22 +10,25 @@ function setup(opts: { probe?: Partial<BackingConvertProbe>; statuses?: BackingC
   const states = [...(opts.statuses ?? ['running', 'running', 'finished'])]
   let progress = 0
   const engine = {
-    convertBegin: vi.fn(async (n: number) => log.push(`begin ${n}`)),
-    convertPush: vi.fn(async (c: Uint8Array) => {
-      log.push(`push ${c.length}`)
+    convertBegin: vi.fn(async (n: number) => {
+      log.push(`begin ${n}`)
+      return 7
+    }),
+    convertPush: vi.fn(async (id: number, c: Uint8Array) => {
+      log.push(`push ${id} ${c.length}`)
       return { received: c.length }
     }),
     convertOpen: vi.fn(async () => {
       log.push('open')
       return { ...PROBE, ...opts.probe }
     }),
-    convertStart: vi.fn(async () => log.push('start')),
+    convertStart: vi.fn(async (id: number) => log.push(`start ${id}`)),
     convertStatus: vi.fn(async (): Promise<BackingConvertStatus> => {
       progress += 0.4
       return { state: states.shift() ?? 'finished', progress: Math.min(1, progress), frames: 0 }
     }),
     convertFinish: vi.fn(opts.finish ?? (async () => new Uint8Array([79, 103, 103, 83]))),
-    convertCancel: vi.fn(async () => log.push('cancel')),
+    convertCancel: vi.fn(async (id: number) => log.push(`cancel ${id}`)),
   } satisfies BackingConverter
   const sleep = vi.fn(async () => {})
   return { engine, log, sleep }
@@ -38,7 +41,8 @@ describe('convertFile — 엔진 스트리밍 변환', () => {
     const progress: number[] = []
     const out = await convertFile(file, t.engine, { sleep: t.sleep, onProgress: (p) => progress.push(p) })
     expect(out).toEqual(new Uint8Array([79, 103, 103, 83]))
-    expect(t.log).toEqual([`begin ${file.size}`, `push ${SOURCE_CHUNK_BYTES}`, `push ${SOURCE_CHUNK_BYTES}`, 'push 5', 'open', 'start'])
+    expect(t.log).toEqual([`begin ${file.size}`, `push 7 ${SOURCE_CHUNK_BYTES}`, `push 7 ${SOURCE_CHUNK_BYTES}`, 'push 7 5', 'open', 'start 7'])
+    expect(t.engine.convertFinish).toHaveBeenCalledWith(7)
     expect(progress[progress.length - 1]).toBe(1)
     expect([...progress].sort((a, b) => a - b)).toEqual(progress)
   })
@@ -55,12 +59,12 @@ describe('convertFile — 엔진 스트리밍 변환', () => {
     const confirmReduced = vi.fn(async () => true)
     await convertFile(new Blob(['x']), yes.engine, { sleep: yes.sleep, confirmReduced })
     expect(confirmReduced).toHaveBeenCalledWith('he-aac-v2')
-    expect(yes.log).toContain('start')
+    expect(yes.log).toContain('start 7')
 
     const no = setup({ probe: { warning: 'he-aac' } })
     await expect(convertFile(new Blob(['x']), no.engine, { sleep: no.sleep, confirmReduced: async () => false })).rejects.toMatchObject({ code: DECLINED })
-    expect(no.log).not.toContain('start')
-    expect(no.log[no.log.length - 1]).toBe('cancel')
+    expect(no.log).not.toContain('start 7')
+    expect(no.log[no.log.length - 1]).toBe('cancel 7')
     // 물을 수단이 없으면 올리지 않는다
     const none = setup({ probe: { warning: 'low-rate' } })
     await expect(convertFile(new Blob(['x']), none.engine, { sleep: none.sleep })).rejects.toMatchObject({ code: DECLINED })
@@ -70,7 +74,7 @@ describe('convertFile — 엔진 스트리밍 변환', () => {
     const t = setup()
     t.engine.convertOpen.mockRejectedValueOnce('backing-unsupported-channels: AAC 6채널')
     await expect(convertFile(new Blob(['x']), t.engine, { sleep: t.sleep })).rejects.toBe('backing-unsupported-channels: AAC 6채널')
-    expect(t.log[t.log.length - 1]).toBe('cancel')
+    expect(t.log[t.log.length - 1]).toBe('cancel 7')
     const f = setup({ finish: async () => Promise.reject('backing-too-long: 10분 30초를 넘습니다') })
     await expect(convertFile(new Blob(['x']), f.engine, { sleep: f.sleep })).rejects.toBe('backing-too-long: 10분 30초를 넘습니다')
   })
@@ -80,8 +84,15 @@ describe('convertFile — 엔진 스트리밍 변환', () => {
     const abort = new AbortController()
     t.sleep.mockImplementation(async () => abort.abort())
     await expect(convertFile(new Blob(['x']), t.engine, { sleep: t.sleep, signal: abort.signal })).rejects.toMatchObject({ name: 'AbortError' })
-    expect(t.log[t.log.length - 1]).toBe('cancel')
+    expect(t.log[t.log.length - 1]).toBe('cancel 7')
     expect(t.engine.convertFinish).not.toHaveBeenCalled()
+  })
+
+  it('보내다 실패해도 그 번호의 변환만 버린다', async () => {
+    const t = setup()
+    t.engine.convertPush.mockRejectedValueOnce('backing-invalid: x')
+    await expect(convertFile(new Blob(['abc']), t.engine, { sleep: t.sleep })).rejects.toBe('backing-invalid: x')
+    expect(t.engine.convertCancel).toHaveBeenCalledWith(7)
   })
 
   it('보내는 도중 raw IPC가 막히면 처음부터 한 번 다시 보낸다', async () => {

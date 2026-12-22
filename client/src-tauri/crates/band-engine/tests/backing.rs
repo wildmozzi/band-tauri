@@ -322,22 +322,27 @@ fn store_survives_engine_restart_and_encoder_roundtrip() {
     // 올리기 변환: 원본 WAV → Ogg Opus(엔진 스트리밍 변환)
     let frames = 48_000usize * 4;
     let src = convert::wav(48_000, 2, 16, frames, 0, None, |i, _| (i as f32 * 0.03).sin() * 0.3);
-    assert!(m.backing_convert_push(&src[..80]).unwrap_err().contains("없습니다"), "begin 전 push");
-    m.backing_convert_begin(src.len() as u64).unwrap();
+    assert!(m.backing_convert_push(1, &src[..80]).unwrap_err().contains("없습니다"), "begin 전 push");
+    let id = m.backing_convert_begin(src.len() as u64).unwrap();
     for c in src.chunks(1 << 20) {
-        m.backing_convert_push(c).unwrap();
+        m.backing_convert_push(id, c).unwrap();
     }
-    assert_eq!(m.backing_convert_open().unwrap().duration_frames, Some(frames as u64));
-    m.backing_convert_start().unwrap();
-    while m.backing_convert_status().unwrap().state != BackingConvertState::Finished {
+    assert_eq!(m.backing_convert_open(id).unwrap().duration_frames, Some(frames as u64));
+    m.backing_convert_start(id).unwrap();
+    while m.backing_convert_status(id).unwrap().state != BackingConvertState::Finished {
         std::thread::sleep(Duration::from_millis(2));
     }
-    let ogg = m.backing_convert_finish().unwrap();
-    assert!(m.backing_convert_finish().is_err(), "끝난 변환");
+    let ogg = m.backing_convert_finish(id).unwrap();
+    assert!(m.backing_convert_finish(id).is_err(), "끝난 변환");
     // 취소: 진행 중이던 변환을 버린다
-    m.backing_convert_begin(100).unwrap();
-    m.backing_convert_cancel();
-    assert!(m.backing_convert_push(&[0u8; 8]).is_err());
+    let old = m.backing_convert_begin(100).unwrap();
+    let new = m.backing_convert_begin(100).unwrap();
+    // 옛 번호는 새 변환을 건드리지 못한다(리뷰 L1): 조각·취소가 무시되거나 거부된다
+    assert!(m.backing_convert_push(old, &[0u8; 8]).unwrap_err().starts_with("backing-stale-convert"));
+    m.backing_convert_cancel(old);
+    m.backing_convert_push(new, &[0u8; 8]).unwrap();
+    m.backing_convert_cancel(new);
+    assert!(m.backing_convert_push(new, &[0u8; 8]).is_err());
 
     // 엔진이 꺼진 채 적재
     let stems = vec![BackingStemInfo { name: "mix".into(), bytes: ogg.len() as u64 }];
@@ -658,13 +663,13 @@ fn converting_does_not_change_buffer_concealment_or_xruns() {
                     while !st.load(Ordering::Relaxed) {
                         // 10분 곡을 올리는 것처럼: 끝까지 가기 전에 창이 끝나면 취소
                         let bk = eb.backing();
-                        convert::receive_and_open(bk, &sc).unwrap();
-                        bk.convert_start().unwrap();
-                        while !st.load(Ordering::Relaxed) && bk.convert_status().unwrap().state != BackingConvertState::Finished {
+                        let (id, _) = convert::receive_and_open(bk, &sc).unwrap();
+                        bk.convert_start(id).unwrap();
+                        while !st.load(Ordering::Relaxed) && bk.convert_status(id).unwrap().state != BackingConvertState::Finished {
                             std::thread::sleep(Duration::from_millis(5));
                         }
-                        frames += bk.convert_status().unwrap().frames;
-                        bk.convert_cancel();
+                        frames += bk.convert_status(id).unwrap().frames;
+                        bk.convert_cancel(id);
                     }
                     (frames as f64 / 48_000.0, t0.elapsed().as_secs_f64())
                 });

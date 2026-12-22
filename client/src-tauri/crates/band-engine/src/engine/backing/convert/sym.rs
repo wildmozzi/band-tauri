@@ -71,6 +71,7 @@ impl SymphoniaSource {
         let (track_id, time_base) = (track.id, track.time_base);
         let container_rate = params.sample_rate;
         let num_frames = track.num_frames;
+        let track_duration = track.duration;
         let container = reader.format_info().short_name;
 
         let mut warning = None;
@@ -100,7 +101,12 @@ impl SymphoniaSource {
             Some(c) if c != rate && c > 0 => (n as u128 * rate as u128 / c as u128) as u64,
             _ => n,
         });
-        let info = SourceInfo { container, codec: codec_name, rate, layout, frames, warning };
+        // 프레임 수가 없으면(MP4 timescale ≠ 샘플레이트 등, 리뷰 L3) 트랙 시간 길이로 어림한다 — 거부·진행률에만
+        let length_hint = match (frames, track_duration, time_base) {
+            (None, Some(d), Some(tb)) => Some((d.get() as u128 * tb.numer.get() as u128 * rate as u128 / tb.denom.get() as u128) as u64),
+            _ => None,
+        };
+        let info = SourceInfo { container, codec: codec_name, rate, layout, frames, length_hint, warning };
         Ok(Self { reader, track_id, codec, info, time_base, furthest, total_bytes, out: Vec::new() })
     }
 
