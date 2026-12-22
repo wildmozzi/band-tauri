@@ -16,8 +16,11 @@ use parking_lot::Mutex;
 use band_dsp::config::EngineConfig;
 use crate::engine::measure::{EchoReport, LoopbackReport, MeasureVerdict};
 use crate::engine::metronome::{ClickSound, MAX_LOOPBACK_OFFSET_MS, MIN_LOOPBACK_OFFSET_MS};
-use crate::engine::backing::types::{BackingAction, BackingControl, BackingInfo, BackingPlan, BackingStemInfo, BackingTransport};
+use crate::engine::backing::types::{BackingAction, BackingControl, BackingConvertProbe, BackingConvertStatus, BackingInfo, BackingPlan, BackingStemInfo, BackingTransport};
 use crate::engine::backing::Backing;
+/// 올릴 파일 변환 작업자(P2-38 C1b): 앱이 정하고(`set_convert_worker`) 작업자 실행 파일의 `main`이 부른다.
+pub use crate::engine::backing::convert::job::ConvertWorker;
+pub use crate::engine::backing::convert::worker::{convert_worker_main, CONVERT_WORKER_ARG};
 use crate::engine::device::AudioBackend;
 use band_dsp::mixer::{clamp_gain, MixControls};
 use crate::engine::report::{EndedConn, EngineSnapshot, EngineStats};
@@ -509,21 +512,38 @@ impl EngineManager {
         Ok(())
     }
 
-    /// 올릴 파일 변환(엔진이 꺼져 있어도 된다). `push`·`finish`는 인코딩이 끝날 때까지 블로킹.
-    pub fn backing_encode_begin(&self, channels: u32, total_frames: u64) -> Result<(), String> {
-        self.backing.encode_begin(channels, total_frames)
+    /// 올릴 파일 변환(엔진이 꺼져 있어도 된다, 설계 1.5절 C1b): 원본 받기 → 열기 → 변환 스레드 → 결과.
+    /// 올릴 파일 변환 작업자(앱: `ConvertWorker::current_exe()` — 해독기가 죽어도 앱이 살도록 자식 프로세스).
+    pub fn set_convert_worker(&self, worker: ConvertWorker) {
+        self.backing.set_convert_worker(worker);
     }
 
-    pub fn backing_encode_push(&self, body: &[u8]) -> Result<u64, String> {
-        self.backing.encode_push(body)
+    pub fn backing_convert_begin(&self, source_bytes: u64) -> Result<u32, String> {
+        self.backing.convert_begin(source_bytes)
     }
 
-    pub fn backing_encode_finish(&self) -> Result<Vec<u8>, String> {
-        self.backing.encode_finish()
+    pub fn backing_convert_push(&self, id: u32, body: &[u8]) -> Result<u64, String> {
+        self.backing.convert_push(id, body)
     }
 
-    pub fn backing_encode_cancel(&self) {
-        self.backing.encode_cancel();
+    pub fn backing_convert_open(&self, id: u32) -> Result<BackingConvertProbe, String> {
+        self.backing.convert_open(id)
+    }
+
+    pub fn backing_convert_start(&self, id: u32) -> Result<(), String> {
+        self.backing.convert_start(id)
+    }
+
+    pub fn backing_convert_status(&self, id: u32) -> Result<BackingConvertStatus, String> {
+        self.backing.convert_status(id)
+    }
+
+    pub fn backing_convert_finish(&self, id: u32) -> Result<Vec<u8>, String> {
+        self.backing.convert_finish(id)
+    }
+
+    pub fn backing_convert_cancel(&self, id: u32) {
+        self.backing.convert_cancel(id);
     }
 }
 

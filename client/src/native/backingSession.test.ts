@@ -4,7 +4,7 @@ import type { BackingControl, BackingStats, EngineStats } from './engineApi'
 import type { BackingEngine } from './backingEngine'
 import type { BackingView } from './backingLogic'
 import { BackingError } from './backingMessages'
-import { BackingSession, type BackingHttp } from './backingSession'
+import { BackingSession, type BackingHttp, type BackingSessionOptions } from './backingSession'
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -17,7 +17,7 @@ afterEach(() => {
 
 const settle = () => vi.advanceTimersByTimeAsync(0)
 
-function harness(convert: () => Promise<Uint8Array> = async () => new Uint8Array([7, 7])) {
+function harness(convert: NonNullable<BackingSessionOptions['convert']> = async () => new Uint8Array([7, 7])) {
   const log: string[] = []
   const call = (name: string) =>
     vi.fn(async (...args: unknown[]) => {
@@ -37,10 +37,13 @@ function harness(convert: () => Promise<Uint8Array> = async () => new Uint8Array
       action === 'pause' ? { playing: false, posFrames: 500, startUs: null } : { playing: true, posFrames: pos ?? 0, startUs: 7_000_000 }),
     setStems: call('stems'),
     setGain: call('gain'),
-    encodeBegin: call('eb'),
-    encodePush: call('ep'),
-    encodeFinish: call('ef'),
-    encodeCancel: call('ec'),
+    convertBegin: call('cb'),
+    convertPush: call('cp'),
+    convertOpen: call('co'),
+    convertStart: call('cs'),
+    convertStatus: call('ct'),
+    convertFinish: call('cf'),
+    convertCancel: call('cc'),
   } satisfies BackingEngine
   const http = {
     upload: vi.fn<BackingHttp['upload']>(async () => ({ trackId: 'mine' })),
@@ -397,5 +400,20 @@ describe('곡 넣기', () => {
     h.session.cancelUpload()
     await done
     expect(h.view).toMatchObject({ upload: null, error: null })
+  })
+
+  it('품질 경고를 보고 올리지 않기로 하면 오류 없이 끝나고, 물을 때는 경고 문구로 묻는다', async () => {
+    const confirm = vi.fn(() => false)
+    vi.stubGlobal('window', { confirm })
+    const h = harness(async (_file, _engine, opts) => {
+      if (!(await opts.confirmReduced?.('he-aac-v2'))) throw new BackingError('backing-declined')
+      return new Uint8Array([1])
+    })
+    h.session.engineStarted()
+    await h.session.uploadFile(file)
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('모노'))
+    expect(h.view).toMatchObject({ upload: null, error: null })
+    expect(h.http.upload).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
   })
 })

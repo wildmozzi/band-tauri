@@ -44,11 +44,18 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 regex = "1"
 # 녹음 FLAC 저장(P2-4a): 순수 Rust 인코더(Apache-2.0). 기본 피처(par 스레드·serde·log)는 끔 — 쓰기 스레드에서 블록 단위로만 쓴다.
 flacenc = { version = "0.5", default-features = false }
+# 올릴 음원의 Ogg Opus 원본 해독(P2-38 C1b — Symphonia에 Opus 해독기가 없다). band-dsp가 쓰는 것과 같은 버전.
+opus = "0.3"
+# 올릴 음원 해독(P2-38 C1b): mp3·wav·flac·ogg(Vorbis)·m4a(AAC-LC·ALAC). MPL-2.0 — 수정 없이 쓴다(고지: 저장소 루트
+# THIRD-PARTY-NOTICES.md). 필요한 형식·코덱만 켠다(기본 피처의 mkv·adpcm·태그 읽기 등은 끔). 사용자가 고른 파일을 푸는 파서라
+# 제품에서는 자식 프로세스에서만 돈다(`engine::backing::convert::worker`).
+symphonia = { version = "0.6", default-features = false, features = ["mp3", "aac", "alac", "flac", "vorbis", "pcm", "wav", "ogg", "isomp4"] }
 
 [target.'cfg(windows)'.dependencies]
 # 워커/수신 스레드 MMCSS("Pro Audio") 등록, 엔진 실행 중 타이머 해상도 1ms(timeBeginPeriod)
-# + 오디오 소켓 DSCP 마킹(qWAVE, P1-3) + 코어 배치 기록(CPU set·현재 프로세서, P1-21). 백엔드와 무관하게 쓴다(sys::prio·sys::cpu·sys::placement·net::qos).
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Media", "Win32_System_Threading", "Win32_System_Kernel", "Win32_System_SystemInformation", "Win32_System_WindowsProgramming", "Win32_NetworkManagement_QoS", "Win32_Networking_WinSock", "Win32_System_IO"] }
+# + 오디오 소켓 DSCP 마킹(qWAVE, P1-3) + 코어 배치 기록(CPU set·현재 프로세서, P1-21) + 변환 작업자 Job Object(P2-38 C1b).
+# 백엔드와 무관하게 쓴다(sys::prio·sys::cpu·sys::placement·sys::job·net::qos).
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Media", "Win32_System_Threading", "Win32_System_Kernel", "Win32_System_SystemInformation", "Win32_System_WindowsProgramming", "Win32_NetworkManagement_QoS", "Win32_Networking_WinSock", "Win32_System_IO", "Win32_System_JobObjects", "Win32_Security"] }
 # 자체 WASAPI 백엔드(독점 이벤트 모드, IAudioClient3 저지연 공유 모드). `backend-wasapi` 피처 뒤. 0.62는 Tauri가 이미 쓰는 버전이다.
 windows = { version = "0.62", optional = true, features = [
     "Win32_Foundation",
@@ -90,6 +97,14 @@ asio = ["backend-cpal", "cpal/asio", "band-dsp/asio"]
 # 위 개발 의존(자기 자신)이 테스트·예제 빌드에서 늘 켠다 — `--features test-support`를 따로 줄 필요가 없다.
 # 제품 구성에서 꺼지는지는 CI `Clippy (제품 구성)` 단계(`cargo clippy --lib --bins`)가 지킨다.
 test-support = ["band-dsp/test-support"]
+
+# 시험용 올릴 파일 변환 작업자(자식 프로세스 경로 시험 `tests/backing_convert_process.rs`). 제품 작업자는 앱 실행 파일이다.
+# `src/` 밖에 둔다(`tests/architecture.rs`는 `src/`의 모든 파일을 엔진 모듈로 본다).
+[[bin]]
+name = "band-convert-worker"
+path = "tests/support/convert_worker_bin.rs"
+test = false
+required-features = ["test-support"]
 
 # 예제는 실제 장치를 연다(`SystemBackend` = cpal 폴백, `wasapi_probe`는 자체 WASAPI도). 백엔드 없는 구성에서는 건너뛴다.
 [[example]]

@@ -63,7 +63,7 @@
 | `band-mix-tap` | `engine/mod.rs` | 믹스 탭 구독 동안 | 기본 | stop 원자값, join(탭 링 소비자를 돌려받음) |
 | `band-record` | `record.rs` | 녹음 중 | 기본 | 핸드오프 닫기, join |
 | `band-backing` | `engine/backing/feeder.rs` | 음원 디코드 → 섞기 → 리샘플 → 음원 링(P2-38), 엔진 수명(장치 레이트가 44.1~192 kHz일 때). 재생 중 10 ms, 쉬는 동안 200 ms 주기 | 기본 | stop 원자값 + `unpark`, join(`Engine::stop`에서 워커보다 먼저) |
-| `band-backing-encode` | `engine/backing/encode.rs` | 올릴 파일 변환(PCM → Ogg Opus), 변환 하나 동안. 엔진과 무관(`EngineManager`의 `Backing` 소유) | 낮음(`THREAD_PRIORITY_BELOW_NORMAL`) | 채널 닫기(취소·끝), join |
+| `band-backing-convert-io` | `engine/backing/convert/job.rs` | 올릴 파일 변환(P2-38 C1b) 작업자 출력 읽기(열기 응답·진행률·결과). 해독·리샘플·인코드는 **자식 프로세스**(앱 실행 파일 + `--band-backing-convert-worker`, `convert/worker.rs` — 해독기 panic이 앱을 끝내지 않게)에서 돈다. 시험·측정은 같은 작업자를 스레드 `band-backing-convert`로(`ConvertWorker::InProcess`). 엔진과 무관(`EngineManager`의 `Backing` 소유) | 보통(읽기만). 자식 프로세스는 `BELOW_NORMAL_PRIORITY_CLASS` + 스레드 `THREAD_PRIORITY_BELOW_NORMAL` | 자식을 끝내면(취소·새 변환·버릴 때·정지 감시 20초 — `kill` 뒤 거둠) 출력이 닫혀 스스로 끝난다(join하지 않음). 자식은 Job Object(`sys::job`, 닫으면 끝남·1 GiB)에 들어 앱보다 오래 남지 않는다 |
 | 녹음 마무리 | `record.rs` | 정지 뒤 파일 마무리 | 기본 | 끝나면 join |
 | `band-net-recv` | `net/recv_loop.rs`(시작·정지는 `net/mod.rs`) | 수신·복호·지터 삽입, net 수명 | MMCSS Pro Audio(준RT) | stop 원자값 + 자기 주소로 빈 데이터그램, join |
 | `band-net-ctrl` | `net/control_loop.rs`(시작·정지는 `net/mod.rs`) | 홀펀칭·Ping·타임아웃·DSCP·송신 지연 창, net 수명 | 기본 | stop 원자값, join |

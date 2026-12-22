@@ -6,7 +6,7 @@
 //! - `feeder`: `band-backing` 스레드(디코드·섞기·리샘플 → 링)
 //! - `sync`: 워커 → 스레드의 귀 시각 사상과 기준 피어 선택
 //! - `rt`: 음원 링과 출력 콜백 쪽 소비
-//! - `encode`: 올릴 파일 변환(`band-backing-encode` 스레드)
+//! - `convert`: 올릴 파일 변환(해독·다운믹스·리샘플·인코드, `band-backing-convert` 스레드)
 //!
 //! `Backing`은 `EngineManager`가 하나 들고(엔진 재시작 — 장치 변경·드라이버 리셋 — 뒤에도 곡을 다시 받지 않는다) 엔진이
 //! 시작할 때마다 스레드와 링을 붙인다(`attach`).
@@ -15,7 +15,7 @@
 //! (`Engine::now_us`)라 계획을 다루는 호출은 지금 시각을 인자로 받는다 — 이 모듈은 시계를 갖지 않는다.
 
 pub(crate) mod ctl;
-pub(crate) mod encode;
+pub(crate) mod convert;
 pub(crate) mod feeder;
 pub mod rt;
 pub(crate) mod store;
@@ -23,7 +23,7 @@ pub(crate) mod sync;
 pub mod types;
 
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -33,18 +33,37 @@ use band_dsp::mixer::clamp_gain;
 use band_dsp::stats::AudioCounters;
 
 use ctl::Ctl;
-use encode::EncodeJob;
+use convert::job::{ConvertJob, ConvertWorker};
 use feeder::Feeder;
 use store::Store;
 use sync::{BackingSyncRt, MapCell};
-use types::{stem_slot, BackingAction, BackingControl, BackingInfo, BackingPlan, BackingState, BackingStats, BackingStemInfo, BackingTransport};
+use types::{stem_slot, BackingAction, BackingControl, BackingConvertProbe, BackingConvertStatus, BackingInfo, BackingPlan, BackingState, BackingStats, BackingStemInfo, BackingTransport};
 
 /// 음원 저장소 + 재생 제어 + 변환. 엔진이 꺼져 있어도 적재·변환은 된다.
 #[derive(Default)]
 pub struct Backing {
     store: Mutex<Store>,
     ctl: Arc<Ctl>,
-    encode: Mutex<Option<EncodeJob>>,
+    convert: Mutex<Option<ConvertJob>>,
+    /// 변환 작업자를 어디서 돌리나(기본 스레드 — 앱은 자식 프로세스로 바꾼다, `convert::worker` 머리 주석).
+    convert_worker: Mutex<ConvertWorker>,
+    /// 마지막으로 준 변환 번호(1부터). 앱이 옛 변환으로 새 변환을 건드리지 못하게 모든 변환 커맨드가 받는다(리뷰 L1).
+    convert_ids: AtomicU32,
+    /// 변환 정지 감시 시간(없으면 `STALL_TIMEOUT`). 시험만 바꾼다.
+    convert_stall: Mutex<Option<std::time::Duration>>,
+}
+
+/// 번호가 맞는 지금 변환. 다른 변환이 이미 시작됐으면 `backing-stale-convert`.
+fn job_of(slot: &mut Option<ConvertJob>, id: u32) -> Result<&mut ConvertJob, String> {
+    match slot.as_mut() {
+        Some(job) if job.id() == id => Ok(job),
+        Some(_) => Err("backing-stale-convert: 다른 파일의 변환이 시작됐습니다".into()),
+        None => Err(no_convert()),
+    }
+}
+
+fn no_convert() -> String {
+    "진행 중인 음원 변환이 없습니다".into()
 }
 
 impl Backing {
@@ -238,37 +257,92 @@ impl Backing {
         self.ctl.lead_ms.load(Ordering::Relaxed)
     }
 
-    /// 올릴 파일 변환 시작(진행 중이던 변환은 버린다).
-    pub fn encode_begin(&self, channels: u32, total_frames: u64) -> Result<(), String> {
-        let mut slot = self.encode.lock();
-        *slot = None;
-        *slot = Some(EncodeJob::begin(channels, total_frames)?);
-        Ok(())
+    /// 변환 작업자를 정한다(앱: `ConvertWorker::current_exe()`). 다음 `convert_begin`부터.
+    pub fn set_convert_worker(&self, worker: ConvertWorker) {
+        *self.convert_worker.lock() = worker;
     }
 
-    /// PCM 조각(f32 LE 인터리브 2채널, 48 kHz, 조각당 10초까지). 받은 프레임 수를 돌려준다. 인코더가 실패하면 그 변환은 끝난다
-    /// (본문 모양·크기가 틀린 조각은 거부만 하고 변환은 이어 갈 수 있다). 조각 하나를 인코딩하는 동안(10초 조각 ≈ 0.2초)
-    /// 변환 락을 쥔다 — 취소·새 변환은 그만큼만 기다린다.
-    pub fn encode_push(&self, body: &[u8]) -> Result<u64, String> {
-        let mut slot = self.encode.lock();
-        let job = slot.as_ref().ok_or("진행 중인 음원 변환이 없습니다")?;
-        encode::check_chunk(body)?;
-        let r = job.push(body);
-        if r.is_err() {
+    /// 올릴 파일 변환 시작: 원본 `source_bytes`바이트(50 MB까지)를 받을 작업자를 띄우고 변환 번호를 돌려준다. 진행 중이던 변환은 버린다.
+    pub fn convert_begin(&self, source_bytes: u64) -> Result<u32, String> {
+        let mut slot = self.convert.lock();
+        *slot = None;
+        let id = self.convert_ids.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
+        let stall = self.convert_stall.lock().unwrap_or(convert::job::STALL_TIMEOUT);
+        *slot = Some(ConvertJob::begin(id, source_bytes, &self.convert_worker.lock(), stall)?);
+        Ok(id)
+    }
+
+    /// 원본 조각(4 MiB까지)을 넘기고 받은 바이트 수를 돌려준다. 빈 조각은 변환·번호와 상관없이 0이다(앱의 raw 확인용).
+    pub fn convert_push(&self, id: u32, body: &[u8]) -> Result<u64, String> {
+        convert::job::check_chunk(body)?;
+        if body.is_empty() {
+            return Ok(0);
+        }
+        job_of(&mut self.convert.lock(), id)?.push(body)
+    }
+
+    /// 다 받은 원본을 열어 모양(형식·채널·길이·품질 경고)을 알려 준다. 실패하면 그 변환은 끝난다. 작업자를 기다리는 동안
+    /// (최대 30초)은 변환 슬롯의 락을 놓는다 — 취소·새 변환·상태가 막히지 않는다(PR #306 재리뷰 M-2). 그사이 버려졌으면 `backing-cancelled`.
+    pub fn convert_open(&self, id: u32) -> Result<BackingConvertProbe, String> {
+        let wait = {
+            let mut slot = self.convert.lock();
+            match job_of(&mut slot, id)?.open() {
+                Ok(w) => w,
+                Err(e) => {
+                    *slot = None;
+                    return Err(e);
+                }
+            }
+        };
+        let probe = wait.wait();
+        let mut slot = self.convert.lock();
+        match slot.as_mut() {
+            Some(job) if job.id() == id => {
+                job.opened(&probe);
+                if probe.is_err() {
+                    *slot = None;
+                }
+                probe
+            }
+            _ => Err(convert::job::open_abandoned()),
+        }
+    }
+
+    /// 시험: 변환 정지 감시 시간(다음 `convert_begin`부터).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_convert_stall_timeout(&self, stall: std::time::Duration) {
+        *self.convert_stall.lock() = Some(stall);
+    }
+
+    /// 변환을 시작한다(`open` 뒤).
+    pub fn convert_start(&self, id: u32) -> Result<(), String> {
+        job_of(&mut self.convert.lock(), id)?.start()
+    }
+
+    pub fn convert_status(&self, id: u32) -> Result<BackingConvertStatus, String> {
+        Ok(job_of(&mut self.convert.lock(), id)?.status())
+    }
+
+    /// 끝난 변환의 Ogg Opus 바이트(실패했으면 그 에러). 아직 도는 중이면 `backing-convert-busy`.
+    pub fn convert_finish(&self, id: u32) -> Result<Vec<u8>, String> {
+        let mut slot = self.convert.lock();
+        job_of(&mut slot, id)?;
+        let job = slot.take().ok_or_else(no_convert)?;
+        match job.take_result() {
+            Ok(result) => result,
+            Err(job) => {
+                *slot = Some(job);
+                Err("backing-convert-busy: 아직 변환 중입니다".into())
+            }
+        }
+    }
+
+    /// 변환 취소. 번호가 지금 변환이 아니면(이미 새 변환이 시작됨) 아무것도 하지 않는다.
+    pub fn convert_cancel(&self, id: u32) {
+        let mut slot = self.convert.lock();
+        if slot.as_ref().is_some_and(|j| j.id() == id) {
             *slot = None;
         }
-        r
-    }
-
-    /// 변환을 끝내고 Ogg Opus 바이트를 받는다.
-    pub(crate) fn encode_finish(&self) -> Result<Vec<u8>, String> {
-        let job = self.encode.lock().take().ok_or("진행 중인 음원 변환이 없습니다")?;
-        job.finish()
-    }
-
-    /// 변환 취소(없으면 아무것도 하지 않는다).
-    pub fn encode_cancel(&self) {
-        *self.encode.lock() = None;
     }
 
     /// 이 엔진의 워커가 귀 시각 사상을 낼 끝과, 스레드가 읽을 칸.

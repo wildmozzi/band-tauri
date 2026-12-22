@@ -7,7 +7,7 @@
  * postMessage에서는 `Uint8Array`가 숫자 배열 JSON이 되어 raw 본문 커맨드가 `backing-raw-required`로 거부된다. 그래서
  * 1. 본문을 보내기 전에 **빈 본문**으로 raw가 통하는지 물어 본다(수십 MB를 숫자 배열로 풀어 보내고 나서야 아는 일을 피한다).
  * 2. 막혔으면 같은 커맨드에 `{ base64 }` JSON을 보낸다. 한 번 막히면 되돌아오지 않으므로 그 뒤로는 묻지 않는다.
- * 3. 묻고 보내는 사이에 막히면: 스템은 다시 보내면 되고(같은 스템은 바꿔 넣는다), PCM 조각은 이미 인코딩됐을 수 있어
+ * 3. 묻고 보내는 사이에 막히면: 스템은 다시 보내면 되고(같은 스템은 바꿔 넣는다), 원본 조각은 이미 붙었을 수 있어
  *    `RawIpcLostError`로 알려 부른 쪽이 변환을 처음부터 다시 한다(조각이 두 번 들어가지 않게).
  */
 import {
@@ -15,6 +15,8 @@ import {
   invoke,
   type BackingAction,
   type BackingControl,
+  type BackingConvertProbe,
+  type BackingConvertStatus,
   type BackingInfo,
   type BackingPlan,
   type BackingStemInfo,
@@ -59,7 +61,7 @@ type RawBody = Uint8Array | { base64: string }
 async function sendRaw<T>(bytes: Uint8Array, resend: boolean, call: (body: RawBody) => Promise<T>): Promise<T> {
   if (!rawBlocked) {
     // 빈 조각은 변환 중이어도 아무것도 바꾸지 않는다. 변환 중이 아니면 다른 오류가 나는데, raw가 통했다는 답으로는 충분하다
-    await invoke<unknown>('engine_backing_encode_push', new Uint8Array(0)).catch((err) => {
+    await invoke<unknown>('engine_backing_convert_push', new Uint8Array(0)).catch((err) => {
       rawBlocked = isRawRequired(err)
     })
   }
@@ -120,39 +122,57 @@ export function engineSetBackingGain(gain: number, muted: boolean, stems?: Parti
   return invoke<null>('engine_set_backing_gain', { gain, muted, stems: stems ?? null })
 }
 
-/** 올릴 파일 변환 시작: 48 kHz 2채널 PCM → Ogg Opus. `totalFrames`가 10분 30초를 넘으면 에러. 엔진이 꺼져 있어도 된다 */
-export function engineBackingEncodeBegin(totalFrames: number): Promise<null> {
-  return invoke<null>('engine_backing_encode_begin', { channels: 2, totalFrames })
-}
-
 /**
- * PCM 조각(f32 LE 인터리브 2채널, 조각당 10초 = 3,840,000바이트까지)을 raw 본문으로 넘긴다. 인코딩이 끝난 뒤 이 조각의 프레임 수를
- * 돌려준다. 보내는 도중 raw가 막히면 `RawIpcLostError` — 변환을 `begin`부터 다시 한다
+ * 올릴 파일 변환 시작: 원본 `sourceBytes`바이트(50 MB까지)를 받을 작업자를 띄우고 **변환 번호**를 돌려준다. 아래 커맨드는 모두
+ * 그 번호를 받는다 — 취소한 옛 업로드가 늦게 부른 커맨드가 새 변환을 건드리지 않는다(`backing-stale-convert`, 취소는 무시).
+ * 진행 중이던 변환은 버린다. 엔진이 꺼져 있어도 된다
  */
-export function engineBackingEncodePush(pcm: Uint8Array): Promise<{ frames: number }> {
-  return sendRaw(pcm, false, (body) => invoke<{ frames: number }>('engine_backing_encode_push', body))
+export function engineBackingConvertBegin(sourceBytes: number): Promise<number> {
+  return invoke<number>('engine_backing_convert_begin', { sourceBytes })
 }
 
-/** 변환 끝: Ogg Opus 파일 바이트. raw가 막힌 페이지에서는 숫자 배열로 온다 — `Uint8Array`가 둘 다 받는다 */
-export async function engineBackingEncodeFinish(): Promise<Uint8Array> {
-  return new Uint8Array(await invoke<ArrayBuffer | number[]>('engine_backing_encode_finish'))
+/** 원본 조각(4 MiB까지)을 raw 본문으로. 받은 바이트 수. 보내는 도중 raw가 막히면 `RawIpcLostError` — 변환을 `begin`부터 다시 한다 */
+export function engineBackingConvertPush(convertId: number, chunk: Uint8Array): Promise<{ received: number }> {
+  return sendRaw(chunk, false, (body) => invoke<{ received: number }>('engine_backing_convert_push', body, { headers: { convertId: String(convertId) } }))
 }
 
-/** 변환 취소 */
-export function engineBackingEncodeCancel(): Promise<null> {
-  return invoke<null>('engine_backing_encode_cancel')
+/** 다 받은 원본을 열어 모양·품질 경고. 실패하면(형식·채널·길이·변환기가 멈춤) 그 변환은 끝난다 */
+export function engineBackingConvertOpen(convertId: number): Promise<BackingConvertProbe> {
+  return invoke<BackingConvertProbe>('engine_backing_convert_open', { convertId })
+}
+
+/** 변환 시작(`open` 뒤) */
+export function engineBackingConvertStart(convertId: number): Promise<null> {
+  return invoke<null>('engine_backing_convert_start', { convertId })
+}
+
+export function engineBackingConvertStatus(convertId: number): Promise<BackingConvertStatus> {
+  return invoke<BackingConvertStatus>('engine_backing_convert_status', { convertId })
+}
+
+/** 끝난 변환의 Ogg Opus 바이트(실패면 그 에러). raw가 막힌 페이지에서는 숫자 배열로 온다 — `Uint8Array`가 둘 다 받는다 */
+export async function engineBackingConvertFinish(convertId: number): Promise<Uint8Array> {
+  return new Uint8Array(await invoke<ArrayBuffer | number[]>('engine_backing_convert_finish', { convertId }))
+}
+
+/** 변환 취소(그 번호가 지금 변환이 아니면 아무것도 하지 않는다) */
+export function engineBackingConvertCancel(convertId: number): Promise<null> {
+  return invoke<null>('engine_backing_convert_cancel', { convertId })
 }
 
 /** 올릴 파일 변환이 쓰는 조각(backingConvert) */
-export interface BackingEncoder {
-  encodeBegin(totalFrames: number): Promise<unknown>
-  encodePush(pcm: Uint8Array): Promise<{ frames: number }>
-  encodeFinish(): Promise<Uint8Array>
-  encodeCancel(): Promise<unknown>
+export interface BackingConverter {
+  convertBegin(sourceBytes: number): Promise<number>
+  convertPush(convertId: number, chunk: Uint8Array): Promise<{ received: number }>
+  convertOpen(convertId: number): Promise<BackingConvertProbe>
+  convertStart(convertId: number): Promise<unknown>
+  convertStatus(convertId: number): Promise<BackingConvertStatus>
+  convertFinish(convertId: number): Promise<Uint8Array>
+  convertCancel(convertId: number): Promise<unknown>
 }
 
 /** BackingSession이 쓰는 엔진 표면(시험에서 가짜로 바꾼다) */
-export interface BackingEngine extends BackingEncoder {
+export interface BackingEngine extends BackingConverter {
   begin(trackId: string, stems: BackingStemInfo[], durationFrames: number): Promise<unknown>
   loadStem(trackId: string, stem: BackingStemName, bytes: Uint8Array): Promise<unknown>
   commit(trackId: string): Promise<BackingInfo>
@@ -172,8 +192,11 @@ export const tauriBackingEngine: BackingEngine = {
   plan: enginePlanBackingTransport,
   setStems: engineSetBackingStems,
   setGain: engineSetBackingGain,
-  encodeBegin: engineBackingEncodeBegin,
-  encodePush: engineBackingEncodePush,
-  encodeFinish: engineBackingEncodeFinish,
-  encodeCancel: engineBackingEncodeCancel,
+  convertBegin: engineBackingConvertBegin,
+  convertPush: engineBackingConvertPush,
+  convertOpen: engineBackingConvertOpen,
+  convertStart: engineBackingConvertStart,
+  convertStatus: engineBackingConvertStatus,
+  convertFinish: engineBackingConvertFinish,
+  convertCancel: engineBackingConvertCancel,
 }

@@ -477,6 +477,32 @@ export interface BackingControl {
   startUs: number | null
 }
 
+/**
+ * 올릴 파일 변환의 품질 경고(`engine_backing_convert_open`): 고음이 줄어든 소리로 변환된다. `he-aac`(SBR — 코어만 푼다),
+ * `he-aac-v2`(+ PS — 모노), `low-rate`(24 kHz 이하 AAC — implicit HE-AAC일 수 있음)
+ */
+export type BackingConvertWarning = 'he-aac' | 'he-aac-v2' | 'low-rate'
+
+/** `engine_backing_convert_open` 결과: 연 파일의 모양. `sampleRate`·`channels`는 해독기가 내는 값(HE-AAC는 코어) */
+export interface BackingConvertProbe {
+  container: string
+  codec: string
+  sampleRate: number
+  channels: number
+  /** 머리로 어림한 길이(48 kHz 프레임). 없으면 null — 끝은 해독이 정한다 */
+  durationFrames: number | null
+  warning: BackingConvertWarning | null
+}
+
+/** `engine_backing_convert_status` 결과. `finished`면 성공이든 실패든 `engine_backing_convert_finish`가 결과나 에러를 준다 */
+export interface BackingConvertStatus {
+  state: 'receiving' | 'ready' | 'running' | 'finished'
+  /** 0..1(받는 중이면 받은 비율, 변환 중이면 해독한 비율) */
+  progress: number
+  /** 지금까지 인코딩한 48 kHz 프레임 */
+  frames: number
+}
+
 /** `engine_backing_commit` 결과 */
 export interface BackingInfo {
   trackId: string

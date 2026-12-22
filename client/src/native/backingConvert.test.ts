@@ -1,106 +1,104 @@
 import { describe, expect, it, vi } from 'vitest'
-import { CHUNK_FRAMES, convertFile, downmixChunk, MAX_CHANNEL_SECONDS, MAX_SOURCE_BYTES, type AudioReader } from './backingConvert'
-import { RawIpcLostError } from './backingEngine'
+import { convertFile, DECLINED, MAX_SOURCE_BYTES, SOURCE_CHUNK_BYTES } from './backingConvert'
+import { RawIpcLostError, type BackingConverter } from './backingEngine'
+import type { BackingConvertProbe, BackingConvertStatus } from './engineApi'
 
-const audio = (channels: number, length: number) =>
-  ({ numberOfChannels: channels, length, getChannelData: () => new Float32Array(Math.min(length, CHUNK_FRAMES * 3)).fill(0.25) }) as unknown as AudioBuffer
+const PROBE: BackingConvertProbe = { container: 'mp3', codec: 'mp3', sampleRate: 44_100, channels: 2, durationFrames: 480_000, warning: null }
 
-function setup(seconds: number, decoded: AudioBuffer | Error = audio(2, 1000), channels: number | null = null) {
-  const reader = {
-    duration: vi.fn<AudioReader['duration']>(async () => seconds),
-    channels: vi.fn<AudioReader['channels']>(async () => channels),
-    decode: vi.fn<AudioReader['decode']>(async () => {
-      if (decoded instanceof Error) throw decoded
-      return decoded
+function setup(opts: { probe?: Partial<BackingConvertProbe>; statuses?: BackingConvertStatus['state'][]; finish?: () => Promise<Uint8Array> } = {}) {
+  const log: string[] = []
+  const states = [...(opts.statuses ?? ['running', 'running', 'finished'])]
+  let progress = 0
+  const engine = {
+    convertBegin: vi.fn(async (n: number) => {
+      log.push(`begin ${n}`)
+      return 7
     }),
-  }
-  const encoder = {
-    encodeBegin: vi.fn<(totalFrames: number) => Promise<null>>(async () => null),
-    encodePush: vi.fn(async (pcm: Uint8Array) => ({ frames: pcm.length / 8 })),
-    encodeFinish: vi.fn(async () => new Uint8Array([1])),
-    encodeCancel: vi.fn(async () => null),
-  }
-  return { reader, encoder, run: (file: Blob = new Blob(['x']), signal?: AbortSignal) => convertFile(file, encoder, { reader, signal }) }
+    convertPush: vi.fn(async (id: number, c: Uint8Array) => {
+      log.push(`push ${id} ${c.length}`)
+      return { received: c.length }
+    }),
+    convertOpen: vi.fn(async () => {
+      log.push('open')
+      return { ...PROBE, ...opts.probe }
+    }),
+    convertStart: vi.fn(async (id: number) => log.push(`start ${id}`)),
+    convertStatus: vi.fn(async (): Promise<BackingConvertStatus> => {
+      progress += 0.4
+      return { state: states.shift() ?? 'finished', progress: Math.min(1, progress), frames: 0 }
+    }),
+    convertFinish: vi.fn(opts.finish ?? (async () => new Uint8Array([79, 103, 103, 83]))),
+    convertCancel: vi.fn(async (id: number) => log.push(`cancel ${id}`)),
+  } satisfies BackingConverter
+  const sleep = vi.fn(async () => {})
+  return { engine, log, sleep }
 }
 
-describe('convertFile — 디코드하기 전에 거른다', () => {
-  it.each([
-    ['NaN(시간 초과 포함)', NaN, 'backing-unsupported-format'],
-    ['Infinity', Infinity, 'backing-unsupported-format'],
-    ['0', 0, 'backing-unsupported-format'],
-    ['10분 30초 초과', 630.1, 'backing-too-long'],
-  ])('길이 %s', async (_name, seconds, code) => {
-    const t = setup(seconds)
-    await expect(t.run()).rejects.toMatchObject({ code })
-    expect(t.reader.decode).not.toHaveBeenCalled()
+describe('convertFile — 엔진 스트리밍 변환', () => {
+  it('조각으로 넘기고 열고 시작해 끝날 때까지 진행률을 낸 뒤 결과를 받는다', async () => {
+    const t = setup()
+    const file = new Blob([new Uint8Array(SOURCE_CHUNK_BYTES * 2 + 5)])
+    const progress: number[] = []
+    const out = await convertFile(file, t.engine, { sleep: t.sleep, onProgress: (p) => progress.push(p) })
+    expect(out).toEqual(new Uint8Array([79, 103, 103, 83]))
+    expect(t.log).toEqual([`begin ${file.size}`, `push 7 ${SOURCE_CHUNK_BYTES}`, `push 7 ${SOURCE_CHUNK_BYTES}`, 'push 7 5', 'open', 'start 7'])
+    expect(t.engine.convertFinish).toHaveBeenCalledWith(7)
+    expect(progress[progress.length - 1]).toBe(1)
+    expect([...progress].sort((a, b) => a - b)).toEqual(progress)
   })
 
-  it('채널이 많고 긴 파일(5.1 3분 30초 초과)은 디코드하지 않는다', async () => {
-    const t = setup(MAX_CHANNEL_SECONDS / 6 + 1, audio(6, 100), 6)
-    await expect(t.run()).rejects.toMatchObject({ code: 'backing-too-many-channels' })
-    expect(t.reader.decode).not.toHaveBeenCalled()
-    for (const [seconds, channels] of [[MAX_CHANNEL_SECONDS / 6, 6], [600, 2], [600, null]] as const) {
-      const ok = setup(seconds, audio(2, 100), channels)
-      await expect(ok.run()).resolves.toEqual(new Uint8Array([1]))
-    }
+  it('크기 상한·빈 파일은 엔진에 넘기지 않는다', async () => {
+    const t = setup()
+    await expect(convertFile({ size: MAX_SOURCE_BYTES + 1 } as Blob, t.engine)).rejects.toMatchObject({ code: 'backing-file-too-large' })
+    await expect(convertFile(new Blob([]), t.engine)).rejects.toMatchObject({ code: 'backing-file-unreadable' })
+    expect(t.engine.convertBegin).not.toHaveBeenCalled()
   })
 
-  it('50 MB 초과는 길이도 보지 않는다', async () => {
-    const t = setup(10)
-    await expect(t.run({ size: MAX_SOURCE_BYTES + 1 } as Blob)).rejects.toMatchObject({ code: 'backing-file-too-large' })
-    expect(t.reader.duration).not.toHaveBeenCalled()
-  })
-})
+  it('품질 경고가 있으면 묻고, 예면 이어 가고 아니면 시작하지 않고 취소한다', async () => {
+    const yes = setup({ probe: { warning: 'he-aac-v2' } })
+    const confirmReduced = vi.fn(async () => true)
+    await convertFile(new Blob(['x']), yes.engine, { sleep: yes.sleep, confirmReduced })
+    expect(confirmReduced).toHaveBeenCalledWith('he-aac-v2')
+    expect(yes.log).toContain('start 7')
 
-describe('convertFile — 디코드한 뒤', () => {
-  it('머리의 길이가 틀렸으면 디코드한 길이로 거부한다', async () => {
-    const t = setup(60, audio(2, 630 * 48_000 + 1))
-    await expect(t.run()).rejects.toMatchObject({ code: 'backing-too-long' })
-    expect(t.encoder.encodeBegin).not.toHaveBeenCalled()
-  })
-
-  it('열지 못하는 파일과 받지 않는 채널 수', async () => {
-    await expect(setup(60, new Error('decode')).run()).rejects.toMatchObject({ code: 'backing-file-unreadable' })
-    for (const ch of [3, 5, 8]) await expect(setup(60, audio(ch, 100)).run()).rejects.toMatchObject({ code: 'backing-unsupported-format' })
+    const no = setup({ probe: { warning: 'he-aac' } })
+    await expect(convertFile(new Blob(['x']), no.engine, { sleep: no.sleep, confirmReduced: async () => false })).rejects.toMatchObject({ code: DECLINED })
+    expect(no.log).not.toContain('start 7')
+    expect(no.log[no.log.length - 1]).toBe('cancel 7')
+    // 물을 수단이 없으면 올리지 않는다
+    const none = setup({ probe: { warning: 'low-rate' } })
+    await expect(convertFile(new Blob(['x']), none.engine, { sleep: none.sleep })).rejects.toMatchObject({ code: DECLINED })
   })
 
-  it('10초 조각으로 차례로 보내고 늘 2채널이다', async () => {
-    const t = setup(25, audio(1, CHUNK_FRAMES * 2 + 100))
-    await expect(t.run()).resolves.toEqual(new Uint8Array([1]))
-    expect(t.encoder.encodeBegin).toHaveBeenCalledWith(CHUNK_FRAMES * 2 + 100)
-    expect(t.encoder.encodePush.mock.calls.map(([pcm]) => pcm.length)).toEqual([CHUNK_FRAMES * 8, CHUNK_FRAMES * 8, 800])
+  it('엔진이 거부하거나 변환이 실패하면 취소하고 그 에러를 낸다', async () => {
+    const t = setup()
+    t.engine.convertOpen.mockRejectedValueOnce('backing-unsupported-channels: AAC 6채널')
+    await expect(convertFile(new Blob(['x']), t.engine, { sleep: t.sleep })).rejects.toBe('backing-unsupported-channels: AAC 6채널')
+    expect(t.log[t.log.length - 1]).toBe('cancel 7')
+    const f = setup({ finish: async () => Promise.reject('backing-too-long: 10분 30초를 넘습니다') })
+    await expect(convertFile(new Blob(['x']), f.engine, { sleep: f.sleep })).rejects.toBe('backing-too-long: 10분 30초를 넘습니다')
   })
 
-  it('취소하면 엔진 변환도 버린다', async () => {
-    const t = setup(25, audio(2, CHUNK_FRAMES * 2))
+  it('취소하면 엔진 변환을 버린다', async () => {
+    const t = setup({ statuses: ['running', 'running', 'running', 'finished'] })
     const abort = new AbortController()
-    t.encoder.encodePush.mockImplementation(async () => {
-      abort.abort()
-      return { frames: 1 }
-    })
-    await expect(t.run(undefined, abort.signal)).rejects.toMatchObject({ name: 'AbortError' })
-    expect(t.encoder.encodePush).toHaveBeenCalledTimes(1)
-    expect(t.encoder.encodeCancel).toHaveBeenCalled()
+    t.sleep.mockImplementation(async () => abort.abort())
+    await expect(convertFile(new Blob(['x']), t.engine, { sleep: t.sleep, signal: abort.signal })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(t.log[t.log.length - 1]).toBe('cancel 7')
+    expect(t.engine.convertFinish).not.toHaveBeenCalled()
   })
 
-  it('보내는 도중 raw IPC가 막히면 처음부터 한 번 다시 한다', async () => {
-    const t = setup(25, audio(2, CHUNK_FRAMES * 2))
-    t.encoder.encodePush.mockResolvedValueOnce({ frames: 1 }).mockRejectedValueOnce(new RawIpcLostError())
-    await expect(t.run()).resolves.toEqual(new Uint8Array([1]))
-    expect(t.encoder.encodeBegin).toHaveBeenCalledTimes(2)
-    expect(t.encoder.encodePush).toHaveBeenCalledTimes(4)
+  it('보내다 실패해도 그 번호의 변환만 버린다', async () => {
+    const t = setup()
+    t.engine.convertPush.mockRejectedValueOnce('backing-invalid: x')
+    await expect(convertFile(new Blob(['abc']), t.engine, { sleep: t.sleep })).rejects.toBe('backing-invalid: x')
+    expect(t.engine.convertCancel).toHaveBeenCalledWith(7)
   })
-})
 
-describe('downmixChunk', () => {
-  const mix = (levels: number[]) => [...downmixChunk(levels.map((v) => new Float32Array([9, v])), 1, 1)].map((v) => Math.round(v * 1e4) / 1e4)
-  it.each([
-    ['모노', [0.5], [0.5, 0.5]],
-    ['스테레오', [0.5, 0.25], [0.5, 0.25]],
-    ['4채널', [0.5, 0.25, 0.1, 0.05], [0.3, 0.15]],
-    ['5.1(LFE 버림)', [0.1, 0.2, 0.1, 0.9, 0.2, 0.3], [0.3121, 0.4828]],
-    ['±1로 자른다', [1, -1, 1, 0, 1, -1], [1, -1]],
-  ])('%s', (_name, levels, want) => {
-    expect(mix(levels)).toEqual(want)
+  it('보내는 도중 raw IPC가 막히면 처음부터 한 번 다시 보낸다', async () => {
+    const t = setup()
+    t.engine.convertPush.mockRejectedValueOnce(new RawIpcLostError())
+    await convertFile(new Blob(['abc']), t.engine, { sleep: t.sleep })
+    expect(t.log.filter((l) => l.startsWith('begin'))).toHaveLength(2)
   })
 })

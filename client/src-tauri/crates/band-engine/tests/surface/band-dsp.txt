@@ -7,7 +7,9 @@ backing/decoder.rs	method	seek
 backing/decoder.rs	struct	StemDecoder
 backing/encoder.rs	method	finish
 backing/encoder.rs	method	new
+backing/encoder.rs	method	open
 backing/encoder.rs	method	push
+backing/encoder.rs	method	pushed
 backing/encoder.rs	struct	OggOpusEncoder
 backing/index.rs	const	MAX_TRACK_FRAMES
 backing/index.rs	enum	OggError

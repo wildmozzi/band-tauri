@@ -255,7 +255,6 @@ pub(crate) struct OggOpusWriter {
     serial: u32,
     seq: u32,
     pre_skip: u16,
-    total_frames: u64,
     /// 지금까지 넣은 패킷들의 샘플 수 합.
     cum: u64,
     lacing: Vec<u8>,
@@ -268,8 +267,8 @@ pub(crate) struct OggOpusWriter {
 pub(crate) const PACKETS_PER_PAGE: usize = 10;
 
 impl OggOpusWriter {
-    /// `total_frames` = 곡의 실제 샘플 수(48 kHz). `capacity`는 결과 바이트 수 어림(미리 잡는다).
-    pub(crate) fn new(channels: u8, pre_skip: u16, total_frames: u64, serial: u32, capacity: usize) -> Self {
+    /// `capacity`는 결과 바이트 수 어림(미리 잡는다). 곡의 실제 샘플 수는 `finish`에 준다.
+    pub(crate) fn new(channels: u8, pre_skip: u16, serial: u32, capacity: usize) -> Self {
         let mut out = Vec::with_capacity(capacity);
         let mut head = Vec::with_capacity(19);
         head.extend_from_slice(b"OpusHead");
@@ -291,7 +290,6 @@ impl OggOpusWriter {
             serial,
             seq: 2,
             pre_skip,
-            total_frames,
             cum: 0,
             lacing: Vec::with_capacity(255),
             body: Vec::with_capacity(PACKETS_PER_PAGE * 1500),
@@ -333,12 +331,12 @@ impl OggOpusWriter {
         self.page_samples = 0;
     }
 
-    /// 마지막 페이지를 쓰고 파일 바이트를 돌려준다. 길이가 0이거나(검사기도 길이 0을 거부한다), 넣은 패킷이
-    /// pre-skip + `total_frames`를 덮지 못하거나, 잘라낼 양이
+    /// 마지막 페이지를 쓰고 파일 바이트를 돌려준다. `total_frames` = 곡의 실제 샘플 수(48 kHz). 길이가 0이거나(검사기도
+    /// 길이 0을 거부한다), 넣은 패킷이 pre-skip + `total_frames`를 덮지 못하거나, 잘라낼 양이
     /// 마지막 페이지의 패킷 길이 합 이상이면(패킷을 너무 많이 넣음) 거부한다.
-    pub(crate) fn finish(mut self) -> Result<Vec<u8>, &'static str> {
-        let end = self.pre_skip as u64 + self.total_frames;
-        if self.total_frames == 0 || self.cum < end {
+    pub(crate) fn finish(mut self, total_frames: u64) -> Result<Vec<u8>, &'static str> {
+        let end = self.pre_skip as u64 + total_frames;
+        if total_frames == 0 || self.cum < end {
             return Err("패킷이 곡 길이를 덮지 못함");
         }
         if self.cum - end >= self.page_samples {

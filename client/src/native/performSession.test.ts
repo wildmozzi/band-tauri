@@ -1363,7 +1363,7 @@ describe('PerformSession 음원 함께 재생 연결 (P2-38)', () => {
     engine.backing = {
       begin: note('begin'), loadStem: note('load'), commit: vi.fn(async (trackId) => ({ trackId, stems: ['mix'], durationFrames: 100, memoryBytes: 1 })),
       unload: note('unload'), setTransport: note('transport'), plan: note('plan'), setStems: note('stems'), setGain: note('gain'),
-      encodeBegin: note('eb'), encodePush: note('ep'), encodeFinish: note('ef'), encodeCancel: note('ec'),
+      convertBegin: note('cb'), convertPush: note('cp'), convertOpen: note('co'), convertStart: note('cs'), convertStatus: note('ct'), convertFinish: note('cf'), convertCancel: note('cc'),
     }
     const sent: SignalOut[] = []
     let room: string | null = 'room'

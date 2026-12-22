@@ -941,11 +941,11 @@ fn writer_output_passes_check_and_reads_back() {
     let mut rng = Lcg(42);
     let packets: Vec<Vec<u8>> = (0..37).map(|_| fake_sized(&mut rng, 1, 700)).collect();
     let frames = 37 * 960 - 500 - 312;
-    let mut w = OggOpusWriter::new(2, 312, frames, 5, 0);
+    let mut w = OggOpusWriter::new(2, 312, 5, 0);
     for p in &packets {
         w.push_packet(p).unwrap();
     }
-    let data = w.finish().unwrap();
+    let data = w.finish(frames).unwrap();
     let stem = parse(&data).unwrap();
     assert_eq!((stem.frames(), stem.channels(), stem.pre_skip(), stem.gain_q8()), (frames, 2, 312, 0));
     assert_eq!(stem.entries().len(), 4, "패킷 37개 = 10 + 10 + 10 + 7");
@@ -955,23 +955,23 @@ fn writer_output_passes_check_and_reads_back() {
     assert!(stem.memory_bytes() >= data.len());
 
     // 거부: TOC가 틀린 패킷, 길이를 덮지 못함, 패킷이 너무 많음
-    let mut w = OggOpusWriter::new(2, 312, 960, 5, 0);
+    let mut w = OggOpusWriter::new(2, 312, 5, 0);
     assert!(w.push_packet(&[]).is_err());
     assert!(w.push_packet(&[0xFF, 0]).is_err());
     assert!(w.push_packet(&[0xFC; 1277]).is_err(), "바이트 한도를 넘는 패킷");
     assert!(w.push_packet(&[0x78, 1, 2]).is_err() && w.push_packet(&[0x48, 1, 2]).is_err(), "CELT 전용이 아닌 패킷");
-    assert!(OggOpusWriter::new(2, 0, 0, 5, 0).finish().is_err(), "길이 0");
+    assert!(OggOpusWriter::new(2, 0, 5, 0).finish(0).is_err(), "길이 0");
     w.push_packet(&packets[0]).unwrap();
-    assert!(w.finish().is_err(), "960 + 312 > 960");
-    let mut w = OggOpusWriter::new(2, 0, 960, 5, 0);
+    assert!(w.finish(960).is_err(), "960 + 312 > 960");
+    let mut w = OggOpusWriter::new(2, 0, 5, 0);
     w.push_packet(&packets[0]).unwrap();
     w.push_packet(&packets[1]).unwrap();
-    assert!(parse(&w.finish().unwrap()).is_ok(), "한 쪽 안에서는 끝 자르기가 패킷 하나를 넘어도 된다(쪽 합보다 작다)");
-    let mut w = OggOpusWriter::new(2, 0, 960, 5, 0);
+    assert!(parse(&w.finish(960).unwrap()).is_ok(), "한 쪽 안에서는 끝 자르기가 패킷 하나를 넘어도 된다(쪽 합보다 작다)");
+    let mut w = OggOpusWriter::new(2, 0, 5, 0);
     for p in &packets[..11] {
         w.push_packet(p).unwrap();
     }
-    assert!(w.finish().is_err(), "마지막 쪽(패킷 1개)을 통째로 잘라야 하는 길이");
+    assert!(w.finish(960).is_err(), "마지막 쪽(패킷 1개)을 통째로 잘라야 하는 길이");
 }
 
 // ───────────────────────── 디코드·seek ─────────────────────────
@@ -1041,6 +1041,25 @@ fn encoder_output_decodes_in_place() {
     e.push(&[0.0; 18]).unwrap();
     assert!(e.finish().is_err());
     assert!(OggOpusEncoder::new(0, SERIAL).is_err());
+}
+
+/// 길이를 모르는 인코딩(`open`, 엔진 스트리밍 변환 C1b): 넣은 만큼이 곡 길이가 되고, 결과는 길이를 알린 인코딩과 같은 바이트다.
+#[test]
+fn open_encoder_ends_at_pushed_length() {
+    let frames = 30_001usize;
+    let pcm = music(frames);
+    let mut e = OggOpusEncoder::open(1_000_000, 0, SERIAL).unwrap();
+    for c in pcm.chunks(2 * 7_000) {
+        e.push(c).unwrap();
+    }
+    assert_eq!(e.pushed(), frames as u64);
+    let data = e.finish().unwrap();
+    assert_eq!(parse(&data).unwrap().frames(), frames as u64);
+    assert_eq!(data, encode(&pcm), "길이를 알린 인코딩과 같다");
+    // 상한을 넘으면 거부, 아무것도 넣지 않고 끝내면 거부
+    let mut e = OggOpusEncoder::open(10, 0, SERIAL).unwrap();
+    assert!(e.push(&[0.0; 22]).is_err());
+    assert!(OggOpusEncoder::open(10, 0, SERIAL).unwrap().finish().is_err());
 }
 
 /// 말소리 비슷한 신호(2채널 인터리브): 낮은 기본 주파수의 배음열에 느린 포먼트 변화, 음절 사이 쉼, 작은 음량.
