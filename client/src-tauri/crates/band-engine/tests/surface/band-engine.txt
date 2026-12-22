@@ -305,6 +305,7 @@ engine/mod.rs	method	local_port
 engine/mod.rs	method	loopback_job
 engine/mod.rs	method	now_us
 engine/mod.rs	method	plan_backing_transport
+engine/mod.rs	method	record_set_track_names
 engine/mod.rs	method	record_start
 engine/mod.rs	method	recorder
 engine/mod.rs	method	relay_addr_for_host
@@ -613,8 +614,6 @@ manager.rs	method	measure_echo
 manager.rs	method	measure_loopback
 manager.rs	method	new
 manager.rs	method	plan_backing_transport
-manager.rs	method	record_set_track_names
-manager.rs	method	record_start
 manager.rs	method	record_stop
 manager.rs	method	set_backing_gain
 manager.rs	method	set_backing_stems

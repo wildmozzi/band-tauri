@@ -12,7 +12,7 @@ use ringbuf::traits::Consumer;
 use ringbuf::HeapCons;
 
 use super::marks::{MarkEvent, MarkKind, MarkSink, MARK_CAP};
-use super::rt_ring::{alloc_rings, InFlight, InFlightGuard, RecBlock, RecordPortCtl, RecordRt, RecordRtShared};
+use super::rt_ring::{alloc_rings, RecBlock, RecordPortCtl, RecordRt, RecordRtShared};
 use super::sidecar::{default_session_name, public_track, sanitize_name, unique_dir, MarkerTrack, MarkersFile, RecordMarker, RecordOptions, RecordStats, RecordSummary, RecordTrack, TrackKind};
 use crate::diag::mask::pseudonymize;
 use band_dsp::config::{LOCAL_SOURCE, MAX_SOURCES};
@@ -28,6 +28,24 @@ const MARK_TRACK_CAP: usize = 10_000;
 
 /// 쓰기 스레드가 한 바퀴에 쓰는 밀린 구간(초, `Writer::fill_pending`).
 const FILL_SECONDS_PER_PASS: u64 = 10;
+
+/// 정지 중(락 밖에서 마무리 중)인 녹음 수. 엔진 정지·앱 종료가 그 마무리를 기다린다(PR #47 L4).
+#[derive(Debug, Default)]
+pub(super) struct InFlight {
+    pub(super) n: Mutex<u32>,
+    pub(super) cv: parking_lot::Condvar,
+}
+
+/// [`StopJob`]이 끝나면(성공·실패·패닉 모두) 줄인다.
+pub(super) struct InFlightGuard(pub(super) Arc<InFlight>);
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        let mut n = self.0.n.lock();
+        *n = n.saturating_sub(1);
+        self.0.cv.notify_all();
+    }
+}
 
 /// 합치는 중인 구간 하나(절대 타임라인 위치).
 #[derive(Debug, Clone, Copy)]

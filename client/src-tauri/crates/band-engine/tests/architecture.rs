@@ -2428,7 +2428,7 @@ const RT_CODE: &[(&str, RtPick, &[&str])] = &[
     // 포맷 협상(열기)이 대부분이라 RT 함수만 고른다: 24비트 변환과 루프의 `on_error`가 부르는 `classify`(#154 리뷰 M-2).
     ("engine/wasapi/format.rs", RtPick::Only(&["i24_to_f32", "f32_to_i24", "classify"]), &[]),
     // 녹음 탭의 RT 끝점(`rt.rs`가 `rec.poll()`·`rec.active()` → `RecordRt::{begin, source, finish}`을 부른다). 나머지(`RecordPortCtl`의
-    // `attach`·`reclaim`, 링 할당 `alloc_rings`, `InFlightGuard::drop`의 락)는 제어 평면·쓰기 스레드다(#162 리뷰 L-1 후속에서 찾음).
+    // `attach`·`reclaim`, 링 할당 `alloc_rings`)는 제어 평면·쓰기 스레드다(#162 리뷰 L-1 후속에서 찾음; `InFlight`는 #309 L6에서 `writer.rs`로 옮김).
     ("engine/record/rt_ring.rs", RtPick::Only(&["poll", "active", "begin", "source", "finish"]), &[]),
     // `band-dsp`에서 RT 본문(위 파일들)이 부르는 함수(#161 리뷰 L-2, ⑩-3). 경로가 `crates/`로 시작하면 워크스페이스 루트 기준이다.
     // 출력 콜백의 소프트 클립(`rt.rs` `OutputRt::process`), 레벨·게인 원자값(`rt.rs`·`click.rs`), 콜백 실행시간 기록

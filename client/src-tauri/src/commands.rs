@@ -10,6 +10,10 @@
 //! `engine_subscribe_mix`는 JSON이 아닌 raw 바이트(`InvokeResponseBody::Raw`, f32 LE 인터리브)로 보낸다.
 //! 음원 커맨드(P2-38) 가운데 `engine_backing_load_stem`·`engine_backing_convert_push`는 raw 요청 본문을 받고(JSON·base64 없음),
 //! `engine_backing_convert_finish`는 raw 응답으로 돌려준다. 음원 커맨드는 모두 `blocking` 안에서 돈다(저장소 락·파일 색인·변환).
+//!
+//! **엔진에 닿는 길(L5, #309)**: 커맨드는 둘 중 하나로 엔진을 부른다. 슬롯 락 범위나 수명 논리(락 밖 마무리·join·시작/정지 경합·
+//! 세대)가 있으면 `EngineManager` 메서드(`record_stop`·`stats`·`start`·`stop` 등), 실행 중인 엔진 하나에 그대로 넘기기만 하면
+//! `m.with_engine(|e| e.x(..))`. 관리자에 "그냥 넘기기" 메서드를 새로 만들지 않는다(`record_start`·`record_set_track_names`가 그렇게 정리됐다).
 
 use std::sync::Arc;
 
@@ -629,7 +633,7 @@ pub async fn engine_record_start(
     let dirs = dirs.inner().clone();
     blocking(move || {
         let dir = current_record_dir(&app, &dirs)?;
-        m.record_start(options.unwrap_or_default(), &dir)
+        m.with_engine(|e| e.record_start(options.unwrap_or_default(), &dir))
     })
     .await
 }
@@ -641,7 +645,7 @@ pub async fn engine_record_set_track_names(
     track_names: std::collections::HashMap<String, String>,
 ) -> Result<(), String> {
     let m = state.0.clone();
-    blocking(move || m.record_set_track_names(track_names)).await
+    blocking(move || m.with_engine(|e| e.record_set_track_names(track_names))).await
 }
 
 /// 녹음 정지. 파일을 마무리하고 요약(세션 폴더의 `session.json`과 같은 내용)을 돌려준다.
@@ -670,7 +674,7 @@ mod tests {
         assert!(m.controls().monitor_enabled.load(Ordering::Relaxed), "테스트 모드는 모니터를 켠다");
         let dir = std::env::temp_dir().join(format!("band-app-reload-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
-        let st = m.record_start(RecordOptions::default(), &dir).unwrap();
+        let st = m.with_engine(|e| e.record_start(RecordOptions::default(), &dir)).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(200));
 
         assert!(state.stop_orphaned(state.reload_generation()), "실행 중이던 엔진을 정지했다");
