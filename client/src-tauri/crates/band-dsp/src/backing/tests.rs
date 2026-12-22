@@ -104,6 +104,25 @@ fn head_packet(channels: u8, pre_skip: u16, gain_q8: i16) -> Vec<u8> {
     h
 }
 
+/// `OpusHead::parse`(#309 L4): 저장 검사기와 파일 변환이 함께 쓰는 엄격한 규칙.
+#[test]
+fn opus_head_parse_is_strict() {
+    use super::ogg::OpusHead;
+    assert_eq!(OpusHead::parse(&head_packet(2, 312, 0)), Ok(OpusHead { channels: 2, pre_skip: 312, gain_q8: 0 }));
+    assert_eq!(OpusHead::parse(&head_packet(1, 0, MAX_GAIN_Q8)).map(|h| h.gain_q8), Ok(MAX_GAIN_Q8));
+    let mut v2 = head_packet(2, 312, 0);
+    v2[8] = 2;
+    assert_eq!(OpusHead::parse(&v2), Err(OggError::OpusHead), "버전 1만");
+    assert_eq!(OpusHead::parse(&head_packet(2, 0, 0)[..18]), Err(OggError::OpusHead), "19바이트 미만");
+    assert_eq!(OpusHead::parse(b"OpusTags___________"), Err(OggError::OpusHead));
+    assert_eq!(OpusHead::parse(&head_packet(3, 0, 0)), Err(OggError::Channels));
+    let mut fam1 = head_packet(2, 0, 0);
+    fam1[18] = 1;
+    assert_eq!(OpusHead::parse(&fam1), Err(OggError::Mapping));
+    assert_eq!(OpusHead::parse(&head_packet(2, 0, MAX_GAIN_Q8 + 1)), Err(OggError::Gain));
+    assert_eq!(OpusHead::parse(&head_packet(2, 0, -MAX_GAIN_Q8 - 1)), Err(OggError::Gain));
+}
+
 fn tags_packet() -> Vec<u8> {
     let mut t = b"OpusTags".to_vec();
     t.extend_from_slice(&4u32.to_le_bytes());
