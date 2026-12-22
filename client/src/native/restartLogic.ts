@@ -4,6 +4,7 @@
  *
  * 상태는 주인별로 하나씩이다(하위 객체는 세션의 필드를 만지지 않는다 — docs/frontend-architecture.md 3절):
  * - `RestartState` — 세션(`PerformSession`)의 것. 재시작이 "남겨 둔 일" 둘: 새 엔진에서 다시 켤 방장 메트로놈, 서버에 아직 못 알린 연주 중단.
+ *   방장 메트로놈 쪽(`enterRestart`·`forgetHostedMetronome`)은 세션의 하위 객체 `PerformMetronome`이 host로 받아 바꾼다(performMetronome.ts).
  * - `DeviceRestartRun` — `DeviceRecovery`의 것. 장치 재시작 한 번(사유 + 마지막 시작 실패 사유). 있으면 재시작 중이고,
  *   "내 재시작이 아직 그 재시작인가"는 객체가 같은지로 본다(세대 번호를 따로 두지 않는다).
  *
