@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Icon, IconButton, Notice, UiButton } from '../../../../shared/ui/kit'
 import { cx } from '../../../../shared/ui/cx'
 import { useBackingControls } from '../../hooks/useBackingControls'
-import { BACKING_HEADPHONE_HINT } from './backingModel'
+import { BACKING_HEADPHONE_HINT } from '../../backingModel'
 import { BackingPanel } from './BackingPanel'
 import { BackingPicker } from './BackingPicker'
 import styles from './BackingSection.module.css'
@@ -47,24 +47,29 @@ export function BackingSection() {
             onClick={() => setExpanded(!expanded)}
           />
         </div>
-      ) : b.adding ? (
-        <div className={styles.line}>
+      ) : (
+        !b.adding && (
+          <UiButton size="sm" className={styles.pick} icon={<Icon name="plus" size={16} />} onClick={openPicker}>
+            음원 고르기
+          </UiButton>
+        )
+      )}
+      {/* 넣는 중인 곡: 곡이 걸려 있어도(바꾸는 중) 대화상자를 닫은 뒤의 진행·품질 확인이 여기 보인다 */}
+      {b.adding && (
+        <div className={styles.line} data-testid="backing-adding">
           <span className={styles.summary}>
             <span className={styles.title} title={b.adding.name}>
+              {b.track ? '바꿀 곡: ' : ''}
               {b.adding.name ?? '음원'}
             </span>
             <span className={styles.time} role="status">
               {b.adding.label}
             </span>
           </span>
-          <UiButton size="sm" variant="ghost" onClick={b.adding.phase === 'confirming' ? openPicker : b.cancelAdding}>
+          <UiButton size="sm" variant={b.adding.phase === 'confirming' ? 'accent' : 'ghost'} onClick={b.adding.phase === 'confirming' ? openPicker : b.cancelAdding}>
             {b.adding.phase === 'confirming' ? '확인' : '취소'}
           </UiButton>
         </div>
-      ) : (
-        <UiButton size="sm" className={styles.pick} icon={<Icon name="plus" size={16} />} onClick={openPicker}>
-          음원 고르기
-        </UiButton>
       )}
 
       {b.notice && (

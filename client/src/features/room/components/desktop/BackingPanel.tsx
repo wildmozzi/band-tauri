@@ -1,7 +1,7 @@
 import { IconButton, Slider, UiButton } from '../../../../shared/ui/kit'
 import { cx } from '../../../../shared/ui/cx'
 import type { BackingControls } from '../../hooks/useBackingControls'
-import { BACKING_HEADPHONE_HINT } from './backingModel'
+import { BACKING_HEADPHONE_HINT } from '../../backingModel'
 import { BackingTracks } from './BackingTracks'
 import styles from './BackingSection.module.css'
 

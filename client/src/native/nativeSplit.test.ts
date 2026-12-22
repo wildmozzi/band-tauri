@@ -33,7 +33,7 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   engineErrors: ['native/backingEngine.ts'],
   backingConvert: ['native/backingSession.ts'],
   backingPrefs: ['native/backingSession.ts'],
-  backingLogic: ['native/backingSession.ts', 'native/backingConvert.ts', 'native/backingPrefs.ts', 'features/room/hooks/useBackingControls.ts', 'features/room/components/desktop/backingModel.ts', 'features/room/dev/previewBacking.ts'],
+  backingLogic: ['native/backingSession.ts', 'native/backingConvert.ts', 'native/backingPrefs.ts', 'features/room/hooks/useBackingControls.ts', 'features/room/backingModel.ts', 'features/room/dev/previewBacking.ts'],
   backingMessages: ['native/backingSession.ts', 'native/backingConvert.ts', 'features/room/backingApi.ts', 'features/room/hooks/useBackingControls.ts', 'features/room/hooks/useBackingPicker.ts', 'features/room/dev/previewBacking.ts'],
   backingApi: [],
   // 테스트 모니터 리셋 문구·상한: AudioSettingsContext가 동적 import만 한다

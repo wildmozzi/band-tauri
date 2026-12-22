@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query'
 import { backingWarningText } from '../../../native/backingMessages'
 import { useAuth } from '../../auth'
 import { backingHistoryKey, fetchBackingHistory } from '../backingHistoryApi'
-import { backingUploadLabel } from '../components/desktop/backingModel'
+import { backingUploadLabel } from '../backingModel'
 import { useRoomBacking } from '../state/roomHooks'
 
 export type BackingPickerTab = 'history' | 'file'

@@ -145,11 +145,61 @@ describe('BackingSection (P2-38 C2)', () => {
     show('playing')
     expand()
     const bar = screen.getByRole('slider', { name: '재생 위치 (모두에게)' })
+    // Tab으로 막대에 들어오기만 한 것은 위치 이동이 아니다(#327 리뷰 H1)
+    fireEvent.keyDown(bar, { key: 'Tab' })
+    fireEvent.keyUp(bar, { key: 'Tab' })
+    expect(room.commands!.seek).not.toHaveBeenCalled()
+    fireEvent.pointerDown(bar)
     fireEvent.change(bar, { target: { value: '120' } })
     expect(room.commands!.seek).not.toHaveBeenCalled()
     expect(screen.getByTestId('backing-time').textContent).toBe('2:00 / 4:05')
     fireEvent.pointerUp(bar)
     expect(room.commands!.seek).toHaveBeenCalledWith(120 * 48000)
+  })
+
+  it('곡이 걸린 채 다른 파일을 넣는 중이면 지금 곡 아래에 진행·취소가, 품질 확인을 기다리면 확인 버튼이 보인다 (#327 리뷰 M1)', () => {
+    const view = show('replacing')
+    expect(section().dataset.status).toBe('playing')
+    const adding = screen.getByTestId('backing-adding')
+    expect(adding.textContent).toContain('바꿀 곡: shuffle-backing.m4a')
+    expect(adding.textContent).toContain('변환 중 42%')
+    fireEvent.click(within(adding).getByRole('button', { name: '취소' }))
+    expect(room.commands!.cancelUpload).toHaveBeenCalled()
+    view.unmount()
+
+    // 대화상자를 닫은 뒤에 품질 경고가 왔다: 칸에서 확인을 누르면 대화상자가 열려 묻는다
+    show('replacing', { upload: { phase: 'confirming', progress: null, name: 'shuffle-backing.m4a', warning: 'he-aac' } })
+    expect(screen.getByTestId('backing-adding').textContent).toContain('확인 필요')
+    fireEvent.click(within(screen.getByTestId('backing-adding')).getByRole('button', { name: '확인' }))
+    expect(screen.getByRole('alertdialog', { name: '음질 확인' })).toBeTruthy()
+  })
+
+  it('마지막 조작 강조: 처음 받은 상태(늦게 들어옴)는 강조하지 않고, 그 뒤의 조작만 3초 강조한다 (#327 리뷰 L1)', () => {
+    vi.useFakeTimers()
+    const qc = new QueryClient()
+    // 그릴 때마다 새 요소(같은 요소를 다시 주면 React가 다시 그리지 않는다)
+    const tree = () => (
+      <QueryClientProvider client={qc}>
+        <BackingSection />
+      </QueryClientProvider>
+    )
+    // 곡 상태가 오기 전에 화면이 먼저 뜬다
+    room.view = previewBacking('empty').view
+    room.stats = null
+    const view = render(tree())
+    const fake = previewBacking('playing')
+    room.view = fake.view
+    room.stats = fake.stats
+    view.rerender(tree())
+    expand()
+    const fresh = () => screen.getByTestId('backing-by').className.includes('fresh')
+    expect(fresh()).toBe(false)
+    // 새 조작이 반영됨
+    room.view = { ...fake.view, server: { ...fake.view.server!, seq: fake.view.server!.seq + 1 } }
+    view.rerender(tree())
+    expect(fresh()).toBe(true)
+    act(() => void vi.advanceTimersByTime(3000))
+    expect(fresh()).toBe(false)
   })
 
   it('내 음량·트랙: 음량은 나만(setGain), 트랙 켜기/끄기는 모두에게(setStem)', () => {

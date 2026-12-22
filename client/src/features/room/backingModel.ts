@@ -1,9 +1,9 @@
 /**
- * 음원 함께 재생(P2-38) 화면의 표시용 순수 함수 — 시간·누가 무엇을 했는지·준비 상태·상태 글. 데스크톱 연주자 묶음(performerUi)에만 실린다.
+ * 음원 함께 재생(P2-38) 화면의 표시용 순수 함수(훅과 화면이 같이 쓴다) — 시간·누가 무엇을 했는지·준비 상태·상태 글. 데스크톱 연주자 묶음(performerUi)에만 실린다.
  * 계약: docs/overhaul/backing-track-design.md 3.4절(준비)·4절(화면).
  */
-import { BACKING_RATE, type BackingBy, type BackingReadyStatus, type BackingStatus, type BackingUpload } from '../../../../native/backingLogic'
-import type { BackingStemName } from '../../../../native/engineApi'
+import { BACKING_RATE, type BackingBy, type BackingReadyStatus, type BackingStatus, type BackingUpload } from '../../native/backingLogic'
+import type { BackingStemName } from '../../native/engineApi'
 
 /** 트랙 프레임(48 kHz) → `m:ss` */
 export function backingTime(frames: number): string {
@@ -92,7 +92,7 @@ export function backingUploadLabel(upload: BackingUpload): string {
     case 'checking':
       return '파일 확인 중'
     case 'confirming':
-      return '확인이 필요합니다'
+      return '확인 필요'
     case 'converting':
       return `변환 중${pct}`
     case 'uploading':

@@ -105,7 +105,7 @@ function DialogPreview({ dialog, isHost }: { dialog: PreviewDialog; isHost: bool
  * 웹 관람 화면: ?view=web(관람자) | web-host(웹으로 들어온 방장, 참여 요청이 온 모습) — 창을 1200×700(PC)·390×780(휴대폰)으로 본다
  * 미니 플레이어: ?view=mini(웹에서 관람하다 나간 모습) | mini-performer(앱에서 연주하다 나갔고 재연결 중) — 빈 바탕 위에 미니 플레이어만 그린다
  * 대화상자: ?dialog=info | settings | recordings | instrument | instrument-change | signout(로그아웃 전 확인, P2-34 ③ — &recording=1이면 녹음 중) — 고른 화면 위에 그 대화상자를 열어 둔다
- * 음원 함께 재생(P2-38, 연주 화면만): ?backing=empty | converting | confirm | loading | ready | playing | unsynced | error | undelivered | left — 없으면 음원 칸을 그리지 않는다
+ * 음원 함께 재생(P2-38, 연주 화면만): ?backing=empty | converting | confirm | loading | ready | playing | unsynced | error | undelivered | left | replacing — 없으면 음원 칸을 그리지 않는다
  * 로그인이 끝나 나옴 안내(P2-34 ⑤): ?ended=signed-out | switched — 빈 바탕 위에 그 안내만 그린다
  * ?theme=dark(기본) | light — 테마는 이 화면의 바깥 컨테이너에만 건다(웹 화면 위아래의 사이트 머리글·바닥글은 실제 테마를 따른다).
  */

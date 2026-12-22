@@ -197,6 +197,7 @@ test.describe('음원 칸 모양 (미리보기)', () => {
     { name: 'backing-playing-dark', query: 'backing=playing&theme=dark', open: 'panel' },
     { name: 'backing-playing-light', query: 'backing=playing&theme=light', open: 'panel' },
     { name: 'backing-playing-dark-800x450', query: 'backing=playing&theme=dark', width: 800, height: 450 },
+    { name: 'backing-replacing-dark', query: 'backing=replacing&theme=dark', open: 'panel' },
     { name: 'backing-tracks-dark', query: 'backing=playing&theme=dark', open: 'tracks' },
     { name: 'backing-unsynced-dark', query: 'backing=unsynced&theme=dark', open: 'panel' },
     { name: 'backing-error-dark', query: 'backing=error&theme=dark' },
@@ -229,7 +230,7 @@ test.describe('음원 칸 모양 (미리보기)', () => {
     })
   }
 
-  const STATES = ['empty', 'converting', 'confirm', 'loading', 'ready', 'playing', 'unsynced', 'error', 'undelivered', 'left'] as const
+  const STATES = ['empty', 'converting', 'confirm', 'loading', 'ready', 'playing', 'unsynced', 'error', 'undelivered', 'left', 'replacing'] as const
   for (const theme of ['dark', 'light'] as const) {
     for (const size of [{ width: 960, height: 600 }, { width: 800, height: 450 }]) {
       test(`상태마다 왼쪽 칸이 가로로 넘치지 않고 창이 스크롤되지 않는다 (${theme}, ${size.width}×${size.height})`, async ({ page }) => {
@@ -249,6 +250,34 @@ test.describe('음원 칸 모양 (미리보기)', () => {
       })
     }
   }
+
+  test('위치 막대: Tab으로 들어오거나 수식키를 떼는 것은 이동이 아니고, 방향키로 값을 바꾸고 뗄 때만 이동한다 (#327 리뷰 H1)', async ({ page }) => {
+    await page.setViewportSize({ width: 960, height: 600 })
+    await page.goto('/dev/room?view=performer&backing=ready')
+    const backing = section(page)
+    const expand = backing.getByRole('button', { name: '음원 자세히' })
+    await expand.click()
+    const bar = backing.getByRole('slider', { name: '재생 위치 (모두에게)' })
+    const by = backing.getByTestId('backing-by')
+    await expect(by).toHaveText('서연님이 곡을 넣음')
+    await expand.focus()
+    await page.keyboard.press('Tab')
+    await expect(bar).toBeFocused()
+    await page.keyboard.press('Shift')
+    await page.keyboard.press('Home') // 이미 처음이다 — 값이 그대로면 보내지 않는다
+    await expect(by).toHaveText('서연님이 곡을 넣음')
+    await page.keyboard.press('ArrowRight')
+    await expect(by).toHaveText('내가 위치를 옮김')
+    await expect(backing.getByTestId('backing-time')).toHaveText('0:01 / 4:05')
+    // 끌어서 놓기: 손잡이를 잡고 막대 밖(아래)에서 놓아도 이동한다
+    const box = (await bar.boundingBox())!
+    await page.mouse.move(box.x + 4, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 })
+    await page.mouse.move(box.x + box.width / 2, box.y + 80, { steps: 2 })
+    await page.mouse.up()
+    await expect(backing.getByTestId('backing-time')).not.toHaveText('0:01 / 4:05')
+  })
 
   test('미리보기에서 누르면 따라 바뀐다: 재생 → 일시정지, 트랙 켜기, 내리기', async ({ page }) => {
     await page.setViewportSize({ width: 960, height: 600 })

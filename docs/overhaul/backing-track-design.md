@@ -877,7 +877,7 @@ C1 웹뷰 정점(712 MB·1.19 GB·2.54 GB)에서 **원본 + 약 13 MB**로 줄�
 
 ### 4.1 C2 구현 노트 (화면)
 
-**모듈**(모두 `performerUi` 지연 묶음 — 첫 화면 JS는 늘지 않는다): `components/desktop/BackingSection`(접힌 한 줄·안내·오류) → `BackingPanel`(펼친 부분) · `BackingTracks`(트랙 대화상자) · `BackingPicker`(고르기 대화상자), 표시용 순수 함수 `backingModel.ts`, 훅 `hooks/useBackingControls`(재생·위치·음량·준비·안내)와 `hooks/useBackingPicker`(고르기·바꾸기 확인·품질 경고), 기록 목록 `features/room/backingHistoryApi.ts`(`/api/music/stem-history`를 직접 부른다 — `backingApi.ts`는 `RoomProvider`가 동적으로 받는 세션용 HTTP라 따로 뒀다). 화면 컴포넌트는 두 훅만 본다.
+**모듈**(모두 `performerUi` 지연 묶음 — 첫 화면 JS는 늘지 않는다): `components/desktop/BackingSection`(접힌 한 줄·안내·오류) → `BackingPanel`(펼친 부분) · `BackingTracks`(트랙 대화상자) · `BackingPicker`(고르기 대화상자), 표시용 순수 함수 `features/room/backingModel.ts`(훅과 화면이 같이 쓴다), 훅 `hooks/useBackingControls`(재생·위치·음량·준비·안내)와 `hooks/useBackingPicker`(고르기·바꾸기 확인·품질 경고), 기록 목록 `features/room/backingHistoryApi.ts`(`/api/music/stem-history`를 직접 부른다 — `backingApi.ts`는 `RoomProvider`가 동적으로 받는 세션용 HTTP라 따로 뒀다). 화면 컴포넌트는 두 훅만 본다.
 
 **위 설계와 다르게 한 것**
 - **접힌 한 줄**: 188px 칸에 제목·시간을 나란히 두면 제목이 40px쯤만 남는다. 재생 버튼 옆에 제목(위)·시간(아래)을 두 줄 글로 쌓고 오른쪽에 펼치기 버튼을 뒀다(높이는 버튼 한 줄 그대로).
@@ -889,9 +889,11 @@ C1 웹뷰 정점(712 MB·1.19 GB·2.54 GB)에서 **원본 + 약 13 MB**로 줄�
 
 **화면이 처리하는 것**: 맞추는 중(`waiting-sync` → 시간 자리에 "맞추는 중", `backing-unsynced`는 오류가 아니라 안내 줄) · "준비 3/4 — 받는 중: ○○ · 받지 못함: ○○ · 앱 업데이트 필요: ○○"(5초 동안 준비를 알리지 않은 연주자) · 3초 동안 답이 없으면 "조작이 전달되지 않았습니다"(닫기) · 내려받기 실패("다시 받기") · 기준 연주자가 나가거나 엔진이 다시 시작돼 멈춘 이유 · 마지막 조작("○○님이 재생함", 3초 강조) · 곡이 있을 때 고르면 "지금 곡을 바꿉니다" 확인 · 품질 경고(HE-AAC) 확인("그대로 올리기"/"올리지 않기"). 고르기는 두 번 누르면 끝난다(음원 고르기 → 기록).
 
-**kit에 더한 것**: 아이콘 `pause`·`chevronDown`, `Slider`의 `onCommit`(끌기를 놓거나 키를 뗐을 때 한 번 — 위치 이동은 놓을 때만 보낸다).
+**kit에 더한 것**: 아이콘 `pause`·`chevronDown`, `Slider`의 `onCommit`(끌기를 놓거나 값을 바꾸는 키를 뗐을 때, 값이 바뀌었을 때만 한 번 — 위치 이동은 놓을 때만 보낸다. Tab으로 들어오거나 수식키를 떼는 것은 보내지 않는다, #327 리뷰 H1).
 
-**미리보기·시험**: `/dev/room?view=performer&backing=empty|converting|confirm|loading|ready|playing|unsynced|error|undelivered|left`(가짜 상태·가짜 명령 — 누르면 따라 바뀐다). `BackingSection.test.tsx`·`backingModel.test.ts`·`backingHistoryApi.test.ts`·`backingSession.test.ts`(확인 흐름), `e2e/backing.e2e.ts`(기록에서 고르기 → 적재 → 준비 → 재생 → 답 없는 조작, 파일 올리기와 품질 경고, 관람 중에는 없음, 상태마다 넘침 없음), 기준 이미지 14장(`e2e/__screenshots__/backing.e2e.ts` — 곡 없음·고르기·변환 중·품질 확인·준비·재생 중·트랙·맞추는 중·받지 못함, 다크·라이트·800×450), `e2e/contrast`에 다섯 상태.
+**바꾸는 중**(#327 리뷰 M1): 곡이 걸린 채로 다른 파일을 넣는 동안에는 지금 곡 줄 아래에 "바꿀 곡: 이름 · 변환 중 n% · 취소"(품질 확인을 기다리면 "확인 필요 · 확인") 줄이 보인다 — 고르기 대화상자를 닫아도 진행과 확인이 사라지지 않는다. 마지막 조작의 3초 강조는 처음 받은 상태에는 하지 않는다(늦게 들어온 사람).
+
+**미리보기·시험**: `/dev/room?view=performer&backing=empty|converting|confirm|loading|ready|playing|unsynced|error|undelivered|left|replacing`(가짜 상태·가짜 명령 — 누르면 따라 바뀐다). `BackingSection.test.tsx`·`backingModel.test.ts`·`backingHistoryApi.test.ts`·`backingSession.test.ts`(확인 흐름), `e2e/backing.e2e.ts`(기록에서 고르기 → 적재 → 준비 → 재생 → 답 없는 조작, 파일 올리기와 품질 경고, 관람 중에는 없음, 상태마다 넘침 없음), 기준 이미지 14장(`e2e/__screenshots__/backing.e2e.ts` — 곡 없음·고르기·변환 중·품질 확인·준비·재생 중·트랙·맞추는 중·받지 못함, 다크·라이트·800×450), `e2e/contrast`에 다섯 상태.
 
 ## 5. 시험
 

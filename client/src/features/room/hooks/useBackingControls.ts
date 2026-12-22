@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { BACKING_RATE, backingStatusOf } from '../../../native/backingLogic'
 import { backingReasonText } from '../../../native/backingMessages'
 import type { BackingStemName } from '../../../native/engineApi'
-import { backingByText, backingReadiness, backingStatusLabel, backingTime, backingUploadLabel, BACKING_STEM_LABELS } from '../components/desktop/backingModel'
+import { backingByText, backingReadiness, backingStatusLabel, backingTime, backingUploadLabel, BACKING_STEM_LABELS } from '../backingModel'
 import { performerName } from '../roomDetailModel'
 import { pickBacking } from '../state/engineStatsPicks'
 import { useRoomBacking, useRoomEngineStats } from '../state/roomHooks'
@@ -39,8 +39,9 @@ export function useBackingControls() {
   }, [waitKey])
   const silent = server && waitKey !== null && waitedKey === waitKey ? performerIds.split(',').filter((id) => id && !(id in server.ready)) : []
 
-  // 마지막 조작은 반영된 뒤 잠깐만 눈에 띄게 둔다. 화면이 뜰 때 이미 있던 조작은 새것이 아니다
-  const [firstSeq] = useState(seq)
+  // 마지막 조작은 반영된 뒤 잠깐만 눈에 띄게 둔다. 처음 받은 상태(늦게 들어온 사람이 받는 예전 조작)는 새것이 아니다
+  const [firstSeq, setFirstSeq] = useState(seq)
+  if (firstSeq === null && seq !== null) setFirstSeq(seq)
   const [agedSeq, setAgedSeq] = useState<number | null>(null)
   useEffect(() => {
     if (seq === null) return

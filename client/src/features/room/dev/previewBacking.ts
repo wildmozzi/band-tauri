@@ -9,9 +9,10 @@ import type { RoomSessionStore } from '../state/roomSessionStore'
 /**
  * empty = 곡 없음, converting = 내 파일 변환 중, confirm = 품질 경고(HE-AAC)에 답을 기다림, loading = 받는 중,
  * ready = 준비(한 명은 받는 중, 한 명은 옛 앱), playing = 재생 중, unsynced = 시계를 맞추는 중,
- * error = 받지 못함, undelivered = 조작이 전달되지 않음, left = 기준 연주자가 나가 멈춤
+ * error = 받지 못함, undelivered = 조작이 전달되지 않음, left = 기준 연주자가 나가 멈춤,
+ * replacing = 재생 중에 바꿀 파일을 변환하는 중(고르기 대화상자를 닫은 모습)
  */
-export const PREVIEW_BACKINGS = ['empty', 'converting', 'confirm', 'loading', 'ready', 'playing', 'unsynced', 'error', 'undelivered', 'left'] as const
+export const PREVIEW_BACKINGS = ['empty', 'converting', 'confirm', 'loading', 'ready', 'playing', 'unsynced', 'error', 'undelivered', 'left', 'replacing'] as const
 export type PreviewBacking = (typeof PREVIEW_BACKINGS)[number]
 
 const TRACK_ID = 'preview-track'
@@ -83,6 +84,8 @@ export function previewBacking(kind: PreviewBacking): { view: BackingView; stats
       return { view: { ...BASE, server: server(), load: { status: 'error', progress: 0.3, durationFrames: null }, error: error('backing-download-failed') }, stats: null }
     case 'undelivered':
       return { view: { ...BASE, server: played(83), load: LOADED, error: error('backing-not-delivered') }, stats: stats('playing', 83) }
+    case 'replacing':
+      return { view: { ...BASE, server: played(83), load: LOADED, upload: { phase: 'converting', progress: 0.42, name: 'shuffle-backing.m4a' } }, stats: stats('playing', 83) }
     case 'left':
       return {
         view: {

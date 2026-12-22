@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import { Dialog, Notice, TabPanel, Tabs, UiButton } from '../../../../shared/ui/kit'
 import { useBackingPicker, type BackingPicker as Picker, type BackingPickerTab } from '../../hooks/useBackingPicker'
-import { BACKING_FILE_ACCEPT, backingDate } from './backingModel'
+import { BACKING_FILE_ACCEPT, backingDate } from '../../backingModel'
 import styles from './BackingPicker.module.css'
 
 const TABS: { id: BackingPickerTab; label: string }[] = [
