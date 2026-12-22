@@ -5,8 +5,16 @@
  * 웹 설정 화면은 "데스크톱 앱 전용" 안내만 그리고(components/AudioSettingsView), 합주실은 웹에서 연주를 시작하지 않는다(RoomProvider).
  */
 import { DEFAULT_ENGINE_CONFIG } from '../../native/engineConfigDefaults'
+import type { EngineConfig } from '../../native/engineApi'
 import type { AudioSettingsContextType } from './audioSettingsHook'
 import { TestStatsStore } from './testStatsStore'
+
+/** 웹 고정값의 설정 — 모든 탭이 같이 쓰는 값이라 깊게 얼린 사본을 둔다(DEFAULT_ENGINE_CONFIG를 바꾸지 못하게) */
+const WEB_CONFIG: EngineConfig = Object.freeze({
+  ...DEFAULT_ENGINE_CONFIG,
+  inputChannels: Object.freeze([...DEFAULT_ENGINE_CONFIG.inputChannels]) as number[],
+  threadPolicy: Object.freeze({ ...DEFAULT_ENGINE_CONFIG.threadPolicy }),
+})
 
 const noop = () => {}
 const noopAsync = async () => {}
@@ -17,7 +25,7 @@ export const WEB_AUDIO_SETTINGS: AudioSettingsContextType = {
   inputDevices: [],
   outputDevices: [],
   selectedInputDevice: null,
-  config: DEFAULT_ENGINE_CONFIG,
+  config: WEB_CONFIG,
   issues: [],
   selectedPreset: null,
   updateConfig: () => false,
@@ -30,7 +38,7 @@ export const WEB_AUDIO_SETTINGS: AudioSettingsContextType = {
   supportedDrivers: null,
   fallbackNotice: null,
   missingDevices: { input: null, output: null },
-  prepareRunConfig: async () => ({ config: DEFAULT_ENGINE_CONFIG, notice: null, issues: [] }),
+  prepareRunConfig: async () => ({ config: WEB_CONFIG, notice: null, issues: [] }),
   engineThreadPolicy: null,
   isTesting: false,
   testStats: new TestStatsStore(),
