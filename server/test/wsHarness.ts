@@ -83,12 +83,11 @@ export function wsHarness() {
   }
 
   /** 다른 방법으로 만든 연결을 정리 대상에 넣는다 */
-  function track<T extends TestClient | WebSocket>(...items: T[]): T {
+  function track(...items: (TestClient | WebSocket)[]): void {
     for (const it of items) {
       if ('inbox' in it) clients.push(it)
       else sockets.push(it)
     }
-    return items[0]
   }
 
   return { listen, startWs, startWsServer, client, track, clients: clients as readonly TestClient[] }

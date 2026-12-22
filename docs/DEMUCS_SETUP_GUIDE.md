@@ -73,24 +73,21 @@ Swagger API 문서 페이지가 표시되면 성공입니다!
 
 ### 4단계: 프로젝트 설정
 
-프로젝트 루트에 `.env` 파일 생성 또는 수정:
+이 Docker API 서버는 **클라이언트(노래방 데모)가 직접 부른다** — 서버는 이 API를 쓰지 않는다(서버 `.env`에 넣을 값은 없다).
+`client/src/features/demo-karaoke/musicApi.ts`는 `VITE_USE_BACKEND_DEMUCS`가 `true`가 아니면 `VITE_DEMUCS_API_URL`의 `/api/separate`를 바로 호출한다(개발용).
 
-**server/.env**
+**client/.env**
 ```env
-# DEMUCS API URL
-DEMUCS_API_URL=http://localhost:8000
-
-# 기존 설정은 유지
-HTTP_PORT=3001
-PORT=8080
+# false(또는 비움): 브라우저가 아래 Docker API를 직접 호출 / true: 서버(/api/music/separate-stems) 경유
+VITE_USE_BACKEND_DEMUCS=false
+VITE_DEMUCS_API_URL=http://localhost:8000
 ```
 
-### 5단계: 서버의 음원 분리 방식 확인
+### 5단계: (서버 경유로 쓸 때) 서버의 음원 분리 방식 확인
 
-코드는 고칠 필요가 없다. 서버의 음원 분리는 `server/src/services/demucsProvider.ts` 한 곳에서 하고,
-`DEMUCS_PROVIDER` 환경변수(`local` 기본 · `huggingface` · `replicate`)로 방식을 고른다.
-지금 코드는 `DEMUCS_API_URL`을 읽지 않는다 — 위 Docker API 서버를 서버에 연결하는 경로는 없다.
-로컬에서 쓰려면 아래 "Python 직접 사용"을 따라 `DEMUCS_PROVIDER=local`로 둔다.
+`VITE_USE_BACKEND_DEMUCS=true`로 서버를 거치면 위 Docker API는 쓰이지 않는다. 서버(`server/src/services/demucsProvider.ts`)는
+`DEMUCS_PROVIDER` 환경변수(`local` 기본 · `huggingface` · `replicate`)로 방식을 고르고, `DEMUCS_API_URL`은 읽지 않는다.
+서버 경유를 로컬에서 쓰려면 아래 "Python 직접 사용"을 따라 `DEMUCS_PROVIDER=local`로 둔다. 코드는 고칠 필요가 없다.
 
 ### 6단계: 서버 재시작
 
@@ -195,9 +192,9 @@ docker rmi danielfrg/demucs-api
 docker run -p 8001:8000 --name demucs-server danielfrg/demucs-api
 ```
 
-`.env` 파일도 수정:
+`client/.env`도 수정:
 ```env
-DEMUCS_API_URL=http://localhost:8001
+VITE_DEMUCS_API_URL=http://localhost:8001
 ```
 
 ### 3. 음원 분리가 너무 느림
