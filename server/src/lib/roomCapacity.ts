@@ -1,7 +1,7 @@
 /**
  * 방 정원(관람 포함, rooms.max_participants) 범위. 한 곳에서 정한다 (P3-10g, PR #23 L2).
  * - 방 생성 스키마(POST /api/rooms), WS 정원 상한(wsService maxRoomParticipants 기본값),
- *   DB CHECK(docs/migrations/013), 클라이언트 선택지(client/src/pages/rooms/roomModel.ts)가 모두 이 범위다.
+ *   DB CHECK(docs/migrations/013), 클라이언트 선택지(client/src/features/rooms/roomModel.ts)가 모두 이 범위다.
  */
 export const ROOM_CAPACITY_MIN = 2
 export const ROOM_CAPACITY_MAX = 20

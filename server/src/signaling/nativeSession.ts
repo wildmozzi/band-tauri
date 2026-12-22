@@ -10,7 +10,7 @@ import type { Client, Env } from './types'
 
 /**
  * 연주 세션(엔진) 바인딩·릴레이 토큰 (설계 docs/server-architecture.md 2.1절 G, 계층 2).
- * relayConfig의 소유자. 키·ssrc 바인딩은 Client.nativeKey/nativeSsrc 하나뿐이다(연결당 1개 → 메모리 상한 = 연결 수 상한).
+ * relayConfig의 소유자. 키·ssrc 바인딩은 Client.native.{key, ssrc} 하나뿐이다(연결당 1개 → 메모리 상한 = 연결 수 상한).
  * 릴레이 토큰 발급 기록(issued)도 여기서 가진다: 회수(relay-design 2.5)의 cutoff와 회수 뒤 새 토큰 만료를 정한다.
  * native-descriptor·native-leave·relay-token-request 메시지는 아래 handle*(S3).
  */

@@ -27,42 +27,10 @@ import { dispatch, type ConnCtx, type SignalingServices } from '../signaling/dis
 import { RELAY_MESSAGE_TYPES, takeRelayMessage } from '../signaling/viewerRelay'
 
 /**
- * 시그널링 WebSocket 서버 (설계: docs/overhaul/native-engine-design.md 5절)
- *
- * 인증
- * - 연결 직후 클라이언트는 `{ type: 'auth', accessToken }`을 보낸다. 서버가 Supabase로 검증해 userId를 결정한다.
- * - accessToken이 없거나 검증 실패 → 익명 관람자(연주 요청/연주 시작/네이티브 시그널링 불가).
- * - auth 전에 온 다른 메시지는 거부한다. AUTH_TIMEOUT_MS 안에 auth가 없으면 익명으로 진행한다(관람자 호환).
- * - 같은 사용자의 갱신 토큰으로 재인증할 수 있다. 토큰 만료 후 유예시간까지 재인증이 없으면 4001로 끊는다.
- * - 세션 재개: 로그인 사용자는 같은 JWT userId + resumeClientId, 익명 관람자(P2-18c)는 익명 auth-result로 받은 1회용
- *   resumeToken + resumeClientId + resumeRoomId가 맞을 때만(signaling/resume.ts).
- *
- * 권한
- * - isHost는 DB `rooms.host_id === userId`로 서버가 판정한다(방 정보는 짧게 캐시, 승인 계열 처리 때 재확인).
- * - start-performing은 방장, free_join 방, 또는 방장이 승인한 사용자만 가능하다.
- * - 클라이언트가 보낸 isHost/userId/from/isRejoin은 신뢰하지 않는다. 중계 시 서버가 `from`을 붙인다.
- *
- * 방 비밀번호 (P2-6)
- * - room_secrets에 해시가 있는 방은 join에 `password`가 필요하다. 방장은 비밀번호 없이 입장한다.
- * - 실패는 (방, 사용자) 5회 · (방, IPv4 또는 IPv6 /64) 20회 · (방 전체) 100회 / 15분으로 제한(`password-rate-limited`).
- *   이미 그 방에 있는 연결(세션 재개)은 다시 묻지 않는다.
- * - scrypt는 프로세스 공용 게이트로 동시 2개까지만 돌린다. 대기열이 차면 검증하지 않고 `password-busy`(시도 횟수 미차감).
- * - rooms.has_password=true인데 해시가 없으면(생성/변경 중) 입장을 막는다(fail-closed).
- * - 비공개 방은 목록(RLS)에서만 숨기고, 방 id(초대 링크/방 코드)를 아는 사람은 입장할 수 있다.
- *
- * UDP 릴레이 (docs/overhaul/relay-design.md)
- * - RELAY_SECRET/RELAY_ADDR가 설정되면, 연주자가 native-descriptor(ssrc 포함)를 보낼 때 `relay-token`을 발급한다.
- * - `relay-token-request`로 갱신. 토큰 내용(roomId, memberId=userId, ssrc)은 서버가 정한다.
- * - 같은 방에서 다른 사용자가 이미 쓰는 ssrc의 descriptor는 거부한다(`ssrc-conflict`).
- *
- * 엔진 공개키 바인딩 (P1-1c)
- * - descriptor의 `key`(X25519 공개키, 표준 base64 32바이트)는 보낸 연결(clientId)과 JWT userId에 묶인다.
- *   형식이 틀리면(키, ssrc 정수 범위, candidates 개수·원소 형식) `descriptor-invalid`, 같은 방의 다른 userId가 이미 쓰는 키면 `key-conflict`로 거부하고 중계하지 않는다.
- * - 바인딩은 Client.nativeKey 하나뿐이다(연결당 키 1개 → 메모리 상한 = 연결 수 상한). 같은 사용자가 새 키를 보내면
- *   (엔진 재시작) 덮어쓰고, native-leave·퇴장·방 이동·연결 최종 종료(유예 만료, 중복 연결 정리) 때 사라진다.
- *   세션 재개 유예 중에는 바인딩을 유지한다(그 사이 다른 사람이 키를 가로채지 못하게).
- * - 중계하는 descriptor는 서버가 아는 필드(ssrc, key, candidates 원소의 {kind, addr}까지)만 검증해 다시 구성하고 `from`은 서버가 붙인다.
- * - 한계: 서버 인스턴스 1대 가정(P3-10g 정원과 같음). 여러 대로 늘리면 방 단위 상태(바인딩·정원·승인)를 공유 저장소로 옮겨야 한다.
+ * 시그널링 WebSocket 조립부. 구조: docs/server-architecture.md, 메시지 계약: docs/overhaul/native-engine-design.md 5절.
+ * - deps·limits를 정하고 팩토리로 상태 소유 모듈(signaling/*)을 만들어 연결마다 dispatch에 넘긴다.
+ * - 연결 수명(인증 대기·속도 제한·처리 대기 상한·하트비트)은 아래 wss.on('connection') 안에 있다.
+ * - 신원은 JWT(signaling/auth), 권한은 DB(roomMeta) — 클라이언트가 보낸 isHost/userId/from은 믿지 않는다.
  */
 
 /** 수신 프레임 원문 바이트(ws RawData: Buffer | ArrayBuffer | Buffer[]) */
@@ -75,14 +43,10 @@ function rawBytes(raw: RawData): number {
 // S1(docs/server-architecture.md 3절): 클로저 밖 순수 코드는 signaling/*로 옮겼다. 기존 import 경로를 유지하는 재수출
 export type { RoomMeta }
 export type { WsDeps, WsLimits, WsOptions } from '../signaling/types'
-export type { EngineCandidate, MetronomeState } from '../signaling/protocol'
 export { MAX_ENGINE_CANDIDATES, parseCandidates, parseEngineKey } from '../signaling/descriptor'
-export { parseMetronomeState } from '../signaling/metronome'
-export { jwtExpiryMs } from '../signaling/auth'
 export { roomDeps } from '../signaling/roomDeps'
 export type { ActivityCounts } from '../signaling/registry'
-export type { BackingGate, BackingOrigin } from '../signaling/backing'
-export type { BackingTrack } from '../signaling/protocol'
+export type { BackingGate } from '../signaling/backing'
 
 /** 서버별 운영 집계 함수 (P1-17①). 상태 맵은 내보내지 않고 숫자만 돌려주는 함수를 건다 */
 const activityByServer = new WeakMap<WebSocketServer, () => ActivityCounts>()
@@ -115,9 +79,9 @@ export function initializeWebSocket(
   options: WsOptions = {},
 ): WebSocketServer {
   const env = options.env ?? process.env
-  const baseDeps: WsDeps = { ...supabaseDeps(supabase, { writeParticipantCounts: options.writeParticipantCounts ?? true }), ...options.deps }
+  const deps: WsDeps = { ...supabaseDeps(supabase, { writeParticipantCounts: options.writeParticipantCounts ?? true }), ...options.deps }
+  const limits: WsLimits = { ...DEFAULT_LIMITS, ...options.limits }
   // 같은 토큰의 getUser 반복·동시 호출을 한 번으로 (서버 보안 점검: auth 증폭 방지)
-  const deps: WsDeps = baseDeps
   const tokenVerifier = cachedTokenVerifier(deps.verifyToken)
   /** IP(/64) → auth getUser 버킷. 하트비트가 가득 찬(오래 안 쓴) 것을 지운다 */
   const authIpBuckets = new Map<string, TokenBucket>()
@@ -129,7 +93,6 @@ export function initializeWebSocket(
       if (!bucket) authIpBuckets.set(key, bucket = new TokenBucket(limits.authIpBurst, limits.authIpPerSec))
       return client.conn.authBucket.take() && bucket.take()
     })
-  const limits: WsLimits = { ...DEFAULT_LIMITS, ...options.limits }
   const scryptGate = options.scryptGate ?? defaultScryptGate
 
   // 서버 인스턴스별 상태
