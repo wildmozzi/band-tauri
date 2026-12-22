@@ -4,42 +4,22 @@
  * 서버 하트비트는 그보다 늦게 알기 때문에 옛 Client는 suspended가 아니라 clients에 살아 있다.
  * 같은 JWT userId면 옛 소켓을 끊고 그 Client에 붙인다(같은 clientId, resumed:true, 참가자에게 left/joined 없음).
  */
-import { describe, it, after } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'http'
-import { WebSocket, type WebSocketServer } from 'ws'
-import { initializeWebSocket, type RoomMeta, type WsOptions } from '../src/services/wsService'
-import { authJoin, connect, engineKey, sleep, testVerifier, waitFor, type TestClient } from './helpers'
+import { WebSocket } from 'ws'
+import type { RoomMeta, WsOptions } from '../src/services/wsService'
+import { authJoin, engineKey, sleep, waitFor } from './helpers'
+import { wsHarness } from './wsHarness'
 
 const ROOMS: Record<string, RoomMeta> = {
   free: { hostId: 'host', freeJoin: true },
 }
 
-const servers: { server: Server; wss: WebSocketServer }[] = []
-const openClients: TestClient[] = []
+const h = wsHarness()
 
-async function startWs(limits: WsOptions['limits'] = {}): Promise<string> {
-  const server = createServer()
-  const wss = initializeWebSocket(server, null, {
-    env: { NODE_ENV: 'test' },
-    limits,
-    deps: {
-      hasBackend: true,
-      verifyToken: testVerifier,
-      fetchRoomMeta: async (roomId) => ROOMS[roomId] ?? null,
-      updateParticipants: async () => {},
-    },
-  })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push({ server, wss })
-  return `ws://127.0.0.1:${(server.address() as { port: number }).port}`
-}
+const startWs = (limits: WsOptions['limits'] = {}) => h.startWs({ limits, rooms: ROOMS })
 
-async function client(url: string) {
-  const c = await connect(url)
-  openClients.push(c)
-  return c
-}
+const client = h.client
 
 /** 옛 소켓은 그대로 둔 채(닫지 않음) 새 연결에서 resumeClientId로 auth */
 async function resumeLive(url: string, token: string | null, resumeClientId: string) {
@@ -51,14 +31,6 @@ async function resumeLive(url: string, token: string | null, resumeClientId: str
 
 const leftOrJoined = (id: string) => (m: any) =>
   (m.type === 'participant-left' && m.oderId === id) || (m.type === 'participant-joined' && m.participant?.oderId === id)
-
-after(async () => {
-  for (const c of openClients) c.ws.terminate()
-  for (const { server, wss } of servers) {
-    wss.close()
-    server.close()
-  }
-})
 
 describe('P1-16: resume while the old connection is still open on the server', async () => {
   // 하트비트를 길게 두어 테스트 동안 서버가 옛 소켓의 끊김을 스스로 감지하지 않게 한다

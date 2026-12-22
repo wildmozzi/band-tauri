@@ -1,7 +1,7 @@
 import { createHash } from 'crypto'
 import type { Ctx } from './ctx'
 import { TOKEN_EXPIRY_GRACE_MS, isNonEmptyString, type Msg } from './protocol'
-import { isAuthenticated, send } from './registry'
+import { isLoggedIn, send } from './registry'
 import { announceResumed, attachSession, type Resume, type ResumeSvc } from './resume'
 import type { Client, WsDeps } from './types'
 
@@ -124,7 +124,7 @@ export function scheduleExpiryCheck(client: Client) {
 export function sendAuthResult(ctx: Ctx<{ insecureDevMode: boolean; resume: Pick<Resume, 'issueAnonToken'> }>) {
   const { ws, client } = ctx
   const { insecureDevMode } = ctx.svc
-  const authenticated = isAuthenticated(client) || (insecureDevMode && client.auth.state === 'authenticated')
+  const authenticated = isLoggedIn(client, insecureDevMode)
   send(ws, client.auth.state === 'anonymous'
     ? { type: 'auth-result', authenticated, userId: client.auth.userId ?? null, resumeToken: ctx.svc.resume.issueAnonToken(client) }
     : { type: 'auth-result', authenticated, userId: client.auth.userId ?? null })

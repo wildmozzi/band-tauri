@@ -3,38 +3,18 @@
  * - 연결별 auth 버킷(authBurst/authPerSec)으로 한 연결이 부를 수 있는 횟수를 묶고
  * - 같은 토큰은 짧게 캐시해(cachedTokenVerifier) 여러 연결·반복 auth가 getUser 한 번으로 끝나게 한다.
  */
-import { describe, it, after } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'http'
-import type { WebSocketServer } from 'ws'
-import { initializeWebSocket, type WsOptions } from '../src/services/wsService'
+import type { WsOptions } from '../src/services/wsService'
 import { cachedTokenVerifier } from '../src/signaling/auth'
 import { DEFAULT_LIMITS } from '../src/signaling/types'
-import { connect, sleep, testVerifier, waitFor, type TestClient } from './helpers'
+import { connect, sleep, testVerifier, waitFor } from './helpers'
+import { wsHarness } from './wsHarness'
 
-const servers: { server: Server; wss: WebSocketServer }[] = []
-const opened: TestClient[] = []
+const h = wsHarness()
 
-after(() => {
-  for (const c of opened) c.ws.terminate()
-  for (const { server, wss } of servers) {
-    wss.close()
-    server.close()
-  }
-})
-
-async function startWs(verifyToken: (t: string) => Promise<string | null>, limits: WsOptions['limits'] = {}): Promise<string> {
-  const server = createServer()
-  const wss = initializeWebSocket(server, null, {
-    env: { NODE_ENV: 'test' },
-    limits,
-    deps: { hasBackend: true, verifyToken, fetchRoomMeta: async () => null, updateParticipants: async () => {} },
-  })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push({ server, wss })
-  return `ws://127.0.0.1:${(server.address() as { port: number }).port}`
-}
-
+const startWs = (verifyToken: (t: string) => Promise<string | null>, limits: WsOptions['limits'] = {}) =>
+  h.startWs({ limits, deps: { verifyToken, fetchRoomMeta: async () => null } })
 /** JWT 모양 토큰(서명 없음): jwtExpiryMs가 exp를 읽는다 */
 const jwt = (sub: string, expSec: number) => `h.${Buffer.from(JSON.stringify({ sub, exp: expSec })).toString('base64url')}.s`
 
@@ -85,7 +65,7 @@ describe('auth rate limit per connection', () => {
     let calls = 0
     const url = await startWs(async (tok) => { calls++; return testVerifier(tok) }, { msgBurst: 1000, msgPerSec: 1000 })
     const c = await connect(url)
-    opened.push(c)
+    h.track(c)
     // 매번 다른 토큰(캐시를 피하는 공격 모양)
     for (let i = 0; i < 12; i++) c.send({ type: 'auth', accessToken: `tok:user${i}` })
     assert.ok(await waitFor(() => c.inbox.filter(m => m.type === 'auth-result').length >= 1))
@@ -99,7 +79,7 @@ describe('auth rate limit per connection', () => {
     let calls = 0
     const url = await startWs(async (tok) => { calls++; await sleep(20); return testVerifier(tok) })
     const cs = await Promise.all(Array.from({ length: 10 }, () => connect(url)))
-    opened.push(...cs)
+    h.track(...cs)
     for (const c of cs) c.send({ type: 'auth', accessToken: 'tok:shared' })
     for (const c of cs) assert.ok(await c.waitFor(m => m.type === 'auth-result' && m.userId === 'shared'))
     assert.equal(calls, 1)
@@ -111,7 +91,7 @@ describe('auth rate limit counts only real lookups (#187 review M)', () => {
     let calls = 0
     const url = await startWs(async (tok) => { calls++; return testVerifier(tok) }, { msgBurst: 1000, msgPerSec: 1000 })
     const c = await connect(url)
-    opened.push(c)
+    h.track(c)
     for (let i = 0; i < 20; i++) c.send({ type: 'auth', accessToken: 'tok:same' })
     assert.ok(await waitFor(() => c.inbox.filter(m => m.type === 'auth-result').length === 20))
     assert.equal(calls, 1)

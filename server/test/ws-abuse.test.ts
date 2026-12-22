@@ -5,11 +5,10 @@
  * - IP당 연결 수는 IPv6 /64 단위로 센다(전에는 주소마다 따로 세어 같은 /64에서 상한을 넘었다)
  * - 하트비트 정리: 재입장 기록·승인 유예·사람 없는 방 캐시
  */
-import { describe, it, after } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'http'
 import { WebSocket, type WebSocketServer } from 'ws'
-import { initializeWebSocket, type WsDeps, type WsOptions } from '../src/services/wsService'
+import type { WsOptions } from '../src/services/wsService'
 import { MAX_BUFFERED_BYTES, MAX_PENDING_RELAY_MESSAGES, MAX_RELAY_MESSAGE_BYTES } from '../src/signaling/protocol'
 import { createCapacity } from '../src/signaling/capacity'
 import { createPerformers } from '../src/signaling/performers'
@@ -17,50 +16,30 @@ import { createRegistry } from '../src/signaling/registry'
 import { createRoomMeta } from '../src/signaling/roomMeta'
 import { DEFAULT_LIMITS } from '../src/signaling/types'
 import { ipBucket } from '../src/lib/roomPassword'
-import { connect, testVerifier, waitFor, type TestClient } from './helpers'
+import { waitFor, type TestClient } from './helpers'
+import { wsHarness } from './wsHarness'
 
-const servers: { server: Server; wss: WebSocketServer }[] = []
-const opened: WebSocket[] = []
+const h = wsHarness()
 
+let lastWss: WebSocketServer | null = null
 async function startWs(limits: WsOptions['limits'] = {}, env: Record<string, string> = {}): Promise<string> {
-  const server = createServer()
-  const deps: Partial<WsDeps> = {
-    hasBackend: true,
-    verifyToken: testVerifier,
-    fetchRoomMeta: async () => ({ hostId: 'host', freeJoin: true }),
-    updateParticipants: async () => {},
-  }
   // 익명 관람자가 끊기면 곧바로 participant-left가 되게(익명 재개 유예 P2-18c는 끔) — 끊김 판정을 퇴장으로 본다
-  const wss = initializeWebSocket(server, null, { env: { NODE_ENV: 'test', ...env }, limits: { anonResumeGraceMs: 0, ...limits }, deps })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push({ server, wss })
-  return `ws://127.0.0.1:${(server.address() as { port: number }).port}`
+  const { url, wss } = await h.startWsServer({ env, limits: { anonResumeGraceMs: 0, ...limits } })
+  lastWss = wss
+  return url
 }
-
-async function client(url: string, headers?: Record<string, string>): Promise<TestClient> {
-  const c = await connect(url, headers)
-  opened.push(c.ws)
-  return c
-}
+const client = h.client
 
 /** 연결 시도: welcome이면 열림, 서버가 먼저 닫으면 닫힘 코드 */
 function tryConnect(url: string, headers: Record<string, string>): Promise<number | 'open'> {
   return new Promise(resolve => {
     const ws = new WebSocket(url, { headers })
-    opened.push(ws)
+    h.track(ws)
     ws.on('message', () => resolve('open'))
     ws.on('close', (code) => resolve(code))
     ws.on('error', () => {})
   })
 }
-
-after(() => {
-  for (const ws of opened) ws.terminate()
-  for (const { server, wss } of servers) {
-    wss.close()
-    server.close()
-  }
-})
 
 /** 방장(연주자) 1명 + 익명 관람자 n명이 같은 방에 들어온 상태 */
 async function hostWithViewers(url: string, n: number, roomId = 'r'): Promise<{ host: TestClient; viewers: TestClient[] }> {
@@ -109,7 +88,7 @@ describe('slow reader', () => {
     const { host, viewers: [viewer] } = await hostWithViewers(url, 1)
     pause(viewer)
     // 서버 쪽 대기열이 전체 상한(256KB)은 넘고 연결당 상한(1MB)에는 못 미치는 동안만 보낸다 → 전체 상한 감시만 끊을 수 있다
-    const wss = servers[servers.length - 1].wss
+    const wss = lastWss!
     const maxBuffered = () => Math.max(0, ...[...wss.clients].map(ws => ws.bufferedAmount))
     for (let i = 0; i < 2000 && maxBuffered() < 300 * 1024; i++) {
       host.send(offerOf(viewer.id, 15 * 1024))
@@ -212,17 +191,11 @@ describe('relay messages queued behind a stalled chain (#215 review H1)', () => 
   async function startStalling(limits: WsOptions['limits']) {
     let release!: () => void
     const stalled = new Promise<void>(r => { release = r })
-    const server = createServer()
-    const deps: Partial<WsDeps> = {
-      hasBackend: true,
-      verifyToken: testVerifier,
-      fetchRoomMeta: async (roomId) => { if (roomId === 'slow') await stalled; return { hostId: 'host', freeJoin: true } },
-      updateParticipants: async () => {},
-    }
-    const wss = initializeWebSocket(server, null, { env: { NODE_ENV: 'test' }, limits, deps })
-    await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-    servers.push({ server, wss })
-    return { url: `ws://127.0.0.1:${(server.address() as { port: number }).port}`, release }
+    const url = await h.startWs({
+      limits,
+      deps: { fetchRoomMeta: async (roomId) => { if (roomId === 'slow') await stalled; return { hostId: 'host', freeJoin: true } } },
+    })
+    return { url, release }
   }
   const relaxed = { relayMsgBurst: 1e6, relayMsgPerSec: 1e6, maxDropped: 1e6 }
   const ice = (to: string, pad = 0) => ({ type: 'ice-candidate', to, candidate: { candidate: 'candidate:1', sdpMid: '0' }, pad: 'x'.repeat(pad) })

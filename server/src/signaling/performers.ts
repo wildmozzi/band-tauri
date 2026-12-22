@@ -1,6 +1,6 @@
 import type { Ctx } from './ctx'
 import { APPROVAL_GRACE_MS, sanitizeNickname, type Msg } from './protocol'
-import { isAuthenticated, isPerformer, send, type Registry } from './registry'
+import { isLoggedIn, isPerformer, send, type Registry } from './registry'
 import type { RoomMetaStore } from './roomMeta'
 import type { Client, LeaveReason, WsLimits } from './types'
 
@@ -57,7 +57,7 @@ export function createPerformers(roomMeta: RoomMetaStore, insecureDevMode: boole
   /** 연주 시작 허용 여부 (H1): 방장, free_join 방, 또는 방장이 승인한 사용자.
    *  client는 연결 클로저의 값을 호출부에서 넘긴다(팩토리는 연결 상태를 캡처하지 않는다 — password의 ws와 같은 원칙). */
   const canStartPerforming = async (client: Client, roomId: string): Promise<boolean> => {
-    if (!isAuthenticated(client) && !(insecureDevMode && client.auth.state === 'authenticated')) return false
+    if (!isLoggedIn(client, insecureDevMode)) return false
     if (insecureDevMode) return true
     if (client.member.isHost) return true
     if (hasApproval(roomId, client.auth.userId)) return true
@@ -154,7 +154,7 @@ export async function handleStartPerforming(ctx: Ctx<StartPerformingSvc>, msg: M
   const { limits, insecureDevMode } = ctx.svc
   if (!roomId) return
 
-  if (!isAuthenticated(client) && !(insecureDevMode && client.auth.state === 'authenticated')) {
+  if (!isLoggedIn(client, insecureDevMode)) {
     send(ws, { type: 'error', code: 'login-required', message: '연주하려면 로그인이 필요합니다.' })
     return
   }

@@ -3,7 +3,7 @@
 작성: 2026-11-12, 기준 `origin/develop`(ce1628c). 결정의 출처는 [ARCHITECTURE-DECISIONS.md](ARCHITECTURE-DECISIONS.md) D0·D4·D6이고, 이 문서는 그 결정을 서버에 풀어 쓴 상세 설계다. 둘이 다르면 ADR이 맞다.
 메시지 계약은 [overhaul/native-engine-design.md](overhaul/native-engine-design.md) 5절이다. **이 정리는 메시지 종류·필드·순서·에러 코드를 하나도 바꾸지 않는다.**
 
-**상태(S5, 2026-11-12): S0~S4가 끝나 2절은 지금 코드의 모습이다.** 단계별 PR: S0 #82, S1 #86, S2 #87·#88·#89, S3 #93, S4 #99·#101·#104. `services/wsService.ts`(정리 전 1,586줄 한 파일)는 284줄 조립부가 되었고 메시지 처리는 `server/src/signaling/*` 22개 모듈(2,291줄)이 한다. 1절은 정리 **전** 지도라 기록으로 남긴다. 설계와 실제가 다른 곳은 2절 각 항목의 "실제:"에 적었다.
+**상태(S5, 2026-11-12): S0~S4가 끝나 2절은 지금 코드의 모습이다.** 단계별 PR: S0 #82, S1 #86, S2 #87·#88·#89, S3 #93, S4 #99·#101·#104. `services/wsService.ts`(정리 전 1,586줄 한 파일)는 284줄 조립부가 되었고 메시지 처리는 `server/src/signaling/*` 22개 모듈(2,291줄)이 한다(2026-12-22 기준: 조립부 약 400줄, `signaling/*` 23개 모듈 약 3,640줄 — 그 뒤 P2-34·#187·#215·P2-38로 연결 수명과 음원 모듈이 늘었다). 1절은 정리 **전** 지도라 기록으로 남긴다. 설계와 실제가 다른 곳은 2절 각 항목의 "실제:"에 적었다.
 
 ## 0. 범위
 
@@ -60,10 +60,10 @@
 ### 2.1 폴더와 모듈 경계
 
 ```
-server/src/services/wsService.ts   조립부(284줄). initializeWebSocket: deps·limits를 정하고 팩토리로 상태 소유 모듈을 만들어
+server/src/services/wsService.ts   조립부(약 400줄). initializeWebSocket: deps·limits를 정하고 팩토리로 상태 소유 모듈을 만들어
                                    svc 하나로 묶고, wss 이벤트(접속 제한·welcome·auth 타이머·파싱·속도 제한·순차 체인·
                                    하트비트·close → resume.suspendOnClose 또는 membership.handleLeave)를 연결.
-                                   S1의 재수출(parseCandidates·jwtExpiryMs 등)도 여기 있다 — index.ts·테스트의 import 경로 유지
+                                   S1의 재수출(parseCandidates·roomDeps·타입 등, 쓰는 것만)도 여기 있다 — index.ts·테스트의 import 경로 유지
 server/src/signaling/
   protocol.ts       메시지 종류·에러 코드 상수, 수신/송신 메시지 타입(계약의 TS 표현), 길이 상한
   types.ts          Client, WsDeps, WsLimits(DEFAULT_LIMITS), WsOptions, LeaveReason
@@ -94,7 +94,7 @@ server/src/signaling/
 
 `services/relayToken.ts`(Rust 릴레이와 바이트 단위로 맞춘 형식), `lib/roomPassword.ts`, `lib/roomCapacity.ts`, `repositories/roomRepository.ts`는 그대로 둔다. HTTP 라우트와 함께 쓰는 코드다.
 
-파일 22개는 많아 보이지만 기준은 줄 수가 아니라 1.1절의 "바뀌는 이유"다(D0-1). `chat.ts`·`viewerRelay.ts`처럼 20줄 남짓인 것도 따로 두는 이유는 핸들러 표의 한 줄이 파일 하나에 대응해야 "이 메시지는 어디서 처리하나"의 답이 하나가 되기 때문이다. 반대로 `capacity.ts`와 `password.ts`를 `membership.ts`에서 떼는 이유는 소켓 없이 단위 테스트할 계산이라서다.
+파일 23개는 많아 보이지만 기준은 줄 수가 아니라 1.1절의 "바뀌는 이유"다(D0-1). `chat.ts`·`viewerRelay.ts`처럼 20줄 남짓인 것도 따로 두는 이유는 핸들러 표의 한 줄이 파일 하나에 대응해야 "이 메시지는 어디서 처리하나"의 답이 하나가 되기 때문이다. 반대로 `capacity.ts`와 `password.ts`를 `membership.ts`에서 떼는 이유는 소켓 없이 단위 테스트할 계산이라서다.
 
 **의존 방향**(아래만 의존, 순환 금지):
 

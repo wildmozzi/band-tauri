@@ -8,13 +8,12 @@
  * - requests: 비방장의 approve/reject-perform, approve/reject-instrument-change 무시, 악기 변경 요청 흐름 6종
  * - viewerRelay: 클라이언트가 보낸 from은 덮어씀, 다른 방·방 밖 대상(to)은 차단
  */
-import { describe, it, after } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'http'
-import type { WebSocketServer } from 'ws'
-import { initializeWebSocket, type RoomMeta, type WsOptions } from '../src/services/wsService'
-import { connect, testVerifier, waitFor, type TestClient } from './helpers'
+import type { RoomMeta, WsOptions } from '../src/services/wsService'
+import { testVerifier, waitFor, type TestClient } from './helpers'
 import { PROBE_ROOM, settle, settleAll } from './wsSettle'
+import { wsHarness } from './wsHarness'
 
 /** 방장은 모두 'host'. 테스트마다 다른 방 이름을 써서 서로 섞이지 않게 한다(같은 사용자의 중복 연결 정리 등) */
 function roomMeta(roomId: string): RoomMeta | null {
@@ -44,32 +43,14 @@ async function verifyToken(token: string): Promise<string | null> {
   }
 }
 
-const servers: { server: Server; wss: WebSocketServer }[] = []
-const openClients: TestClient[] = []
+const h = wsHarness()
 
-async function startWs(limits: WsOptions['limits'] = {}): Promise<string> {
-  const server = createServer()
-  const wss = initializeWebSocket(server, null, {
-    env: { NODE_ENV: 'test' },
-    // 표식 메시지가 일반·join 버킷을 쓴다. 한 서버에 연결이 많아 IP 상한도 넉넉히
-    limits: { msgBurst: 1000, msgPerSec: 1000, joinBurst: 1000, joinPerSec: 1000, maxConnectionsPerIp: 1000, maxAnonymousPerIpPerRoom: 100, ...limits },
-    deps: {
-      hasBackend: true,
-      verifyToken,
-      fetchRoomMeta: async (roomId) => (roomId === PROBE_ROOM ? null : roomMeta(roomId)),
-      updateParticipants: async () => {},
-    },
-  })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push({ server, wss })
-  return `ws://127.0.0.1:${(server.address() as { port: number }).port}`
-}
-
-async function client(url: string) {
-  const c = await connect(url)
-  openClients.push(c)
-  return c
-}
+const startWs = (limits: WsOptions['limits'] = {}) => h.startWs({
+  // 표식 메시지가 일반·join 버킷을 쓴다. 한 서버에 연결이 많아 IP 상한도 넉넉히
+  limits: { msgBurst: 1000, msgPerSec: 1000, joinBurst: 1000, joinPerSec: 1000, maxConnectionsPerIp: 1000, maxAnonymousPerIpPerRoom: 100, ...limits },
+  deps: { verifyToken, fetchRoomMeta: async (roomId) => (roomId === PROBE_ROOM ? null : roomMeta(roomId)) },
+})
+const client = h.client
 
 /** auth → (join) 후 결과가 도착할 때까지(표식) */
 async function enter(url: string, token: string | null, roomId?: string, extra: Record<string, unknown> = {}) {
@@ -83,14 +64,6 @@ async function enter(url: string, token: string | null, roomId?: string, extra: 
 const types = (c: TestClient) => c.inbox.map(m => m.type)
 const clear = (...cs: TestClient[]) => { for (const c of cs) c.inbox.length = 0 }
 const last = (c: TestClient, type: string) => [...c.inbox].reverse().find(m => m.type === type)
-
-after(async () => {
-  for (const c of openClients) c.ws.terminate()
-  for (const { server, wss } of servers) {
-    wss.close()
-    server.close()
-  }
-})
 
 describe('auth: identity is fixed by the first verified token', async () => {
   const url = await startWs()

@@ -5,46 +5,26 @@
  */
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'http'
-import { WebSocket, type WebSocketServer } from 'ws'
-import { initializeWebSocket, type WsDeps, type WsOptions } from '../src/services/wsService'
-import { connect, testVerifier, waitFor, type TestClient } from './helpers'
+import { WebSocket } from 'ws'
+import type { WsDeps, WsOptions } from '../src/services/wsService'
+import { testVerifier, waitFor } from './helpers'
 import { PROBE_ROOM, settle } from './wsSettle'
+import { wsHarness } from './wsHarness'
 
-const servers: { server: Server; wss: WebSocketServer }[] = []
-const sockets: WebSocket[] = []
-const openClients: TestClient[] = []
+const h = wsHarness()
 
-async function startWs(limits: WsOptions['limits'] = {}, deps: Partial<WsDeps> = {}): Promise<string> {
-  const server = createServer()
-  const wss = initializeWebSocket(server, null, {
-    env: { NODE_ENV: 'test' },
-    // 익명 재개 유예(P2-18c)는 끈다: 이 파일은 끊긴 익명 연결이 곧바로 퇴장하는 것으로 연결 정리를 본다
-    limits: { joinBurst: 1000, joinPerSec: 1000, maxAnonymousPerIpPerRoom: 100, anonResumeGraceMs: 0, ...limits },
-    deps: {
-      hasBackend: true,
-      verifyToken: testVerifier,
-      fetchRoomMeta: async (roomId) => (roomId === PROBE_ROOM ? null : { hostId: 'host', freeJoin: true }),
-      updateParticipants: async () => {},
-      ...deps,
-    },
-  })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push({ server, wss })
-  return `ws://127.0.0.1:${(server.address() as { port: number }).port}`
-}
-
-async function client(url: string) {
-  const c = await connect(url)
-  openClients.push(c)
-  return c
-}
+const startWs = (limits: WsOptions['limits'] = {}, deps: Partial<WsDeps> = {}) => h.startWs({
+  // 익명 재개 유예(P2-18c)는 끈다: 이 파일은 끊긴 익명 연결이 곧바로 퇴장하는 것으로 연결 정리를 본다
+  limits: { joinBurst: 1000, joinPerSec: 1000, maxAnonymousPerIpPerRoom: 100, anonResumeGraceMs: 0, ...limits },
+  deps: { fetchRoomMeta: async (roomId) => (roomId === PROBE_ROOM ? null : { hostId: 'host', freeJoin: true }), ...deps },
+})
+const client = h.client
 
 /** 연결 시도: welcome을 받으면 그 소켓, 서버가 먼저 닫으면 닫힘 코드 */
 function tryConnect(url: string, options: { autoPong?: boolean } = {}): Promise<{ ws: WebSocket; welcome: boolean; code: number | null }> {
   return new Promise(resolve => {
     const ws = new WebSocket(url, options)
-    sockets.push(ws)
+    h.track(ws)
     ws.on('message', (d) => {
       if (JSON.parse(d.toString()).type === 'welcome') resolve({ ws, welcome: true, code: null })
     })
@@ -56,15 +36,6 @@ function tryConnect(url: string, options: { autoPong?: boolean } = {}): Promise<
 const closed = (ws: WebSocket) => new Promise<{ code: number; reason: string }>(r => {
   if (ws.readyState === ws.CLOSED) return r({ code: -1, reason: 'already closed' })
   ws.on('close', (code, reason) => r({ code, reason: reason.toString() }))
-})
-
-after(async () => {
-  for (const c of openClients) c.ws.terminate()
-  for (const ws of sockets) ws.terminate()
-  for (const { server, wss } of servers) {
-    wss.close()
-    server.close()
-  }
 })
 
 describe('heartbeat', async () => {

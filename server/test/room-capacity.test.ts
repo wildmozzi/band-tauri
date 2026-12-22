@@ -4,12 +4,11 @@
  * - 방장은 항상 입장, 세션 재개·같은 사용자 재연결은 기존 자리 유지
  * - 동시 입장 경합에서도 정원을 넘지 않는다
  */
-import { describe, it, after } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'http'
-import type { WebSocketServer } from 'ws'
-import { initializeWebSocket, type RoomMeta, type WsOptions } from '../src/services/wsService'
-import { connect, sleep, testVerifier, type TestClient } from './helpers'
+import type { RoomMeta, WsOptions } from '../src/services/wsService'
+import { connect, sleep, type TestClient } from './helpers'
+import { wsHarness } from './wsHarness'
 
 const ROOMS: Record<string, RoomMeta> = {
   small: { hostId: 'host', freeJoin: true, maxParticipants: 3 },
@@ -30,31 +29,14 @@ const ROOMS: Record<string, RoomMeta> = {
   hold: { hostId: 'host', freeJoin: true, maxParticipants: 2 },
 }
 
-const servers: { server: Server; wss: WebSocketServer }[] = []
-const openClients: TestClient[] = []
+const h = wsHarness()
 
-async function startWs(limits: WsOptions['limits'] = {}, env: Record<string, string> = {}): Promise<string> {
-  const server = createServer()
-  const wss = initializeWebSocket(server, null, {
-    env: { NODE_ENV: 'test', ...env },
-    limits: { joinBurst: 100, joinPerSec: 100, maxConnectionsPerIp: 200, authIpBurst: 1000, authIpPerSec: 1000, ...limits },
-    deps: {
-      hasBackend: true,
-      verifyToken: testVerifier,
-      fetchRoomMeta: async (roomId) => ROOMS[roomId] ?? null,
-      updateParticipants: async () => {},
-    },
-  })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push({ server, wss })
-  return `ws://127.0.0.1:${(server.address() as { port: number }).port}`
-}
-
-async function client(url: string) {
-  const c = await connect(url)
-  openClients.push(c)
-  return c
-}
+const startWs = (limits: WsOptions['limits'] = {}, env: Record<string, string> = {}) => h.startWs({
+  env,
+  limits: { joinBurst: 100, joinPerSec: 100, maxConnectionsPerIp: 200, authIpBurst: 1000, authIpPerSec: 1000, ...limits },
+  rooms: ROOMS,
+})
+const client = h.client
 
 const joined = (m: any) => m.type === 'room-state'
 const full = (m: any) => m.type === 'error' && m.code === 'room-full'
@@ -67,14 +49,6 @@ async function tryJoin(c: TestClient, token: string | null, roomId: string, extr
   if (!ok) throw new Error('join timed out')
   return c.has(joined) ? 'joined' : 'full'
 }
-
-after(async () => {
-  for (const c of openClients) c.ws.terminate()
-  for (const { server, wss } of servers) {
-    wss.close()
-    server.close()
-  }
-})
 
 describe('room capacity (max_participants, viewers included)', async () => {
   const url = await startWs({ resumeGraceMs: 400, maxRoomParticipants: 6 })
@@ -229,7 +203,7 @@ describe('anonymous viewers never lock out logged-in members (PR #23 H1, M2)', a
   const fromIp = (ip = `10.0.${Math.floor(++ipSeq / 250)}.${ipSeq % 250 + 1}`) => client2(url, ip)
   async function client2(u: string, ip: string) {
     const c = await connect(u, { 'fly-client-ip': ip })
-    openClients.push(c)
+    h.track(c)
     return c
   }
 
@@ -266,7 +240,7 @@ describe('anonymous viewers never lock out logged-in members (PR #23 H1, M2)', a
     const res: string[] = []
     for (let i = 0; i < 3; i++) res.push(await tryJoin(await client2(url, sameIp), null, 'perip'))
     assert.deepEqual(res, ['joined', 'joined', 'full'])
-    const err = openClients.at(-1)!.inbox.find(full)
+    const err = h.clients.at(-1)!.inbox.find(full)
     assert.equal(err.reason, 'anonymous-limit')
     // 같은 IP라도 로그인하면 들어온다
     assert.equal(await tryJoin(await client2(url, sameIp), 'tok:perip-member', 'perip'), 'joined')

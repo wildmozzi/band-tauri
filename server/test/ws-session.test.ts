@@ -1,42 +1,21 @@
 /**
  * WS 회귀 테스트: 연주자 최대 6명 제한, 세션 재개(resumeClientId)
  */
-import { describe, it, after } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'http'
-import type { WebSocketServer } from 'ws'
-import { initializeWebSocket, type RoomMeta, type WsOptions } from '../src/services/wsService'
-import { authJoin, connect, engineKey, sleep, testVerifier, type TestClient } from './helpers'
+import type { RoomMeta, WsOptions } from '../src/services/wsService'
+import { authJoin, engineKey, sleep, type TestClient } from './helpers'
+import { wsHarness } from './wsHarness'
 
 const ROOMS: Record<string, RoomMeta> = {
   free: { hostId: 'host', freeJoin: true },
 }
 
-const servers: { server: Server; wss: WebSocketServer }[] = []
-const openClients: TestClient[] = []
+const h = wsHarness()
 
-async function startWs(limits: WsOptions['limits'] = {}): Promise<string> {
-  const server = createServer()
-  const wss = initializeWebSocket(server, null, {
-    env: { NODE_ENV: 'test' },
-    limits,
-    deps: {
-      hasBackend: true,
-      verifyToken: testVerifier,
-      fetchRoomMeta: async (roomId) => ROOMS[roomId] ?? null,
-      updateParticipants: async () => {},
-    },
-  })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push({ server, wss })
-  return `ws://127.0.0.1:${(server.address() as { port: number }).port}`
-}
+const startWs = (limits: WsOptions['limits'] = {}) => h.startWs({ limits, rooms: ROOMS })
 
-async function client(url: string) {
-  const c = await connect(url)
-  openClients.push(c)
-  return c
-}
+const client = h.client
 
 /** 새 연결에서 resumeClientId로 auth */
 async function resume(url: string, token: string | null, resumeClientId: string) {
@@ -50,14 +29,6 @@ async function terminate(c: TestClient) {
   c.ws.terminate()
   await sleep(50)
 }
-
-after(async () => {
-  for (const c of openClients) c.ws.terminate()
-  for (const { server, wss } of servers) {
-    wss.close()
-    server.close()
-  }
-})
 
 describe('performer limit (max 6)', async () => {
   const url = await startWs()
