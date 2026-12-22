@@ -7,10 +7,11 @@
  *   계정 값으로 덮어쓰지 않는다. 같은 PC에서 계정을 바꿔 로그인해도 장치 설정은 그대로다(PC의 것).
  * - 구형 형식(lib/tauri.ts 시절)은 읽을 때 감지해서 새 형식으로 변환하고 다시 저장한다.
  * - 웹(비Tauri)에서는 장치 조회/테스트를 하지 않는다(연주는 앱 전용).
+ * - 이 본체는 지연 묶음이다: 데스크톱 앱은 첫 그리기 전에 받아 두고(main.tsx), 웹은 이 본체를 그리지 않고 고정값을 쓴다(AudioSettingsGate).
  * - 저장된 장치·드라이버가 이 PC에 없으면 엔진 시작 직전(`prepareRunConfig`)에 이번 실행만 기본 장치로 넘어간다(P2-27).
  *   `config`(저장값)는 고치지 않는다 — 원래 PC로 돌아가면 그대로 동작해야 하고, 사용자가 직접 바꿀 때만 저장된다.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Json } from '../../shared/lib/database.types'
 import { isSupabaseConfigured } from '../../shared/lib/supabaseClient'
 import { profileApi, useAudioSettingsQuery, useAuth } from '../auth'
@@ -41,7 +42,6 @@ import {
   withDeviceSettings,
   type DeviceSettings,
   validateEngineConfig,
-  type ConfigIssue,
   type EnginePresetId,
 } from '../../native/engineConfig'
 import { SettingsSaveGate, TestMonitorControl } from '../../native/settingsSync'
@@ -54,6 +54,11 @@ import {
   saveDeviceThreadPolicy,
 } from './deviceLocalSettings'
 import { TestStatsStore } from './testStatsStore'
+import { AudioSettingsContext, type AudioSettingsContextType, type PreparedRun } from './audioSettingsHook'
+
+// 컨텍스트·훅·모양은 첫 화면 묶음의 audioSettingsHook에 있다 — 이 파일(본체)은 지연 묶음이다(AudioSettingsGate). 예전 경로로도 읽게 다시 내보낸다
+// eslint-disable-next-line react-refresh/only-export-components
+export { AudioSettingsContext, useAudioSettings, type AudioSettingsContextType, type PreparedRun } from './audioSettingsHook'
 
 /** 폴백 판단은 데스크톱 앱에서만 쓴다 — 웹 첫 화면 묶음에 싣지 않는다(bundle-budget e2e) */
 const loadDeviceFallback = () => import('../../native/deviceFallback')
@@ -65,68 +70,6 @@ const loadTestMonitorReset = () => import('../../native/testMonitorReset')
 const STORAGE_KEY = 'band_engine_config_v2'
 const SAVE_DEBOUNCE_MS = 600
 const TEST_POLL_MS = 100
-
-/** 엔진 시작 직전에 쓸 이번 실행 설정(P2-27) */
-export interface PreparedRun {
-  /** 엔진에 넘길 설정(저장값에 폴백을 적용한 사본) */
-  config: EngineConfig
-  /**
-   * 폴백 알림(없으면 null). 몇 번 보일지는 부르는 쪽이 정한다 — 합주실은 입장(세션)마다 한 번,
-   * 테스트 모니터는 앱 실행마다 한 번(#251 리뷰 Low-5: 둘이 같은 "한 번"을 나눠 쓰지 않는다)
-   */
-  notice: string | null
-  /** 시작을 막는 문제(첫 항목을 보인다). 빈 배열이면 시작 가능 */
-  issues: ConfigIssue[]
-}
-
-export interface AudioSettingsContextType {
-  isNativeMode: boolean
-  devices: DeviceInfo[]
-  inputDevices: DeviceInfo[]
-  outputDevices: DeviceInfo[]
-  selectedInputDevice: DeviceInfo | null
-  config: EngineConfig
-  issues: ConfigIssue[]
-  selectedPreset: EnginePresetId | null
-  /** 적용하면 패킷 1200B를 넘는 변경은 거부하고 false */
-  updateConfig: (patch: Partial<EngineConfig>) => boolean
-  applyPreset: (preset: EnginePresetId) => void
-  refreshDevices: () => Promise<void>
-  isLoading: boolean
-  error: string | null
-  isSaving: boolean
-  /** 구형 설정을 변환했으면 true (안내 표시용) */
-  migrated: boolean
-  /** 이 빌드가 지원하는 드라이버. null = 엔진이 알려 주지 않음(옛 엔진, 모두 표시) — P2-7 */
-  supportedDrivers: DriverKind[] | null
-  /** 저장된 드라이버·장치를 이 PC에서 쓸 수 없어 이번 실행은 기본 장치로 시작한다는 안내(저장값은 그대로). 없으면 null */
-  fallbackNotice: string | null
-  /** 저장된 장치 id가 지금 장치 목록에 없는 방향(설정 화면 선택지 표시용) */
-  missingDevices: { input: string | null; output: string | null }
-  /**
-   * 엔진 시작 직전에 부른다: 저장된 장치가 목록에 없으면 목록을 새로 받아 보고, 그래도 없으면 이번 실행만 기본 장치로.
-   * 저장값(`config`)·계정·로컬 캐시는 바꾸지 않는다.
-   */
-  prepareRunConfig: () => Promise<PreparedRun>
-  /** 지금(마지막으로) 시작한 엔진에 넘긴 스레드 정책 — 환경변수가 덮었는지 판단용(#249 리뷰 Low-1). 모르면 null */
-  engineThreadPolicy: ThreadPolicyConfig | null
-
-  // 테스트 모니터 (engine_test_start/stop)
-  isTesting: boolean
-  /** 테스트 모니터의 엔진 통계(0.1초마다). 자주 바뀌므로 컨텍스트 값이 아니라 구독하는 저장소로 준다(hooks/useTestStats) */
-  testStats: TestStatsStore
-  testError: string | null
-  startTest: () => Promise<void>
-  stopTest: () => Promise<void>
-
-  /** 합주실에서 엔진 사용 중(테스트 불가) — RoomProvider가 설정 */
-  engineInUse: boolean
-  setEngineInUse: (inUse: boolean) => void
-}
-
-/** 미리보기(dev/SettingsPreview)는 엔진 없이 이 컨텍스트에 가짜 값을 넣는다 — 그 밖에서는 AudioSettingsProvider만 쓴다 */
-// eslint-disable-next-line react-refresh/only-export-components
-export const AudioSettingsContext = createContext<AudioSettingsContextType | null>(null)
 
 /**
  * 로컬 캐시(계정 설정 사본) + 이 기기의 값. 옛 캐시에 들어 있던 `threadPolicy`는 쓰지 않는다(deviceLocalSettings 참고).
@@ -603,11 +546,4 @@ export function AudioSettingsProvider({ children }: { children: ReactNode }) {
   }
 
   return <AudioSettingsContext.Provider value={value}>{children}</AudioSettingsContext.Provider>
-}
-
-// eslint-disable-next-line react-refresh/only-export-components
-export function useAudioSettings() {
-  const context = useContext(AudioSettingsContext)
-  if (!context) throw new Error('useAudioSettings must be used within AudioSettingsProvider')
-  return context
 }
