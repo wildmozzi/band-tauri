@@ -47,19 +47,7 @@ import {
   DEVICE_RESET_RETRY_DELAYS_MS,
 } from './performMessages'
 // 웹에서도 쓰는 신호 해석·문구는 첫 묶음의 가벼운 모듈(performSignals)에, 데스크톱 연주 중에만 나오는 문구는 이 묶음의
-// performMessages에 있다(웹 관람 묶음 분리, #263 리뷰 M-1). 기존 import 경로를 위해 다시 내보낸다
-export { performErrorFromCode, isEngineDescriptorErrorCode, DESCRIPTOR_INVALID_MESSAGE, DEVICE_RECOVERING_MESSAGE, DEVICE_RESET_RECOVERING_MESSAGE } from './performSignals'
-export {
-  KEY_CONFLICT_MESSAGE,
-  KEY_CONFLICT_REPEAT_MESSAGE,
-  DEVICE_RECOVERED_MESSAGE,
-  DEVICE_RECOVERED_DEFAULT_MESSAGE,
-  DEVICE_LOST_FAILED_MESSAGE,
-  DEVICE_LOST_REPEAT_MESSAGE,
-  DEVICE_RESET_RECOVERED_MESSAGE,
-  DEVICE_RESET_REPEAT_MESSAGE,
-  DEVICE_RESET_FAILED_MESSAGE,
-} from './performMessages'
+// performMessages에 있다(웹 관람 묶음 분리, #263 리뷰 M-1). 문구·신호 해석은 그 두 모듈에서 바로 import한다
 
 export interface EngineBackend {
   start(config: EngineConfig, peerId: string): Promise<LocalDescriptor>

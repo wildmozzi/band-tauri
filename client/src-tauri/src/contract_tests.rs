@@ -1,7 +1,7 @@
 //! 프론트 계약 대조(계약 감사): 코드와 설계 문서(`docs/overhaul/native-engine-design.md` 4절)가 어긋나지 않게 소스 텍스트로 본다.
 //!
 //! - 커맨드: `lib.rs`의 `generate_handler!` 목록 = 프론트(`client/src`)가 `invoke('…')`로 부르는 이름 = 문서 4절 커맨드 표.
-//! - 계약 타입: Rust 구조체(serde camelCase, `#[serde(skip)]` 제외)의 필드 = `client/src/native/engineApi.ts`의 같은 interface 필드
+//! - 계약 타입: Rust 구조체(serde camelCase, `#[serde(skip)]` 제외)의 필드 = `client/src/native/engineTypes.ts`(engineApi.ts가 다시 내보냄)의 같은 interface 필드
 //!   = (문서에 `interface X { … }` 발췌가 있으면) 그 발췌의 필드.
 //!
 //! 새 커맨드·필드를 더하면 세 곳(또는 두 곳)을 같이 고쳐야 이 시험이 통과한다. 파서는 이 저장소의 서식(한 줄 필드, 4칸/2칸 들여쓰기)만 가정한다.
@@ -167,7 +167,7 @@ fn rust_fields(srcs: &[String], name: &str) -> Vec<String> {
 /// TS interface의 최상위 필드(2칸 들여쓰기 `name:`/`name?:`). `extends X`면 X의 필드도 더한다.
 fn ts_fields(ts: &str, name: &str) -> Vec<String> {
     let head = format!("export interface {name} ");
-    let at = ts.find(&head).unwrap_or_else(|| panic!("engineApi.ts에 interface {name} 없음"));
+    let at = ts.find(&head).unwrap_or_else(|| panic!("engineTypes.ts에 interface {name} 없음"));
     let rest = &ts[at + head.len()..];
     let (decl, body) = rest.split_once('{').expect("interface 여는 괄호 없음");
     let body = &body[..body.find("\n}").expect("interface 닫힘 없음")];
@@ -276,7 +276,7 @@ const CONTRACT_PAIRS: [(&str, &str); 42] = [
 #[test]
 fn contract_types_match_engine_api_and_design_doc() {
     let srcs = rust_sources();
-    let ts = read("client/src/native/engineApi.ts");
+    let ts = read("client/src/native/engineTypes.ts");
     let doc = read("docs/overhaul/native-engine-design.md");
     let mut problems = Vec::new();
     let mut doc_checked = 0;
@@ -396,7 +396,7 @@ fn has_top_null(ty: &str) -> bool {
 /// TS interface 필드별 `?`·`| null`(`extends` 부모 포함). 2칸 들여쓰기 한 줄 필드만.
 fn ts_kinds(ts: &str, name: &str) -> Vec<(String, Kind)> {
     let head = format!("export interface {name} ");
-    let at = ts.find(&head).unwrap_or_else(|| panic!("engineApi.ts에 interface {name} 없음"));
+    let at = ts.find(&head).unwrap_or_else(|| panic!("engineTypes.ts에 interface {name} 없음"));
     let rest = &ts[at + head.len()..];
     let (decl, body) = rest.split_once('{').expect("interface 여는 괄호 없음");
     let body = &body[..body.find("\n}").expect("interface 닫힘 없음")];
@@ -484,7 +484,7 @@ fn doc_kinds(doc: &str, name: &str) -> Option<Vec<(String, Kind)>> {
 fn contract_field_nullability_matches() {
     const INPUTS: [&str; 6] = ["EngineConfig", "RecordOptions", "MetronomeConfig", "RelayArgs", "BackingStemInfo", "BackingTransport"];
     let srcs = rust_sources();
-    let ts = read("client/src/native/engineApi.ts");
+    let ts = read("client/src/native/engineTypes.ts");
     let doc = read("docs/overhaul/native-engine-design.md");
     let mut problems = Vec::new();
     let mut checked = 0;

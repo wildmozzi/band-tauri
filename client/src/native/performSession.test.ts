@@ -5,21 +5,25 @@ import type { BackingHttp } from './backingSession'
 import { DEFAULT_ENGINE_CONFIG } from './engineConfig'
 import {
   DESCRIPTOR_INVALID_MESSAGE,
+  DEVICE_RECOVERING_MESSAGE,
+  DEVICE_RESET_RECOVERING_MESSAGE,
+  isEngineDescriptorErrorCode,
+  performErrorFromCode,
+} from './performSignals'
+import {
   DEVICE_LOST_FAILED_MESSAGE,
   DEVICE_LOST_REPEAT_MESSAGE,
   DEVICE_RECOVERED_DEFAULT_MESSAGE,
   DEVICE_RECOVERED_MESSAGE,
-  DEVICE_RECOVERING_MESSAGE,
   DEVICE_RESET_RECOVERED_MESSAGE,
-  DEVICE_RESET_RECOVERING_MESSAGE,
   DEVICE_RESET_REPEAT_MESSAGE,
   DEVICE_RESET_FAILED_MESSAGE,
-  deviceResetFailedMessage,
   KEY_CONFLICT_MESSAGE,
   KEY_CONFLICT_REPEAT_MESSAGE,
+} from './performMessages'
+import {
+  deviceResetFailedMessage,
   PerformSession,
-  isEngineDescriptorErrorCode,
-  performErrorFromCode,
   type EngineBackend,
   type PerformSessionOptions,
   type SignalOut,
