@@ -60,16 +60,18 @@
 ### 2.1 폴더와 모듈 경계
 
 ```
-server/src/services/wsService.ts   조립부(약 400줄). initializeWebSocket: deps·limits를 정하고 팩토리로 상태 소유 모듈을 만들어
-                                   svc 하나로 묶고, wss 이벤트(접속 제한·welcome·auth 타이머·파싱·속도 제한·순차 체인·
-                                   하트비트·close → resume.suspendOnClose 또는 membership.handleLeave)를 연결.
+server/src/services/wsService.ts   조립부(약 160줄). initializeWebSocket: deps·limits를 정하고 팩토리로 상태 소유 모듈을 만들어
+                                   svc 하나로 묶고, wss 이벤트(connection → connection.onConnection, 하트비트·전체 송신 대기열 상한·
+                                   서버 close 정리)를 연결.
                                    S1의 재수출(parseCandidates·roomDeps·타입 등, 쓰는 것만)도 여기 있다 — index.ts·테스트의 import 경로 유지
 server/src/signaling/
   protocol.ts       메시지 종류·에러 코드 상수, 수신/송신 메시지 타입(계약의 TS 표현), 길이 상한
   types.ts          Client, WsDeps, WsLimits(DEFAULT_LIMITS), WsOptions, LeaveReason
   registry.ts       [상태 소유] clients, rooms(멤버 집합). 조회·중계 도우미: roomMembers, getRoomPeer,
                     findRoomHost, broadcastToRoom, participants, isPerformer, send
-  connection.ts     A: clientIp (Fly-Client-IP 신뢰 규칙). 연결 수명 본체는 아직 조립부(wsService)에 있다 — 아래 "실제"
+  connection.ts     A: [상태 소유] connectionsPerIp, authIpBuckets. createConnection → { verifyAuth, sweep, onConnection }:
+                    접속 상한·welcome·auth 타이머·파싱·속도 제한·처리 대기 상한·순차 체인(→ dispatch)·
+                    close → resume.suspendOnClose 또는 membership.handleLeave. clientIp (Fly-Client-IP 신뢰 규칙)
   rateLimit.ts      TokenBucket (순수)
   auth.ts           B: handleAuth, 재인증, 토큰 만료 타이머, jwtExpiryMs. 재개는 resume을 부른다
   resume.ts         C: suspended(createResume: drop·find·findLive·findAnon·issueAnonToken·suspendedAnonymous·isSuspended·add·clearTimers), suspendOnClose,
@@ -90,7 +92,7 @@ server/src/signaling/
   ctx.ts            연결 문맥 타입 Ctx<S> { ws, ip, client, id, svc } (S3)
 ```
 
-실제(설계와 다른 점): 설계는 `signaling/index.ts`가 조립하고 `services/wsService.ts`는 한 줄 재수출, 연결 수명은 `connection.ts`로 갈 계획이었다. 지금은 **조립과 연결 수명이 `services/wsService.ts`에 남아 있고** `signaling/index.ts`는 없다. 조립부는 `signaling/*`를 import하는 한 방향이고(역방향은 2.5절 검사가 금지), 연결 수명 코드는 `ctx`·`svc`를 만드는 곳과 떨어지지 않아 S3·S4에서 옮기지 않았다. 옮기는 일은 순수 이동이라 필요해질 때(예: 연결 수명 정책 변경) 한다. 그래서 계층 표의 5(`index`)는 지금 `services/wsService.ts`다.
+실제(설계와 다른 점): 설계는 `signaling/index.ts`가 조립하고 `services/wsService.ts`는 한 줄 재수출이었다. 지금은 **조립이 `services/wsService.ts`에 남아 있고** `signaling/index.ts`는 없다. 조립부는 `signaling/*`를 import하는 한 방향이다(역방향은 2.5절 검사가 금지). 연결 수명은 계획대로 `connection.ts`로 옮겼다(#307 2번, 순수 이동). 하트비트(여러 모듈의 sweep을 부름)와 전체 송신 대기열 상한(wss.clients 전체를 봄)은 서버 단위라 조립부에 둔다. 그래서 계층 표의 5(`index`)는 지금 `services/wsService.ts`다.
 
 `services/relayToken.ts`(Rust 릴레이와 바이트 단위로 맞춘 형식), `lib/roomPassword.ts`, `lib/roomCapacity.ts`, `repositories/roomRepository.ts`는 그대로 둔다. HTTP 라우트와 함께 쓰는 코드다.
 
@@ -110,7 +112,7 @@ server/src/signaling/
 
 계층 2의 모듈끼리는 1.2절에 적은 간선만 허용한다: `nativeSession → metronome`(재전송·ssrc 변경 정지), `nativeSession → backing`(음원 상태 재전송·기준 엔진 이탈, P2-38), `requests → performers`(승인 기록, 악기 변경), `performers → nativeSession`(연주 중단 시 ssrc 삭제). 이 네 간선은 **허용 목록**으로 고정한다(2.5절 검사). `performers`(연주 중단)·`requests`(연주자 내리기)가 음원에 알리는 것은 import 없이 구조 타입(`StopPerformingSvc`·`DemoteSvc`의 `backing.onPerformerStopped`)으로 한다.
 
-계층 3 안에도 순서가 있다(S4-1): **membership < resume < auth**. 허용 간선은 `resume → membership`(유예 만료 때 `handleLeave(close)`, 재개 때 `sendRoomState` — 2.6절·1.2-6)과 `auth → resume`(auth 메시지의 `resumeClientId`로 재개) 두 개이고, 계층 2의 네 간선과 같은 허용 목록에 둔다. 역방향 `membership → resume`·`resume → auth`는 순환이라 금지하고 음성 테스트로 고정한다. 그런데 membership의 중복 연결 정리는 유예 해제(`resume.drop`, 2.2절 표)를 불러야 한다. 이 한 곳만 import 대신 `svc.resume`(`createResume`가 만든 객체)을 `MembershipSvc`에 `{ drop(c): void }` 구조 타입으로 적어 부른다(순환 방지용 주입). 재개 흐름의 인증 필드(`authState`·`tokenExp`·만료 타이머)는 auth가 정하므로 resume은 auth를 모른다: auth가 `attachSession`(resume) → 인증 필드·만료 타이머(auth) → `announceResumed`(resume) 순으로 부른다.
+계층 3 안에도 순서가 있다(S4-1): **membership < resume < auth**. 허용 간선은 `resume → membership`(유예 만료 때 `handleLeave(close)`, 재개 때 `sendRoomState` — 2.6절·1.2-6)과 `auth → resume`(auth 메시지의 `resumeClientId`로 재개) 두 개이고, 계층 2의 네 간선과 같은 허용 목록에 둔다. 계층 4는 `connection → dispatch`(순차 체인 안에서 메시지 처리, 2.3절) 하나를 같은 목록에 둔다. 역방향 `membership → resume`·`resume → auth`는 순환이라 금지하고 음성 테스트로 고정한다. 그런데 membership의 중복 연결 정리는 유예 해제(`resume.drop`, 2.2절 표)를 불러야 한다. 이 한 곳만 import 대신 `svc.resume`(`createResume`가 만든 객체)을 `MembershipSvc`에 `{ drop(c): void }` 구조 타입으로 적어 부른다(순환 방지용 주입). 재개 흐름의 인증 필드(`authState`·`tokenExp`·만료 타이머)는 auth가 정하므로 resume은 auth를 모른다: auth가 `attachSession`(resume) → 인증 필드·만료 타이머(auth) → `announceResumed`(resume) 순으로 부른다.
 
 계층 0 안의 간선(예: `descriptor → protocol`의 타입 import, `supabaseDeps → roomDeps`)은 허용한다. 계층 0은 실행 상태가 없는 순수 코드라 서로 참조해도 결합이 생기지 않는다.
 
@@ -141,7 +143,7 @@ server/src/signaling/
 // signaling/types.ts (S4-3, 설계대로)
 interface Client {
   id: string
-  conn:    { ws, ip, chain, pending, isAlive, msgBucket, relayBucket, chatBucket, joinBucket, leaveOwed, dropped, lastRateLimitNotice }  // connection(조립부)
+  conn:    { ws, ip, chain, pending, isAlive, msgBucket, relayBucket, chatBucket, joinBucket, leaveOwed, dropped, lastRateLimitNotice }  // connection
   auth:    { state, userId, tokenExp, expiryTimer }                                                              // auth
   resume:  { timer, pendingMetronomeStop, pendingDemoted, anonTokenHash }                                                       // resume (pendingDemoted: P2-9, requests가 켬)
   member:  { roomId, nickname, isHost }                                                                          // membership (isHost는 roomMeta.checkHost도 갱신)
