@@ -1001,6 +1001,26 @@ describe('PerformSession 릴레이 토큰 (P1-4b)', () => {
     expect(engine.calls.filter((c) => c.startsWith('start:'))).toHaveLength(2)
   })
 
+  // L1(#308): 30초 판정은 주입한 시계로 잰다(벽시계 Date.now가 아니라)
+  it('key-conflict가 30초 뒤에 또 오면 반복이 아니다 → 다시 재시작', async () => {
+    const { session, start, engine, clock } = setup()
+    await start()
+    session.handleSignal({ type: 'error', code: 'key-conflict' })
+    for (let i = 0; i < 5; i++) await flush()
+    clock.now += 30_000
+    session.handleSignal({ type: 'error', code: 'key-conflict' })
+    for (let i = 0; i < 5; i++) await flush()
+    expect(session.getState().phase).toBe('running')
+    expect(session.getState().error).toBe(KEY_CONFLICT_MESSAGE)
+    expect(engine.calls.filter((c) => c.startsWith('start:'))).toHaveLength(3)
+
+    clock.now += 29_999 // 방금 재시작한 때부터 다시 잰다
+    session.handleSignal({ type: 'error', code: 'key-conflict' })
+    for (let i = 0; i < 5; i++) await flush()
+    expect(session.getState().phase).toBe('idle')
+    expect(session.getState().error).toBe(KEY_CONFLICT_REPEAT_MESSAGE)
+  })
+
   // L1(#308): 즉시 요청의 간격도 주입한 시계로 — 타이머를 기다리지 않고 통계만으로 다시 요청하는 길
   it('릴레이 즉시 요청 간격(relayRetryMs)은 세션 시계로 잰다', async () => {
     vi.useFakeTimers()

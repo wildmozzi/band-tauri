@@ -197,7 +197,7 @@ export class PerformSession {
   private deadStats = 0
   /** 통계 요청이 진행 중(느린 응답): 다음 틱은 건너뛴다 — 같은 표본으로 deadStats·deviceLostPolls를 두 번 세지 않고 블로킹 풀에 쌓지 않는다(#214 리뷰 L4) */
   private statsInFlight = false
-  /** 마지막 key-conflict 재시작 시각(ms) — 반복 재시작 방지 */
+  /** 마지막 key-conflict 재시작 시각(ms, `now` 기준) — 반복 재시작 방지 */
   private lastKeyConflictAt = -Infinity
   /** 따르는 방장 메트로놈(from = 방장 엔진 peerId) */
   private remoteMetronome: { from: string; state: MetronomeSignalState } | null = null
@@ -500,7 +500,7 @@ export class PerformSession {
       // 같은 방 다른 사용자가 내 엔진 공개키를 먼저 등록했다(위장·선점, P1-1c): 서버는 중계하지 않았다 → 새 키로 재시작.
       // 새 키는 엔진이 매번 새로 만들므로 다시 충돌할 수 없다. 짧은 시간에 또 오면 반복하지 않고 멈춘다.
       if (this.state.phase !== 'running') return true
-      const now = Date.now()
+      const now = this.now()
       if (now - this.lastKeyConflictAt < KEY_CONFLICT_REPEAT_MS) {
         void this.stop({ notify: true, error: KEY_CONFLICT_REPEAT_MESSAGE })
         return true
