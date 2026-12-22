@@ -28,6 +28,10 @@ use band_engine::testing::net::peer::{Candidate, CandidateKind, LocalDescriptor}
 use band_engine::testing::net::NetOptions;
 use parking_lot::Mutex;
 
+#[path = "support/rss.rs"]
+mod rss;
+use rss::rss_bytes;
+
 static RT_LOCK: Mutex<()> = Mutex::new(());
 
 /// 행 감지용 상한.
@@ -565,6 +569,8 @@ fn link(buf: u32, frame_ms: f32) -> (Engine, Engine, u64) {
 fn backing_playback_does_not_change_buffer_concealment_or_xruns() {
     let _g = RT_LOCK.lock();
     let (pairs, window_ms) = (pairs(), window_ms());
+    // `BAND_BACKING_FLIP=1`이면 BAAB: 같은 시각에 되풀이되는 사건이 음원 탓인지 창의 자리 탓인지 가른다(설계 2.5절 (7))
+    let flip = env_num("BAND_BACKING_FLIP", 0) as usize;
     // 창 하나 + 시작 위치(최대 8초) + 여유보다 긴 곡(창 안에서 곡이 끝나지 않게)
     let frames = 48_000usize * (window_ms as usize / 1000 + 30);
     let stem = tone_ogg(frames, 330.0, 0.1);
@@ -575,7 +581,7 @@ fn backing_playback_does_not_change_buffer_concealment_or_xruns() {
         let (mut off, mut on) = (Vec::new(), Vec::new());
         let (mut cpu, mut sync_err) = (Vec::new(), Vec::new());
         for i in 0..pairs {
-            for playing in if i % 2 == 0 { [false, true] } else { [true, false] } {
+            for playing in if (i + flip).is_multiple_of(2) { [false, true] } else { [true, false] } {
                 // 끔·켬 창 모두 앞 창이 끝난 뒤 같은 시간(1.5초 — 시작 여유 1초 + 앞서 채우기)을 두고 잰다(#301 리뷰 L4)
                 let settled = Instant::now() + Duration::from_millis(1500);
                 let settle = || std::thread::sleep(settled.saturating_duration_since(Instant::now()));
@@ -679,8 +685,8 @@ fn encoding_does_not_change_buffer_concealment_or_xruns() {
     }
 }
 
-/// 10분 6스템(설계 2.2절 최악): `memoryBytes`와 장치 레이트별 음원 스레드 CPU. 프로세스 메모리 정점은 밖에서 잰다
-/// (`BAND_BACKING_HOLD_MS`만큼 재생한 채 머문다).
+/// 10분 6스템(설계 2.2절 최악): `memoryBytes`, 프로세스 작업 집합(싣기 전 → 재생 중 최대 → 내린 뒤), 장치 레이트별 음원 스레드 CPU.
+/// 곡 전체를 재생하는 판(E3): `BAND_BACKING_HOLD_MS=595000 BAND_BACKING_RATES=48000`.
 #[test]
 #[ignore = "측정(realtime): 10분 6스템 메모리·스레드 CPU — cargo test --release --test backing ten_minute -- --ignored --nocapture"]
 fn ten_minute_six_stem_memory_and_thread_cpu() {
@@ -690,27 +696,46 @@ fn ten_minute_six_stem_memory_and_thread_cpu() {
     let stem = tone_ogg(frames, 220.0, 0.1);
     println!("10분 스템 인코딩 {:.1}초, {}바이트", t0.elapsed().as_secs_f64(), stem.len());
     let hold = std::env::var("BAND_BACKING_HOLD_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(9_000u64);
-    for rate in [48_000u32, 44_100, 96_000] {
-        let e = Engine::start(config(128, 2.5), Arc::new(FakeBackend::silence(rate)), Arc::new(MixControls::default()), None).unwrap();
+    let only = std::env::var("BAND_BACKING_RATES").ok();
+    let mb = |b: Option<u64>| b.map_or(f64::NAN, |b| b as f64 / 1048576.0);
+    for rate in [48_000u32, 44_100, 96_000].into_iter().filter(|r| only.as_ref().is_none_or(|o| o.split(',').any(|x| x.trim() == r.to_string()))) {
+        let mut dev = FakeBackend::silence(rate);
+        // 가짜 장치가 출력을 모두 쌓으면(10분에 230 MB) 메모리 수치를 덮는다
+        dev.record_output = false;
+        let e = Engine::start(config(128, 2.5), Arc::new(dev), Arc::new(MixControls::default()), None).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        let rss0 = mb(rss_bytes());
         let stems: Vec<(&str, &[u8])> = STEMS.iter().map(|n| (*n, stem.as_slice())).collect();
         let t0 = Instant::now();
         load(&e, "song", &stems, frames as u64);
         let commit_s = t0.elapsed().as_secs_f64();
-        // 곡 중간부터(색인으로 seek) 재생
-        e.set_backing_transport("song", &transport(true, 300 * 48_000)).unwrap();
-        let mut cpu = Vec::new();
+        let rss_loaded = mb(rss_bytes());
+        // 곡 중간부터(색인으로 seek) 재생. 길게 재면 그만큼 앞에서
+        let from_s = (598u64.saturating_sub(hold / 1000)).min(300);
+        e.set_backing_transport("song", &transport(true, from_s * 48_000)).unwrap();
+        let (mut cpu, mut rss_max) = (Vec::new(), rss_loaded);
         let t0 = Instant::now();
         while t0.elapsed() < Duration::from_millis(hold) {
             std::thread::sleep(Duration::from_millis(2100));
             cpu.extend(e.stats().cpu.backing_pct);
+            rss_max = rss_max.max(mb(rss_bytes()));
         }
         let st = e.stats();
         let bs = st.backing.unwrap();
+        e.backing().unload();
+        std::thread::sleep(Duration::from_millis(500));
+        let rss_end = mb(rss_bytes());
+        let shown = cpu.iter().take(5).map(|c| format!("{c:.2}")).collect::<Vec<_>>();
+        cpu.sort_by(f32::total_cmp);
         println!(
-            "MEM/CPU 장치 {rate}Hz 6스템 × 10분: memoryBytes {} ({:.1} MB), 적재(검증·색인) {commit_s:.2}초, 음원 스레드 CPU {:?}%, 언더런 {} 늦음 {} 다시 맞춤 {}, 콜백 p99 {:.1}µs",
+            "MEM/CPU 장치 {rate}Hz 6스템 × 10분: memoryBytes {} ({:.1} MB), 적재(검증·색인) {commit_s:.2}초, 재생 {}초, 프로세스 작업 집합 싣기 전 {rss0:.1} → 실은 뒤 {rss_loaded:.1} → 재생 중 최대 {rss_max:.1} → 내린 뒤 {rss_end:.1} MB, 음원 스레드 CPU 평균 {:.2} p95 {:.2} 최대 {:.2}% (표본 {}개, 처음 {shown:?}), 언더런 {} 늦음 {} 다시 맞춤 {}, 콜백 p99 {:.1}µs",
             bs.memory_bytes,
             bs.memory_bytes as f64 / 1048576.0,
-            cpu.iter().map(|c| format!("{c:.2}")).collect::<Vec<_>>(),
+            hold / 1000,
+            cpu.iter().sum::<f32>() / cpu.len().max(1) as f32,
+            cpu[cpu.len() * 95 / 100],
+            cpu[cpu.len() - 1],
+            cpu.len(),
             bs.underrun_frames,
             bs.late_frames,
             bs.resyncs,
