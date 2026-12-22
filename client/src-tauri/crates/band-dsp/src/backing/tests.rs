@@ -104,6 +104,28 @@ fn head_packet(channels: u8, pre_skip: u16, gain_q8: i16) -> Vec<u8> {
     h
 }
 
+/// `OpusHead::parse`(#309 L4): 저장 검사기와 파일 변환이 함께 쓰는 엄격한 규칙.
+#[test]
+fn opus_head_parse_is_strict() {
+    use super::ogg::OpusHead;
+    assert_eq!(OpusHead::parse(&head_packet(2, 312, 0)), Ok(OpusHead { version: 1, channels: 2, pre_skip: 312, gain_q8: 0 }));
+    assert_eq!(OpusHead::parse(&head_packet(1, 0, MAX_GAIN_Q8)).map(|h| h.gain_q8), Ok(MAX_GAIN_Q8));
+    // RFC 7845 5.1: 상위 4비트가 0인 버전(1~15)은 받고, 0·16 이상은 거절(#311 리뷰 L1)
+    for (v, ok) in [(0u8, false), (2, true), (15, true), (16, false), (255, false)] {
+        let mut h = head_packet(2, 312, 0);
+        h[8] = v;
+        assert_eq!(OpusHead::parse(&h).map(|h| h.version), if ok { Ok(v) } else { Err(OggError::OpusHead) }, "버전 {v}");
+    }
+    assert_eq!(OpusHead::parse(&head_packet(2, 0, 0)[..18]), Err(OggError::OpusHead), "19바이트 미만");
+    assert_eq!(OpusHead::parse(b"OpusTags___________"), Err(OggError::OpusHead));
+    assert_eq!(OpusHead::parse(&head_packet(3, 0, 0)), Err(OggError::Channels));
+    let mut fam1 = head_packet(2, 0, 0);
+    fam1[18] = 1;
+    assert_eq!(OpusHead::parse(&fam1), Err(OggError::Mapping));
+    assert_eq!(OpusHead::parse(&head_packet(2, 0, MAX_GAIN_Q8 + 1)), Err(OggError::Gain));
+    assert_eq!(OpusHead::parse(&head_packet(2, 0, -MAX_GAIN_Q8 - 1)), Err(OggError::Gain));
+}
+
 fn tags_packet() -> Vec<u8> {
     let mut t = b"OpusTags".to_vec();
     t.extend_from_slice(&4u32.to_le_bytes());

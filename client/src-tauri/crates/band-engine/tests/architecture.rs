@@ -1762,6 +1762,11 @@ fn locked_media_scanner_catches_variants() {
 
 /// 함수 본문들(이름, 공백을 지운 본문). 주석·문자열을 지운 코드에서 `fn 이름 … {` 뒤 중괄호 짝까지. 안쪽 함수는 따로도 나온다.
 fn fn_bodies(code: &str) -> Vec<(String, String)> {
+    fn_bodies_ws(code, false)
+}
+
+/// [`fn_bodies`]와 같되 `keep_space`면 공백을 지우지 않고 연속 공백을 한 칸으로 줄인다(토큰 경계가 필요한 인덱싱 검사, #309 M2).
+fn fn_bodies_ws(code: &str, keep_space: bool) -> Vec<(String, String)> {
     let b = code.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -1803,9 +1808,17 @@ fn fn_bodies(code: &str) -> Vec<(String, String)> {
                 }
             }
         }
-        out.push((name, code[open..=end].chars().filter(|c| !c.is_whitespace()).collect()));
+        out.push((name, squeeze(&code[open..=end], keep_space)));
     }
     out
+}
+
+/// 공백을 지우거나(`keep_space = false`) 연속 공백(줄바꿈 포함)을 한 칸으로 줄인다.
+fn squeeze(s: &str, keep_space: bool) -> String {
+    if !keep_space {
+        return s.chars().filter(|c| !c.is_whitespace()).collect();
+    }
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// `Peer`의 `conn`·`echo` 락을 직접 잡는 함수(가드 생성자와 읽기 전용만). 상태를 바꾸는 곳은 모두 `conn()`·`echo()` 가드를
@@ -2334,7 +2347,7 @@ fn worker_thread_scanner_catches_variants() {
 
 /// RT 경로(오디오 콜백·WASAPI 이벤트 루프)에서 금지하는 것(CLAUDE.md "rt.rs와 cpal 콜백 경로: 할당·락·시스템콜·로그·panic
 /// 금지"). 주석·문자열을 지우고 공백을 지운 함수 본문에서 찾는 문자열이다. **재발 방지용 문자열 검사**다 — 다른 파일·크레이트의
-/// 함수 안(ringbuf `push_slice`, `AtomicF32` 등)과 배열 인덱스 panic은 보지 않는다. 런타임 무할당은 `tests/rt_alloc.rs`가 본다.
+/// 함수 안(ringbuf `push_slice`, `AtomicF32` 등)은 보지 않는다. 범위·변수 인덱싱 panic은 `rt_index_sites`가 따로 본다(#309 M2). 런타임 무할당은 `tests/rt_alloc.rs`가 본다.
 /// `Instant::now()`는 허용한다(Windows `QueryPerformanceCounter`, 사용자 모드 읽기 — 콜백 시간 계측 `rt_timing`).
 const RT_FORBIDDEN: &[(&str, &[&str])] = &[
     (
@@ -2401,6 +2414,65 @@ const RT_ALLOWED_CALLS: &[(&str, &str, &str, &str)] = &[(
     "LoopIo::wait — 락이 아니라 WaitForMultipleObjects 이벤트 대기(WASAPI_LOOP_SYSCALLS)",
 )];
 
+/// RT 본문에서 허용하는 인덱싱(#309 M2): (파일, 함수, 인덱싱 꼴(공백을 지운 `기준[안]`), 근거 — 왜 범위를 벗어날 수 없는지).
+/// 여기 없는 범위 인덱싱(`x[a..b]`)·변수 인덱싱(`x[i]`)은 실패한다(릴리스는 `panic = "abort"`라 콜백 panic은 합주 중 앱 종료).
+/// 고칠 수 있으면 `get`/`get_mut`/`let-else`로 바꾸고, 계산상 범위 안이 분명한 곳만 근거와 함께 여기 둔다.
+/// 그 함수 본문에 그 꼴이 없어지면 실패한다(면제를 뺄 것).
+const RT_ALLOWED_INDEX: &[(&str, &str, &str, &str)] = &[];
+
+/// RT 본문(연속 공백을 한 칸으로 줄인 꼴)에서 panic할 수 있는 인덱싱 자리(#309 M2): 범위 인덱싱(`[..]`를 품은 `x[..]`)과 리터럴이 아닌 원소 인덱싱(`x[i]`).
+/// 리터럴 원소 인덱싱(`x[0]`)은 보지 않는다 — RT 코드는 고정 길이 배열(`as_chunks::<2>`의 `[f32; 2]`, `[T; N]` 필드)에 쓰고 그때 범위는
+/// 컴파일러가 본다(`unconditional_panic`). 슬라이스에 리터럴 인덱스를 쓰는 곳은 이 검사가 놓치므로 `get`으로 쓴다.
+/// 타입(`&mut [f32]`, `[f32; 2]`, `&'a [f32]`)·배열 식(`= [0.0; 2]`, `in [a, b]`)·속성(`#[..]`)·매크로(`m![..]`)는 앞 글자(공백 한 칸을
+/// 건너뛴 뒤 식별자·`)`·`]`가 아님)나 앞 키워드로 거른다. `x [i]`처럼 `[` 앞에 공백이 있어도 잡는다(#311 리뷰 L2).
+/// 돌려주는 꼴은 공백을 지운 `기준[안]`이다(`self.scratch[..n]`).
+fn rt_index_sites(body: &str) -> Vec<String> {
+    let b = body.as_bytes();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut out = Vec::new();
+    for k in 1..b.len() {
+        if b[k] != b'[' {
+            continue;
+        }
+        // `x [i]`(앞에 공백)도 본다(#311 리뷰 L2). 본문은 연속 공백을 한 칸으로 줄인 꼴이라 많아야 한 칸이다.
+        let e = if b[k - 1] == b' ' { k - 1 } else { k };
+        let Some(&p) = e.checked_sub(1).and_then(|i| b.get(i)) else {
+            continue;
+        };
+        if !(ident(p) || p == b')' || p == b']') {
+            continue;
+        }
+        let mut s = e;
+        while s > 0 && (ident(b[s - 1]) || b[s - 1] == b'.') {
+            s -= 1;
+        }
+        let base = &body[s..e];
+        // 키워드 뒤의 타입·배열 식·패턴(`&mut [f32]`, `in [a, b]`, `for [T]`, `else [..]`)과 수명 뒤 타입(`&'a [f32]`)은 인덱싱이 아니다.
+        const NOT_INDEX: &[&str] =
+            &["mut", "const", "let", "in", "return", "break", "dyn", "for", "if", "while", "match", "else", "unsafe", "move", "impl", "where", "as", "static", "ref"];
+        if NOT_INDEX.contains(&base) || (s > 0 && b[s - 1] == b'\'') {
+            continue;
+        }
+        let mut depth = 0i32;
+        let Some(close) = (k..b.len()).find(|&j| {
+            match b[j] {
+                b'[' => depth += 1,
+                b']' => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        }) else {
+            continue;
+        };
+        let inner = &body[k + 1..close];
+        if !inner.is_empty() && inner.bytes().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        out.push(squeeze(&format!("{base}[{inner}]"), false));
+    }
+    out
+}
+
 enum RtPick {
     /// 파일의 모든 함수(새 함수는 기본 RT). 목록은 제어 평면에서 도는 함수(근거는 `RT_CODE` 주석).
     AllExcept(&'static [&'static str]),
@@ -2428,7 +2500,7 @@ const RT_CODE: &[(&str, RtPick, &[&str])] = &[
     // 포맷 협상(열기)이 대부분이라 RT 함수만 고른다: 24비트 변환과 루프의 `on_error`가 부르는 `classify`(#154 리뷰 M-2).
     ("engine/wasapi/format.rs", RtPick::Only(&["i24_to_f32", "f32_to_i24", "classify"]), &[]),
     // 녹음 탭의 RT 끝점(`rt.rs`가 `rec.poll()`·`rec.active()` → `RecordRt::{begin, source, finish}`을 부른다). 나머지(`RecordPortCtl`의
-    // `attach`·`reclaim`, 링 할당 `alloc_rings`, `InFlightGuard::drop`의 락)는 제어 평면·쓰기 스레드다(#162 리뷰 L-1 후속에서 찾음).
+    // `attach`·`reclaim`, 링 할당 `alloc_rings`)는 제어 평면·쓰기 스레드다(#162 리뷰 L-1 후속에서 찾음; `InFlight`는 #309 L6에서 `writer.rs`로 옮김).
     ("engine/record/rt_ring.rs", RtPick::Only(&["poll", "active", "begin", "source", "finish"]), &[]),
     // `band-dsp`에서 RT 본문(위 파일들)이 부르는 함수(#161 리뷰 L-2, ⑩-3). 경로가 `crates/`로 시작하면 워크스페이스 루트 기준이다.
     // 출력 콜백의 소프트 클립(`rt.rs` `OutputRt::process`), 레벨·게인 원자값(`rt.rs`·`click.rs`), 콜백 실행시간 기록
@@ -2545,10 +2617,10 @@ fn call_args(code: &str, callee: &str) -> Vec<String> {
     out
 }
 
-/// 파일에서 RT로 보는 본문들(이름, 공백을 지운 본문)과, RT로 보지 않는 함수 이름들. 함수를 못 찾으면 `bad`에 적는다.
+/// 파일에서 RT로 보는 본문들(이름, 연속 공백을 한 칸으로 줄인 본문 — 금지 문자열 검사는 [`rt_body_violations`]가 공백을 지우고 본다)과, RT로 보지 않는 함수 이름들. 함수를 못 찾으면 `bad`에 적는다.
 fn rt_bodies(rel: &str, src: &str, pick: &RtPick, callbacks: &[&str], bad: &mut Vec<String>) -> (Vec<(String, String)>, BTreeSet<String>) {
     let code = strip(without_unit_tests(src));
-    let bodies = fn_bodies(&code);
+    let bodies = fn_bodies_ws(&code, true);
     let is_rt = |n: &str| match pick {
         RtPick::AllExcept(skip) => !skip.contains(&n),
         RtPick::Only(names) => names.contains(&n),
@@ -2568,14 +2640,14 @@ fn rt_bodies(rel: &str, src: &str, pick: &RtPick, callbacks: &[&str], bad: &mut 
             bad.push(format!("{rel}: {cb}(…) 호출을 못 찾음(콜백을 넘기는 자리가 바뀌었으면 RT_CODE를 고칠 것)"));
         }
         for a in args {
-            chosen.push((format!("{cb} 인자(콜백)"), a.chars().filter(|c| !c.is_whitespace()).collect()));
+            chosen.push((format!("{cb} 인자(콜백)"), squeeze(&a, true)));
         }
     }
     (chosen, others)
 }
 
-fn rt_body_violations(rel: &str, name: &str, body: &str) -> Vec<String> {
-    let mut body = body.to_string();
+fn rt_body_violations(rel: &str, name: &str, spaced: &str) -> Vec<String> {
+    let mut body = squeeze(spaced, false);
     for (file, f, ok, _) in RT_ALLOWED_CALLS {
         if *file == rel && *f == name {
             body = body.replace(ok, "");
@@ -2591,6 +2663,11 @@ fn rt_body_violations(rel: &str, name: &str, body: &str) -> Vec<String> {
     }
     for l in waiting_lock_calls(&body) {
         bad.push(format!("{rel} {name}: 락 {l}"));
+    }
+    for site in rt_index_sites(spaced) {
+        if !RT_ALLOWED_INDEX.iter().any(|(f, n, form, _)| *f == rel && *n == name && *form == site) {
+            bad.push(format!("{rel} {name}: panic 인덱싱 {site}"));
+        }
     }
     let wasapi = rel.starts_with("engine/wasapi/");
     for c in capitalized_calls(&body) {
@@ -2825,6 +2902,7 @@ fn rt_external_items(
 fn rt_paths_have_no_alloc_lock_log_panic_syscall() {
     let mut bad = Vec::new();
     let (mut rt, mut others, mut files) = (Vec::new(), Vec::new(), Vec::new());
+    let mut index_seen: BTreeSet<(String, String, String)> = BTreeSet::new();
     for (rel, pick, callbacks) in RT_CODE {
         let src = std::fs::read_to_string(rt_code_path(rel)).unwrap();
         if !unit_tests_at_end(&src) {
@@ -2833,7 +2911,10 @@ fn rt_paths_have_no_alloc_lock_log_panic_syscall() {
         let (chosen, other) = rt_bodies(rel, &src, pick, callbacks, &mut bad);
         for (name, body) in chosen {
             bad.extend(rt_body_violations(rel, &name, &body));
-            rt.push((rel.to_string(), name, body));
+            for site in rt_index_sites(&body) {
+                index_seen.insert((rel.to_string(), name.clone(), site));
+            }
+            rt.push((rel.to_string(), name, squeeze(&body, false)));
         }
         others.push((rel.to_string(), other));
         files.push((rel.to_string(), src));
@@ -2853,6 +2934,12 @@ fn rt_paths_have_no_alloc_lock_log_panic_syscall() {
             }
         }
     }
+    // 인덱싱 면제도 그 함수 본문에 그 꼴이 있을 때만(#309 M2)
+    for (file, f, form, _) in RT_ALLOWED_INDEX {
+        if !index_seen.contains(&(file.to_string(), f.to_string(), form.to_string())) {
+            bad.push(format!("RT_ALLOWED_INDEX: {file} {f}에 {form} 가 없다(면제를 뺄 것)"));
+        }
+    }
     // 이름만 같은 호출 면제는 그 함수 본문에 그 꼴이 있을 때만(#162 리뷰 L-2)
     for (file, f, form, _) in RT_SAME_NAME_CALLS {
         if !rt.iter().any(|(r, n, b)| r == file && n == f && b.contains(form)) {
@@ -2861,6 +2948,22 @@ fn rt_paths_have_no_alloc_lock_log_panic_syscall() {
     }
     bad.extend(rt_uncovered_callees(&rt, &others));
     assert!(bad.is_empty(), "RT 경로에 금지 호출이 있다(CLAUDE.md: 할당·락·시스템콜·로그·panic 금지): {bad:?}");
+}
+
+/// 인덱싱 검사(#309 M2)의 음성·양성 확인.
+#[test]
+fn rt_index_scanner_catches_slicing() {
+    let sites = |b: &str| rt_index_sites(b);
+    assert_eq!(sites("{ let d = &mut out[pos * 2..(pos + want) * 2]; }"), ["out[pos*2..(pos+want)*2]"]);
+    assert_eq!(sites("{ p.push_slice(&self.scratch[..n]); let x = self.fresh[idx]; }"), ["self.scratch[..n]", "self.fresh[idx]"]);
+    assert_eq!(sites("{ f()[..2]; v[i][j]; }"), ["[..2]", "v[i]", "[j]"]);
+    // 공백을 둔 인덱싱(#311 리뷰 L2)
+    assert_eq!(sites("{ let a = x [i]; let d = &mut out [a..b]; g() [..n]; }"), ["x[i]", "out[a..b]", "[..n]"]);
+    assert!(sites("{ let r: &'a [f32] = s; for x in [p, q] {} if c { [1, 2] } else { [3, 4] }; impl T for [u8] {} let [m, n] = w; }").is_empty());
+    // 거르는 것: 리터럴 원소, 타입, 배열 식, 속성·매크로, `in [..]`
+    assert!(sites("{ x[0] = 1.0; let a: &mut [f32] = b; let z = [0.0f32; 2]; #[allow(x)] let v = vec![1]; for s in [a, b] {} matches!(q, [1, 2]); }").is_empty());
+    let all = RtPick::AllExcept(&[]);
+    assert_eq!(rt_violations("r", "fn process(&mut self) { let d = &mut out[a..b]; }", &all), ["r process: panic 인덱싱 out[a..b]"]);
 }
 
 /// 위 검사기의 음성 확인.

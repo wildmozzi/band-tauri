@@ -245,21 +245,14 @@ fn scan(data: &[u8], max_frames: u64) -> Result<Scan, OggError> {
     if head.flags & FLAG_CONTINUED != 0 {
         return Err(OggError::Continued);
     }
-    let h = head.body;
-    if !single_packet(head.lacing) || h.len() < 19 || &h[..8] != b"OpusHead" || h[8] != 1 {
+    if !single_packet(head.lacing) {
         return Err(OggError::OpusHead);
     }
-    let channels = h[9];
-    if !(1..=2).contains(&channels) {
-        return Err(OggError::Channels);
-    }
-    if h[18] != 0 {
-        return Err(OggError::Mapping);
-    }
-    let pre_skip = u16::from_le_bytes([h[10], h[11]]);
-    let gain_q8 = i16::from_le_bytes([h[16], h[17]]);
-    if !(-MAX_GAIN_Q8..=MAX_GAIN_Q8).contains(&gain_q8) {
-        return Err(OggError::Gain);
+    // 머리 칸 규칙은 엔진의 파일 변환과 같은 `OpusHead::parse` 하나다(#309 L4). 저장 스템은 버전 1만: 서버 검사기
+    // (`server/src/lib/backingOgg.ts`)와 공용 fixture(`head-version-2.ogg` → opus-head)가 같은 규칙이고, 스템은 늘 우리 인코더·ffmpeg가 쓴다.
+    let ogg::OpusHead { version, channels, pre_skip, gain_q8 } = ogg::OpusHead::parse(head.body)?;
+    if version != 1 {
+        return Err(OggError::OpusHead);
     }
     if head.granule != 0 {
         return Err(OggError::HeaderGranule);

@@ -496,7 +496,7 @@ impl Engine {
     }
 
     /// 녹음 중 피어 트랙 이름 추가(늦게 들어온 연주자, 1.5절).
-    pub(crate) fn record_set_track_names(&self, names: std::collections::HashMap<String, String>) -> Result<(), String> {
+    pub fn record_set_track_names(&self, names: std::collections::HashMap<String, String>) -> Result<(), String> {
         self.recorder.lock().set_track_names(names)
     }
 

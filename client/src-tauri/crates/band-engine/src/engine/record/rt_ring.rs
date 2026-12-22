@@ -1,9 +1,10 @@
-//! 녹음 RT 링: 출력 콜백이 쓰는 끝점과 핸드오프(설계 문서 1.5절). 할당·락·시스템콜·로그 없음.
+//! 녹음 RT 링: 출력 콜백이 쓰는 끝점과 핸드오프(설계 문서 1.5절). RT 함수(`poll`·`active`·`begin`·`source`·`finish`)는
+//! 할당·락·시스템콜·로그 없음. 링 할당(`alloc_rings`)과 핸드오프 제어(`RecordPortCtl`)는 제어 평면·쓰기 스레드 쪽이다.
+//! 쓰기 스레드의 정지 대기(`InFlight`, Mutex·Condvar)는 `writer.rs`에 있다.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
-use parking_lot::Mutex;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::{HeapCons, HeapProd, HeapRb};
 
@@ -37,24 +38,6 @@ pub(crate) struct RecordRtShared {
     pub(crate) dropped_frames: AtomicU64,
     /// 콜백이 이 녹음 끝점을 돌려줬다(그 뒤로는 링에 쓰지 않음). 쓰기 스레드는 이것을 보고 남은 것을 비운다.
     pub(crate) detached: AtomicBool,
-}
-
-/// 정지 중(락 밖에서 마무리 중)인 녹음 수. 엔진 정지·앱 종료가 그 마무리를 기다린다(PR #47 L4).
-#[derive(Debug, Default)]
-pub(super) struct InFlight {
-    pub(super) n: Mutex<u32>,
-    pub(super) cv: parking_lot::Condvar,
-}
-
-/// [`StopJob`]이 끝나면(성공·실패·패닉 모두) 줄인다.
-pub(super) struct InFlightGuard(pub(super) Arc<InFlight>);
-
-impl Drop for InFlightGuard {
-    fn drop(&mut self) {
-        let mut n = self.0.n.lock();
-        *n = n.saturating_sub(1);
-        self.0.cv.notify_all();
-    }
 }
 
 /// 출력 콜백이 쓰는 녹음 끝점(녹음 하나당 하나).

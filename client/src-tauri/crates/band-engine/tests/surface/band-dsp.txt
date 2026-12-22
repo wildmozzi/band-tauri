@@ -22,10 +22,17 @@ backing/index.rs	struct	OggOpusStem
 backing/mod.rs	mod	decoder
 backing/mod.rs	mod	encoder
 backing/mod.rs	mod	index
+backing/mod.rs	mod	ogg
 backing/mod.rs	mod	plan
 backing/mod.rs	mod	servo
 backing/mod.rs	mod	timeline
 backing/mod.rs	mod	varispeed
+backing/ogg.rs	field	channels
+backing/ogg.rs	field	gain_q8
+backing/ogg.rs	field	pre_skip
+backing/ogg.rs	field	version
+backing/ogg.rs	method	parse
+backing/ogg.rs	struct	OpusHead
 backing/plan.rs	const	OWN
 backing/plan.rs	const	START_LEAD_US
 backing/plan.rs	enum	Placement
@@ -106,6 +113,7 @@ codec.rs	method	set_loss_perc
 config.rs	const	HEADER_BYTES
 config.rs	const	INTERNAL_RATE
 config.rs	const	LOCAL_SOURCE
+config.rs	const	MAX_DEVICE_RATE
 config.rs	const	MAX_PACKET_BYTES
 config.rs	const	MAX_PAYLOAD_BYTES
 config.rs	const	MAX_SOURCES

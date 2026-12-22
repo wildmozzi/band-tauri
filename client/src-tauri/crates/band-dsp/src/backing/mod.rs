@@ -16,7 +16,7 @@
 pub mod decoder;
 pub mod encoder;
 pub mod index;
-pub(crate) mod ogg;
+pub mod ogg;
 pub mod plan;
 pub mod servo;
 pub mod timeline;

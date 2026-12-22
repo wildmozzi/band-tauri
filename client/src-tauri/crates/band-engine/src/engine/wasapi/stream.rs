@@ -23,7 +23,7 @@ use super::enumerate::{
     activate, default_endpoint_id, endpoint_id, enumerator, err, find_device, friendly_name, mix_format, pick_exclusive_format, ComGuard,
 };
 use super::format::{classify, f32_to_i24, i24_to_f32, ErrClass, SampleKind, ShareMode, StreamFormat};
-use band_dsp::config::EngineConfig;
+use band_dsp::config::{EngineConfig, MAX_DEVICE_RATE};
 use crate::engine::device::types::{device_name_from_id, device_tag, StreamInfo};
 use crate::engine::rt::{InputRt, OutputRt};
 use band_dsp::stats::AudioCounters;
@@ -31,7 +31,7 @@ use band_dsp::stats::AudioCounters;
 const HNS_PER_SEC: f64 = 10_000_000.0;
 /// 변환 버퍼(f32 샘플): 무음 캡처 패킷의 0, 24비트 패킹 변환. 독점 192kHz 8채널 50ms도 덮는다.
 /// 더 큰 패킷은 이 크기로 나눠 처리한다.
-pub(super) const SCRATCH_SAMPLES: usize = 192_000 / 20 * 8;
+pub(super) const SCRATCH_SAMPLES: usize = MAX_DEVICE_RATE as usize / 20 * 8;
 /// 이벤트 대기 타임아웃. 이 시간 동안 이벤트가 없으면 스트림 상태를 확인한다(L1).
 const WAIT_TIMEOUT_MS: u32 = 100;
 /// 같은 방향 연속 일시 오류가 이 횟수면 그 스트림을 재시작한다.
@@ -394,8 +394,12 @@ impl<C: FnMut(DevBuf<'_>), R: FnMut(DevBuf<'_>) -> bool> LoopIo for WasapiIo<'_,
     }
 
     fn wait(&mut self, timeout_ms: u32) -> WaitResult {
+        // `n`은 스트림 수(최대 2)라 늘 있다. 없으면 실패로 본다 — RT에서 panic하지 않는다(#309 M2).
+        let Some(handles) = self.handles.get(..self.n) else {
+            return WaitResult::Failed;
+        };
         // SAFETY: 유효한 이벤트 핸들.
-        let w = unsafe { WaitForMultipleObjects(&self.handles[..self.n], false, timeout_ms) };
+        let w = unsafe { WaitForMultipleObjects(handles, false, timeout_ms) };
         if w == WAIT_TIMEOUT {
             return WaitResult::Timeout;
         }
@@ -412,7 +416,10 @@ impl<C: FnMut(DevBuf<'_>), R: FnMut(DevBuf<'_>) -> bool> LoopIo for WasapiIo<'_,
             return Ok(());
         };
         if s.capture.is_some() {
-            let fresh = &mut self.fresh[idx];
+            // `streams`·`fresh`는 같은 길이(2)라 위 `get`이 있으면 늘 있다(#309 M2).
+            let Some(fresh) = self.fresh.get_mut(idx) else {
+                return Ok(());
+            };
             service_capture(s, self.scratch, self.counters, fresh, &mut self.on_capture)
         } else {
             service_render(s, self.scratch, &mut self.on_render)
@@ -458,9 +465,9 @@ pub(crate) fn run_loop(
         on_capture,
         on_render,
     };
-    for s in [input, output].into_iter().flatten() {
-        io.streams[io.n] = Some(s);
-        io.handles[io.n] = s.event;
+    for (s, (slot, h)) in [input, output].into_iter().flatten().zip(io.streams.iter_mut().zip(io.handles.iter_mut())) {
+        *slot = Some(s);
+        *h = s.event;
         io.n += 1;
     }
     drive_loop(&mut io, stop, counters)

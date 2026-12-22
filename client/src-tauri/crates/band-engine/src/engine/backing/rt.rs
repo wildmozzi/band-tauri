@@ -10,7 +10,7 @@
 //!   램프를 0까지 내린 뒤 나머지를 버린다 — 내림은 콜백 경계·블록 경계를 넘어 이어진다(콜백이 램프보다 짧거나 지금 블록의
 //!   남은 부분이 램프보다 짧아도 끝까지 내린다, #300 리뷰 M1). 옛 샘플이 이어지지 않으면(언더런 중) 거기서 끊는다.
 //!
-//! 링은 엔진 시작 때 가장 큰 경우(192 kHz · 0.5초)로 할당하고 한 바퀴 0으로 채워 페이지를 들인다.
+//! 링은 엔진 시작 때 가장 큰 경우(상한 레이트 `MAX_DEVICE_RATE` 192 kHz · 0.5초)로 할당하고 한 바퀴 0으로 채워 페이지를 들인다.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -18,8 +18,10 @@ use std::sync::Arc;
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::{HeapCons, HeapProd, HeapRb};
 
-/// 샘플 링 용량(프레임): 앞서 채우기 최대 250 ms + 블록 여유를 192 kHz에서도 담는다(0.5초).
-const RING_FRAMES: usize = 96_000;
+use band_dsp::config::MAX_DEVICE_RATE;
+
+/// 샘플 링 용량(프레임): 앞서 채우기 최대 250 ms + 블록 여유를 상한 레이트(192 kHz)에서도 담는다(0.5초, #309 M1).
+const RING_FRAMES: usize = MAX_DEVICE_RATE as usize / 2;
 /// 블록 길이(장치 프레임). `band_dsp::backing::varispeed::BLOCK_FRAMES`와 같다(스레드가 그 단위로 만든다).
 const BLOCK_FRAMES: usize = 256;
 /// 머리 링 칸 수.
@@ -216,16 +218,22 @@ impl BackingRt {
                 // 램프가 0에 닿기까지 남은 프레임(올림)
                 let left = ((self.ramp * ramp_frames as f32) as usize).max(1);
                 let want = (b.frames as usize).min(n - pos).min(left);
-                let dst = &mut out[pos * 2..(pos + want) * 2];
+                // `pos + want <= n`, `n * 2 <= out.len()`라 늘 있다. 없으면(계산 실수) 머리를 되돌리고 이 콜백을 끝낸다 — RT에서 panic하지 않는다(#309 M2).
+                let Some(dst) = out.get_mut(pos * 2..(pos + want) * 2) else {
+                    self.cur = Some(b);
+                    break;
+                };
                 let take = self.samples.pop_slice(dst) / 2;
-                for f in dst[..take * 2].as_chunks_mut::<2>().0 {
-                    self.ramp -= step;
-                    // 부동소수 찌꺼기: 반 걸음보다 작으면 다 내린 것이다(마지막 걸음은 정확히 0)
-                    if self.ramp < step * 0.5 {
-                        self.ramp = 0.0;
+                if let Some(got) = dst.get_mut(..take * 2) {
+                    for f in got.as_chunks_mut::<2>().0 {
+                        self.ramp -= step;
+                        // 부동소수 찌꺼기: 반 걸음보다 작으면 다 내린 것이다(마지막 걸음은 정확히 0)
+                        if self.ramp < step * 0.5 {
+                            self.ramp = 0.0;
+                        }
+                        f[0] *= self.ramp;
+                        f[1] *= self.ramp;
                     }
-                    f[0] *= self.ramp;
-                    f[1] *= self.ramp;
                 }
                 b.start += take as u64;
                 b.frames -= take as u32;
@@ -320,14 +328,20 @@ impl BackingRt {
                 }
             }
             let want = (b.frames as usize).min(n - pos);
-            let dst = &mut out[pos * 2..(pos + want) * 2];
+            // 위 내림 루프와 같다: 늘 있고, 없으면 머리를 되돌리고 끝낸다(#309 M2).
+            let Some(dst) = out.get_mut(pos * 2..(pos + want) * 2) else {
+                self.cur = Some(b);
+                break;
+            };
             // 머리가 말한 샘플은 이미 있다(샘플 먼저 규약). 모자라면(규약 위반) 받은 만큼만 낸다.
             let take = self.samples.pop_slice(dst) / 2;
             if self.ramp < 1.0 {
-                for f in dst[..take * 2].as_chunks_mut::<2>().0 {
-                    f[0] *= self.ramp;
-                    f[1] *= self.ramp;
-                    self.ramp = (self.ramp + step).min(1.0);
+                if let Some(got) = dst.get_mut(..take * 2) {
+                    for f in got.as_chunks_mut::<2>().0 {
+                        f[0] *= self.ramp;
+                        f[1] *= self.ramp;
+                        self.ramp = (self.ramp + step).min(1.0);
+                    }
                 }
             }
             if take < want {

@@ -215,8 +215,8 @@ pub(crate) fn f32_to_i24(src: &[f32], dst: &mut [u8]) -> usize {
     let mut n = 0;
     for (s, b) in src.iter().zip(dst.as_chunks_mut::<3>().0.iter_mut()) {
         let v = (s.clamp(-1.0, 1.0) * I24_SCALE).round().clamp(-I24_SCALE, I24_SCALE - 1.0) as i32;
-        let le = v.to_le_bytes();
-        b.copy_from_slice(&le[..3]);
+        let [b0, b1, b2, _] = v.to_le_bytes();
+        *b = [b0, b1, b2];
         n += 1;
     }
     n

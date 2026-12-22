@@ -16,6 +16,9 @@ pub const MAX_PAYLOAD_BYTES: usize = MAX_PACKET_BYTES - HEADER_BYTES - TAG_BYTES
 pub const MAX_SOURCES: usize = 8;
 /// 로컬 입력(모니터) 소스 슬롯.
 pub const LOCAL_SOURCE: usize = 0;
+/// 지원하는 장치 레이트 상한(Hz). 이보다 높은 장치는 엔진 시작을 거절한다(#309 M1 — 사용자 결정: 링을 키우지 않고 192 kHz에서 자른다).
+/// 장치 레이트 기준으로 잡는 링·버퍼(입력·소스·탭·측정 링, 음원 링, WASAPI 변환 버퍼)는 모두 이 값에서 계산한다 — 올리면 그 링들이 함께 커진다.
+pub const MAX_DEVICE_RATE: u32 = 192_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

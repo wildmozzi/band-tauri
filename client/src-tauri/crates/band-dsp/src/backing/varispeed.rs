@@ -18,7 +18,7 @@ use super::TRACK_RATE;
 
 /// 지원하는 장치 레이트(Hz). 밖이면 음원 재생을 켜지 않는다(`backing-unsupported-device`).
 pub(crate) const MIN_DEVICE_RATE: u32 = 44_100;
-pub(crate) const MAX_DEVICE_RATE: u32 = 192_000;
+pub(crate) use crate::config::MAX_DEVICE_RATE;
 /// 비율 한도: 명목 비율(48000/장치 레이트) 대비 ±ppm. 입력 한도의 합(장치 기울기 1000 + 기준 시계 1000 + 공백 회복 중 PI 1000)이다.
 pub(crate) const MAX_SPEED_PPM: f64 = 3000.0;
 /// 비율을 바꾸는 단위(출력 프레임). 블록 경계에서만 `set_ratio`를 부른다.
