@@ -56,7 +56,7 @@ client/src/
 │                           dev/(부품 미리보기 UiPreview, 앱 틀 미리보기 ShellPreview — 개발·e2e 빌드만)
 ├─ features/
 │  ├─ room/                 합주실 안(라이브 세션): 입구(RoomDetail — 방 정보·입장·화면 고르기)·데스크톱 앱 화면·웹 관람 화면·채팅·미니 플레이어
-│  │  ├─ state/             RoomSessionStore·signalReducer·RoomProvider(디스패처)·선택자 훅(roomHooks)·미디어 훅(시그널링·관람 수신·웹 믹서·녹음)
+│  │  ├─ state/             RoomSessionStore·signalReducer·RoomProvider(디스패처)·JoinLifecycle(입장·재연결)·선택자 훅(roomHooks)·미디어 훅(시그널링·관람 수신·웹 믹서·녹음)
 │  │  ├─ components/        두 화면이 함께 쓰는 조각(채팅 RoomChat, 참여 요청 팝업 RequestsPopover, 연주자 메뉴 PerformerMenu, LevelMeter, 모달, 안내 띠)
 │  │  │  ├─ desktop/        데스크톱 앱 합주실 화면([화면 문서](frontend-screens.md) "데스크톱 앱 합주실 화면") — 지연 묶음
 │  │  │  └─ spectator/      웹 관람 화면([화면 문서](frontend-screens.md) "웹 관람 화면") — 웹 첫 화면 묶음
@@ -119,21 +119,22 @@ client/src/
 | 기기 저장 선호 | 작은 저장소 함수(주입 가능한 storage) | 그 값을 쓰는 기능/계층 | 메트로놈 볼륨, 루프백 보정값, 방 비밀번호 기억 |
 
 실시간 세션 상태 규칙:
-1. **로직은 React 밖에.** 상태기계·재시도·직렬화는 순수 함수나 클래스로 두고 단위 테스트한다(`sessionLogic`, `performSession`, `relayLogic`, `performRequestState`, `roomAccess`). 훅은 그 결과를 React 상태로 옮기기만 한다.
+1. **로직은 React 밖에.** 상태기계·재시도·직렬화는 순수 함수나 클래스로 두고 단위 테스트한다(`sessionLogic`, `performSession`, `relayLogic`, `restartLogic`, `performRequestState`, `roomAccess`, `joinLifecycle`). 훅은 그 결과를 React 상태로 옮기기만 한다.
 2. **선택 구독.** 엔진 통계(500ms)·레벨 미터(수십 ms)·녹음 시간(1s)처럼 자주 바뀌는 값을 입장 상태·채팅과 한 객체(컨텍스트)로 내보내면 미니 플레이어·업데이트 알림까지 매 틱 다시 그린다. 상태는 외부 스토어에 두고 컴포넌트는 필요한 조각만 `useSyncExternalStore`로 구독한다(4절). 컨텍스트에는 바뀌지 않는 것(스토어·명령 객체)만 둔다.
 3. **명령은 안정 참조.** `joinRoom`·`sendChatMessage` 같은 함수는 `useCallback`/ref로 고정해 소비자의 effect·memo가 쓸데없이 다시 돌지 않게 한다.
 4. **신원은 서버가 붙인 값만.** 시그널링 메시지의 `from`/`oderId`는 서버가 붙인 값만 쓰고, 다른 클라이언트가 보낸 `isHost`/`userId`를 권한 근거로 쓰지 않는다(CLAUDE.md 서버 규칙의 클라이언트 쪽 짝).
 
 ### 연주 세션의 하위 객체 (#308 H1)
 
-`PerformSession`은 엔진 시작·정지 큐와 세대 번호, 시그널 분배, 화면에 내보내는 상태(`PerformState`)만 갖는다. 한 가지 일(릴레이 토큰, 음원 …)의 타이머·필드는 하위 객체가 갖고, 세션은 수명만 알려 준다. 본보기는 `BackingSession`과 `PerformRelay`(`native/performRelay.ts`), `PeerConnector`(`native/peerConnector.ts` — engine_add_peer와 실패 재시도), `DeviceRecovery`(`native/deviceRecovery.ts` — 장치 분실·드라이버 리셋 자동 재시작)다. 새 조각(메트로놈)도 같은 모양으로 뗀다.
+`PerformSession`은 엔진 시작·정지 큐와 세대 번호, 시그널 분배, 화면에 내보내는 상태(`PerformState`)만 갖는다. 한 가지 일(릴레이 토큰, 음원 …)의 타이머·필드는 하위 객체가 갖고, 세션은 수명만 알려 준다. 본보기는 `BackingSession`과 `PerformRelay`(`native/performRelay.ts`), `PeerConnector`(`native/peerConnector.ts` — engine_add_peer와 실패 재시도), `DeviceRecovery`(`native/deviceRecovery.ts` — 장치 분실·드라이버 리셋 자동 재시작), `PerformMetronome`(`native/performMetronome.ts` — 공유 메트로놈: 방장 계획 줄·마디 끝 정지 타이머, 따르기, 재시작 때 기억)이다. 새 조각도 같은 모양으로 뗀다. 세션의 바깥 형식(`EngineBackend`·`SessionEnv`·`PerformState`·`StartOptions` …)은 `native/performTypes.ts`에 있고 `performSession`이 다시 내보낸다 — 하위 객체는 세션을 import하지 않으려고 `performTypes`에서 바로 받는다.
 
 - **파일**: `native/` 바로 아래, 한 조각에 한 파일과 그 시험 파일(`performRelay.ts` + `performRelay.test.ts`). 세션만 값으로 import하므로 `nativeSplit.test.ts`의 `RUNTIME_ONLY`에 더한다.
 - **받는 것**: 자기가 쓰는 엔진 커맨드만 담은 좁은 인터페이스(`RelayEngine`), 세션이 만들어 주는 host, 옵션(`now`는 세션의 시계 그대로). host에는 통로(`send`·`enqueue`)와 조회(`isRunning`·`generation`), 그리고 상태를 알리는 콜백만 둔다. 통로·조회 넷은 `native/performHost.ts`의 `PerformHost`로 세션이 한 번만 만들고, 조각마다 자기 콜백을 얹어 넘긴다 — 각 조각의 host 형식은 그중 쓰는 것만 고른다(`Pick<PerformHost, …>`). 하위 객체는 `PerformSession`을 import하지 않고 세션의 필드를 직접 만지지 않는다.
-- **엔진을 멈추고 다시 여는 일은 세션의 것**이다(세대·큐·서버 알림·방장 메트로놈 기억이 걸려 있다). `DeviceRecovery`는 엔진 커맨드를 직접 부르지 않고 host의 `stopForRestart`·`restartWith`·`stopWithError`·`gaveUp`으로 세션에 시킨다 — 언제·어떤 설정으로 다시 열지(디바운스, 반복 상한, 재시도 사다리, 대기 중 취소)만 정한다. 세션은 재시작 중인지(`active`)만 묻고, 바깥 정지 때 `cancel()`을 부른다. 재시작 깃발을 상태 하나로 모으는 일(#308 H2)은 따로 한다.
+- **엔진을 멈추고 다시 여는 일은 세션의 것**이다(세대·큐·서버 알림·방장 메트로놈 기억이 걸려 있다). `DeviceRecovery`는 엔진 커맨드를 직접 부르지 않고 host의 `stopForRestart`·`restartWith`·`stopWithError`·`gaveUp`으로 세션에 시킨다 — 언제·어떤 설정으로 다시 열지(디바운스, 반복 상한, 재시도 사다리, 대기 중 취소)만 정한다. 세션은 재시작 중인지(`active`)만 묻고, 바깥 정지 때 `cancel()`을 부른다.
+- **재시작의 상태와 판단은 순수 모듈 `native/restartLogic.ts`**(#308 H2)에 있다. 상태는 주인별로 하나씩이다: 세션의 `RestartState`(재시작이 남겨 둔 일 — 새 엔진에서 다시 켤 방장 메트로놈, 서버에 밀린 연주 중단 알림)와 `DeviceRecovery`의 `DeviceRestartRun`(장치 재시작 한 번 — 사유와 마지막 시작 실패 사유. 있으면 재시작 중이고, 대기에서 깨어난 반복문은 그것이 제 객체인지로 취소를 안다). 엔진 시작이 실패했을 때 "재시작을 이어 감 / idle + 서버에 알려야 함 / idle"은 `startFailureOutcome`의 표가 정한다. 재시작 경합을 고칠 때는 깃발을 더하지 말고 이 상태·표와 그 시험(`restartLogic.test.ts`)을 먼저 고친다. `RestartState`의 방장 메트로놈 쪽을 바꾸는 자리는 `PerformMetronome`의 메서드 셋뿐이다: `rememberForRestart`(재시작 앞 정지 직전 — 따르는 쪽에 정지를 알리고 기억), `restoreAfterRestart`(새 엔진에서 다시 켬 — 켜기 전에 버린다), `forgetForRestart`(사용자 시작·바깥 정지·장치 재시작 포기 — 세션이 부른다). 상태는 세션에 하나로 두고 host의 `restartState`·`setRestartState`로 건넨다(밀린 알림 쪽은 세션만 바꾼다). 세션의 세대 번호(`gen`)는 재시작 전용이 아니라 그대로 세션에 있다. 재시작 앞 정지(engine_stop)를 기다리는 사이의 바깥 정지는 세션의 `outerStops`(바깥 정지 횟수)로 안다 — 그사이 사용자가 멈췄으면 `restartWith`는 엔진을 다시 열지 않는다(겹친 다른 재시작의 시작도 `gen`을 올리므로 `gen`으로는 가릴 수 없다). 겹친 재시작의 순서는 `performSession.test.ts`의 "겹친 재시작" 묶음이 바깥 API로 고정한다.
 - **세션이 부르는 수명 이벤트**: `engineStarted(…)`(엔진이 뜸 — 시작·재시작), `stopped()`(엔진이 멈춤 — 재시작 앞 정지 포함), `onStats(stats)`(500ms 통계), `handleSignal(payload)`(자기 신호), `dispose()`(타이머 정리). 필요한 것만 둔다.
 - **엔진 커맨드는 세션의 큐로**(`host.enqueue`). 시작·정지와 한 줄로 서야 순서가 꼬이지 않는다. 기다린 뒤에는 `host.generation()`이 그대로인지 보고, 바뀌었으면 옛 엔진의 결과라 버린다.
-- **상태의 주인은 세션**이다. 순수 상태기계(`sessionLogic.NativeSignalMachine`)와 첫 소리 추적도 세션이 갖는다 — `PeerConnector`는 결과를 콜백(`onAdded`·`onAddFailed`·`onRetryDue`)으로 알릴 뿐이다. 하위 객체는 바뀔 때 콜백으로 알리고(`onError` → `PerformState.relayError`), 세션이 정지하면서 함께 지우는 값은 `stopped()`에서 자기 사본만 지운다(다시 알리지 않는다).
+- **상태의 주인은 세션**이다. 순수 상태기계(`sessionLogic.NativeSignalMachine`)와 첫 소리 추적도 세션이 갖는다 — `PeerConnector`는 결과를 콜백(`onAdded`·`onAddFailed`·`onRetryDue`)으로 알릴 뿐이다. 하위 객체는 바뀔 때 콜백으로 알리고(`onError` → `PerformState.relayError`, `PerformMetronome`의 `onChange` → `PerformState.metronome`), 지금 값이 필요하면 host의 조회로 묻는다(`view()` — 사본을 따로 두지 않는다). 세션이 정지하면서 함께 지우는 값은 `stopped()`에서 자기 사본만 지운다(다시 알리지 않는다).
 - **시계는 하나**: 메모리 안에서 "앞 사건에서 얼마나 지났나"를 보는 간격·반복 판정은 주입한 `now()`로 잰다(시험이 시계 하나만 돌리면 된다, #308 L1). 벽시계 `Date.now()`는 서버 시각(`expiresAt`·`serverNow`)과 비교하거나 저장할 때만 쓴다 — 예: `relayLogic.parseRelayToken`. `now()`는 단조 시계라 서버 시각과 맞댈 수 없다.
 - **시험**: 하위 객체는 가짜 host로 단위 시험하고, 세션에 붙었을 때의 순서(재시작·정지와 겹칠 때)는 `performSession.test.ts`가 바깥 API로 본다. 옮길 때 `performSession.test.ts`의 기존 시험은 바꾸지 않는다.
 
@@ -142,6 +143,7 @@ client/src/
 ```
                      ┌──────────────────────── features/room/state ────────────────────────────┐
 서버(ws, JWT 인증) ◄──┤ useSignaling ─ 메시지 ─► RoomProvider(디스패처)                           │
+                     │   └─ ready·closed·gaveUp ─► JoinLifecycle(입장·재연결, React 밖)          │
                      │                          ├─ session.handleSignal ───────────────────────┼─► native/PerformSession
                      │                          │   (엔진 세션 메시지면 여기서 끝)                 │   (엔진 수명주기·descriptor·릴레이)
                      │                          ├─ reduceRoomSignal(순수) ─► { 상태 변경, effects }│        │ subscribe
@@ -155,7 +157,7 @@ client/src/
 방송 담당 연주자 앱: engine_subscribe_mix → native/mixBridge(MixSource → MixBroadcaster) → 관람자별 WebRTC sendonly
 ```
 
-- **시그널링**: 한 WS 연결(`useSignaling`)이 모든 방 메시지를 받는다. 디스패처는 엔진 세션(`session.handleSignal`)에 먼저 주고, 거기서 처리하지 않은 메시지를 순수 함수 `reduceRoomSignal`이 채팅 → 참여·악기 변경 요청 → 입장 오류 → 참가자/WebRTC 순으로 처리한다. 핸들러는 ref로 넘겨 WS 재연결 없이 최신 클로저를 쓴다.
+- **시그널링**: 한 WS 연결(`useSignaling`)이 모든 방 메시지를 받는다. 디스패처는 방 사라짐 확인의 답인지 먼저 보고(`JoinLifecycle.handleGoneCheckReply`), 엔진 세션(`session.handleSignal`)에 주고, 거기서 처리하지 않은 메시지를 순수 함수 `reduceRoomSignal`이 채팅 → 참여·악기 변경 요청 → 입장 오류 → 참가자/WebRTC 순으로 처리한다. 메시지 핸들러는 ref로 넘겨 WS 재연결 없이 최신 클로저를 쓴다. 연결 이벤트(ready·closed·gaveUp)는 Provider를 거치지 않고 `JoinLifecycle`이 받는다(아래 "입장·재연결").
 - **엔진 세션**(앱 연주자): `PerformSession`이 엔진 시작·descriptor 교환·피어 추가/제거·릴레이 토큰·재연결을 소유한다. 연주자끼리는 WebRTC를 쓰지 않는다.
 - **관람 방송**: 연주자 중 한 명(`selectBroadcaster`)의 앱이 엔진 믹스를 관람자에게 WebRTC로 보낸다. 관람자(웹·앱)는 offer에 answer만 한다(`useViewerAudio`).
 - **녹음**: 연주 중이면 엔진 믹스(`MixSource` lease), 관람 중이면 웹 믹서 출력. 엔진 파일 녹음(멀티트랙)은 `hooks/useEngineRecording`(화면 `desktop/EngineRecording`)이 엔진 커맨드로 직접.
@@ -169,6 +171,7 @@ client/src/
 | `state/roomSessionStore.ts` | `RoomSessionStore` — React 없는 순수 클래스. `getSnapshot()`·`subscribe()`·`update(patch)`. 스냅샷은 불변이고 바뀐 슬라이스만 새 참조가 된다. 파생 값(나를 합친 연주자 목록, 방송 담당, 관람자 목록, 표시용 연결 상태 등)은 입력 슬라이스가 바뀔 때만 다시 계산해 스냅샷에 둔다 → 선택자는 고르기만 한다 |
 | `state/signalReducer.ts` | `reduceRoomSignal(state, msg, ctx) → { patch, effects }` 순수 함수. 상태 변경과 부수효과 기술(엔진 세션 호출·관람 수신 닫기·방송 응답·재시도 예약 등)을 돌려준다. React·WS 없이 단위 테스트 |
 | `state/RoomProvider.tsx` | 디스패처·조립자. 시그널링 WS·엔진 세션·브라우저 미디어 훅을 소유하고, 메시지 → 리듀서 → `store.update` + effects 실행. 명령(입장·퇴장·요청 등)은 한 번 만든 안정 객체 하나로 컨텍스트에 둔다(값이 바뀌지 않으므로 리렌더를 퍼뜨리지 않는다) |
+| `state/joinLifecycle.ts` | `JoinLifecycle`(`createJoinLifecycle`) — React 없는 컨트롤러. 입장·재입장·재연결의 상태(화면이 모르는 것)와 명령·연결 이벤트 처리. 아래 "입장·재연결" |
 | `state/useRoomSelector.ts` | `useSyncExternalStore`(React 18 내장, 의존 추가 없음) + 얕은 비교. 선택 결과가 그대로면 그 컴포넌트는 다시 그리지 않는다 |
 | `state/roomHooks.ts` | 아래 얇은 선택자 훅들 |
 
@@ -190,7 +193,18 @@ client/src/
 
 `useRoom()`(전부 한 객체)은 없앤다 — 다시 생기면 전체 리렌더가 돌아온다.
 
-미디어 훅(`useViewerAudio`·`useWebAudioMixer`·`useRecording`)과 `useSignaling`은 브라우저 객체(RTCPeerConnection·AudioContext·MediaRecorder·WebSocket)를 ref로 갖고, 화면에 보일 값만 스토어 슬라이스에 쓴다. 테스트: `signalReducer.test.ts`(메시지별 상태 변경·효과·처리 순서), `roomSessionStore.test.ts`(바뀐 슬라이스만 교체·파생 값 참조 유지), `RoomProvider.test.tsx`(엔진 통계·채팅이 바뀔 때 그 조각을 구독한 컴포넌트만 다시 그리는지, 입장 중 앱 업데이트 보류).
+미디어 훅(`useViewerAudio`·`useWebAudioMixer`·`useRecording`)과 `useSignaling`은 브라우저 객체(RTCPeerConnection·AudioContext·MediaRecorder·WebSocket)를 ref로 갖고, 화면에 보일 값만 스토어 슬라이스에 쓴다. 테스트: `signalReducer.test.ts`(메시지별 상태 변경·효과·처리 순서), `joinLifecycle.test.ts`(입장·재입장·재연결·다시 입장·방 사라짐 확인의 이벤트 순서), `roomSessionStore.test.ts`(바뀐 슬라이스만 교체·파생 값 참조 유지), `RoomProvider.test.tsx`(엔진 통계·채팅이 바뀔 때 그 조각을 구독한 컴포넌트만 다시 그리는지, 입장 중 앱 업데이트 보류).
+
+### 입장·재연결: `JoinLifecycle` (#308 H3)
+
+입장 → 끊김 → 재입장/세션 재개 → 포기 → 다시 입장, 그리고 "방 조회가 없다고 할 때 서버에 되묻기"는 하나의 흐름이다. 그 상태와 명령은 `state/joinLifecycle.ts`의 `JoinLifecycle`(React 비의존, `createJoinLifecycle(store, host)`)이 갖고, `RoomProvider`는 하나 만들어 잇기만 한다 — 연주 세션의 하위 객체(3절)처럼 host로만 바깥을 부른다. 다만 클래스가 아니라 클로저다: 이 모듈은 웹 첫 화면 묶음에 실리고, 클래스 필드 이름은 빌드가 줄이지 못해 첫 화면 JS 상한을 넘겼다(지역 변수는 줄어든다). 첫 화면에 실리는 컨트롤러를 더 만들 때도 같은 이유로 크기를 잰다.
+
+- **갖는 것**: 화면이 모르는 값만 — 다음 ready에서 보낼 join(`none`·`rejoin`·`fresh`), 재입장 응답 대기(`rejoining`), 재개 직후 내 연주 상태 확인 표시, 일시 오류 자동 재시도(횟수·타이머), 방 사라짐 확인, 끊긴 동안 유지해 둔 관람 수신·방송의 clientId, 재연결용 비밀번호 사본, 입장마다 한 번 띄우는 폴백 알림. 화면에 보이는 값(`connection`의 방 id·입장 결과·오류·안내)은 스토어에 쓴다. **Provider에 입장·재연결용 ref를 다시 만들지 않는다** — 새 상태는 이 모듈의 지역 변수로 둔다.
+- **들어오는 것**: 명령 6개(`join`·`submitPassword`·`retryJoin`·`leave`·`confirmGone`·`reenter` — `RoomActions`의 같은 이름 명령이 그대로 넘긴다), 연결 이벤트 3개(`ready(id, resumed)`·`closed()`·`gaveUp()` — `useSignaling` 핸들러가 바로 부른다. `SignalingHandlers` 모양은 그대로), 방 메시지 쪽 셋: `handleGoneCheckReply(p)`(사라짐 확인의 답이면 여기서 끝), `signalContext(p)`(리듀서에 넘길 재입장 문맥), `runEffect(e)`(리듀서 효과 중 입장 쪽 5개 — 비밀번호 사본·재입장 대기·자동 재시도 — 를 실행하고 true, 나머지는 false라 Provider가 실행한다). 메시지 분배 순서는 Provider에 남는다.
+- **나가는 것**: host(`JoinLifecycleHost`)로만 — 시그널링 통로(`send`·`isOpen`·`restartSignaling`), 조회(`userId`·`canResume`·`wasBroadcaster`·`hasViewer`), 시키기(`session()`의 수명 메서드, `stopBroadcast`·`closeViewers`·`resetRoomMedia`). 엔진·방송·관람 수신·웹 믹서의 객체를 직접 잡지 않고 Provider·React를 import하지 않는다.
+- **판단은 순수 함수 그대로**: 끊긴 동안 유지할지 `viewerHold`, 사라짐 확인의 답 `reduceGoneCheckReply`, 입장 오류·room-state의 상태 변경 `reduceRoomSignal`, 다시 입장 가능 여부 `canReenter`. 이 모듈은 그것들을 순서대로 부르고 상태를 든다.
+- **연결 수명은 `useSignaling`의 것**이다(재연결 예산·백오프·ping·세션 재개 요청). `JoinLifecycle`은 그 결과 이벤트만 받는다.
+- **시험**: `joinLifecycle.test.ts`가 진짜 스토어 + 가짜 host로 시나리오마다 이벤트 순서를 고정한다(React·WebSocket·`act` 없음). 재연결 버그는 여기에 시험을 먼저 더한다. `reconnect.test.tsx`(실제 `useSignaling` + Provider + 가짜 WebSocket)는 배선과 연결 수명을 보는 통합 시험으로 그대로 둔다 — 지우지 않는다.
 
 ## 5. 기능 폴더 안 규칙
 
