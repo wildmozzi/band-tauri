@@ -394,8 +394,12 @@ impl<C: FnMut(DevBuf<'_>), R: FnMut(DevBuf<'_>) -> bool> LoopIo for WasapiIo<'_,
     }
 
     fn wait(&mut self, timeout_ms: u32) -> WaitResult {
+        // `n`은 스트림 수(최대 2)라 늘 있다. 없으면 실패로 본다 — RT에서 panic하지 않는다(#309 M2).
+        let Some(handles) = self.handles.get(..self.n) else {
+            return WaitResult::Failed;
+        };
         // SAFETY: 유효한 이벤트 핸들.
-        let w = unsafe { WaitForMultipleObjects(&self.handles[..self.n], false, timeout_ms) };
+        let w = unsafe { WaitForMultipleObjects(handles, false, timeout_ms) };
         if w == WAIT_TIMEOUT {
             return WaitResult::Timeout;
         }
@@ -412,7 +416,10 @@ impl<C: FnMut(DevBuf<'_>), R: FnMut(DevBuf<'_>) -> bool> LoopIo for WasapiIo<'_,
             return Ok(());
         };
         if s.capture.is_some() {
-            let fresh = &mut self.fresh[idx];
+            // `streams`·`fresh`는 같은 길이(2)라 위 `get`이 있으면 늘 있다(#309 M2).
+            let Some(fresh) = self.fresh.get_mut(idx) else {
+                return Ok(());
+            };
             service_capture(s, self.scratch, self.counters, fresh, &mut self.on_capture)
         } else {
             service_render(s, self.scratch, &mut self.on_render)
@@ -458,9 +465,9 @@ pub(crate) fn run_loop(
         on_capture,
         on_render,
     };
-    for s in [input, output].into_iter().flatten() {
-        io.streams[io.n] = Some(s);
-        io.handles[io.n] = s.event;
+    for (s, (slot, h)) in [input, output].into_iter().flatten().zip(io.streams.iter_mut().zip(io.handles.iter_mut())) {
+        *slot = Some(s);
+        *h = s.event;
         io.n += 1;
     }
     drive_loop(&mut io, stop, counters)

@@ -216,16 +216,22 @@ impl BackingRt {
                 // 램프가 0에 닿기까지 남은 프레임(올림)
                 let left = ((self.ramp * ramp_frames as f32) as usize).max(1);
                 let want = (b.frames as usize).min(n - pos).min(left);
-                let dst = &mut out[pos * 2..(pos + want) * 2];
+                // `pos + want <= n`, `n * 2 <= out.len()`라 늘 있다. 없으면(계산 실수) 머리를 되돌리고 이 콜백을 끝낸다 — RT에서 panic하지 않는다(#309 M2).
+                let Some(dst) = out.get_mut(pos * 2..(pos + want) * 2) else {
+                    self.cur = Some(b);
+                    break;
+                };
                 let take = self.samples.pop_slice(dst) / 2;
-                for f in dst[..take * 2].as_chunks_mut::<2>().0 {
-                    self.ramp -= step;
-                    // 부동소수 찌꺼기: 반 걸음보다 작으면 다 내린 것이다(마지막 걸음은 정확히 0)
-                    if self.ramp < step * 0.5 {
-                        self.ramp = 0.0;
+                if let Some(got) = dst.get_mut(..take * 2) {
+                    for f in got.as_chunks_mut::<2>().0 {
+                        self.ramp -= step;
+                        // 부동소수 찌꺼기: 반 걸음보다 작으면 다 내린 것이다(마지막 걸음은 정확히 0)
+                        if self.ramp < step * 0.5 {
+                            self.ramp = 0.0;
+                        }
+                        f[0] *= self.ramp;
+                        f[1] *= self.ramp;
                     }
-                    f[0] *= self.ramp;
-                    f[1] *= self.ramp;
                 }
                 b.start += take as u64;
                 b.frames -= take as u32;
@@ -320,14 +326,20 @@ impl BackingRt {
                 }
             }
             let want = (b.frames as usize).min(n - pos);
-            let dst = &mut out[pos * 2..(pos + want) * 2];
+            // 위 내림 루프와 같다: 늘 있고, 없으면 머리를 되돌리고 끝낸다(#309 M2).
+            let Some(dst) = out.get_mut(pos * 2..(pos + want) * 2) else {
+                self.cur = Some(b);
+                break;
+            };
             // 머리가 말한 샘플은 이미 있다(샘플 먼저 규약). 모자라면(규약 위반) 받은 만큼만 낸다.
             let take = self.samples.pop_slice(dst) / 2;
             if self.ramp < 1.0 {
-                for f in dst[..take * 2].as_chunks_mut::<2>().0 {
-                    f[0] *= self.ramp;
-                    f[1] *= self.ramp;
-                    self.ramp = (self.ramp + step).min(1.0);
+                if let Some(got) = dst.get_mut(..take * 2) {
+                    for f in got.as_chunks_mut::<2>().0 {
+                        f[0] *= self.ramp;
+                        f[1] *= self.ramp;
+                        self.ramp = (self.ramp + step).min(1.0);
+                    }
                 }
             }
             if take < want {

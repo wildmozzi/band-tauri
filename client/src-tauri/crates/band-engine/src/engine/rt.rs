@@ -1,7 +1,8 @@
 //! 실시간 오디오 콜백 (설계 문서 1.1절).
 //!
 //! 이 모듈의 `process` 함수들은 오디오 장치 스레드에서 호출된다. 금지 사항:
-//! 힙 할당, Mutex, 시스템콜, 로그, panic 가능 코드(인덱스 범위는 모두 사전 검증/`get`).
+//! 힙 할당, Mutex, 시스템콜, 로그, panic 가능 코드(슬라이스·변수 인덱싱은 `get`/`get_mut`/`let-else`로만 — 리터럴 인덱스는
+//! 고정 길이 배열(`as_chunks::<2>`)이나 길이를 확인한 슬라이스에만. `tests/architecture.rs` `rt_index_sites`가 범위·변수 인덱싱을 막는다, #309 M2).
 //! 사용하는 것은 사전 할당된 SPSC 링(ringbuf, wait-free)과 원자값뿐이다.
 //!
 //! ## 콜백 구동 믹스 (P1-0)
@@ -199,8 +200,9 @@ impl MeasureIn {
     #[inline]
     fn flush(&mut self, n: usize) {
         if self.recording {
-            let n = n.min(self.scratch.len());
-            self.prod.push_slice(&self.scratch[..n]);
+            if let Some(done) = self.scratch.get(..n.min(self.scratch.len())) {
+                self.prod.push_slice(done);
+            }
         }
     }
 }
@@ -223,14 +225,17 @@ impl MeasureOut {
     #[inline]
     fn chunk(&mut self, n: usize) -> &[f32] {
         let n = n.min(self.scratch.len());
-        let got = if self.playing { self.cons.pop_slice(&mut self.scratch[..n]) } else { 0 };
+        let Some(buf) = self.scratch.get_mut(..n) else {
+            return &[];
+        };
+        let got = if self.playing { self.cons.pop_slice(buf) } else { 0 };
         if got < n {
             self.playing = false;
-            if let Some(rest) = self.scratch.get_mut(got..n) {
+            if let Some(rest) = buf.get_mut(got..) {
                 rest.fill(0.0);
             }
         }
-        &self.scratch[..n]
+        buf
     }
 }
 
@@ -423,7 +428,7 @@ impl InputRt {
 
     /// 라우팅에 필요한 최소 장치 채널 수.
     pub(crate) fn required_device_channels(&self) -> usize {
-        self.route[..self.route_len].iter().copied().max().unwrap_or(0) + 1
+        self.route.get(..self.route_len).unwrap_or(&self.route).iter().copied().max().unwrap_or(0) + 1
     }
 
     #[inline]
@@ -485,7 +490,9 @@ impl InputRt {
             // 오버런 시 프레임 단위로만 기록한다. 부분 기록하면 스테레오 L/R이 영구히 뒤바뀐다(리뷰 L3).
             let room = self.prod.vacant_len() / ich * ich;
             let len_ok = len.min(room);
-            self.prod.push_slice(&self.scratch[..len_ok]);
+            if let Some(rec) = self.scratch.get(..len_ok) {
+                self.prod.push_slice(rec);
+            }
             if len_ok < len {
                 overrun = true;
             }
@@ -666,14 +673,16 @@ impl OutputRt {
                 let Some(frame) = data.get_mut(base..base + device_channels) else {
                     break;
                 };
-                if device_channels == 1 {
-                    frame[0] = T::from_f32((l + r) * 0.5);
-                } else {
-                    frame[0] = T::from_f32(l);
-                    frame[1] = T::from_f32(r);
-                    for s in frame.iter_mut().skip(2) {
-                        *s = T::SILENCE;
+                match frame {
+                    [m] => *m = T::from_f32((l + r) * 0.5),
+                    [fl, fr, rest @ ..] => {
+                        *fl = T::from_f32(l);
+                        *fr = T::from_f32(r);
+                        for s in rest {
+                            *s = T::SILENCE;
+                        }
                     }
+                    [] => {}
                 }
             }
             // 믹스 탭(관람자 브릿지): 구독자가 없으면 링이 가득 차 그냥 버려진다. 프레임 단위로만 기록.
@@ -683,7 +692,9 @@ impl OutputRt {
                 }
                 let room = self.tap.vacant_len() & !1;
                 let k = want.min(room);
-                self.tap.push_slice(&t[..k]);
+                if let Some(t) = t.get(..k) {
+                    self.tap.push_slice(t);
+                }
             }
             // 녹음 청크 머리는 탭 버스와 상관없이 늘 닫는다(PR #47 L1: 안 닫으면 머리 없는 샘플이 링에 남아 이후 블록이 모두 밀림).
             if let Some(r) = self.rec.as_mut().and_then(|p| p.active()) {
