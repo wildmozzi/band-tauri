@@ -43,6 +43,38 @@ function rejectConnection(ws: WebSocket, code: number, reason: string) {
   setTimeout(() => ws.terminate(), REJECT_TERMINATE_MS).unref?.()
 }
 
+/** 처리 대기 카운터 묶음 (Client.conn의 일부). 일반 메시지와 관람 중계는 따로 센다 */
+export type PendingCounters = Pick<Client['conn'], 'pending' | 'pendingRelay' | 'pendingRelayBytes'>
+
+/**
+ * 처리 대기 자리 잡기. 'ok'면 카운터를 올렸고, 체인이 끝날 때 같은 (relay, bytes)로 release를 한 번 불러야 한다.
+ * - 관람 중계는 처리 대기 상한(MAX_PENDING_MESSAGES)에 세지 않는다: 방송 담당이 관람자 여럿에게 offer·ICE를 한꺼번에 보내면
+ *   한 번 읽기에 100개를 넘어 1008로 끊겼다(서버 부하 발굴). 대신 중계 전용 대기 상한(개수·원문 바이트, #215 리뷰 H1)을 쓴다
+ *   → 'relay-full'(호출자가 끊지 않고 버린다).
+ * - 일반 메시지가 상한이면 'full'(호출자가 1008로 끊는다).
+ */
+export function admit(c: PendingCounters, relay: boolean, bytes: number): 'ok' | 'relay-full' | 'full' {
+  if (relay) {
+    if (c.pendingRelay >= MAX_PENDING_RELAY_MESSAGES || c.pendingRelayBytes + bytes > MAX_PENDING_RELAY_BYTES) return 'relay-full'
+    c.pendingRelay++
+    c.pendingRelayBytes += bytes
+    return 'ok'
+  }
+  if (c.pending >= MAX_PENDING_MESSAGES) return 'full'
+  c.pending++
+  return 'ok'
+}
+
+/** admit('ok')의 짝: 같은 (relay, bytes)로 카운터를 내린다 */
+export function release(c: PendingCounters, relay: boolean, bytes: number): void {
+  if (relay) {
+    c.pendingRelay--
+    c.pendingRelayBytes -= bytes
+  } else {
+    c.pending--
+  }
+}
+
 export interface Connection {
   /** svc.verifyAuth로 건다: 캐시 미스(실제 getUser)일 때만 연결별·IP별 버킷을 쓴다 (#187 리뷰 M) */
   verifyAuth: (client: Client, token: string) => Promise<string | null | typeof AUTH_RATE_LIMITED>
@@ -221,22 +253,13 @@ export function createConnection(limits: WsLimits, verifyToken: WsDeps['verifyTo
 
       if (!allowMessage(msg)) return
 
-      // 관람 중계는 처리 대기 상한(MAX_PENDING_MESSAGES)에 세지 않는다: 방송 담당이 관람자 여럿에게 offer·ICE를 한꺼번에 보내면
-      // 한 번 읽기에 100개를 넘어 1008로 끊겼다(서버 부하 발굴). 대신 중계 전용 대기 상한(개수·원문 바이트, #215 리뷰 H1)을 쓰고,
-      // 넘으면 끊지 않고 버린다(속도 제한 버림으로 세어 maxDropped면 1008). 순서는 그대로 같은 체인에서 지킨다
-      if (relay && (ctx.client.conn.pendingRelay >= MAX_PENDING_RELAY_MESSAGES || ctx.client.conn.pendingRelayBytes + bytes > MAX_PENDING_RELAY_BYTES)) {
-        return noteDropped(msg.type)
-      }
-      const counted = !relay
-      if (counted && ctx.client.conn.pending >= MAX_PENDING_MESSAGES) {
+      // 처리 대기 상한(admit 주석): 중계가 넘치면 끊지 않고 버린다(속도 제한 버림으로 세어 maxDropped면 1008). 순서는 그대로 같은 체인에서 지킨다
+      const admitted = admit(ctx.client.conn, relay, bytes)
+      if (admitted === 'relay-full') return noteDropped(msg.type)
+      if (admitted === 'full') {
         console.warn(`[WS] ${ctx.id.slice(0, 8)} too many pending messages - closing`)
         ws.close(1008, 'Too many pending messages')
         return
-      }
-      if (counted) ctx.client.conn.pending++
-      else {
-        ctx.client.conn.pendingRelay++
-        ctx.client.conn.pendingRelayBytes += bytes
       }
       // 메시지를 순차 처리 (auth 검증/DB 조회 같은 비동기 작업 중에도 순서 유지).
       // 콜백 안의 ctx.client·ctx.id는 실행 시점 값이다(원래 클로저 변수와 같음: 재개 뒤면 옛 Client)
@@ -245,13 +268,9 @@ export function createConnection(limits: WsLimits, verifyToken: WsDeps['verifyTo
         .then(() => (getClient(ctx.id) === ctx.client && ctx.client.conn.ws === ws ? dispatch(ctx, msg) : undefined))
         .catch(err => console.error('[ERROR] Failed to handle message:', err))
         .finally(() => {
-          if (ctx.client.conn.ws !== ws) return
-          if (counted) ctx.client.conn.pending--
-          else {
-            ctx.client.conn.pendingRelay--
-            ctx.client.conn.pendingRelayBytes -= bytes
-          }
-        }) // 넘어간 뒤의 옛 연결 몫은 새 연결 카운터에서 빼지 않는다
+          // 넘어간 뒤의 옛 연결 몫은 새 연결 카운터에서 빼지 않는다
+          if (ctx.client.conn.ws === ws) release(ctx.client.conn, relay, bytes)
+        })
     })
 
     // 소켓 에러(예: maxPayload 초과 1009)를 처리하지 않으면 프로세스가 죽는다
