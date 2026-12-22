@@ -24,9 +24,10 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   performRelay: ['native/performSession.ts'],
   peerConnector: ['native/performSession.ts'],
   deviceRecovery: ['native/performSession.ts'],
-  // 재시작 상태와 판단(#308 H2, 순수 함수): 세션과 장치 재시작만 값으로 import한다
-  restartLogic: ['native/performSession.ts', 'native/deviceRecovery.ts'],
-  performErrorText: ['native/performSession.ts', 'native/performRelay.ts', 'native/peerConnector.ts'],
+  performMetronome: ['native/performSession.ts'],
+  // 재시작 상태와 판단(#308 H2, 순수 함수): 세션과 장치 재시작·메트로놈만 값으로 import한다
+  restartLogic: ['native/performSession.ts', 'native/deviceRecovery.ts', 'native/performMetronome.ts'],
+  performErrorText: ['native/performSession.ts', 'native/performRelay.ts', 'native/peerConnector.ts', 'native/performMetronome.ts'],
   backingEngine: ['native/nativeRuntime.ts', 'native/backingConvert.ts'],
   backingConvert: ['native/backingSession.ts'],
   backingPrefs: ['native/backingSession.ts'],
