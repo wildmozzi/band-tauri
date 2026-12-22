@@ -471,7 +471,7 @@ off len 필드
 모든 커맨드는 `Result<T, String>`. 필드명은 camelCase로 직렬화(`#[serde(rename_all = "camelCase")]`).
 모든 커맨드는 `async`(UI 스레드 밖)로 실행된다. `engine_start`의 STUN·장치 열기는 엔진 락 밖에서 하므로, 시작 중에도 다른 커맨드가 막히지 않는다(시작 중 엔진 상태 커맨드는 `engine-starting` 에러, `engine_stats`는 `running: false`). 시작 중 `engine_stop`이나 새 `engine_start`가 오면 진행 중인 시작은 취소된다(장치 열기 뒤·STUN 중에 일찍 포기, 그 시작은 `engine-start-cancelled` 에러). 시작은 직렬화되어 새 시작은 이전 시작이 장치·포트를 놓은 뒤에 연다.
 
-**오류 코드**(#309 H1): 커맨드의 `Err` 문자열은 `"코드: 설명"` 꼴이다 — 코드는 소문자 kebab-case 고정 이름(화면·시험이 오류 종류를 가르는 계약), 설명은 사람이 읽는 한국어 문장(언제든 다듬을 수 있다 — **문장을 비교하지 않는다**). 아직 코드가 없는 오류는 설명만 온다(파일을 건드릴 때 차례로 옮긴다). 정의는 `crates/band-engine/src/error.rs`의 `Code` 하나이고, 프론트는 `client/src/native/engineErrors.ts`(`engineErrorCode`·`engineErrorMessage` — 화면에는 코드를 뗀 설명만 보인다)와 음원 문구 `backingMessages.ts`가 읽는다. 아래 표·`Code`·프론트 목록이 같은지는 `src/contract_tests.rs`가 대조한다.
+**오류 코드**(#309 H1): 커맨드의 `Err` 문자열은 `"코드: 설명"` 꼴이다 — 코드는 소문자 kebab-case 고정 이름(화면·시험이 오류 종류를 가르는 계약), 설명은 사람이 읽는 한국어 문장(언제든 다듬을 수 있다 — **문장을 비교하지 않는다**). 아직 코드가 없는 오류는 설명만 온다(파일을 건드릴 때 차례로 옮긴다). 정의는 `crates/band-engine/src/error.rs`의 `Code` 하나이고, 프론트는 `client/src/native/engineErrors.ts`(코드 목록·`engineErrorCode`·`isEngineError` — 데스크톱 지연 묶음 전용), `engineApi.ts`의 `engineErrorMessage`(화면에는 코드를 뗀 설명만 보인다 — 웹 첫 묶음에 실리므로 코드의 첫 낱말 `engine`·`measure`·`device`·`backing`만 본다)와 음원 문구 `backingMessages.ts`가 읽는다. 아래 표·`Code`·프론트 목록이 같은지는 `src/contract_tests.rs`가 대조한다.
 
 | 코드 | 뜻 | 내는 곳 |
 |---|---|---|

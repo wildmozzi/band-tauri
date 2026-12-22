@@ -10,8 +10,8 @@
  * 3. 묻고 보내는 사이에 막히면: 스템은 다시 보내면 되고(같은 스템은 바꿔 넣는다), 원본 조각은 이미 붙었을 수 있어
  *    `RawIpcLostError`로 알려 부른 쪽이 변환을 처음부터 다시 한다(조각이 두 번 들어가지 않게).
  */
+import { engineErrorCode } from './engineErrors'
 import {
-  engineErrorCode,
   invoke,
   type BackingAction,
   type BackingControl,

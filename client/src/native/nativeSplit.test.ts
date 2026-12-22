@@ -26,6 +26,8 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   deviceRecovery: ['native/performSession.ts'],
   performErrorText: ['native/performSession.ts', 'native/performRelay.ts', 'native/peerConnector.ts'],
   backingEngine: ['native/nativeRuntime.ts', 'native/backingConvert.ts'],
+  // 엔진 오류 코드 목록·코드로 가르기(#309 H1): 첫 화면 코드는 engineApi의 engineErrorMessage만 쓴다(묶음 예산, #323)
+  engineErrors: ['native/backingEngine.ts'],
   backingConvert: ['native/backingSession.ts'],
   backingPrefs: ['native/backingSession.ts'],
   backingLogic: ['native/backingSession.ts', 'native/backingConvert.ts', 'native/backingPrefs.ts', 'features/room/hooks/useBackingControls.ts'],

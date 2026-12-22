@@ -8,7 +8,8 @@
 //!   그 `String`에 싣는다(문자열은 IPC 꼴 그대로). 코드 없는 옛 오류(한국어 문장만)는 파일을 건드릴 때 차례로 옮긴다.
 //!
 //! 코드를 더할 때: 아래 `codes!` 목록에 한 줄 + 설계 문서 4절 표 + 프론트 목록(`engineErrors.ts`의 `ENGINE_ERROR_CODES`,
-//! 음원 코드는 `backingMessages.ts`의 문구). 앱 크레이트 `contract_tests.rs`와 프론트 시험이 셋을 대조한다.
+//! 음원 코드는 `backingMessages.ts`의 문구).
+//! 첫 낱말이 새로운 코드(`engine`·`measure`·`device`·`backing` 밖)면 `engineApi.ts`의 `CODE_HEAD`에도 그 낱말을 더한다(프론트 시험이 본다). 앱 크레이트 `contract_tests.rs`와 프론트 시험이 셋을 대조한다.
 //! `"코드: …"` 문자열을 손으로 쓰지 않는다(제품 코드에서 코드 글자는 이 파일에만 — 같은 시험이 본다).
 
 use std::fmt;
