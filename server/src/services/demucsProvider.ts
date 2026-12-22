@@ -27,6 +27,8 @@ type DemucsProvider = 'local' | 'huggingface' | 'replicate'
 const PROVIDER = (process.env.DEMUCS_PROVIDER as DemucsProvider) || 'local'
 const HF_SPACE_URL = process.env.HF_SPACE_URL || 'https://facebook-demucs.hf.space'
 const REPLICATE_API_TOKEN = process.env.REPLICATE_API_TOKEN || ''
+/** local provider 프로세스 시한 (30분) */
+const LOCAL_TIMEOUT_MS = 1_800_000
 
 /**
  * 메인 음원 분리 함수 - 프로바이더에 따라 다른 서비스 호출
@@ -94,7 +96,18 @@ async function separateWithLocal(
       console.error(`[DEMUCS] ${data}`)
     })
 
+    // 30분 타임아웃. 프로세스가 끝나면(정상 종료·실패·spawn 오류 뒤의 close 모두) 지운다 —
+    // 예전엔 끝난 뒤에도 30분 동안 남아 이벤트 루프를 붙잡았다(이미 resolve된 뒤라 결과에는 영향이 없었다, #307 6번)
+    const timeout = setTimeout(() => {
+      demucs.kill()
+      resolve({
+        success: false,
+        error: 'Timeout: Process took longer than 30 minutes'
+      })
+    }, LOCAL_TIMEOUT_MS)
+
     demucs.on('close', (code) => {
+      clearTimeout(timeout)
       if (code !== 0) {
         return resolve({
           success: false,
@@ -131,15 +144,6 @@ async function separateWithLocal(
         })
       }
     })
-
-    // 30분 타임아웃
-    setTimeout(() => {
-      demucs.kill()
-      resolve({
-        success: false,
-        error: 'Timeout: Process took longer than 30 minutes'
-      })
-    }, 1800000)
   })
 }
 
