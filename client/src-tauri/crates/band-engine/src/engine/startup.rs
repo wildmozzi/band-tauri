@@ -7,12 +7,17 @@
 //! | ③ | [`start_network`] | 소켓·STUN·net 스레드(네트워크가 있을 때만) | `Engine` drop이 오디오를 정리 |
 //! | ④ | [`spawn_worker`] | 워커 초기화(리샘플러·인코더) + `band-worker` 스레드 | `Engine` drop이 net·오디오를 정리 |
 //!
-//! ②와 ③ 사이에 `Engine`을 조립한다(`Engine::assemble`) — 그 뒤 단계가 실패하면 `Engine`의 drop(`stop`)이 이미 시작한 것을
+//! ②와 ③ 사이에 `Engine`을 조립한다(`Engine::start_cancellable` 안의 구조체 리터럴) — 그 뒤 단계가 실패하면 `Engine`의 drop(`stop`)이 이미 시작한 것을
 //! 정지 순서대로 정리한다. 그래서 ③·④는 뒷정리를 하지 않는다.
 //!
 //! **기능을 하나 더할 때**(링·큐로 콜백이나 워커와 이어지는 것): [`RtPorts::build`]에서 만들고 끝을 쥘 쪽의 묶음
 //! ([`CallbackPorts`]는 `OutputRt`·`InputRt`에 붙여서, [`WorkerPorts`], [`FeederPorts`], [`ControlPorts`])에 넣는다. 시작 함수의
-//! 순서는 건드리지 않는다.
+//! 순서는 건드리지 않는다. 그 밖에 고칠 곳은 끝을 쥐는 쪽에 따라 정해진다:
+//! - 워커 쪽 끝: `Worker::new`가 [`WorkerPorts`]를 풀어 단계에 준다.
+//! - 제어 쪽 끝([`ControlPorts`]): `Engine`의 필드(또는 `MeasureCtl`·`PeerRegistry` 같은 묶음)와 `start_cancellable`의 `Engine`
+//!   리터럴에 한 줄.
+//! - 자기 스레드가 있는 기능: 핸들을 `Threads`에 두고 `Engine::stop`의 정지 순서에 자리를 정한다(콜백·워커가 아직 그 스레드의
+//!   링을 쓰는지에 따라 앞뒤가 갈린다).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -61,7 +66,7 @@ pub(super) struct FeederPorts {
     pub(super) map: Arc<MapCell>,
 }
 
-/// 제어 평면 쪽: `Engine`에 남는다(`Engine::assemble`).
+/// 제어 평면 쪽: `Engine`에 남는다(`Engine::start_cancellable`이 `Engine` 리터럴에 옮겨 담는다).
 pub(super) struct ControlPorts {
     /// 믹스 탭 링의 소비자(구독 중에는 탭 스레드가 가진다).
     pub(super) tap: HeapCons<rt::TapSample>,
