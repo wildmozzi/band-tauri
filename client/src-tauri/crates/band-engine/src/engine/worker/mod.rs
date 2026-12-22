@@ -34,7 +34,7 @@ use std::time::Instant;
 
 use ringbuf::{HeapCons, HeapProd};
 
-use band_dsp::config::{frame_code_from_samples, EngineConfig, INTERNAL_RATE, MAX_DEVICE_RATE};
+use band_dsp::config::{frame_code_from_samples, EngineConfig, INTERNAL_RATE};
 use super::device::StreamInfo;
 
 use super::measure::echo::{EchoPortRt, EchoRt};
@@ -283,27 +283,13 @@ pub(crate) struct Worker {
     lock_wait: LockWait,
 }
 
-/// 지원하는 장치 레이트 하한. 상한은 `band_dsp::config::MAX_DEVICE_RATE`(192 kHz — 링 크기가 그 값에서 나온다, #309 M1).
-const MIN_DEVICE_RATE: u32 = 8_000;
-
 impl Worker {
-    /// 리샘플러/인코더 생성. 실패하면 엔진 시작을 실패시킨다(리뷰 M10).
+    /// 리샘플러/인코더 생성. 실패하면 엔진 시작을 실패시킨다(리뷰 M10). 장치 레이트 범위는 여기서 보지 않는다 — 엔진 시작이
+    /// 장치를 연 직후 `StreamInfo::check_rates`로 걸렀다(#309 M1).
     pub(crate) fn new(p: WorkerParams) -> Result<Self, String> {
         let WorkerParams { cfg, info, in_cons, mut prods, bank, counters, controls, net, stop, stats, epoch, echo, metronome, backing, rec_marks, media_port, media_settings } = p;
         let frame = cfg.frame_samples();
         let ich = cfg.channels as usize;
-        for (what, r) in [("입력", info.in_rate), ("출력", info.out_rate)] {
-            if r > MAX_DEVICE_RATE {
-                return Err(format!(
-                    "{what} 장치 샘플레이트 {r}Hz는 지원하지 않습니다(최대 {}kHz). 장치 설정(Windows 소리 설정의 기본 형식 또는 오디오 인터페이스 제어판)에서 {}kHz 이하로 바꾼 뒤 다시 시작해 주세요",
-                    MAX_DEVICE_RATE / 1000,
-                    MAX_DEVICE_RATE / 1000
-                ));
-            }
-            if r < MIN_DEVICE_RATE {
-                return Err(format!("지원하지 않는 {what} 장치 레이트: {r}Hz"));
-            }
-        }
         if prods.len() != MAX_SOURCES {
             return Err("소스 링 수가 맞지 않습니다".into());
         }

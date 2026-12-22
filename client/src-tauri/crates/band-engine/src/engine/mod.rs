@@ -201,6 +201,13 @@ impl Engine {
                 return Err("오디오 장치 열기 시간 초과".into());
             }
         };
+        // 장치 레이트가 지원 범위 밖이면 여기서 거절한다(#309 M1 — 전에는 STUN까지 마친 뒤 워커를 만들 때였다). 장치는 이미
+        // 열렸으므로 닫고(스트림 가드 drop) 돌아간다.
+        if let Err(e) = info.check_rates() {
+            audio_stop.store(true, Ordering::SeqCst);
+            let _ = audio.join();
+            return Err(e);
+        }
 
         let mut engine = Engine {
             cfg: cfg.clone(),
