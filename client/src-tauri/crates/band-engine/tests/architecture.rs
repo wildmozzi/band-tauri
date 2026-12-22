@@ -2423,23 +2423,34 @@ const RT_ALLOWED_INDEX: &[(&str, &str, &str, &str)] = &[];
 /// RT 본문(연속 공백을 한 칸으로 줄인 꼴)에서 panic할 수 있는 인덱싱 자리(#309 M2): 범위 인덱싱(`[..]`를 품은 `x[..]`)과 리터럴이 아닌 원소 인덱싱(`x[i]`).
 /// 리터럴 원소 인덱싱(`x[0]`)은 보지 않는다 — RT 코드는 고정 길이 배열(`as_chunks::<2>`의 `[f32; 2]`, `[T; N]` 필드)에 쓰고 그때 범위는
 /// 컴파일러가 본다(`unconditional_panic`). 슬라이스에 리터럴 인덱스를 쓰는 곳은 이 검사가 놓치므로 `get`으로 쓴다.
-/// 타입(`&mut [f32]`, `[f32; 2]`)·배열 식(`= [0.0; 2]`, `in [a, b]`)·속성(`#[..]`)·매크로(`m![..]`)는 앞 글자(식별자·`)`·`]`가 아님)로 거른다.
+/// 타입(`&mut [f32]`, `[f32; 2]`, `&'a [f32]`)·배열 식(`= [0.0; 2]`, `in [a, b]`)·속성(`#[..]`)·매크로(`m![..]`)는 앞 글자(공백 한 칸을
+/// 건너뛴 뒤 식별자·`)`·`]`가 아님)나 앞 키워드로 거른다. `x [i]`처럼 `[` 앞에 공백이 있어도 잡는다(#311 리뷰 L2).
 /// 돌려주는 꼴은 공백을 지운 `기준[안]`이다(`self.scratch[..n]`).
 fn rt_index_sites(body: &str) -> Vec<String> {
     let b = body.as_bytes();
     let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
     let mut out = Vec::new();
     for k in 1..b.len() {
-        let p = b[k - 1];
-        if b[k] != b'[' || !(ident(p) || p == b')' || p == b']') {
+        if b[k] != b'[' {
             continue;
         }
-        let mut s = k;
+        // `x [i]`(앞에 공백)도 본다(#311 리뷰 L2). 본문은 연속 공백을 한 칸으로 줄인 꼴이라 많아야 한 칸이다.
+        let e = if b[k - 1] == b' ' { k - 1 } else { k };
+        let Some(&p) = e.checked_sub(1).and_then(|i| b.get(i)) else {
+            continue;
+        };
+        if !(ident(p) || p == b')' || p == b']') {
+            continue;
+        }
+        let mut s = e;
         while s > 0 && (ident(b[s - 1]) || b[s - 1] == b'.') {
             s -= 1;
         }
-        let base = &body[s..k];
-        if ["mut", "const", "let", "in", "return", "break", "dyn"].contains(&base) {
+        let base = &body[s..e];
+        // 키워드 뒤의 타입·배열 식·패턴(`&mut [f32]`, `in [a, b]`, `for [T]`, `else [..]`)과 수명 뒤 타입(`&'a [f32]`)은 인덱싱이 아니다.
+        const NOT_INDEX: &[&str] =
+            &["mut", "const", "let", "in", "return", "break", "dyn", "for", "if", "while", "match", "else", "unsafe", "move", "impl", "where", "as", "static", "ref"];
+        if NOT_INDEX.contains(&base) || (s > 0 && b[s - 1] == b'\'') {
             continue;
         }
         let mut depth = 0i32;
@@ -2946,6 +2957,9 @@ fn rt_index_scanner_catches_slicing() {
     assert_eq!(sites("{ let d = &mut out[pos * 2..(pos + want) * 2]; }"), ["out[pos*2..(pos+want)*2]"]);
     assert_eq!(sites("{ p.push_slice(&self.scratch[..n]); let x = self.fresh[idx]; }"), ["self.scratch[..n]", "self.fresh[idx]"]);
     assert_eq!(sites("{ f()[..2]; v[i][j]; }"), ["[..2]", "v[i]", "[j]"]);
+    // 공백을 둔 인덱싱(#311 리뷰 L2)
+    assert_eq!(sites("{ let a = x [i]; let d = &mut out [a..b]; g() [..n]; }"), ["x[i]", "out[a..b]", "[..n]"]);
+    assert!(sites("{ let r: &'a [f32] = s; for x in [p, q] {} if c { [1, 2] } else { [3, 4] }; impl T for [u8] {} let [m, n] = w; }").is_empty());
     // 거르는 것: 리터럴 원소, 타입, 배열 식, 속성·매크로, `in [..]`
     assert!(sites("{ x[0] = 1.0; let a: &mut [f32] = b; let z = [0.0f32; 2]; #[allow(x)] let v = vec![1]; for s in [a, b] {} matches!(q, [1, 2]); }").is_empty());
     let all = RtPick::AllExcept(&[]);
