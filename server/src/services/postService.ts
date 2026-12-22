@@ -1,6 +1,6 @@
 import { isServerPostImageKey, postImageViewUrl } from '../lib/imageStorage'
 import type { PostEditSnapshot, PostPatch, PostRepository, PostRow } from '../repositories/postRepository'
-import { POST_CATEGORIES, POST_INSTRUMENTS, POST_LIMITS, postFieldLabel, type FieldIssue } from '../routes/schemas'
+import { POST_CATEGORIES, POST_INSTRUMENTS, POST_LIMITS, postFieldLabel, type FieldIssue } from './postRules'
 import { StoreUnavailableError } from '../repositories/errors'
 import { assertSafeKey, type StorageAdapter } from '../storage/types'
 import { ServiceError } from './errors'

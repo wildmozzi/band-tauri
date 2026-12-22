@@ -118,6 +118,8 @@ server/src/signaling/
 
 `signaling` 밖으로는 `lib/*`·`repositories/*`(타입)와 `services/relayToken`·`services/relayRevoke`(릴레이 회수 UDP 송신, P2-14c)만 import한다. 다른 `services/*`, 특히 `services/wsService`는 금지다(조립은 wsService → signaling 한 방향). 이것도 2.5절 검사가 허용 목록으로 강제한다.
 
+HTTP 쪽(routes → services → repositories)도 같은 시험 파일이 검사한다(#307 9번): `services`는 `routes`를 import하지 않고(게시글 규칙 상수는 `services/postRules.ts`), `routes`는 `repositories/errors`만 import하며, `routes`·`services`(조립부 `wsService` 제외)가 `signaling`을 보는 간선은 허용 목록 셋뿐이다 — `backingTrackService → backing`(타입)·`→ protocol`(계층 0 상수), `ops → registry`(타입).
+
 ### 2.2 공유 상태의 소유자
 
 아래 표의 입구 이름은 설계 때 이름이다. 실제 함수 이름은 표 아래 "S4-3 구현 이름" 문단에 있다. 규칙: **맵 하나에 쓰는 모듈은 하나.** 다른 모듈은 소유 모듈이 내놓은 함수로만 읽고 쓴다. 맵을 모듈 밖으로 내보내지 않는다.
