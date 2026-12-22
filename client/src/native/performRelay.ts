@@ -11,6 +11,7 @@
  */
 import type { EngineStats, RelayConfig } from './engineApi'
 import { errorText } from './performErrorText'
+import type { PerformHost } from './performHost'
 import { parseRelayToken, relayNeedsNewToken, relayRefreshDelayMs } from './relayLogic'
 
 /** 이 객체가 쓰는 엔진 커맨드(EngineBackend의 부분) */
@@ -20,14 +21,7 @@ export interface RelayEngine {
 }
 
 /** 연주 세션이 넘겨 주는 통로와 조회. 세션의 필드는 직접 만지지 않는다 */
-export interface PerformRelayHost {
-  send(payload: Record<string, unknown> & { type: string }): void
-  /** 연주 세션의 엔진이 돌고 있는가 */
-  isRunning(): boolean
-  /** 세션의 start/stop 세대. 기다리는 사이 바뀌었으면 그 결과는 옛 엔진의 것이라 버린다 */
-  generation(): number
-  /** 세션의 엔진 커맨드 큐(시작·정지와 한 줄로) */
-  enqueue<T>(fn: () => Promise<T>): Promise<T>
+export interface PerformRelayHost extends PerformHost {
   /** 마지막 engine_set_relay 실패 사유가 바뀌었다(성공하면 null) → PerformState.relayError */
   onError(error: string | null): void
 }
