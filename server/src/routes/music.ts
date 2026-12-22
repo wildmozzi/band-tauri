@@ -154,9 +154,10 @@ router.post('/upload-score', uploadLimiter, requireAuth, upload.single('file'), 
           fs.unlinkSync(uploadedFilePath)
         }
 
+        console.error('[Music Upload] PDF 변환 실패:', omrResult.error)
         return res.status(500).json({
           success: false,
-          error: `PDF 변환 실패: ${omrResult.error || 'Unknown error'}`
+          error: 'PDF 악보를 변환하지 못했습니다.'
         })
       }
 
@@ -192,9 +193,10 @@ router.post('/upload-score', uploadLimiter, requireAuth, upload.single('file'), 
           fs.unlinkSync(uploadedFilePath)
         }
 
+        console.error('[Music Upload] MP3 변환 실패:', conversionResult.error)
         return res.status(500).json({
           success: false,
-          error: `MP3 변환 실패: ${conversionResult.error || 'Unknown error'}`
+          error: 'MP3 파일을 변환하지 못했습니다.'
         })
       }
 
@@ -356,9 +358,10 @@ router.post('/separate-stems', uploadLimiter, requireAuth, upload.single('file')
     const separationResult = await separateAudioWithProvider(file.path)
 
     if (!separationResult.success || !separationResult.stems) {
+      console.error('[Music Separate] 음원 분리 실패:', separationResult.error)
       return res.status(500).json({
         success: false,
-        error: `음원 분리 실패: ${separationResult.error || 'Unknown error'}`
+        error: '음원 분리에 실패했습니다.'
       })
     }
 

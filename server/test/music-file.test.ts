@@ -17,6 +17,12 @@ const SECRET = 'SUPABASE_SERVICE_KEY=leaked'
 fs.writeFileSync(path.join(base, 'secret.txt'), SECRET) // 업로드 디렉터리의 두 단계 위
 fs.writeFileSync(path.join(base, 'a', 'victim.txt'), 'do not delete')
 process.env.UPLOAD_DIR = uploadDir
+// 실패 경로를 네트워크·외부 프로그램 없이 결정적으로 만든다: replicate는 토큰이 없으면 바로 실패하고
+// (local은 끝난 뒤에도 30분 타이머가 남아 테스트 프로세스가 안 끝난다), Audiveris는 없는 경로를 가리킨다.
+// 둘 다 모듈 로드 때 읽으므로 import 전에 둔다.
+process.env.DEMUCS_PROVIDER = 'replicate'
+process.env.REPLICATE_API_TOKEN = ''
+process.env.AUDIVERIS_BAT = path.join(base, 'no-audiveris', 'Audiveris.bat')
 
 let server: Server
 let url = ''
@@ -121,6 +127,30 @@ describe('500 responses hide internal error messages', () => {
     const body = await r.json() as { success: boolean; error: string }
     assert.deepEqual(body, { success: false, error: '파일을 삭제하지 못했습니다.' })
     assert.ok(!JSON.stringify(body).includes(uploadDir) && !/EPERM|EISDIR|unlink/.test(body.error))
+  })
+})
+
+describe('conversion/separation failures hide internal error text', () => {
+  const leaks = (text: string) => text.includes(base) || /[A-Za-z]:[\\/]|Audiveris|REPLICATE|Java|stderr/i.test(text)
+
+  it('separate-stems failure returns a fixed message without paths', async () => {
+    const fd = new FormData()
+    fd.append('file', new Blob([new Uint8Array([0x49, 0x44, 0x33, 0x03, 0, 0, 0, 0, 0, 0])]), 'song.mp3')
+    const r = await fetch(`${url}/api/music/separate-stems`, { method: 'POST', body: fd, headers: bearer('alice') })
+    assert.equal(r.status, 500)
+    const text = await r.text()
+    assert.deepEqual(JSON.parse(text), { success: false, error: '음원 분리에 실패했습니다.' })
+    assert.ok(!leaks(text), text)
+  })
+
+  it('PDF conversion failure returns a fixed message without paths', async () => {
+    const fd = new FormData()
+    fd.append('file', new Blob(['%PDF-1.4\n']), 'score.pdf')
+    const r = await fetch(`${url}/api/music/upload-score`, { method: 'POST', body: fd, headers: bearer('alice') })
+    assert.equal(r.status, 500)
+    const text = await r.text()
+    assert.deepEqual(JSON.parse(text), { success: false, error: 'PDF 악보를 변환하지 못했습니다.' })
+    assert.ok(!leaks(text), text)
   })
 })
 
