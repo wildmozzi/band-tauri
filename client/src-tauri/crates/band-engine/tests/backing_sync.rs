@@ -369,17 +369,46 @@ fn align(reference: &[(f64, f64)], follower: &[(f64, f64)]) -> Vec<(f64, f64)> {
     out
 }
 
-/// 피어 하나가 상대 시계를 재는 Ping/Pong.
+/// 제어 스레드가 피어를 보는 간격(µs, `control_loop`의 수면).
+const CTRL_TICK_US: f64 = 20_000.0;
+
+/// 피어 하나가 상대 시계를 재는 Ping/Pong. 제어 스레드처럼 틱마다 "마지막 Ping에서 간격이 지났나"를 본다 — 간격은 엔진의 규칙
+/// (`ping_interval`: 기준 피어·막 연결한 피어는 약 125 ms, 아니면 500 ms)이고 `BAND_SYNC_PING_MS`를 주면 그 고정 간격이다(견줄 때).
 struct Pinger {
+    /// 다음 틱(참 시각). 연결 전·나간 뒤는 무한대.
     next: f64,
+    /// 연결된 때와 마지막으로 Ping을 보낸 때(참 시각).
+    linked: f64,
+    last: f64,
     /// (도착 참 시각, 보낸 때의 내 시계, 상대 시계).
     pongs: VecDeque<(f64, f64, f64)>,
     rng: Rng,
 }
 
 impl Pinger {
+    fn new(linked: f64, rng: Rng) -> Self {
+        Self { next: linked, linked, last: f64::NEG_INFINITY, pongs: VecDeque::new(), rng }
+    }
+
     fn arrival(&self) -> f64 {
         self.pongs.iter().map(|p| p.0).fold(f64::INFINITY, f64::min)
+    }
+
+    /// `at`에 (다시) 연결된다. 무한대면 끊긴 채로 둔다.
+    fn link(&mut self, at: f64) {
+        (self.next, self.linked, self.last) = (at, at, f64::NEG_INFINITY);
+        self.pongs.clear();
+    }
+
+    /// 이 틱에 Ping을 보내는가.
+    fn due(&mut self, tau: f64, me: &SimPeer, fixed_us: Option<f64>) -> bool {
+        self.next = tau + CTRL_TICK_US;
+        let every = fixed_us.or_else(|| me.probe.ping_interval_us("ref", me.clock(tau), tau - self.linked)).unwrap_or(f64::INFINITY);
+        let due = tau - self.last >= every;
+        if due {
+            self.last = tau;
+        }
+        due
     }
 }
 
@@ -389,10 +418,11 @@ fn run(sc: &Scenario) -> Outcome {
         SimPeer::new(sc.reference, sc.seed.wrapping_mul(0xD1B5_4A32_D192_ED03), sc.track_frames),
         SimPeer::new(sc.follower, sc.seed.wrapping_mul(0x94D0_49BB_1331_11EB), sc.track_frames),
     ];
-    // 피어 연결 0.3초 뒤부터 500 ms마다 Ping. [0] = 기준이 재는 것(`both_ways`만), [1] = 따르는 쪽이 재는 것
+    // 피어 연결 0.3초 뒤부터 Ping. [0] = 기준이 재는 것(`both_ways`만), [1] = 따르는 쪽이 재는 것
     let linked = sc.reference.start_us.max(sc.follower.start_us) + 300_000.0;
     let ping0 = if sc.both_ways { linked + 170_000.0 } else { f64::INFINITY };
-    let mut pings = [ping0, linked].into_iter().zip([1 << 40, 0]).map(|(next, k)| Pinger { next, pongs: VecDeque::new(), rng: net(k) }).collect::<Vec<_>>();
+    let mut pings = [ping0, linked].into_iter().zip([1 << 40, 0]).map(|(at, k)| Pinger::new(at, net(k))).collect::<Vec<_>>();
+    let fixed_us = std::env::var("BAND_SYNC_PING_MS").ok().and_then(|v| v.parse::<f64>().ok()).map(|ms| ms * 1e3);
     // 한 방향 지연. `from` = 보내는 쪽(1 = 따르는 쪽 → 기준)
     let path = |tau: f64, from: usize| {
         let extra = |d: &Detour| if from == 1 { d.out_us } else { d.back_us };
@@ -445,18 +475,16 @@ fn run(sc: &Scenario) -> Outcome {
                 Event::Leave { who, back, .. } => {
                     pending.retain(|p| p.1 != who);
                     for p in &mut pings {
-                        p.pongs.clear();
+                        p.link(f64::INFINITY);
                     }
                     // 남은 쪽의 피어 객체도 새로 만들어진다(새 ssrc) — 시계 추정을 이어 쓰지 않는다
                     peers[1 - who].probe.reset_peer("ref");
                     peers[who].gone = true;
-                    pings[0].next = f64::INFINITY;
-                    pings[1].next = f64::INFINITY;
                     if let Some(back) = back {
                         peers[who].rejoin(back);
-                        pings[1].next = back + 300_000.0;
+                        pings[1].link(back + 300_000.0);
                         if sc.both_ways {
-                            pings[0].next = back + 470_000.0;
+                            pings[0].link(back + 470_000.0);
                         }
                         // 들어오면 서버가 지금 상태를 보낸다(3.4절). 그사이 조작이 있으면 아래 `plan`에서 그 상태를 준다
                         if let Some((_, t)) = &room {
@@ -466,8 +494,7 @@ fn run(sc: &Scenario) -> Outcome {
                 }
                 Event::LoseRef { .. } => {
                     peers[1].probe.remove_peer("ref");
-                    pings[1].next = f64::INFINITY;
-                    pings[1].pongs.clear();
+                    pings[1].link(f64::INFINITY);
                 }
                 Event::Stall { who, len_us, .. } => peers[who].next_feed = peers[who].next_feed.max(tau + len_us),
             }
@@ -480,14 +507,15 @@ fn run(sc: &Scenario) -> Outcome {
             peers[who].probe.backing().set_transport("sim", &t, now).unwrap();
         } else if tau == ping {
             let me = if tau == pings[1].next { 1 } else { 0 };
-            let d1 = path(tau, me) + pings[me].rng.exp(sc.queue_us);
-            let remote = peers[1 - me].clock(tau + d1);
-            let d2 = path(tau + d1, 1 - me) + pings[me].rng.exp(sc.queue_us);
-            if !cut(tau) {
-                let t0 = peers[me].clock(tau);
-                pings[me].pongs.push_back((tau + d1 + d2, t0, remote));
+            if pings[me].due(tau, &peers[me], fixed_us) {
+                let d1 = path(tau, me) + pings[me].rng.exp(sc.queue_us);
+                let remote = peers[1 - me].clock(tau + d1);
+                let d2 = path(tau + d1, 1 - me) + pings[me].rng.exp(sc.queue_us);
+                if !cut(tau) {
+                    let t0 = peers[me].clock(tau);
+                    pings[me].pongs.push_back((tau + d1 + d2, t0, remote));
+                }
             }
-            pings[me].next = tau + 500_000.0;
         } else if tau == pong {
             let me = if tau == pings[1].arrival() { 1 } else { 0 };
             let i = pings[me].pongs.iter().position(|p| p.0 == pong).unwrap();
@@ -717,19 +745,32 @@ fn opposite_500ppm_devices_stay_within_two_ms_from_the_first_sound() {
     }
 }
 
-/// 재생 중 합류: 첫 소리부터 2 ms 안이고, 기준 시계 표본 4개(약 1.8초)를 기다린 만큼만 늦다. 씨앗 62는 표본 하나로 합류하던 때
-/// 첫 소리가 3.1 ms 어긋났던 회선이다(#301 리뷰 M1).
+/// 재생 중 합류: 첫 소리부터 2 ms 안이고, 기준 시계 표본 4개를 기다린 만큼만 늦다 — 켠 뒤 1초 안(연결 0.3초 + 약 125 ms 간격 Ping
+/// 4개 + 앞서 채우기. Ping이 500 ms 간격이던 때는 1.94초, P2-38-CS). 씨앗 62는 표본 하나로 합류하던 때 첫 소리가 3.1 ms 어긋났던
+/// 회선이다(#301 리뷰 M1).
 #[test]
 fn join_waits_for_the_clock_and_lands_within_two_ms() {
     for seed in [2, 62] {
         let at = 5e6;
         let (o, _) = case_run(DEVICES[0], DRIFTS[1], Case::Join { at }, 14.0, seed);
         let wait = (o.first_sound(0.0) - at) / 1e6;
-        assert!((1.7..2.2).contains(&wait), "첫 소리까지 {wait:.2}초");
+        assert!((0.6..1.0).contains(&wait), "첫 소리까지 {wait:.2}초");
         let all = summarize(o.errs.iter().map(|e| e.1));
         assert!(o.errs.len() > 500 && all.max <= ALIGN_MS, "씨앗 {seed}: {all:?}");
         assert_eq!(o.stats[1].resyncs, 0);
     }
+}
+
+/// P2-38-CS: 회선 지연이 줄어드는 순간(35초, 편도 23 → 8 ms) 날아가던 Ping의 표본은 왕복이 짧은데 오프셋이 7.5 ms 틀린다. 넣으면
+/// 다음 표본이 올 때까지 사상이 그만큼 끌려가 따르는 쪽 서보 오차가 5.2~6.0 ms까지 튀었다(Ping이 자주 갈수록 그런 표본이 자주
+/// 생긴다). `ClockSync`가 추정과 어긋난 표본을 거른다.
+#[test]
+fn a_ping_in_flight_across_a_route_change_does_not_yank_the_map() {
+    let (o, _) = case_run(DEVICES[0], DRIFTS[0], Case::RttStep, 40.0, 1);
+    let servo = summarize(o.servo[1].iter().filter(|e| e.0 > 12e6).map(|e| e.1));
+    let all = summarize(o.errs.iter().map(|e| e.1));
+    assert!(servo.max < 2.0 && all.max <= ALIGN_MS, "서보 {servo:?}, 정렬 {all:?}");
+    assert_eq!(o.stats[1].resyncs, 0);
 }
 
 /// 장치 공백: 4 ms를 넘으면 다시 맞춰 0.6초 안에(무음 약 0.1초), 그 아래는 무음 없이 몇 초 안에 2 ms 안으로 돌아온다(#301 리뷰 M2).

@@ -872,6 +872,28 @@ mod copy_tests {
         assert_eq!(contended, 0, "Peer.clock은 아무도 쥐고 있지 않았다");
     }
 
+    /// P2-38-CS: 워커가 시계를 물은 피어만, 묻기를 그친 뒤 `CLOCK_WANTED_HOLD_US`까지 "시계를 쓰는 피어"다 — 제어 스레드가 그런
+    /// 피어에게 Ping을 더 자주 보낸다. 표본이 없어 추정이 None이어도 표시는 남는다(그때가 표본이 가장 급하다).
+    #[test]
+    fn asking_for_a_peer_clock_marks_it_wanted_for_a_while() {
+        let mut n = net();
+        n.stop();
+        add(&n, "host", 1);
+        add(&n, "other", 2);
+        let mut c = PeerTableCopy::for_worker();
+        n.shared().refresh_copy(&mut c);
+        let by_id = |id: &str| c.peers().iter().find(|p| p.id() == id).cloned().unwrap();
+        let (host, other) = (by_id("host"), by_id("other"));
+        assert!(!host.clock_wanted(0) && !host.clock_wanted(10_000_000), "물은 적 없음");
+        let (site, mut w) = (txlat::LockSite::default(), txlat::LockWait::default());
+        assert!(host.clock_estimate(5_000_000, &mut w, &site).is_none());
+        assert!(host.clock_wanted(5_000_000) && host.clock_wanted(5_000_000 + peer::CLOCK_WANTED_HOLD_US - 1));
+        assert!(!host.clock_wanted(5_000_000 + peer::CLOCK_WANTED_HOLD_US), "묻기를 그치면 평소 간격으로");
+        // 제어 스레드의 시계가 워커가 물은 때보다 조금 앞서 읽혀도(다른 스레드) 쓰는 중이다
+        assert!(host.clock_wanted(4_999_000));
+        assert!(!other.clock_wanted(5_000_000), "묻지 않은 피어");
+    }
+
     /// #126 리뷰 M-2: 워커 복사본이 아닌 복사본(시험·도구의 `send_audio`)은 세대를 발행하지 않는다 — 워커 복사본이
     /// 아직 옛 세대인 동안 빠진 항목을 놓게 하지 않는다.
     #[test]

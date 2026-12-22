@@ -12,7 +12,8 @@
 //! - 숨은 출력 지연(PR #34 M2): 드라이버가 보고하면 그 값, 보고가 없으면 루프백 보정값(숨은 입력 + 숨은 출력)을
 //!   `measured_hidden_out_us`로 나눈 값을 `OutClock::extra_out_us`로 보정한다(M2(a)).
 //! - 워커는 0.5~1.2ms마다 깨어 콜백 카운터를 본다(기상 지연 포함).
-//! - 따르는 쪽이 500ms마다 방장에게 Ping, 편도 = 기본 + 지수 큐잉(방향별 독립).
+//! - 따르는 쪽이 방장에게 Ping(엔진의 규칙 `ping_interval` 그대로: 연결 뒤 2초와 메트로놈이 방장 시계로 도는 동안은 약 125ms마다,
+//!   아니면 500ms마다 — P2-38-CS), 편도 = 기본 + 지수 큐잉(방향별 독립).
 //! - 정렬 오차 = 같은 박의 두 피어 클릭이 귀에 닿는 참 시각 차.
 
 use std::collections::VecDeque;
@@ -291,7 +292,7 @@ fn run_with(sc: &Scenario, o: RunOpts) -> Outcome {
     let stopped_b = MetronomePlan { running: false, ..plan_b.clone() };
     // (도착 참 시각, t0(따르는 쪽 시계), 방장 시계)
     let mut pongs: VecDeque<(f64, f64, f64)> = VecDeque::new();
-    let mut next_ping = 100_000.0;
+    let mut next_ping = FIRST_PING_US;
     let end = sc.secs * 1e6;
     let mut tau;
     loop {
@@ -329,7 +330,9 @@ fn run_with(sc: &Scenario, o: RunOpts) -> Outcome {
             let remote = a.sys_us(tau + d1);
             let d2 = (sc.one_way)(tau + d1) + rng.exp(sc.queue_mean_us);
             pongs.push_back((tau + d1 + d2, b.sys_us(tau), remote));
-            next_ping = tau + 500_000.0;
+            // 워커가 방장 시계를 묻는 동안(계획이 닿아 돌고 있다)과 연결 직후 2초는 빠른 간격
+            let running = tau >= start_tau + o.signal_delay_us && !o.follower_stop_after_us.is_some_and(|s| tau >= start_tau + s);
+            next_ping = tau + if running || tau < FIRST_PING_US + 2e6 { 125_000.0 } else { 500_000.0 };
         } else {
             let i = pongs.iter().position(|p| p.0 == next_pong).unwrap();
             let (arr, t0, remote) = pongs.remove(i).unwrap();
@@ -1062,6 +1065,9 @@ fn tempo_change_rings_new_downbeat_or_counts_it() {
 // ============================================================================
 
 /// `MetronomeStageProbe`(test-support)를 타는 방장 아닌 연주자 하나. 내 시스템 시계 = 참 시각, 48k/128.
+/// 2피어 시뮬레이션에서 따르는 쪽이 방장과 연결되어 첫 Ping을 보내는 참 시각(µs).
+const FIRST_PING_US: f64 = 100_000.0;
+
 /// 피어 `host`·`host2`의 시계 = 참 시각 + 40ms(+ `host2`는 5초 + `err_us`). 500ms마다 둘 다에게 Ping(왕복 200µs, 대칭).
 /// 기준 피어 `host`로 시작해 참 시각 `at`에 기준 피어를 `host2`로 바꾼다(`startUs`도 host2 시계로 — 의도한 박 격자는 같다).
 /// `host2` 시계 추정이 `err_us`만큼 어긋나 있으면 내 시계에서 새 박 자리가 그만큼 당겨진다(점프 J = `err_us`).

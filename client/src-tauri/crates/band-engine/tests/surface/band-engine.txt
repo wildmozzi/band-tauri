@@ -539,6 +539,7 @@ engine/worker/backing_stage.rs	method	clock_sample
 engine/worker/backing_stage.rs	method	counters
 engine/worker/backing_stage.rs	method	feed
 engine/worker/backing_stage.rs	method	new
+engine/worker/backing_stage.rs	method	ping_interval_us
 engine/worker/backing_stage.rs	method	remove_peer
 engine/worker/backing_stage.rs	method	reset_peer
 engine/worker/backing_stage.rs	method	take_rt

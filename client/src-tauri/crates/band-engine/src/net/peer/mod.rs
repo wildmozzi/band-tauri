@@ -24,6 +24,10 @@ use band_dsp::types::{PathKind, PeerStateKind};
 
 pub(crate) const MAX_PEER_ID_BYTES: usize = 64;
 
+/// 워커가 피어 시계를 물은 뒤 이만큼은 그 피어를 "시계를 쓰는 피어"로 본다(`Peer::clock_wanted`). 워커는 쓰는 동안 5 ms(음원)·
+/// 반복마다(메트로놈) 묻는다 — 워커가 잠깐 밀려도 Ping 간격이 오락가락하지 않을 만큼 길게 둔다.
+pub(crate) const CLOCK_WANTED_HOLD_US: u64 = 2_000_000;
+
 
 // ============================================================================
 // 송신 경로 스냅샷(엔진 ③c, ADR D1): 워커가 `conn`·`echo` 락 없이 읽는 값
@@ -224,6 +228,9 @@ pub struct Peer {
     echo: Mutex<EchoState>,
     /// 이 피어 시계와 내 시계의 오프셋 추정(P2-3, Pong 평문의 응답자 시계로 갱신).
     clock: Mutex<band_dsp::clock::ClockSync>,
+    /// 워커가 이 피어의 시계를 마지막으로 물은 때(내 시계 µs + 1, 0 = 물은 적 없음, P2-38-CS). 제어 스레드가 락 없이 읽어
+    /// 그런 피어에게 Ping을 더 자주 보낸다.
+    clock_wanted: AtomicU64,
     /// 이 피어가 Ping으로 알려 온, 내 소리의 수신 손실 보고와 받은 시각(P1-4e). 손실 피드백 Opus 전환의 입력.
     remote_loss: RemoteLossCell,
     /// 이 피어가 Ping으로 알려 온 그쪽 입력 장치 버퍼(P2-8b): 0 = 없음, 아니면 `(받은 ms(born 기준) + 1) << 16 | µs`.
@@ -300,6 +307,7 @@ impl Peer {
             tx_codec: AtomicU8::new(0),
             echo: Mutex::new(EchoState::default()),
             clock: Mutex::new(band_dsp::clock::ClockSync::new()),
+            clock_wanted: AtomicU64::new(0),
             remote_loss: RemoteLossCell::default(),
             remote_in_buf: AtomicU64::new(0),
             rx_frame_code: AtomicU8::new(0),
@@ -427,8 +435,21 @@ impl Peer {
     /// 상대는 `band-net-recv`뿐이다(둘 다 MMCSS). 기본 우선순위 스레드가 `clock`을 잡게 되면 이 규칙을 다시 열어야 한다
     /// (ADR D1). 가시성으로는 적을 수 없어(`net`의 메서드를 `engine::worker`에만 보이게 할 수 없다) `tests/architecture.rs`의
     /// `peer_clock_is_read_only_by_worker`가 부르는 파일을 워커 디렉터리로 고정한다. 기다렸으면 `w`·`site`에 적는다(진단).
+    ///
+    /// 물은 때를 원자값으로 적어 둔다(`clock_wanted`): 이 피어가 메트로놈·음원의 기준이라는 뜻이므로 제어 스레드가 Ping을 더 자주
+    /// 보낸다(P2-38-CS). 표본이 아직 없어도 적는다 — 그때가 표본이 가장 급한 때다.
     pub(crate) fn clock_estimate(&self, at_us: u64, w: &mut super::txlat::LockWait, site: &super::txlat::LockSite) -> Option<band_dsp::clock::ClockEstimate> {
+        self.clock_wanted.store(at_us.saturating_add(1), Ordering::Relaxed);
         w.lock(&self.clock, site).estimate(at_us as f64)
+    }
+
+    /// 워커가 `now_us`(내 시계) 앞 `CLOCK_WANTED_HOLD_US` 안에 이 피어의 시계를 물었는가(락 없음). 기준이 바뀌거나 재생이 끝나면
+    /// 묻지 않게 되고, 그 시간이 지나면 Ping이 평소 간격으로 돌아간다.
+    pub(crate) fn clock_wanted(&self, now_us: u64) -> bool {
+        match self.clock_wanted.load(Ordering::Relaxed) {
+            0 => false,
+            at => now_us.saturating_sub(at - 1) < CLOCK_WANTED_HOLD_US,
+        }
     }
 
     /// 이 피어가 Pong에 시계를 싣지 않는 엔진(옛 버전)으로 보이는지(PR #34 L4, `ClockSync::unsupported`). 워커 전용(위와 같음).
@@ -662,9 +683,10 @@ mod tests {
 
         let mut c = ConnState::new(t0);
         c.on_handshake("192.168.0.5:4000".parse().unwrap(), false, &cands(), None, t0);
+        // 막 연결한 피어에게는 빠른 간격(P2-38-CS, `ping_is_faster_for_new_and_clock_peers`)
         assert_eq!(c.tick(t0, false), TickAction::PING);
-        assert_eq!(c.tick(t0 + Duration::from_millis(400), false), TickAction::NONE);
-        assert_eq!(c.tick(t0 + Duration::from_millis(500), false), TickAction::PING);
+        assert_eq!(c.tick(t0 + Duration::from_millis(100), false), TickAction::NONE);
+        assert_eq!(c.tick(t0 + PING_FAST_INTERVAL, false), TickAction::PING);
         let t5 = t0 + Duration::from_secs(5);
         assert_eq!(c.tick(t5, false), TickAction::HELLO);
         assert_eq!(c.state, PeerStateKind::Reconnecting);
@@ -681,6 +703,38 @@ mod tests {
         assert_eq!(c.tick(tf + FAILED_PROBE_INTERVAL, true), TickAction { hello_direct: true, hello_relay: true, ping: false });
         c.bye = true;
         assert_eq!(c.tick(tf + FAILED_PROBE_INTERVAL * 3, true), TickAction::NONE);
+    }
+
+    /// P2-38-CS: Ping 간격은 평소 500 ms, 처음 연결된 뒤 `PING_BURST` 동안과 워커가 시계를 쓰는 피어에게는 `PING_FAST_INTERVAL`.
+    #[test]
+    fn ping_is_faster_for_new_and_clock_peers() {
+        let ms = Duration::from_millis;
+        assert_eq!(ping_interval(false, None), PING_INTERVAL);
+        assert_eq!(ping_interval(false, Some(PING_BURST - ms(1))), PING_FAST_INTERVAL);
+        assert_eq!(ping_interval(false, Some(PING_BURST)), PING_INTERVAL);
+        assert_eq!(ping_interval(true, Some(PING_BURST * 10)), PING_FAST_INTERVAL);
+
+        let t0 = Instant::now();
+        let mut c = ConnState::new(t0);
+        c.on_handshake("192.168.0.5:4000".parse().unwrap(), false, &cands(), None, t0);
+        // 연결 직후 2초: 제어 스레드가 20 ms마다 보면 120 ms마다 하나
+        let pings = (0..100).filter(|k| c.tick(t0 + ms(20) * *k, false).ping).count();
+        assert_eq!(pings, 17, "0·120·…·1920 ms");
+        // 그 뒤는 500 ms: 마지막 Ping(1920 ms)에서 500 ms 뒤
+        let t = t0 + PING_BURST;
+        c.on_rx_from_path(t);
+        assert_eq!(c.tick(t + ms(40), false), TickAction::NONE);
+        assert_eq!(c.tick(t + ms(400), false), TickAction::NONE);
+        assert_eq!(c.tick(t + ms(420), false), TickAction::PING);
+        // 워커가 이 피어의 시계를 쓰기 시작하면 다음 틱부터 빠른 간격, 그치면 다시 500 ms
+        c.clock_wanted = true;
+        assert_eq!(c.tick(t + ms(520), false), TickAction::NONE);
+        assert_eq!(c.tick(t + ms(540), false), TickAction::PING);
+        assert_eq!(c.tick(t + ms(660), false), TickAction::PING);
+        c.clock_wanted = false;
+        assert_eq!(c.tick(t + ms(780), false), TickAction::NONE);
+        assert_eq!(c.tick(t + ms(1140), false), TickAction::NONE);
+        assert_eq!(c.tick(t + ms(1160), false), TickAction::PING);
     }
 
     const RELAY: &str = "198.51.100.200:3478";

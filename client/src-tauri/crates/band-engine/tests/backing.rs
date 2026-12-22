@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -472,6 +472,103 @@ fn follower_plays_on_the_reference_clock_and_holds_when_it_leaves() {
     assert!(wait_until(|| b.stats().backing.is_some_and(|s| !s.synced)), "기준을 잃었는데 synced");
     let p = b.stats().backing.unwrap().play_pos_frames;
     assert!(wait_until(|| b.stats().backing.is_some_and(|s| s.state == BackingState::Playing && s.play_pos_frames > p + 9_600)), "기준을 잃으면 하던 속도로 잇는다");
+}
+
+/// 두 엔진 사이에 끼어 b → a Ping과 a → b Ping을 센다(헤더 평문 바이트 3 = 패킷 종류).
+struct PingTap {
+    /// a가 bob의 주소로 아는 쪽, b가 alice의 주소로 아는 쪽.
+    for_a: SocketAddr,
+    for_b: SocketAddr,
+    from_a: Arc<AtomicU64>,
+    from_b: Arc<AtomicU64>,
+    stop: Arc<AtomicBool>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl PingTap {
+    fn start(a: SocketAddr, b: SocketAddr) -> Self {
+        let bind = || {
+            let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            s.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+            Arc::new(s)
+        };
+        let (sa, sb) = (bind(), bind());
+        let (from_a, from_b, stop) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
+        let ping = band_dsp::packet::PacketType::Ping as u8;
+        let forward = |rx: Arc<std::net::UdpSocket>, tx: Arc<std::net::UdpSocket>, to: SocketAddr, count: Arc<AtomicU64>| {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 2048];
+                while !stop.load(Ordering::Relaxed) {
+                    if let Ok((n, _)) = rx.recv_from(&mut buf) {
+                        if n > 3 && buf[3] == ping {
+                            count.fetch_add(1, Ordering::Relaxed);
+                        }
+                        let _ = tx.send_to(&buf[..n], to);
+                    }
+                }
+            })
+        };
+        let threads = vec![forward(sa.clone(), sb.clone(), b, from_a.clone()), forward(sb.clone(), sa.clone(), a, from_b.clone())];
+        Self { for_a: sa.local_addr().unwrap(), for_b: sb.local_addr().unwrap(), from_a, from_b, stop, threads }
+    }
+
+    /// `ms` 동안 지나간 Ping 수: (a → b, b → a).
+    fn count(&self, ms: u64) -> (u64, u64) {
+        let at = |c: &AtomicU64| c.load(Ordering::Relaxed);
+        let (a0, b0) = (at(&self.from_a), at(&self.from_b));
+        std::thread::sleep(Duration::from_millis(ms));
+        (at(&self.from_a) - a0, at(&self.from_b) - b0)
+    }
+}
+
+impl Drop for PingTap {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        for t in self.threads.drain(..) {
+            let _ = t.join();
+        }
+    }
+}
+
+/// P2-38-CS: 음원을 alice의 시계로 따르는 동안 bob은 alice에게 Ping을 약 125 ms마다(초당 8번) 보낸다. 따르지 않을 때와 alice → bob은
+/// 500 ms마다(초당 2번)다. 실제 엔진 둘(워커가 `Peer::clock_estimate`로 남긴 표시를 제어 스레드가 읽는 경로)을 선 위에서 센다.
+#[test]
+#[ignore = "realtime: 결정적 짝 net::peer::tests::ping_is_faster_for_new_and_clock_peers, net::tests::asking_for_a_peer_clock_marks_it_wanted_for_a_while, tests/backing_sync.rs"]
+fn follower_pings_the_reference_faster_only_while_it_uses_its_clock() {
+    let _g = RT_LOCK.lock();
+    let cfg = config(256, 5.0);
+    let start = |id: &str| Engine::start(cfg.clone(), Arc::new(FakeBackend::silence(48_000)), Arc::new(MixControls::default()), Some((id.into(), test_net()))).unwrap();
+    let (a, b) = (start("alice"), start("bob"));
+    let tap = PingTap::start(local_addr(&a), local_addr(&b));
+    a.add_peer("bob".into(), &with_candidate(b.descriptor().unwrap(), tap.for_a)).unwrap();
+    b.add_peer("alice".into(), &with_candidate(a.descriptor().unwrap(), tap.for_b)).unwrap();
+    assert!(wait_connected(&a) && wait_connected(&b), "연결 실패");
+    // 연결 직후 2초는 양쪽 다 빠른 간격(표본을 미리 모은다): 1.5초에 약 12개
+    let (burst_a, burst_b) = tap.count(1500);
+    assert!(burst_a >= 8 && burst_b >= 8, "연결 직후 Ping a → b {burst_a}, b → a {burst_b}");
+    // 그 뒤 평소 간격: 3초에 약 6개
+    std::thread::sleep(Duration::from_millis(1500));
+    let (idle_a, idle_b) = tap.count(3000);
+    assert!((3..=10).contains(&idle_a) && (3..=10).contains(&idle_b), "평소 Ping a → b {idle_a}, b → a {idle_b}");
+
+    let frames = 48_000usize * 30;
+    let ogg = tone_ogg(frames, 440.0, 0.2);
+    load(&b, "song", &[("mix", ogg.as_slice())], frames as u64);
+    let plan = BackingTransport { start_us: Some((a.now_us() + 1e6).round()), ref_peer_id: Some("alice".into()), ..transport(true, 0) };
+    b.set_backing_transport("song", &plan).unwrap();
+    assert!(wait_until(|| b.stats().backing.is_some_and(|s| s.synced && s.sync_error_ms.is_some())), "합류 실패");
+    // 따르는 동안: b → a만 빠르다. 3초에 약 24개
+    let (ref_a, ref_b) = tap.count(3000);
+    assert!(ref_b >= 16 && ref_a <= 10, "따르는 동안 Ping a → b {ref_a}, b → a {ref_b}");
+
+    // 멈추면(기준 없음) 2초 뒤 평소 간격으로 돌아온다
+    let pos = b.stats().backing.unwrap().play_pos_frames;
+    b.set_backing_transport("song", &transport(false, pos)).unwrap();
+    std::thread::sleep(Duration::from_millis(2600));
+    let (after_a, after_b) = tap.count(3000);
+    assert!((3..=10).contains(&after_a) && (3..=10).contains(&after_b), "멈춘 뒤 Ping a → b {after_a}, b → a {after_b}");
+    println!("PING 3초당: 평소 {idle_a}/{idle_b}, 따르는 동안 {ref_a}/{ref_b}, 멈춘 뒤 {after_a}/{after_b} (a → b / b → a), 연결 직후 1.5초 {burst_a}/{burst_b}");
 }
 
 /// 한 측정 창의 관찰값(`tests/record.rs`의 녹음 켬/끔 비교와 같은 방식).
