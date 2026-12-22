@@ -51,16 +51,8 @@ export async function invoke<T>(cmd: string, args?: Record<string, unknown> | Ui
   return options ? tauriInvoke<T>(cmd, args, options) : tauriInvoke<T>(cmd, args)
 }
 
-/** invoke 에러(Rust `Result<T, String>`의 Err)를 사람이 읽을 문자열로 */
-export function engineErrorMessage(err: unknown): string {
-  if (typeof err === 'string') return err
-  if (err instanceof Error) return err.message
-  try {
-    return JSON.stringify(err)
-  } catch {
-    return String(err)
-  }
-}
+// invoke 에러(Rust `Result<T, String>`의 Err, `"코드: 설명"` 꼴)를 읽는 함수들 — 코드로 가르고, 화면에는 설명만
+export { ENGINE_ERROR_CODES, engineErrorCode, engineErrorMessage, isEngineError, type EngineErrorCode } from './engineErrors'
 
 // ============================================================================
 // 커맨드 (설계 4절 표)

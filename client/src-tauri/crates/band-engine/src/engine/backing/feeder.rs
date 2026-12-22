@@ -10,6 +10,7 @@
 //!
 //! 시계를 읽지 않는다: 시간은 워커의 사상과 콜백의 재생 프레임으로만 안다(2피어 시뮬레이션이 같은 코드를 가상 시간으로 돈다).
 
+use crate::error::Code;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -151,7 +152,7 @@ impl Drop for Feeder {
 
 impl Run {
     pub(crate) fn new(ctl: Arc<Ctl>, prod: BackingProd, counters: Arc<AudioCounters>, map: Arc<MapCell>, out_rate: u32) -> Result<Run, String> {
-        let vs = Varispeed::new(out_rate).map_err(|_| format!("backing-unsupported-device: 장치 레이트 {out_rate}Hz"))?;
+        let vs = Varispeed::new(out_rate).map_err(|_| Code::BackingUnsupportedDevice.err(format!("장치 레이트 {out_rate}Hz")))?;
         prod.shared().ramp_frames.store(((out_rate as f32 * RAMP_SECONDS) as u32).max(1), Ordering::Relaxed);
         Ok(Run {
             ctl,

@@ -19,6 +19,7 @@
 //! - 자기 스레드가 있는 기능: 핸들을 `Threads`에 두고 `Engine::stop`의 정지 순서에 자리를 정한다(콜백·워커가 아직 그 스레드의
 //!   링을 쓰는지에 따라 앞뒤가 갈린다).
 
+use crate::error::Code;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
@@ -167,12 +168,12 @@ pub(super) fn open_audio(backend: Arc<dyn AudioBackend>, cfg: &EngineConfig, por
         Ok(Ok(info)) => info,
         Ok(Err(e)) => {
             let _ = handle.join();
-            return Err(e);
+            return Err(Code::DeviceOpenFailed.err(e).into());
         }
         Err(_) => {
             stop.store(true, Ordering::SeqCst);
             // 장치가 응답하지 않으면 join이 막힐 수 있으므로 분리한다.
-            return Err("오디오 장치 열기 시간 초과".into());
+            return Err(Code::DeviceOpenFailed.err("오디오 장치 열기 시간 초과").into());
         }
     };
     if let Err(e) = info.check_rates() {

@@ -7,6 +7,7 @@
 //! 이득 ±12 dB, #309 L4 — 규칙을 한 곳에 두고 올린 파일에도 같은 기준). 밖이면 `backing-unsupported-format`. 변환 결과는 우리
 //! 인코더가 새 머리로 쓰므로 입력 머리의 버전·이득은 저장 색인에 닿지 않는다.
 
+use crate::error::Code;
 use band_dsp::backing::index::OggError;
 use band_dsp::backing::ogg::OpusHead;
 
@@ -32,7 +33,7 @@ impl OpusTrack {
                 OggError::Gain => format!("출력 이득 {} dB(±12 dB만)", f32::from(i16::from_le_bytes([byte(16), byte(17)])) / 256.0),
                 _ => format!("OpusHead가 틀림(버전 {}, 1~15만)", byte(8)),
             };
-            format!("backing-unsupported-format: Opus {why} ({})", e.code())
+            Code::BackingUnsupportedFormat.err(format!("Opus {why} ({})", e.code()))
         })?;
         let skip = usize::from(h.pre_skip);
         let gain = 10f32.powf(f32::from(h.gain_q8) / 256.0 / 20.0);

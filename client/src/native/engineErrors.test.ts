@@ -1,0 +1,35 @@
+// 엔진 오류 읽기: 코드로 가르고 화면에는 설명만. 코드 목록은 엔진 소스(error.rs)와 같아야 한다
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import { ENGINE_ERROR_CODES, engineErrorCode, engineErrorMessage, isEngineError } from './engineErrors'
+
+describe('엔진 오류 읽기', () => {
+  it('"코드: 설명"에서 코드와 설명을 가른다 (문자열·Error)', () => {
+    const wire = 'engine-starting: 엔진 시작 중입니다'
+    expect(engineErrorCode(wire)).toBe('engine-starting')
+    expect(engineErrorMessage(wire)).toBe('엔진 시작 중입니다')
+    expect(isEngineError(new Error(wire), 'engine-starting')).toBe(true)
+    expect(isEngineError(wire, 'engine-not-running')).toBe(false)
+    // 설명 안의 `: `·줄바꿈은 그대로
+    expect(engineErrorMessage('device-open-failed: 장치 열기 실패: 0x8889000A\n다시 시도')).toBe('장치 열기 실패: 0x8889000A\n다시 시도')
+    expect(engineErrorCode('backing-unsynced: 기준 시계를 모름')).toBe('backing-unsynced')
+  })
+
+  it('코드 없는 오류는 code가 null이고 글은 그대로', () => {
+    for (const text of ['알 수 없는 피어', 'jitterProfile은 0..1 범위여야 합니다: 2', 'UDP 바인드 실패: os error 10048', 'engine-starting', 'Error: boom']) {
+      expect(engineErrorCode(text)).toBeNull()
+      expect(engineErrorMessage(text)).toBe(text)
+    }
+    expect(engineErrorCode(new Error('boom'))).toBeNull()
+    expect(engineErrorMessage({ a: 1 })).toBe('{"a":1}')
+    expect(engineErrorCode(undefined)).toBeNull()
+  })
+
+  it('코드 목록이 엔진(error.rs)의 음원 밖 코드와 같다', () => {
+    const src = readFileSync(fileURLToPath(new URL('../../src-tauri/crates/band-engine/src/error.rs', import.meta.url)), 'utf8')
+    const codes = [...src.matchAll(/=> "([a-z-]+)",/g)].map((m) => m[1]).filter((c) => !c.startsWith('backing-'))
+    expect(codes.length).toBeGreaterThanOrEqual(7)
+    expect([...codes].sort()).toEqual([...ENGINE_ERROR_CODES].sort())
+  })
+})

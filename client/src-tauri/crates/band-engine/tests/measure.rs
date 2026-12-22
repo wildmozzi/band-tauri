@@ -7,6 +7,7 @@
 //!   CI `realtime` 잡이 하나씩 3회까지 돌린다. ignore 사유에 같은 계산을 합성 신호로 검증하는 결정적 짝을 적었다.
 //!   로컬: `cargo test --test measure -- --ignored --test-threads 1`.
 
+use band_engine::testing::error::Code;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -200,7 +201,7 @@ fn loopback_rejects_mismatched_rates_and_concurrent_runs() {
     let e = Engine::start(config(128), Arc::new(FakeBackend::silence(48_000)), Arc::new(MixControls::default()), None).unwrap();
     let cancel = AtomicBool::new(true);
     let err = e.loopback_job().run(3, &cancel).unwrap_err();
-    assert!(err.contains("취소"), "{err}");
+    assert_eq!(Code::of(&err), Some(Code::MeasureCancelled), "{err}");
     // 취소 뒤 다시 잴 수 있다(끝점 반환)
     let rep = e.loopback_job().run(1, &AtomicBool::new(false)).unwrap();
     assert_eq!(rep.verdict, MeasureVerdict::NoSignal);

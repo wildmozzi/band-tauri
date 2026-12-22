@@ -7,6 +7,7 @@
 //! `CONVERT_WORKER_ARG`로 다시 띄운 것)에서 하고, 자식이 죽으면 엔진은 그 변환만 실패로 돌린다. 시험은 같은 코드를 스레드에서
 //! 돌린다(`ConvertWorker::InProcess`).
 
+use crate::error::Code;
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -31,7 +32,7 @@ pub(crate) fn open(bytes: Vec<u8>) -> Result<(BackingConvertProbe, Box<dyn Audio
     let info = src.info();
     let duration_frames = info.frames.or(info.length_hint).map(|f| pipeline::out_frames(f, info.rate));
     if duration_frames.is_some_and(|f| f > MAX_TRACK_FRAMES) {
-        return Err("backing-too-long: 10분 30초를 넘습니다".into());
+        return Err(Code::BackingTooLong.err("10분 30초를 넘습니다").into());
     }
     let probe = BackingConvertProbe {
         container: info.container.to_string(),
@@ -58,7 +59,7 @@ pub(crate) fn serve(mut input: impl Read, output: impl Write + Send, cancel: &At
     input.read_exact(&mut head)?;
     let total = u64::from_le_bytes(head);
     if total == 0 || total > MAX_SOURCE_BYTES {
-        return send(proto::FAIL, format!("backing-invalid: 원본 크기 {total}바이트").as_bytes());
+        return send(proto::FAIL, Code::BackingInvalid.err(format!("원본 크기 {total}바이트")).to_string().as_bytes());
     }
     let mut bytes = Vec::with_capacity(total as usize);
     input.by_ref().take(total).read_to_end(&mut bytes)?;

@@ -7,6 +7,7 @@
 //! 소리 위치가 밀리지 않는다(`tests::keeps_length_and_position_across_rates_and_block_sizes`).
 //! 취소는 해독 조각·인코딩 조각(100 ms)마다 보고, 인코딩 조각마다 스레드를 양보한다(합주 중 CPU, 1.5절 비용 ②).
 
+use crate::error::Code;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use band_dsp::backing::encoder::OggOpusEncoder;
@@ -21,7 +22,9 @@ const OUT_RATE: u32 = 48_000;
 /// 리샘플러에서 한 번에 꺼내 인코딩하는 프레임(100 ms). 사이마다 취소를 보고 양보한다.
 const SLICE_FRAMES: usize = 4_800;
 /// 취소된 변환의 에러.
-pub(crate) const CANCELLED: &str = "backing-cancelled: 변환을 취소했습니다";
+pub(crate) fn cancelled() -> String {
+    Code::BackingCancelled.err("변환을 취소했습니다").into()
+}
 
 /// 변환 스레드 ↔ 제어 평면 공유 값.
 #[derive(Default)]
@@ -68,7 +71,7 @@ impl Sink {
     fn drain(&mut self, cap: u64, overflow_is_error: bool, ctl: &Control) -> Result<(), String> {
         while self.rs.available() > 0 {
             if ctl.cancelled() {
-                return Err(CANCELLED.into());
+                return Err(cancelled());
             }
             let n = self.rs.pop(&mut self.slice);
             let mut pcm = &self.slice[..n * 2];
@@ -90,10 +93,10 @@ impl Sink {
 }
 
 fn too_long() -> String {
-    format!("backing-too-long: 10분 30초({MAX_TRACK_FRAMES}프레임)를 넘습니다")
+    Code::BackingTooLong.err(format!("10분 30초({MAX_TRACK_FRAMES}프레임)를 넘습니다")).into()
 }
 
-/// 끝까지 변환해 Ogg Opus 바이트를 돌려준다. 취소면 `CANCELLED`.
+/// 끝까지 변환해 Ogg Opus 바이트를 돌려준다. 취소면 `cancelled()`(`backing-cancelled`).
 pub(crate) fn run(src: &mut dyn AudioSource, ctl: &Control, serial: u32) -> Result<Vec<u8>, String> {
     let info = src.info().clone();
     let mix = Downmix::new(&info.layout)?;
@@ -106,7 +109,7 @@ pub(crate) fn run(src: &mut dyn AudioSource, ctl: &Control, serial: u32) -> Resu
     let mut in_frames = 0u64;
     while let Some(block) = src.next_block()? {
         if ctl.cancelled() {
-            return Err(CANCELLED.into());
+            return Err(cancelled());
         }
         in_frames += (block.len() / ch) as u64;
         stereo.clear();
@@ -120,7 +123,7 @@ pub(crate) fn run(src: &mut dyn AudioSource, ctl: &Control, serial: u32) -> Resu
         ctl.set_progress(p.min(0.99));
     }
     if in_frames == 0 {
-        return Err("backing-unsupported-format: 소리가 없습니다".into());
+        return Err(Code::BackingUnsupportedFormat.err("소리가 없습니다").into());
     }
     let target = out_frames(in_frames, info.rate);
     if target > MAX_TRACK_FRAMES {
@@ -263,7 +266,7 @@ mod tests {
         assert!(run(&mut empty, &Control::default(), 1).unwrap_err().starts_with("backing-unsupported-format"));
         let ctl = Control::default();
         ctl.cancel();
-        assert_eq!(run(&mut Tone::new(48_000, vec![Speaker::FrontCenter], 48_000, 960), &ctl, 1).unwrap_err(), CANCELLED);
+        assert_eq!(run(&mut Tone::new(48_000, vec![Speaker::FrontCenter], 48_000, 960), &ctl, 1).unwrap_err(), cancelled());
     }
 
     /// 리뷰 L2: 끝 꼬리에서 상한(`target`)을 넘는 출력은 잘라 내고 에러가 아니다 — 결과가 정확히 10분 30초여도. 해독 중에는
