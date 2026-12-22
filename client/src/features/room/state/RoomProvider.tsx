@@ -18,6 +18,7 @@ import { useAudioSettings } from '../../settings'
 import { forgetAllRoomPasswords, forgetRoomPassword } from '../../rooms'
 import { useNativeSession } from '../../../native/useNativeSession'
 import { metronomeErrorFromCode } from '../../../native/metronomeLogic'
+import type { MixBroadcasterApi, PerformSessionApi } from '../../../native/idleSession'
 import { createMixBridge } from '../../../native/runtimeLoader'
 import { isBackingSignal, isEngineDescriptorErrorCode } from '../../../native/performSignals'
 import {
@@ -29,14 +30,14 @@ import {
 } from '../../../native/engineApi'
 import { setUpdaterInRoom } from '../../../native/updaterGate'
 import { appendChat, makeChatId } from './chatModel'
-import { createJoinLifecycle, type JoinLifecycle } from './joinLifecycle'
+import { createJoinLifecycle } from './joinLifecycle'
 import { performRequestReducer, rejectReasonPayload, type PerformRequestAction } from './performRequestState'
 import { RoomRuntimeContext, type RoomActions, type RoomRuntime } from './roomHooks'
 import { initialRoomState, RoomSessionStore, type RoomSnapshot } from './roomSessionStore'
 import { reduceRoomSignal, type RoomEffect } from './signalReducer'
 import { useRecording, type RecordingSource } from './useRecording'
 import { useRoomSelector } from './useRoomSelector'
-import { useSignaling, type SignalPayload } from './useSignaling'
+import { useSignaling, type Signaling, type SignalPayload } from './useSignaling'
 import { useViewerAudio } from './useViewerAudio'
 import { useWebAudioMixer } from './useWebAudioMixer'
 
@@ -63,6 +64,18 @@ const selectProviderView = (s: RoomSnapshot) => ({
   masterMuted: s.mixer.masterMuted,
 })
 
+/** 명령·부수효과·JoinLifecycle이 부를 때 읽는 최신 의존성 (매 렌더 채운다) */
+interface ProviderDeps extends Pick<Signaling, 'send' | 'isOpen' | 'clientIdRef' | 'hasAnonResume'> {
+  restartSignaling: Signaling['restart']
+  session: PerformSessionApi
+  viewer: ReturnType<typeof useViewerAudio>
+  mixer: ReturnType<typeof useWebAudioMixer>
+  recording: ReturnType<typeof useRecording>
+  broadcaster: MixBroadcasterApi
+  /** 화면에 마지막으로 그려진 방송 담당 여부 */
+  isBroadcaster: boolean
+}
+
 export function RoomProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
   const audioSettings = useAudioSettings()
@@ -88,29 +101,48 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   /** 녹음이 엔진 믹스를 쓰는 중인지 (엔진 정지 시 녹음도 멈춘다: M4) */
   const recordingFromEngineRef = useRef(false)
 
-  // 입장·재입장·재연결의 상태와 명령은 JoinLifecycle이 갖는다(#308 H3). 시그널링과 서로 물려 있어(시그널링은 이벤트를 넘기고,
-  // JoinLifecycle은 그 send를 쓴다) 아래에서 만들고 여기서는 ref로 잇는다
-  const lifecycleRef = useRef<JoinLifecycle | null>(null)
+  // 명령·부수효과·JoinLifecycle이 쓰는 최신 의존성 — 아래에서 만든 뒤 매 렌더 채운다(부르는 때는 모두 그 뒤다)
+  const depsRef = useRef<ProviderDeps | null>(null)
+  const deps = () => depsRef.current!
+
+  // 입장·재입장·재연결 (state/joinLifecycle, #308 H3). host는 부를 때의 최신 의존성을 읽는다
+  const [lifecycle] = useState(() => createJoinLifecycle(store, {
+    send: (p) => deps().send(p),
+    isOpen: () => deps().isOpen(),
+    restartSignaling: () => deps().restartSignaling(),
+    userId: () => userIdRef.current ?? null,
+    canResume: () => !!userIdRef.current || deps().hasAnonResume(),
+    wasBroadcaster: () => deps().isBroadcaster,
+    session: () => deps().session,
+    stopBroadcast: () => deps().broadcaster.stop(),
+    closeViewers: () => deps().viewer.closeAll(),
+    hasViewer: () => deps().viewer.hasAny(),
+    resetRoomMedia: () => {
+      deps().mixer.reset()
+      deps().recording.stopRecording()
+    },
+  }))
+
   // 메시지 핸들러는 ref로 넘겨 WS 재연결 없이 최신 클로저를 쓴다
   const onMessageRef = useRef<(p: SignalPayload) => void>(() => {})
 
   const { send, clientIdRef, isOpen, restart: restartSignaling, hasAnonResume } = useSignaling({
-    onReady: (id, resumed) => lifecycleRef.current?.ready(id, resumed),
+    onReady: (id, resumed) => lifecycle.ready(id, resumed),
     onMessage: (p) => onMessageRef.current(p),
-    onClosed: () => lifecycleRef.current?.closed(),
-    onGaveUp: () => lifecycleRef.current?.gaveUp(),
+    onClosed: () => lifecycle.closed(),
+    onGaveUp: () => lifecycle.gaveUp(),
     onIdentityLost: (cause) => {
       const wasInRoom = store.getSnapshot().connection.currentRoomId !== null
-      lifecycleRef.current?.leave()
+      lifecycle.leave()
       // 기억한 방 비밀번호는 그 계정의 것이다(P2-34 ③) — 어느 경로의 로그아웃·계정 전환이든 지운다(퇴장이 메모리 사본도 비운다)
       forgetAllRoomPasswords()
       // 메모리 녹음도 그 계정의 것이다(#293 리뷰 M-1) — 방 안이든 밖이든 비운다. 보통 퇴장(leaveRoom)은 목록을 남긴다
-      depsRef.current.recording.discardAll()
+      deps().recording.discardAll()
       // 왜 나왔는지 알린다(P2-34 ⑤) — 로그인 만료·다른 탭의 로그아웃·계정 전환. 이 탭에서 고른 로그아웃은 사용자가 이미 안다
       if (wasInRoom && !(cause === 'signed-out' && isSigningOutHere())) store.patch('local', { sessionEnded: cause })
     },
     isInRoom: () => store.getSnapshot().connection.currentRoomId !== null,
-    getJoinMessage: () => lifecycleRef.current?.joinMessage(false) ?? null,
+    getJoinMessage: () => lifecycle.joinMessage(false),
     getRoomId: () => store.getSnapshot().connection.currentRoomId,
   }, store)
 
@@ -215,35 +247,13 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   }, [view.currentRoomId])
 
   // 명령과 부수효과가 쓰는 최신 의존성 (명령 객체는 한 번만 만든다)
-  const deps = { session, viewer, mixer, recording, send, isOpen, clientIdRef, restartSignaling, hasAnonResume }
-  const depsRef = useRef(deps)
-  depsRef.current = deps
+  depsRef.current = { session, viewer, mixer, recording, send, isOpen, clientIdRef, restartSignaling, hasAnonResume, broadcaster, isBroadcaster: view.isBroadcaster }
 
-  // 입장·재입장·재연결 (state/joinLifecycle). host는 부를 때의 최신 의존성을 읽는다
-  const isBroadcasterRef = useRef(view.isBroadcaster)
-  isBroadcasterRef.current = view.isBroadcaster
-  const [lifecycle] = useState(() => createJoinLifecycle(store, {
-    send: (p) => depsRef.current.send(p),
-    isOpen: () => depsRef.current.isOpen(),
-    restartSignaling: () => depsRef.current.restartSignaling(),
-    userId: () => userIdRef.current ?? null,
-    canResume: () => !!userIdRef.current || depsRef.current.hasAnonResume(),
-    wasBroadcaster: () => isBroadcasterRef.current,
-    session: () => depsRef.current.session,
-    stopBroadcast: () => broadcaster.stop(),
-    closeViewers: () => depsRef.current.viewer.closeAll(),
-    hasViewer: () => depsRef.current.viewer.hasAny(),
-    resetRoomMedia: () => {
-      depsRef.current.mixer.reset()
-      depsRef.current.recording.stopRecording()
-    },
-  }))
-  lifecycleRef.current = lifecycle
   // password-busy 자동 재입장 예약을 지운다(언마운트 뒤 join을 보내지 않게)
   useEffect(() => () => lifecycle.dispose(), [lifecycle])
 
   const [actions] = useState<RoomActions>(() => {
-    const d = () => depsRef.current
+    const d = deps
     const conn = () => store.getSnapshot().connection
     const setLocalError = (localError: string | null) => store.patch('local', { localError })
     const reduceRequests = (action: PerformRequestAction) =>

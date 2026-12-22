@@ -17,6 +17,8 @@ import { expect, test } from './test'
  * → 184.81 kB(P2-34 앞) → 185.11 kB(P2-34 #293: 방 사라짐 확인 답 처리·로그아웃 때 녹음 비우기)
  * → 183.70 kB(결제 화면 API·paymentFlow를 첫 묶음에서 뺌 — 앱 전역은 subscriptionApi만, 합주실에서 나온 이유 안내 지연). 상한은 그대로 185
  * → 184.05 kB(develop, P2-29 뒤) → 184.03 kB(P2-31 #296: 박자 /8·클릭 소리를 더하고, 내 클릭 볼륨·소리 저장값은 데스크톱 전용 지연 모듈로)
+ * → 184.75 kB(develop, #324 뒤) → 184.84 kB(#308 H3 #325: 입장·재연결을 JoinLifecycle로 — host 감싸기와 반환 객체의 속성 이름은 줄지 않는다.
+ *   클래스로 두면 185.14 kB로 넘는다). 여유 0.16 kB — 첫 화면에 실리는 코드(RoomProvider 등)에 한 줄을 더해도 넘칠 수 있으니 먼저 잰다
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 
