@@ -72,7 +72,7 @@ const handlers: Record<string, Handler> = Object.assign(Object.create(null) as R
 } satisfies Record<string, Handler>)
 
 /**
- * 메시지 하나 처리. 연결의 순차 체인 안에서 불린다(속도 제한·대기 상한·파싱은 그 앞, 조립부).
+ * 메시지 하나 처리. 연결의 순차 체인 안에서 불린다(속도 제한·대기 상한·파싱은 그 앞, signaling/connection).
  * 순서는 원래 handleMessage와 같다: ping → auth → auth 게이트(표에 없는 type도 여기서 auth-required) → 표.
  */
 export async function dispatch(ctx: ConnCtx, msg: Msg) {

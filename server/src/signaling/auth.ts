@@ -77,7 +77,7 @@ export interface AuthSvc extends ResumeSvc {
   deps: WsDeps
   insecureDevMode: boolean
   /**
-   * auth 토큰 검증: 캐시(cachedTokenVerifier) + 캐시 미스일 때만 연결별·IP(/64)별 버킷(조립부가 만든다).
+   * auth 토큰 검증: 캐시(cachedTokenVerifier) + 캐시 미스일 때만 연결별·IP(/64)별 버킷(signaling/connection이 만든다).
    * AUTH_RATE_LIMITED면 getUser를 부르지 않았다.
    */
   verifyAuth: (client: Client, token: string) => Promise<string | null | typeof AUTH_RATE_LIMITED>
