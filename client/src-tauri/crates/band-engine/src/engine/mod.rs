@@ -139,18 +139,7 @@ impl Engine {
         // 스레드를 만들기 전에 정한다.
         // P 코어 정책(3단계 ②)은 끔·고정·선호 힌트·조건부 고정 중 하나 — 조건부 고정이면 워커·수신 스레드가 함께 보는 공유 상태를
         // 여기서 하나 만든다(`PolicyRequest`).
-        let thread_policy = {
-            use crate::sys::placement::{policy_for_engine, PCoreMode as Mode, PolicyChoice, PolicyRequest};
-            use band_dsp::config::PCoreMode as Cfg;
-            let t = cfg.thread_policy.unwrap_or_default();
-            let p_cores = match t.p_core_mode() {
-                Cfg::Off => Mode::Off,
-                Cfg::Pin => Mode::Pin,
-                Cfg::Prefer => Mode::Prefer,
-                Cfg::Adaptive => Mode::Adaptive,
-            };
-            PolicyRequest::for_engine(policy_for_engine(PolicyChoice { high_qos: t.high_qos, p_cores }))
-        };
+        let thread_policy = crate::sys::placement::PolicyRequest::for_config(cfg.thread_policy);
         // 시작이 중간에 실패하면 drop으로 놓인다(Engine으로 옮긴 뒤에는 stop이 놓는다).
         let timer = prio::TimerResolution::acquire();
         let counters = Arc::new(AudioCounters::default());
