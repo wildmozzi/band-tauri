@@ -209,7 +209,11 @@ fn m4a_with_other_timescale_is_measured_and_long_ones_rejected_early() {
 #[test]
 #[ignore = "수동: BAND_HEAAC_DIR=<폴더> cargo test --test backing_convert real_he_aac -- --ignored --nocapture"]
 fn real_he_aac_files_decode_to_the_end() {
-    let dir = std::env::var("BAND_HEAAC_DIR").expect("BAND_HEAAC_DIR");
+    // CI realtime 잡이 `#[ignore]`를 모두 돌린다 — 폴더를 주지 않으면 건너뛴다(fuzz_convert_long과 같은 가드)
+    let Some(dir) = std::env::var_os("BAND_HEAAC_DIR") else {
+        eprintln!("real_he_aac_files_decode_to_the_end: BAND_HEAAC_DIR가 없어 건너뜀");
+        return;
+    };
     let b = Backing::default();
     let mut n = 0;
     for entry in std::fs::read_dir(dir).unwrap() {
