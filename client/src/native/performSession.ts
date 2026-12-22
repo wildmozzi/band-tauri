@@ -9,10 +9,12 @@
  *   재연결이 오래 안 되면 정지.
  * - engine_add_peer 실패는 백오프 재시도 (M1), engine_stats.running=false가 이어지면 정지 (L7)
  * - 모든 엔진 커맨드(start 포함)는 하나의 큐로 직렬화 (L6)
- * - 릴레이(P1-4b): 서버 relay-token(내 ssrc)이 오면 engine_set_relay, 받은 시각 + expiresIn 기준 만료 60초 전에
- *   relay-token-request. 엔진이 릴레이를 expired/unreachable로 보고하면 바로 다시 요청한다.
+ * - 릴레이(P1-4b) 토큰 받기·갱신은 하위 객체 `PerformRelay`(performRelay.ts)가 맡는다.
  *   서버가 ssrc-conflict를 보내면 엔진을 새 ssrc로 다시 시작한다. key-conflict(P1-1c, 다른 사용자가 내 공개키를 먼저 등록)도
  *   새 키로 재시작하고 안내한다(30초 안에 반복되면 정지). descriptor-invalid는 정지하고 안내.
+ *
+ * 하위 객체(`BackingSession`·`PerformRelay`): 한 가지 일의 타이머·필드를 따로 갖고, 이 클래스는 수명 이벤트
+ * (`engineStarted`·`stopped`·`onStats`·`handleSignal`)만 넘긴다. 규칙: docs/frontend-architecture.md 3절.
  */
 import type { EngineConfig, EngineStats, LocalDescriptor, MetronomeBeatUnit, MetronomeConfig, MetronomePlan, RelayConfig } from './engineApi'
 import {
@@ -27,10 +29,11 @@ import {
   type MetronomeSignalState,
   type MetronomeView,
 } from './metronomeLogic'
-import { parseRelayToken, relayNeedsNewToken, relayRefreshDelayMs } from './relayLogic'
 import { entryLeadMs, newFirstAudioTrack, noteAddPeer, notePeerLeft, noteStats, summarizeFirstAudio, type FirstAudioSummary, type FirstAudioTrack } from './firstAudio'
 import { NativeSignalMachine, isValidDescriptor, type SessionAction } from './sessionLogic'
 import { BackingSession, type BackingHttp } from './backingSession'
+import { PerformRelay } from './performRelay'
+import { errorText } from './performErrorText'
 import type { BackingEngine } from './backingEngine'
 import type { BackingView } from './backingLogic'
 import { isBackingSignal, performErrorFromCode, DESCRIPTOR_INVALID_MESSAGE, DEVICE_RECOVERING_MESSAGE, DEVICE_RESET_RECOVERING_MESSAGE } from './performSignals'
@@ -191,11 +194,6 @@ export class PerformSession {
   private retryTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private retryAttempts = new Map<string, number>()
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
-  /** 지금 엔진의 ssrc (relay-token 대조용) */
-  private localSsrc: number | null = null
-  private relayTimer: ReturnType<typeof setTimeout> | null = null
-  /** 마지막 relay-token-request 시각(ms) — 엔진 상태로 인한 즉시 요청의 간격 제한 */
-  private lastRelayRequestAt = -Infinity
   private deadStats = 0
   /** 통계 요청이 진행 중(느린 응답): 다음 틱은 건너뛴다 — 같은 표본으로 deadStats·deviceLostPolls를 두 번 세지 않고 블로킹 풀에 쌓지 않는다(#214 리뷰 L4) */
   private statsInFlight = false
@@ -206,7 +204,6 @@ export class PerformSession {
   private readonly retryDelays: number[]
   private readonly reconnectTimeoutMs: number
   private readonly deadStatsThreshold: number
-  private readonly relayRetryMs: number
   private readonly now: () => number
   /** 연주 시작 → 첫 피어 소리 추적(P1-20). 엔진을 시작할 때마다 새로, 정지하면 null */
   private firstAudio: FirstAudioTrack | null = null
@@ -243,12 +240,13 @@ export class PerformSession {
   private readonly deviceNoticeMs: number
   /** 음원 함께 재생(P2-38): 서버 상태 적용·곡 적재·조작. 엔진이나 환경이 지원하지 않으면 null */
   readonly backing: BackingSession | null
+  /** 릴레이 토큰(P1-4b): 받기·갱신 타이머·요청 간격 */
+  private readonly relay: PerformRelay
 
   constructor(private readonly engine: EngineBackend, private readonly env: SessionEnv, opts: PerformSessionOptions = {}) {
     this.retryDelays = opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS
     this.reconnectTimeoutMs = opts.reconnectTimeoutMs ?? 35_000
     this.deadStatsThreshold = opts.deadStatsThreshold ?? 2
-    this.relayRetryMs = opts.relayRetryMs ?? 10_000
     this.now = opts.now ?? (() => performance.now())
     this.deviceRecoveryDelays = opts.deviceRecoveryDelaysMs ?? [500, 1500]
     this.deviceLostWindowMs = opts.deviceLostWindowMs ?? 60_000
@@ -267,6 +265,13 @@ export class PerformSession {
           onChange: (backing) => this.setState({ backing }),
         })
       : null
+    this.relay = new PerformRelay(engine, {
+      send: (p) => env.send(p),
+      isRunning: () => this.state.phase === 'running',
+      generation: () => this.gen,
+      enqueue: (fn) => this.enqueue(fn),
+      onError: (relayError) => this.setState({ relayError }),
+    }, { retryMs: opts.relayRetryMs ?? 10_000, now: this.now })
   }
 
   // ---------------------------------------------------------------- 상태
@@ -374,7 +379,7 @@ export class PerformSession {
 
       this.deadStats = 0
       this.deviceLostPolls = 0
-      this.localSsrc = descriptor.ssrc
+      this.relay.engineStarted(descriptor.ssrc)
       this.setState({ phase: 'running' })
       // 엔진이 뜬 뒤에 연주 시작 알림 → descriptor 브로드캐스트 (서버가 연주자로 인정해야 중계함)
       this.env.send({ type: 'start-performing', instrument: opts.instrument, nickname: opts.nickname, isHost: opts.isHost })
@@ -414,9 +419,7 @@ export class PerformSession {
     this.machine.stopped()
     this.clearRetries()
     this.clearReconnectTimer()
-    this.clearRelayTimer()
-    this.localSsrc = null
-    this.lastRelayRequestAt = -Infinity
+    this.relay.stopped()
     // 연주자가 아니면 서버가 메트로놈을 보내지 않으므로 잊는다(다시 시작하면 서버가 현재 상태를 보내 준다)
     this.firstAudio = null
     this.remoteMetronome = null
@@ -461,7 +464,7 @@ export class PerformSession {
       return true
     }
     if (payload.type === 'relay-token') {
-      this.relayTokenReceived(payload)
+      this.relay.handleSignal(payload)
       return true
     }
     if (payload.type === 'metronome') {
@@ -626,65 +629,6 @@ export class PerformSession {
     if (ok) this.hostedMetronomeForRestart = null
     if (ok && hosted) await this.setHostMetronome(true, hosted.bpm, hosted.beatsPerBar, null, hosted.beatUnit)
     return ok
-  }
-
-  // ---------------------------------------------------------------- 릴레이 (P1-4b)
-
-  private relayTokenReceived(payload: Record<string, unknown>): void {
-    const msg = parseRelayToken(payload)
-    if (!msg) {
-      console.warn('[Native] 잘못된 relay-token 무시')
-      return
-    }
-    // 이전 엔진(재시작 전 ssrc)에 대한 토큰은 버린다. 엔진도 ssrc를 다시 확인한다.
-    if (this.state.phase !== 'running' || msg.ssrc !== this.localSsrc) return
-    const gen = this.gen
-    const config = { addr: msg.addr, token: msg.token, expiresInSec: msg.expiresIn, ...(msg.bindKey ? { bindKey: msg.bindKey } : {}) }
-    this.enqueue(async () => {
-      if (gen !== this.gen) return null
-      try {
-        const r = await this.engine.setRelay(config)
-        if (gen === this.gen && this.state.relayError) this.setState({ relayError: null })
-        return r
-      } catch (err) {
-        if (gen === this.gen) this.setState({ relayError: errorText(err) })
-        throw err
-      }
-    }).catch((err) => console.warn('[Native] 릴레이 설정 실패:', errorText(err)))
-    // 내 시계가 아니라 받은 시각 + 남은 수명 기준(시계 오차, M1)
-    this.scheduleRelayRefresh(relayRefreshDelayMs(msg.expiresIn))
-  }
-
-  /** 갱신 요청 후 응답이 없으면(WS 순단 등) 다시 요청한다. 새 토큰이 오면 타이머가 다시 잡힌다 */
-  private scheduleRelayRefresh(delayMs: number) {
-    this.clearRelayTimer()
-    this.relayTimer = setTimeout(() => {
-      this.relayTimer = null
-      if (this.state.phase !== 'running') return
-      this.requestRelayToken()
-      this.scheduleRelayRefresh(this.relayRetryMs)
-    }, delayMs)
-  }
-
-  private requestRelayToken() {
-    this.lastRelayRequestAt = Date.now()
-    this.env.send({ type: 'relay-token-request' })
-  }
-
-  /**
-   * 엔진이 릴레이를 expired/unreachable로 보고하면(만료, 릴레이가 토큰을 거부해 응답 없음) 갱신 시각을 기다리지 않고
-   * 바로 새 토큰을 요청한다(relayRetryMs에 한 번까지). 응답이 없으면 기존 재시도 타이머가 이어 받는다.
-   */
-  private maybeRequestRelayTokenFor(stats: EngineStats) {
-    if (!relayNeedsNewToken(stats.relay)) return
-    if (Date.now() - this.lastRelayRequestAt < this.relayRetryMs) return
-    this.requestRelayToken()
-    this.scheduleRelayRefresh(this.relayRetryMs)
-  }
-
-  private clearRelayTimer() {
-    if (this.relayTimer) clearTimeout(this.relayTimer)
-    this.relayTimer = null
   }
 
   // ---------------------------------------------------------------- 엔진 제어
@@ -900,7 +844,7 @@ export class PerformSession {
     this.setState({ stats, firstAudio: summarizeFirstAudio(this.firstAudio, stats.peers) })
     this.clearFinishedRemoteMetronome(stats)
     this.backing?.onStats(stats)
-    this.maybeRequestRelayTokenFor(stats)
+    this.relay.onStats(stats)
   }
 
   /**
@@ -994,7 +938,7 @@ export class PerformSession {
     this.clearMetronomeEndTimer()
     this.clearRetries()
     this.clearReconnectTimer()
-    this.clearRelayTimer()
+    this.relay.dispose()
     if (this.state.phase !== 'idle') void this.stop({ notify: true })
   }
 
@@ -1078,15 +1022,5 @@ export class PerformSession {
   private clearReconnectTimer() {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
     this.reconnectTimer = null
-  }
-}
-
-function errorText(err: unknown): string {
-  if (typeof err === 'string') return err
-  if (err instanceof Error) return err.message
-  try {
-    return JSON.stringify(err)
-  } catch {
-    return String(err)
   }
 }

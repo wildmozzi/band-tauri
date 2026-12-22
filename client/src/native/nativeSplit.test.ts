@@ -20,6 +20,9 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   performMessages: ['native/performSession.ts'],
   // 음원 함께 재생(P2-38): 엔진 커맨드·내려받기·파일 변환·오류 문구. 서버 호출(backingApi)은 RoomProvider가 동적 import한다
   backingSession: ['native/performSession.ts'],
+  // 연주 세션의 하위 객체(#308 H1): 세션만 값으로 import한다
+  performRelay: ['native/performSession.ts'],
+  performErrorText: ['native/performSession.ts', 'native/performRelay.ts'],
   backingEngine: ['native/nativeRuntime.ts', 'native/backingConvert.ts'],
   backingConvert: ['native/backingSession.ts'],
   backingPrefs: ['native/backingSession.ts'],

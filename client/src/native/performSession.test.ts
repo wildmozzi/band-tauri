@@ -1001,6 +1001,27 @@ describe('PerformSession 릴레이 토큰 (P1-4b)', () => {
     expect(engine.calls.filter((c) => c.startsWith('start:'))).toHaveLength(2)
   })
 
+  // L1(#308): 즉시 요청의 간격도 주입한 시계로 — 타이머를 기다리지 않고 통계만으로 다시 요청하는 길
+  it('릴레이 즉시 요청 간격(relayRetryMs)은 세션 시계로 잰다', async () => {
+    vi.useFakeTimers()
+    try {
+      const { session, start, types, engine, clock } = setup()
+      await start()
+      const requests = () => types().filter((t) => t === 'relay-token-request').length
+      engine.relayStats = { state: 'expired', addr: '1.2.3.4:3478', rttMs: 20, txKbps: 100, overBudget: false }
+      await session.pollStats()
+      clock.now += 19
+      await session.pollStats()
+      expect(requests()).toBe(1)
+      clock.now += 1
+      await session.pollStats()
+      expect(requests()).toBe(2)
+      await session.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('key-conflict 반복 판정은 사용자가 다시 시작하면 초기화된다(PR #48 L2)', async () => {
     const { session, start, engine } = setup()
     await start()
