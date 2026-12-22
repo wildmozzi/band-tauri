@@ -208,6 +208,12 @@ export class PerformSession {
   private hostMetronomeChain: Promise<unknown> = Promise.resolve()
   /** 재시작이 남겨 둔 일: 새 엔진에서 다시 켤 방장 메트로놈, 서버에 밀린 연주 중단 알림. 바꾸는 규칙은 restartLogic에 있다 */
   private restartState: RestartState = NO_RESTART
+  /**
+   * 바깥 정지(사용자·퇴장·다른 오류 — 재시작 앞 정지가 아닌 것)가 있을 때마다 오른다. 재시작은 앞 정지(engine_stop)를 기다린 뒤
+   * 이것이 그대로인지 본다 — 그사이 사용자가 멈췄으면 엔진을 다시 열지 않는다. 세대(`gen`)로는 가릴 수 없다: 겹친 다른 재시작의
+   * 시작도 세대를 올리는데, 그때는 이 재시작이 이어서 열어야 한다
+   */
+  private outerStops = 0
   /** 음원 함께 재생(P2-38): 서버 상태 적용·곡 적재·조작. 엔진이나 환경이 지원하지 않으면 null */
   readonly backing: BackingSession | null
   /** 릴레이 토큰(P1-4b): 받기·갱신 타이머·요청 간격 */
@@ -408,6 +414,7 @@ export class PerformSession {
   async stop(opts: { notify?: boolean; error?: string | null; forRestart?: boolean } = {}): Promise<void> {
     const { notify = true, error = null, forRestart = false } = opts
     if (!forRestart) {
+      this.outerStops++
       this.deviceRecovery.cancel() // 진행 중인 장치 재시작을 그만두게 한다(대기 중인 반복문 포함, #263 리뷰 L-4)
       this.restartState = forgetHostedMetronome(this.restartState) // (#208 리뷰 L-2)
     }
@@ -511,8 +518,11 @@ export class PerformSession {
         return true
       }
       this.lastKeyConflictAt = now
+      const outerStops = this.outerStops
       void this.restart().then(() => {
-        if (this.state.phase === 'running') this.setState({ error: KEY_CONFLICT_MESSAGE })
+        // 그사이 사용자가 멈췄다가 다시 시작했으면 지금 도는 것은 이 재시작이 연 연주가 아니다 — 안내를 붙이지 않는다 (PR #322 리뷰 L-1).
+        // 엔진 명령이 한 줄(큐)이라 지금은 이 재시작이 사용자의 새 시작보다 먼저 끝나 닿지 않는 순서다 — 그 순서가 바뀌어도 틀리지 않게 막아 둔다
+        if (this.state.phase === 'running' && outerStops === this.outerStops) this.setState({ error: KEY_CONFLICT_MESSAGE })
       })
       return true
     }
@@ -621,7 +631,13 @@ export class PerformSession {
 
   /** 엔진을 (멈추고) opts로 다시 시작. 성공하면 true — 기억해 둔 방장 메트로놈을 새 엔진에서 다시 켠다 */
   private async restartWith(opts: StartOptions): Promise<boolean> {
-    if (this.state.phase === 'running' || this.state.phase === 'starting') await this.stopForRestart()
+    if (this.state.phase === 'running' || this.state.phase === 'starting') {
+      const outerStops = this.outerStops
+      await this.stopForRestart()
+      // 엔진이 멈추기를 기다리는 사이 사용자가 멈췄다(또는 방을 나갔다): 그 정지가 서버에 알렸고 연주는 끝났다 — 여기서 다시 열면
+      // 멈춘 연주가 되살아나 start-performing이 다시 나갔다. 멈춘 뒤 사용자가 다시 시작했어도 그 시작에 맡긴다
+      if (outerStops !== this.outerStops) return false
+    }
     if (!(await this.startEngine(opts, false))) return false
     const hosted = this.restartState.hostedMetronome
     this.restartState = forgetHostedMetronome(this.restartState)

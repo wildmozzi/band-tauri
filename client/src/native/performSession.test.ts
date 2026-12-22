@@ -2061,3 +2061,85 @@ describe('PerformSession 재시작이 남겨 둔 일 — 세션과 restartLogic�
     expect(startCalls(engine)).toHaveLength(2)
   })
 })
+
+describe('PerformSession 재시작 앞 정지 중의 사용자 정지 — 재시작이 연주를 되살리지 않는다', () => {
+  const startCalls = (engine: FakeEngine) => engine.calls.filter((c) => c.startsWith('start:'))
+
+  it('ssrc 재시작이 엔진을 멈추는 중에 사용자가 멈추면: 엔진을 다시 열지 않고 start-performing도 다시 보내지 않는다', async () => {
+    const { session, start, engine, types } = setup({ others: ['B'] })
+    await start()
+    session.handleSignal({ type: 'error', code: 'ssrc-conflict' }) // 재시작 앞 engine_stop이 줄에 있다
+    expect(session.getState().phase).toBe('restarting')
+    await session.stop()
+    await sleep(30)
+    expect(session.getState()).toMatchObject({ phase: 'idle', instrument: null, sessionId: null, error: null })
+    expect(engine.running).toBe(false)
+    expect(startCalls(engine)).toEqual(['start:me'])
+    expect(types()).toEqual(['start-performing', 'native-descriptor', 'native-leave', 'stop-performing'])
+  })
+
+  it('새 clientId 재시작이 엔진을 멈추는 중에 사용자가 멈추면: 새 id로 열지 않고, 기억한 방장 메트로놈도 켜지 않는다', async () => {
+    const { session, start, engine, env, sent } = setup()
+    await start()
+    await session.setHostMetronome(true, 100, 4)
+    env.selfId = 'me2'
+    const welcomed = session.welcome('me2', false)
+    await session.stop()
+    await welcomed
+    await sleep(30)
+    expect(session.getState()).toMatchObject({ phase: 'idle', error: null })
+    expect(session.getState().metronome ?? null).toBeNull()
+    expect(engine.running).toBe(false)
+    expect(startCalls(engine)).toEqual(['start:me'])
+    expect(sent.filter((m) => m.type === 'start-performing')).toHaveLength(1)
+    expect(sent.filter((m) => m.type === 'metronome').map((m) => (m.state as { running: boolean }).running)).toEqual([true, false])
+    expect(sent.map((m) => m.type).slice(-2)).toEqual(['native-leave', 'stop-performing'])
+  })
+
+  it('재시작이 엔진을 멈추는 중에 멈추고 다른 악기로 다시 시작하면: 사용자의 시작만 엔진을 열고, 옛 재시작은 끼어들지 않는다', async () => {
+    const { session, start, engine, types } = setup()
+    await start()
+    session.handleSignal({ type: 'error', code: 'ssrc-conflict' })
+    const stopping = session.stop()
+    const starting = session.start({ instrument: 'drums', config: DEFAULT_ENGINE_CONFIG, nickname: 'n', isHost: false })
+    await stopping
+    expect(await starting).toBe(true)
+    await sleep(30)
+    expect(session.getState()).toMatchObject({ phase: 'running', instrument: 'drums', error: null })
+    expect(startCalls(engine)).toHaveLength(2)
+    expect(engine.maxActive).toBe(1)
+    expect(types()).toEqual(['start-performing', 'native-descriptor', 'native-leave', 'stop-performing', 'start-performing', 'native-descriptor'])
+  })
+
+  it('알림 없는 바깥 정지(서버가 연주를 거부해 내림)가 재시작 앞 정지 중에 오면: 다시 열지 않고 서버에 아무것도 보내지 않는다', async () => {
+    const { session, start, engine, types } = setup()
+    await start()
+    session.handleSignal({ type: 'error', code: 'ssrc-conflict' })
+    await session.stop({ notify: false, error: '연주가 거부되었습니다.' })
+    await sleep(30)
+    expect(session.getState()).toMatchObject({ phase: 'idle', instrument: null, error: '연주가 거부되었습니다.' })
+    expect(engine.running).toBe(false)
+    expect(startCalls(engine)).toEqual(['start:me'])
+    // 서버가 먼저 연주자에서 내렸다: 연주 중단도, 밀린 알림도 보내지 않는다
+    expect(types()).toEqual(['start-performing', 'native-descriptor'])
+  })
+
+  it('key 충돌 재시작이 끝나기 전에(방장 메트로놈을 다시 켜는 중) 멈추고 다시 시작하면: 사용자가 새로 연 연주에 "새 키로 다시 시작" 안내를 붙이지 않는다', async () => {
+    const { session, start, engine } = setup()
+    await start()
+    await session.setHostMetronome(true, 100, 4)
+    engine.holdMetro = true // 재시작이 새 엔진에서 메트로놈을 다시 켜는 명령을 붙잡는다 — 재시작은 아직 끝나지 않았다
+    session.handleSignal({ type: 'error', code: 'key-conflict' })
+    await vi.waitFor(() => expect(engine.calls.filter((c) => c === 'metro:true:self')).toHaveLength(2))
+    expect(session.getState()).toMatchObject({ phase: 'running', error: null })
+    const stopping = session.stop()
+    const starting = start()
+    engine.releaseMetro()
+    await stopping
+    expect(await starting).toBe(true)
+    await sleep(30)
+    expect(session.getState()).toMatchObject({ phase: 'running', error: null })
+    expect(session.getState().metronome ?? null).toBeNull()
+    expect(startCalls(engine)).toHaveLength(3)
+  })
+})
