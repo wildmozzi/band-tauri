@@ -101,13 +101,13 @@ E2b 구현 반영(2026-12-15): 워커의 귀 시각 사상 발행, 서보(`band-
 
 **A. 앱에서 변환(권고)**
 
-1. 앱(웹뷰)이 고른 파일의 크기 ≤ 50 MB를 확인한다. 형식 파싱은 웹뷰(샌드박스된 렌더러)가 하고, 입력은 사용자 자신의 파일이다.
-   - **디코드 전에 길이를 확인한다.** `decodeAudioData`는 전체를 PCM으로 푼 뒤에야 길이를 알려 준다. 50 MB 안의 저비트레이트 파일(48 kbps mp3 ≈ 2시간 20분)은 48k 스테레오 f32로 약 3.2 GB라 렌더러가 죽거나 오래 멈추고, 렌더러가 죽으면 합주 중인 WS 세션도 끊긴다. 그래서 파일의 object URL에 `<audio preload="metadata">`를 붙여 컨테이너·메타데이터 `duration`을 읽는다(5초 안에 `loadedmetadata`가 없으면 실패). `NaN`·`Infinity`이거나 630초(10분 30초)를 넘으면 **디코드하지 않고** 거부한다(`backing-too-long` / 길이를 알 수 없으면 `backing-unsupported-format`).
-   - **추정 디코드 크기 상한**: 추정 크기 = `duration × 48000 × 2채널 × 4바이트`(48k 결과 `AudioBuffer` 크기)가 256 MB(≈ 11분 10초)를 넘으면 디코드하지 않는다. 채널 수는 디코드 전에 알 수 없어 2채널로 센다(6채널 파일은 결과가 3배라 실제 크기가 상한을 넘을 수 있다 — 디코드 뒤 확인에서 잡히고 최악은 렌더러 메모리 부족). 헤더 길이는 거짓일 수 있으므로 **디코드 뒤에도** `AudioBuffer.length`로 10분 30초를 다시 확인한다 — 이 확인은 "거짓 헤더 → 큰 메모리"를 막지 못하므로, 그 경우의 최악은 렌더러 하나의 메모리 부족이다(사용자 자신의 파일).
-   - 디코드: `OfflineAudioContext(2채널, 48000 Hz)`의 `decodeAudioData`. 입력 `ArrayBuffer`는 사본(`slice(0)`)을 만들지 않고 그대로 넘긴다(넘기면 분리된다).
-   - **채널은 늘 2로 맞춘다.** `decodeAudioData`는 컨텍스트 레이트로 리샘플하지만 채널 수는 파일 그대로다(5.1 m4a → 6채널 `AudioBuffer`). 엔진에 넘길 때 조각마다 앱이 L/R로 바꾼다 — 1채널: L = R = 원본. 2채널: 그대로. 4채널(quad): Web Audio 다운믹스 규칙대로 L = 0.5·(L + SL), R = 0.5·(R + SR). 6채널(5.1): L = L + 0.7071·(C + SL), R = R + 0.7071·(C + SR), LFE 버림(±1을 넘는 샘플은 인코더 입력 전에 ±1로 자른다 — 드묾). 그 밖의 채널 수(3·5·7·8 등)는 `backing-unsupported-format`. 그래서 `engine_backing_encode_begin`은 언제나 `channels: 2`다.
-2. PCM(f32, 48k 스테레오, 위 규칙으로 맞춘 것)을 약 10초(3.84 MB) 조각으로 엔진에 넘긴다: `engine_backing_encode_begin` → `engine_backing_encode_push`(raw 본문) × n → `engine_backing_encode_finish`(raw 응답 = Ogg Opus 바이트).
-3. 엔진은 `band-backing-encode` 스레드(비RT, 보통보다 낮은 우선순위)에서 기존 `opus` 크레이트로 인코딩한다 — `Application::Audio`, 160 kbps VBR, 20 ms 프레임, pre-skip = 인코더 lookahead(`get_lookahead`).
+1. 앱이 고른 파일의 크기 ≤ 50 MB를 확인하고 **원본 바이트를 그대로** 4 MiB 조각으로 엔진에 넘긴다(`engine_backing_convert_begin` → `convert_push` × n). 웹뷰는 디코드하지 않는다(**C1b, 2026-12-22** — 웹뷰 `decodeAudioData`로 하던 C1은 10분 5.1 m4a에서 렌더러 정점 2.5 GB였다, 3.8절). 형식 파싱은 엔진의 비RT 스레드가 하고 입력은 사용자 자신의 파일이다.
+   - **엔진이 머리를 먼저 연다**(`convert_open`): 컨테이너·코덱·레이트·채널·머리 길이·품질 경고. 해독하지 않는다. 머리 길이가 10분 30초를 넘으면 해독 전에 `backing-too-long`. 머리 길이는 거짓일 수 있으므로 해독 중에도 출력 길이로 다시 막는다 — 거짓 머리의 최악은 "10분 30초 분량을 해독하고 거부"이고 메모리는 늘지 않는다(스트리밍).
+   - **해독**: Symphonia 0.6(MPL-2.0, 수정 없이 사용 — `THIRD-PARTY-NOTICES.md`). mp3·wav(PCM 8/16/24/32·float)·flac·ogg Vorbis·m4a(AAC-LC·ALAC). Ogg Opus는 Symphonia로 꺼내고 기존 `opus` 크레이트(libopus)로 푼다. 해독기는 엔진 안의 작은 트레잇(`convert/source.rs`의 `AudioSource`) 뒤에 있어 나중에 m4a만 Windows Media Foundation 등으로 바꿀 수 있다.
+   - **HE-AAC**: Symphonia는 SBR·PS를 풀지 못한다. 대신 ASC를 엔진이 읽어 LC 코어 설정으로 바꿔 넣으면 코어(원래 레이트의 절반)를 끝까지 푼다 — 고음(코어 나이퀴스트 위)이 없고, v2는 PS를 버려 모노다. 그래서 `convert_open`이 `warning`(`he-aac`·`he-aac-v2`, 명시 신호 없이 24 kHz 이하인 AAC는 `low-rate`)을 주고, 앱이 "고음이 줄어든 소리(v2는 모노) — 그래도 올릴까요?"를 물어 예일 때만 이어 간다(실파일 결과는 3.9절).
+   - **채널은 늘 2로 맞춘다**(엔진 `convert/downmix.rs`, 스피커 위치로): FL·FR 1, FC 0.7071 → 양쪽, 뒤·옆(BL·SL·FLC / BR·SR·FRC) 0.7071 → 같은 쪽, BC·모르는 위치 0.5 → 양쪽, **LFE 버림**(ITU-R BS.775 계수). 1채널은 L = R, 2채널은 그대로(자르지 않음), 3채널 이상은 ±1로 자른다(드묾). 8채널까지. **다채널 AAC는 열지 않는다**(`backing-unsupported-channels` — Symphonia가 3채널 이상 AAC·PCE를 풀지 못한다. 5.1은 FLAC·WAV·ALAC로, 사용자 결정 2026-12-22).
+2. 엔진은 해독 조각 → 다운믹스 → 48 kHz 리샘플(`band_dsp::resample::StreamResampler`, sinc HighQuality — 필터 지연은 리샘플러가 이미 맞춘다) → 인코드를 이어서 한다. 결과 길이 = round(원본 프레임 × 48000 / 원본 레이트). 앱은 `convert_status`로 진행률을 보고(약 150 ms마다), 끝나면 `convert_finish`(raw 응답 = Ogg Opus 바이트)를 받는다. 취소는 `convert_cancel`(스레드는 다음 조각에서 멈춘다).
+3. 엔진은 `band-backing-convert` 스레드(비RT, 보통보다 낮은 우선순위, 100 ms 인코딩마다 양보)에서 기존 `opus` 크레이트로 인코딩한다 — `Application::Audio`, 160 kbps VBR, 20 ms 프레임, pre-skip = 인코더 lookahead(`get_lookahead`).
    - **기존 `codec::Encoder`는 재사용하지 않는다.** 그것은 `Application::LowDelay` + in-band FEC + 예상 손실 5%로 고정돼 있다(실시간 전송용). 음원은 `opus::Encoder::new(48000, Stereo, Application::Audio)`를 직접 만들고 `set_bitrate(160k)`·`set_vbr(true)`만 건다(FEC 없음). VBR 제약(`vbr_constraint`)은 libopus 기본값 1(**제약 VBR**)을 그대로 둔다 — 서버 `stemEncoder`의 ffmpeg `-vbr on`은 제약을 끄므로 두 출처의 VBR 모드는 같지 않다(프레임별 비트 배분만 다르다. 평균 비트레이트·형식·검사 규칙은 같다).
    - **complexity를 낮출 수 없다**: `opus` 0.3에는 complexity ctl이 없어서 합주 중 CPU를 complexity로 줄일 수 없다. 줄이는 수단은 스레드 우선순위와 조각마다 양보뿐이다(비용 ②).
    - 쓰기 규칙: 첫 오디오 페이지부터 granule = 그 페이지까지 끝난 패킷들의 샘플 수 합(시작 granule 오프셋 0 — pre-skip을 **더하지 않는다**. granule은 pre-skip으로 버릴 샘플도 센 값이고 PCM 위치 = granule − pre-skip이다, RFC 7845 4절), **마지막 페이지 granule = pre-skip + 실제 샘플 수**(끝 자르기 — 마지막 패킷의 남는 샘플은 granule로 잘라낸다), 마지막 페이지에만 EOS 플래그. 이 규칙은 아래 5의 검사와 같다. 인코더에는 입력 뒤에 0을 붙여 `실제 샘플 수 + pre-skip`을 덮을 때까지 넣는다(디코더가 앞 pre-skip을 버리므로). 구현: `band-dsp/backing/{ogg, encoder}.rs`.
@@ -117,7 +117,7 @@ E2b 구현 반영(2026-12-15): 워커의 귀 시각 사상 발행, 서보(`band-
 6. 통과하면 바이트를 그대로 저장하고 `commitLoad`.
 
 - 서버가 검사하지 못하는 것: 패킷 안이 실제 Opus인지. 조작된 앱은 구조만 맞춘 쓰레기를 올릴 수 있다. 그 바이트는 같은 방 연주자의 엔진으로만 가고, 엔진은 커밋 때 다시 검증하며(2.1절) libopus 디코드 실패는 무음이다. 디코드 안전성의 위험은 서버에서 "방에 들어온 연주자끼리"로 줄어든다(엔진은 이미 피어가 보낸 임의의 Opus 패킷을 디코드하므로 새 공격면이 아니다). **정렬**은 따로다: granule과 패킷 길이 합이 어긋난 파일이면 처음부터 재생한 기기와 seek·늦은 입장한 기기가 다른 위치에 있게 되므로, 서버(5)와 엔진(2.1절)이 같은 일치 검사로 올릴 때 거부한다.
-- 비용: ① 웹뷰 메모리 — **정점 0.7~2.5 GB(C1 측정, 3.8절 — 처음 어림 0.5 GB는 틀렸다)**. 어림의 근거였던 것: Chromium은 원본 레이트로 디코드한 뒤 리샘플하므로 잠깐 동안 입력(≤ 50 MB) + 원본 레이트 PCM(10분 44.1k 스테레오 f32 ≈ 211 MB) + 48k PCM(230 MB)이 같이 있다. 변환이 끝나면 버린다. 정점을 낮추는 설계: (a) 입력 사본을 만들지 않는다(1에서 반영). (b) **조각 디코드**(mp3·wav만): mp3는 프레임 경계, wav는 헤더를 다시 써서 약 30초 조각으로 잘라 조각마다 `decodeAudioData` → 2채널 → 엔진 인코드를 하고 참조를 버린다. 정점이 조각 크기(수십 MB)로 준다. 조각 경계에서 mp3 디코더 지연·bit reservoir 때문에 이음새가 생기므로 앞 조각과 겹쳐 디코드하고 겹친 만큼 버린다(구현 때 이음새 시험). flac·m4a·ogg는 (a)만. (c) **스트리밍 디코드**: 앱 크레이트(엔진이 아닌 앱, 비RT)에 스트리밍 디코더(예: symphonia, 새 의존 — 결정 5에 딸린 선택)를 두고 파일을 조각으로 읽어 디코드 → 2채널·48k → 인코드를 이어서 하면 정점이 수십 MB로 준다. C1은 (a)로 시작해 정점을 잰다. [사람] 6에서 잰 정점이 받아들일 수 없으면(예: 8 GB 기기에서 렌더러가 죽음) (b)를 더하고, 그래도 모자라면 (c)로 바꾼다. ② 인코딩 CPU — 올리는 사람은 합주 중이다. libopus 160k 스테레오는 실시간의 100배 안팎으로 어림하면 10분에 수 초다. `opus` 0.3에 complexity ctl이 없어 complexity로는 줄일 수 없으므로, 낮은 우선순위 스레드에서 조각마다 양보하는 것이 유일한 수단이고, **인코딩 중 루프백 지연·은닉·xrun이 그대로인지**를 E2a 수치에 넣는다. ③ 웹뷰가 못 여는 형식은 "지원하지 않는 형식"으로 끝난다(WebView2 기준 mp3·wav·flac·m4a(AAC)·ogg를 기대하지만 **구현 때 fixture로 확인**). macOS(WKWebView)를 대상으로 잡으면 `stemAudio.ts` 주석처럼 Ogg 계열(Vorbis·Opus) 지원이 다를 수 있다 — 그때 형식 목록을 플랫폼별로 따로 확인한다.
+- 비용: ① 메모리 — **C1b(엔진 스트리밍) 뒤 엔진 힙 정점 22~52 MB**(원본 + 결과 포함, 3.9절). 아래는 C1(웹뷰 디코드)의 기록이다: **정점 0.7~2.5 GB(C1 측정, 3.8절 — 처음 어림 0.5 GB는 틀렸다)**. 어림의 근거였던 것: Chromium은 원본 레이트로 디코드한 뒤 리샘플하므로 잠깐 동안 입력(≤ 50 MB) + 원본 레이트 PCM(10분 44.1k 스테레오 f32 ≈ 211 MB) + 48k PCM(230 MB)이 같이 있다. 변환이 끝나면 버린다. 정점을 낮추는 설계: (a) 입력 사본을 만들지 않는다(1에서 반영). (b) **조각 디코드**(mp3·wav만): mp3는 프레임 경계, wav는 헤더를 다시 써서 약 30초 조각으로 잘라 조각마다 `decodeAudioData` → 2채널 → 엔진 인코드를 하고 참조를 버린다. 정점이 조각 크기(수십 MB)로 준다. 조각 경계에서 mp3 디코더 지연·bit reservoir 때문에 이음새가 생기므로 앞 조각과 겹쳐 디코드하고 겹친 만큼 버린다(구현 때 이음새 시험). flac·m4a·ogg는 (a)만. (c) **스트리밍 디코드**: 앱 크레이트(엔진이 아닌 앱, 비RT)에 스트리밍 디코더(예: symphonia, 새 의존 — 결정 5에 딸린 선택)를 두고 파일을 조각으로 읽어 디코드 → 2채널·48k → 인코드를 이어서 하면 정점이 수십 MB로 준다. C1은 (a)로 시작해 정점을 잰다. [사람] 6에서 잰 정점이 받아들일 수 없으면(예: 8 GB 기기에서 렌더러가 죽음) (b)를 더하고, 그래도 모자라면 (c)로 바꾼다. ② 인코딩 CPU — 올리는 사람은 합주 중이다. libopus 160k 스테레오는 실시간의 100배 안팎으로 어림하면 10분에 수 초다. `opus` 0.3에 complexity ctl이 없어 complexity로는 줄일 수 없으므로, 낮은 우선순위 스레드에서 조각마다 양보하는 것이 유일한 수단이고, **인코딩 중 루프백 지연·은닉·xrun이 그대로인지**를 E2a 수치에 넣는다. ③ 웹뷰가 못 여는 형식은 "지원하지 않는 형식"으로 끝난다(WebView2 기준 mp3·wav·flac·m4a(AAC)·ogg를 기대하지만 **구현 때 fixture로 확인**). macOS(WKWebView)를 대상으로 잡으면 `stemAudio.ts` 주석처럼 Ogg 계열(Vorbis·Opus) 지원이 다를 수 있다 — 그때 형식 목록을 플랫폼별로 따로 확인한다.
 
 **B. 서버에서 변환(강화안 — A를 쓰지 않을 때의 설계)**
 
@@ -562,7 +562,7 @@ CPU(`cpu_bench`, 스테레오 10초, 256프레임 블록, 릴리스 프로필 = 
 | `band-engine/src/engine/worker/backing_stage.rs` | 시간축 발행(메트로놈 단계 옆) |
 | `manager.rs`, `src/commands.rs` | 저장소 소유, 커맨드 어댑터 |
 
-E2a가 만든 것(`band-engine/src/engine/backing/`): `types.rs`(계약 DTO·한도 — 순수, 어댑터가 쓴다), `store.rs`(적재 begin → load → commit, 검증·`memoryBytes`), `ctl.rs`(커맨드 ↔ 스레드 공유 상태: 계획·트랙 켜기/끄기·음량·진행), `feeder.rs`(`band-backing` 스레드), `rt.rs`(링 2개와 콜백 쪽 끝 `BackingRt::render` — RT), `encode.rs`(올리기 변환 스레드 `band-backing-encode`), `mod.rs`(`Backing` — 위를 묶은 창구, `EngineManager`가 `Arc`로 갖고 엔진마다 넘긴다). 위 표에 없던 `types`·`ctl`·`encode`가 더해졌다. E2b가 더한 것: `band-dsp/src/backing/servo.rs`, `engine/backing/sync.rs`(워커 → 스레드 사상 슬롯 `MapCell`, 기준 피어 선택 `RefPlan`), `engine/worker/backing_stage.rs`.
+E2a가 만든 것(`band-engine/src/engine/backing/`): `types.rs`(계약 DTO·한도 — 순수, 어댑터가 쓴다), `store.rs`(적재 begin → load → commit, 검증·`memoryBytes`), `ctl.rs`(커맨드 ↔ 스레드 공유 상태: 계획·트랙 켜기/끄기·음량·진행), `feeder.rs`(`band-backing` 스레드), `rt.rs`(링 2개와 콜백 쪽 끝 `BackingRt::render` — RT), `encode.rs`(올리기 변환 스레드 `band-backing-encode` — C1b에서 `convert/`의 `band-backing-convert`로 바뀜, 3.9절), `mod.rs`(`Backing` — 위를 묶은 창구, `EngineManager`가 `Arc`로 갖고 엔진마다 넘긴다). 위 표에 없던 `types`·`ctl`·`encode`가 더해졌다. E2b가 더한 것: `band-dsp/src/backing/servo.rs`, `engine/backing/sync.rs`(워커 → 스레드 사상 슬롯 `MapCell`, 기준 피어 선택 `RefPlan`), `engine/worker/backing_stage.rs`.
 
 구현 PR에서 [engine-architecture.md](engine-architecture.md)의 파일·스레드·공유 상태 표를 같이 갱신한다.
 
@@ -589,8 +589,8 @@ E1a가 만든 것: `band-dsp/src/backing/{ogg, index, decoder, encoder}.rs`(+ `t
 - **통계 누적 기준**: `resyncs`·`underrunFrames`·`lateFrames`는 곡을 적재(커밋)한 뒤 누적이다. 콜백의 누적값은 그대로 두고 `Ctl`이 커밋 시점 값을 빼서 내며, 엔진을 다시 시작하면(콜백 누적이 0부터) 그때까지의 값을 이어 센다.
 - **내림 램프**(PR #300 리뷰 M1): epoch가 바뀌면 콜백은 옛 epoch의 **이어지는 샘플**(지금 블록의 나머지와 `start`가 이어지는 다음 블록들)로 램프를 0까지 내린다. 내림 상태를 콜백 사이에 들고 있어 콜백이 램프(48 kHz 144프레임)보다 짧아도, 블록 경계가 램프 안에 있어도 끝까지 내린다. 새 epoch의 첫 블록은 앞서 채우는 양(100 ms~) 뒤라 겹치지 않는다. 옛 샘플이 이어지지 않으면(언더런 중이었거나 링에 남은 것이 램프보다 짧으면) 거기서 끊는다.
 - **epoch 읽기 경합**(리뷰 L1): 콜백이 epoch를 읽은 뒤 스레드가 새 epoch를 열고 넣은 블록을 만나면 원자값을 다시 읽어 새 epoch로 넘어간다(그 블록을 옛 것으로 버리지 않는다).
-- **raw 본문 한도**(리뷰 L2): 어댑터는 본문을 복사하기 전에 크기를 본다 — 스템 24 MB, PCM 조각 10초(3,840,000바이트). 조각 상한 덕에 변환 락을 쥐는 시간이 조각당 약 0.2초로 묶여 취소가 늦지 않는다.
-- **인코딩**: `band-backing-encode` 스레드(Windows `THREAD_PRIORITY_BELOW_NORMAL`)가 0.1초 조각마다 양보(`yield_now`)하며 인코딩한다. `push`는 그 조각을 다 인코딩한 뒤 돌아온다(앱이 다음 조각을 보내는 속도가 인코더 속도로 묶인다).
+- **raw 본문 한도**(리뷰 L2): 어댑터는 본문을 복사하기 전에 크기를 본다 — 스템 24 MB, 변환 원본 조각 4 MiB(C1b. 그 전에는 PCM 조각 10초).
+- **인코딩**: `band-backing-convert` 스레드(C1b — 그 전 이름 `band-backing-encode`, Windows `THREAD_PRIORITY_BELOW_NORMAL`)가 0.1초 인코딩마다 양보(`yield_now`)한다. 해독·리샘플·인코드를 한 스레드가 이어서 하고, 앱은 진행을 물어 본다(3.9절).
 - **오류 코드**: `backing-invalid`(요청 모양), `backing-too-large`(크기 한도 — 설계에 없던 이름이지만 그대로 둔다(결정). S1의 크기 한도 오류와 이름을 맞춘다), `backing-too-long`, `backing-unsupported-format`, `backing-unsupported-device`, `backing-stale-track`. 메시지는 `코드: 설명` 꼴이고 형식 오류는 `backing-unsupported-format: <스템> (<검사기 사유>)`.
 
 **측정**(2026-12-15, 개발 PC 릴리스 빌드, 가짜 장치 2엔진 루프백 — `tests/backing.rs`의 `#[ignore]` 시험, 녹음 켬/끔 비교(`tests/record.rs`)와 같은 ABBA 6쌍 × 2초, 기상 지터 1 ms):
@@ -806,13 +806,41 @@ interface BackingState {
 | m4a(AAC) 44.1k 스테레오(19 MB) | 99 MB | 1,189 MB | 약 1,090 MB | 356 MB |
 | m4a(AAC) 44.1k 5.1(29 MB) | 94 MB | **2,539 MB** | 약 2,445 MB | 356 MB |
 
-변환 뒤 남는 약 250 MB는 같은 페이지에서 파일을 더 변환해도 쌓이지 않았다. 8 GB PC나 합주 중의 영향은 재지 않았다([사람] 6). **5.1은 길이·크기 확인을 통과하면서 정점이 스테레오의 2~4배**다 — 1.5절 ①(c) 스트리밍 디코드나 채널 제한이 필요한지 결정해야 한다. **임시 장치**(#302 리뷰 Medium-2, 엔진 스트리밍 변환 C1b 전까지): 디코드 전에 파일 머리(WAV fmt·FLAC STREAMINFO·Ogg Opus/Vorbis 머리·MP4 stsd)로 채널 수를 읽어 `채널 수 × 길이 > 2 × 630초`면 `backing-too-many-channels`로 거부한다(5.1은 3분 30초까지, 정점 어림 0.9 GB). 머리를 못 읽으면 막지 않는다(`native/backingProbe.ts`).
+변환 뒤 남는 약 250 MB는 같은 페이지에서 파일을 더 변환해도 쌓이지 않았다. 8 GB PC나 합주 중의 영향은 재지 않았다([사람] 6). **5.1은 길이·크기 확인을 통과하면서 정점이 스테레오의 2~4배**다 — 1.5절 ①(c) 스트리밍 디코드나 채널 제한이 필요한지 결정해야 한다. **임시 장치**(#302 리뷰 Medium-2, 엔진 스트리밍 변환 C1b 전까지): 디코드 전에 파일 머리(WAV fmt·FLAC STREAMINFO·Ogg Opus/Vorbis 머리·MP4 stsd)로 채널 수를 읽어 `채널 수 × 길이 > 2 × 630초`면 `backing-too-many-channels`로 거부한다(5.1은 3분 30초까지, 정점 어림 0.9 GB). 머리를 못 읽으면 막지 않는다(`native/backingProbe.ts`). → **C1b에서 없앴다**(엔진 스트리밍 변환은 채널 수와 상관없이 정점이 수십 MB라 필요 없다, 3.9절).
 
 **내려받기 시한**(#302 리뷰 Medium-1): 스템 URL 요청과 내려받기는 15초 동안 응답·바이트가 없으면 끊고 다시 받을 수 있는 실패(`backing-network`·`backing-download-failed`)로 돌린다 — 자동 재시도 3번 뒤 `retryLoad`.
 
 같은 앱에서 확인한 것: mp3·wav·flac·m4a·ogg(Vorbis)·opus 20초 파일이 모두 열리고, 변환 → `begin` → `load_stem` → `commit`까지 실제 IPC로 왕복했다(길이 일치). 11분 mp3는 디코드하지 않고 7 ms에 거부. `ipc:` fetch를 일부러 실패시켜도 20초·10분 파일이 대체 경로로 끝까지 갔다(fetch 시도는 1번뿐, 그때 10분 mp3의 렌더러 정점은 약 1.1 GB — 앞 변환들 뒤라 363 MB에서 시작, 앱 프로세스 340 MB).
 
 **확인하지 않은 것**: 실제 서버·저장소로 올리고 받기(HTTP는 가짜 응답으로만), 두 사람의 실제 재생, 합주 중 변환의 끊김, 릴리스 빌드, macOS.
+
+
+### 3.9 C1b 구현 노트 (엔진 스트리밍 변환)
+
+**모듈**(`band-engine/src/engine/backing/convert/`, 비RT만 — RT 콜백·`band-dsp`에 I/O·스레드를 넣지 않았다): `source`(해독기 트레잇 `AudioSource`, `open`), `sym`(Symphonia 구현 — 탐색·트랙 고르기·AAC 준비·패킷 해독), `aac`(ASC 읽기·HE-AAC 판정·LC 코어 설정 쓰기), `opus_track`(Ogg Opus — OpusHead·pre-skip·출력 이득), `media`(받은 바이트를 Symphonia 입력으로), `downmix`(위치별 계수), `pipeline`(다운믹스 → 리샘플 → 인코드, 진행·취소), `job`(받기·열기·스레드·결과의 상태기계). 커맨드는 `Backing::convert_*` → `EngineManager` → `commands.rs`(얇은 래퍼, 블로킹 풀). 앱: `native/backingConvert.ts`(조각 보내기·경고 확인·진행 폴링·취소), 지연 묶음 그대로.
+
+**정해진 세부**
+- 원본은 엔진 메모리에 한 번만 있다(받는 버퍼 = 해독 입력, 사본 없음). 출력은 인코더가 늘려 가는 Ogg 버퍼(10분 ≈ 12 MB).
+- 엔진 인코더(`band-dsp/backing/encoder.rs`)에 **열린 길이** 모드(`OggOpusEncoder::open`)를 더했다: 해독이 끝나야 길이를 알기 때문이다. 상한(10분 30초)을 넘는 순간 `backing-too-long`.
+- 손상된 패킷은 64개까지 건너뛰고(그 자리는 빠진다), 파일이 중간에 끊기면 거기까지 쓴다.
+- **AAC 앞 무음**: isomp4는 edit list를 읽지 않아 AAC 인코더 지연(1024~2048 샘플, 약 23~46 ms)이 곡 앞에 남는다. 모든 피어가 같은 바이트를 재생하므로 정렬에는 영향이 없다.
+- 품질 경고를 "아니오"로 끝내면 오류 문구 없이 올리기를 그친다(`backing-declined`). 확인 창은 지금 `window.confirm`이고 C2 화면이 바꿔 끼운다(`BackingSessionOptions.confirmReduced`).
+
+**HE-AAC 실파일 확인**(samples.ffmpeg.org의 HE-AAC 표본 5개 — 커밋하지 않음, `tests/backing_convert.rs`의 ignore 시험 `real_he_aac_files_decode_to_the_end`에 `BAND_HEAAC_DIR`로 다시 돌릴 수 있다): 5개 모두 **끝까지 해독**됐다. 명시 신호(Nero 계층형·역호환 0x2b7)는 `he-aac`/`he-aac-v2`, 신호 없는 22.05 kHz 코어는 `low-rate`로 판정했고 길이는 머리 길이와 같았다(7.848 s ×4, 20.06 s ×1). 고음이 빠진 소리인지는 귀로 확인하지 않았다([사람] 6).
+
+**측정**(2026-12-22, 개발 PC, 릴리스 빌드, `tests/backing_convert_memory.rs`의 ignore 시험 — 엔진 프로세스 힙 정점 증가 = 받은 원본 + 해독·리샘플·인코드 상태 + 결과):
+
+| 파일 | 원본 | 힙 정점 | 변환 시간(실시간 배수) |
+|---|---|---|---|
+| mp3 320k 44.1k 스테레오 10분 | 22.9 MB | 35.9 MB | 18.7 s (32×) |
+| mp3 128k 스테레오 10분(이어 붙인 fixture) | 9.2 MB | 22.2 MB | 18.0 s (33×) |
+| m4a AAC 44.1k 스테레오 10분 | 18.4 MB | 31.6 MB | 18.3 s (33×) |
+| m4a AAC 5.1 | — | 해당 없음(`backing-unsupported-channels`) | — |
+| flac 44.1k 스테레오 10분 | 18.1 MB | 30.8 MB | 17.7 s (34×) |
+| flac 5.1 2분 30초 | 43.9 MB | 47.5 MB | 5.2 s (29×) |
+| wav 16비트 스테레오 4분 30초(10분 WAV는 106 MB라 50 MB 한도 밖) | 45.4 MB | 51.5 MB | 7.5 s (36×) |
+
+C1 웹뷰 정점(712 MB·1.19 GB·2.54 GB)에서 **원본 + 약 13 MB**로 줄었다. 변환 시간 대부분은 sinc 리샘플과 Opus 인코딩이다. 합주 중 변환이 루프백 지연·은닉·xrun을 바꾸지 않는지는 `tests/backing.rs`의 ignore 시험 `converting_does_not_change_buffer_concealment_or_xruns`(PR 본문 수치).
 
 ## 4. 화면 (데스크톱 앱 합주실, B8 배치)
 
@@ -854,7 +882,7 @@ interface BackingState {
 | CPU | `cpu_profile` 6피어 + 6스템 | 증가분 기록(GOAL 15% 안) |
 | 서버 | `server/test/backing.test.ts` + `ws-identity`·`signaling-architecture` | 관람자·익명·방 밖 사용자의 조작과 URL 요청 거부, 남의 기록 고르기 거부, 클라이언트가 보낸 `userId`·닉네임 무시, 연결 여러 개인 사용자 판정, 동시 조작의 seq 순서, 옛 곡 조작 거부, 늦은 입장 재전송, 기준 이탈·엔진 재시작 → 일시정지(클라이언트 `startUs`를 어림에 쓰지 않음), 방이 비면 삭제 호출, **다른 환경 접두사의 객체는 시작·매시 청소 뒤에도 남음**, `ROOM_TRACKS_ENV` 없는 운영 시작 실패 |
 | 서버 올리기 검사 | 같은 파일 | 20 MB 초과 중단, **형식을 속인 파일**(확장자 ogg·내용 mp3/m3u8/HTML), CRC 틀림, 스트림 둘, `OpusHead` 없음·채널 3, **길이를 속인 것**(granule 10분 초과, 끝에 남는 바이트), **granule ≠ 패킷 길이 합**(엔진과 같은 fixture 묶음) 거부. B안을 쓰면 1.5절 B의 8번 시험을 더한다 |
-| 앱 변환 전 확인 | `backingUpload.test.ts`(vitest, `<audio>`·`decodeAudioData` 가짜) | 길이 `NaN`·`Infinity`·630초 초과·메타데이터 시간 초과면 `decodeAudioData`를 **부르지 않음**, 추정 크기 상한, 디코드 뒤 길이 재확인, 1·2·4·6채널 → 2채널 계수, 3·5·8채널 거부, `encode_begin`이 늘 `channels: 2` |
+| 엔진 변환(C1b) | `convert/*` 단위 시험, `tests/backing_convert.rs`(형식별 작은 fixture `fixtures/backing-convert/`, 긴 것은 시험 때 만든다), `tests/backing_convert_memory.rs`, `native/backingConvert.test.ts` | 다운믹스 계수(모노·5.1·7.1·LFE 버림), 레이트별 길이·위치(위상으로 ±1.5프레임), HE-AAC ASC 판정(실제 ASC 바이트), 형식마다 길이·채널·소리 위치, 다채널 AAC 거부, 잘린 파일, 진행·취소, 머리로 10분 30초 초과 거부, 2분 mp3 힙 정점 < 원본 + 결과 + 16 MB. 앱: 4 MiB 조각, 경고 확인(아니오면 시작하지 않음), 취소·실패 때 `convert_cancel`, raw 막힘 때 한 번 다시 |
 | 프런트 | `backingLogic.test.ts`, `signalReducer.test.ts`, `BackingSection.test.tsx`, `e2e/desktop-room` 기준 이미지 | seq 역전 무시, **조작은 돌아온 상태로만 적용**(동시 조작에서 엔진 호출 1번), 일시정지 먼저 적용 뒤 같은 상태는 무시, 거부 뒤 서버 상태 재적용, `refPeerId` = 자기면 null, 상태별 화면, 헤드폰 안내 |
 
 **[사람] 확인**(HUMAN-CHECKS에 추가, 구현 뒤 모아서):
@@ -863,7 +891,7 @@ interface BackingState {
 3. 속도 미세 조정이 음정 흔들림으로 들리지 않는지(지속음 음원).
 4. 관람자(웹)와 녹음 파일에 음원이 없는지 귀로 확인 — **두 조건으로 나눠서**: (a) 모두 헤드폰: 전혀 없어야 한다. (b) 한 사람이 스피커: 얼마나 새어 들어가는지(관람자·녹음에서 들리는 크기, 다른 연주자가 느끼는 플램)를 적는다. (b)는 합격/불합격이 아니라 안내 문구와 결정 13의 근거다.
 5. 느린 회선에서 내려받기·합류 체감, 재생 중 위치 이동의 1초 공백이 쓸 만한지, 기준 연주자가 장치를 바꿔 엔진이 다시 시작될 때 방 전체가 멈추는 것이 받아들일 만한지(문구 확인).
-6. 합주 중에 10분 곡을 올릴 때(앱 인코딩) 끊김이 없는지, 웹뷰가 mp3·wav·flac·m4a·ogg를 여는지. **10분 44.1k mp3 변환 중 렌더러 메모리 정점**(작업 관리자, 어림 0.5 GB와 비교 — 받아들일 수 없으면 1.5절 ①(c) 스트리밍 디코드로), **2시간 mp3 → 디코드 전에 거부**되고 렌더러 메모리가 늘지 않는지, 5.1 m4a가 2채널로 바뀌어 들리는지.
+6. 합주 중에 10분 곡을 올릴 때(엔진 변환, C1b) 끊김이 없는지, mp3·wav·flac·ogg·m4a가 열리고 원곡과 같게 들리는지(앞 무음·이음새 없음). **10분 변환 중 앱 프로세스 메모리**(작업 관리자 — 엔진 측정 정점 원본 + 약 13 MB와 비교), **2시간 mp3 → 해독 전에 거부**, 5.1 FLAC이 2채널로 바뀌어 들리는지(가운데 소리가 양쪽에), 5.1 m4a가 안내 문구로 거부되는지, HE-AAC 파일에서 확인 창이 뜨고 '예'면 고음이 줄어든 소리(v2는 모노)로 들리는지.
 
 ## 6. 사용자 결정이 필요한 것
 

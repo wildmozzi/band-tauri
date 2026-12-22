@@ -8,8 +8,8 @@
 //! 원자값만 쓰는 커맨드(뮤트·모니터·게인·측정 취소)는 그대로 둔다. 시험 `commands::tests::lock_and_io_commands_run_on_blocking_pool`.
 //!
 //! `engine_subscribe_mix`는 JSON이 아닌 raw 바이트(`InvokeResponseBody::Raw`, f32 LE 인터리브)로 보낸다.
-//! 음원 커맨드(P2-38) 가운데 `engine_backing_load_stem`·`engine_backing_encode_push`는 raw 요청 본문을 받고(JSON·base64 없음),
-//! `engine_backing_encode_finish`는 raw 응답으로 돌려준다. 음원 커맨드는 모두 `blocking` 안에서 돈다(저장소 락·파일 색인·인코딩).
+//! 음원 커맨드(P2-38) 가운데 `engine_backing_load_stem`·`engine_backing_convert_push`는 raw 요청 본문을 받고(JSON·base64 없음),
+//! `engine_backing_convert_finish`는 raw 응답으로 돌려준다. 음원 커맨드는 모두 `blocking` 안에서 돈다(저장소 락·파일 색인·변환).
 
 use std::sync::Arc;
 
@@ -18,7 +18,9 @@ use tauri::State;
 
 use band_engine::diag::Diagnostics;
 use band_dsp::config::{DriverKind, EngineConfig};
-use band_engine::engine::backing::types::{BackingAction, BackingControl, BackingInfo, BackingPlan, BackingStemInfo, BackingTransport, MAX_ENCODE_CHUNK_BYTES, MAX_STEM_BYTES};
+use band_engine::engine::backing::types::{
+    BackingAction, BackingControl, BackingConvertProbe, BackingConvertStatus, BackingInfo, BackingPlan, BackingStemInfo, BackingTransport, MAX_CONVERT_CHUNK_BYTES, MAX_STEM_BYTES,
+};
 use band_engine::engine::measure::{EchoReport, LoopbackReport};
 use band_engine::engine::device::select::SystemBackend;
 use band_engine::engine::device::types::DeviceInfo;
@@ -408,34 +410,55 @@ pub async fn engine_set_backing_gain(
     blocking(move || m.set_backing_gain(gain, muted, stems.as_ref())).await
 }
 
-/// 올릴 파일 변환 시작(48 kHz 2채널 PCM → Ogg Opus). 엔진이 꺼져 있어도 된다.
+/// 올릴 파일 변환 시작: 원본 크기(50 MB까지). 엔진이 꺼져 있어도 된다.
 #[tauri::command]
-pub async fn engine_backing_encode_begin(state: State<'_, EngineState>, channels: u32, total_frames: u64) -> Result<(), String> {
+pub async fn engine_backing_convert_begin(state: State<'_, EngineState>, source_bytes: u64) -> Result<(), String> {
     let m = state.0.clone();
-    blocking(move || m.backing_encode_begin(channels, total_frames)).await
+    blocking(move || m.backing_convert_begin(source_bytes)).await
 }
 
-/// PCM 조각: raw 본문(f32 LE 인터리브, 조각당 10초 = 3.84 MB까지). 이 조각을 다 인코딩한 뒤 받은 프레임 수를 돌려준다.
+/// 원본 조각: raw 본문(4 MiB까지). 받은 바이트 수.
 #[tauri::command]
-pub async fn engine_backing_encode_push(state: State<'_, EngineState>, request: Request<'_>) -> Result<serde_json::Value, String> {
-    let body = body_bytes(request.body(), MAX_ENCODE_CHUNK_BYTES)?;
+pub async fn engine_backing_convert_push(state: State<'_, EngineState>, request: Request<'_>) -> Result<serde_json::Value, String> {
+    let body = body_bytes(request.body(), MAX_CONVERT_CHUNK_BYTES)?;
     let m = state.0.clone();
-    blocking(move || m.backing_encode_push(&body).map(|frames| serde_json::json!({ "frames": frames }))).await
+    blocking(move || m.backing_convert_push(&body).map(|received| serde_json::json!({ "received": received }))).await
 }
 
-/// 변환 끝: raw 응답(Ogg Opus 파일 바이트).
+/// 다 받은 원본을 열어 모양·품질 경고를 알린다.
 #[tauri::command]
-pub async fn engine_backing_encode_finish(state: State<'_, EngineState>) -> Result<Response, String> {
+pub async fn engine_backing_convert_open(state: State<'_, EngineState>) -> Result<BackingConvertProbe, String> {
     let m = state.0.clone();
-    blocking(move || m.backing_encode_finish().map(Response::new)).await
+    blocking(move || m.backing_convert_open()).await
 }
 
-/// 변환 취소(진행 중이 아니면 아무것도 하지 않는다).
+/// 변환 스레드 시작.
 #[tauri::command]
-pub async fn engine_backing_encode_cancel(state: State<'_, EngineState>) -> Result<(), String> {
+pub async fn engine_backing_convert_start(state: State<'_, EngineState>) -> Result<(), String> {
+    let m = state.0.clone();
+    blocking(move || m.backing_convert_start()).await
+}
+
+/// 진행 상태.
+#[tauri::command]
+pub async fn engine_backing_convert_status(state: State<'_, EngineState>) -> Result<BackingConvertStatus, String> {
+    let m = state.0.clone();
+    blocking(move || m.backing_convert_status()).await
+}
+
+/// 변환 결과: raw 응답(Ogg Opus 파일 바이트).
+#[tauri::command]
+pub async fn engine_backing_convert_finish(state: State<'_, EngineState>) -> Result<Response, String> {
+    let m = state.0.clone();
+    blocking(move || m.backing_convert_finish().map(Response::new)).await
+}
+
+/// 변환 취소(없으면 아무것도 하지 않는다).
+#[tauri::command]
+pub async fn engine_backing_convert_cancel(state: State<'_, EngineState>) -> Result<(), String> {
     let m = state.0.clone();
     blocking(move || {
-        m.backing_encode_cancel();
+        m.backing_convert_cancel();
         Ok(())
     })
     .await
@@ -669,9 +692,12 @@ mod tests {
                 engine_backing_begin,
                 engine_backing_load_stem,
                 engine_backing_commit,
-                engine_backing_encode_begin,
-                engine_backing_encode_push,
-                engine_backing_encode_finish
+                engine_backing_convert_begin,
+                engine_backing_convert_push,
+                engine_backing_convert_open,
+                engine_backing_convert_start,
+                engine_backing_convert_status,
+                engine_backing_convert_finish
             ])
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -691,28 +717,53 @@ mod tests {
         let json = |v: serde_json::Value| InvokeBody::Json(v);
 
         // 확인용 빈 본문: 변환 중이 아니어도 raw가 통했음을 안다
-        let idle = call("engine_backing_encode_push", InvokeBody::Raw(vec![]), &[]);
+        let idle = call("engine_backing_convert_push", InvokeBody::Raw(vec![]), &[]);
         assert!(!matches!(&idle, Err(e) if e.starts_with("backing-raw-required")), "{idle:?}");
 
-        let frames = 4_800usize;
-        let chunk: Vec<u8> = (0..frames * 2).flat_map(|i| ((i as f32 * 0.01).sin() * 0.2).to_le_bytes()).collect();
-        call("engine_backing_encode_begin", json(serde_json::json!({ "channels": 2, "totalFrames": frames * 2 })), &[]).unwrap();
-        call("engine_backing_encode_push", InvokeBody::Raw(chunk.clone()), &[]).unwrap();
-        // 변환 중의 확인용 빈 본문은 아무것도 바꾸지 않는다
-        call("engine_backing_encode_push", InvokeBody::Raw(vec![]), &[]).unwrap();
-        let numbers = call("engine_backing_encode_push", json(serde_json::json!(chunk)), &[]).unwrap_err();
+        // 원본: 0.2초 48 kHz 스테레오 16비트 WAV, 앞 절반은 raw·뒤 절반은 base64로
+        let frames = 9_600usize;
+        let pcm: Vec<u8> = (0..frames * 2).flat_map(|i| (((i as f32 * 0.01).sin() * 6000.0) as i16).to_le_bytes()).collect();
+        let mut wav = Vec::new();
+        for part in [&b"RIFF"[..], &(36 + pcm.len() as u32).to_le_bytes(), b"WAVEfmt ", &16u32.to_le_bytes(), &1u16.to_le_bytes(), &2u16.to_le_bytes()] {
+            wav.extend_from_slice(part);
+        }
+        for part in [&48_000u32.to_le_bytes()[..], &(48_000u32 * 4).to_le_bytes(), &4u16.to_le_bytes(), &16u16.to_le_bytes(), b"data", &(pcm.len() as u32).to_le_bytes(), &pcm] {
+            wav.extend_from_slice(part);
+        }
+        let (a, b) = wav.split_at(wav.len() / 2);
+        call("engine_backing_convert_begin", json(serde_json::json!({ "sourceBytes": wav.len() })), &[]).unwrap();
+        call("engine_backing_convert_push", InvokeBody::Raw(a.to_vec()), &[]).unwrap();
+        // 받는 중의 확인용 빈 본문은 아무것도 바꾸지 않는다
+        call("engine_backing_convert_push", InvokeBody::Raw(vec![]), &[]).unwrap();
+        let numbers = call("engine_backing_convert_push", json(serde_json::json!(b)), &[]).unwrap_err();
         assert!(numbers.starts_with("backing-raw-required"), "{numbers}");
         let b64 = |bytes: &[u8]| json(serde_json::json!({ "base64": base64::engine::general_purpose::STANDARD.encode(bytes) }));
-        call("engine_backing_encode_push", b64(&chunk), &[]).unwrap();
-        let big = call("engine_backing_encode_push", b64(&vec![0u8; MAX_ENCODE_CHUNK_BYTES + 8]), &[]).unwrap_err();
+        call("engine_backing_convert_push", b64(b), &[]).unwrap();
+        let big = call("engine_backing_convert_push", b64(&vec![0u8; MAX_CONVERT_CHUNK_BYTES + 8]), &[]).unwrap_err();
         assert!(big.starts_with("backing-too-large"), "{big}");
-        let InvokeResponseBody::Raw(ogg) = call("engine_backing_encode_finish", json(serde_json::json!({})), &[]).unwrap() else {
+        let InvokeResponseBody::Json(probe) = call("engine_backing_convert_open", json(serde_json::json!({})), &[]).unwrap() else {
+            panic!("JSON 응답이 아니다");
+        };
+        assert!(probe.contains("\"channels\":2") && probe.contains("\"warning\":null"), "{probe}");
+        call("engine_backing_convert_start", json(serde_json::json!({})), &[]).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let InvokeResponseBody::Json(st) = call("engine_backing_convert_status", json(serde_json::json!({})), &[]).unwrap() else {
+                panic!("JSON 응답이 아니다");
+            };
+            if st.contains("\"state\":\"finished\"") {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "변환이 끝나지 않는다: {st}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let InvokeResponseBody::Raw(ogg) = call("engine_backing_convert_finish", json(serde_json::json!({})), &[]).unwrap() else {
             panic!("raw 응답이 아니다");
         };
         assert_eq!(&ogg[..4], b"OggS");
 
         // 만든 파일을 머리글과 함께 다시 싣는다: raw 한 번, base64 한 번(같은 스템은 바꿔 넣는다)
-        let begin = serde_json::json!({ "trackId": "t1", "stems": [{ "name": "mix", "bytes": ogg.len() }], "durationFrames": frames * 2 });
+        let begin = serde_json::json!({ "trackId": "t1", "stems": [{ "name": "mix", "bytes": ogg.len() }], "durationFrames": frames });
         call("engine_backing_begin", json(begin), &[]).unwrap();
         let headers = [("trackId", "t1"), ("stem", "mix")];
         call("engine_backing_load_stem", InvokeBody::Raw(ogg.clone()), &headers).unwrap();
@@ -720,7 +771,7 @@ mod tests {
         let InvokeResponseBody::Json(info) = call("engine_backing_commit", json(serde_json::json!({ "trackId": "t1" })), &[]).unwrap() else {
             panic!("JSON 응답이 아니다");
         };
-        assert!(info.contains(&format!("\"durationFrames\":{}", frames * 2)), "{info}");
+        assert!(info.contains(&format!("\"durationFrames\":{frames}")), "{info}");
     }
 
     /// `body[open]`이 `(`일 때 짝 `)`의 위치(괄호 깊이만 센다 — 이 파일의 문자열에는 짝 없는 괄호가 없다).

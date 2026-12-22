@@ -19,7 +19,7 @@ use band_dsp::backing::encoder::OggOpusEncoder;
 use band_dsp::config::{CodecKind, EngineConfig};
 use band_dsp::mixer::MixControls;
 use band_dsp::types::PeerStateKind;
-use band_engine::testing::engine::backing::types::{BackingAction, BackingState, BackingStemInfo, BackingTransport};
+use band_engine::testing::engine::backing::types::{BackingAction, BackingConvertState, BackingState, BackingStemInfo, BackingTransport};
 use band_engine::testing::engine::device::fake::FakeBackend;
 use band_engine::testing::engine::record::RecordOptions;
 use band_engine::testing::engine::Engine;
@@ -30,6 +30,8 @@ use parking_lot::Mutex;
 
 #[path = "support/rss.rs"]
 mod rss;
+#[path = "support/convert.rs"]
+mod convert;
 use rss::rss_bytes;
 
 static RT_LOCK: Mutex<()> = Mutex::new(());
@@ -312,27 +314,30 @@ fn transport_states_follow_the_plan() {
 }
 
 /// 저장소는 `EngineManager`에 있다: 엔진이 꺼져 있어도 적재·통계가 되고, 엔진을 다시 시작해도(장치 변경·드라이버 리셋) 곡과
-/// 트랙별 음량이 남는다. 재생은 실행 중인 엔진에서만. 올리기 인코더(begin → push × n → finish) 결과를 그대로 싣는다.
+/// 트랙별 음량이 남는다. 재생은 실행 중인 엔진에서만. 올리기 변환(원본 WAV → begin … finish) 결과를 그대로 싣는다.
 #[test]
 fn store_survives_engine_restart_and_encoder_roundtrip() {
     let _g = RT_LOCK.lock();
     let m = EngineManager::new(Arc::new(FakeBackend::silence(48_000)), test_net());
-    // 앱 쪽 변환: PCM(f32 LE) → Ogg Opus
+    // 올리기 변환: 원본 WAV → Ogg Opus(엔진 스트리밍 변환)
     let frames = 48_000usize * 4;
-    let pcm: Vec<u8> = (0..frames).flat_map(|i| [(i as f32 * 0.03).sin() * 0.3; 2]).flat_map(|s| s.to_le_bytes()).collect();
-    assert!(m.backing_encode_push(&pcm[..80]).unwrap_err().contains("없습니다"), "begin 전 push");
-    m.backing_encode_begin(2, frames as u64).unwrap();
-    let mut sent = 0;
-    for c in pcm.chunks(8 * 30_000) {
-        sent += m.backing_encode_push(c).unwrap();
+    let src = convert::wav(48_000, 2, 16, frames, 0, None, |i, _| (i as f32 * 0.03).sin() * 0.3);
+    assert!(m.backing_convert_push(&src[..80]).unwrap_err().contains("없습니다"), "begin 전 push");
+    m.backing_convert_begin(src.len() as u64).unwrap();
+    for c in src.chunks(1 << 20) {
+        m.backing_convert_push(c).unwrap();
     }
-    assert_eq!(sent, frames as u64);
-    let ogg = m.backing_encode_finish().unwrap();
-    assert!(m.backing_encode_finish().is_err(), "끝난 변환");
+    assert_eq!(m.backing_convert_open().unwrap().duration_frames, Some(frames as u64));
+    m.backing_convert_start().unwrap();
+    while m.backing_convert_status().unwrap().state != BackingConvertState::Finished {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let ogg = m.backing_convert_finish().unwrap();
+    assert!(m.backing_convert_finish().is_err(), "끝난 변환");
     // 취소: 진행 중이던 변환을 버린다
-    m.backing_encode_begin(2, 100).unwrap();
-    m.backing_encode_cancel();
-    assert!(m.backing_encode_push(&[0u8; 8]).is_err());
+    m.backing_convert_begin(100).unwrap();
+    m.backing_convert_cancel();
+    assert!(m.backing_convert_push(&[0u8; 8]).is_err());
 
     // 엔진이 꺼진 채 적재
     let stems = vec![BackingStemInfo { name: "mix".into(), bytes: ogg.len() as u64 }];
@@ -627,13 +632,12 @@ fn backing_playback_does_not_change_buffer_concealment_or_xruns() {
     }
 }
 
-/// 올릴 파일 인코딩(낮은 우선순위 스레드) 끔/켬 비교: 켬 창 동안 10초 조각을 쉬지 않고 인코딩한다(설계 1.5절 비용 ②).
+/// 올릴 파일 변환(낮은 우선순위 스레드 — 해독·리샘플·인코드) 끔/켬 비교: 켬 창 동안 10분 mp3를 쉬지 않고 변환한다(설계 1.5절 비용 ②).
 #[test]
-#[ignore = "realtime: 인코딩 켬/끔 비교(PR 수치). 결정적 짝 store_survives_engine_restart_and_encoder_roundtrip, engine::backing::encode::tests::*"]
-fn encoding_does_not_change_buffer_concealment_or_xruns() {
+#[ignore = "realtime: 변환 켬/끔 비교(PR 수치). 결정적 짝 store_survives_engine_restart_and_encoder_roundtrip, tests/backing_convert.rs"]
+fn converting_does_not_change_buffer_concealment_or_xruns() {
     let _g = RT_LOCK.lock();
-    let chunk_frames = 480_000usize;
-    let pcm: Arc<Vec<u8>> = Arc::new((0..chunk_frames).flat_map(|i| [(i as f32 * 0.02).sin() * 0.3; 2]).flat_map(|s| s.to_le_bytes()).collect());
+    let src: Arc<Vec<u8>> = Arc::new(convert::long_mp3(600.0));
     let (pairs, window_ms) = (pairs(), window_ms());
     for (buf, frame_ms) in links() {
         let (a, b, seed) = link(buf, frame_ms);
@@ -647,19 +651,20 @@ fn encoding_does_not_change_buffer_concealment_or_xruns() {
                     continue;
                 }
                 let stop = Arc::new(AtomicBool::new(false));
-                let (st, eb, pc) = (stop.clone(), b.clone(), pcm.clone());
+                let (st, eb, sc) = (stop.clone(), b.clone(), src.clone());
                 let t = std::thread::spawn(move || {
                     let t0 = Instant::now();
                     let mut frames = 0u64;
                     while !st.load(Ordering::Relaxed) {
-                        // 10분 곡을 올리는 것처럼: 조각마다 push, 끝까지 가기 전에 창이 끝나면 취소
-                        eb.backing().encode_begin(2, 600 * 48_000).unwrap();
-                        let mut sent = 0u64;
-                        while !st.load(Ordering::Relaxed) && sent + (chunk_frames as u64) <= 600 * 48_000 {
-                            sent += eb.backing().encode_push(&pc).unwrap();
+                        // 10분 곡을 올리는 것처럼: 끝까지 가기 전에 창이 끝나면 취소
+                        let bk = eb.backing();
+                        convert::receive_and_open(bk, &sc).unwrap();
+                        bk.convert_start().unwrap();
+                        while !st.load(Ordering::Relaxed) && bk.convert_status().unwrap().state != BackingConvertState::Finished {
+                            std::thread::sleep(Duration::from_millis(5));
                         }
-                        frames += sent;
-                        eb.backing().encode_cancel();
+                        frames += bk.convert_status().unwrap().frames;
+                        bk.convert_cancel();
                     }
                     (frames as f64 / 48_000.0, t0.elapsed().as_secs_f64())
                 });
@@ -672,7 +677,7 @@ fn encoding_does_not_change_buffer_concealment_or_xruns() {
         }
         let est = b.stats().est_latency_ms;
         println!(
-            "ENCODE buf {buf} / {frame_ms}ms (estLatency {est:.2}ms, seed {seed}, {pairs}쌍 × {window_ms}ms ABBA): 끔 {} | 켬 {} | 인코딩 {encoded_s:.0}초 분량 / {wall_s:.1}초 (실시간의 {:.0}배)",
+            "CONVERT buf {buf} / {frame_ms}ms (estLatency {est:.2}ms, seed {seed}, {pairs}쌍 × {window_ms}ms ABBA): 끔 {} | 켬 {} | 변환 {encoded_s:.0}초 분량 / {wall_s:.1}초 (실시간의 {:.0}배)",
             line(&off),
             line(&on),
             encoded_s / wall_s.max(1e-9),
@@ -680,7 +685,7 @@ fn encoding_does_not_change_buffer_concealment_or_xruns() {
         drop(b);
         drop(a);
         if let Err(e) = judge(frame_ms, &off, &on) {
-            panic!("buf {buf} / {frame_ms}ms (seed {seed}): 인코딩 중 {e}");
+            panic!("buf {buf} / {frame_ms}ms (seed {seed}): 변환 중 {e}");
         }
     }
 }

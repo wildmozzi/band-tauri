@@ -39,9 +39,45 @@ pub struct BackingTransport {
     pub ref_peer_id: Option<String>,
 }
 
-/// 올리기 변환(`engine_backing_encode_push`)의 PCM 조각 하나의 상한(바이트): 10초(48 kHz 2채널 f32 = 3.84 MB).
-/// 어댑터가 본문을 복사하기 전에 보고, 조각 하나를 인코딩하는 동안만 변환 락을 쥐므로 취소가 늦지 않는다.
-pub const MAX_ENCODE_CHUNK_BYTES: usize = 10 * 48_000 * 2 * 4;
+/// 올릴 파일(원본) 크기 상한: 50 MB(설계 1.5절).
+pub(crate) const MAX_SOURCE_BYTES: u64 = 50 * 1024 * 1024;
+/// 올리기 변환(`engine_backing_convert_push`)의 원본 조각 하나의 상한(바이트, 4 MiB). 어댑터가 본문을 복사하기 전에 본다.
+pub const MAX_CONVERT_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+
+/// `engine_backing_convert_open`의 응답: 연 파일의 모양. `sample_rate`·`channels`는 해독기가 내는 값(HE-AAC는 코어).
+/// `duration_frames` = 머리로 어림한 48 kHz 길이(없으면 `None` — 끝은 해독이 정한다). `warning`: `"he-aac"` | `"he-aac-v2"` |
+/// `"low-rate"` — 고음이 줄어든 소리로 변환된다(v2는 모노). 앱이 사용자에게 묻고 `start`한다.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackingConvertProbe {
+    pub container: String,
+    pub codec: String,
+    pub sample_rate: u32,
+    pub channels: u32,
+    pub duration_frames: Option<u64>,
+    pub warning: Option<String>,
+}
+
+/// 변환 단계.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BackingConvertState {
+    Receiving,
+    Ready,
+    Running,
+    /// 끝났다(성공이든 실패든) — `engine_backing_convert_finish`가 결과나 에러를 준다.
+    Finished,
+}
+
+/// `engine_backing_convert_status`의 응답. `progress` 0..1(받는 중이면 받은 비율, 변환 중이면 해독한 비율), `frames` = 지금까지
+/// 인코딩한 48 kHz 프레임.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackingConvertStatus {
+    pub state: BackingConvertState,
+    pub progress: f64,
+    pub frames: u64,
+}
 
 /// 적용한 계획(받은 그대로 — `pos_frames`는 곡 길이로 자르고, 비운 `start_us`는 엔진이 정한 값으로 채운다).
 /// 화면이 서버 상태와 비교해 이미 적용한 상태인지 가린다.

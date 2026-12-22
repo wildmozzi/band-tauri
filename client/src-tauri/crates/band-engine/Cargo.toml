@@ -44,6 +44,12 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 regex = "1"
 # 녹음 FLAC 저장(P2-4a): 순수 Rust 인코더(Apache-2.0). 기본 피처(par 스레드·serde·log)는 끔 — 쓰기 스레드에서 블록 단위로만 쓴다.
 flacenc = { version = "0.5", default-features = false }
+# 올릴 음원 해독(P2-38 C1b): mp3·wav·flac·ogg(Vorbis)·m4a(AAC-LC·ALAC). MPL-2.0 — 수정 없이 쓴다(고지: THIRD-PARTY-NOTICES.md).
+# 필요한 형식·코덱만 켠다(기본 피처의 mkv·adpcm·태그 읽기 등은 끔). Ogg Opus는 기존 `opus`(libopus)로 푼다(`engine::convert`).
+# Ogg Opus 원본 해독(Symphonia에 Opus 해독기가 없다). band-dsp가 쓰는 것과 같은 버전.
+opus = "0.3"
+# 올릴 파일 해독(P2-38 C1b). MPL-2.0, 수정 없이 사용 — 고지: 저장소 루트 THIRD-PARTY-NOTICES.md
+symphonia = { version = "0.6", default-features = false, features = ["mp3", "aac", "alac", "flac", "vorbis", "pcm", "wav", "ogg", "isomp4"] }
 
 [target.'cfg(windows)'.dependencies]
 # 워커/수신 스레드 MMCSS("Pro Audio") 등록, 엔진 실행 중 타이머 해상도 1ms(timeBeginPeriod)

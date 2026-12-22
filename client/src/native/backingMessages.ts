@@ -4,6 +4,7 @@
  * backingMessages.test가 서버·엔진 소스와 대조한다.
  */
 import type { BackingBy } from './backingLogic'
+import type { BackingConvertWarning } from './engineApi'
 
 const MESSAGES: Record<string, string> = {
   // 엔진·서버 공통
@@ -16,6 +17,9 @@ const MESSAGES: Record<string, string> = {
   'backing-unsupported-device': '지금 오디오 장치의 샘플레이트에서는 음원을 재생할 수 없습니다(44.1~192 kHz만). 오디오 설정을 확인해 주세요.',
   'backing-unsynced': '다른 연주자와 시계를 맞추는 중입니다. 잠시 뒤 다시 눌러 주세요.',
   'backing-raw-required': '앱 안쪽 연결에 문제가 생겨 음원을 넘기지 못했습니다. 앱을 다시 시작해 주세요.',
+  'backing-unsupported-channels': '채널 구성을 열 수 없는 파일입니다(5.1 같은 다채널 AAC·9채널 이상). 스테레오로 바꾸거나 FLAC·WAV·ALAC 파일을 골라 주세요.',
+  'backing-cancelled': '파일 변환을 취소했습니다.',
+  'backing-convert-busy': '아직 파일을 변환하는 중입니다.',
   // 서버
   'backing-not-performer': '연주 중인 사람만 음원을 넣거나 조작할 수 있습니다.',
   'backing-rate-limited': '음원을 너무 자주 조작했습니다. 잠시 뒤 다시 시도해 주세요.',
@@ -30,7 +34,6 @@ const MESSAGES: Record<string, string> = {
   'backing-failed': '음원을 처리하지 못했습니다. 다시 시도해 주세요.',
   // 이 앱
   'backing-file-too-large': '50 MB보다 큰 파일은 올릴 수 없습니다.',
-  'backing-too-many-channels': '5.1처럼 채널이 많은 파일은 지금은 짧은 곡만 넣을 수 있습니다(5.1은 3분 30초까지). 스테레오로 바꾼 파일을 골라 주세요.',
   'backing-file-unreadable': '파일을 열 수 없습니다. 손상되지 않은 음원 파일인지 확인해 주세요.',
   'backing-server-unsupported': '서버가 아직 음원 함께 재생을 지원하지 않습니다.',
   'backing-login-required': '로그인이 만료되었습니다. 다시 로그인해 주세요.',
@@ -38,6 +41,17 @@ const MESSAGES: Record<string, string> = {
   'backing-download-failed': '음원을 내려받지 못했습니다. 다시 시도해 주세요.',
   'backing-not-delivered': '조작이 전달되지 않았습니다. 연결 상태를 확인해 주세요.',
   'backing-not-ready': '아직 음원을 받는 중입니다. 준비되면 다시 눌러 주세요.',
+}
+
+/** 품질 경고(엔진 `engine_backing_convert_open`)의 확인 문구 — 예일 때만 올린다(사용자 결정 2026-12-17) */
+const WARNINGS: Record<BackingConvertWarning, string> = {
+  'he-aac': '이 파일(HE-AAC)은 고음이 줄어든 소리로 올라갑니다. 그래도 올릴까요?',
+  'he-aac-v2': '이 파일(HE-AAC v2)은 고음이 줄어든 소리, 모노로 올라갑니다. 그래도 올릴까요?',
+  'low-rate': '이 파일은 샘플레이트가 낮아 고음이 줄어든 소리로 올라갑니다(HE-AAC v2라면 모노). 그래도 올릴까요?',
+}
+
+export function backingWarningText(warning: BackingConvertWarning): string {
+  return WARNINGS[warning]
 }
 
 /** 문구가 있는 code 목록(시험용) */

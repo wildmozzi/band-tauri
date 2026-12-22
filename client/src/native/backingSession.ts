@@ -7,8 +7,8 @@
  * - 곡이 바뀌면 내려받아 엔진에 싣고 준비를 알린다. 올린 사람은 자기가 만든 바이트를 그대로 싣는다.
  * - 엔진의 곡 저장소는 엔진 재시작 뒤에도 남으므로 다시 받지 않는다. 재시작 뒤에는 서버가 다시 보내는 상태를 적용한다.
  */
-import type { BackingAction, BackingStats, BackingStemName, EngineStats } from './engineApi'
-import { convertFile, type ConvertOptions } from './backingConvert'
+import type { BackingAction, BackingConvertWarning, BackingStats, BackingStemName, EngineStats } from './engineApi'
+import { convertFile, DECLINED, type ConvertOptions } from './backingConvert'
 import type { BackingEngine } from './backingEngine'
 import {
   BACKING_STEMS,
@@ -23,7 +23,7 @@ import {
   type BackingTrack,
   type BackingView,
 } from './backingLogic'
-import { BackingError, backingErrorCode, backingErrorText } from './backingMessages'
+import { BackingError, backingErrorCode, backingErrorText, backingWarningText } from './backingMessages'
 import { loadBackingGain, normalizeBackingGain, saveBackingGain, type BackingGain } from './backingPrefs'
 
 export interface BackingStemUrl {
@@ -59,6 +59,8 @@ export interface BackingSessionOptions {
   /** 엔진을 켠 뒤 이 시간 안에 상태가 오지 않으면 방에 곡이 없는 것으로 보고 남은 곡을 내린다 */
   noStateMs?: number
   convert?: (file: Blob, engine: BackingEngine, opts: ConvertOptions) => Promise<Uint8Array>
+  /** 품질 경고(HE-AAC 등)를 보고 올릴지 묻는다. 기본은 앱 확인 창(C2 화면이 바꿔 끼운다) */
+  confirmReduced?: (warning: BackingConvertWarning) => Promise<boolean>
 }
 
 /** 화면(C2)이 부르는 명령. 실패는 던지지 않고 `BackingView.error`로 나간다 */
@@ -96,12 +98,14 @@ export class BackingSession {
   private readonly retryDelays: number[]
   private readonly noStateMs: number
   private readonly convert: NonNullable<BackingSessionOptions['convert']>
+  private readonly confirmReduced: NonNullable<BackingSessionOptions['confirmReduced']>
 
   constructor(private readonly engine: BackingEngine, private readonly env: BackingSessionEnv, opts: BackingSessionOptions = {}) {
     this.replyTimeoutMs = opts.replyTimeoutMs ?? 3000
     this.retryDelays = opts.retryDelaysMs ?? [1000, 2000, 4000]
     this.noStateMs = opts.noStateMs ?? 10_000
     this.convert = opts.convert ?? convertFile
+    this.confirmReduced = opts.confirmReduced ?? ((warning) => Promise.resolve(window.confirm(backingWarningText(warning))))
   }
 
   // ---------------------------------------------------------------- 수명(PerformSession이 부른다)
@@ -198,7 +202,11 @@ export class BackingSession {
     const abort = new AbortController()
     const { signal } = abort
     const run = async () => {
-      const bytes = await this.convert(file, this.engine, { signal, onProgress: (progress) => this.patch({ upload: { phase: 'converting', progress } }) })
+      const bytes = await this.convert(file, this.engine, {
+        signal,
+        onProgress: (progress) => this.patch({ upload: { phase: 'converting', progress } }),
+        confirmReduced: this.confirmReduced,
+      })
       signal.throwIfAborted()
       this.patch({ upload: { phase: 'uploading', progress: null } })
       mine.sending = true
@@ -207,7 +215,9 @@ export class BackingSession {
       if (!signal.aborted) this.own = { trackId, bytes }
     }
     const done = run().catch((err: unknown) => {
-      if (!signal.aborted) this.fail(backingErrorCode(err), err instanceof Error ? err.message : undefined)
+      // 품질 경고를 보고 올리지 않기로 했으면 오류가 아니다
+      const code = backingErrorCode(err)
+      if (!signal.aborted && code !== DECLINED) this.fail(code, err instanceof Error ? err.message : undefined)
     })
     const mine = { abort, done, sending: false }
     this.upload = mine

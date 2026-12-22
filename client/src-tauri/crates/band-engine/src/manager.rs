@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use band_dsp::config::EngineConfig;
 use crate::engine::measure::{EchoReport, LoopbackReport, MeasureVerdict};
 use crate::engine::metronome::{ClickSound, MAX_LOOPBACK_OFFSET_MS, MIN_LOOPBACK_OFFSET_MS};
-use crate::engine::backing::types::{BackingAction, BackingControl, BackingInfo, BackingPlan, BackingStemInfo, BackingTransport};
+use crate::engine::backing::types::{BackingAction, BackingControl, BackingConvertProbe, BackingConvertStatus, BackingInfo, BackingPlan, BackingStemInfo, BackingTransport};
 use crate::engine::backing::Backing;
 use crate::engine::device::AudioBackend;
 use band_dsp::mixer::{clamp_gain, MixControls};
@@ -509,21 +509,33 @@ impl EngineManager {
         Ok(())
     }
 
-    /// 올릴 파일 변환(엔진이 꺼져 있어도 된다). `push`·`finish`는 인코딩이 끝날 때까지 블로킹.
-    pub fn backing_encode_begin(&self, channels: u32, total_frames: u64) -> Result<(), String> {
-        self.backing.encode_begin(channels, total_frames)
+    /// 올릴 파일 변환(엔진이 꺼져 있어도 된다, 설계 1.5절 C1b): 원본 받기 → 열기 → 변환 스레드 → 결과.
+    pub fn backing_convert_begin(&self, source_bytes: u64) -> Result<(), String> {
+        self.backing.convert_begin(source_bytes)
     }
 
-    pub fn backing_encode_push(&self, body: &[u8]) -> Result<u64, String> {
-        self.backing.encode_push(body)
+    pub fn backing_convert_push(&self, body: &[u8]) -> Result<u64, String> {
+        self.backing.convert_push(body)
     }
 
-    pub fn backing_encode_finish(&self) -> Result<Vec<u8>, String> {
-        self.backing.encode_finish()
+    pub fn backing_convert_open(&self) -> Result<BackingConvertProbe, String> {
+        self.backing.convert_open()
     }
 
-    pub fn backing_encode_cancel(&self) {
-        self.backing.encode_cancel();
+    pub fn backing_convert_start(&self) -> Result<(), String> {
+        self.backing.convert_start()
+    }
+
+    pub fn backing_convert_status(&self) -> Result<BackingConvertStatus, String> {
+        self.backing.convert_status()
+    }
+
+    pub fn backing_convert_finish(&self) -> Result<Vec<u8>, String> {
+        self.backing.convert_finish()
+    }
+
+    pub fn backing_convert_cancel(&self) {
+        self.backing.convert_cancel();
     }
 }
 
