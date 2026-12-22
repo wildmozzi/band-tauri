@@ -7,7 +7,7 @@ const GAP_PX = 8
 
 /**
  * 화면 아래에 떠 있는 알림이 차지한 높이(아래 여백 포함)를 <html>의 --ui-bottom-notice에 적어 둔다 — 미니 플레이어는 그 위로
- * 올라가고, 창 하나를 꽉 쓰는 데스크톱 앱 합주실은 그만큼 아래를 비운다(docs/frontend-architecture.md "합주실 둘레").
+ * 올라가고, 창 하나를 꽉 쓰는 데스크톱 앱 합주실은 그만큼 아래를 비운다(docs/frontend-screens.md "합주실 둘레").
  */
 export function useBottomNotice(ref: RefObject<HTMLElement | null>, visible: boolean): void {
   useEffect(() => {
