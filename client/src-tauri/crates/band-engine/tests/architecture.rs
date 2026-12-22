@@ -1402,6 +1402,8 @@ const APP_EXTERN_ALLOWED: &[&str] = &[
     "serde",
     "serde_json",
     "log",
+    // 커맨드 어댑터가 IPC 본문의 대체 모양 `{ base64 }`를 푼다(P2-38 C1). 암호·네트워크 용도가 아니다.
+    "base64",
     "band_engine",
     "band_dsp",
 ];

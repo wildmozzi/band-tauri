@@ -306,13 +306,29 @@ pub async fn engine_cancel_measure(state: State<'_, EngineState>) -> Result<(), 
 
 // ── 음원 함께 재생(P2-38, 설계 문서 1.6절·4절) ──
 
-/// raw 요청 본문(JSON이면 에러). `max`바이트를 넘으면 **복사하기 전에** 거부한다(#300 리뷰 L2 — 본문은 IPC가 든 것과
+/// 요청 본문의 바이트. `max`바이트를 넘으면 **복사·디코드하기 전에** 거부한다(#300 리뷰 L2 — 본문은 IPC가 든 것과
 /// 여기서 만드는 사본으로 잠깐 두 벌이다).
-fn raw_body(request: &Request<'_>, max: usize) -> Result<Vec<u8>, String> {
-    match request.body() {
-        InvokeBody::Raw(bytes) if bytes.len() > max => Err(format!("backing-too-large: 본문 {}바이트({max}바이트까지)", bytes.len())),
+///
+/// 보통은 raw 본문이다. 웹뷰의 `ipc:` 요청이 한 번이라도 실패하면 Tauri는 그 페이지가 끝날 때까지 postMessage로만 보내고, 거기서는
+/// raw 본문이 숫자 배열 JSON이 된다(#300 리뷰 L6). 그때 앱(`backingEngine.ts`)은 `{ base64 }`를 보낸다. 숫자 배열은 받지 않고
+/// `backing-raw-required`로 거부한다 — 앱이 이 code를 보고 base64로 바꾼다.
+fn body_bytes(body: &InvokeBody, max: usize) -> Result<Vec<u8>, String> {
+    use base64::Engine as _;
+    let too_large = |len: usize| format!("backing-too-large: 본문 {len}바이트({max}바이트까지)");
+    match body {
+        InvokeBody::Raw(bytes) if bytes.len() > max => Err(too_large(bytes.len())),
         InvokeBody::Raw(bytes) => Ok(bytes.clone()),
-        InvokeBody::Json(_) => Err("backing-invalid: raw 본문이 필요합니다".into()),
+        InvokeBody::Json(json) => {
+            let Some(text) = json.get("base64").and_then(|v| v.as_str()) else {
+                return Err("backing-raw-required: raw 본문이나 base64가 필요합니다".into());
+            };
+            // 채움 문자(=)를 뺀 글자 4개가 3바이트
+            let len = text.trim_end_matches('=').len() * 3 / 4;
+            if len > max {
+                return Err(too_large(len));
+            }
+            base64::engine::general_purpose::STANDARD.decode(text).map_err(|e| format!("backing-invalid: base64 본문({e})"))
+        }
     }
 }
 
@@ -331,7 +347,7 @@ pub async fn engine_backing_begin(state: State<'_, EngineState>, track_id: Strin
 /// 스템 하나: raw 본문(파일 바이트), 머리글 `trackId`·`stem`.
 #[tauri::command]
 pub async fn engine_backing_load_stem(state: State<'_, EngineState>, request: Request<'_>) -> Result<(), String> {
-    let (track_id, stem, bytes) = (header(&request, "trackId")?, header(&request, "stem")?, raw_body(&request, MAX_STEM_BYTES as usize)?);
+    let (track_id, stem, bytes) = (header(&request, "trackId")?, header(&request, "stem")?, body_bytes(request.body(), MAX_STEM_BYTES as usize)?);
     let m = state.0.clone();
     blocking(move || m.backing_load_stem(&track_id, &stem, bytes)).await
 }
@@ -402,7 +418,7 @@ pub async fn engine_backing_encode_begin(state: State<'_, EngineState>, channels
 /// PCM 조각: raw 본문(f32 LE 인터리브, 조각당 10초 = 3.84 MB까지). 이 조각을 다 인코딩한 뒤 받은 프레임 수를 돌려준다.
 #[tauri::command]
 pub async fn engine_backing_encode_push(state: State<'_, EngineState>, request: Request<'_>) -> Result<serde_json::Value, String> {
-    let body = raw_body(&request, MAX_ENCODE_CHUNK_BYTES)?;
+    let body = body_bytes(request.body(), MAX_ENCODE_CHUNK_BYTES)?;
     let m = state.0.clone();
     blocking(move || m.backing_encode_push(&body).map(|frames| serde_json::json!({ "frames": frames }))).await
 }
@@ -627,6 +643,84 @@ mod tests {
         assert!(std::path::Path::new(&st.folder).join("session.json").exists(), "녹음이 마무리되지 않았다");
         assert!(!state.stop_orphaned(state.reload_generation()), "두 번째는 할 일이 없다");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // 이 시험 실행 파일은 tauri `test` 피처 때문에 comctl32 v6(`TaskDialogIndirect`)를 부른다. 앱 실행 파일은 tauri-build가 매니페스트를
+    // 넣지만 시험 실행 파일에는 없어 시작하지 못한다(STATUS_ENTRYPOINT_NOT_FOUND) — 시험 빌드에만 링커 지시로 의존을 적는다.
+    #[cfg(all(windows, target_env = "msvc"))]
+    std::arch::global_asm!(
+        ".section .drectve,\"yn\"",
+        ".ascii \" /MANIFESTDEPENDENCY:\\\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\\\"\"",
+        ".text",
+    );
+
+    /// 웹뷰가 부르는 모양 그대로(IPC 요청 → 커맨드 → 응답) 변환 커맨드를 돈다: raw 본문, 빈 본문(앱의 확인용), postMessage 대체
+    /// 경로의 숫자 배열 거부, `{ base64 }`. 웹뷰 쪽 `ipc:` 프로토콜과 JS 직렬화는 여기서 돌지 않는다(`backingEngine.test.ts`가 본다).
+    #[test]
+    fn backing_bodies_round_trip_through_ipc() {
+        use base64::Engine as _;
+        use tauri::ipc::{CallbackFn, InvokeResponseBody};
+        use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
+
+        let src: Arc<SourceFn> = Arc::new(|_: u64, _: usize, b: &mut [f32]| b.fill(0.0));
+        let app = mock_builder()
+            .manage(EngineState(Arc::new(EngineManager::new(Arc::new(FakeBackend::new(48_000, src)), NetOptions::default()))))
+            .invoke_handler(tauri::generate_handler![
+                engine_backing_begin,
+                engine_backing_load_stem,
+                engine_backing_commit,
+                engine_backing_encode_begin,
+                engine_backing_encode_push,
+                engine_backing_encode_finish
+            ])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let call = |cmd: &str, body: InvokeBody, headers: &[(&'static str, &str)]| -> Result<InvokeResponseBody, String> {
+            let request = tauri::webview::InvokeRequest {
+                cmd: cmd.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }.parse().unwrap(),
+                body,
+                headers: headers.iter().map(|(k, v)| (k.parse::<tauri::http::HeaderName>().unwrap(), v.parse().unwrap())).collect(),
+                invoke_key: INVOKE_KEY.to_string(),
+            };
+            get_ipc_response(&window, request).map_err(|e| e.as_str().unwrap_or_default().to_string())
+        };
+        let json = |v: serde_json::Value| InvokeBody::Json(v);
+
+        // 확인용 빈 본문: 변환 중이 아니어도 raw가 통했음을 안다
+        let idle = call("engine_backing_encode_push", InvokeBody::Raw(vec![]), &[]);
+        assert!(!matches!(&idle, Err(e) if e.starts_with("backing-raw-required")), "{idle:?}");
+
+        let frames = 4_800usize;
+        let chunk: Vec<u8> = (0..frames * 2).flat_map(|i| ((i as f32 * 0.01).sin() * 0.2).to_le_bytes()).collect();
+        call("engine_backing_encode_begin", json(serde_json::json!({ "channels": 2, "totalFrames": frames * 2 })), &[]).unwrap();
+        call("engine_backing_encode_push", InvokeBody::Raw(chunk.clone()), &[]).unwrap();
+        // 변환 중의 확인용 빈 본문은 아무것도 바꾸지 않는다
+        call("engine_backing_encode_push", InvokeBody::Raw(vec![]), &[]).unwrap();
+        let numbers = call("engine_backing_encode_push", json(serde_json::json!(chunk)), &[]).unwrap_err();
+        assert!(numbers.starts_with("backing-raw-required"), "{numbers}");
+        let b64 = |bytes: &[u8]| json(serde_json::json!({ "base64": base64::engine::general_purpose::STANDARD.encode(bytes) }));
+        call("engine_backing_encode_push", b64(&chunk), &[]).unwrap();
+        let big = call("engine_backing_encode_push", b64(&vec![0u8; MAX_ENCODE_CHUNK_BYTES + 8]), &[]).unwrap_err();
+        assert!(big.starts_with("backing-too-large"), "{big}");
+        let InvokeResponseBody::Raw(ogg) = call("engine_backing_encode_finish", json(serde_json::json!({})), &[]).unwrap() else {
+            panic!("raw 응답이 아니다");
+        };
+        assert_eq!(&ogg[..4], b"OggS");
+
+        // 만든 파일을 머리글과 함께 다시 싣는다: raw 한 번, base64 한 번(같은 스템은 바꿔 넣는다)
+        let begin = serde_json::json!({ "trackId": "t1", "stems": [{ "name": "mix", "bytes": ogg.len() }], "durationFrames": frames * 2 });
+        call("engine_backing_begin", json(begin), &[]).unwrap();
+        let headers = [("trackId", "t1"), ("stem", "mix")];
+        call("engine_backing_load_stem", InvokeBody::Raw(ogg.clone()), &headers).unwrap();
+        call("engine_backing_load_stem", b64(&ogg), &headers).unwrap();
+        let InvokeResponseBody::Json(info) = call("engine_backing_commit", json(serde_json::json!({ "trackId": "t1" })), &[]).unwrap() else {
+            panic!("JSON 응답이 아니다");
+        };
+        assert!(info.contains(&format!("\"durationFrames\":{}", frames * 2)), "{info}");
     }
 
     /// `body[open]`이 `(`일 때 짝 `)`의 위치(괄호 깊이만 센다 — 이 파일의 문자열에는 짝 없는 괄호가 없다).

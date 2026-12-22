@@ -42,3 +42,8 @@ export const DEVICE_RESET_RECOVERING_MESSAGE = '오디오 드라이버 설정이
 export function isDeviceRecoveringNotice(notice: string): boolean {
   return notice === DEVICE_RECOVERING_MESSAGE || notice === DEVICE_RESET_RECOVERING_MESSAGE
 }
+
+/** 합주실 음원(P2-38) 신호·거부인가. 음원 거부는 음원만의 일이라 연주·방송을 멈추지 않는다 */
+export function isBackingSignal(p: { type?: unknown; code?: unknown }): boolean {
+  return p.type === 'backing-state' || p.type === 'backing-ready-state' || (p.type === 'error' && typeof p.code === 'string' && p.code.startsWith('backing-'))
+}

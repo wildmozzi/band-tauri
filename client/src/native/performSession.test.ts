@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { EngineConfig, EngineStats, LocalDescriptor, MetronomeConfig, PeerStats, RelayConfig, RelayStats } from './engineApi'
+import type { BackingEngine } from './backingEngine'
+import type { BackingHttp } from './backingSession'
 import { DEFAULT_ENGINE_CONFIG } from './engineConfig'
 import {
   DESCRIPTOR_INVALID_MESSAGE,
@@ -1348,5 +1350,63 @@ describe('PerformSession 정한 마디만 울리기 (P2-29)', () => {
     await flush()
     expect(engine.metronomeConfigs).toHaveLength(1)
     expect(session.getState().metronome?.bpm).toBe(100)
+  })
+})
+
+describe('PerformSession 음원 함께 재생 연결 (P2-38)', () => {
+  const state = { type: 'backing-state', seq: 1, track: { trackId: 't1', title: '', source: 'stems', stems: ['mix'], durationFrames: 100 }, transport: { playing: false, posFrames: 0, startUs: null, refPeerId: null }, stemsOn: { mix: true }, by: {}, ready: {} }
+
+  function backingSetup() {
+    const engine = new FakeEngine() as FakeEngine & { backing: BackingEngine }
+    const calls: string[] = []
+    const note = (name: string) => vi.fn(async () => { calls.push(name); return null as never })
+    engine.backing = {
+      begin: note('begin'), loadStem: note('load'), commit: vi.fn(async (trackId) => ({ trackId, stems: ['mix'], durationFrames: 100, memoryBytes: 1 })),
+      unload: note('unload'), setTransport: note('transport'), plan: note('plan'), setStems: note('stems'), setGain: note('gain'),
+      encodeBegin: note('eb'), encodePush: note('ep'), encodeFinish: note('ef'), encodeCancel: note('ec'),
+    }
+    const sent: SignalOut[] = []
+    let room: string | null = 'room'
+    const http: BackingHttp = {
+      upload: async () => ({ trackId: 'x' }), fromStems: async () => ({ trackId: 'x' }),
+      urls: async () => [{ name: 'mix', url: 'u', bytes: 1 }], download: async () => new Uint8Array(1),
+    }
+    const session = new PerformSession(engine, {
+      send: (p) => sent.push(p), getSelfId: () => 'me', getRoomId: () => room, getOtherPerformers: () => [],
+      backing: { getUserId: () => 'u', http: async () => http },
+    })
+    return { engine, calls, sent, session, leave: () => { room = null } }
+  }
+
+  it('연주하는 동안만 화면 상태가 있고, 장치 분실로 엔진만 다시 열 때는 곡과 상태를 유지한다', async () => {
+    const t = backingSetup()
+    t.session.handleSignal(state)
+    expect(t.session.getState().backing ?? null).toBeNull() // 연주 전에는 버린다
+    await t.session.start({ instrument: 'guitar', config: DEFAULT_ENGINE_CONFIG, nickname: 'n', isHost: false })
+    expect(t.session.handleSignal(state)).toBe(true)
+    await sleep(5)
+    expect(t.session.getState().backing?.load.status).toBe('ready')
+
+    t.session.handleSignal({ type: 'error', code: 'ssrc-conflict' }) // 엔진만 다시 시작
+    await sleep(5)
+    expect(t.session.getState()).toMatchObject({ phase: 'running', backing: { load: { status: 'ready' } } })
+    t.calls.length = 0
+    t.session.handleSignal(state)
+    await sleep(5)
+    expect(t.calls).toEqual(['stems', 'transport']) // 다시 받지 않고 같은 seq라도 적용
+
+    t.leave()
+    await t.session.stop({ notify: false })
+    await sleep(5)
+    expect(t.session.getState().backing).toBeNull()
+    expect(last(t.calls)).toBe('unload')
+  })
+
+  it('음원 거부는 음원 오류로만 남고 연주는 이어진다', async () => {
+    const t = backingSetup()
+    await t.session.start({ instrument: 'guitar', config: DEFAULT_ENGINE_CONFIG, nickname: 'n', isHost: false })
+    expect(t.session.handleSignal({ type: 'error', code: 'backing-not-performer', message: 'm' })).toBe(true)
+    expect(t.session.getState()).toMatchObject({ phase: 'running', error: null, backing: { error: { code: 'backing-not-performer' } } })
+    await t.session.stop()
   })
 })
