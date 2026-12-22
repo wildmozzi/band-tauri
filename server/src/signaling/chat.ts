@@ -1,6 +1,6 @@
 import type { Ctx } from './ctx'
 import { MAX_CHAT_LENGTH, type Msg } from './protocol'
-import { isAuthenticated, send, type Registry } from './registry'
+import { isLoggedIn, send, type Registry } from './registry'
 
 /** 채팅 (설계 docs/server-architecture.md 2.1절 J, 계층 2). 상태 없음(중계만) */
 
@@ -18,7 +18,7 @@ export function handleChat(ctx: Ctx<ChatSvc>, msg: Msg) {
 
   // 익명 관람자는 채팅할 수 없다(P2-14c). 신원은 JWT(auth 단계에서 검증한 userId)로만 판단한다 — 클라이언트가 보낸 필드는 보지 않는다.
   // insecureDevMode(로컬 개발, Supabase 없음)는 연주 시작처럼 auth를 보낸 연결을 로그인으로 본다
-  if (!isAuthenticated(client) && !(ctx.svc.insecureDevMode && client.auth.state === 'authenticated')) {
+  if (!isLoggedIn(client, ctx.svc.insecureDevMode)) {
     send(ctx.ws, { type: 'error', code: 'chat-login-required', message: '로그인하면 채팅할 수 있어요.' })
     return
   }

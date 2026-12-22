@@ -258,6 +258,8 @@ export function createBacking(registry: Registry, deps: Pick<WsDeps, 'deleteRoom
     if (b && isAuthenticated(client) && isPerformer(client)) send(ws, message(b))
   }
 
+  // 개발 모드 예외(registry `isLoggedIn`)는 일부러 쓰지 않는다: 조작자는 엔진을 켠 연결(native.active)인데
+  // 엔진 세션(nativeSession)부터 `isAuthenticated`를 요구하고, findPerformer는 userId로 찾는다. 여기만 넓혀도 열리는 경로가 없다.
   const isOperator = (c: Client) => isAuthenticated(c) && isPerformer(c) && c.native.active
 
   function control(ws: Client['conn']['ws'], client: Client, roomId: string, msg: Msg) {
