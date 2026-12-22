@@ -518,8 +518,11 @@ export class PerformSession {
         return true
       }
       this.lastKeyConflictAt = now
+      const outerStops = this.outerStops
       void this.restart().then(() => {
-        if (this.state.phase === 'running') this.setState({ error: KEY_CONFLICT_MESSAGE })
+        // 그사이 사용자가 멈췄다가 다시 시작했으면 지금 도는 것은 이 재시작이 연 연주가 아니다 — 안내를 붙이지 않는다 (PR #322 리뷰 L-1).
+        // 엔진 명령이 한 줄(큐)이라 지금은 이 재시작이 사용자의 새 시작보다 먼저 끝나 닿지 않는 순서다 — 그 순서가 바뀌어도 틀리지 않게 막아 둔다
+        if (this.state.phase === 'running' && outerStops === this.outerStops) this.setState({ error: KEY_CONFLICT_MESSAGE })
       })
       return true
     }
