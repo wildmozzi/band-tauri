@@ -174,7 +174,8 @@ export class DeviceRecovery<S extends RecoverableStart> {
   private async recover(reason: DeviceRestartReason): Promise<void> {
     const last = this.host.lastStart()
     if (this.run || !last || !this.host.isRunning()) return
-    const isReset = reason === 'device-reset'
+    const run = newDeviceRestartRun(reason)
+    const isReset = run.reason === 'device-reset'
     const now = this.opts.now()
     const [windowMs, max] = isReset ? [this.opts.resetWindowMs, this.opts.resetMaxRecoveries] : [this.opts.lostWindowMs, this.opts.lostMaxRecoveries]
     const times = (isReset ? this.resetTimes : this.lostTimes).filter((t) => now - t < windowMs)
@@ -186,7 +187,6 @@ export class DeviceRecovery<S extends RecoverableStart> {
       return
     }
 
-    const run = newDeviceRestartRun(reason)
     this.run = run
     // 바깥 정지(사용자·퇴장)가 있었으면 이 반복문은 끝이다 — 그 뒤 다시 시작해 새 재시작이 돌고 있어도 끼어들지 않는다(#263 리뷰 L-4)
     const cancelled = () => this.run !== run

@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest'
 import type { MetronomeView } from './metronomeLogic'
 import {
   NO_RESTART,
-  engineStarted,
+  noteEngineStarted,
   forgetHostedMetronome,
   newDeviceRestartRun,
-  startFailed,
+  noteStartFailure,
   startFailureOutcome,
-  stopForRestart,
+  enterRestart,
   stopNoticeDue,
-  stopNoticeSent,
+  stopNoticeSettled,
   type RestartState,
   type StartFailure,
   type StartFailureOutcome,
@@ -50,16 +50,16 @@ describe('startFailureOutcome — 엔진 시작 실패 뒤의 처리(표)', () =
 
 describe('밀린 연주 중단 알림(owesStopNotice)', () => {
   it("'idle-unannounced'로 멈췄을 때만 밀린다", () => {
-    expect(startFailed(NO_RESTART, 'idle-unannounced')).toEqual(owing)
-    expect(startFailed(NO_RESTART, 'idle')).toBe(NO_RESTART)
-    expect(startFailed(NO_RESTART, 'keep-restarting')).toBe(NO_RESTART)
-    expect(startFailed(owing, 'idle')).toBe(owing) // 겹친 재시작의 조용한 실패가 앞 실패의 밀린 알림을 지우지 않는다
+    expect(noteStartFailure(NO_RESTART, 'idle-unannounced')).toEqual(owing)
+    expect(noteStartFailure(NO_RESTART, 'idle')).toBe(NO_RESTART)
+    expect(noteStartFailure(NO_RESTART, 'keep-restarting')).toBe(NO_RESTART)
+    expect(noteStartFailure(owing, 'idle')).toBe(owing) // 겹친 재시작의 조용한 실패가 앞 실패의 밀린 알림을 지우지 않는다
   })
 
   it('기억한 메트로놈은 건드리지 않는다', () => {
-    expect(startFailed(remembering, 'idle-unannounced')).toEqual({ ...remembering, owesStopNotice: true })
-    expect(engineStarted({ ...remembering, owesStopNotice: true })).toEqual(remembering)
-    expect(stopNoticeSent({ ...remembering, owesStopNotice: true })).toEqual(remembering)
+    expect(noteStartFailure(remembering, 'idle-unannounced')).toEqual({ ...remembering, owesStopNotice: true })
+    expect(noteEngineStarted({ ...remembering, owesStopNotice: true })).toEqual(remembering)
+    expect(stopNoticeSettled({ ...remembering, owesStopNotice: true })).toEqual(remembering)
   })
 
   // [밀림, 다시 열었나, idle, 장치 재시작 중, 지금 보내나]
@@ -74,38 +74,38 @@ describe('밀린 연주 중단 알림(owesStopNotice)', () => {
     expect(stopNoticeDue({ hostedMetronome: null, owesStopNotice: owes }, { restarted, idle, deviceRestart })).toBe(due)
   })
 
-  it('보냈거나 엔진이 다시 뜨면 지운다 — 한 번만 알린다', () => {
-    expect(stopNoticeSent(owing)).toEqual(NO_RESTART)
-    expect(engineStarted(owing)).toEqual(NO_RESTART)
-    expect(stopNoticeSent(NO_RESTART)).toBe(NO_RESTART)
-    expect(engineStarted(NO_RESTART)).toBe(NO_RESTART)
+  it('알렸거나(서버가 먼저 내렸거나) 엔진이 다시 뜨면 지운다 — 한 번만 알린다', () => {
+    expect(stopNoticeSettled(owing)).toEqual(NO_RESTART)
+    expect(noteEngineStarted(owing)).toEqual(NO_RESTART)
+    expect(stopNoticeSettled(NO_RESTART)).toBe(NO_RESTART)
+    expect(noteEngineStarted(NO_RESTART)).toBe(NO_RESTART)
   })
 })
 
-describe('stopForRestart — 재시작 앞 정지와 방장 메트로놈', () => {
+describe('enterRestart — 재시작 앞 정지와 방장 메트로놈', () => {
   it('내가 켠 메트로놈: 정지를 알리고 같은 BPM·박자·박 단위를 기억한다(PR #36 M1, P2-31)', () => {
-    expect(stopForRestart(NO_RESTART, hosted({ bpm: 96, beatsPerBar: 3 }))).toEqual({
+    expect(enterRestart(NO_RESTART, hosted({ bpm: 96, beatsPerBar: 3 }))).toEqual({
       state: { hostedMetronome: { bpm: 96, beatsPerBar: 3, beatUnit: undefined }, owesStopNotice: false },
       metronomeToStop: { bpm: 96, beatsPerBar: 3, beatUnit: undefined },
     })
-    expect(stopForRestart(NO_RESTART, hosted({ beatUnit: 8 })).state.hostedMetronome).toEqual({ bpm: 100, beatsPerBar: 4, beatUnit: 8 })
+    expect(enterRestart(NO_RESTART, hosted({ beatUnit: 8 })).state.hostedMetronome).toEqual({ bpm: 100, beatsPerBar: 4, beatUnit: 8 })
   })
 
   it('정한 마디만 울리던 계획(카운트인)은 정지만 알리고 기억하지 않는다(P2-29)', () => {
-    const r = stopForRestart(NO_RESTART, hosted({ bars: 2 }))
+    const r = enterRestart(NO_RESTART, hosted({ bars: 2 }))
     expect(r.metronomeToStop).toMatchObject({ bpm: 100, beatsPerBar: 4 })
     expect(r.state).toBe(NO_RESTART)
   })
 
   it('따르는 중·꺼짐·없음: 알리지도 기억하지도 않고, 앞서 기억한 것은 그대로 둔다', () => {
     for (const m of [hosted({ leaderId: 'host' }), hosted({ running: false }), null, undefined]) {
-      expect(stopForRestart(NO_RESTART, m)).toEqual({ state: NO_RESTART, metronomeToStop: null })
-      expect(stopForRestart(remembering, m).state).toBe(remembering)
+      expect(enterRestart(NO_RESTART, m)).toEqual({ state: NO_RESTART, metronomeToStop: null })
+      expect(enterRestart(remembering, m).state).toBe(remembering)
     }
   })
 
   it('밀린 알림은 건드리지 않는다', () => {
-    expect(stopForRestart(owing, hosted()).state.owesStopNotice).toBe(true)
+    expect(enterRestart(owing, hosted()).state.owesStopNotice).toBe(true)
   })
 
   it('forgetHostedMetronome: 기억만 버린다(#208 리뷰 L-2)', () => {

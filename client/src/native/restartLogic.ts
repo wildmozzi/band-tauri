@@ -18,6 +18,7 @@ import type { MetronomeView } from './metronomeLogic'
 export type DeviceRestartReason = 'device-lost' | 'device-reset'
 
 export interface DeviceRestartRun {
+  /** 다시 여는 사다리·반복 상한·안내 문구를 고른다(`DeviceRecovery.recover`) */
   readonly reason: DeviceRestartReason
   /** 이 재시작 중 마지막 엔진 시작 실패 사유(리셋 재시작이 전부 실패했을 때 안내에 붙인다). 재시작마다 새로 시작한다 */
   lastError: string | null
@@ -53,7 +54,7 @@ export const NO_RESTART: RestartState = { hostedMetronome: null, owesStopNotice:
  * 마디 수 제한이 있던 메트로놈(카운트인 등)은 정지만 알리고 기억하지 않는다 — 처음부터 다시 세면 안 되는 일회성 계획이다(P2-29).
  * 내가 켠 메트로놈이 없으면(따르는 중·꺼짐) 아무것도 바꾸지 않는다.
  */
-export function stopForRestart(
+export function enterRestart(
   state: RestartState,
   metronome: MetronomeView | null | undefined,
 ): { state: RestartState; metronomeToStop: HostedMetronomeMemo | null } {
@@ -111,12 +112,12 @@ export function startFailureOutcome(failure: StartFailure, ctx: StartFailureCont
   return 'idle'
 }
 
-export function startFailed(state: RestartState, outcome: StartFailureOutcome): RestartState {
+export function noteStartFailure(state: RestartState, outcome: StartFailureOutcome): RestartState {
   return outcome === 'idle-unannounced' && !state.owesStopNotice ? { ...state, owesStopNotice: true } : state
 }
 
 /** 엔진이 떴다(곧 start-performing을 다시 보낸다): 서버가 아는 것과 다시 맞으므로 밀린 알림은 없다 */
-export function engineStarted(state: RestartState): RestartState {
+export function noteEngineStarted(state: RestartState): RestartState {
   return state.owesStopNotice ? { ...state, owesStopNotice: false } : state
 }
 
@@ -129,6 +130,10 @@ export function stopNoticeDue(state: RestartState, now: { restarted: boolean; id
   return state.owesStopNotice && !now.restarted && now.idle && !now.deviceRestart
 }
 
-export function stopNoticeSent(state: RestartState): RestartState {
+/**
+ * 밀린 알림이 풀렸다: 방금 연주 중단을 알렸거나(재시작 끝·바깥 정지·장치 재시작 포기), 서버가 먼저 연주자에서 내렸다
+ * (연주 거부·재연결 시간 초과 — 알림 없는 정지). "서버가 아직 모른다"는 그 뒤로 참이 아니다 (PR #321 리뷰 L-1)
+ */
+export function stopNoticeSettled(state: RestartState): RestartState {
   return state.owesStopNotice ? { ...state, owesStopNotice: false } : state
 }

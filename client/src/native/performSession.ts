@@ -45,13 +45,13 @@ import { DeviceRecovery } from './deviceRecovery'
 import type { PerformHost } from './performHost'
 import {
   NO_RESTART,
-  engineStarted,
+  enterRestart,
   forgetHostedMetronome,
-  startFailed,
+  noteEngineStarted,
+  noteStartFailure,
   startFailureOutcome,
-  stopForRestart,
   stopNoticeDue,
-  stopNoticeSent,
+  stopNoticeSettled,
   type RestartState,
   type StartFailure,
 } from './restartLogic'
@@ -260,6 +260,7 @@ export class PerformSession {
         this.restartState = forgetHostedMetronome(this.restartState)
         this.env.send({ type: 'native-leave' })
         this.env.send({ type: 'stop-performing' })
+        this.restartState = stopNoticeSettled(this.restartState)
         this.setState({ phase: 'idle', instrument: null, sessionId: null, error })
       },
       onNotice: (deviceNotice) => this.setState({ deviceNotice }),
@@ -347,7 +348,7 @@ export class PerformSession {
         if (gen === this.gen) {
           // 장치 분실 재시작의 시도 실패는 오류로 보이지 않는다 — 다음 시도(기본 장치)를 하거나 전부 실패하면 안내한다 (#208 리뷰 L-4)
           if (this.deviceRecovery.active) this.deviceRecovery.startFailed(errorText(err))
-          this.startFailed('engine-error', userInitiated, roomId, `오디오 엔진 시작 실패: ${errorText(err)}`)
+          this.handleStartFailure('engine-error', userInitiated, roomId, `오디오 엔진 시작 실패: ${errorText(err)}`)
         }
         return false
       }
@@ -358,14 +359,14 @@ export class PerformSession {
         await this.engine.stop().catch(() => {})
         if (gen === this.gen) {
           this.gen++
-          if (stale) this.startFailed('superseded', userInitiated, roomId, null)
-          else this.startFailed('invalid-descriptor', userInitiated, roomId, '엔진이 올바르지 않은 연결 정보를 반환했습니다.')
+          if (stale) this.handleStartFailure('superseded', userInitiated, roomId, null)
+          else this.handleStartFailure('invalid-descriptor', userInitiated, roomId, '엔진이 올바르지 않은 연결 정보를 반환했습니다.')
         }
         return false
       }
 
       this.deadStats = 0
-      this.restartState = engineStarted(this.restartState)
+      this.restartState = noteEngineStarted(this.restartState)
       this.deviceRecovery.engineStarted()
       this.relay.engineStarted(descriptor.ssrc)
       this.setState({ phase: 'running' })
@@ -385,7 +386,7 @@ export class PerformSession {
    * 지금 세대의 엔진 시작이 실패했다: 장치 재시작이 이어 가면 'restarting'을 유지하고, 아니면 idle로 내린다(restartLogic.startFailureOutcome).
    * 재시작 경로가 스스로 멈춘 것이면 서버에 알릴 것이 밀렸다고 적어 둔다 — 알리는 것은 restart()가 한다
    */
-  private startFailed(failure: StartFailure, userInitiated: boolean, roomId: string, error: string | null): void {
+  private handleStartFailure(failure: StartFailure, userInitiated: boolean, roomId: string, error: string | null): void {
     const outcome = startFailureOutcome(failure, {
       userInitiated,
       deviceRestart: this.deviceRecovery.active,
@@ -395,7 +396,7 @@ export class PerformSession {
       this.setState({ phase: 'restarting' })
       return
     }
-    this.restartState = startFailed(this.restartState, outcome)
+    this.restartState = noteStartFailure(this.restartState, outcome)
     this.setState({ phase: 'idle', instrument: null, sessionId: null, error })
   }
 
@@ -428,11 +429,13 @@ export class PerformSession {
     this.clearMetronomeEndTimer()
     if (forRestart) this.setState({ phase: 'restarting', stats: null, error, relayError: null, metronome: null, firstAudio: null })
     else this.setState({ phase: 'idle', instrument: null, sessionId: null, stats: null, error, relayError: null, metronome: null, firstAudio: null })
+    if (wasRunning && notify) {
+      this.env.send({ type: 'native-leave' })
+      this.env.send({ type: 'stop-performing' })
+    }
+    // 바깥 정지가 방금 알렸거나, 알림 없는 정지(서버가 먼저 연주자에서 내림)면 재시작이 밀어 둔 알림은 더 없다 (PR #321 리뷰 L-1)
+    if (!forRestart && (wasRunning || !notify)) this.restartState = stopNoticeSettled(this.restartState)
     if (wasRunning) {
-      if (notify) {
-        this.env.send({ type: 'native-leave' })
-        this.env.send({ type: 'stop-performing' })
-      }
       await this.enqueue(() => this.engine.stop()).catch((err) => console.warn('[Native] engine_stop 실패:', errorText(err)))
     }
   }
@@ -600,7 +603,7 @@ export class PerformSession {
     // 아니면 서버는 계속 연주자로 알고 다른 사람에게 이 사람이 연주 중으로 보였다 (#208 재리뷰 L-7).
     // 그사이 사용자가 멈췄거나(이미 알림) 장치 재시작이 이어받았으면 보내지 않는다
     if (stopNoticeDue(this.restartState, { restarted: ok, idle: this.state.phase === 'idle', deviceRestart: this.deviceRecovery.active })) {
-      this.restartState = stopNoticeSent(this.restartState)
+      this.restartState = stopNoticeSettled(this.restartState)
       this.env.send({ type: 'native-leave' })
       this.env.send({ type: 'stop-performing' })
     }
@@ -608,7 +611,7 @@ export class PerformSession {
 
   /** 방장 메트로놈을 기억해 둔 채(따르는 쪽에는 정지를 알리고) 알림 없이 엔진을 멈춘다(재시작 앞 단계) */
   private async stopForRestart(): Promise<void> {
-    const { state, metronomeToStop } = stopForRestart(this.restartState, this.state.metronome)
+    const { state, metronomeToStop } = enterRestart(this.restartState, this.state.metronome)
     this.restartState = state
     if (metronomeToStop) {
       this.env.send({ type: 'metronome', state: { running: false, bpm: metronomeToStop.bpm, beatsPerBar: metronomeToStop.beatsPerBar, startUs: 0 } })
