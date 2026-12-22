@@ -1,8 +1,6 @@
-import { Router, type NextFunction, type Request, type Response } from 'express'
-import { rateLimit } from 'express-rate-limit'
+import { Router } from 'express'
 import { requireAuth } from '../lib/auth'
-import { StoreUnavailableError } from '../repositories/errors'
-import { ServiceError } from '../services/errors'
+import { limiter, sendServiceError } from '../lib/http'
 import type { PostService } from '../services/postService'
 import { createPostBody, postFieldIssues, postIdParams, updatePostBody } from './schemas'
 
@@ -29,17 +27,7 @@ export interface PostUserLimits {
 
 export const DEFAULT_POST_USER_LIMITS: PostUserLimits = { createPerMinute: 5, createPerDay: 50, editPerMinute: 30 }
 
-function sendServiceError(res: Response, error: unknown): boolean {
-  if (error instanceof ServiceError) {
-    res.status(error.status).json(error.body)
-    return true
-  }
-  if (error instanceof StoreUnavailableError) {
-    res.status(503).json({ success: false, error: '게시글 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.' })
-    return true
-  }
-  return false
-}
+const UNAVAILABLE = '게시글 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.'
 
 export function createPostsRouter(
   service: PostService,
@@ -50,32 +38,18 @@ export function createPostsRouter(
   } = {},
 ) {
   const router = Router()
-  const limitMessage = { success: false, error: '요청이 너무 많습니다. 잠시 후 다시 시도해주세요.' }
-  if (opts.rateLimits !== false) {
-    // 글쓰기·수정: IP당 분당 20회 (이미지 확인이 저장소 HEAD를 부른다)
-    router.use(rateLimit({
-      windowMs: 60_000,
-      limit: 20,
-      standardHeaders: 'draft-7',
-      legacyHeaders: false,
-      message: limitMessage,
-    }))
-  }
-  router.use(requireAuth)
+  // 글쓰기·수정: IP당 분당 20회 (이미지 확인이 저장소 HEAD를 부른다)
+  router.use(limiter({ enabled: opts.rateLimits !== false, windowMs: 60_000, limit: 20 }), requireAuth)
 
-  const passthrough = (_req: Request, _res: Response, next: NextFunction) => next()
   const userLimitsOn = opts.rateLimits !== false || opts.userLimits !== undefined
   const limits: PostUserLimits = { ...DEFAULT_POST_USER_LIMITS, ...opts.userLimits }
-  const perUser = (name: string, windowMs: number, limit: number) => userLimitsOn
-    ? rateLimit({
-      windowMs,
-      limit,
-      standardHeaders: 'draft-7',
-      legacyHeaders: false,
-      message: { success: false, error: '글을 너무 자주 쓰고 있습니다. 잠시 후 다시 시도해주세요.' },
-      keyGenerator: (_req, res) => `${name}:${String(res.locals.userId)}`,
-    })
-    : passthrough
+  const perUser = (name: string, windowMs: number, limit: number) => limiter({
+    enabled: userLimitsOn,
+    windowMs,
+    limit,
+    perUser: name,
+    message: { success: false, error: '글을 너무 자주 쓰고 있습니다. 잠시 후 다시 시도해주세요.' },
+  })
   const createLimits = [perUser('pc-m', 60_000, limits.createPerMinute), perUser('pc-d', 24 * 60 * 60_000, limits.createPerDay)]
   const editLimit = perUser('pe-m', 60_000, limits.editPerMinute)
 
@@ -89,7 +63,7 @@ export function createPostsRouter(
       const post = await service.create(res.locals.userId as string, parsed.data)
       res.status(201).json({ success: true, post })
     } catch (error) {
-      if (sendServiceError(res, error)) return
+      if (sendServiceError(res, error, UNAVAILABLE)) return
       console.error('[POSTS] create failed:', error instanceof Error ? error.message : error)
       res.status(500).json({ success: false, error: '게시글 작성에 실패했습니다.' })
     }
@@ -106,7 +80,7 @@ export function createPostsRouter(
       const post = await service.update(res.locals.userId as string, params.data.id, body.data)
       res.json({ success: true, post })
     } catch (error) {
-      if (sendServiceError(res, error)) return
+      if (sendServiceError(res, error, UNAVAILABLE)) return
       console.error('[POSTS] update failed:', error instanceof Error ? error.message : error)
       res.status(500).json({ success: false, error: '게시글 수정에 실패했습니다.' })
     }

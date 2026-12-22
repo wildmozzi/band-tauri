@@ -1,8 +1,6 @@
-import { Router, type Response } from 'express'
-import { rateLimit } from 'express-rate-limit'
+import { Router } from 'express'
 import { requireAuth } from '../lib/auth'
-import { StoreUnavailableError } from '../repositories/errors'
-import { ServiceError } from '../services/errors'
+import { limiter, sendServiceError } from '../lib/http'
 import { getDefaultRoomService, type RoomService } from '../services/roomService'
 import { createRoomBody, roomIdParams, setRoomPasswordBody } from './schemas'
 
@@ -14,28 +12,12 @@ import { createRoomBody, roomIdParams, setRoomPasswordBody } from './schemas'
  */
 
 
-function sendServiceError(res: Response, error: unknown): boolean {
-  if (error instanceof ServiceError) {
-    res.status(error.status).json(error.body)
-    return true
-  }
-  if (error instanceof StoreUnavailableError) {
-    res.status(503).json({ success: false, error: '방 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.' })
-    return true
-  }
-  return false
-}
+const UNAVAILABLE = '방 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.'
 
-export function createRoomsRouter(service: RoomService = getDefaultRoomService()) {
+export function createRoomsRouter(service: RoomService = getDefaultRoomService(), opts: { rateLimits?: boolean } = {}) {
   const router = Router()
-  // 방 생성·비밀번호 변경: IP당 분당 30회 (scrypt CPU 소모 방지)
-  router.use(rateLimit({
-    windowMs: 60_000,
-    limit: 30,
-    standardHeaders: 'draft-7',
-    legacyHeaders: false,
-    message: { success: false, error: '요청이 너무 많습니다. 잠시 후 다시 시도해주세요.' },
-  }), requireAuth)
+  // 방 생성·비밀번호 변경: IP당 분당 30회 (scrypt CPU 소모 방지). rateLimits: false면 끈다(예전엔 무시했다, #307 4번)
+  router.use(limiter({ enabled: opts.rateLimits !== false, windowMs: 60_000, limit: 30 }), requireAuth)
 
   router.post('/', async (req, res) => {
     const parsed = createRoomBody.safeParse(req.body ?? {})
@@ -47,7 +29,7 @@ export function createRoomsRouter(service: RoomService = getDefaultRoomService()
       const room = await service.create(res.locals.userId as string, parsed.data)
       res.status(201).json({ success: true, room })
     } catch (error) {
-      if (sendServiceError(res, error)) return
+      if (sendServiceError(res, error, UNAVAILABLE)) return
       console.error('[ROOMS] create failed:', error instanceof Error ? error.message : error)
       res.status(500).json({ success: false, error: '방 생성에 실패했습니다.' })
     }
@@ -64,7 +46,7 @@ export function createRoomsRouter(service: RoomService = getDefaultRoomService()
       const result = await service.setPassword(res.locals.userId as string, params.data.id, body.data.password)
       res.json({ success: true, ...result })
     } catch (error) {
-      if (sendServiceError(res, error)) return
+      if (sendServiceError(res, error, UNAVAILABLE)) return
       console.error('[ROOMS] set password failed:', error instanceof Error ? error.message : error)
       res.status(500).json({ success: false, error: '비밀번호 변경에 실패했습니다.' })
     }

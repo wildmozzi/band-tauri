@@ -1,6 +1,6 @@
-import { Router, type NextFunction, type Request, type Response } from 'express'
-import { rateLimit } from 'express-rate-limit'
+import { Router, type Response } from 'express'
 import { requireAuth } from '../lib/auth'
+import { limiter } from '../lib/http'
 import {
   POST_IMAGE_MAX_BYTES,
   POST_IMAGE_UPLOAD_TTL_SEC,
@@ -44,19 +44,13 @@ export function createStorageRouter(
   const router = Router()
   const quota = opts.quota ?? new UploadQuota()
   const verified = opts.verified ?? new VerifiedKeys()
-  const passthrough = (_req: Request, _res: Response, next: NextFunction) => next()
-  const limitMessage = { success: false, error: '요청이 너무 많습니다. 잠시 후 다시 시도해주세요.' }
-  const uploadUrlLimiter = opts.rateLimits === false
-    ? passthrough
-    : rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false, message: limitMessage })
-  // 사용자 단위 상한: requireAuth 뒤에 둔다 (IP를 바꿔도 같은 계정이면 막힘, 리뷰2 M4)
-  const perUser = rateLimit({
+  const uploadUrlLimiter = limiter({ enabled: opts.rateLimits !== false, windowMs: 60_000, limit: 30 })
+  // 사용자 단위 상한: requireAuth 뒤에 둔다 (IP를 바꿔도 같은 계정이면 막힘, 리뷰2 M4). /complete·/resolve가 같은 버킷을 쓴다
+  const perUser = limiter({
+    enabled: opts.rateLimits !== false || !!opts.perUserPerMinute,
     windowMs: 60_000,
     limit: opts.perUserPerMinute ?? 30,
-    standardHeaders: 'draft-7',
-    legacyHeaders: false,
-    message: limitMessage,
-    keyGenerator: (_req, res) => `u:${String(res.locals.userId)}`,
+    perUser: 'u',
   })
 
   const unavailable = (res: Response) =>
@@ -92,7 +86,7 @@ export function createStorageRouter(
     }
   })
 
-  router.post('/post-images/complete', uploadUrlLimiter, requireAuth, opts.rateLimits === false && !opts.perUserPerMinute ? passthrough : perUser, async (req, res) => {
+  router.post('/post-images/complete', uploadUrlLimiter, requireAuth, perUser, async (req, res) => {
     if (!images) return unavailable(res)
     const parsed = postImageCompleteBody.safeParse(req.body)
     if (!parsed.success) return res.status(400).json({ success: false, error: '잘못된 요청입니다.' })
@@ -106,7 +100,7 @@ export function createStorageRouter(
     }
   })
 
-  router.post('/post-images/resolve', uploadUrlLimiter, requireAuth, opts.rateLimits === false && !opts.perUserPerMinute ? passthrough : perUser, async (req, res) => {
+  router.post('/post-images/resolve', uploadUrlLimiter, requireAuth, perUser, async (req, res) => {
     if (!images) return unavailable(res)
     const parsed = postImageResolveBody.safeParse(req.body)
     if (!parsed.success) return res.status(400).json({ success: false, error: '잘못된 요청입니다.' })

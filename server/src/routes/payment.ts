@@ -1,8 +1,7 @@
 import { Router, type Response } from 'express'
 import { PLAN_PRICES } from '../types/payment'
 import { requireAuth } from '../lib/auth'
-import { StoreUnavailableError } from '../repositories/errors'
-import { ServiceError } from '../services/errors'
+import { sendServiceError } from '../lib/http'
 import { getDefaultSubscriptionService, scheduledPassView, userSubscriptionView, type SubscriptionService } from '../services/subscriptionService'
 import { createDefaultPaymentOrderService, type PaymentOrderService } from '../services/paymentOrderService'
 import { cancelPaymentBody, changePlanBody, confirmPaymentBody, createOrderBody, orderIdParams } from './schemas'
@@ -53,18 +52,7 @@ const PLANS = {
   }
 }
 
-/** service 오류를 HTTP 응답으로. 처리했으면 true */
-function sendServiceError(res: Response, error: unknown): boolean {
-  if (error instanceof ServiceError) {
-    res.status(error.status).json(error.body)
-    return true
-  }
-  if (error instanceof StoreUnavailableError) {
-    res.status(503).json({ success: false, error: '결제 시스템을 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.' })
-    return true
-  }
-  return false
-}
+const UNAVAILABLE = '결제 시스템을 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.'
 
 export function createPaymentRouter(
   service: SubscriptionService = getDefaultSubscriptionService(),
@@ -86,7 +74,7 @@ export function createPaymentRouter(
       const quotes = await orders.getQuotes(res.locals.userId as string)
       res.json({ success: true, ...quotes })
     } catch (error) {
-      if (sendServiceError(res, error)) return
+      if (sendServiceError(res, error, UNAVAILABLE)) return
       console.error('Quote error:', error)
       res.status(500).json({ success: false, error: '요금제 변경 정보를 불러오는 중 오류가 발생했습니다.' })
     }
@@ -102,7 +90,7 @@ export function createPaymentRouter(
       const order = await orders.createOrder(res.locals.userId as string, parsed.data.planType)
       res.status(201).json({ success: true, order })
     } catch (error) {
-      if (sendServiceError(res, error)) return
+      if (sendServiceError(res, error, UNAVAILABLE)) return
       console.error('Order creation error:', error)
       res.status(500).json({ success: false, error: '주문 생성 중 오류가 발생했습니다.' })
     }
@@ -118,7 +106,7 @@ export function createPaymentRouter(
       const order = await orders.getOrderStatus(res.locals.userId as string, parsed.data.orderId)
       res.json({ success: true, order })
     } catch (error) {
-      if (sendServiceError(res, error)) return
+      if (sendServiceError(res, error, UNAVAILABLE)) return
       console.error('Order status error:', error)
       res.status(500).json({ success: false, error: '주문 상태 조회 중 오류가 발생했습니다.' })
     }
@@ -146,7 +134,7 @@ export function createPaymentRouter(
         }
       })
     } catch (error) {
-      if (sendServiceError(res, error)) return
+      if (sendServiceError(res, error, UNAVAILABLE)) return
       console.error('Payment confirmation error:', error)
       res.status(500).json({
         success: false,
@@ -170,7 +158,7 @@ export function createPaymentRouter(
         message: '결제가 취소되었습니다.'
       })
     } catch (error) {
-      if (sendServiceError(res, error)) return
+      if (sendServiceError(res, error, UNAVAILABLE)) return
       console.error('Payment cancellation error:', error)
       res.status(500).json({
         success: false,
@@ -185,7 +173,7 @@ export function createPaymentRouter(
       await service.cancelScheduled(res.locals.userId as string, '예약 취소(사용자 요청)')
       res.json({ success: true, message: '예약을 취소했습니다. 결제 금액은 전액 환불됩니다.' })
     } catch (error) {
-      if (sendServiceError(res, error)) return
+      if (sendServiceError(res, error, UNAVAILABLE)) return
       console.error('Scheduled cancellation error:', error)
       res.status(500).json({ success: false, error: '예약 취소 중 오류가 발생했습니다.' })
     }
@@ -197,7 +185,7 @@ export function createPaymentRouter(
       const state = await service.getPlanState(userId)
       res.json({ success: true, user: userSubscriptionView(userId, state.current), scheduled: scheduledPassView(state.scheduled) })
     } catch (error) {
-      if (sendServiceError(res, error)) return
+      if (sendServiceError(res, error, UNAVAILABLE)) return
       console.error('Subscription lookup error:', error)
       res.status(500).json({ success: false, error: '구독 정보 조회 중 오류가 발생했습니다.' })
     }
@@ -250,7 +238,7 @@ export function createPaymentRouter(
         newPlan: user.planType
       })
     } catch (error) {
-      if (sendServiceError(res, error)) return
+      if (sendServiceError(res, error, UNAVAILABLE)) return
       console.error('Plan change error:', error)
       res.status(500).json({
         success: false,

@@ -1,13 +1,14 @@
 import express from 'express'
 import cors from 'cors'
 import helmet from 'helmet'
-import musicRoutes from './routes/music'
+import { createMusicRouter } from './routes/music'
 import { createPaymentRouter } from './routes/payment'
 import type { SubscriptionService } from './services/subscriptionService'
 import { createRoomsRouter } from './routes/rooms'
 import type { RoomService } from './services/roomService'
 import type { PaymentOrderService } from './services/paymentOrderService'
 import { resolveCorsOrigin } from './lib/securityConfig'
+import { passthrough } from './lib/http'
 import { apiLimiter, paymentLimiter } from './lib/rateLimits'
 import { UPLOAD_DIR } from './lib/uploads'
 import { createStorageRouter } from './routes/storage'
@@ -98,15 +99,13 @@ export function createApp(options: AppOptions = {}) {
   }))
 
   // API 라우트
-  const limit = options.rateLimits === false
-    ? (_req: express.Request, _res: express.Response, next: express.NextFunction) => next()
-    : null
+  const limit = options.rateLimits === false ? passthrough : null
   app.use('/api', limit ?? apiLimiter)
-  app.use('/api/music', musicRoutes)
+  app.use('/api/music', createMusicRouter({ rateLimits: options.rateLimits }))
   app.use('/api/payment', limit ?? paymentLimiter, createPaymentRouter(options.subscriptionService, options.paymentOrderService))
   // 합주실 음원은 방 API보다 먼저 건다(자기 제한·인증을 쓴다). 여기서 맞지 않는 경로는 아래 방 API로 넘어간다
   app.use('/api/rooms', createBackingTracksRouter(options.backingTracks ?? null, { rateLimits: options.rateLimits, ...options.backingTrackLimits }))
-  app.use('/api/rooms', createRoomsRouter(options.roomService))
+  app.use('/api/rooms', createRoomsRouter(options.roomService, { rateLimits: options.rateLimits }))
   app.use('/api/ops', createOpsRouter(options.activity ?? (() => null), options.opsEnv))
   const imageStorage = options.imageStorage !== undefined ? options.imageStorage : getDefaultStorage('post-images')
   app.use('/api/posts', createPostsRouter(
