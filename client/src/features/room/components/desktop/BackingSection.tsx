@@ -1,0 +1,107 @@
+import { useState } from 'react'
+import { Icon, IconButton, Notice, UiButton } from '../../../../shared/ui/kit'
+import { cx } from '../../../../shared/ui/cx'
+import { useBackingControls } from '../../hooks/useBackingControls'
+import { BACKING_HEADPHONE_HINT } from './backingModel'
+import { BackingPanel } from './BackingPanel'
+import { BackingPicker } from './BackingPicker'
+import styles from './BackingSection.module.css'
+
+/**
+ * 음원 함께 재생(P2-38, 설계 4절) — 왼쪽 칸의 메트로놈과 녹음 사이. 연주 중인 데스크톱 앱에서만 보인다(performerUi 묶음).
+ * 접으면 한 줄(재생·제목·시간), 펼치면 위치 막대·누가 무엇을 했는지·준비·내 음량·트랙·바꾸기·내리기.
+ */
+export function BackingSection() {
+  const b = useBackingControls()
+  const [expanded, setExpanded] = useState(false)
+  const [picking, setPicking] = useState(false)
+  if (!b.available) return null
+  const openPicker = () => setPicking(true)
+
+  return (
+    <section className={styles.backing} aria-label="음원" data-testid="backing-section" data-status={b.status}>
+      {b.track ? (
+        <div className={styles.line}>
+          <IconButton
+            size="sm"
+            variant="secondary"
+            icon={b.playing ? 'pause' : 'play'}
+            aria-label={b.playing ? '음원 일시정지 (모두에게)' : '음원 재생 (모두에게)'}
+            disabled={!b.canOperate}
+            onClick={b.togglePlay}
+          />
+          <span className={styles.summary}>
+            <span className={styles.title} title={b.track.title}>
+              {b.track.title}
+            </span>
+            <span className={styles.time} data-testid="backing-time">
+              {b.statusLabel ?? `${b.posText} / ${b.durationText}`}
+            </span>
+          </span>
+          <IconButton
+            size="sm"
+            icon="chevronDown"
+            className={cx(expanded && styles.flipped)}
+            aria-label="음원 자세히"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          />
+        </div>
+      ) : b.adding ? (
+        <div className={styles.line}>
+          <span className={styles.summary}>
+            <span className={styles.title} title={b.adding.name}>
+              {b.adding.name ?? '음원'}
+            </span>
+            <span className={styles.time} role="status">
+              {b.adding.label}
+            </span>
+          </span>
+          <UiButton size="sm" variant="ghost" onClick={b.adding.phase === 'confirming' ? openPicker : b.cancelAdding}>
+            {b.adding.phase === 'confirming' ? '확인' : '취소'}
+          </UiButton>
+        </div>
+      ) : (
+        <UiButton size="sm" className={styles.pick} icon={<Icon name="plus" size={16} />} onClick={openPicker}>
+          음원 고르기
+        </UiButton>
+      )}
+
+      {b.notice && (
+        <p className={cx(styles.hint, styles.warn)} role="status">
+          {b.notice}
+        </p>
+      )}
+      {b.syncHint && (
+        <p className={styles.hint} role="status" data-testid="backing-sync-hint">
+          {b.syncHint}
+        </p>
+      )}
+      {b.error && (
+        <Notice
+          tone="bad"
+          role="alert"
+          className={styles.error}
+          actions={
+            <>
+              {b.error.retry && (
+                <UiButton size="sm" onClick={b.retryLoad}>
+                  다시 받기
+                </UiButton>
+              )}
+              <UiButton size="sm" variant="ghost" onClick={b.dismissError}>
+                닫기
+              </UiButton>
+            </>
+          }
+        >
+          {b.error.message}
+        </Notice>
+      )}
+
+      {b.track && expanded && <BackingPanel b={b} onReplace={openPicker} />}
+      {!b.track && !b.adding && <p className={styles.hint}>같이 들으며 연주할 곡을 넣습니다.</p>}
+      {picking && <BackingPicker onClose={() => setPicking(false)} hint={BACKING_HEADPHONE_HINT} />}
+    </section>
+  )
+}

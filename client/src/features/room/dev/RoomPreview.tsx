@@ -1,3 +1,6 @@
+import type { BackingCommands } from '../../../native/backingSession'
+import { backingHistoryKey } from '../backingHistoryApi'
+import { PREVIEW_BACKINGS, PREVIEW_BACKING_HISTORY, previewBacking, previewBackingCommands } from './previewBacking'
 import { lazy, Suspense, useEffect, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
@@ -20,10 +23,11 @@ import styles from './RoomPreview.module.css'
  * 조작하면 화면이 따라 바뀌는 명령만 가짜 스토어에 잇는다(믹서·모니터링·마이크·클릭 크기·채팅).
  * 나머지 명령(입장·연주 시작·요청 처리·녹음 등)은 아무 일도 하지 않는다 — 엔진·서버가 없다.
  */
-function previewActions(store: RoomSessionStore): RoomActions {
+function previewActions(store: RoomSessionStore, backing: BackingCommands | null): RoomActions {
   const mix = (peerId: string, fields: Partial<{ volume: number; pan: number; muted: boolean }>) =>
     store.patch('mixer', (m) => ({ mixSettingsMap: { ...m.mixSettingsMap, [peerId]: { ...(m.mixSettingsMap[peerId] ?? DEFAULT_MIX), ...fields } } }))
   const wired: Partial<RoomActions> = {
+    backing: () => backing,
     setMixVolume: (peerId, volume) => mix(peerId, { volume }),
     setMixPan: (peerId, pan) => mix(peerId, { pan }),
     setMixMuted: (peerId, muted) => mix(peerId, { muted }),
@@ -101,6 +105,7 @@ function DialogPreview({ dialog, isHost }: { dialog: PreviewDialog; isHost: bool
  * 웹 관람 화면: ?view=web(관람자) | web-host(웹으로 들어온 방장, 참여 요청이 온 모습) — 창을 1200×700(PC)·390×780(휴대폰)으로 본다
  * 미니 플레이어: ?view=mini(웹에서 관람하다 나간 모습) | mini-performer(앱에서 연주하다 나갔고 재연결 중) — 빈 바탕 위에 미니 플레이어만 그린다
  * 대화상자: ?dialog=info | settings | recordings | instrument | instrument-change | signout(로그아웃 전 확인, P2-34 ③ — &recording=1이면 녹음 중) — 고른 화면 위에 그 대화상자를 열어 둔다
+ * 음원 함께 재생(P2-38, 연주 화면만): ?backing=empty | converting | confirm | loading | ready | playing | unsynced | error | undelivered | left — 없으면 음원 칸을 그리지 않는다
  * 로그인이 끝나 나옴 안내(P2-34 ⑤): ?ended=signed-out | switched — 빈 바탕 위에 그 안내만 그린다
  * ?theme=dark(기본) | light — 테마는 이 화면의 바깥 컨테이너에만 건다(웹 화면 위아래의 사이트 머리글·바닥글은 실제 테마를 따른다).
  */
@@ -112,6 +117,7 @@ export function RoomPreview() {
   const isHost = view === 'performer' || view === 'web-host'
   const ended = ENDED.find((x) => x === params.get('ended')) ?? null
   const recordingNow = params.get('recording') === '1'
+  const backing = PREVIEW_BACKINGS.find((x) => x === params.get('backing')) ?? null
   const qc = useQueryClient()
   const runtime = useMemo<RoomRuntime>(() => {
     // 미니 플레이어의 방 이름은 방 상세 캐시에서 온다
@@ -120,8 +126,14 @@ export function RoomPreview() {
     const store = new RoomSessionStore(ended ? { ...state, local: { ...state.local, sessionEnded: ended } } : state)
     // 로그아웃 전 확인: 녹음 둘(하나는 이미 내려받음)
     if (dialog === 'signout') store.patch('recording', { recordings: [PREVIEW_RECORDINGS[0], { ...PREVIEW_RECORDINGS[1], downloaded: true }], isRecording: recordingNow })
-    return { store, actions: previewActions(store) }
-  }, [view, ended, dialog, recordingNow, qc])
+    // 음원 함께 재생: 가짜 상태·엔진 통계와 내 음원분리 기록(고르기 대화상자)
+    if (backing && state.perform.stats) {
+      const fake = previewBacking(backing)
+      store.patch('perform', { backing: fake.view, stats: { ...state.perform.stats, backing: fake.stats } })
+      qc.setQueryData(backingHistoryKey(undefined), PREVIEW_BACKING_HISTORY)
+    }
+    return { store, actions: previewActions(store, backing ? previewBackingCommands(store) : null) }
+  }, [view, ended, dialog, recordingNow, backing, qc])
 
   return (
     <div data-theme={theme} data-testid="room-preview">

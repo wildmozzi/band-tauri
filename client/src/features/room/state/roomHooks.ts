@@ -295,6 +295,9 @@ export function useRoomMetronome() {
 const selectBacking = (s: RoomSnapshot) => ({
   view: s.perform.backing ?? null,
   performerIds: Object.keys(s.derived.peerInstruments).join(','),
+  /** 연주자(나 포함) — 준비 표시의 이름에 쓴다. 연주자가 바뀔 때만 새 참조 */
+  performers: s.derived.peerInstruments,
+  selfId: s.connection.clientId,
 })
 
 /**
