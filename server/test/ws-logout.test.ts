@@ -4,34 +4,21 @@
  * - 토큰 검증을 기다리는 사이 닫힌 연결에 세션을 재개하지 않는다(유예 타이머가 사라져 유령으로 남던 것)
  * - 입장 처리(DB 조회)를 기다리는 사이 온 leave는 입장 뒤에 처리된다(#268 리뷰 M-1: 유령 참가자 없음)
  */
-import { describe, it, after } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'http'
-import type { WebSocketServer } from 'ws'
-import { initializeWebSocket, wsActivity } from '../src/services/wsService'
-import { authJoin, connect, sleep, waitFor, type TestClient } from './helpers'
+import { wsActivity } from '../src/services/wsService'
+import { authJoin, sleep, waitFor } from './helpers'
+import { wsHarness } from './wsHarness'
 
-const servers: { server: Server; wss: WebSocketServer }[] = []
-const opened: TestClient[] = []
-
-after(() => {
-  for (const c of opened) c.ws.terminate()
-  for (const { server, wss } of servers) {
-    wss.close()
-    server.close()
-  }
-})
+const h = wsHarness()
 
 const GRACE_MS = 400
 
 async function startWs() {
   const gate = { verify: [] as (() => void)[], meta: [] as (() => void)[], holdMeta: false }
-  const server = createServer()
-  const wss = initializeWebSocket(server, null, {
-    env: { NODE_ENV: 'test' },
+  const { url, wss } = await h.startWsServer({
     limits: { resumeGraceMs: GRACE_MS, joinBurst: 100, joinPerSec: 100 },
     deps: {
-      hasBackend: true,
       // 'tok:<user>' 또는 검증을 붙잡는 'slow:<user>'
       verifyToken: async (token) => {
         if (token.startsWith('slow:')) await new Promise<void>(r => gate.verify.push(r))
@@ -44,17 +31,9 @@ async function startWs() {
         }
         return { hostId: 'host', freeJoin: true }
       },
-      updateParticipants: async () => {},
     },
   })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push({ server, wss })
-  const url = `ws://127.0.0.1:${(server.address() as { port: number }).port}`
-  const client = async () => {
-    const c = await connect(url)
-    opened.push(c)
-    return c
-  }
+  const client = () => h.client(url)
   const inRoom = async (token: string | null) => {
     const c = await client()
     await authJoin(c, token, 'room')

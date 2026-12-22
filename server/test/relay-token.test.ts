@@ -6,12 +6,11 @@ import { describe, it, after } from 'node:test'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'http'
-import type { WebSocketServer } from 'ws'
-import { initializeWebSocket, type RoomMeta } from '../src/services/wsService'
+import type { RoomMeta } from '../src/services/wsService'
 import { deriveRelayBindKey, relayConfigFromEnv, signRelayRevoke, signRelayToken, verifyRelayRevoke, verifyRelayToken } from '../src/services/relayToken'
 import { parseRelayAddr } from '../src/services/relayRevoke'
-import { authJoin, connect, engineKey, sleep, testVerifier, waitFor, type TestClient } from './helpers'
+import { authJoin, engineKey, sleep, waitFor, type TestClient } from './helpers'
+import { wsHarness } from './wsHarness'
 
 const SECRET = 'relay-test-secret-0123456789abcdef!!'
 const NOW = 1_800_000_000
@@ -107,42 +106,14 @@ describe('relay token format', () => {
 })
 
 const ROOMS: Record<string, RoomMeta> = { free: { hostId: 'host', freeJoin: true }, free2: { hostId: 'host', freeJoin: true } }
-const servers: { server: Server; wss: WebSocketServer }[] = []
-const openClients: TestClient[] = []
+const h = wsHarness()
 
 /** relaySender 기본값은 버림(relay.example로 실제 UDP·DNS를 쓰지 않게). null이면 실제 UDP 송신기(services/relayRevoke) */
-async function startWs(env: Record<string, string>, relaySender: ((p: Buffer) => void) | null = () => {}): Promise<string> {
-  const server = createServer()
-  const wss = initializeWebSocket(server, null, {
-    env: { NODE_ENV: 'test', ...env },
-    ...(relaySender ? { relaySender } : {}),
-    deps: {
-      hasBackend: true,
-      verifyToken: testVerifier,
-      fetchRoomMeta: async (roomId) => ROOMS[roomId] ?? null,
-      updateParticipants: async () => {},
-    },
-  })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push({ server, wss })
-  return `ws://127.0.0.1:${(server.address() as { port: number }).port}`
-}
-
-async function client(url: string) {
-  const c = await connect(url)
-  openClients.push(c)
-  return c
-}
+const startWs = (env: Record<string, string>, relaySender: ((p: Buffer) => void) | null = () => {}) =>
+  h.startWs({ env, ...(relaySender ? { relaySender } : {}), rooms: ROOMS })
+const client = h.client
 
 const descriptor = (ssrc: number) => ({ ssrc, key: engineKey(ssrc), candidates: [] })
-
-after(async () => {
-  for (const c of openClients) c.ws.terminate()
-  for (const { server, wss } of servers) {
-    wss.close()
-    server.close()
-  }
-})
 
 describe('relay-token issuance over WS', async () => {
   const url = await startWs({ RELAY_SECRET: SECRET, RELAY_ADDR: 'relay.example:5000' })

@@ -6,9 +6,8 @@
  */
 import { describe, it, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'http'
-import type { WebSocketServer } from 'ws'
-import { initializeWebSocket, type RoomMeta, type WsOptions } from '../src/services/wsService'
+import type { Server } from 'http'
+import type { RoomMeta, WsOptions } from '../src/services/wsService'
 import {
   hashRoomPassword,
   verifyRoomPassword,
@@ -24,7 +23,8 @@ import {
 } from '../src/lib/roomPassword'
 import type { NewRoom, RoomRepository, RoomRow } from '../src/repositories/roomRepository'
 import { createRoomService } from '../src/services/roomService'
-import { authJoin, bearer, connect, sleep, testVerifier, type TestClient } from './helpers'
+import { authJoin, bearer, sleep, testVerifier, type TestClient } from './helpers'
+import { wsHarness } from './wsHarness'
 
 describe('room password hashing', () => {
   it('round-trips and never embeds the plaintext', async () => {
@@ -167,17 +167,10 @@ describe('PasswordAttemptLimiter', () => {
 
 // ---------------------------------------------------------------- WS
 
-const servers: { server: Server; wss: WebSocketServer }[] = []
-const openClients: TestClient[] = []
+const h = wsHarness()
 const ROOMS: Record<string, RoomMeta> = {}
 
-async function startWs(options: WsOptions): Promise<string> {
-  const server = createServer()
-  const wss = initializeWebSocket(server, null, options)
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push({ server, wss })
-  return `ws://127.0.0.1:${(server.address() as { port: number }).port}`
-}
+const startWs = async (options: WsOptions) => (await h.listen(options)).url
 
 const backend = (limits: WsOptions['limits'] = {}): WsOptions => ({
   env: { NODE_ENV: 'test' },
@@ -190,11 +183,7 @@ const backend = (limits: WsOptions['limits'] = {}): WsOptions => ({
   },
 })
 
-async function client(url: string) {
-  const c = await connect(url)
-  openClients.push(c)
-  return c
-}
+const client = h.client
 
 /** auth 후 join 응답(room-state 또는 error)을 기다려 돌려준다 */
 async function tryJoin(c: TestClient, roomId: string, password?: string, token?: string | null) {
@@ -206,14 +195,6 @@ async function tryJoin(c: TestClient, roomId: string, password?: string, token?:
   assert.ok(ok, 'join reply timed out')
   return c.inbox.slice(before).find(isReply)
 }
-
-after(async () => {
-  for (const c of openClients) c.ws.terminate()
-  for (const { server, wss } of servers) {
-    wss.close()
-    server.close()
-  }
-})
 
 describe('WS join: room password', () => {
   let url = ''

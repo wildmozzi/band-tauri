@@ -3,47 +3,23 @@
  * ② leave는 입장/퇴장 속도 제한에 걸리지 않는다 — 버려진 leave는 유령 자리를 남긴다(클라이언트는 이미 나간 것으로 본다).
  * ⑥ 인증된 연결이 leave 처리 전에 정상 종료(1000)되면 유예하지 않고 바로 퇴장시킨다. 망 끊김(1006)·수신 없음(4000)·1001은 그대로 유예.
  */
-import { describe, it, after } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'http'
-import type { WebSocketServer } from 'ws'
-import { initializeWebSocket, wsActivity } from '../src/services/wsService'
+import { wsActivity } from '../src/services/wsService'
 import type { WsLimits } from '../src/signaling/types'
-import { authJoin, connect, sleep, waitFor, type TestClient } from './helpers'
+import { authJoin, sleep, waitFor, type TestClient } from './helpers'
+import { wsHarness } from './wsHarness'
 
-const servers: { server: Server; wss: WebSocketServer }[] = []
-const opened: TestClient[] = []
-
-after(() => {
-  for (const c of opened) c.ws.terminate()
-  for (const { server, wss } of servers) {
-    wss.close()
-    server.close()
-  }
-})
+const h = wsHarness()
 
 const GRACE_MS = 600
 
 async function startWs(limits: Partial<WsLimits> = {}) {
-  const server = createServer()
-  const wss = initializeWebSocket(server, null, {
-    env: { NODE_ENV: 'test' },
+  const { url, wss } = await h.startWsServer({
     limits: { resumeGraceMs: GRACE_MS, joinBurst: 100, joinPerSec: 100, ...limits },
-    deps: {
-      hasBackend: true,
-      verifyToken: async (token) => token.split(':')[1] ?? null,
-      fetchRoomMeta: async () => ({ hostId: 'host', freeJoin: true }),
-      updateParticipants: async () => {},
-    },
+    deps: { verifyToken: async (token) => token.split(':')[1] ?? null },
   })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push({ server, wss })
-  const url = `ws://127.0.0.1:${(server.address() as { port: number }).port}`
-  const client = async () => {
-    const c = await connect(url)
-    opened.push(c)
-    return c
-  }
+  const client = () => h.client(url)
   const inRoom = async (token: string | null, roomId = 'room') => {
     const c = await client()
     await authJoin(c, token, roomId)

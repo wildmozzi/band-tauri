@@ -4,36 +4,21 @@
  * - start-performing이 방 정보 조회(await)를 기다리는 사이 방장이 내리면, 그 시작을 취소한다
  *   (전에는 방장은 demote-not-performer를 받고 대상은 곧이어 연주를 시작했다)
  */
-import { describe, it, after } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'http'
-import type { WebSocketServer } from 'ws'
-import { initializeWebSocket } from '../src/services/wsService'
 import { ROOM_META_TTL_MS } from '../src/signaling/protocol'
-import { connect, testVerifier, waitFor, type TestClient } from './helpers'
+import { waitFor } from './helpers'
 import { PROBE_ROOM, settle } from './wsSettle'
+import { wsHarness } from './wsHarness'
 
-const servers: { server: Server; wss: WebSocketServer }[] = []
-const opened: TestClient[] = []
-
-after(() => {
-  for (const c of opened) c.ws.terminate()
-  for (const { server, wss } of servers) {
-    wss.close()
-    server.close()
-  }
-})
+const h = wsHarness()
 
 /** 방 정보 조회를 하나씩 붙잡을 수 있는 서버 (free_join 방, 방장 'host') */
 async function startWs() {
   const gate = { armed: false, waiting: [] as (() => void)[] }
-  const server = createServer()
-  const wss = initializeWebSocket(server, null, {
-    env: { NODE_ENV: 'test' },
+  const url = await h.startWs({
     limits: { msgBurst: 1000, msgPerSec: 1000, joinBurst: 1000, joinPerSec: 1000, authIpBurst: 1000, authIpPerSec: 1000 },
     deps: {
-      hasBackend: true,
-      verifyToken: testVerifier,
       fetchRoomMeta: async (roomId) => {
         if (roomId === PROBE_ROOM) return null
         if (gate.armed) {
@@ -42,18 +27,14 @@ async function startWs() {
         }
         return { hostId: 'host', freeJoin: true }
       },
-      updateParticipants: async () => {},
     },
   })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push({ server, wss })
-  return { url: `ws://127.0.0.1:${(server.address() as { port: number }).port}`, gate }
+  return { url, gate }
 }
 
 let roomSeq = 0
 async function enter(url: string, token: string, roomId: string) {
-  const c = await connect(url)
-  opened.push(c)
+  const c = await h.client(url)
   c.send({ type: 'auth', accessToken: token })
   c.send({ type: 'join', roomId })
   assert.ok(await c.waitFor(m => m.type === 'room-state'))

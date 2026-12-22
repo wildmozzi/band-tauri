@@ -1,28 +1,20 @@
 /**
  * WS 회귀 테스트: H1(연주 시작 권한), M2(insecureDevMode), M1(rejoin/시그널링 역할), M3(rate limit), M4(chat)
  */
-import { describe, it, after } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'http'
-import type { WebSocketServer } from 'ws'
-import { initializeWebSocket, MAX_ENGINE_CANDIDATES, parseCandidates, parseEngineKey, type RoomMeta, type WsOptions } from '../src/services/wsService'
-import { authJoin, connect, engineKey, sleep, testVerifier, type TestClient } from './helpers'
+import { MAX_ENGINE_CANDIDATES, parseCandidates, parseEngineKey, type RoomMeta, type WsOptions } from '../src/services/wsService'
+import { authJoin, engineKey, sleep, testVerifier, type TestClient } from './helpers'
+import { wsHarness } from './wsHarness'
 
 const ROOMS: Record<string, RoomMeta> = {
   locked: { hostId: 'host', freeJoin: false },
   free: { hostId: 'host', freeJoin: true },
 }
 
-const servers: { server: Server; wss: WebSocketServer }[] = []
-const openClients: TestClient[] = []
+const h = wsHarness()
 
-async function startWs(options: WsOptions): Promise<string> {
-  const server = createServer()
-  const wss = initializeWebSocket(server, null, options)
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push({ server, wss })
-  return `ws://127.0.0.1:${(server.address() as { port: number }).port}`
-}
+const startWs = async (options: WsOptions) => (await h.listen(options)).url
 
 const backend = (limits: WsOptions['limits'] = {}): WsOptions => ({
   env: { NODE_ENV: 'test' },
@@ -35,19 +27,7 @@ const backend = (limits: WsOptions['limits'] = {}): WsOptions => ({
   },
 })
 
-async function client(url: string) {
-  const c = await connect(url)
-  openClients.push(c)
-  return c
-}
-
-after(async () => {
-  for (const c of openClients) c.ws.terminate()
-  for (const { server, wss } of servers) {
-    wss.close()
-    server.close()
-  }
-})
+const client = h.client
 
 describe('H1: start-performing requires host / free_join / approval', async () => {
   const url = await startWs(backend())

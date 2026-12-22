@@ -4,43 +4,22 @@
  * 보내고 셋이 맞을 때만 같은 clientId로 붙인다(participant-left/joined 없음 → 방송 연주자는 재offer하지 않는다).
  * 틀린 토큰·쓴 토큰·다른 방·만료·JWT가 있는 연결은 재개하지 않는다. 익명 유예 수 상한(전체·IP별)을 넘으면 바로 퇴장한다.
  */
-import { describe, it, after } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'http'
-import type { WebSocketServer } from 'ws'
-import { initializeWebSocket, type RoomMeta, type WsOptions } from '../src/services/wsService'
-import { authJoin, connect, sleep, testVerifier, type TestClient } from './helpers'
+import type { RoomMeta, WsOptions } from '../src/services/wsService'
+import { authJoin, sleep, type TestClient } from './helpers'
+import { wsHarness } from './wsHarness'
 
 const ROOMS: Record<string, RoomMeta> = {
   free: { hostId: 'host', freeJoin: true },
   other: { hostId: 'host', freeJoin: true },
 }
 
-const servers: { server: Server; wss: WebSocketServer }[] = []
-const openClients: TestClient[] = []
+const h = wsHarness()
 
-async function startWs(limits: WsOptions['limits'] = {}, env: Record<string, string> = {}): Promise<string> {
-  const server = createServer()
-  const wss = initializeWebSocket(server, null, {
-    env: { NODE_ENV: 'test', ...env },
-    limits: { heartbeatMs: 60_000, ...limits },
-    deps: {
-      hasBackend: true,
-      verifyToken: testVerifier,
-      fetchRoomMeta: async (roomId) => ROOMS[roomId] ?? null,
-      updateParticipants: async () => {},
-    },
-  })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push({ server, wss })
-  return `ws://127.0.0.1:${(server.address() as { port: number }).port}`
-}
-
-async function client(url: string, ip?: string) {
-  const c = await connect(url, ip ? { 'fly-client-ip': ip } : undefined)
-  openClients.push(c)
-  return c
-}
+const startWs = (limits: WsOptions['limits'] = {}, env: Record<string, string> = {}) =>
+  h.startWs({ env, limits: { heartbeatMs: 60_000, ...limits }, rooms: ROOMS })
+const client = (url: string, ip?: string) => h.client(url, ip ? { 'fly-client-ip': ip } : undefined)
 
 /** 받은 마지막 익명 재개 토큰 */
 function lastToken(c: TestClient): string {
@@ -66,14 +45,6 @@ async function resumeAnon(url: string, req: { resumeClientId: string; resumeToke
 
 const leftOrJoined = (id: string) => (m: any) =>
   (m.type === 'participant-left' && m.oderId === id) || (m.type === 'participant-joined' && m.participant?.oderId === id)
-
-after(async () => {
-  for (const c of openClients) c.ws.terminate()
-  for (const { server, wss } of servers) {
-    wss.close()
-    server.close()
-  }
-})
 
 describe('P2-18c: anonymous viewer resume', async () => {
   // 테스트 연결은 모두 127.0.0.1: 방·IP별 익명 상한과 IP별 익명 유예 상한을 넉넉히
