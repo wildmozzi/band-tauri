@@ -172,6 +172,7 @@ client/src/
 | `state/roomSessionStore.ts` | `RoomSessionStore` — React 없는 순수 클래스. `getSnapshot()`·`subscribe()`·`update(patch)`. 스냅샷은 불변이고 바뀐 슬라이스만 새 참조가 된다. 파생 값(나를 합친 연주자 목록, 방송 담당, 관람자 목록, 표시용 연결 상태 등)은 입력 슬라이스가 바뀔 때만 다시 계산해 스냅샷에 둔다 → 선택자는 고르기만 한다 |
 | `state/signalReducer.ts` | `reduceRoomSignal(state, msg, ctx) → { patch, effects }` 순수 함수. 상태 변경과 부수효과 기술(엔진 세션 호출·관람 수신 닫기·방송 응답·재시도 예약 등)을 돌려준다. React·WS 없이 단위 테스트 |
 | `state/RoomProvider.tsx` | 디스패처·조립자. 시그널링 WS·엔진 세션·브라우저 미디어 훅을 소유하고, 메시지 → 리듀서 → `store.update` + effects 실행. 명령(입장·퇴장·요청 등)은 한 번 만든 안정 객체 하나로 컨텍스트에 둔다(값이 바뀌지 않으므로 리렌더를 퍼뜨리지 않는다) |
+| `state/usePerformWiring.ts`·`useBroadcastWiring.ts`·`useMixerWiring.ts` | Provider 전용 배선 훅(#308 M2). 로직은 만들지 않고 Provider의 effect를 기능별로 옮겨 둔 것: 연주 세션 → 스토어 미러·설정 화면 테스트 막기·끝난 요청 상태 비우기 / 방송 담당 시작·정지·관람자 맞추기·주기 재시도 / 피어 볼륨·마스터·모니터를 세션에 알림·클릭 저장값 복원. Provider는 스토어에서 고른 값을 넘겨 부르기만 한다. 새 배선(음원 등)도 같은 모양으로 Provider 밖 훅에 둔다 |
 | `state/joinLifecycle.ts` | `JoinLifecycle`(`createJoinLifecycle`) — React 없는 컨트롤러. 입장·재입장·재연결의 상태(화면이 모르는 것)와 명령·연결 이벤트 처리. 아래 "입장·재연결" |
 | `state/useRoomSelector.ts` | `useSyncExternalStore`(React 18 내장, 의존 추가 없음) + 얕은 비교. 선택 결과가 그대로면 그 컴포넌트는 다시 그리지 않는다 |
 | `state/roomHooks.ts` | 아래 얇은 선택자 훅들 |

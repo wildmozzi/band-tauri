@@ -8,7 +8,8 @@
  * - 입장·재입장·재연결의 상태와 명령은 JoinLifecycle(React 밖, state/joinLifecycle)이 갖는다 — 여기서는 만들어 host를 잇기만 한다
  * - 메시지: 내 메아리 무시 → 방 사라짐 확인의 답(JoinLifecycle) → 엔진 세션 → reduceRoomSignal(순수) → store.update + effects 실행
  * - 명령(입장·퇴장·연주·요청·믹서…)을 한 번 만들어 컨텍스트로 내보낸다(참조가 바뀌지 않아 리렌더를 퍼뜨리지 않는다)
- * - 믹서 값(피어 게인·모니터·마스터 볼륨)을 연주 세션에 알림(엔진 적용·재시작 뒤 다시 맞춤은 세션이 한다), 메트로놈 저장값 복원, 방송 시작·정지
+ * - 기능별 배선은 Provider 전용 훅으로 뗐다(#308 M2, 옮기기만): 연주 세션 미러·요청 상태 정리(usePerformWiring),
+ *   방송 시작·정지(useBroadcastWiring), 믹서 값(피어 게인·모니터·마스터 볼륨)을 세션에 알림·클릭 저장값 복원(useMixerWiring)
  *
  * 결정사항(docs/overhaul/native-engine-design.md): 연주자는 앱 전용, 웹은 관람만. 앱 연주자끼리는 WebRTC를 쓰지 않는다.
  */
@@ -21,7 +22,7 @@ import { metronomeErrorFromCode } from '../../../native/metronomeLogic'
 import type { MixBroadcasterApi, PerformSessionApi } from '../../../native/idleSession'
 import { createMixBridge } from '../../../native/runtimeLoader'
 import { isBackingSignal, isEngineDescriptorErrorCode } from '../../../native/performSignals'
-import { MAX_PERFORMERS, engineErrorMessage, isNativeApp } from '../../../native/engineApi'
+import { MAX_PERFORMERS, isNativeApp } from '../../../native/engineApi'
 import { setUpdaterInRoom } from '../../../native/updaterGate'
 import { appendChat, makeChatId } from './chatModel'
 import { createJoinLifecycle } from './joinLifecycle'
@@ -32,16 +33,11 @@ import { reduceRoomSignal, type RoomEffect } from './signalReducer'
 import { useRecording, type RecordingSource } from './useRecording'
 import { useRoomSelector } from './useRoomSelector'
 import { useSignaling, type Signaling, type SignalPayload } from './useSignaling'
+import { useBroadcastWiring } from './useBroadcastWiring'
+import { loadMetronomePrefs, useMixerWiring } from './useMixerWiring'
+import { usePerformWiring } from './usePerformWiring'
 import { useViewerAudio } from './useViewerAudio'
 import { useWebAudioMixer } from './useWebAudioMixer'
-
-const BROADCAST_RESYNC_MS = 5000
-
-/**
- * 내 클릭 설정 저장값(볼륨·뮤트·소리·첫 박 강조, 데스크톱 전용 지연 모듈) — 웹 첫 화면 묶음에 싣지 않으려고 데스크톱 앱에서만
- * 동적 import한다(PR #296 리뷰 M-1). 클릭을 고르는 칸은 연주자 화면(지연 묶음)에만 있다
- */
-const loadMetronomePrefs = () => import('../../../native/metronomePrefs')
 
 /** 엔진에 붙은 피어 id 목록(문자열) — 통계 틱마다 바뀌는 레벨 값이 아니라 피어 구성이 바뀔 때만 달라진다 */
 const enginePeerIdsOf = (s: RoomSnapshot) => (s.perform.stats?.peers ?? []).map((p) => p.peerId).join(',')
@@ -153,43 +149,13 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       http: () => import('../backingApi').then((m) => m.backingApi),
     },
   })
-  // 엔진 세션 상태를 스토어에 미러 (화면과 Provider 모두 스토어에서 읽는다)
-  useEffect(() => {
-    store.update({ perform: session.getState() })
-    return session.subscribe((p) => store.update({ perform: p }))
-  }, [store, session])
-
   // Provider가 쓰는 조각. 엔진 통계 틱(레벨만 바뀜)에는 값이 그대로라 Provider도 다시 그리지 않는다
   const view = useRoomSelector(store, selectProviderView)
-  const { phase, enginePeerIds } = view
+  const { phase } = view
   const running = phase === 'running'
 
-  // 연주 세션이 돌면 설정 화면의 테스트를 막는다
-  const { setEngineInUse } = audioSettings
-  useEffect(() => {
-    setEngineInUse(phase !== 'idle')
-  }, [phase, setEngineInUse])
-
-  // 연주가 끝나면(직접 중단·엔진 정지·포기) 내 악기 변경 요청 상태를 비운다. 서버도 stop-performing에서 그 요청을 지운다 —
-  // 남겨 두면 다시 연주를 시작했을 때 이미 없는 요청이 "변경 요청 중"으로 보인다(시그널링 상태 점검)
-  useEffect(() => {
-    if (phase !== 'idle') return
-    const r = store.getSnapshot().requests
-    if (r.myInstrumentChangeStatus !== 'none' || r.myNewInstrument !== null) {
-      store.patch('requests', { myInstrumentChangeStatus: 'none', myNewInstrument: null })
-    }
-  }, [phase, store])
-
-  // 연주가 시작되면(어느 경로든 — 연주 참여·승인 뒤 자동 시작·엔진 재시작) 내 참여 요청 상태를 비운다. 서버도 start-performing
-  // 성공 때 내 대기 중 요청을 지운다(free_join에서 요청 뒤 바로 시작). 남겨 두면 연주를 멈췄을 때 서버에 없는 요청이
-  // "방장 승인 대기 중"으로 보인다 (#199 리뷰 L-1)
-  useEffect(() => {
-    if (phase !== 'running') return
-    const perform = store.getSnapshot().requests.perform
-    if (perform.myStatus !== 'none' || perform.requestOutstanding) {
-      store.patch('requests', (r) => ({ perform: performRequestReducer(r.perform, { type: 'started' }) }))
-    }
-  }, [phase, store])
+  // 세션 상태 미러·설정 화면 테스트 막기·끝난 요청 상태 비우기 (state/usePerformWiring)
+  usePerformWiring(store, session, phase, audioSettings.setEngineInUse)
 
   // 악기 변경 결과 표시 타이머
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([])
@@ -494,82 +460,11 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     result.effects.forEach(runEffect)
   }
 
-  // --- 방송 담당 (관람자 브릿지) ---
-  const { isBroadcaster, viewers } = view
-  const viewersRef = useRef(viewers)
-  viewersRef.current = viewers
+  // --- 방송 담당 (관람자 브릿지, state/useBroadcastWiring) ---
+  useBroadcastWiring(store, broadcaster, lifecycle, view.isBroadcaster, view.viewers)
 
-  useEffect(() => {
-    if (isBroadcaster) {
-      broadcaster.start(viewersRef.current).catch((err) => {
-        console.error('[MixBridge] 방송 시작 실패:', err)
-        store.patch('local', { localError: `관람자 방송 시작 실패: ${engineErrorMessage(err)}` })
-      })
-    } else if (!lifecycle.holdsBroadcast()) {
-      // 끊겨 재개를 기다리는 동안(clientId가 비어 isBroadcaster=false)은 멈추지 않는다 — 재개 판정은 JoinLifecycle.ready
-      broadcaster.stop()
-    }
-  }, [isBroadcaster, broadcaster, store, lifecycle])
-
-  useEffect(() => {
-    if (isBroadcaster) broadcaster.syncViewers(viewers)
-  }, [isBroadcaster, viewers, broadcaster])
-
-  // 실패/시간 초과한 관람자 연결 재시도
-  useEffect(() => {
-    if (!isBroadcaster) return
-    const timer = setInterval(() => broadcaster.syncViewers(viewersRef.current), BROADCAST_RESYNC_MS)
-    return () => clearInterval(timer)
-  }, [isBroadcaster, broadcaster])
-
-  useEffect(() => () => {
-    broadcaster.stop()
-  }, [broadcaster])
-
-  // --- 엔진 믹서 적용 (연주 중) ---
-  const { mixSettingsMap, masterVolume, masterMuted } = view
-  const appliedGainRef = useRef<Record<string, string>>({})
-  useEffect(() => {
-    if (!running) {
-      appliedGainRef.current = {}
-      return
-    }
-    const enginePeers = new Set(enginePeerIds.split(',').filter(Boolean))
-    for (const [peerId, s] of Object.entries(mixSettingsMap)) {
-      if (!enginePeers.has(peerId)) continue
-      const key = `${s.volume}:${s.muted}:${s.pan}`
-      if (appliedGainRef.current[peerId] === key) continue
-      appliedGainRef.current[peerId] = key
-      session.setPeerGain(peerId, s.volume, s.muted, s.pan)
-    }
-    // 엔진에서 빠진 피어는 다시 들어오면 재적용
-    for (const peerId of Object.keys(appliedGainRef.current)) {
-      if (!enginePeers.has(peerId)) delete appliedGainRef.current[peerId]
-    }
-  }, [running, session, mixSettingsMap, enginePeerIds])
-
-  // 마스터 볼륨·모니터링은 값이 바뀌면 세션에 알리기만 한다 — 연주 중이면 세션이 엔진 큐로 보내고, 엔진이 (재)시작될 때 다시 맞춘다(#308 M1)
-  useEffect(() => {
-    session.setMasterGain(masterMuted ? 0 : masterVolume)
-  }, [session, masterVolume, masterMuted])
-
-  const { isMonitoringEnabled, monitorGain } = view
-  useEffect(() => {
-    session.setMonitor(isMonitoringEnabled, monitorGain)
-  }, [session, isMonitoringEnabled, monitorGain])
-
-  // 시작할 때(그리고 로그인 사용자가 바뀌면) 저장값을 화면·엔진에 한 번 맞춘다. 앱을 다시 띄워도 엔진(MixControls)과
-  // 화면이 어긋나지 않게 한다(PR #36 L5, P2-31). 데스크톱 앱에서만(웹 관람자는 클릭을 듣지 않는다)
-  useEffect(() => {
-    if (!isNativeApp()) return
-    let cancelled = false
-    void loadMetronomePrefs().then((m) => {
-      if (!cancelled) m.restoreMetronomePrefs(user?.id, (patch) => store.patch('local', patch))
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [user?.id, store])
+  // --- 엔진 믹서 적용·클릭 저장값 복원 (state/useMixerWiring) ---
+  useMixerWiring(store, session, user?.id, { ...view, running })
 
   const runtime = useMemo<RoomRuntime>(() => ({ store, actions }), [store, actions])
   return <RoomRuntimeContext.Provider value={runtime}>{children}</RoomRuntimeContext.Provider>
