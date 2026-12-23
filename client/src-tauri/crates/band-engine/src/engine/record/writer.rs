@@ -15,6 +15,7 @@ use super::marks::{MarkEvent, MarkKind, MarkSink, MARK_CAP};
 use super::rt_ring::{alloc_rings, RecBlock, RecordPortCtl, RecordRt, RecordRtShared};
 use super::sidecar::{default_session_name, public_track, sanitize_name, unique_dir, MarkerTrack, MarkersFile, RecordMarker, RecordOptions, RecordStats, RecordSummary, RecordTrack, TrackKind};
 use crate::diag::mask::pseudonymize;
+use crate::error::{Code, EngineError};
 use band_dsp::config::{LOCAL_SOURCE, MAX_SOURCES};
 use crate::engine::flac::FlacWriter;
 use crate::engine::wav::{RecordFormat, WavWriter};
@@ -246,6 +247,11 @@ impl StopJob {
     }
 }
 
+/// 녹음 중이 아닌데 녹음 세션이 필요한 요청(`engine-record-not-running`).
+fn not_recording() -> EngineError {
+    Code::EngineRecordNotRunning.err("녹음 중이 아닙니다")
+}
+
 /// 엔진이 가진 녹음 제어(핸드오프 + 쓰기 스레드).
 pub struct Recorder {
     port: RecordPortCtl,
@@ -288,19 +294,19 @@ impl Recorder {
     /// 녹음 시작: `dir` 아래에 세션 폴더를 만들고 링을 할당해 콜백에 넘긴 뒤 쓰기 스레드를 띄운다.
     pub fn start(&mut self, opts: RecordOptions, dir: &Path, resolve: PeerResolver, now_ms: u64) -> Result<RecordStats, String> {
         if self.session.is_some() {
-            return Err("이미 녹음 중입니다".into());
+            return Err(Code::EngineRecordBusy.err("이미 녹음 중입니다").into());
         }
         let rate = self.rate.max(1);
         let base = opts.name.as_deref().map(sanitize_name).filter(|s| !s.is_empty()).unwrap_or_else(|| default_session_name(now_ms));
-        std::fs::create_dir_all(dir).map_err(|e| format!("녹음 폴더를 만들 수 없습니다: {e}"))?;
-        let folder = unique_dir(dir, &base).map_err(|e| format!("녹음 폴더를 만들 수 없습니다: {e}"))?;
+        std::fs::create_dir_all(dir).map_err(|e| Code::EngineRecordFolderFailed.err(format!("녹음 폴더를 만들 수 없습니다: {e}")))?;
+        let folder = unique_dir(dir, &base).map_err(|e| Code::EngineRecordFolderFailed.err(format!("녹음 폴더를 만들 수 없습니다: {e}")))?;
 
         let (s_p, s_c, b_p, b_c) = alloc_rings(rate, true);
         let rt_shared = Arc::new(RecordRtShared::default());
         let rt = RecordRt { samples: s_p, blocks: b_p, include_mix: opts.include_mix, shared: rt_shared.clone(), cur: RecBlock::default(), open: false };
         if let Err(e) = self.port.attach(rt) {
             std::fs::remove_dir(&folder).ok();
-            return Err(e);
+            return Err(Code::EngineRecordBusy.err(e).into());
         }
 
         let shared = Arc::new(WriterShared { names: Mutex::new(opts.track_names.clone()), ..Default::default() });
@@ -315,7 +321,7 @@ impl Recorder {
                 self.marks.on.store(false, Ordering::Release);
                 self.port.request_detach();
                 std::fs::remove_dir(&folder).ok();
-                return Err(format!("녹음 스레드 생성 실패: {e}"));
+                return Err(Code::EngineThreadFailed.err(format!("녹음 스레드 생성 실패: {e}")).into());
             }
         };
         log::info!("녹음 시작: {}Hz {:?} mix={}", rate, opts.format, opts.include_mix);
@@ -326,7 +332,7 @@ impl Recorder {
     /// 정지 1단계(빠름, 락 안에서): 세션을 떼고 콜백에 반환을 요청한다. 이때부터 `stats()`는 None.
     /// 2단계 [`StopJob::finish`]는 락 밖에서, 3단계 [`Recorder::reclaim`]은 다시 짧게 락을 잡고 한다.
     pub fn begin_stop(&mut self) -> Result<StopJob, String> {
-        let s = self.session.take().ok_or("녹음 중이 아닙니다")?;
+        let s = self.session.take().ok_or_else(not_recording)?;
         self.port.request_detach();
         // 이후 마커는 녹음 끝 뒤라 받지 않는다(이미 큐에 있는 것은 쓰기 스레드가 마지막에 비운다).
         self.marks.on.store(false, Ordering::Release);
@@ -338,7 +344,7 @@ impl Recorder {
     /// 녹음 중 피어 트랙 이름을 더한다(늦게 들어온 연주자, PR #49 M1). 앞으로 만들 트랙은 이 이름을 쓰고,
     /// 이름 없이(peerId 가명) 만든 트랙은 정지할 때 이 이름으로 파일을 바꾼다. 녹음 중이 아니면 에러.
     pub(crate) fn set_track_names(&self, names: HashMap<String, String>) -> Result<(), String> {
-        let s = self.session.as_ref().ok_or("녹음 중이 아닙니다")?;
+        let s = self.session.as_ref().ok_or_else(not_recording)?;
         s.shared.names.lock().extend(names);
         Ok(())
     }

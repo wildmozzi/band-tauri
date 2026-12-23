@@ -476,17 +476,29 @@ off len 필드
 모든 커맨드는 `Result<T, String>`. 필드명은 camelCase로 직렬화(`#[serde(rename_all = "camelCase")]`).
 모든 커맨드는 `async`(UI 스레드 밖)로 실행된다. `engine_start`의 STUN·장치 열기는 엔진 락 밖에서 하므로, 시작 중에도 다른 커맨드가 막히지 않는다(시작 중 엔진 상태 커맨드는 `engine-starting` 에러, `engine_stats`는 `running: false`). 시작 중 `engine_stop`이나 새 `engine_start`가 오면 진행 중인 시작은 취소된다(장치 열기 뒤·STUN 중에 일찍 포기, 그 시작은 `engine-start-cancelled` 에러). 시작은 직렬화되어 새 시작은 이전 시작이 장치·포트를 놓은 뒤에 연다.
 
-**오류 코드**(#309 H1): 커맨드의 `Err` 문자열은 `"코드: 설명"` 꼴이다 — 코드는 소문자 kebab-case 고정 이름(화면·시험이 오류 종류를 가르는 계약), 설명은 사람이 읽는 한국어 문장(언제든 다듬을 수 있다 — **문장을 비교하지 않는다**). 아직 코드가 없는 오류는 설명만 온다(파일을 건드릴 때 차례로 옮긴다). 정의는 `crates/band-engine/src/error.rs`의 `Code` 하나이고, 프론트는 `client/src/native/engineErrors.ts`(코드 목록·`engineErrorCode`·`isEngineError` — 데스크톱 지연 묶음 전용), `engineApi.ts`의 `engineErrorMessage`(화면에는 코드를 뗀 설명만 보인다 — 웹 첫 묶음에 실리므로 코드의 첫 낱말 `engine`·`measure`·`device`·`backing`만 본다)와 음원 문구 `backingMessages.ts`가 읽는다. 아래 표·`Code`·프론트 목록이 같은지는 `src/contract_tests.rs`가 대조한다.
+**오류 코드**(#309 H1): 커맨드의 `Err` 문자열은 `"코드: 설명"` 꼴이다 — 코드는 소문자 kebab-case 고정 이름(화면·시험이 오류 종류를 가르는 계약), 설명은 사람이 읽는 한국어 문장(언제든 다듬을 수 있다 — **문장을 비교하지 않는다**). 아직 코드가 없는 오류는 설명만 온다(파일을 건드릴 때 차례로 옮긴다). 정의는 `crates/band-engine/src/error.rs`의 `Code` 하나이고, 프론트는 `client/src/native/engineErrors.ts`(코드 목록·`engineErrorCode`·`isEngineError` — 데스크톱 지연 묶음 전용), `engineApi.ts`의 `engineErrorMessage`(화면에는 코드를 뗀 설명만 보인다 — 웹 첫 묶음에 실리므로 코드의 첫 낱말 `engine`·`measure`·`device`·`backing`만 본다 — 새 코드도 이 네 낱말 중 하나로 시작한다: 피어·릴레이·녹음·메트로놈 코드가 `engine-…`인 까닭)와 음원 문구 `backingMessages.ts`가 읽는다. 아래 표·`Code`·프론트 목록이 같은지는 `src/contract_tests.rs`가 대조한다.
 
 | 코드 | 뜻 | 내는 곳 |
 |---|---|---|
 | `engine-not-running` | 엔진이 꺼져 있다(시작 전·정지 뒤) | 실행 중인 엔진이 필요한 모든 커맨드 |
 | `engine-starting` | 엔진이 시작하는 중이라 아직 받을 수 없다(잠깐 뒤 다시) | 위와 같음 |
 | `engine-start-cancelled` | 시작이 끝나기 전에 정지·새 시작이 와서 이 시작을 버렸다(실패가 아니다) | `engine_start`·`engine_test_start` |
+| `engine-thread-failed` | 엔진 스레드(오디오·워커·수신·제어·녹음·믹스 탭)를 만들지 못했다 | `engine_start`·`engine_test_start`·`engine_record_start`·`engine_subscribe_mix` |
+| `engine-no-network` | 네트워크 없이(측정 전용) 시작한 엔진이라 피어·릴레이 요청을 받을 수 없다 | 피어·릴레이 커맨드, `engine_set_metronome`(기준 피어 지정) |
+| `engine-bind-failed` | UDP 소켓을 열지 못했다(포트 사용 중·권한) | `engine_start` |
+| `engine-peer-unknown` | 이 엔진이 모르는 피어 id | `engine_set_peer_gain`·`engine_safety_code`·`engine_set_echo_mode`·`engine_measure_echo_peer` 등 |
+| `engine-peer-limit` | 피어 수 상한(본인 포함 6명)을 넘는다 | `engine_add_peer` |
+| `engine-peer-invalid` | 피어 id·descriptor(공개키·후보 주소)를 쓸 수 없다. 설명 = 검증 사유 | `engine_start`(내 peerId)·`engine_add_peer` |
+| `engine-relay-invalid` | 릴레이 주소·토큰·Bind 키를 쓸 수 없다. 설명 = 검증 사유 | `engine_set_relay` |
+| `engine-record-busy` | 이미 녹음 중이거나 이전 녹음이 아직 정리되지 않았다(잠깐 뒤 다시) | `engine_record_start` |
+| `engine-record-not-running` | 녹음 중이 아니다 | `engine_record_stop`·`engine_record_set_track_names` |
+| `engine-record-folder-failed` | 녹음 폴더를 만들지 못했다. 설명 = OS 사유 | `engine_record_start` |
+| `engine-metronome-invalid` | 메트로놈 설정(BPM·박자·박 단위·마디·startUs·보정값)이 범위 밖 | `engine_set_metronome`·`engine_set_loopback_offset` |
 | `device-open-failed` | 오디오 장치를 열지 못했다(없는 장치·독점·드라이버 오류·응답 없음). 설명 = 백엔드가 준 사유 | `engine_start`·`engine_test_start` |
 | `device-rate-unsupported` | 장치는 열렸지만 샘플레이트가 지원 범위(8~192 kHz) 밖 | `engine_start`·`engine_test_start` |
-| `measure-busy` | 다른 측정(루프백·에코)이 진행 중 | `engine_measure_loopback`·`engine_measure_echo_peer` |
+| `measure-busy` | 다른 측정(루프백·에코)이 진행 중 — 이 연주자의 에코에 응답 중이거나 내가 측정 중이라 에코 요청·응답을 할 수 없을 때도 | `engine_measure_loopback`·`engine_measure_echo_peer`·`engine_set_echo_mode` |
 | `measure-cancelled` | 측정을 취소했다(`engine_cancel_measure`, 실패가 아니다) | 위와 같음 |
+| `measure-in-session` | 합주 중이라 루프백 측정을 할 수 없다(테스트 모드에서만) | `engine_measure_loopback` |
 | `backing-invalid` | 음원 요청이 올바르지 않다(인자·순서·크기 불일치) | `engine_backing_*`·`engine_set_backing_*` |
 | `backing-too-large` | 스템·조각·합계가 크기 한도를 넘는다 | `engine_backing_begin`·`load_stem`·`commit`·`convert_push` |
 | `backing-too-long` | 10분 30초를 넘는 곡 | `engine_backing_begin`·`commit`·`convert_*` |

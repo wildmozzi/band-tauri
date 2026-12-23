@@ -162,7 +162,7 @@ pub(super) fn open_audio(backend: Arc<dyn AudioBackend>, cfg: &EngineConfig, por
             }
             drop(guard);
         })
-        .map_err(|e| format!("오디오 스레드 생성 실패: {e}"))?;
+        .map_err(|e| Code::EngineThreadFailed.err(format!("오디오 스레드 생성 실패: {e}")))?;
 
     let info = match rx.recv_timeout(OPEN_TIMEOUT) {
         Ok(Ok(info)) => info,
@@ -221,5 +221,5 @@ pub(super) fn spawn_worker(params: WorkerParams) -> Result<JoinHandle<()>, Strin
     std::thread::Builder::new()
         .name("band-worker".into())
         .spawn(move || worker.run())
-        .map_err(|e| format!("워커 스레드 생성 실패: {e}"))
+        .map_err(|e| Code::EngineThreadFailed.err(format!("워커 스레드 생성 실패: {e}")).into())
 }

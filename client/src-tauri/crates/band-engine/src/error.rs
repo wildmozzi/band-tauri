@@ -44,10 +44,36 @@ codes! {
     EngineStarting => "engine-starting",
     /// 시작이 끝나기 전에 정지·새 시작이 들어와 이 시작을 버렸다(실패가 아니다).
     EngineStartCancelled => "engine-start-cancelled",
+    /// 엔진 스레드(오디오·워커·수신·제어·녹음·믹스 탭)를 만들지 못했다(OS 자원 부족).
+    EngineThreadFailed => "engine-thread-failed",
+    /// 네트워크 없이(측정 전용) 시작한 엔진이라 피어·릴레이 요청을 받을 수 없다.
+    EngineNoNetwork => "engine-no-network",
+    // --- 네트워크·피어·릴레이 (#309 H1 2단계 — 첫 낱말은 웹 첫 묶음의 글 처리 때문에 `engine`) ---
+    /// UDP 소켓을 열지 못했다(포트 사용 중·권한).
+    EngineBindFailed => "engine-bind-failed",
+    /// 이 엔진이 모르는 피어 id.
+    EnginePeerUnknown => "engine-peer-unknown",
+    /// 피어 수 상한(본인 포함 6명)을 넘는다.
+    EnginePeerLimit => "engine-peer-limit",
+    /// 피어 id·descriptor(공개키·후보 주소)를 쓸 수 없다. 설명 = 검증 사유.
+    EnginePeerInvalid => "engine-peer-invalid",
+    /// 릴레이 주소·토큰·Bind 키를 쓸 수 없다. 설명 = 검증 사유.
+    EngineRelayInvalid => "engine-relay-invalid",
+    // --- 녹음·메트로놈 ---
+    /// 이미 녹음 중이거나 이전 녹음이 아직 정리되지 않았다(잠깐 뒤 다시).
+    EngineRecordBusy => "engine-record-busy",
+    /// 녹음 중이 아니다.
+    EngineRecordNotRunning => "engine-record-not-running",
+    /// 녹음 폴더를 만들지 못했다. 설명 = OS 사유.
+    EngineRecordFolderFailed => "engine-record-folder-failed",
+    /// 메트로놈 설정(BPM·박자·마디·startUs·보정값)이 범위 밖이다.
+    EngineMetronomeInvalid => "engine-metronome-invalid",
     /// 다른 측정(루프백·에코)이 진행 중이다.
     MeasureBusy => "measure-busy",
     /// 측정을 취소했다(`engine_cancel_measure`). 실패가 아니다.
     MeasureCancelled => "measure-cancelled",
+    /// 합주 중이라 루프백 측정을 할 수 없다(테스트 모드에서만).
+    MeasureInSession => "measure-in-session",
     // --- 장치 ---
     /// 오디오 장치를 열지 못했다(없는 장치, 다른 앱이 독점, 드라이버 오류, 응답 없음). 설명은 백엔드가 준 사유.
     DeviceOpenFailed => "device-open-failed",

@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use parking_lot::{Mutex, MutexGuard};
 
 use super::crypto::{KeyPair, PacketCipher, KEY_BYTES};
+use crate::error::Code;
 use band_dsp::media_link::{LossCell, MediaTx, PeerKey};
 use band_dsp::types::{PathKind, PeerStateKind};
 
@@ -279,15 +280,17 @@ pub(crate) struct PeerSetup<'a> {
 impl Peer {
     /// `media`: 엔진이 만든 이 피어의 수신 큐 생산자(`media_link`).
     pub(crate) fn new(id: String, desc: &LocalDescriptor, setup: &PeerSetup<'_>, media: MediaTx, now: Instant) -> Result<Self, String> {
+        // 받은 id·descriptor를 쓸 수 없으면 모두 `engine-peer-invalid`(설명은 검증이 준 사유 그대로)
+        let invalid = |why: String| -> String { Code::EnginePeerInvalid.err(why).into() };
         if id.is_empty() || id.len() > MAX_PEER_ID_BYTES {
-            return Err("peerId는 1..64바이트여야 합니다".into());
+            return Err(invalid("peerId는 1..64바이트여야 합니다".into()));
         }
-        let public_key = desc.decode_key()?;
+        let public_key = desc.decode_key().map_err(invalid)?;
         if public_key == setup.keys.public_bytes() {
-            return Err("자기 자신의 descriptor입니다".into());
+            return Err(invalid("자기 자신의 descriptor입니다".into()));
         }
-        let candidates = desc.validated_candidates(setup.allow_loopback)?;
-        let (tx, rx) = setup.keys.pair_ciphers(setup.my_ssrc, &public_key, desc.ssrc)?;
+        let candidates = desc.validated_candidates(setup.allow_loopback).map_err(invalid)?;
+        let (tx, rx) = setup.keys.pair_ciphers(setup.my_ssrc, &public_key, desc.ssrc).map_err(invalid)?;
         Ok(Self {
             id,
             ssrc: desc.ssrc,

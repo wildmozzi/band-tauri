@@ -35,7 +35,7 @@ use ringbuf::HeapCons;
 
 use band_dsp::media_link::{media_link, PeerKey};
 use crate::net::peer::LocalDescriptor;
-use crate::net::{Net, NetOptions};
+use crate::net::{unknown_peer, Net, NetOptions};
 use crate::sys::placement::{PolicyRequest, PolicySlot};
 use crate::sys::prio;
 use band_dsp::config::{EngineConfig, ResampleQuality, INTERNAL_RATE};
@@ -281,7 +281,7 @@ impl Engine {
     /// `add_peer` + 입장 → 이 호출까지(ms, 클라이언트가 아는 값 — 설계 4절 `engine_add_peer`의 `entryLeadMs`). 진단 타임라인에만
     /// 남아 결과표가 GOAL 3-3 "입장 후 첫 소리"를 `entryLeadMs + firstAudioMs`로 가른다. 엔진 동작에는 쓰지 않는다.
     pub fn add_peer_with_entry(&self, peer_id: String, desc: &LocalDescriptor, entry_lead_ms: Option<f32>) -> Result<(), String> {
-        let net = self.net.as_ref().ok_or("네트워크 없이 시작된 엔진입니다")?;
+        let net = self.started_net()?;
         self.peers.port.reclaim();
         let key = PeerKey::from_raw(self.peers.next_key.fetch_add(1, Ordering::Relaxed));
         let settings = self.peers.settings.current();
@@ -319,9 +319,14 @@ impl Engine {
         Ok(())
     }
 
+    /// 네트워크와 함께 시작한 엔진의 `Net`. 측정 전용(네트워크 없이) 시작한 엔진이면 `engine-no-network`.
+    fn started_net(&self) -> Result<&Net, String> {
+        self.net.as_ref().ok_or_else(|| Code::EngineNoNetwork.err("네트워크 없이 시작된 엔진입니다").into())
+    }
+
     /// 릴레이 설정/토큰 갱신/해제(설계 4절 `engine_set_relay`, relay-design.md).
     pub fn set_relay(&self, relay: Option<crate::net::RelaySetting<'_>>) -> Result<(), String> {
-        self.net.as_ref().ok_or("네트워크 없이 시작된 엔진입니다")?.set_relay(relay)
+        self.started_net()?.set_relay(relay)
     }
 
     /// 지금 릴레이가 `host`(host:port 문자열)로 설정돼 있으면 그때 해석한 주소(DNS를 다시 풀지 않는다, M3).
@@ -330,7 +335,7 @@ impl Engine {
     }
 
     pub fn remove_peer(&self, peer_id: &str) -> Result<(), String> {
-        let net = self.net.as_ref().ok_or("네트워크 없이 시작된 엔진입니다")?;
+        let net = self.started_net()?;
         self.peers.port.reclaim();
         let mut reg = self.peers.list.lock();
         let mut cmd = self.peers.port.reserve_cmd(1)?;
@@ -342,9 +347,9 @@ impl Engine {
     }
 
     pub fn set_peer_gain(&self, peer_id: &str, gain: f32, muted: bool, pan: Option<f32>) -> Result<(), String> {
-        self.net.as_ref().ok_or("네트워크 없이 시작된 엔진입니다")?;
+        self.started_net()?;
         let reg = self.peers.list.lock();
-        let m = reg.iter().find(|m| m.peer_id == peer_id).ok_or("알 수 없는 피어")?;
+        let m = reg.iter().find(|m| m.peer_id == peer_id).ok_or_else(unknown_peer)?;
         m.mix.gain.store(clamp_gain(gain));
         m.mix.muted.store(muted, Ordering::Relaxed);
         m.mix.pan.store(band_dsp::mixer::clamp_pan(pan.unwrap_or(0.0)));
@@ -356,7 +361,7 @@ impl Engine {
         if !profile.is_finite() || !(0.0..=1.0).contains(&profile) {
             return Err(format!("jitterProfile은 0..1 범위여야 합니다: {profile}"));
         }
-        self.net.as_ref().ok_or("네트워크 없이 시작된 엔진입니다")?;
+        self.started_net()?;
         // 지금 있는 피어 모두와 이후 추가될 피어(P1-5): 워커가 반복마다 이 값을 피어별 마지막 적용값과 비교해 적용한다
         // (③-a2). 추가와 겹쳐도 다음 반복에 맞춰진다.
         self.peers.settings.set_profile(profile);
@@ -375,9 +380,9 @@ impl Engine {
     /// 공유 메트로놈 계획 적용(설계 4절 `engine_set_metronome`). 적용된 계획을 돌려준다.
     pub fn set_metronome(&self, c: metronome::MetronomeConfig) -> Result<metronome::MetronomePlan, String> {
         if c.ref_peer_id.as_deref().is_some_and(|s| !s.is_empty()) && self.net.is_none() {
-            return Err("네트워크 없이 시작된 엔진은 다른 피어를 따를 수 없습니다".into());
+            return Err(Code::EngineNoNetwork.err("네트워크 없이 시작된 엔진은 다른 피어를 따를 수 없습니다").into());
         }
-        let plan = metronome::MetronomePlan::from_config(c, self.now_us())?;
+        let plan = metronome::MetronomePlan::from_config(c, self.now_us()).map_err(|why| Code::EngineMetronomeInvalid.err(why))?;
         self.metronome.set_plan(plan.clone());
         Ok(plan)
     }
@@ -395,7 +400,7 @@ impl Engine {
     /// 루프백 보정값(`offsetMs`)으로 메트로놈 클릭의 숨은 출력 지연을 보정한다(PR #34 M2(a)). None이면 해제.
     /// 드라이버가 출력 지연을 보고하는 장치에서는 드라이버 값이 우선이다(`MetronomeStats.outputLatencySource`).
     pub fn set_loopback_offset(&self, offset_ms: Option<f64>) -> Result<(), String> {
-        self.metronome.set_loopback_offset(offset_ms)
+        self.metronome.set_loopback_offset(offset_ms).map_err(|why| Code::EngineMetronomeInvalid.err(why).into())
     }
 
     /// 숨은 지연 보정값이 유효한 장치 구성 키(설계 1.4절). 숨은 지연(실측 − 콜백 크기)에 영향을 주는 값을 모두 넣는다:
@@ -451,8 +456,8 @@ impl Engine {
 
     /// 에코 피어 측정 작업(측정하는 쪽, 설계 4절 `engine_measure_echo_peer`). 엔진 락 밖에서 `run`한다.
     pub fn echo_job(&self, peer_id: &str) -> Result<EchoJob, String> {
-        let net = self.net.as_ref().ok_or("네트워크 없이 시작된 엔진입니다")?.shared().clone();
-        let media = self.peers.list.lock().iter().find(|m| m.peer_id == peer_id).cloned().ok_or("알 수 없는 피어")?;
+        let net = self.started_net()?.shared().clone();
+        let media = self.peers.list.lock().iter().find(|m| m.peer_id == peer_id).cloned().ok_or_else(unknown_peer)?;
         let (in_ms, out_ms) = self.buffer_ms();
         Ok(EchoJob {
             port: self.measure.echo.clone(),
@@ -470,7 +475,7 @@ impl Engine {
 
     /// 에코하는 쪽: 피어의 에코 요청에 동의/해제(설계 4절 `engine_set_echo_mode`).
     pub fn set_echo_mode(&self, peer_id: &str, enabled: bool) -> Result<(), String> {
-        self.net.as_ref().ok_or("네트워크 없이 시작된 엔진입니다")?.shared().set_echo_mode(peer_id, enabled)
+        self.started_net()?.shared().set_echo_mode(peer_id, enabled)
     }
 
     /// 열린 스트림 정보(백엔드, 레이트, 장치 주기).
@@ -480,7 +485,7 @@ impl Engine {
 
     /// 피어와의 키 확인용 안전 번호(SAS). 양쪽이 같은 값을 보면 시그널링 서버가 키를 바꿔치기하지 않은 것이다.
     pub fn safety_code(&self, peer_id: &str) -> Result<String, String> {
-        let net = self.net.as_ref().ok_or("네트워크 없이 시작된 엔진입니다")?;
+        let net = self.started_net()?;
         net.safety_code(peer_id)
     }
 
@@ -525,7 +530,7 @@ impl Engine {
             }
             cons
         });
-        let handle = spawned.map_err(|e| format!("믹스 탭 스레드 생성 실패: {e}"))?;
+        let handle = spawned.map_err(|e| Code::EngineThreadFailed.err(format!("믹스 탭 스레드 생성 실패: {e}")))?;
         self.threads.tap = Some(TapThread { stop, handle });
         Ok(())
     }
@@ -602,7 +607,7 @@ impl Engine {
     /// 측정 도구 전용(P1-4f M1, `tests/cpu_profile.rs`): PCM16 설정에서 모든 피어를 손실 피드백 전환 상태로 강제해
     /// 피어마다 전용 Opus 인코더가 돌게 한다(최악 조건 CPU). 앱은 쓰지 않는다.
     pub fn force_auto_opus(&self, on: bool) -> Result<(), String> {
-        self.net.as_ref().ok_or("네트워크 없이 시작된 엔진입니다")?.shared().set_force_auto_opus(on);
+        self.started_net()?.shared().set_force_auto_opus(on);
         Ok(())
     }
 }
