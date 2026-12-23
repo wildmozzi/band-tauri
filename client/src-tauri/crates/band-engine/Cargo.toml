@@ -9,7 +9,7 @@ publish = false
 
 # 엔진 R-1 ⑩-2(docs/overhaul/engine-stage5-10-scope.md 7.2·7.4절): 앱(`band`, Tauri)과 결정적 코어(`band-dsp`) 사이.
 # tauri·플러그인에 의존하지 않는다. 장치 백엔드(`cpal`, `windows`)는 피처 뒤에 있다(기본 켬) — 하네스·시험은
-# `default-features = false`로 백엔드 없이 쓴다(`tests/architecture.rs`의 `engine_crate_deps_follow_graph`가 고정한다).
+# `default-features = false`로 백엔드 없이 쓴다(`tests/architecture/`의 `engine_crate_deps_follow_graph`가 고정한다).
 [dependencies]
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
@@ -99,7 +99,7 @@ asio = ["backend-cpal", "cpal/asio", "band-dsp/asio"]
 test-support = ["band-dsp/test-support"]
 
 # 시험용 올릴 파일 변환 작업자(자식 프로세스 경로 시험 `tests/backing_convert_process.rs`). 제품 작업자는 앱 실행 파일이다.
-# `src/` 밖에 둔다(`tests/architecture.rs`는 `src/`의 모든 파일을 엔진 모듈로 본다).
+# `src/` 밖에 둔다(`tests/architecture/`는 `src/`의 모든 파일을 엔진 모듈로 본다).
 [[bin]]
 name = "band-convert-worker"
 path = "tests/support/convert_worker_bin.rs"

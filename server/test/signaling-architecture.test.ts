@@ -1,7 +1,7 @@
 /**
  * 시그널링 모듈 경계 검사 — docs/server-architecture.md 2.1절(계층·허용 간선), 2.5절, 3.1절 "S2 생성".
  *
- * 서버에는 ESLint가 없으므로 import 문을 읽어 강제한다(엔진 tests/architecture.rs와 같은 역할).
+ * 서버에는 ESLint가 없으므로 import 문을 읽어 강제한다(엔진 tests/architecture/와 같은 역할).
  * - `signaling/` 밖의 `src/services/*`는 SERVICES_ALLOWED만 import한다. `services/wsService`는 절대 안 된다
  *   (조립은 wsService → signaling 한 방향).
  * - 모든 `signaling/**.ts`는 아래 LAYERS에 계층이 정해져 있어야 한다(새 파일은 여기에 넣으면서 계층을 정한다).

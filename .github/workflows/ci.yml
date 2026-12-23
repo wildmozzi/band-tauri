@@ -189,7 +189,7 @@ jobs:
       - name: Clippy (band-engine, 백엔드 없음)
         # 하네스·시험은 band-engine을 장치 백엔드(cpal·windows) 없이 쓸 수 있어야 한다(엔진 R-1 ⑩-2, engine-stage5-10-scope.md 7.4절).
         # `backend-cpal`·`backend-wasapi` 게이트가 빠지거나 백엔드 밖 코드가 cpal·windows를 쓰면 여기서만 실패한다. 예제는
-        # `required-features`로 빠진다. (`tests/architecture.rs`의 `engine_crate_deps_follow_graph`가 같은 규칙을 정적으로도 본다.)
+        # `required-features`로 빠진다. (`tests/architecture/`의 `engine_crate_deps_follow_graph`가 같은 규칙을 정적으로도 본다.)
         timeout-minutes: 20
         run: cargo clippy -p band-engine --no-default-features --features test-support --all-targets -- -D warnings
       - name: Clippy (band-engine, cpal 백엔드만)

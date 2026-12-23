@@ -89,7 +89,7 @@ pub struct AudioCounters {
 ///   `SeqCell::write`(`pub(crate)`)를 직접 쓴다.
 ///
 /// `write`·`try_read`는 할당·락·시스템콜이 없다. `read`는 재시도 중 `yield_now`를 부르므로 비RT 독자만 쓴다(워커는 쓰는
-/// 쪽이다 — `tests/architecture.rs`의 워커 락 검사가 워커 디렉터리의 `.read(`를 막는다).
+/// 쪽이다 — `tests/architecture/`의 워커 락 검사가 워커 디렉터리의 `.read(`를 막는다).
 #[derive(Debug)]
 pub struct SeqCell<const N: usize> {
     ver: SeqU32,

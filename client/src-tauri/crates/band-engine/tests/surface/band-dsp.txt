@@ -1,4 +1,4 @@
-# band-dsp 공개 표면(⑨b-2). `tests/architecture.rs`의 `public_surface_is_fixed_and_used_outside`가 만든다 — 손으로 고치지 말 것.
+# band-dsp 공개 표면(⑨b-2). `tests/architecture/surface.rs`의 `public_surface_is_fixed_and_used_outside`가 만든다 — 손으로 고치지 말 것.
 backing/decoder.rs	method	memory_bytes
 backing/decoder.rs	method	new
 backing/decoder.rs	method	position

@@ -5,7 +5,7 @@
 //!   (1,192B), 용량 128개. 가득 차면 **새 패킷을 버리고** 센다(`dropped`).
 //! - 손실 보고 셀: 워커가 쓰고 net 제어 스레드(Ping)가 읽는 원자값 하나.
 //!
-//! net은 엔진의 미디어 타입(지터 버퍼·믹서·`peer_media`)을 모른다 — 이 모듈만 본다(`tests/architecture.rs` 금지 간선).
+//! net은 엔진의 미디어 타입(지터 버퍼·믹서·`peer_media`)을 모른다 — 이 모듈만 본다(`tests/architecture/` 금지 간선).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;

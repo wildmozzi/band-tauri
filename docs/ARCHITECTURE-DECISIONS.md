@@ -6,7 +6,7 @@
 ## D0. 공통 원칙
 1. **바뀌는 이유가 같은 코드끼리 한 모듈**(응집), 모듈 사이는 **좁은 공개 입구 하나**(결합). 줄 수가 아니라 "왜 바뀌는가"로 나눈다.
 2. **과한 추상화 금지**: 구현이 하나뿐인 trait·제네릭·팩토리·래퍼를 만들지 않는다. 경계는 모듈·크레이트·폴더로 세운다.
-3. **규칙은 도구가 강제**한다: Rust는 `tests/architecture.rs`(의존 규칙)와 크레이트 경계, TS는 ESLint(`import-x/no-restricted-paths`, `no-cycle`). 문서와 도구가 다르면 도구가 맞고 문서를 고친다.
+3. **규칙은 도구가 강제**한다: Rust는 `tests/architecture/`(의존 규칙)와 크레이트 경계, TS는 ESLint(`import-x/no-restricted-paths`, `no-cycle`). 문서와 도구가 다르면 도구가 맞고 문서를 고친다.
 4. **동작·성능·계약 불변이 병합 조건**: 구조 정리 PR은 기능을 바꾸지 않는다. 증거는 D6.
 5. 이동 PR(파일 옮기기, 리뷰 쉬움)과 재배치 PR(책임 옮기기)을 **나눈다**.
 
@@ -31,7 +31,7 @@
 단계(위험 낮은 것부터; **②b는 ③ 뒤**):
 | 단계 | 종류 | 내용 |
 |---|---|---|
-| ⓪ | 문서·검사 | engine-architecture.md, `tests/architecture.rs`(상대 경로·`super::` 간선 포함, 예외 목록은 고정 상수 — 새 예외 추가는 코드 수정 없이는 불가, 해소되면 지우지 않으면 실패) |
+| ⓪ | 문서·검사 | engine-architecture.md, `tests/architecture/`(상대 경로·`super::` 간선 포함, 예외 목록은 고정 상수 — 새 예외 추가는 코드 수정 없이는 불가, 해소되면 지우지 않으면 실패) |
 | ① | 이동 | `jitter.rs` → `jitter/`(tuning·target·late_budget·playout·correction·stats·tests), 하네스 → `sim/` |
 | ②a | 이동 | `worker.rs` → `worker/`(clock·local·peer_feed 등 독립 타입과 테스트), `device::fake`를 `test-support` 피처 뒤로 |
 | ④ | 이동 | `stats.rs`를 원자 카운터와 보고 DTO로 분리, `Engine::stats()` 조립을 `report.rs`로, 공용 타입(`PathKind`·`PeerStateKind`·`RelayStateKind`·`RelayStats`·릴레이 예산 상수)을 `net/types.rs`(계층 1)로, `prio`·`cpuprof`의 플랫폼 함수·시간을 `sys/`로. 상세·PR 분할: [overhaul/engine-stage4-scope.md](overhaul/engine-stage4-scope.md) |
@@ -66,7 +66,7 @@
 ## D6. 동작 불변 증거(병합 조건)
 | 범위 | 증거 | 기준 |
 |---|---|---|
-| 공통 | clippy `-D warnings`, `cargo test`, `tests/architecture.rs` | 녹색, 예외 목록이 단계만큼 줄어듦 |
+| 공통 | clippy `-D warnings`, `cargo test`, `tests/architecture/` | 녹색, 예외 목록이 단계만큼 줄어듦 |
 | 지터·워커·수신 경로(①②③⑧) | 5분 하네스 리포트 JSON — **기준 파일을 `tests/fixtures/`에 커밋**, 실행 시각 필드를 뺀 나머지 바이트 동일을 테스트가 비교. 하네스가 타는 범위: `jitter/`·`PeerMedia`·`PeerFeed`·`CallbackTracker`·`OutputRt`, ②b-3부터 `PeerSources` — 단, 하네스는 피어를 시작 때만 넣으므로 fixture가 지키는 것은 시작 시 추가 순서·슬롯 배치와 지터 설정·일관성(J3·J6)까지다. 실행 중 추가·제거·`seen` 쓸기(J1)는 ②b-3b의 별도 시나리오 fixture가 덮는다. 그 밖의 워커 단계(캡처·송신·로컬·메트로놈)는 fixture가 덮지 않는다 — ②b-1·②b-2의 증거는 조건 대조표 + 루프백 실시간(과 soak) | 동일 |
 | | 60분 하네스 1회, 루프백 실시간(버퍼 지연·은닉률), `cpu_profile`(release) | PASS, 같은 범위. CPU: 개발 기계는 같은 코드 실행파일끼리 12~18% 흔들려 "1회 ±5%"를 판정할 수 없다(2026-11-13, #137) — **코드 근거가 1차 증거**(매 프레임 경로에 추가된 일 목록·인라인 확인)이고, 측정은 전·후 교차(A/B/A 이상)로 "분산보다 큰 회귀 없음"을 본다. 코드 근거로 설명되지 않는 치우침이 남으면 조용한 기계에서 두 측정을 따로 한다(P1-21b, 방법·도구: [overhaul/cpu-measure.md](overhaul/cpu-measure.md)): **반복당 비용**은 코어 고정(LP-E 제외 P+E, `BAND_CPU_PIN=pe`) 교차 10라운드 이상의 워커 CPU·`iter_body` p99 쌍별 차 95% 구간이 +5% 아래, **배치 확률**은 고정 없는 반복 20라운드 이상에서 "느린 코어 실행" 비율 차이(Fisher). 하이브리드 코어 기계에서 고정 없이 잰 값은 상태가 섞여 ±5%를 가를 수 없다([overhaul/cpu-quiet-2026-11-17.md](overhaul/cpu-quiet-2026-11-17.md)) |
 | net(③④⑥) | `net_recv`·`nonce`·`peer_key`·`send_queue`·`relay`·`loss_feedback`·`stun` + 루프백 | 녹색, 같은 범위 |

@@ -2,7 +2,7 @@
 //!
 //! 이 모듈의 `process` 함수들은 오디오 장치 스레드에서 호출된다. 금지 사항:
 //! 힙 할당, Mutex, 시스템콜, 로그, panic 가능 코드(슬라이스·변수 인덱싱은 `get`/`get_mut`/`let-else`로만 — 리터럴 인덱스는
-//! 고정 길이 배열(`as_chunks::<2>`)이나 길이를 확인한 슬라이스에만. `tests/architecture.rs` `rt_index_sites`가 범위·변수 인덱싱을 막는다, #309 M2).
+//! 고정 길이 배열(`as_chunks::<2>`)이나 길이를 확인한 슬라이스에만. `tests/architecture/` `rt_index_sites`가 범위·변수 인덱싱을 막는다, #309 M2).
 //! 사용하는 것은 사전 할당된 SPSC 링(ringbuf, wait-free)과 원자값뿐이다.
 //!
 //! ## 콜백 구동 믹스 (P1-0)

@@ -6,7 +6,7 @@
 - 이 문서: **구조**(모듈 지도·계층·의존 방향·스레드·공유 상태·공개 표면)의 기준. 파일 목록은 여기 한 곳에만 둔다.
 - [native-engine-design.md](native-engine-design.md): **계약**(패킷 포맷, Tauri 커맨드, `EngineStats` JSON, 지터·믹스 동작 규칙). 이 문서는 계약을 바꾸지 않는다.
 - [engine-notes.md](engine-notes.md): 구현 메모·측정 기록.
-- 변경 규칙: 모듈 경계·의존 방향·스레드·공유 상태를 바꾸는 PR은 이 문서와 `tests/architecture.rs`(⑩-2부터 `crates/band-engine/tests/architecture.rs`)를 같은 PR에서 고친다.
+- 변경 규칙: 모듈 경계·의존 방향·스레드·공유 상태를 바꾸는 PR은 이 문서와 `tests/architecture/`(⑩-2부터 `crates/band-engine/tests/architecture/`)를 같은 PR에서 고친다.
 - 상태: R-1(엔진 구조 정리)의 설계. 4절 "목표"는 R-1 ①②가 끝났을 때, 9절은 그 뒤 단계다.
 
 ## 1. 계층
@@ -89,7 +89,7 @@
 | 음원 기준 피어(`engine/backing/sync.rs` `RefPlan`) | 커맨드 스레드 | 워커 | 번호 원자값 + `Mutex`(워커는 번호가 바뀔 때만 `try_lock`) | 락을 못 잡으면 다음 반복에 다시 본다 |
 | 음원 계획·트랙 켜기/끄기·음량(`engine/backing/ctl.rs`) | 커맨드 스레드 | `band-backing` | `Mutex<Cmd>`(계획·곡 `Arc`) + 세대 원자값(스레드는 세대가 바뀔 때만 락) + 원자값 배열(켜기/끄기·음량) | RT는 읽지 않는다. 전체 음량·뮤트는 `MixControls` 원자값(RT가 읽음) |
 | 피어별 수신 큐(`net::media_link`) | net 수신(`MediaTx::push`, `Peer` 안 무경쟁 `Mutex`) | 워커(`PeerMedia::ingest`) | SPSC 링 128 × 1,192B(사전할당) | 가득 차면 새 패킷을 버리고 `rx_dropped`로 센다(③-a3) |
-| 피어별 `JitterBuffer` | 워커만(`PeerMedia` 안, `insert`·`pop`·`end_burst`·`restart`·`set_profile`) | 워커만 | 단독 소유(락 없음) | 생성·해제는 제어 평면(명령·반환 큐). 공급 리샘플러도 같은 `PeerMedia`에 실려 오가며 워커가 슬롯을 준 동안만 `PeerFeed`가 쥔다(⑧ 후속). `tests/architecture.rs`가 `Mutex<JitterBuffer>`를 막는다(③-a3) |
+| 피어별 `JitterBuffer` | 워커만(`PeerMedia` 안, `insert`·`pop`·`end_burst`·`restart`·`set_profile`) | 워커만 | 단독 소유(락 없음) | 생성·해제는 제어 평면(명령·반환 큐). 공급 리샘플러도 같은 `PeerMedia`에 실려 오가며 워커가 슬롯을 준 동안만 `PeerFeed`가 쥔다(⑧ 후속). `tests/architecture/`가 `Mutex<JitterBuffer>`를 막는다(③-a3) |
 | 피어 미디어 명령: 추가·제거(`MediaCmd`)와 반환 | 커맨드(`add/remove_peer`) / 워커(반환) | 워커 / 커맨드·통계(`reclaim`) | SPSC 링 용량 16(생산자는 `Mutex<HeapProd>`, 제어 평면끼리만) | 소유 이전(`PeerMedia`). 해제는 제어 평면에서(③-a2) |
 | 지터 프로필·재시작 요청 | 커맨드(`MediaSettings.profile`), 에코 측정(`restart_req` +1) | 워커(반복마다 비교) | `AtomicF32` / `AtomicU32` 세대 | 응답 없음(③-a2) |
 | 피어 미디어 통계 스냅샷(`MediaStatsCell`)·손실 보고(`LossCell`) | 워커(피어마다 `service` 직후) | 통계(`Engine::stats`·`peer_jitter_stats`), net 제어(Ping 손실 보고), 에코 측정(버퍼 깊이) | seqlock(버전 + 필드별 원자값) / `AtomicU64` 하나 | 쓰는 쪽은 워커 하나, 읽는 쪽은 락 없음(③-a1) |
@@ -127,7 +127,7 @@
 | 녹음 마커 `MarkSink` | 녹음 중 은닉·버림이 있을 때 | `try_lock` | `band-record` |
 | 로그 싱크(`log::`) | 상태가 바뀔 때만: 장치 멈춤·복귀, 스트림 에러, 슬롯 부족, 인코드 실패(레이트 제한) | 기다린다 | 로그를 쓰는 모든 스레드(기본 우선순위 포함) — 드물지만 남아 있다. 없애는 것은 ②b 범위가 아니다 |
 
-지키는 방법 셋([engine-stage2b-design.md](engine-stage2b-design.md) 7.1절): ① `tests/architecture.rs`의 `worker_dir_waits_for_no_lock` — `src/engine/worker/`(tests.rs 제외)에 `.lock(`·`.read(`·`.write(` 호출이 없다(예외 0. 워커 파일이 **직접** 쓰는 락만 본다 — 재발 방지용. 워커 디렉터리 밖에서 워커·RT 스레드가 도는 `metronome/click.rs`, `metronome/sched.rs`의 `impl MetronomeRt`, `jitter/`는 `worker_thread_code_outside_worker_dir_waits_for_no_lock`이 같은 방식으로 본다), ② 폭주 시험 `send_path_storm_measure`의 락 대기 계측(워커가 부르는 메서드 안의 락까지 잰다 — 주 증거), ③ 이 표. `Peer.clock` 대기는 측정 빌드(`test-support`)에서 반복마다 `WorkerStats.iter_lock_wait`와 자리별 기록(`lock_sites.peer_clock`)으로, 계획 `try_lock` 실패는 `WorkerTiming.sites.plan_retries`로 잰다.
+지키는 방법 셋([engine-stage2b-design.md](engine-stage2b-design.md) 7.1절): ① `tests/architecture/`의 `worker_dir_waits_for_no_lock` — `src/engine/worker/`(tests.rs 제외)에 `.lock(`·`.read(`·`.write(` 호출이 없다(예외 0. 워커 파일이 **직접** 쓰는 락만 본다 — 재발 방지용. 워커 디렉터리 밖에서 워커·RT 스레드가 도는 `metronome/click.rs`, `metronome/sched.rs`의 `impl MetronomeRt`, `jitter/`는 `worker_thread_code_outside_worker_dir_waits_for_no_lock`이 같은 방식으로 본다), ② 폭주 시험 `send_path_storm_measure`의 락 대기 계측(워커가 부르는 메서드 안의 락까지 잰다 — 주 증거), ③ 이 표. `Peer.clock` 대기는 측정 빌드(`test-support`)에서 반복마다 `WorkerStats.iter_lock_wait`와 자리별 기록(`lock_sites.peer_clock`)으로, 계획 `try_lock` 실패는 `WorkerTiming.sites.plan_retries`로 잰다.
 
 ### 4.2 RT 경로 불변 조건
 
@@ -164,7 +164,7 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 
 ## 5. 의존 방향
 
-### 5.1 규칙(검사: `tests/architecture.rs`)
+### 5.1 규칙(검사: `tests/architecture/`)
 
 1. 노드는 **자기 계층 이하**만 쓴다(같은 계층 허용). 같은 계층의 순환은 길이와 무관하게 금지(강한 연결 요소로 검사, ADR D2의 "2-순환 금지"보다 강하다). 예외 간선은 "그 단계에서 끊을 간선"으로 보고 빼고 검사한다.
    부모 모듈이 자식을 상대 경로(`use peer::…`)로 쓰는 간선도 센다 — 부모↔자식 순환(③ `Peer` 분해에서 생기기 쉬움)을 잡는다.
@@ -195,15 +195,15 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 
 **`band-dsp`(⑩-1)**: `client/src-tauri/Cargo.toml`이 워크스페이스 루트이자 앱 패키지이고, 멤버 `crates/band-dsp`가 결정적 코어다 — `config`, `prio_slot`, `codec`, `resample`, `jitter`, `relay_codec`, `mixer`, `peer_media`, `stats`, `rt_timing`, `histo`, `packet`, `clock`, `media_link`, `types`(⑩-0의 dsp 예정 노드 15개). P2-38 E1a에서 `backing`(합주실 음원: Ogg·색인·디코더·인코더)이 더해졌고 E2a에서 공개됐다(`pub mod backing` — 엔진이 쓰는 `index`·`decoder`·`encoder`·`varispeed` 항목만 `pub`, `ogg`·`plan`·`timeline`은 `pub(crate)`). 경로는 평평하다(`band_dsp::jitter`, `band_dsp::packet`) — `engine`·`net`이 옛 경로로 다시 내보내지 않는다. 기준은 계층 번호가 아니라 성질이다(스레드를 만들지 않고, 소켓·파일·장치·OS API를 부르지 않고, 벽시계를 읽지 않는다 — `engine-stage5-10-scope.md` 제안 3). 의존은 `opus`·`rubato`·`ringbuf`·`serde`·`log`뿐이다.
 
-`tests/architecture.rs`는 파서 하나로 두 소스(`src`, `crates/band-dsp/src`)를 각자의 노드 표(`NODES`, `DSP_NODES` — 이름이 `band_dsp::`로 시작)로 본다. 앱 쪽의 `band_dsp::…` 경로는 그 노드로 가는 간선이라 계층과 `FORBIDDEN`("net은 `band_dsp::{jitter, mixer, peer_media}`를 쓰지 않는다")이 크레이트 경계를 넘어서도 선다. 반대 방향(`band-dsp` → 앱)과 `band-dsp`가 쓸 수 있는 외부 크레이트는 **컴파일러가 막는다** — 그래서 ⑩-0의 닫힘 검사(`dsp_planned_nodes_are_closed`)와 소스의 외부 크레이트 검사(`dsp_planned_nodes_use_only_dsp_crates`)는 없애고, `band-dsp/Cargo.toml`의 의존 목록을 고정하는 검사(`dsp_crate_uses_only_dsp_deps`)로 바꿨다. 시험 전용 표면은 `band-dsp`의 `test-support` 피처(`band-engine`의 `test-support`가 켠다 — ⑩-1에서는 앱) 뒤에 있고 `DSP_TEST_SUPPORT`로 고정한다(`dsp_test_support_items_are_listed` — 하위 파일의 `impl` 블록 안까지). 컴파일러가 막지 않는 std(스레드 생성·파일·소켓·`Instant::now`·`SystemTime`)는 `dsp_crate_has_no_thread_io_or_clock`이 막는다(예외: `SeqCell::read`의 `yield_now`). `sys::*`·`net::crypto`·`diag::mask`·`wav`·`flac`·`engine::media_port`·`net::txlat`은 `DSP_EXCLUDED`라 `band-dsp`에 같은 이름의 노드가 생기면 실패한다. 워커는 `engine::media_port`(제어 쪽 끝)를 쓰지 않는다(⑨b-2부터 계층 5라 계층 규칙이 막는다 — 전에는 `FORBIDDEN`). 두 크레이트의 공개 표면은 항목 단위 목록(`tests/surface/*.txt`)으로 고정한다(`public_surface_is_fixed_and_used_outside`, ⑨b-2 — `engine-stage5-10-scope.md` 6.3절). 하네스 분리는 ⑩-3이다.
+`tests/architecture/`는 파서 하나로 두 소스(`src`, `crates/band-dsp/src`)를 각자의 노드 표(`NODES`, `DSP_NODES` — 이름이 `band_dsp::`로 시작)로 본다. 앱 쪽의 `band_dsp::…` 경로는 그 노드로 가는 간선이라 계층과 `FORBIDDEN`("net은 `band_dsp::{jitter, mixer, peer_media}`를 쓰지 않는다")이 크레이트 경계를 넘어서도 선다. 반대 방향(`band-dsp` → 앱)과 `band-dsp`가 쓸 수 있는 외부 크레이트는 **컴파일러가 막는다** — 그래서 ⑩-0의 닫힘 검사(`dsp_planned_nodes_are_closed`)와 소스의 외부 크레이트 검사(`dsp_planned_nodes_use_only_dsp_crates`)는 없애고, `band-dsp/Cargo.toml`의 의존 목록을 고정하는 검사(`dsp_crate_uses_only_dsp_deps`)로 바꿨다. 시험 전용 표면은 `band-dsp`의 `test-support` 피처(`band-engine`의 `test-support`가 켠다 — ⑩-1에서는 앱) 뒤에 있고 `DSP_TEST_SUPPORT`로 고정한다(`dsp_test_support_items_are_listed` — 하위 파일의 `impl` 블록 안까지). 컴파일러가 막지 않는 std(스레드 생성·파일·소켓·`Instant::now`·`SystemTime`)는 `dsp_crate_has_no_thread_io_or_clock`이 막는다(예외: `SeqCell::read`의 `yield_now`). `sys::*`·`net::crypto`·`diag::mask`·`wav`·`flac`·`engine::media_port`·`net::txlat`은 `DSP_EXCLUDED`라 `band-dsp`에 같은 이름의 노드가 생기면 실패한다. 워커는 `engine::media_port`(제어 쪽 끝)를 쓰지 않는다(⑨b-2부터 계층 5라 계층 규칙이 막는다 — 전에는 `FORBIDDEN`). 두 크레이트의 공개 표면은 항목 단위 목록(`tests/surface/*.txt`)으로 고정한다(`public_surface_is_fixed_and_used_outside`, ⑨b-2 — `engine-stage5-10-scope.md` 6.3절). 하네스 분리는 ⑩-3이다.
 
 **`band-engine`(⑩-2)**: 멤버 `crates/band-engine`이 엔진이다 — `engine`·`net`·`sys`·`diag`·`manager`·`settings`·`error`·`testing`(계층 0~5와 7). 앱(`band`, 워크스페이스 루트)에는 `lib.rs`(Tauri 빌더)·`main.rs`·`commands.rs`·`build.rs`·`tauri.conf.json`만 남는다. 경로는 크레이트 이름만 바뀐다(`crate::engine::…` → 앱에서 `band_engine::engine::…`, 옛 경로 재내보내기 없음). 통합 테스트 16개(`architecture.rs` 포함)·예제 2개·fixture는 `crates/band-engine/{tests, examples}`로 옮겼다 — 앱 크레이트에는 시험이 없다. tauri·플러그인은 앱만, `cpal`·`windows`는 `band-engine`의 **백엔드 피처** 뒤다: `backend-cpal`(= `dep:cpal`; `engine::device::{cpal, select}` — `SystemBackend`는 cpal이 폴백이라 이 피처 뒤), `backend-wasapi`(= `dep:windows`; Windows에서 `engine::wasapi`), 기본 피처가 둘 다 켜고 앱은 기본으로 쓴다. `asio`는 앱 → `band-engine/asio` → `cpal/asio`·`band-dsp/asio`로 전달된다. 하네스·시험은 `default-features = false`로 백엔드 없이 빌드된다(가짜 장치 — CI `Clippy (band-engine, 백엔드 없음)`). 자기 자신 개발 의존(⑨a)은 `band-engine`으로 옮겼다(`default-features = false` — 백엔드 피처를 더하지 않는다).
 
-`tests/architecture.rs`(⑩-2부터 `crates/band-engine/tests/`)는 파서 하나로 세 소스를 본다: `crates/band-engine/src`(`NODES`, 접두 없음, 뿌리 `band_engine`), `crates/band-dsp/src`(`DSP_NODES`), 앱 `src`(`APP_NODES` — `band_lib::commands` 등 계층 6). 앱의 `band_engine::…`·`band_dsp::…` 경로는 그 노드로 가는 간선이라 `ADAPTER_MAY_USE`("어댑터는 제어 평면·계약 DTO만")가 크레이트 경계를 넘어서도 선다. 외부 의존 배치는 `engine_crate_deps_follow_graph`가 고정한다: 앱 `[dependencies]` = `APP_EXTERN_ALLOWED`(tauri·플러그인·serde·log·두 크레이트), `band-engine`에 tauri·빌드 스크립트 없음, `cpal`·`windows`는 선택 의존이고 각 백엔드 피처가 켜며 그 크레이트 경로는 백엔드 파일(`engine/device/cpal.rs`, `engine/wasapi/`)에서만 쓰고 모듈 선언이 피처 게이트 뒤에 있다.
+`tests/architecture/`(⑩-2부터 `crates/band-engine/tests/`)는 파서 하나로 세 소스를 본다: `crates/band-engine/src`(`NODES`, 접두 없음, 뿌리 `band_engine`), `crates/band-dsp/src`(`DSP_NODES`), 앱 `src`(`APP_NODES` — `band_lib::commands` 등 계층 6). 앱의 `band_engine::…`·`band_dsp::…` 경로는 그 노드로 가는 간선이라 `ADAPTER_MAY_USE`("어댑터는 제어 평면·계약 DTO만")가 크레이트 경계를 넘어서도 선다. 외부 의존 배치는 `engine_crate_deps_follow_graph`가 고정한다: 앱 `[dependencies]` = `APP_EXTERN_ALLOWED`(tauri·플러그인·serde·log·두 크레이트), `band-engine`에 tauri·빌드 스크립트 없음, `cpal`·`windows`는 선택 의존이고 각 백엔드 피처가 켜며 그 크레이트 경로는 백엔드 파일(`engine/device/cpal.rs`, `engine/wasapi/`)에서만 쓰고 모듈 선언이 피처 게이트 뒤에 있다.
 
 ### 5.3 현재 어긋남
 
-`tests/architecture.rs`가 `use`·`crate::`·`super::`(인라인 모듈 포함) 경로로 만든 간선에서 나온 목록이다(테스트의 `EXCEPTIONS`와 같다).
+`tests/architecture/`가 `use`·`crate::`·`super::`(인라인 모듈 포함) 경로로 만든 간선에서 나온 목록이다(테스트의 `EXCEPTIONS`와 같다).
 
 | 간선 | 원인 | 풀 단계 |
 |---|---|---|
@@ -285,7 +285,7 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 1. **공개 표면**: `manager::EngineManager`, `commands`, 계약 DTO(`EngineConfig`, `EngineStats`·`PeerStats`, `LocalDescriptor`, 측정·녹음 보고). 나머지는 `pub(crate)`가 목표다.
 2. **테스트 표면**(⑨a-1): 통합 테스트·예제·측정 도구가 쓰는 내부는 `test-support` 피처(`#[cfg(any(test, feature = "test-support"))]`)의 `testing` 모듈(`crates/band-engine/src/testing.rs`, ⑩-2 전에는 앱 `src/testing.rs`) 한 곳에서 다시 내보낸다. 하위 모듈은 원래 경로를 따른다(`band_engine::testing::engine::mixer`, `…::net::peer`, `…::sys::prio`, `…::diag::mask`, `…::manager::EngineManager`). 목록에는 테스트가 실제로 쓰는 것만 둔다 — 새 테스트가 다른 내부를 쓰려면 이 목록에 더한다.
    - 켜기: `band-engine`의 개발 의존성 `band-engine = { path = ".", default-features = false, features = ["test-support"] }`(자기 자신 — 개발 의존이 더하는 피처는 `test-support` 하나, 백엔드 피처는 더하지 않는다. ⑩-2에서 앱에서 옮김 — 앱에는 시험이 없어 `test-support` 피처도 없다). 테스트·예제 타깃이 들어가는 빌드(`cargo test`, `--all-targets`, `cargo run --example`)는 디버그·릴리스 모두 늘 켜진다. 테스트 타깃이 없는 제품 구성(`cargo build`, `cargo tauri build`, `cargo clippy --lib --bins`)에는 합쳐지지 않는다(피처 리졸버 2).
-   - 지키는 검사: CI `Clippy (제품 구성, test-support 없음)`(`cargo clippy --lib --bins -- -D warnings` — 제품 코드가 `testing`이나 `test-support` 뒤 항목을 쓰면 여기서만 실패), `tests/architecture.rs`의 `tests_use_only_testing_surface`(`band-engine`의 tests/·examples/에서 `band_engine`이 나오는 곳은 모두 바로 뒤가 `::testing` — 크레이트 별칭 `use band_engine as x;`는 실패, `testing` 별칭 `use band_engine::testing as t;`는 허용, ⑨a-2·⑩-2)와 계층 7 노드 `testing`(5.1절).
+   - 지키는 검사: CI `Clippy (제품 구성, test-support 없음)`(`cargo clippy --lib --bins -- -D warnings` — 제품 코드가 `testing`이나 `test-support` 뒤 항목을 쓰면 여기서만 실패), `tests/architecture/`의 `tests_use_only_testing_surface`(`band-engine`의 tests/·examples/에서 `band_engine`이 나오는 곳은 모두 바로 뒤가 `::testing` — 크레이트 별칭 `use band_engine as x;`는 실패, `testing` 별칭 `use band_engine::testing as t;`는 허용, ⑨a-2·⑩-2)와 계층 7 노드 `testing`(5.1절).
    - **측정·테스트 전용 훅**(⑨a-2): 예전 `#[doc(hidden)] pub` 15개 — `Engine::{force_auto_opus, worker_media_peers, take_worker_timing, take_send_path_diag}`, `NetShared::{set_force_auto_opus, send_audio}`, `Net::take_send_path_diag`, `Peer::{force_path, shares_tx_seq_with}`, `prio::{set_engine_promotion, set_engine_promotion_parts}`, `codec::opus_decoders_created`, `MetronomeCtl`의 `plan_gens`·`take_plan_retries` — 는 `#[cfg(any(test, feature = "test-support"))]` 뒤에 있다. 제품 빌드에는 없다. 훅이 읽고 쓰는 원자값·카운터(`force_auto_opus` 깃발, `ENGINE_PROMOTION`·`ENGINE_TIMER`, 송신 경로 진단·디코더 수·워커 미디어 피어 수 카운터)는 게이트하지 **않는다**: 제품 코드가 읽거나(워커의 `force_auto_opus()` 읽기 — 제품에서는 늘 `false`, `engine_promotion_enabled` — 늘 켬) 갱신하는 자리가 워커·송신 경로 안에 있어, 게이트하면 그 경로에 cfg 분기가 생기고 테스트 빌드와 제품 빌드의 동작이 갈린다. 남는 비용은 원자값 하나씩이다. 예외(의도적인 피처 분기): 워커 반복 시간 기록 `DIAG_TIMING = cfg!(feature = "test-support")`(`worker/mod.rs`, ③c)은 반복마다 시계를 더 읽는 비용이라 제품 빌드에서 일부러 끈다 — 테스트 빌드의 워커는 이 기록만큼 제품과 다르다(fixture 하네스는 워커 스레드를 돌리지 않아 영향 없음). `NetShared::force_auto_opus()`(읽기)는 제품 워커가 쓰므로 훅이 아니라 `pub(crate)`.
    - `device::fake`: `#[cfg(any(test, feature = "test-support"))]`(⑨a-2에서 `debug_assertions` 조건을 뺐다). 예제·측정은 개발 의존이 `test-support`를 켜므로 디버그·릴리스 모두 쓸 수 있고, 제품 디버그 빌드(`npm run dev:tauri`)는 릴리스와 같은 표면이 된다 — 제품 코드가 가짜 장치를 쓰면 디버그에서도 컴파일 실패(`cargo clippy --lib --bins`). `--features test-support`는 이제 어느 명령에도 따로 줄 필요가 없다.
 3. **R-1 ①②의 가시성**: 새 하위 모듈은 private, 형제 간에는 `pub(super)`. **기존 공개 경로는 `pub use`로 유지**한다(예: `engine::jitter::{JitterBuffer, JitterSettings, JitterStats, shift_one, MAX_CORR_RATE, TARGET_GRID, correction_*}`, `engine::worker::{CallbackTracker, OUT_CHUNK, …}`). 그래서 ①②는 `tests/`를 바꾸지 않는다. 하네스가 쓰는 워커 내부(폴링 주기 등)는 `pub(in crate::engine)`.
@@ -306,7 +306,7 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 
 | 순서 | 단계 | 종류 | 내용 |
 |---|---|---|---|
-| 1 | ⓪ | 문서·검사 | 이 문서, `tests/architecture.rs`(의존 규칙), 5분 하네스 기준값 fixture(9.1) |
+| 1 | ⓪ | 문서·검사 | 이 문서, `tests/architecture/`(의존 규칙), 5분 하네스 기준값 fixture(9.1) |
 | 2 | ① | 이동 | `jitter.rs` → `jitter/`(`impl JitterBuffer`를 응집 단위 파일로, 테스트 분리). 하네스 → `engine/sim/`. 필드는 한 구조체에 남는다 |
 | 3 | ②a | 이동 | `worker.rs` → `worker/`: 독립 타입(`DeviceClock`·`CallbackTracker`·`FeedTiming` → `clock.rs`, `LocalFifo` → `local.rs`, `PeerFeed` → `peer_feed.rs`)과 테스트 이동. `device::fake`를 `test-support` 피처 뒤로(7절) |
 | 4 | ④ | 이동 | 컴파일 결합을 먼저 끊는다(싸다): `stats.rs`를 원자 카운터와 보고 DTO로, `Engine::stats()` 조립을 `engine/report.rs`로. 공용 타입(`PathKind`, `PeerStateKind`, `CodecReason`, 릴레이 상태)을 아래 계층으로. `prio`·`cpuprof`·시간(12절)을 공용 `sys/`로 |
@@ -341,13 +341,13 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 | 앱(`band`) | 계층 6: Tauri 어댑터(`lib.rs`·`main.rs`·`commands.rs`·`build.rs`·`tauri.conf.json`, ⑩-2) | `band-engine`(기본 피처 = 백엔드 둘), `band-dsp`, tauri·플러그인 |
 
 - 결정적 하네스(`engine/sim`)는 lib 안 `cfg(test)`가 아니라 `band-dsp`(와 워커 공급 로직)를 쓰는 별도 dev 크레이트/tests로 옮긴다 → 60분 하네스가 cpal·tauri 없이 컴파일되어 CI·로컬 메모리 부담이 준다. 워커 공급(`PeerFeed`, `DeviceClock`)이 장치 의존 없이 `band-dsp` 쪽에 설 수 있는지는 ②b·③ 뒤에 정한다. **⑩-3에서 한 것**: `band-engine`의 테스트 타깃 `crates/band-engine/tests/sim`(백엔드 피처 없이 `--no-default-features --features test-support`) — 공급은 `band-dsp`로 내리지 않았고 별도 크레이트도 두지 않았다(빌드 시간이 같았다, `engine-stage5-10-scope.md` 7.4·7.6절).
-- 분리 뒤 `tests/architecture.rs`는 크레이트마다 노드 표를 따로 갖고 파서는 하나다. 위 크레이트 → 아래 크레이트 간선(`band_dsp::…`)은 계속 본다(`FORBIDDEN` "net은 미디어 상태를 모른다"가 그 간선이다). 아래 → 위는 컴파일러가 막는다(5.2절).
+- 분리 뒤 `tests/architecture/`는 크레이트마다 노드 표를 따로 갖고 파서는 하나다. 위 크레이트 → 아래 크레이트 간선(`band_dsp::…`)은 계속 본다(`FORBIDDEN` "net은 미디어 상태를 모른다"가 그 간선이다). 아래 → 위는 컴파일러가 막는다(5.2절).
 
 ### 9.1 단계별 동작 불변 증거(각 단계 PR 본문에 이 표를 전/후 수치로 채운다)
 
 | 범위 | 증거 | 기준 |
 |---|---|---|
-| 공통 | `cargo clippy --all-targets -- -D warnings`, `cargo test`, `tests/architecture.rs` | 녹색, 예외 목록이 단계만큼 줄어듦 |
+| 공통 | `cargo clippy --all-targets -- -D warnings`, `cargo test`, `tests/architecture/` | 녹색, 예외 목록이 단계만큼 줄어듦 |
 | 지터·워커(①②③⑧) | 5분 하네스: `long_sim_6peers_5min`이 리포트 JSON에서 `wallSeconds`를 뺀 나머지를 **`tests/fixtures/sim-report-short-5min.json`과 비교해 다르면 실패**(자동, 수동 비교 없음) | 바이트 동일. 동작을 의도적으로 바꾸는 PR만 fixture를 갱신하고 본문에 차이를 적는다(`SIM_UPDATE_FIXTURE=1`) |
 | | 60분 하네스 | PASS(같은 판정) |
 | | 루프백 실시간(`link_matrix_*`, `loopback_loss5_*`) | 버퍼 지연·은닉률이 기준 실행과 같은 범위(실시간이라 잡음 있음) |
@@ -369,7 +369,7 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 | 풀(pull) 모델 믹스 | JACK, CoreAudio, WASAPI 이벤트 구동 | 콜백 구동 믹스(P1-0), 믹스 출력 링 없음 |
 | 지터 버퍼 적응(목표 추정·가감속·은닉)은 도착 통계로 | WebRTC NetEQ | 같은 구성. NetEQ는 장치 스레드가 `GetAudio`(10ms)로 당길 때 디코드까지 하지만, 여기서는 디코드·은닉·보정을 워커가 하고 RT 콜백에는 PCM 링만 준다 — RT 실행시간이 코덱·패킷 수와 무관 |
 | 상태마다 쓰는 쪽은 하나(single writer) | lock-free 설계 일반 | RT 경계(링·원자값)는 지킨다. 피어 미디어 상태는 ③에서 워커 단일 소유가 됐다. `Peer`의 net 상태는 Mutex로 여러 스레드가 쓰지만, 워커가 보는 값은 ③c에서 가드가 발행하는 스냅샷이다(4.1절 끝 표). 원격 손실 보고는 단일 작성자 seqlock |
-| 의존은 정책 → 메커니즘 한 방향, 순환 없음 | Clean Architecture 의존 규칙, 비순환 의존 원칙(ADP) | 5절 규칙을 `tests/architecture.rs`가 검사, 현재 예외는 단계와 함께 관리 |
+| 의존은 정책 → 메커니즘 한 방향, 순환 없음 | Clean Architecture 의존 규칙, 비순환 의존 원칙(ADP) | 5절 규칙을 `tests/architecture/`가 검사, 현재 예외는 단계와 함께 관리 |
 | 결정적 시뮬레이션으로 동작 고정 | NetEQ 시뮬레이터, 가상 시간 하네스 | `crates/band-engine/tests/sim`(5분 기본 테스트, 60분 야간), 리포트 숫자가 같으면 동작 불변 |
 
 ## 11. 엔진 수명 상태기계

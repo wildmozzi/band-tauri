@@ -16,7 +16,7 @@
 //! ```
 //!
 //! 기본 `cargo test`(워크스페이스 `default-members`)도 이 타깃을 함께 돈다(백엔드가 켜진 채로 — 더 컴파일할 뿐 결과는 같다).
-//! 내부는 `band_engine::testing::…`으로만 쓴다(`tests/architecture.rs`의 `tests_use_only_testing_surface`).
+//! 내부는 `band_engine::testing::…`으로만 쓴다(`tests/architecture/`의 `tests_use_only_testing_surface`).
 
 use band_engine::testing::alloc::Counting;
 

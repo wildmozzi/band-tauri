@@ -254,7 +254,7 @@ const handlers: Record<string, Handler> = {
 | `ws-identity.test.ts` | 모듈별 신원 불신 테스트(아래 표) 중 빈 것 | S0에서 추가 |
 | `signaling-units.test.ts` | 소켓 없이: `capacity`(자리 계산), `metronome.dropIfHostChanged`, `roomMeta`(캐시·진행 중 조회), `descriptor` | 해당 모듈이 떨어져 나오는 단계에서 추가 |
 | `backing.test.ts`, `backing-ogg.test.ts` | 합주실 음원(P2-38): HTTP 3개의 권한·입력 검사, 조작 순서·거부·준비 상태·늦은 입장·기준 이탈, 올린 곡 삭제와 환경 접두사 / 올리기 검사기를 `fixtures/backing-ogg` 전체로 엔진과 대조 | P2-38 S1에서 추가 |
-| `signaling-architecture.test.ts` | `signaling/*.ts`의 import 간선이 2.1절 계층·허용 목록 안인지 검사(엔진 `tests/architecture.rs`와 같은 역할, 예외 목록은 고정 상수) | S2에서 추가 |
+| `signaling-architecture.test.ts` | `signaling/*.ts`의 import 간선이 2.1절 계층·허용 목록 안인지 검사(엔진 `tests/architecture/`와 같은 역할, 예외 목록은 고정 상수) | S2에서 추가 |
 
 서버에는 ESLint가 없다. 경계 검사 하나 때문에 린트 도구를 들이지 않고, import 문을 읽는 60줄 남짓의 테스트로 강제한다(D0-3 "규칙은 도구가 강제").
 
