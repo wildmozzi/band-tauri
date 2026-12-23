@@ -15,6 +15,10 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   nativeRuntime: [],
   performSession: ['native/nativeRuntime.ts'],
   mixBridge: ['native/nativeRuntime.ts'],
+  // 관람 방송의 세 부분(#308 L5): mixBridge가 다시 내보내고, 소스는 링을, 방송은 소스를 쓴다
+  mixRing: ['native/mixBridge.ts', 'native/mixSource.ts'],
+  mixSource: ['native/mixBridge.ts', 'native/mixBroadcaster.ts'],
+  mixBroadcaster: ['native/mixBridge.ts'],
   sessionLogic: ['native/performSession.ts'],
   // 데스크톱 연주 중에만 나오는 문구(#263 리뷰 M-1) — 첫 화면 모듈이 값으로 import하면 웹 첫 묶음에 다시 실린다
   performMessages: ['native/performSession.ts', 'native/deviceRecovery.ts'],
