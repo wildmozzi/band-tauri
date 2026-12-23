@@ -170,28 +170,34 @@ impl BackingRt {
 
     /// RT: `render`의 본문. `epoch` = 이 콜백이 처음 읽은 현재 epoch(시험이 "읽은 뒤 바뀐" 경우를 만들 수 있게 나눴다).
     /// 단계(#309 M3): ① epoch가 바뀌었으면 옛 epoch 소리를 램프로 내린다(`fade_old_epoch`, 콜백을 넘어 이어질 수 있다) →
-    /// ② 지금 epoch의 블록을 제 프레임에 낸다(`play_epoch`) → ③ 내림 도중 꺼낸 머리를 정리한다(`settle_carry`) →
-    /// ④ 링이 빈 자리를 언더런으로 센다(`count_underrun`).
+    /// ② 지금 epoch의 블록을 제 프레임에 낸다(`play_epoch`, ①이 내림 도중 꺼낸 머리를 먼저 본다) →
+    /// ③ 링이 빈 자리를 언더런으로 센다(`count_underrun`).
     #[inline]
     fn render_at(&mut self, epoch: u32, first: u64, out: &mut [f32]) -> bool {
         out.fill(0.0);
         let ramp_frames = self.sh.ramp_frames.load(Ordering::Relaxed).max(1) as usize;
-        let mut p = Pass { first, n: out.len() / 2, ramp_frames, step: 1.0 / ramp_frames as f32, pos: 0, wrote: false, carry: None };
-        if epoch != self.epoch && !self.fade_old_epoch(epoch, out, &mut p) {
-            // 콜백이 먼저 끝났다: 다음 콜백에서 이어 내린다(옛 epoch를 그대로 따른다)
-            return p.wrote;
-        }
-        let epoch = self.play_epoch(epoch, out, &mut p);
-        self.settle_carry(epoch, &mut p);
+        let mut p = Pass { first, n: out.len() / 2, ramp_frames, step: 1.0 / ramp_frames as f32, pos: 0, wrote: false };
+        let carry = if epoch != self.epoch {
+            match self.fade_old_epoch(epoch, out, &mut p) {
+                // 콜백이 먼저 끝났다: 다음 콜백에서 이어 내린다(옛 epoch를 그대로 따른다)
+                Faded::Ongoing => return p.wrote,
+                Faded::Done { carry } => carry,
+            }
+        } else {
+            None
+        };
+        self.play_epoch(epoch, carry, out, &mut p);
         self.count_underrun(&p);
         p.wrote
     }
 
     /// RT 단계 ①: 계획이 바뀌었다(정지·이동·곡 교체) — 옛 epoch의 이어지는 샘플로 램프를 0까지 내린 뒤 나머지를 버린다.
     /// 내림은 콜백·블록 경계를 넘어 이어진다(`fading`). 내던 소리가 이 콜백으로 이어지지 않으면 내릴 것이 없다.
-    /// 돌려주는 값 = 다 내려 새 epoch(`epoch`)로 넘어갔다(false면 아직 내리는 중 — 이 콜백은 여기서 끝난다).
+    /// 돌려주는 값 = 아직 내리는 중(`Ongoing` — 이 콜백은 여기서 끝난다)인지, 다 내려 새 epoch(`epoch`)로 넘어갔는지(`Done`).
     #[inline]
-    fn fade_old_epoch(&mut self, epoch: u32, out: &mut [f32], p: &mut Pass) -> bool {
+    fn fade_old_epoch(&mut self, epoch: u32, out: &mut [f32], p: &mut Pass) -> Faded {
+        // 내림 도중 꺼낸, 옛 epoch가 아닌 머리(`play_epoch`가 먼저 본다).
+        let mut carry: Option<BlockHead> = None;
         if !self.fading {
             self.fading = true;
             if !(self.started && self.next == p.first) {
@@ -209,7 +215,7 @@ impl BackingRt {
                     Some(h) if h.epoch == self.epoch => h,
                     Some(h) => {
                         // 옛 블록이 떨어졌다
-                        p.carry = Some(h);
+                        carry = Some(h);
                         self.ramp = 0.0;
                         break;
                     }
@@ -255,7 +261,7 @@ impl BackingRt {
         }
         self.next = p.first + p.pos as u64;
         if self.ramp > 0.0 {
-            return false;
+            return Faded::Ongoing;
         }
         // 다 내렸다(또는 내릴 것이 없다): 내던 블록의 나머지를 버리고 새 epoch로 넘어간다
         if let Some(b) = self.cur {
@@ -265,13 +271,14 @@ impl BackingRt {
         self.fading = false;
         self.epoch = epoch;
         self.started = false;
-        true
+        Faded::Done { carry }
     }
 
     /// RT 단계 ②: 지금 epoch의 블록을 제 장치 프레임에 낸다 — 아직 멀면 두고, 이미 지났으면 지난 만큼 버리고(`late_frames`) 남은 부분을 낸다.
-    /// 돌려주는 값 = 이 콜백이 끝에 따르는 epoch(읽은 뒤 열린 epoch로 넘어갔을 수 있다, `next_block`).
+    /// `carry`(①이 내림 도중 꺼낸 머리)는 첫 `next_block`이 반드시 가져간다 — ①은 `pos < n`이고 내는 블록(`cur`)이 없을 때만 그것을
+    /// 꺼내고, 그 뒤 `pos`는 그대로라 이 루프가 적어도 한 번 돌고 `budget`도 0이 아니다(#334 리뷰: 남은 머리를 따로 정리할 일이 없다).
     #[inline]
-    fn play_epoch(&mut self, mut epoch: u32, out: &mut [f32], p: &mut Pass) -> u32 {
+    fn play_epoch(&mut self, mut epoch: u32, mut carry: Option<BlockHead>, out: &mut [f32], p: &mut Pass) {
         // 옛 epoch 블록은 이번 콜백에서 전부 버린다(상한 = 머리 링 칸 수 + 이번에 낼 블록 수)
         let mut budget = HEAD_CAPACITY + p.n;
         while p.pos < p.n {
@@ -280,7 +287,7 @@ impl BackingRt {
                     self.cur = None;
                     b
                 }
-                None => match self.next_block(&mut epoch, &mut budget, &mut p.carry) {
+                None => match self.next_block(&mut epoch, &mut budget, &mut carry) {
                     Some(h) => h,
                     None => break,
                 },
@@ -332,7 +339,6 @@ impl BackingRt {
                 self.cur = Some(b);
             }
         }
-        epoch
     }
 
     /// RT: 다음 블록 머리 — 내림 도중 꺼낸 머리(`carry`)가 먼저, 없으면 링에서. 옛 epoch 블록은 샘플째 버리고 다음을 본다
@@ -368,20 +374,7 @@ impl BackingRt {
         }
     }
 
-    /// RT 단계 ③: 내림 도중 꺼냈는데 `play_epoch`가 보지 못한 머리(콜백이 꽉 참)는 다음 콜백으로 넘긴다(지금 epoch이고 내는 블록이 없을 때). 아니면 버린다.
-    #[inline]
-    fn settle_carry(&mut self, epoch: u32, p: &mut Pass) {
-        if let Some(h) = p.carry {
-            p.carry = None;
-            if h.epoch == epoch && self.cur.is_none() {
-                self.cur = Some(h);
-            } else {
-                self.samples.skip(h.frames as usize * 2);
-            }
-        }
-    }
-
-    /// RT 단계 ④: 재생이 시작된 뒤 링이 비었다 — 소리가 이어져야 하는 자리(`live_until` 앞)면 언더런으로 세고 램프를 다시 올리게 한다.
+    /// RT 단계 ③: 재생이 시작된 뒤 링이 비었다 — 소리가 이어져야 하는 자리(`live_until` 앞)면 언더런으로 세고 램프를 다시 올리게 한다.
     #[inline]
     fn count_underrun(&mut self, p: &Pass) {
         if p.pos < p.n && self.started && self.cur.is_none() {
@@ -432,8 +425,14 @@ struct Pass {
     pos: usize,
     /// `out`에 쓴 것이 있다.
     wrote: bool,
-    /// 내림 도중 꺼낸, 옛 epoch가 아닌 머리(`play_epoch`가 먼저 본다).
-    carry: Option<BlockHead>,
+}
+
+/// 렌더 단계 ①(`fade_old_epoch`)의 결과.
+enum Faded {
+    /// 아직 내리는 중이다(콜백이 먼저 끝났다).
+    Ongoing,
+    /// 다 내려 새 epoch로 넘어갔다. `carry` = 내림 도중 꺼낸, 옛 epoch가 아닌 머리(`play_epoch`가 먼저 본다).
+    Done { carry: Option<BlockHead> },
 }
 
 #[cfg(test)]

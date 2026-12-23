@@ -2505,7 +2505,7 @@ enum RtPick {
 const RT_CODE: &[(&str, RtPick, &[&str])] = &[
     ("engine/rt.rs", RtPick::AllExcept(&["measure_path", "input_ring", "output_path", "new", "attach_measure", "attach_click", "attach_record", "attach_backing"]), &[]),
     // 음원 링의 콜백 쪽 끝(P2-38): `BackingRt::render`(본문 `render_at`과 그 단계 함수 — #309 M3)만 RT다. `backing_ring`(할당·미리 들이기)과 `BackingProd`는 엔진 시작·`band-backing` 스레드.
-    ("engine/backing/rt.rs", RtPick::Only(&["render", "render_at", "fade_old_epoch", "play_epoch", "next_block", "settle_carry", "count_underrun", "ramp_down", "ramp_up"]), &[]),
+    ("engine/backing/rt.rs", RtPick::Only(&["render", "render_at", "fade_old_epoch", "play_epoch", "next_block", "count_underrun", "ramp_down", "ramp_up"]), &[]),
     // 파형 합성(`click_wave`·`wood_wave`·`rim_wave`·`sound_waves`, P2-31)은 `ClickRt::new`(엔진 시작, RT 밖)에서만 부른다.
     ("engine/metronome/click.rs", RtPick::AllExcept(&["click_wave", "wood_wave", "rim_wave", "sound_waves", "new", "default"]), &[]),
     // 이벤트 루프(`run_loop` → `drive_loop` → `WasapiIo::{wait, service, check, restart}` → `service_*` → `feed_input`·`fill_output`)와
