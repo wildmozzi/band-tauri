@@ -113,9 +113,6 @@ const NODES: &[(&str, u8)] = &[
     ("diag", 5),
     ("diag::timeline", 5),
     ("diag::export", 5),
-    // 진단 zip → 결과표 도구(GOAL-COVERAGE 후보 ②·③, `test-support` 뒤). `diag::export`의 시각 형식을 쓴다 — 노드가 없으면 `diag`로
-    // 묶여 `diag ↔ diag::export` 순환으로 읽힌다(실제 간선은 report → export 한 방향).
-    ("diag::report", 5),
     // 크레이트 뿌리(`lib.rs` — 모듈 선언뿐). ⑩-1까지는 앱 뿌리(`crate`, 계층 6)였다. 어댑터(6)는 앱 크레이트의 `APP_NODES`.
     ("band_engine", 5),
     // 7 테스트 표면(`cfg(any(test, feature = "test-support"))`, ⑨a). 모든 계층을 다시 내보낸다. 제품 노드는 위 계층을 못 쓰므로
@@ -272,6 +269,13 @@ fn dsp_dir() -> PathBuf {
 
 fn dsp_src_dir() -> PathBuf {
     dsp_dir().join("src")
+}
+
+/// 진단 zip → 결과표 도구 크레이트(#309 M4, 엔진의 `diag::report`에서 옮김). 엔진을 개발 의존으로만 쓰는 바깥 사용처다 —
+/// 시험 표면(`testing`)·공개 표면의 "밖에서 쓰는가" 검사와 `tests_use_only_testing_surface`가 이 크레이트의 src·examples도 본다.
+fn diag_report_dirs() -> [PathBuf; 2] {
+    let d = ws_dir().join("crates").join("band-diag-report");
+    [d.join("src"), d.join("examples")]
 }
 
 /// `band-dsp` 모듈 경로의 첫 마디(노드 이름 `band_dsp::…`와 같다).
@@ -1285,7 +1289,7 @@ const SURFACE_SIG_ONLY: &[(&str, &str, &str)] = &[
 /// 1. 실제 `pub` 선언 집합 = `tests/surface/<크레이트>.txt`(목록에 없는 `pub`을 더하거나 목록 항목을 내리면 실패 — 목록 diff가
 ///    리뷰에서 공개 표면 변화로 보인다). 다시 쓰기: `BAND_SURFACE_BLESS=1 cargo test -p band-engine --test architecture public_surface`.
 /// 2. 목록의 이름마다 크레이트 밖(`band-dsp` → `band-engine`의 src·tests·examples와 앱 src, `band-engine` → 앱 src와 이 크레이트의
-///    tests·examples)의 코드에 그 식별자가 한 번 이상 나온다(`SURFACE_SIG_ONLY` 제외). 밖에서 안 쓰는 `pub fn`을 더하면 1·2 둘 다로
+///    tests·examples, 둘 다 진단 보고서 도구 크레이트의 src·examples — `diag_report_dirs`)의 코드에 그 식별자가 한 번 이상 나온다(`SURFACE_SIG_ONLY` 제외). 밖에서 안 쓰는 `pub fn`을 더하면 1·2 둘 다로
 ///    실패한다. 최상위 `fn`은 경로·호출로 쓰여야 한다(`path_or_call_identifiers` — 같은 낱말의 지역 변수·인자로는 통과하지 않는다,
 ///    #169 리뷰 L2). 메서드·칸·타입은 이름 단위라 흔한 이름(`new`)은 2를 늘 통과한다 — 그 몫은 1(목록 diff를 리뷰가 본다)과 컴파일러다.
 /// 3. 두 크레이트 모두 `unreachable_pub`가 켜져 있다(`band-dsp`는 늘, `band-engine`은 `test-support` 구성 — `lib.rs` 주석).
@@ -1297,9 +1301,15 @@ fn public_surface_is_fixed_and_used_outside() {
         "band-engine lib.rs에 unreachable_pub(test-support 구성)가 없다"
     );
     let me = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let [report_src, report_examples] = diag_report_dirs();
     let crates: [(&str, PathBuf, &[&str], Vec<PathBuf>); 2] = [
-        ("band-dsp", dsp_src_dir(), &[], vec![src_dir(), me.join("tests"), me.join("examples"), app_src_dir()]),
-        ("band-engine", src_dir(), &["testing"], vec![me.join("tests"), me.join("examples"), app_src_dir()]),
+        (
+            "band-dsp",
+            dsp_src_dir(),
+            &[],
+            vec![src_dir(), me.join("tests"), me.join("examples"), app_src_dir(), report_src.clone(), report_examples.clone()],
+        ),
+        ("band-engine", src_dir(), &["testing"], vec![me.join("tests"), me.join("examples"), app_src_dir(), report_src, report_examples]),
     ];
     // 값이 정확히 `1`일 때만 다시 쓴다(셸에 남은 `=0`·빈 값으로 고정이 꺼지지 않게, #169 리뷰 L1).
     let bless = std::env::var("BAND_SURFACE_BLESS").as_deref() == Ok("1");
@@ -3105,6 +3115,9 @@ fn tests_use_only_testing_surface() {
     let mut files = Vec::new();
     rs_files(&root.join("tests"), &mut files);
     rs_files(&root.join("examples"), &mut files);
+    for d in diag_report_dirs() {
+        rs_files(&d, &mut files);
+    }
     assert!(files.len() > 10, "tests/·examples/ 파일을 찾지 못했다: {files:?}");
     let mut bad = Vec::new();
     for f in &files {
@@ -3147,7 +3160,8 @@ fn testing_surface_is_item_level() {
     }
     assert!(leaves.len() > 40, "testing.rs 재노출 읽기: {leaves:?}");
     let me = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let ids = identifiers(&[me.join("tests"), me.join("examples")], "architecture.rs");
+    let [report_src, report_examples] = diag_report_dirs();
+    let ids = identifiers(&[me.join("tests"), me.join("examples"), report_src, report_examples], "architecture.rs");
     let mut bad = Vec::new();
     for p in &leaves {
         let segs: Vec<&str> = p.split("::").collect();

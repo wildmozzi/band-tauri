@@ -632,7 +632,7 @@ mod tests {
     /// 둘째 피어는 옛 엔진(두 값 없음) → null.
     #[test]
     fn zip_timeline_has_remote_ear_terms() {
-        use super::super::timeline::tests::stats_with_peer;
+        use super::super::timeline::fixture::stats_with_peer;
         let d = Diagnostics::new(10);
         let mut stats = stats_with_peer();
         let mut old = stats.peers[0].clone();

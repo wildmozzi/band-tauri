@@ -73,6 +73,14 @@ pub struct ConnEvent {
     pub ms: u32,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl ConnEvent {
+    /// 시험용 생성(`seq`·`at_ms`는 크레이트 밖에서 쓸 수 없다) — 진단 보고서 도구(`band-diag-report`)의 시험이 연결 기록을 만든다(#309 M4).
+    pub fn for_test(seq: u64, at_ms: u64, peer_id: &str, phase: ConnPhase, outcome: ConnOutcome, ms: u32) -> Self {
+        Self { seq, at_ms, peer_id: peer_id.into(), phase, outcome, ms }
+    }
+}
+
 /// 최근 이벤트 링.
 #[derive(Debug, Default)]
 pub(crate) struct ConnLog {

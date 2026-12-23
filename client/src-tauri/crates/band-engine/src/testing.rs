@@ -53,6 +53,7 @@ pub mod engine {
         pub use crate::engine::cpuprof::CpuStats;
     }
     pub mod device {
+        pub use crate::engine::device::types::BACKEND_KIND_STRINGS;
         pub use crate::engine::device::{device_id, AudioBackend};
         pub mod fake {
             pub use crate::engine::device::fake::{FakeBackend, OpenGate, SourceFn};
@@ -104,7 +105,7 @@ pub mod net {
     };
 
     pub mod connlog {
-        pub use crate::net::connlog::{ConnOutcome, ConnPhase};
+        pub use crate::net::connlog::{ConnEvent, ConnOutcome, ConnPhase};
     }
     pub mod crypto {
         pub use crate::net::crypto::KeyPair;
@@ -145,15 +146,13 @@ pub mod diag {
     pub mod mask {
         pub use crate::diag::mask::pseudonymize;
     }
-    pub mod timeline {
-        pub use crate::diag::timeline::to_jsonl;
+    /// 진단 내보내기 — 진단 보고서 도구(`band-diag-report`)의 형식 호환 시험이 실제 내보내기로 zip을 만든다(#309 M4).
+    pub mod export {
+        pub use crate::diag::export::{build, default_file_name, AppInfo};
     }
-    /// 진단 zip → 결과표(`examples/diag_report.rs`)와 손실 모양 누적(`examples/loss_shape_estimate.rs`).
-    pub mod report {
-        pub use crate::diag::report::run;
-        pub mod shape {
-            pub use crate::diag::report::shape::{fkey, from_engine_json, from_timeline, totals, Shapes};
-        }
+    pub mod timeline {
+        pub use crate::diag::timeline::fixture::{set_produced, stats_with_peer};
+        pub use crate::diag::timeline::to_jsonl;
     }
 }
 

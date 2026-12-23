@@ -193,6 +193,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "band-diag-report"
+version = "0.1.0"
+dependencies = [
+ "band-dsp",
+ "band-engine",
+ "serde",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
 name = "band-dsp"
 version = "0.1.0"
 dependencies = [
