@@ -510,53 +510,6 @@ impl Net {
         self.shared.send_latency.last()
     }
 
-    /// 송신 경로 진단(엔진 ③c)의 지난 호출 이후 값을 돌려주고 비운다(진단·테스트 전용).
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn take_send_path_diag(&self) -> SendPathDiag {
-        let s = &self.shared;
-        SendPathDiag {
-            copy_refreshes: s.copy_refreshes.swap(0, Ordering::Relaxed),
-            stale_copy_frames: s.stale_copy_frames.swap(0, Ordering::Relaxed),
-            route_skips: s.route_skips.swap(0, Ordering::Relaxed),
-        }
-    }
-
-    /// 시험 입구(test-support, `MetronomeStageProbe`): 스레드를 멈춘 루프백 `Net`에 피어 `ids`를 등록한다(연결·송수신 없음).
-    /// 피어 시계는 `inject_clock_sample`로만 바뀐다 — 가상 시간 시험이 실제 `Peer`·피어 표 복사본 경로를 탈 수 있게.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn stopped_with_peers(ids: &[&str]) -> Result<Net, String> {
-        let opts = NetOptions { port: 0, stun_servers: vec![], gather_lan: false, extra_candidates: vec![], allow_loopback_candidates: true, cancel: None };
-        let mut n = Net::start("probe".into(), &opts)?;
-        n.stop();
-        for (i, id) in ids.iter().enumerate() {
-            n.add_stopped_peer(id, i as u32)?;
-        }
-        Ok(n)
-    }
-
-    /// `stopped_with_peers`의 피어 하나(`i` = 그 안의 순번).
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn add_stopped_peer(&self, id: &str, i: u32) -> Result<(), String> {
-        let desc = LocalDescriptor {
-            ssrc: 100 + i,
-            key: LocalDescriptor::encode_key(&KeyPair::generate().public_bytes()),
-            candidates: vec![Candidate { kind: CandidateKind::Lan, addr: "127.0.0.1:9".into() }],
-        };
-        self.add_peer(id.into(), &desc, band_dsp::media_link::media_link(PeerKey::from_raw(i as u64 + 1)).0).map(|_| ())
-    }
-
-    /// 시험 입구(test-support): 피어 `id`의 시계 추정기에 표본 하나를 넣는다 — 수신 스레드가 시계 실은 Pong에서 하는 일
-    /// (`recv_loop`의 `on_sample`). 피어가 없으면 false.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn inject_clock_sample(&self, id: &str, t0_us: f64, t3_us: f64, remote_us: f64) -> bool {
-        let peers = self.shared.peers.read();
-        let Some(p) = peers.iter().find(|p| p.id() == id) else {
-            return false;
-        };
-        p.clock().on_sample(t0_us, t3_us, remote_us);
-        true
-    }
-
     pub fn stop(&mut self) {
         if self.shared.stop.swap(true, Ordering::SeqCst) {
             return;
@@ -760,6 +713,52 @@ pub fn parse_clock_payload(plain: &[u8]) -> Option<u64> {
     }
 }
 
+// 시험 갈고리(`test-support`·단위 시험 전용, 제품 빌드에는 없다)를 한 곳에 모은다(#309 L1).
+#[cfg(any(test, feature = "test-support"))]
+impl Net {
+    /// 송신 경로 진단(엔진 ③c)의 지난 호출 이후 값을 돌려주고 비운다(진단·테스트 전용).
+    pub(crate) fn take_send_path_diag(&self) -> SendPathDiag {
+        let s = &self.shared;
+        SendPathDiag {
+            copy_refreshes: s.copy_refreshes.swap(0, Ordering::Relaxed),
+            stale_copy_frames: s.stale_copy_frames.swap(0, Ordering::Relaxed),
+            route_skips: s.route_skips.swap(0, Ordering::Relaxed),
+        }
+    }
+
+    /// 시험 입구(test-support, `MetronomeStageProbe`): 스레드를 멈춘 루프백 `Net`에 피어 `ids`를 등록한다(연결·송수신 없음).
+    /// 피어 시계는 `inject_clock_sample`로만 바뀐다 — 가상 시간 시험이 실제 `Peer`·피어 표 복사본 경로를 탈 수 있게.
+    pub(crate) fn stopped_with_peers(ids: &[&str]) -> Result<Net, String> {
+        let opts = NetOptions { port: 0, stun_servers: vec![], gather_lan: false, extra_candidates: vec![], allow_loopback_candidates: true, cancel: None };
+        let mut n = Net::start("probe".into(), &opts)?;
+        n.stop();
+        for (i, id) in ids.iter().enumerate() {
+            n.add_stopped_peer(id, i as u32)?;
+        }
+        Ok(n)
+    }
+
+    /// `stopped_with_peers`의 피어 하나(`i` = 그 안의 순번).
+    pub(crate) fn add_stopped_peer(&self, id: &str, i: u32) -> Result<(), String> {
+        let desc = LocalDescriptor {
+            ssrc: 100 + i,
+            key: LocalDescriptor::encode_key(&KeyPair::generate().public_bytes()),
+            candidates: vec![Candidate { kind: CandidateKind::Lan, addr: "127.0.0.1:9".into() }],
+        };
+        self.add_peer(id.into(), &desc, band_dsp::media_link::media_link(PeerKey::from_raw(i as u64 + 1)).0).map(|_| ())
+    }
+
+    /// 시험 입구(test-support): 피어 `id`의 시계 추정기에 표본 하나를 넣는다 — 수신 스레드가 시계 실은 Pong에서 하는 일
+    /// (`recv_loop`의 `on_sample`). 피어가 없으면 false.
+    pub(crate) fn inject_clock_sample(&self, id: &str, t0_us: f64, t3_us: f64, remote_us: f64) -> bool {
+        let peers = self.shared.peers.read();
+        let Some(p) = peers.iter().find(|p| p.id() == id) else {
+            return false;
+        };
+        p.clock().on_sample(t0_us, t3_us, remote_us);
+        true
+    }
+}
 
 #[cfg(test)]
 mod copy_tests {

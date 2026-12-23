@@ -252,12 +252,6 @@ impl Backing {
         })
     }
 
-    /// 지금 앞서 채우는 목표(ms, 진단·시험).
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn lead_ms(&self) -> u32 {
-        self.ctl.lead_ms.load(Ordering::Relaxed)
-    }
-
     /// 변환 작업자를 정한다(앱: `ConvertWorker::current_exe()`). 다음 `convert_begin`부터.
     pub fn set_convert_worker(&self, worker: ConvertWorker) {
         *self.convert_worker.lock() = worker;
@@ -309,12 +303,6 @@ impl Backing {
         }
     }
 
-    /// 시험: 변환 정지 감시 시간(다음 `convert_begin`부터).
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_convert_stall_timeout(&self, stall: std::time::Duration) {
-        *self.convert_stall.lock() = Some(stall);
-    }
-
     /// 변환을 시작한다(`open` 뒤).
     pub fn convert_start(&self, id: u32) -> Result<(), String> {
         job_of(&mut self.convert.lock(), id)?.start()
@@ -364,9 +352,27 @@ impl Backing {
         }
     }
 
+    /// 엔진 정지(스레드를 멈춘 뒤): 내 시계가 기준이던 재생은 그 위치에서 일시정지로 남기고, 다른 피어를 따르던 계획은 둔다.
+    pub(crate) fn detach(&self) {
+        self.ctl.detach();
+    }
+}
+
+// 시험 갈고리(`test-support`·단위 시험 전용, 제품 빌드에는 없다)를 한 곳에 모은다(#309 L1).
+#[cfg(any(test, feature = "test-support"))]
+impl Backing {
+    /// 지금 앞서 채우는 목표(ms, 진단·시험).
+    pub fn lead_ms(&self) -> u32 {
+        self.ctl.lead_ms.load(Ordering::Relaxed)
+    }
+
+    /// 시험: 변환 정지 감시 시간(다음 `convert_begin`부터).
+    pub fn set_convert_stall_timeout(&self, stall: std::time::Duration) {
+        *self.convert_stall.lock() = Some(stall);
+    }
+
     /// 시험 입구(`BackingSyncProbe`): 스레드 없이 붙인다 — `Run::tick`을 시험이 가상 시간으로 부른다. 길이 `frames`의 곡을 올리고
     /// 소리는 디코더 대신 `signal`(트랙 프레임 → 샘플)이 낸다.
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn attach_unthreaded(
         &self,
         prod: rt::BackingProd,
@@ -386,10 +392,5 @@ impl Backing {
             (true, ())
         });
         Ok((run, sync))
-    }
-
-    /// 엔진 정지(스레드를 멈춘 뒤): 내 시계가 기준이던 재생은 그 위치에서 일시정지로 남기고, 다른 피어를 따르던 계획은 둔다.
-    pub(crate) fn detach(&self) {
-        self.ctl.detach();
     }
 }

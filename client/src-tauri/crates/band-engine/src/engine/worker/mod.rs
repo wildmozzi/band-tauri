@@ -355,21 +355,9 @@ impl Worker {
         // 모두 건너뛴다). 버퍼는 여기서 잡는다(반복 안 할당 없음). 판단은 이 워커가 반복 끝에서 하고(RT 콜백 밖), 읽는 신호는
         // RT 콜백이 올리는 xrun 카운터(원자값)와 이 스레드가 잰 기상 지연·본문 시간, 창마다 한 번의 P 코어 바쁨 추정이다.
         let mut adaptive = self.ctx.stats.thread_policy.adaptive_driver(last_start, self.ctx.counters.xruns.load(Ordering::Relaxed));
-        // 할당 계수(시험 구성만, 엔진 ⑧ 후속): 반복 하나 전체(수면 제외)를 이 스레드의 계수 구간으로 감싼다. 계수는 스레드별이라
-        // 다른 스레드(제어 평면·net·RT)의 할당은 섞이지 않는다. `stats`는 루프 밖에서 한 번 복제한다.
-        #[cfg(any(test, feature = "test-support"))]
-        let stats = self.ctx.stats.clone();
         while !self.ctx.stop.load(Ordering::Relaxed) {
             let body_at = adaptive.as_ref().map(|_| Instant::now());
-            #[cfg(any(test, feature = "test-support"))]
-            let deadline = {
-                let (deadline, n) = crate::sys::alloc::counted(|| self.iterate(&mut last_start));
-                stats.iter_allocs.fetch_add(n, Ordering::Relaxed);
-                stats.iters.fetch_add(1, Ordering::Relaxed);
-                deadline
-            };
-            #[cfg(not(any(test, feature = "test-support")))]
-            let deadline = self.iterate(&mut last_start);
+            let deadline = self.iterate_counted(&mut last_start);
             if let (Some(a), Some(at)) = (adaptive.as_mut(), body_at) {
                 let now = Instant::now();
                 a.tick(now - at, now, self.ctx.counters.xruns.load(Ordering::Relaxed));
@@ -407,6 +395,25 @@ impl Worker {
 
     /// 워커 반복 하나(수면 제외). 순서 규칙은 `run`의 주석이 계약이다. 돌려주는 값은 가장 이른 은닉 마감(`deadline_us`, 다음
     /// 기다림을 고른다). 정상 구간에서 이 호출 전체는 할당·재할당·해제 0이다(엔진 ⑧ 후속, `engine::alloc_tests`).
+    /// 반복 하나(`iterate`). 할당 계수(시험 구성만, 엔진 ⑧ 후속): 반복 하나 전체(수면 제외)를 이 스레드의 계수 구간으로
+    /// 감싼다. 계수는 스레드별이라 다른 스레드(제어 평면·net·RT)의 할당은 섞이지 않는다. 제품 구성은 `iterate` 그대로다 —
+    /// 시험 구성과 제품 구성의 갈래(`cfg`)는 이 함수 한 곳에만 둔다(#309 L1).
+    #[inline]
+    fn iterate_counted(&mut self, last_start: &mut Instant) -> Option<u64> {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let (deadline, n) = crate::sys::alloc::counted(|| self.iterate(last_start));
+            let stats = &self.ctx.stats;
+            stats.iter_allocs.fetch_add(n, Ordering::Relaxed);
+            stats.iters.fetch_add(1, Ordering::Relaxed);
+            deadline
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            self.iterate(last_start)
+        }
+    }
+
     fn iterate(&mut self, last_start: &mut Instant) -> Option<u64> {
         let c = &self.ctx;
         let start = Instant::now();

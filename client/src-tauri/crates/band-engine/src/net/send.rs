@@ -140,38 +140,9 @@ impl NetShared {
         self.auto_refresh.load(Ordering::Relaxed) && self.auto_refresh.swap(false, Ordering::Relaxed)
     }
 
-    /// 측정 도구 전용(P1-4f M1): 모든 피어를 손실 피드백 전환 상태로 강제한다(PCM16 설정에서만 의미가 있다).
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_force_auto_opus(&self, on: bool) {
-        self.force_auto_opus.store(on, Ordering::Relaxed);
-    }
-
     /// 워커가 읽는다(`auto_codec`). 제품 빌드에는 켜는 쪽(`set_force_auto_opus`)이 없어 늘 `false`다(⑨a-2).
     pub(crate) fn force_auto_opus(&self) -> bool {
         self.force_auto_opus.load(Ordering::Relaxed)
-    }
-
-    /// 오디오 페이로드를 연결된 피어마다 그 피어의 송신 키로 암호화해 보낸다(seq는 피어별).
-    /// `alt = Some((peer_id, payload))`면 그 피어에게만 다른 페이로드(에코 측정 클릭 스트림)를 보낸다.
-    /// 내가 에코로 되돌리고 있는 피어에게는 내 오디오를 보내지 않는다(되돌린 패킷만 간다).
-    /// `buf`는 호출자가 사전 할당한 MAX_PACKET_BYTES 버퍼(직접 경로용). 릴레이 경로는 접두부 자리가 있는
-    /// 스택 버퍼를 쓴다(피어마다 RelayData를 따로 보낸다 — 릴레이에는 팬아웃이 없다).
-    /// `auto(peer, 경로)`가 `Some`을 주면 그 피어에게는 그것(그 피어 전용 Opus 인코더의 이 프레임)을 보낸다
-    /// (PCM16 설정의 자동 전환: 릴레이 부하 P1-4c, 수신 손실 피드백 P1-4e).
-    #[cfg(any(test, feature = "test-support"))]
-    #[allow(clippy::too_many_arguments)]
-    pub fn send_audio<'a>(
-        &self,
-        payload: &[u8],
-        flags: u8,
-        frame_code: u8,
-        timestamp: u32,
-        buf: &mut [u8],
-        alt: Option<(&str, &[u8])>,
-        auto: Option<AutoFn<'_, 'a>>,
-    ) {
-        // 테스트·도구용: 부를 때마다 새 복사본(할당). 워커는 `send_audio_timed`에 자기 복사본을 넘긴다.
-        self.send_audio_timed(&mut PeerTableCopy::default(), Instant::now(), payload, flags, frame_code, timestamp, buf, alt, auto)
     }
 
     /// `send_audio`와 같고, `frame_at`(캡처 프레임이 다 모인 시각, 인코딩 전)부터 각 피어 send_to 완료까지를
@@ -258,3 +229,34 @@ pub struct AutoPayload<'a> {
 
 /// `send_audio`의 자동 전환 조회: (피어, 지금 경로) → 그 피어에게 보낼 자동 전환 페이로드.
 pub(crate) type AutoFn<'f, 'a> = &'f dyn Fn(&Peer, PathKind) -> Option<AutoPayload<'a>>;
+
+// 시험 갈고리(`test-support`·단위 시험 전용, 제품 빌드에는 없다)를 한 곳에 모은다(#309 L1).
+#[cfg(any(test, feature = "test-support"))]
+impl NetShared {
+    /// 측정 도구 전용(P1-4f M1): 모든 피어를 손실 피드백 전환 상태로 강제한다(PCM16 설정에서만 의미가 있다).
+    pub(crate) fn set_force_auto_opus(&self, on: bool) {
+        self.force_auto_opus.store(on, Ordering::Relaxed);
+    }
+
+    /// 오디오 페이로드를 연결된 피어마다 그 피어의 송신 키로 암호화해 보낸다(seq는 피어별).
+    /// `alt = Some((peer_id, payload))`면 그 피어에게만 다른 페이로드(에코 측정 클릭 스트림)를 보낸다.
+    /// 내가 에코로 되돌리고 있는 피어에게는 내 오디오를 보내지 않는다(되돌린 패킷만 간다).
+    /// `buf`는 호출자가 사전 할당한 MAX_PACKET_BYTES 버퍼(직접 경로용). 릴레이 경로는 접두부 자리가 있는
+    /// 스택 버퍼를 쓴다(피어마다 RelayData를 따로 보낸다 — 릴레이에는 팬아웃이 없다).
+    /// `auto(peer, 경로)`가 `Some`을 주면 그 피어에게는 그것(그 피어 전용 Opus 인코더의 이 프레임)을 보낸다
+    /// (PCM16 설정의 자동 전환: 릴레이 부하 P1-4c, 수신 손실 피드백 P1-4e).
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_audio<'a>(
+        &self,
+        payload: &[u8],
+        flags: u8,
+        frame_code: u8,
+        timestamp: u32,
+        buf: &mut [u8],
+        alt: Option<(&str, &[u8])>,
+        auto: Option<AutoFn<'_, 'a>>,
+    ) {
+        // 테스트·도구용: 부를 때마다 새 복사본(할당). 워커는 `send_audio_timed`에 자기 복사본을 넘긴다.
+        self.send_audio_timed(&mut PeerTableCopy::default(), Instant::now(), payload, flags, frame_code, timestamp, buf, alt, auto)
+    }
+}

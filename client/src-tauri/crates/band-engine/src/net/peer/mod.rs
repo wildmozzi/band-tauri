@@ -494,21 +494,6 @@ impl Peer {
         self.tx_seq = live.tx_seq.clone();
     }
 
-    /// 테스트용: 경로를 강제로 세운다(핸드셰이크 없이).
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn force_path(&self, addr: SocketAddr, kind: PathKind) {
-        let mut c = self.conn();
-        c.state = PeerStateKind::Connected;
-        c.path = Some((addr, kind));
-        c.last_rx = Some(Instant::now());
-    }
-
-    /// 테스트용: 두 항목이 송신 seq 카운터를 같이 쓰는가.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn shares_tx_seq_with(&self, other: &Peer) -> bool {
-        Arc::ptr_eq(&self.tx_seq, &other.tx_seq)
-    }
-
     /// 직접 Hello를 보낼 주소들: 모든 후보 + (다르면) 현재 직접 경로 + 리바인딩 후보 주소. 최대 10개.
     /// 릴레이 주소는 빠진다(릴레이로는 RelayData로 따로 보낸다).
     pub(crate) fn hello_targets(&self, relay: Option<SocketAddr>) -> Vec<SocketAddr> {
@@ -523,6 +508,23 @@ impl Peer {
         v.retain(|a| Some(*a) != relay);
         v.truncate(MAX_CANDIDATES + 2);
         v
+    }
+}
+
+// 시험 갈고리(`test-support`·단위 시험 전용, 제품 빌드에는 없다)를 한 곳에 모은다(#309 L1).
+#[cfg(any(test, feature = "test-support"))]
+impl Peer {
+    /// 테스트용: 경로를 강제로 세운다(핸드셰이크 없이).
+    pub fn force_path(&self, addr: SocketAddr, kind: PathKind) {
+        let mut c = self.conn();
+        c.state = PeerStateKind::Connected;
+        c.path = Some((addr, kind));
+        c.last_rx = Some(Instant::now());
+    }
+
+    /// 테스트용: 두 항목이 송신 seq 카운터를 같이 쓰는가.
+    pub fn shares_tx_seq_with(&self, other: &Peer) -> bool {
+        Arc::ptr_eq(&self.tx_seq, &other.tx_seq)
     }
 }
 
