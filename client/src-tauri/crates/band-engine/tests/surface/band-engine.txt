@@ -1,4 +1,4 @@
-# band-engine 공개 표면(⑨b-2). `tests/architecture.rs`의 `public_surface_is_fixed_and_used_outside`가 만든다 — 손으로 고치지 말 것.
+# band-engine 공개 표면(⑨b-2). `tests/architecture/surface.rs`의 `public_surface_is_fixed_and_used_outside`가 만든다 — 손으로 고치지 말 것.
 diag/export.rs	field	name
 diag/export.rs	field	version
 diag/export.rs	fn	build
@@ -750,11 +750,11 @@ sys/cpu.rs	fn	cycle_pct
 sys/cpu.rs	fn	process_cycles
 sys/cpu.rs	fn	tsc_now
 sys/mod.rs	mod	time
-sys/placement.rs	fn	apply_policy_to_current_thread
-sys/placement.rs	fn	current_core_kind
-sys/placement.rs	fn	describe_cores
-sys/placement.rs	fn	p_core_count
-sys/placement.rs	fn	pin_process
+sys/placement/mod.rs	fn	apply_policy_to_current_thread
+sys/placement/mod.rs	fn	current_core_kind
+sys/placement/mod.rs	fn	describe_cores
+sys/placement/mod.rs	fn	p_core_count
+sys/placement/mod.rs	fn	pin_process
 sys/prio.rs	field	audio
 sys/prio.rs	field	net_recv
 sys/prio.rs	field	timer_1ms

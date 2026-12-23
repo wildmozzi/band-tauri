@@ -1,6 +1,6 @@
 # CPU 전·후 비교 측정 방법 (P1-21b, ADR D6 보강)
 
-- 관련: [../ARCHITECTURE-DECISIONS.md](../ARCHITECTURE-DECISIONS.md) D6(동작 불변 증거), 근거 측정 [cpu-quiet-2026-11-17.md](cpu-quiet-2026-11-17.md)(P1-14c), 코어 배치 기록(P1-21 1단계, `sys/placement.rs`).
+- 관련: [../ARCHITECTURE-DECISIONS.md](../ARCHITECTURE-DECISIONS.md) D6(동작 불변 증거), 근거 측정 [cpu-quiet-2026-11-17.md](cpu-quiet-2026-11-17.md)(P1-14c), 코어 배치 기록(P1-21 1단계, `sys/placement/`).
 - 도구: `crates/band-engine/tests/cpu_profile.rs`(`six_peer_full_mesh_cpu`, 6엔진 풀메시·6구성), `scripts/cpu-compare.mjs`(교차 실행·통계, 시험 `scripts/cpu-compare.test.mjs`).
 
 ## 왜 둘로 나누나

@@ -11,7 +11,7 @@
 //! 생성 뒤에는 할당하지 않는다(시험이 센다).
 //!
 //! 쓰는 쪽은 `band-engine/src/engine/backing`(스레드)과 `engine/worker/backing_stage.rs`(시간축 발행)다. 공개 표면 래칫
-//! (`band-engine/tests/architecture.rs`)이 밖에서 안 쓰는 `pub`을 막으므로 엔진이 부르는 항목만 `pub`이고 나머지는 `pub(crate)`다.
+//! (`band-engine/tests/architecture/`)이 밖에서 안 쓰는 `pub`을 막으므로 엔진이 부르는 항목만 `pub`이고 나머지는 `pub(crate)`다.
 
 pub mod decoder;
 pub mod encoder;
