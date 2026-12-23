@@ -12,7 +12,7 @@ pub(crate) const HELLO_INTERVAL: Duration = Duration::from_millis(100);
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const PING_INTERVAL: Duration = Duration::from_millis(500);
 /// 시계를 쓰는 피어(메트로놈·음원의 기준 피어)와 막 연결한 피어에게 보내는 Ping 간격(P2-38-CS). 제어 스레드가 20 ms마다 보므로
-/// 실제 간격은 약 125 ms(초당 8번)다. 2초 버킷에 표본이 4개에서 16개로 늘어 왕복이 짧은(큐잉이 적은) 표본을 고를 여지가 커진다
+/// 실제 간격은 약 125 ms(초당 8번)다. 1초 버킷에 표본이 2개에서 8개로 늘어 왕복이 짧은(큐잉이 적은) 표본을 고를 여지가 커진다
 /// (설계 `backing-track-design.md` 2.5절 (8)).
 pub(crate) const PING_FAST_INTERVAL: Duration = Duration::from_millis(120);
 /// 처음 연결된 뒤 이 시간 동안은 누구에게나 빠른 간격으로 보낸다: 기준이 정해지기 전에 시계 표본을 모아 둔다(합류 대기 1초 안).
@@ -514,9 +514,13 @@ impl ConnState {
         if !(0.0..10_000.0).contains(&rtt_ms) {
             return;
         }
+        // 계수는 Ping 간격에 비례한다: 500 ms마다 1/8(시정수 약 4초). 시계를 쓰는 피어는 표본이 4배 자주 오므로 1/32 —
+        // 통계의 RTT가 피어마다 같은 빠르기로 움직인다(PR #328 리뷰 L4). 연결 직후 2초의 빠른 표본은 1/8 그대로라 첫 값에서
+        // 빨리 자리 잡는다.
+        let k = 0.125 * ping_interval(self.clock_wanted, None).as_secs_f32() / PING_INTERVAL.as_secs_f32();
         self.rtt_ms = Some(match self.rtt_ms {
             None => rtt_ms,
-            Some(r) => r + (rtt_ms - r) * 0.125,
+            Some(r) => r + (rtt_ms - r) * k,
         });
     }
 

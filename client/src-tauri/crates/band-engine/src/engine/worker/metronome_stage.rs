@@ -68,7 +68,8 @@ impl MetronomeStage {
             (Some(id), Some(c)) if plan.running => c.peers().iter().find(|p| p.id() == &**id),
             _ => None,
         };
-        let est = ref_peer.and_then(|p| p.clock_estimate(t.wall_us, lock_wait, site));
+        // 마디 수만큼 다 쳤으면 추정만 읽는다: 빠른 Ping을 붙들지 않는다(다음 계획이 오면 `finished`가 풀린다)
+        let est = ref_peer.and_then(|p| p.clock_estimate(t.wall_us, !self.beats.finished(), lock_wait, site));
         let offset = match &plan.ref_peer_id {
             None => Some(0.0),
             Some(_) => est.map(|e| e.offset_us),

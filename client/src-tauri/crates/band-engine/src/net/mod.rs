@@ -857,9 +857,9 @@ mod copy_tests {
         let t = std::thread::spawn(move || {
             let site = txlat::LockSite::default();
             let mut w = txlat::LockWait::default();
-            let est = by_id(&c, "host").clock_estimate(5_000_000, &mut w, &site);
+            let est = by_id(&c, "host").clock_estimate(5_000_000, true, &mut w, &site);
             let old = by_id(&c, "old");
-            let r = (est, old.clock_estimate(5_000_000, &mut w, &site).is_none(), old.clock_unsupported(&mut w, &site), w.contended);
+            let r = (est, old.clock_estimate(5_000_000, true, &mut w, &site).is_none(), old.clock_unsupported(&mut w, &site), w.contended);
             tx.send(r).unwrap();
         });
         let (est, old_none, old_unsupported, contended) =
@@ -886,7 +886,10 @@ mod copy_tests {
         let (host, other) = (by_id("host"), by_id("other"));
         assert!(!host.clock_wanted(0) && !host.clock_wanted(10_000_000), "물은 적 없음");
         let (site, mut w) = (txlat::LockSite::default(), txlat::LockWait::default());
-        assert!(host.clock_estimate(5_000_000, &mut w, &site).is_none());
+        // 추정만 읽으면(곡이 끝남, 메트로놈이 마디를 다 침) 표시하지 않는다
+        assert!(host.clock_estimate(5_000_000, false, &mut w, &site).is_none());
+        assert!(!host.clock_wanted(5_000_000), "쓰지 않는 추정은 Ping을 재촉하지 않는다");
+        assert!(host.clock_estimate(5_000_000, true, &mut w, &site).is_none());
         assert!(host.clock_wanted(5_000_000) && host.clock_wanted(5_000_000 + peer::CLOCK_WANTED_HOLD_US - 1));
         assert!(!host.clock_wanted(5_000_000 + peer::CLOCK_WANTED_HOLD_US), "묻기를 그치면 평소 간격으로");
         // 제어 스레드의 시계가 워커가 물은 때보다 조금 앞서 읽혀도(다른 스레드) 쓰는 중이다

@@ -83,7 +83,8 @@ impl BackingStage {
             Some(id) => {
                 let peer = peers.and_then(|c| c.peers().iter().find(|p| p.id() == id));
                 let at = wall_us.max(0.0);
-                let est = peer.and_then(|p| p.clock_estimate(at as u64, lock_wait, site));
+                // 곡 끝까지 나간 계획이면 추정만 읽는다: 빠른 Ping을 붙들지 않는다
+                let est = peer.and_then(|p| p.clock_estimate(at as u64, !self.rt.ended(), lock_wait, site));
                 ref_unsupported = est.is_none() && peer.is_some_and(|p| p.clock_unsupported(lock_wait, site));
                 settled = est.is_some_and(|e| e.samples >= MIN_REF_SAMPLES);
                 est.map(|e| RefClock { offset_us: e.offset_us, drift_ppm: e.drift_ppm, at_us: at.floor() })

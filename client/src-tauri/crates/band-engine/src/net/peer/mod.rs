@@ -436,10 +436,13 @@ impl Peer {
     /// (ADR D1). 가시성으로는 적을 수 없어(`net`의 메서드를 `engine::worker`에만 보이게 할 수 없다) `tests/architecture.rs`의
     /// `peer_clock_is_read_only_by_worker`가 부르는 파일을 워커 디렉터리로 고정한다. 기다렸으면 `w`·`site`에 적는다(진단).
     ///
-    /// 물은 때를 원자값으로 적어 둔다(`clock_wanted`): 이 피어가 메트로놈·음원의 기준이라는 뜻이므로 제어 스레드가 Ping을 더 자주
-    /// 보낸다(P2-38-CS). 표본이 아직 없어도 적는다 — 그때가 표본이 가장 급한 때다.
-    pub(crate) fn clock_estimate(&self, at_us: u64, w: &mut super::txlat::LockWait, site: &super::txlat::LockSite) -> Option<band_dsp::clock::ClockEstimate> {
-        self.clock_wanted.store(at_us.saturating_add(1), Ordering::Relaxed);
+    /// `in_use` = 이 추정으로 지금 소리를 맞추고 있다(재생 중인 음원, 박이 남은 메트로놈). 그러면 물은 때를 원자값으로 적어
+    /// 둔다(`clock_wanted`) — 제어 스레드가 이 피어에게 Ping을 더 자주 보낸다(P2-38-CS). 표본이 아직 없어도 적는다 — 그때가
+    /// 표본이 가장 급한 때다. 곡이 끝났거나 메트로놈이 마디를 다 쳤으면 추정만 읽고 적지 않는다(PR #328 리뷰 L2).
+    pub(crate) fn clock_estimate(&self, at_us: u64, in_use: bool, w: &mut super::txlat::LockWait, site: &super::txlat::LockSite) -> Option<band_dsp::clock::ClockEstimate> {
+        if in_use {
+            self.clock_wanted.store(at_us.saturating_add(1), Ordering::Relaxed);
+        }
         w.lock(&self.clock, site).estimate(at_us as f64)
     }
 
@@ -1076,6 +1079,11 @@ mod tests {
         assert_eq!(c.rtt_ms, Some(11.0));
         c.on_rtt_sample(-5.0);
         assert_eq!(c.rtt_ms, Some(11.0));
+        // 시계를 쓰는 피어는 표본이 약 4배 자주 온다: 계수를 그만큼 줄여 같은 시정수로 움직인다(PR #328 리뷰 L4)
+        c.clock_wanted = true;
+        c.on_rtt_sample(18.0);
+        let k = 0.125 * PING_FAST_INTERVAL.as_secs_f32() / PING_INTERVAL.as_secs_f32();
+        assert!((c.rtt_ms.unwrap() - (11.0 + 7.0 * k)).abs() < 1e-4 && (0.02..0.04).contains(&k), "{:?} k {k}", c.rtt_ms);
     }
 
     #[test]
