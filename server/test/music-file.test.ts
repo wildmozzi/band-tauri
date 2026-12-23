@@ -26,20 +26,20 @@ process.env.AUDIVERIS_BAT = path.join(base, 'no-audiveris', 'Audiveris.bat')
 
 let server: Server
 let url = ''
-let uploads: typeof import('../src/lib/uploads')
+let uploads: import('../src/lib/uploads').Uploads
 
 before(async () => {
-  const auth = await import('../src/lib/auth')
-  auth.setTokenVerifier(testVerifier)
-  uploads = await import('../src/lib/uploads')
+  const { createUploads, readUploadsConfig } = await import('../src/lib/uploads')
+  // 앱과 같은 Uploads 객체(소유자 기록 캐시 공유)를 테스트도 쓴다
+  uploads = createUploads(readUploadsConfig())
   const { createApp } = await import('../src/app')
-  server = createApp().listen(0)
+  server = createApp({ supabase: null, verifyToken: testVerifier, uploads }).listen(0)
   await new Promise(r => server.once('listening', r))
   const addr = server.address() as { port: number }
   url = `http://127.0.0.1:${addr.port}`
 
   fs.writeFileSync(path.join(uploadDir, '123_score.xml'), '<score/>')
-  uploads.recordUploadOwner('123_score.xml', 'alice')
+  uploads.recordOwner('123_score.xml', 'alice')
 })
 
 after(() => {
@@ -50,12 +50,12 @@ after(() => {
 describe('resolveUploadPath (whitelist)', () => {
   it('rejects traversal, separators, dotfiles and non-strings', () => {
     for (const bad of ['../secret.txt', '..', '.owners.json', 'a/b.xml', 'a\\b.xml', '..%2Fx', '', 'x'.repeat(300), '/etc/passwd', 'C:\\x', 'a..b', null, 1]) {
-      assert.equal(uploads.resolveUploadPath(bad), null, `should reject ${String(bad)}`)
+      assert.equal(uploads.resolvePath(bad), null, `should reject ${String(bad)}`)
     }
   })
   it('accepts plain names inside the upload dir', () => {
-    const p = uploads.resolveUploadPath('123_score.xml')
-    assert.equal(p, path.join(uploads.UPLOAD_DIR, '123_score.xml'))
+    const p = uploads.resolvePath('123_score.xml')
+    assert.equal(p, path.join(uploads.dir, '123_score.xml'))
   })
 })
 
@@ -121,7 +121,7 @@ describe('500 responses hide internal error messages', () => {
   it('does not leak the server path when deleting fails', async () => {
     // 디렉터리는 unlinkSync가 EPERM/EISDIR로 실패하고, 그 메시지에는 서버 절대 경로가 들어 있다
     fs.mkdirSync(path.join(uploadDir, '999_dir.xml'))
-    uploads.recordUploadOwner('999_dir.xml', 'alice')
+    uploads.recordOwner('999_dir.xml', 'alice')
     const r = await fetch(`${url}/api/music/file/999_dir.xml`, { method: 'DELETE', headers: bearer('alice') })
     assert.equal(r.status, 500)
     const body = await r.json() as { success: boolean; error: string }
@@ -178,7 +178,7 @@ describe('uploads (M6)', () => {
     const r = await fetch(`${url}/api/music/upload-score`, { method: 'POST', body: fd, headers: bearer('alice') })
     assert.equal(r.status, 200)
     const body = await r.json() as { fileName: string }
-    assert.equal(uploads.getUploadOwner(body.fileName), 'alice')
+    assert.equal(uploads.getOwner(body.fileName), 'alice')
     const s = await fetch(`${url}/uploads/${body.fileName}`)
     assert.equal(s.headers.get('content-disposition'), 'attachment')
   })

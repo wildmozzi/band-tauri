@@ -2,11 +2,15 @@ import axios from 'axios'
 import { PaymentRequest, PaymentResponse, PLAN_PRICES, TossPaymentLookup } from '../types/payment'
 
 // 토스페이먼츠 API 설정
-// 시크릿 키는 환경변수로만 받는다 (하드코딩 금지)
-const TOSS_PAYMENTS_SECRET_KEY = process.env.TOSS_PAYMENTS_SECRET_KEY || ''
-if (!TOSS_PAYMENTS_SECRET_KEY) {
-  console.warn('[PAYMENT] TOSS_PAYMENTS_SECRET_KEY가 설정되지 않았습니다 - 결제 승인/취소가 실패합니다')
+// 시크릿 키는 환경변수로만 받는다 (하드코딩 금지). #307 10번: 읽기만 readPaymentConfig로 옮겼다(결제 로직 불변)
+export interface PaymentConfig {
+  tossSecretKey: string
 }
+
+export function readPaymentConfig(env: Record<string, string | undefined> = process.env): PaymentConfig {
+  return { tossSecretKey: env.TOSS_PAYMENTS_SECRET_KEY || '' }
+}
+
 const TOSS_PAYMENTS_BASE_URL = 'https://api.tosspayments.com/v1'
 /** 토스 API 타임아웃. 넘으면 결과 불명(unknown)으로 보고 조회로 확인한다 */
 export const TOSS_TIMEOUT_MS = 15_000
@@ -37,9 +41,15 @@ export function classifyTossError(error: any): PaymentResponse {
 const pathKey = (paymentKey: string) => encodeURIComponent(paymentKey)
 
 export class PaymentService {
+  constructor(private readonly config: PaymentConfig) {
+    if (!config.tossSecretKey) {
+      console.warn('[PAYMENT] TOSS_PAYMENTS_SECRET_KEY가 설정되지 않았습니다 - 결제 승인/취소가 실패합니다')
+    }
+  }
+
   private getAuthHeader() {
-    if (!TOSS_PAYMENTS_SECRET_KEY) throw new Error('TOSS_PAYMENTS_SECRET_KEY is not configured')
-    const credentials = Buffer.from(`${TOSS_PAYMENTS_SECRET_KEY}:`).toString('base64')
+    if (!this.config.tossSecretKey) throw new Error('TOSS_PAYMENTS_SECRET_KEY is not configured')
+    const credentials = Buffer.from(`${this.config.tossSecretKey}:`).toString('base64')
     return `Basic ${credentials}`
   }
 
@@ -146,4 +156,3 @@ export class PaymentService {
   }
 }
 
-export const paymentService = new PaymentService()

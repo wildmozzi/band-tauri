@@ -420,12 +420,10 @@ for (const shape of ['007 only (015 not applied yet)', '015 applied'] as const) 
     before(async () => {
       db = await newDb()
       if (migrated) await db.exec(M015)
-      const auth = await import('../src/lib/auth')
-      auth.setTokenVerifier(testVerifier)
       const subscriptionService = new SubscriptionService(createSupabaseSubscriptionRepository(pgliteSupabase(db)), okGateway(), { retryDelaysMs: [] })
       const paymentOrderService = new PaymentOrderService(new MemoryPaymentOrderRepository(), subscriptionService)
       const { createApp } = await import('../src/app')
-      server = createApp({ subscriptionService, paymentOrderService, rateLimits: false }).listen(0)
+      server = createApp({ supabase: null, verifyToken: testVerifier, subscriptionService, paymentOrderService, rateLimits: false }).listen(0)
       await new Promise(r => server.once('listening', r))
       url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
     })

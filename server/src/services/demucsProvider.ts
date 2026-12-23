@@ -24,9 +24,26 @@ export interface SeparationResult {
 
 type DemucsProvider = 'local' | 'huggingface' | 'replicate'
 
-const PROVIDER = (process.env.DEMUCS_PROVIDER as DemucsProvider) || 'local'
-const HF_SPACE_URL = process.env.HF_SPACE_URL || 'https://facebook-demucs.hf.space'
-const REPLICATE_API_TOKEN = process.env.REPLICATE_API_TOKEN || ''
+export interface DemucsConfig {
+  /** DEMUCS_PROVIDER (기본 local) */
+  provider: DemucsProvider
+  /** HF_SPACE_URL — huggingface provider */
+  hfSpaceUrl: string
+  /** REPLICATE_API_TOKEN — replicate provider */
+  replicateApiToken: string
+  /** PYTHON_PATH — local provider (기본 Windows python, 그 밖 python3) */
+  pythonPath: string
+}
+
+/** 음원 분리 provider 설정 (#307 10번: 서버는 composition.readServerConfig가 시작할 때 한 번 읽는다) */
+export function readDemucsConfig(env: Record<string, string | undefined> = process.env): DemucsConfig {
+  return {
+    provider: (env.DEMUCS_PROVIDER as DemucsProvider) || 'local',
+    hfSpaceUrl: env.HF_SPACE_URL || 'https://facebook-demucs.hf.space',
+    replicateApiToken: env.REPLICATE_API_TOKEN || '',
+    pythonPath: env.PYTHON_PATH || (process.platform === 'win32' ? 'python' : 'python3'),
+  }
+}
 /** local provider 프로세스 시한 (30분) */
 const LOCAL_TIMEOUT_MS = 1_800_000
 
@@ -35,18 +52,19 @@ const LOCAL_TIMEOUT_MS = 1_800_000
  */
 export async function separateAudioWithProvider(
   filePath: string,
+  cfg: DemucsConfig = readDemucsConfig(),
   options?: { shifts?: number; overlap?: number }
 ): Promise<SeparationResult> {
-  console.log(`[DEMUCS] Using provider: ${PROVIDER}`)
+  console.log(`[DEMUCS] Using provider: ${cfg.provider}`)
 
-  switch (PROVIDER) {
+  switch (cfg.provider) {
     case 'huggingface':
-      return separateWithHuggingFace(filePath, options)
+      return separateWithHuggingFace(filePath, cfg.hfSpaceUrl, options)
     case 'replicate':
-      return separateWithReplicate(filePath, options)
+      return separateWithReplicate(filePath, cfg.replicateApiToken, options)
     case 'local':
     default:
-      return separateWithLocal(filePath, options)
+      return separateWithLocal(filePath, cfg.pythonPath, options)
   }
 }
 
@@ -55,6 +73,7 @@ export async function separateAudioWithProvider(
  */
 async function separateWithLocal(
   filePath: string,
+  pythonCmd: string,
   options?: { shifts?: number; overlap?: number }
 ): Promise<SeparationResult> {
   const { spawn } = await import('child_process')
@@ -78,8 +97,6 @@ async function separateWithLocal(
     if (options?.overlap) {
       args.push('--overlap', String(options.overlap))
     }
-
-    const pythonCmd = process.env.PYTHON_PATH || (process.platform === 'win32' ? 'python' : 'python3')
 
     const demucs = spawn(pythonCmd, args)
 
@@ -163,9 +180,10 @@ async function separateWithLocal(
  */
 async function separateWithHuggingFace(
   filePath: string,
+  hfSpaceUrl: string,
   options?: { shifts?: number; overlap?: number }
 ): Promise<SeparationResult> {
-  console.log(`[DEMUCS-HF] Hugging Face Space 호출: ${HF_SPACE_URL}`)
+  console.log(`[DEMUCS-HF] Hugging Face Space 호출: ${hfSpaceUrl}`)
 
   try {
     // 파일을 base64로 인코딩
@@ -174,7 +192,7 @@ async function separateWithHuggingFace(
     const fileName = path.basename(filePath)
 
     // Gradio API 호출
-    const response = await fetch(`${HF_SPACE_URL}/api/predict`, {
+    const response = await fetch(`${hfSpaceUrl}/api/predict`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -217,11 +235,12 @@ async function separateWithHuggingFace(
  */
 async function separateWithReplicate(
   filePath: string,
+  replicateApiToken: string,
   options?: { shifts?: number; overlap?: number }
 ): Promise<SeparationResult> {
   console.log(`[DEMUCS-Replicate] Replicate API 호출`)
 
-  if (!REPLICATE_API_TOKEN) {
+  if (!replicateApiToken) {
     return {
       success: false,
       error: 'REPLICATE_API_TOKEN not configured'
@@ -238,7 +257,7 @@ async function separateWithReplicate(
     const createResponse = await fetch('https://api.replicate.com/v1/predictions', {
       method: 'POST',
       headers: {
-        'Authorization': `Token ${REPLICATE_API_TOKEN}`,
+        'Authorization': `Token ${replicateApiToken}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -260,7 +279,7 @@ async function separateWithReplicate(
     const prediction = await createResponse.json() as { id: string }
 
     // 결과 폴링
-    const result = await pollReplicateResult(prediction.id) as { status: string; error?: string; output?: Record<string, string> }
+    const result = await pollReplicateResult(prediction.id, replicateApiToken) as { status: string; error?: string; output?: Record<string, string> }
 
     if (result.status === 'failed') {
       throw new Error(result.error || 'Replicate processing failed')
@@ -290,11 +309,11 @@ async function separateWithReplicate(
 /**
  * Replicate 결과 폴링
  */
-async function pollReplicateResult(predictionId: string, maxAttempts = 120): Promise<any> {
+async function pollReplicateResult(predictionId: string, replicateApiToken: string, maxAttempts = 120): Promise<any> {
   for (let i = 0; i < maxAttempts; i++) {
     const response = await fetch(`https://api.replicate.com/v1/predictions/${predictionId}`, {
       headers: {
-        'Authorization': `Token ${REPLICATE_API_TOKEN}`,
+        'Authorization': `Token ${replicateApiToken}`,
       }
     })
 
@@ -370,4 +389,3 @@ async function processHFResponse(
   return stems
 }
 
-export { PROVIDER as currentProvider }

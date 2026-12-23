@@ -35,4 +35,8 @@ describe('composition.createServices', () => {
     assert.equal(given.subscriptionService, built.subscriptionService)
     assert.equal((given.paymentOrderService as unknown as { subscriptions: unknown }).subscriptions, built.subscriptionService)
   })
+
+  it('supabase를 빠뜨리면(undefined) 조용히 "백엔드 없음"이 되지 않고 던진다 (#307 8·10번 리뷰)', () => {
+    assert.throws(() => createServices({}, undefined as unknown as null), /supabase is required/)
+  })
 })

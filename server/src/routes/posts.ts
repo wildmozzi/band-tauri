@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { requireAuth } from '../lib/auth'
+import type { HttpAuth } from '../lib/auth'
 import { limiter, sendServiceError } from '../lib/http'
 import type { PostService } from '../services/postService'
 import { createPostBody, postFieldIssues, postIdParams, updatePostBody } from './schemas'
@@ -31,6 +31,7 @@ const UNAVAILABLE = '게시글 저장소를 사용할 수 없습니다. 잠시 �
 
 export function createPostsRouter(
   service: PostService,
+  auth: HttpAuth,
   opts: {
     rateLimits?: boolean
     /** 사용자별 상한. 생략하면 rateLimits가 false가 아닐 때 DEFAULT_POST_USER_LIMITS, 테스트는 값을 넣어 켠다 */
@@ -39,7 +40,7 @@ export function createPostsRouter(
 ) {
   const router = Router()
   // 글쓰기·수정: IP당 분당 20회 (이미지 확인이 저장소 HEAD를 부른다)
-  router.use(limiter({ enabled: opts.rateLimits !== false, windowMs: 60_000, limit: 20 }), requireAuth)
+  router.use(limiter({ enabled: opts.rateLimits !== false, windowMs: 60_000, limit: 20 }), auth.requireAuth)
 
   const userLimitsOn = opts.rateLimits !== false || opts.userLimits !== undefined
   const limits: PostUserLimits = { ...DEFAULT_POST_USER_LIMITS, ...opts.userLimits }

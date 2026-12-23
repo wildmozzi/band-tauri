@@ -1,5 +1,5 @@
 import { Router, type Response } from 'express'
-import { requireAuth } from '../lib/auth'
+import type { HttpAuth } from '../lib/auth'
 import { limiter } from '../lib/http'
 import { AVATAR_MAX_BYTES } from '../lib/avatarStorage'
 import { POST_IMAGE_UPLOAD_TTL_SEC, POST_IMAGE_VIEW_TTL_SEC, isPostImageOwner, newPostImageKey, postImageKeyFromParams } from '../lib/imageStorage'
@@ -23,9 +23,11 @@ export const AVATAR_QUOTA = { maxCount: 20, maxBytes: 20 * AVATAR_MAX_BYTES }
 export function createAvatarRouter(
   storage: StorageAdapter | null,
   meta: ProfilePhotoMetadata | null,
+  auth: HttpAuth,
   opts: { rateLimits?: boolean; quota?: UploadQuota; perUserPerMinute?: number } = {},
 ) {
   const router = Router()
+  const { requireAuth } = auth
   const quota = opts.quota ?? new UploadQuota(AVATAR_QUOTA)
   const ipLimiter = limiter({ enabled: opts.rateLimits !== false, windowMs: 60_000, limit: 30 })
   const perUser = limiter({

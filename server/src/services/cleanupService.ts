@@ -23,7 +23,7 @@ export async function cleanupExpiredSeparations(supabase: SupabaseClient): Promi
  */
 export async function cleanupOrphanImages(
   supabase: SupabaseClient,
-  storage: StorageAdapter | null = getDefaultStorage('post-images'),
+  storage: StorageAdapter | null = getDefaultStorage('post-images', supabase),
   apply: boolean = process.env.POST_IMAGE_ORPHAN_CLEANUP === '1',
 ): Promise<number> {
   if (!storage) return 0
@@ -63,7 +63,7 @@ export function postImageUrlCandidates(storage: StorageAdapter, key: string, env
 }
 
 /** 미검증(pending) 업로드 정리 — 게시글에 붙일 수 없는 임시 객체라 항상 실행 (리뷰2 M3) */
-export async function cleanupPendingImages(storage: StorageAdapter | null = getDefaultStorage('post-images')): Promise<number> {
+export async function cleanupPendingImages(storage: StorageAdapter | null): Promise<number> {
   if (!storage) return 0
   try {
     const r = await cleanupOrphanPostImages(storage, async () => [], { apply: true, pendingOnly: true })
@@ -76,9 +76,9 @@ export async function cleanupPendingImages(storage: StorageAdapter | null = getD
 }
 
 export function scheduleCleanup(supabase: SupabaseClient) {
-  cron.schedule('15 * * * *', () => cleanupPendingImages())
+  cron.schedule('15 * * * *', () => cleanupPendingImages(getDefaultStorage('post-images', supabase)))
   // 프로필 사진(P2-12)도 같은 pending → 검증 절차라 미검증 업로드를 같은 규칙으로 정리한다
-  cron.schedule('20 * * * *', () => cleanupPendingImages(getDefaultStorage('avatars')))
+  cron.schedule('20 * * * *', () => cleanupPendingImages(getDefaultStorage('avatars', supabase)))
   cron.schedule('0 3 * * *', () => cleanupExpiredSeparations(supabase))
   cron.schedule('30 3 * * *', () => cleanupOrphanImages(supabase))
   console.log('[Cleanup] 매일 새벽 3시 만료 파일 정리 스케줄 등록됨')

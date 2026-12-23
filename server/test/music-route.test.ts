@@ -17,7 +17,7 @@ import type { SeparationResult } from '../src/services/demucsProvider'
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'band-music-route-'))
 const uploadDir = path.join(base, 'uploads')
 fs.mkdirSync(uploadDir, { recursive: true })
-process.env.UPLOAD_DIR = uploadDir // lib/uploads가 로드 때 읽는다
+process.env.UPLOAD_DIR = uploadDir // createApp이 readServerConfig로 읽는다
 process.env.STEM_FORMAT = 'wav' // ffmpeg 없이
 
 const MP3 = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0, 0, 0, 0, 0, 0])
@@ -49,7 +49,7 @@ let StemSeparationService: typeof StemSvc
 
 async function start(stemSeparation: StemSvc): Promise<string> {
   const { createApp } = await import('../src/app')
-  const server = createApp({ rateLimits: false, stemSeparation, separateStems: fakeSeparate }).listen(0)
+  const server = createApp({ supabase: null, verifyToken: testVerifier, rateLimits: false, stemSeparation, separateStems: fakeSeparate }).listen(0)
   servers.push(server)
   await new Promise(r => server.once('listening', r))
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`
@@ -81,8 +81,6 @@ function memoryService(): StemSvc {
 }
 
 before(async () => {
-  const auth = await import('../src/lib/auth')
-  auth.setTokenVerifier(testVerifier)
   StemSeparationService = (await import('../src/services/stemSeparationService')).StemSeparationService
 })
 

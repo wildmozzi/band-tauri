@@ -11,6 +11,8 @@ import type { MemoryPaymentOrderRepository } from './fakes/memoryPaymentOrderRep
 let server: Server
 let url = ''
 let orderRepo: MemoryPaymentOrderRepository
+/** 토스 호출을 목으로 바꾼 결제 게이트웨이 (before에서 만든다) */
+let paymentService: import('../src/services/paymentService').PaymentService
 const confirmed: { paymentKey: string; orderId: string; amount: number }[] = []
 const cancelled: string[] = []
 /** 다음 토스 confirm 응답을 바꾼다 (기본: 승인) */
@@ -30,9 +32,8 @@ const orderStatus = async (user: string, orderId: string) =>
   fetch(`${url}/api/payment/orders/${orderId}`, { headers: bearer(user) })
 
 before(async () => {
-  const auth = await import('../src/lib/auth')
-  auth.setTokenVerifier(testVerifier)
-  const { paymentService } = await import('../src/services/paymentService')
+  const { PaymentService, readPaymentConfig } = await import('../src/services/paymentService')
+  paymentService = new PaymentService(readPaymentConfig())
   // 토스 API 호출 대신 기록만
   paymentService.confirmPayment = async (paymentKey: string, orderId: string, amount: number) => {
     confirmed.push({ paymentKey, orderId, amount })
@@ -55,7 +56,7 @@ before(async () => {
   const subscriptionService = new SubscriptionService(new MemorySubscriptionRepository(undefined, '016', orderRepo), paymentService, { retryDelaysMs: [] })
   const paymentOrderService = new PaymentOrderService(orderRepo, subscriptionService)
   const { createApp } = await import('../src/app')
-  server = createApp({ subscriptionService, paymentOrderService, rateLimits: false }).listen(0)
+  server = createApp({ supabase: null, verifyToken: testVerifier, subscriptionService, paymentOrderService, rateLimits: false }).listen(0)
   await new Promise(r => server.once('listening', r))
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
 })
@@ -263,13 +264,12 @@ describe('change-plan to free answers from the real state (PR #288 리뷰 H-1)',
     const { PaymentOrderService } = await import('../src/services/paymentOrderService')
     const { MemorySubscriptionRepository } = await import('./fakes/memorySubscriptionRepository')
     const { MemoryPaymentOrderRepository } = await import('./fakes/memoryPaymentOrderRepository')
-    const { paymentService } = await import('../src/services/paymentService')
     const repo = new MemorySubscriptionRepository()
     repo.cancelActiveSubscriptions = async () => ({ cancelled: 0, remaining: 1 }) // 해지가 반영되지 않은 저장소
     const subscriptionService = new SubscriptionService(repo, paymentService, { retryDelaysMs: [] })
     await subscriptionService.confirmPayment('h1_stuck', 'pk_h1_stuck', 'ord_h1_stuck_1', 'pro')
     const { createApp } = await import('../src/app')
-    const stuck = createApp({ subscriptionService, paymentOrderService: new PaymentOrderService(new MemoryPaymentOrderRepository(), subscriptionService), rateLimits: false }).listen(0)
+    const stuck = createApp({ supabase: null, verifyToken: testVerifier, subscriptionService, paymentOrderService: new PaymentOrderService(new MemoryPaymentOrderRepository(), subscriptionService), rateLimits: false }).listen(0)
     await new Promise(r => stuck.once('listening', r))
     try {
       const r = await fetch(`http://127.0.0.1:${(stuck.address() as { port: number }).port}/api/payment/change-plan`, {

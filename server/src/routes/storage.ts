@@ -1,5 +1,5 @@
 import { Router, type Response } from 'express'
-import { requireAuth } from '../lib/auth'
+import type { HttpAuth } from '../lib/auth'
 import { limiter } from '../lib/http'
 import {
   POST_IMAGE_MAX_BYTES,
@@ -31,6 +31,7 @@ import { postImageCompleteBody, postImageResolveBody, postImageUploadBody } from
  */
 export function createStorageRouter(
   images: StorageAdapter | null,
+  auth: HttpAuth,
   opts: {
     rateLimits?: boolean
     quota?: UploadQuota
@@ -42,6 +43,7 @@ export function createStorageRouter(
   } = {},
 ) {
   const router = Router()
+  const { requireAuth } = auth
   const quota = opts.quota ?? new UploadQuota()
   const verified = opts.verified ?? new VerifiedKeys()
   const uploadUrlLimiter = limiter({ enabled: opts.rateLimits !== false, windowMs: 60_000, limit: 30 })

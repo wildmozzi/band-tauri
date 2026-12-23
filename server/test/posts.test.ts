@@ -8,7 +8,6 @@ import { after, before, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Server } from 'http'
 import { createApp } from '../src/app'
-import { setTokenVerifier } from '../src/lib/auth'
 import { newPostImageKey, postImageViewUrl } from '../src/lib/imageStorage'
 import type { NewPost, PostPatch, PostRepository, PostRow } from '../src/repositories/postRepository'
 import { pendingKeyOf } from '../src/services/postImageService'
@@ -57,7 +56,7 @@ function memoryPosts() {
 }
 
 async function listen(opts: { images: StorageAdapter | null; posts: PostRepository | null }) {
-  const server = createApp({ imageStorage: opts.images, postRepository: opts.posts, rateLimits: false }).listen(0)
+  const server = createApp({ supabase: null, verifyToken: testVerifier, imageStorage: opts.images, postRepository: opts.posts, rateLimits: false }).listen(0)
   await new Promise(r => server.once('listening', r))
   return { server, url: `http://127.0.0.1:${(server.address() as { port: number }).port}` }
 }
@@ -78,12 +77,10 @@ describe('POST/PUT /api/posts', () => {
   }
 
   before(async () => {
-    setTokenVerifier(testVerifier)
     s = await listen({ images: mem.adapter, posts: posts.repo })
   })
   after(() => {
     s.server.close()
-    setTokenVerifier()
   })
   beforeEach(() => posts.rows.clear())
 
@@ -259,12 +256,8 @@ describe('POST/PUT /api/posts', () => {
 describe('POST /api/posts without backends', () => {
   let s: { server: Server; url: string }
   const posts = memoryPosts()
-  before(async () => {
-    setTokenVerifier(testVerifier)
-  })
   after(() => {
     s?.server.close()
-    setTokenVerifier()
   })
 
   it('503 when the posts store is not configured', async () => {
@@ -286,8 +279,9 @@ describe('per-user post write limits (P3-10g, PR #25 L4)', () => {
   let url: string
   const posts = memoryPosts()
   before(async () => {
-    setTokenVerifier(testVerifier)
     server = createApp({
+      supabase: null,
+      verifyToken: testVerifier,
       imageStorage: null, postRepository: posts.repo, rateLimits: false,
       postUserLimits: { createPerMinute: 2, createPerDay: 3, editPerMinute: 2 },
     }).listen(0)
@@ -296,7 +290,6 @@ describe('per-user post write limits (P3-10g, PR #25 L4)', () => {
   })
   after(() => {
     server.close()
-    setTokenVerifier()
   })
 
   it('limits each user by token (not IP) and leaves other users alone', async () => {

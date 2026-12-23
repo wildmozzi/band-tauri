@@ -6,7 +6,7 @@ import { join } from 'path'
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express'
 import multer from 'multer'
 import { z } from 'zod'
-import { requireAuth } from '../lib/auth'
+import type { HttpAuth } from '../lib/auth'
 import { BACKING_MAX_UPLOAD_BYTES } from '../lib/backingOgg'
 import { limiter, passthrough, sendServiceError } from '../lib/http'
 import { uploadLimiter } from '../lib/rateLimits'
@@ -24,8 +24,8 @@ import type { BackingTrackService } from '../services/backingTrackService'
  * 서비스가 시그널링 입구로 확인한다. 오류 본문: `{ success: false, code, error }`.
  */
 
-/** 임시 파일 자리. 이름은 서버가 만든 UUID다 — 사용자가 준 파일 이름은 경로에 쓰지 않는다 */
-const TEMP_DIR = join(tmpdir(), 'band-backing-uploads')
+/** 임시 파일 자리(기본). 이름은 서버가 만든 UUID다 — 사용자가 준 파일 이름은 경로에 쓰지 않는다 */
+const DEFAULT_TEMP_DIR = join(tmpdir(), 'band-backing-uploads')
 
 const idString = z.guid()
 const roomParams = z.object({ roomId: idString })
@@ -44,6 +44,8 @@ export interface BackingTrackRouteOptions {
   uploadIdleTimeoutMs?: number
   /** 올리기 요청의 서버 쪽 결과 알림(테스트용): 수신 시한에 걸림 / 자리를 풂 */
   onUploadOutcome?: (what: 'timeout' | 'released') => void
+  /** 올리기 임시 파일 폴더(기본: OS 임시 폴더/band-backing-uploads). 테스트는 파일마다 따로 둔다(병렬 실행) */
+  tempDir?: string
 }
 
 /** 본문 수신 시한 기본값. 느린 본문이 방의 올리기 자리를 오래 잡지 못하게 한다(Node 기본 requestTimeout은 300초) */
@@ -66,8 +68,10 @@ const invalid = (res: Response) => {
 }
 
 /** service가 null이면(WS 서버·저장소를 조립하지 않은 앱) 모든 경로가 503 */
-export function createBackingTracksRouter(service: BackingTrackService | null, opts: BackingTrackRouteOptions = {}) {
+export function createBackingTracksRouter(service: BackingTrackService | null, auth: HttpAuth, opts: BackingTrackRouteOptions = {}) {
   const router = Router()
+  const { requireAuth } = auth
+  const TEMP_DIR = opts.tempDir ?? DEFAULT_TEMP_DIR
   const limitsOn = opts.rateLimits !== false
   const maxBytes = opts.maxUploadBytes ?? BACKING_MAX_UPLOAD_BYTES
 

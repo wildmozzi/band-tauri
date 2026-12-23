@@ -1,4 +1,5 @@
 import express from 'express'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import cors from 'cors'
 import helmet from 'helmet'
 import { createMusicRouter, type MusicRouteOptions } from './routes/music'
@@ -7,7 +8,6 @@ import { createRoomsRouter } from './routes/rooms'
 import { resolveCorsOrigin } from './lib/securityConfig'
 import { passthrough } from './lib/http'
 import { apiLimiter, paymentLimiter } from './lib/rateLimits'
-import { UPLOAD_DIR } from './lib/uploads'
 import { createStorageRouter } from './routes/storage'
 import { createAvatarRouter } from './routes/avatars'
 import type { UploadQuota } from './services/postImageService'
@@ -24,6 +24,8 @@ import { createServices, type AppServices } from './composition'
  * (index.ts는 전부 넘긴다, 테스트는 바꿀 것만 넘긴다). 그 밖의 항목은 경로 설정이다.
  */
 export interface AppOptions extends Partial<AppServices> {
+  /** 서비스를 만들 Supabase 관리자 클라이언트. 필수 — 운영은 index.ts가 넘기고, 테스트는 백엔드 없음이면 null (composition.createServices) */
+  supabase: SupabaseClient | null
   /** 이미지 업로드 사용자별 상한 (테스트 주입). 기본: 24h 100개·200MB */
   imageUploadQuota?: UploadQuota
   /** /complete·/resolve 사용자별 분당 상한 (테스트 주입) */
@@ -48,7 +50,7 @@ export interface AppOptions extends Partial<AppServices> {
  * Express 앱 생성 (listen 없음 — index.ts와 테스트에서 사용)
  * 계층: routes(HTTP 입출력·검증) → services(업무 로직) → repositories(Supabase 접근)
  */
-export function createApp(options: AppOptions = {}) {
+export function createApp(options: AppOptions) {
   const cors_ = resolveCorsOrigin()
   if (cors_.mode === 'dev-all') {
     console.warn('[SECURITY] CORS_ORIGINS not set (development) - allowing all origins')
@@ -71,8 +73,10 @@ export function createApp(options: AppOptions = {}) {
   app.use(express.json({ limit: '1mb' }))
   app.use(express.urlencoded({ extended: true, limit: '1mb' }))
 
+  const services = createServices(options, options.supabase)
+
   // 업로드 파일 정적 서빙: 브라우저가 문서로 렌더링하지 않도록 attachment + nosniff(helmet)
-  app.use('/uploads', express.static(UPLOAD_DIR, {
+  app.use('/uploads', express.static(services.uploads.dir, {
     dotfiles: 'deny',
     index: false,
     setHeaders: (res) => {
@@ -80,31 +84,34 @@ export function createApp(options: AppOptions = {}) {
     },
   }))
 
-  const services = createServices(options)
-
   // API 라우트
   const limit = options.rateLimits === false ? passthrough : null
   app.use('/api', limit ?? apiLimiter)
   app.use('/api/music', createMusicRouter(
     services.stemSeparation,
+    services.auth,
+    { uploads: services.uploads, ...services.musicConfig },
     { rateLimits: options.rateLimits, separate: options.separateStems },
   ))
-  app.use('/api/payment', limit ?? paymentLimiter, createPaymentRouter(services.subscriptionService, services.paymentOrderService))
+  app.use('/api/payment', limit ?? paymentLimiter, createPaymentRouter(services.subscriptionService, services.paymentOrderService, services.auth))
   // 합주실 음원은 방 API보다 먼저 건다(자기 제한·인증을 쓴다). 여기서 맞지 않는 경로는 아래 방 API로 넘어간다
-  app.use('/api/rooms', createBackingTracksRouter(options.backingTracks ?? null, { rateLimits: options.rateLimits, ...options.backingTrackLimits }))
-  app.use('/api/rooms', createRoomsRouter(services.roomService, { rateLimits: options.rateLimits }))
+  app.use('/api/rooms', createBackingTracksRouter(options.backingTracks ?? null, services.auth, { rateLimits: options.rateLimits, ...options.backingTrackLimits }))
+  app.use('/api/rooms', createRoomsRouter(services.roomService, services.auth, { rateLimits: options.rateLimits }))
   app.use('/api/ops', createOpsRouter(options.activity ?? (() => null), options.opsEnv))
   app.use('/api/posts', createPostsRouter(
     createPostService(services.postRepository, services.imageStorage),
+    services.auth,
     { rateLimits: options.rateLimits, userLimits: options.postUserLimits },
   ))
   app.use('/api/storage/avatars', createAvatarRouter(
     services.avatarStorage,
     services.profilePhotoMetadata,
+    services.auth,
     { rateLimits: options.rateLimits },
   ))
   app.use('/api/storage', createStorageRouter(
     services.imageStorage,
+    services.auth,
     {
       rateLimits: options.rateLimits,
       quota: options.imageUploadQuota,

@@ -1,6 +1,6 @@
 import { Router, type Response } from 'express'
 import { PLAN_PRICES } from '../types/payment'
-import { requireAuth } from '../lib/auth'
+import type { HttpAuth } from '../lib/auth'
 import { sendServiceError } from '../lib/http'
 import { scheduledPassView, userSubscriptionView, type SubscriptionService } from '../services/subscriptionService'
 import type { PaymentOrderService } from '../services/paymentOrderService'
@@ -57,6 +57,7 @@ const UNAVAILABLE = '결제 시스템을 일시적으로 사용할 수 없습니
 export function createPaymentRouter(
   service: SubscriptionService,
   orders: PaymentOrderService,
+  auth: HttpAuth,
 ) {
   const router = Router()
 
@@ -66,7 +67,7 @@ export function createPaymentRouter(
   })
 
   // 이하 전부 인증 필요
-  router.use(requireAuth)
+  router.use(auth.requireAuth)
 
   // 요금제별 견적: 지금 상태(활성·예약)에서 각 유료 요금제를 고르면 얼마를 내고 언제부터 쓰는지. 금액은 전부 서버 계산
   router.get('/quote', async (_req, res) => {

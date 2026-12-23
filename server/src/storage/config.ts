@@ -1,5 +1,4 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { supabaseAdmin } from '../lib/supabase'
 import { createS3StorageAdapter, type S3Config } from './s3Adapter'
 import { createSupabaseStorageAdapter } from './supabaseAdapter'
 import type { LogicalBucket, StorageAdapter, StorageDriver } from './types'
@@ -55,14 +54,16 @@ export function createStorageAdapter(
   return supabase ? createSupabaseStorageAdapter(supabase, bucket, bucket === 'room-tracks' ? { publicBucket: false } : {}) : null
 }
 
-const cache = new Map<LogicalBucket, StorageAdapter | null>()
+const cache = new Map<SupabaseClient | null, Map<LogicalBucket, StorageAdapter | null>>()
 let cachedConfig: StorageConfig | null = null
 
-/** 프로세스 기본 어댑터 (env + supabaseAdmin) */
-export function getDefaultStorage(bucket: LogicalBucket): StorageAdapter | null {
-  if (!cache.has(bucket)) {
+/** 프로세스 기본 어댑터 (env + 넘긴 Supabase 클라이언트 — 운영은 composition이 만든 관리자 클라이언트 하나). 같은 클라이언트·버킷이면 같은 객체 */
+export function getDefaultStorage(bucket: LogicalBucket, supabase: SupabaseClient | null): StorageAdapter | null {
+  let byBucket = cache.get(supabase)
+  if (!byBucket) cache.set(supabase, byBucket = new Map())
+  if (!byBucket.has(bucket)) {
     cachedConfig ??= readStorageConfig()
-    cache.set(bucket, createStorageAdapter(cachedConfig, bucket, supabaseAdmin))
+    byBucket.set(bucket, createStorageAdapter(cachedConfig, bucket, supabase))
   }
-  return cache.get(bucket) ?? null
+  return byBucket.get(bucket) ?? null
 }
