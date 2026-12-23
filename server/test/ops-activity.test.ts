@@ -4,15 +4,14 @@
  * - OPS_TOKEN 없음/짧음 → 404, 틀린 토큰 → 401, WS 서버 없음 → 503
  * - 실제 WS 서버에 방장(연주자)·관람자를 넣고 숫자가 맞는지, 나가면 0으로 돌아오는지
  */
-import { describe, it, after } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'http'
-import type { WebSocketServer } from 'ws'
 import { createApp } from '../src/app'
-import { initializeWebSocket, wsActivity, type ActivityCounts, type RoomMeta } from '../src/services/wsService'
+import { wsActivity, type ActivityCounts, type RoomMeta } from '../src/services/wsService'
 import { isOpsAuthorized, resolveOpsToken } from '../src/routes/ops'
 import { check, evaluate, isSafeOpsUrl, parseActivity } from '../scripts/ops-active'
-import { authJoin, connect, testVerifier, waitFor, type TestClient } from './helpers'
+import { authJoin, waitFor } from './helpers'
+import { wsHarness } from './wsHarness'
 
 const TOKEN = 'ops-test-token-0123456789abcdef-XYZ' // 32자 이상 (테스트 전용 값)
 const ROOMS: Record<string, RoomMeta> = {
@@ -20,25 +19,11 @@ const ROOMS: Record<string, RoomMeta> = {
   'free-room': { hostId: 'absent-host', freeJoin: true },
 }
 
-const servers: Server[] = []
-const wsServers: WebSocketServer[] = []
-const clients: TestClient[] = []
+const h = wsHarness()
 
-after(() => {
-  for (const c of clients) c.ws.terminate()
-  for (const w of wsServers) w.close()
-  for (const s of servers) s.close()
-})
-
-async function listen(server: Server): Promise<string> {
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push(server)
-  return `127.0.0.1:${(server.address() as { port: number }).port}`
-}
-
-async function startApp(opsEnv: Record<string, string | undefined>, activity?: () => ActivityCounts | null) {
+function startApp(opsEnv: Record<string, string | undefined>, activity?: () => ActivityCounts | null) {
   const app = createApp({ supabase: null, rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null, opsEnv, activity })
-  return `http://${await listen(createServer(app))}`
+  return h.listenHttp(app)
 }
 
 const get = (base: string, auth?: string) =>
@@ -98,28 +83,15 @@ describe('GET /api/ops/activity — 운영자 토큰', () => {
 describe('실제 WS 서버 집계', () => {
   it('방장(연주자)·관람자 수, 방 id·사용자 정보 없음, 나가면 0', async () => {
     const app = createApp({ supabase: null, rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null, opsEnv: { OPS_TOKEN: TOKEN } })
-    const server = createServer(app)
-    const wss = initializeWebSocket(server, null, {
-      env: { NODE_ENV: 'test' },
-      limits: { resumeGraceMs: 300 },
-      deps: {
-        hasBackend: true,
-        verifyToken: testVerifier,
-        fetchRoomMeta: async roomId => ROOMS[roomId] ?? null,
-        updateParticipants: async () => {},
-      },
-    })
-    wsServers.push(wss)
-    const addr = await listen(server)
+    const { url, wss } = await h.startWsServer({ rooms: ROOMS, limits: { resumeGraceMs: 300 } }, app)
     // 앱은 index.ts처럼 WS 서버를 만든 뒤 붙인다: 여기서는 같은 서버의 wsActivity를 읽는 두 번째 앱으로 HTTP 경로까지 확인
     const base = await startApp({ OPS_TOKEN: TOKEN }, () => wsActivity(wss))
 
     assert.deepEqual(wsActivity(wss), { activeRooms: 0, performers: 0, viewers: 0, resuming: 0, connections: 0 })
 
-    const host = await connect(`ws://${addr}`)
-    const viewer = await connect(`ws://${addr}`)
-    const lobby = await connect(`ws://${addr}`)
-    clients.push(host, viewer, lobby)
+    const host = await h.client(url)
+    const viewer = await h.client(url)
+    await h.client(url) // 방 밖 연결(connections에만 센다)
     await authJoin(host, 'tok:host-user', 'room-secret-id')
     await authJoin(viewer, 'tok:viewer-user', 'room-secret-id')
 
@@ -143,8 +115,7 @@ describe('실제 WS 서버 집계', () => {
     assert.deepEqual(wsActivity(wss), { activeRooms: 0, performers: 0, viewers: 0, resuming: 0, connections: 2 })
 
     // 방장이 아닌 참가자: 관람자로 들어와 연주를 시작하면(free_join) 연주자로 센다, 멈추면 다시 관람자
-    const player = await connect(`ws://${addr}`)
-    clients.push(player)
+    const player = await h.client(url)
     await authJoin(player, 'tok:player-user', 'free-room')
     assert.deepEqual(wsActivity(wss), { activeRooms: 1, performers: 0, viewers: 1, resuming: 0, connections: 3 })
     player.send({ type: 'start-performing', instrument: 'guitar' })
