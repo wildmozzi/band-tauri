@@ -4,8 +4,7 @@
  */
 import { BackingError } from '../../native/backingMessages'
 import type { BackingHttp, BackingStemUrl } from '../../native/backingSession'
-import { getApiUrl } from '../../shared/lib/apiUrl'
-import { authHeaders } from '../../shared/lib/authHeaders'
+import { apiFetch, readApiResponse, type ApiRequestInit } from '../../shared/lib/apiRequest'
 
 interface Reply {
   success?: boolean
@@ -16,17 +15,16 @@ interface Reply {
 }
 
 /** 응답을 받지 못했을 때의 code는 요청마다 다르다(올리기는 서버가 시한에 걸려 끊은 것일 수 있다) */
-async function request(roomId: string, path: string, init: RequestInit, unreachable = 'backing-network'): Promise<Reply> {
-  const url = `${getApiUrl()}/api/rooms/${encodeURIComponent(roomId)}/backing-track/${path}`
-  const headers = { ...(await authHeaders()), ...(init.headers as Record<string, string> | undefined) }
+async function request(roomId: string, path: string, init: ApiRequestInit, unreachable = 'backing-network'): Promise<Reply> {
+  const sent = apiFetch(`/api/rooms/${encodeURIComponent(roomId)}/backing-track/${path}`, init)
   let res: Response
   try {
-    res = await (init.signal ? raceAbort(fetch(url, { ...init, headers }), init.signal) : fetch(url, { ...init, headers }))
+    res = await (init.signal ? raceAbort(sent, init.signal) : sent)
   } catch (err) {
     init.signal?.throwIfAborted()
     throw new BackingError(unreachable, String(err))
   }
-  const body = (await res.json().catch(() => ({}))) as Reply
+  const body = (await readApiResponse(res)).data as Reply
   if (res.ok && body.success) return body
   if (typeof body.code === 'string' && body.code.startsWith('backing-')) throw new BackingError(body.code, body.error)
   if (res.status === 401) throw new BackingError('backing-login-required')
@@ -49,8 +47,7 @@ export const backingApi: BackingHttp = {
   },
 
   async fromStems(roomId, separationId) {
-    const headers = { 'Content-Type': 'application/json' }
-    return trackOf(await request(roomId, 'from-stems', { method: 'POST', headers, body: JSON.stringify({ separationId }) }))
+    return trackOf(await request(roomId, 'from-stems', { method: 'POST', json: { separationId } }))
   },
 
   async urls(roomId, trackId, signal) {

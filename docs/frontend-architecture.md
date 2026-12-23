@@ -79,7 +79,7 @@ client/src/
 └─ shared/
    ├─ ui/                   cx, 디자인 토큰(tokens.css), 앱 내려받기 버튼(AppDownloadButton), kit/(부품)
    │  └─ kit/               새 디자인 부품(UI 개편, 5절)
-   ├─ lib/                  supabaseClient, apiUrl·authHeaders, uploadError·signedUpload(서명 URL 업로드 3단계), brand, devServerTarget, theme·useTheme(테마 전환), appChrome(앱 틀 숨김 요청), preloadable, webrtcAudio, database.types
+   ├─ lib/                  supabaseClient, apiUrl·authHeaders·apiRequest(서버 API 호출 공통), uploadError·signedUpload(서명 URL 업로드 3단계), brand, devServerTarget, theme·useTheme(테마 전환), appChrome(앱 틀 숨김 요청), preloadable, webrtcAudio, database.types
    └─ test/                 테스트 도우미(queryWrapper, supabaseMock) — 테스트에서만 import
 ```
 
@@ -213,7 +213,7 @@ client/src/
 
 - **공개 API는 `index.ts` 하나.** 다른 기능·app이 쓰는 것만 다시 내보낸다(화면 컴포넌트, Provider, 훅, 다른 기능이 쓰는 타입·순수 함수). 내부 전용은 내보내지 않는다.
 - **평평하게 시작한다.** 파일이 15~20개를 넘으면 `components/`·`hooks/`·`state/`로 나눈다(지금은 `room`만). 한 곳에서만 쓰는 래퍼·팩토리·추상 계층을 만들지 않는다.
-- **서버 호출은 기능 안에.** HTTP/Supabase 호출 모듈(`roomApi`, `communityApi`, `paymentApi` …)과 그 query 훅(`queries.ts`)은 그 기능 폴더에 둔다. 모든 기능이 쓰는 클라이언트(`supabaseClient`, `apiUrl`, `authHeaders`)만 shared. 클라이언트는 Supabase의 auth·postgrest·realtime만 쓴다 — storage·functions는 빌드에서 빈 구현으로 바꿔 첫 묶음에서 뺐다(`client/vite/supabaseSlim.ts`; 쓰면 바로 오류, 파일 업로드는 서버 서명 URL). 쓰게 되면 그 경로만 원래 패키지를 동적 import하고 별칭을 정리한다. 같은 파일의 `supabaseSlimModules` 플러그인이 패키지 안쪽 모듈도 바꾼다(앱·e2e 빌드와 개발 서버 사전 묶음): postgrest-js의 `tslib`은 `__importDefault`만, auth-js의 패스키 MFA·지갑 로그인은 쓰면 바로 오류인 빈 구현 — 쓰게 되면 그 항목부터 뺀다. supabase-js를 올릴 때 `vite/supabaseSlim.test.ts`·`e2e/bundle-budget`이 어긋남을 잡는다.
+- **서버 호출은 기능 안에.** HTTP/Supabase 호출 모듈(`roomApi`, `communityApi`, `paymentApi` …)과 그 query 훅(`queries.ts`)은 그 기능 폴더에 둔다. 모든 기능이 쓰는 클라이언트(`supabaseClient`, `apiUrl`, `authHeaders`)만 shared. 우리 서버 API는 `shared/lib/apiRequest`로 부른다 — 주소는 부를 때 읽고, 응답 없음·JSON 아닌 본문·`success:false`를 한 모양으로 받아 각 기능이 자기 오류 형식(던지기·결과 객체·오류 코드)으로 바꾼다(#308 L3). 클라이언트는 Supabase의 auth·postgrest·realtime만 쓴다 — storage·functions는 빌드에서 빈 구현으로 바꿔 첫 묶음에서 뺐다(`client/vite/supabaseSlim.ts`; 쓰면 바로 오류, 파일 업로드는 서버 서명 URL). 쓰게 되면 그 경로만 원래 패키지를 동적 import하고 별칭을 정리한다. 같은 파일의 `supabaseSlimModules` 플러그인이 패키지 안쪽 모듈도 바꾼다(앱·e2e 빌드와 개발 서버 사전 묶음): postgrest-js의 `tslib`은 `__importDefault`만, auth-js의 패스키 MFA·지갑 로그인은 쓰면 바로 오류인 빈 구현 — 쓰게 되면 그 항목부터 뺀다. supabase-js를 올릴 때 `vite/supabaseSlim.test.ts`·`e2e/bundle-budget`이 어긋남을 잡는다.
 - **디자인 부품과 토큰.** 모든 화면은 `shared/ui/kit`(부품)과 `--ui-*` 토큰(`tokens.css`)만 쓴다. 규칙:
   - kit은 `shared/ui/kit`에서 import한다. **웹 첫 화면 묶음에 실리는 코드(웹 관람 화면과 그 조각)는 `shared/ui/kit/core`에서 import한다** — 전체 입구를 거치면 첫 화면이 쓰지 않는 부품(Popover·Tabs·NumberField·Select·Checkbox)까지 첫 화면 JS에 실린다(`e2e/bundle-budget` 185 kB). `core`는 글꼴을 스스로 받지 않으므로 그 화면이 뜰 때 `loadUiFonts()`를 부른다.
   - 손가락으로 누르는 화면(웹 관람·합주실 대화상자)은 부품의 `touch`를 켠다(UiButton·IconButton·TextInput·TextArea·Select·Checkbox·Tabs·가로 Slider): 폭 768px 이하에서 누르는 자리가 44px(`--ui-control-touch`)이 된다. (`Switch`도.) 새 부품: `Dialog`(모달 대화상자), `TextArea`(여러 줄 입력) — 둘 다 전체 입구(`shared/ui/kit`)에만 있다. CSS 쓰는 법은 아래 "스타일 규칙". 토큰 값·글자 대비(AA)는 `tokens.test.ts`가, 실제 화면에 그려진 글자·아이콘·막대의 대비는 `e2e/contrast`가 검사한다.
