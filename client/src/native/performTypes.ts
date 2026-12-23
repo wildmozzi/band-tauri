@@ -20,6 +20,10 @@ export interface EngineBackend {
   removePeer(peerId: string): Promise<unknown>
   setPeerGain(peerId: string, gain: number, muted: boolean, pan?: number): Promise<unknown>
   setInputMuted(muted: boolean): Promise<unknown>
+  /** 내 소리 모니터링 (engine_set_monitor) */
+  setMonitor(enabled: boolean, gain: number): Promise<unknown>
+  /** 마스터 볼륨 (engine_set_master_gain) */
+  setMasterGain(gain: number): Promise<unknown>
   /** 공유 메트로놈 계획 (engine_set_metronome, P2-3) */
   setMetronome(config: MetronomeConfig): Promise<MetronomePlan>
   stats(): Promise<EngineStats>

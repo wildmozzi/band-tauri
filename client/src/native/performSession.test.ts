@@ -127,6 +127,12 @@ class FakeEngine implements EngineBackend {
   setInputMuted(muted: boolean) {
     return this.track(`mute:${muted}`, async () => null)
   }
+  setMonitor(enabled: boolean, gain: number) {
+    return this.track(`monitor:${enabled}:${gain}`, async () => null)
+  }
+  setMasterGain(gain: number) {
+    return this.track(`master:${gain}`, async () => null)
+  }
   metronomeConfigs: MetronomeConfig[] = []
   /** true면 다음 setMetronome 응답을 releaseMetro()까지 늦춘다 */
   holdMetro = false
@@ -842,6 +848,33 @@ describe('PerformSession 피어/엔진 상태', () => {
     await start()
     await new Promise((r) => setTimeout(r, 0))
     expect(engine.calls).toEqual(['start:me', 'mute:false'])
+  })
+
+  it('모니터링·마스터 볼륨: 연주 전에는 기억만, 엔진이 뜨면 맞추고 연주 중 바꾸면 큐로 보낸다 (#308 M1)', async () => {
+    const { session, start, engine } = setup()
+    session.setMonitor(true, 1.5) // 0~1로 자른다
+    session.setMasterGain(0.4)
+    expect(engine.calls).toEqual([])
+    await start()
+    await flush()
+    session.setMasterGain(0)
+    session.setMonitor(false, 0.5)
+    await flush()
+    expect(engine.calls).toEqual(['start:me', 'monitor:true:1', 'master:0.4', 'master:0', 'monitor:false:0.5'])
+  })
+
+  it('멈춘 사이 바꾼 모니터링·마스터 볼륨은 다음 시작 때 엔진에 맞춘다 (#308 M1)', async () => {
+    const { session, start, engine } = setup()
+    session.setMonitor(true, 0.8)
+    session.setMasterGain(1)
+    await start()
+    await session.stop()
+    session.setMonitor(false, 0.8)
+    session.setMasterGain(0.2)
+    engine.calls.length = 0
+    await start()
+    await flush()
+    expect(engine.calls).toEqual(['start:me', 'monitor:false:0.8', 'master:0.2'])
   })
 
   it('연주 중이 아닐 때 받은 descriptor는 무시', () => {

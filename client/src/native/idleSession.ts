@@ -27,6 +27,8 @@ export type PerformSessionApi = Pick<
   | 'welcome'
   | 'setPeerGain'
   | 'setInputMuted'
+  | 'setMonitor'
+  | 'setMasterGain'
   | 'setHostMetronome'
   | 'setHostMetronomePlan'
   | 'pollStats'
@@ -133,6 +135,10 @@ export class IdlePerformSession implements PerformSessionApi {
   setInputMuted(muted: boolean): void {
     this.setState({ inputMuted: muted })
   }
+
+  setMonitor(): void {}
+
+  setMasterGain(): void {}
 
   async setHostMetronome(): Promise<boolean> {
     return false
