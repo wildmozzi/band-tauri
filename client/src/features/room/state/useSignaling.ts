@@ -54,8 +54,10 @@ export function useSignaling(handlers: SignalingHandlers, store: RoomSessionStor
   handlersRef.current = handlers
 
   useEffect(() => {
-    const url = getSignalingUrl()
-    if (import.meta.env.DEV) console.log('[WS] 서버', url)
+    // 주소는 연결할 수 있을 때만 읽는다('auto'면 window.location을 본다)
+    const canConnect = typeof window !== 'undefined' && typeof WebSocket !== 'undefined'
+    const url = canConnect ? getSignalingUrl() : ''
+    if (import.meta.env.DEV && canConnect) console.log('[WS] 서버', url)
     const client = createSignalingClient({
       createSocket: () => new WebSocket(url),
       getAccessToken,
@@ -71,7 +73,7 @@ export function useSignaling(handlers: SignalingHandlers, store: RoomSessionStor
     // 토큰 갱신/로그인 시 재인증. 서버는 토큰 만료 후 유예시간 안에 재인증이 없으면 4001로 끊는다.
     const auth = supabase?.auth.onAuthStateChange((event, session) =>
       client.authChanged(event, session?.user?.id ?? null, session?.access_token)).data.subscription
-    if (typeof window === 'undefined' || typeof WebSocket === 'undefined') {
+    if (!canConnect) {
       // 연결하지 않는다: 신원 변경은 onIdentityLost만 알리고, 재시작·신원 버리기는 아무것도 하지 않는다
       client.dispose()
       return () => auth?.unsubscribe()

@@ -222,4 +222,44 @@ describe('SignalingClient', () => {
     expect(FakeWebSocket.instances.length).toBe(1)
     expect(t.client.isOpen()).toBe(false)
   })
+
+  it('CONNECTING 중 dispose: 나중에 열리면 1000으로 닫고 이벤트·재연결이 더 없다 (StrictMode 이중 마운트)', async () => {
+    const t = setup()
+    t.client.start()
+    const ws = FakeWebSocket.last()
+    t.client.dispose()
+    const before = { statuses: [...t.statuses], events: [...t.events] }
+    ws.open()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(ws.closedWith).toBe(1000)
+    expect(ws.sent).toEqual([]) // auth도 보내지 않는다
+    expect(t.statuses).toEqual(before.statuses)
+    expect(t.events).toEqual(before.events)
+    expect(FakeWebSocket.instances.length).toBe(1)
+  })
+
+  it('수신 없음으로 버린 소켓의 늦은 onclose는 새 연결을 건드리지 않는다', async () => {
+    const t = setup()
+    t.client.start()
+    const old = await openAndAuth()
+    old.recv({ type: 'welcome', clientId: 'c1' })
+    old.recv({ type: 'auth-result', authenticated: true })
+    old.recv({ type: 'pong' })
+    FakeWebSocket.halfOpen = true
+    await vi.advanceTimersByTimeAsync(IDLE_PING_MS + PONG_TIMEOUT_MS)
+    expect(old.closedWith).toBe(4000)
+    FakeWebSocket.halfOpen = false
+    await vi.advanceTimersByTimeAsync(5000)
+    const next = await openAndAuth()
+    next.recv({ type: 'welcome', clientId: 'c1', resumed: true })
+    next.recv({ type: 'auth-result', authenticated: true, resumed: true })
+    const closedCount = t.events.filter((e) => e === 'closed').length
+    const statusCount = t.statuses.length
+    old.serverClose(1006) // 옛 소켓에 뒤늦게 닫힘이 온다 (핸들러는 이미 떼어 둠)
+    expect(t.events.filter((e) => e === 'closed').length).toBe(closedCount)
+    expect(t.statuses.length).toBe(statusCount)
+    expect(t.client.isOpen()).toBe(true)
+    await vi.advanceTimersByTimeAsync(IDLE_PING_MS - 1) // 재연결 예약도 없다(수신 없음 판정 전까지)
+    expect(FakeWebSocket.instances.length).toBe(2)
+  })
 })
