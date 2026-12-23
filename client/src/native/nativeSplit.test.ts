@@ -42,10 +42,10 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   backingLogic: ['native/backingSession.ts', 'native/backingConvert.ts', 'native/backingPrefs.ts', 'features/room/hooks/useBackingControls.ts', 'features/room/backingModel.ts', 'features/room/dev/previewBacking.ts'],
   backingMessages: ['native/backingSession.ts', 'native/backingLoader.ts', 'native/backingConvert.ts', 'features/room/backingApi.ts', 'features/room/hooks/useBackingControls.ts', 'features/room/hooks/useBackingPicker.ts', 'features/room/dev/previewBacking.ts'],
   backingApi: [],
-  // 테스트 모니터 리셋 문구·상한: AudioSettingsContext가 동적 import만 한다
+  // 테스트 모니터 리셋 문구·상한: 설정의 testMonitorController가 동적 import만 한다
   testMonitorReset: [],
   // 루프백 보정값 저장소: 지연 묶음(엔진 런타임·연주자 UI·오디오 설정 화면)만 쓴다. 첫 화면 코드(Navigation)는 이벤트 이름을
-  // audioSettingsEvents에서 받고, AudioSettingsContext는 동적 import한다
+  // audioSettingsEvents에서 받고, 설정의 testMonitorController는 동적 import한다
   loopbackOffsetStore: ['native/nativeRuntime.ts', 'features/room/hooks/useMetronomeControls.ts', 'features/room/components/desktop/MetronomeSection.tsx', 'features/settings/hooks/useLoopbackMeasure.ts'],
   // 내 클릭 설정 저장값(볼륨·소리, P2-31): 앱 전역 RoomProvider가 데스크톱 앱에서만 동적 import한다(PR #296 리뷰 M-1)
   metronomePrefs: [],

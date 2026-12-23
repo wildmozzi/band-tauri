@@ -38,7 +38,7 @@ const PERFORMER_UI_MARKERS: [chunk: RegExp, marker: string][] = [
   // 엔진 진단 줄 문구(engineDiagFormat — 송신 큐·릴레이, #250): engineDiagLines와 함께 지연 묶음에만
   [/^performerUi-.*\.js$/, '송신 큐 p99'],
   [/^performerUi-.*\.js$/, '토큰 만료'],
-  // 설정 화면 테스트 모니터의 드라이버 리셋 문구(testMonitorReset — AudioSettingsContext가 동적 import, #263 리뷰 M-1)
+  // 설정 화면 테스트 모니터의 드라이버 리셋 문구(testMonitorReset — 설정의 testMonitorController가 동적 import, #263 리뷰 M-1)
   [/^testMonitorReset-.*\.js$/, '테스트를 다시 시작했습니다'],
 ]
 
