@@ -719,4 +719,85 @@ mod tests {
         assert!(checked > total - 200);
         assert_eq!(prod.sh.late_frames.load(Ordering::Relaxed), 0);
     }
+
+    /// 렌더 결과를 고정한다(#309 M3 — `render_at`을 단계 함수로 나눌 때 출력이 한 샘플도 바뀌지 않았음을 본다).
+    /// 결정적 의사난수로 블록 넣기(제자리·빈 자리·늦음·옛 epoch)·epoch 바꾸기·`live_until`·콜백(길이·건너뛰기·"읽은 뒤 바뀐"
+    /// epoch)을 섞어 돌리고, 모든 출력 샘플의 비트·`wrote`·누적 계수를 FNV-1a로 묶는다. 값은 나누기 전 코드에서 얻었다.
+    /// 렌더 논리를 **일부러** 바꾸면 새 값으로 고치고 그 이유를 PR에 적는다.
+    #[test]
+    fn render_output_is_pinned_across_mixed_scenarios() {
+        struct Fnv(u64);
+        impl Fnv {
+            fn eat(&mut self, v: u64) {
+                for b in v.to_le_bytes() {
+                    self.0 = (self.0 ^ b as u64).wrapping_mul(0x100_0000_01b3);
+                }
+            }
+        }
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as u32
+        };
+        let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+        let (mut faded, mut late, mut under) = (0u64, 0u64, 0u64);
+        for scenario in 0..48 {
+            let (mut rt, mut prod) = backing_ring();
+            prod.sh.ramp_frames.store([1u32, 5, 37, 144][scenario % 4], Ordering::Relaxed);
+            let mut e = prod.next_epoch();
+            let mut before = e;
+            prod.set_live_until(u64::MAX);
+            let (mut first, mut wstart) = (0u64, 0u64);
+            let mut out = vec![0.0f32; 2 * 320];
+            for _ in 0..400 {
+                let r = rnd();
+                match r % 16 {
+                    0..=6 | 15 => {
+                        let frames = 1 + (r >> 4) as usize % 256;
+                        let start = match (r >> 12) % 8 {
+                            0 => wstart + 1 + (r >> 15) as u64 % 300,
+                            1 => wstart.saturating_sub(1 + (r >> 15) as u64 % 300),
+                            _ => wstart,
+                        };
+                        let ep = if r % 16 == 15 { e.wrapping_sub(1) } else { e };
+                        if prod.push_block(ep, start, &block(start, frames)) {
+                            wstart = start + frames as u64;
+                        }
+                    }
+                    7..=11 | 14 => {
+                        if r % 16 == 14 {
+                            first += (r >> 4) as u64 % 100;
+                        }
+                        let n = 1 + (r >> 8) as usize % 320;
+                        let o = &mut out[..n * 2];
+                        o.fill(9.0);
+                        let wrote = if (r >> 20) % 8 == 0 { rt.render_at(before, first, o) } else { rt.render(first, o) };
+                        h.eat(wrote as u64);
+                        for x in o.iter() {
+                            h.eat(x.to_bits() as u64);
+                        }
+                        let (u, l) = prod.counts();
+                        h.eat(u);
+                        h.eat(l);
+                        h.eat(prod.faded_frames());
+                        first += n as u64;
+                    }
+                    12 => {
+                        before = e;
+                        e = prod.next_epoch();
+                        wstart = first + (r >> 4) as u64 % 500;
+                        prod.set_live_until(u64::MAX);
+                    }
+                    _ => prod.set_live_until(if (r >> 4) % 2 == 0 { u64::MAX } else { first + (r >> 5) as u64 % 1000 }),
+                }
+            }
+            let (u, l) = prod.counts();
+            faded += prod.faded_frames();
+            late += l;
+            under += u;
+        }
+        // 시나리오가 모든 갈래(내림·늦음·언더런)를 실제로 지난다
+        assert!(faded > 0 && late > 0 && under > 0, "faded {faded} late {late} under {under}");
+        assert_eq!(h.0, 0x1c3d_0759_66e7_b4b0, "렌더 출력 지문(faded {faded} late {late} under {under})");
+    }
 }
