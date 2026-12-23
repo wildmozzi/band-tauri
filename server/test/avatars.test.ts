@@ -31,7 +31,7 @@ function fakeMeta() {
 }
 
 async function listen(storage: StorageAdapter | null, meta: ProfilePhotoMetadata | null): Promise<{ server: Server; url: string }> {
-  const server = createApp({ verifyToken: testVerifier, avatarStorage: storage, profilePhotoMetadata: meta, imageStorage: null, rateLimits: false }).listen(0)
+  const server = createApp({ supabase: null, verifyToken: testVerifier, avatarStorage: storage, profilePhotoMetadata: meta, imageStorage: null, rateLimits: false }).listen(0)
   await new Promise(r => server.once('listening', r))
   return { server, url: `http://127.0.0.1:${(server.address() as { port: number }).port}` }
 }

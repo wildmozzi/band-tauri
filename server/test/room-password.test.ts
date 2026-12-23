@@ -406,7 +406,7 @@ describe('room routes', () => {
 
   before(async () => {
     const { createApp } = await import('../src/app')
-    server = createApp({ verifyToken: testVerifier, roomService: createRoomService(repo) }).listen(0)
+    server = createApp({ supabase: null, verifyToken: testVerifier, roomService: createRoomService(repo) }).listen(0)
     await new Promise(r => server.once('listening', r))
     url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   })
@@ -485,7 +485,7 @@ describe('room routes', () => {
 
   it('returns 503 when no backend is configured', async () => {
     const { createApp } = await import('../src/app')
-    const s = createApp({ verifyToken: testVerifier, roomService: createRoomService(null) }).listen(0)
+    const s = createApp({ supabase: null, verifyToken: testVerifier, roomService: createRoomService(null) }).listen(0)
     await new Promise(r => s.once('listening', r))
     try {
       const r = await fetch(`http://127.0.0.1:${(s.address() as { port: number }).port}/api/rooms`, {

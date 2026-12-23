@@ -12,7 +12,7 @@ const servers: Server[] = []
 after(() => { for (const s of servers) s.close() })
 
 async function listen(verifyToken: (t: string) => Promise<string | null>) {
-  const server = createApp({ verifyToken, rateLimits: false }).listen(0)
+  const server = createApp({ supabase: null, verifyToken, rateLimits: false }).listen(0)
   servers.push(server)
   await new Promise(r => server.once('listening', r))
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`

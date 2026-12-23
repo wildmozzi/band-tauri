@@ -18,7 +18,7 @@ import { startFakeS3, type FakeS3 } from './fakes/fakeS3Server'
 const UID = '11111111-2222-3333-4444-555555555555'
 
 async function listen(storage: StorageAdapter | null): Promise<{ server: Server; url: string }> {
-  const server = createApp({ verifyToken: testVerifier, imageStorage: storage, rateLimits: false }).listen(0)
+  const server = createApp({ supabase: null, verifyToken: testVerifier, imageStorage: storage, rateLimits: false }).listen(0)
   await new Promise(r => server.once('listening', r))
   return { server, url: `http://127.0.0.1:${(server.address() as { port: number }).port}` }
 }

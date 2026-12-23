@@ -423,7 +423,7 @@ for (const shape of ['007 only (015 not applied yet)', '015 applied'] as const) 
       const subscriptionService = new SubscriptionService(createSupabaseSubscriptionRepository(pgliteSupabase(db)), okGateway(), { retryDelaysMs: [] })
       const paymentOrderService = new PaymentOrderService(new MemoryPaymentOrderRepository(), subscriptionService)
       const { createApp } = await import('../src/app')
-      server = createApp({ verifyToken: testVerifier, subscriptionService, paymentOrderService, rateLimits: false }).listen(0)
+      server = createApp({ supabase: null, verifyToken: testVerifier, subscriptionService, paymentOrderService, rateLimits: false }).listen(0)
       await new Promise(r => server.once('listening', r))
       url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
     })

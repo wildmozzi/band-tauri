@@ -37,7 +37,7 @@ async function listen(server: Server): Promise<string> {
 }
 
 async function startApp(opsEnv: Record<string, string | undefined>, activity?: () => ActivityCounts | null) {
-  const app = createApp({ rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null, opsEnv, activity })
+  const app = createApp({ supabase: null, rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null, opsEnv, activity })
   return `http://${await listen(createServer(app))}`
 }
 
@@ -97,7 +97,7 @@ describe('GET /api/ops/activity — 운영자 토큰', () => {
 
 describe('실제 WS 서버 집계', () => {
   it('방장(연주자)·관람자 수, 방 id·사용자 정보 없음, 나가면 0', async () => {
-    const app = createApp({ rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null, opsEnv: { OPS_TOKEN: TOKEN } })
+    const app = createApp({ supabase: null, rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null, opsEnv: { OPS_TOKEN: TOKEN } })
     const server = createServer(app)
     const wss = initializeWebSocket(server, null, {
       env: { NODE_ENV: 'test' },

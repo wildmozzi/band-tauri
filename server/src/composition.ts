@@ -91,12 +91,17 @@ export interface AppServices {
 /**
  * 운영 기본 서비스를 만든다. overrides에 값이 있는(undefined가 아닌) 항목은 그것을 쓰고 만들지 않는다 —
  * null도 "없음"으로 그대로 쓴다. 주문 서비스는 (넘겨받았든 만들었든) 같은 구독 서비스를 쓴다.
+ * supabase는 기본값이 없다: 운영은 index.ts처럼 createSupabaseAdmin(config.supabase)의 결과를 넘기고,
+ * Supabase 없이 돌리려면(테스트) null을 직접 넘긴다. 빠뜨리면(undefined) 조용히 "백엔드 없음"이 되지 않게 바로 던진다.
  */
 export function createServices(
-  overrides: Partial<AppServices> = {},
-  supabase: SupabaseClient | null = null,
+  overrides: Partial<AppServices>,
+  supabase: SupabaseClient | null,
   config?: ServerConfig,
 ): AppServices {
+  if (supabase === undefined) {
+    throw new Error('createServices: supabase is required (pass createSupabaseAdmin(...) in production, or null for no backend)')
+  }
   // env는 만들어야 할 항목이 있을 때만, 한 번 읽는다(index.ts는 시작할 때 읽은 것을 넘긴다)
   const cfg = (): ServerConfig => (config ??= readServerConfig())
   const pick = <K extends keyof AppServices>(key: K, build: () => AppServices[K]): AppServices[K] => {

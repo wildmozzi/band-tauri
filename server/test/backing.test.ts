@@ -9,7 +9,7 @@
  */
 import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { connect as netConnect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -45,11 +45,13 @@ const ENV = 'test-env'
 const servers: Server[] = []
 const wsServers: WebSocketServer[] = []
 const clients: TestClient[] = []
+const tempDirs: string[] = []
 
 after(() => {
   for (const c of clients) c.ws.terminate()
   for (const w of wsServers) w.close()
   for (const s of servers) s.close()
+  for (const d of tempDirs) rmSync(d, { recursive: true, force: true })
 })
 
 const SEP_OWN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -82,6 +84,8 @@ interface Rig {
   rows: Map<string, StemSeparationRow>
   service: ReturnType<typeof createBackingTrackService>
   clock: { now: number }
+  /** 이 앱의 올리기 임시 폴더(rig마다 따로 — 테스트 파일이 병렬로 돌아도 섞이지 않는다) */
+  tempDir: string
 }
 
 /** 앱 + WS 서버 하나. `storage: null`이면 room-tracks 저장소가 없는 서버 */
@@ -101,7 +105,13 @@ async function rig(opts: { storage?: null; app?: Partial<AppOptions>; bootId?: s
     maxConcurrentUploads: opts.maxConcurrentUploads,
     now: () => clock.now,
   })
-  const app = createApp({ verifyToken: testVerifier, rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null, backingTracks: service, ...opts.app })
+  const tempDir = mkdtempSync(join(tmpdir(), 'band-backing-test-'))
+  tempDirs.push(tempDir)
+  const app = createApp({
+    supabase: null,
+    verifyToken: testVerifier, rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null, backingTracks: service, ...opts.app,
+    backingTrackLimits: { tempDir, ...opts.app?.backingTrackLimits },
+  })
   const server = createServer(app)
   wss = initializeWebSocket(server, null, {
     env: { NODE_ENV: 'test' },
@@ -134,7 +144,7 @@ async function rig(opts: { storage?: null; app?: Partial<AppOptions>; bootId?: s
   put({ ...leg, vocals_url: LEGACY_URL(leg.storage_folder, 'vocals'), drums_url: LEGACY_URL(leg.storage_folder, 'drums') }, OK2, ['vocals', 'drums'], legacy)
   rows.set(SEP_MISSING, row(SEP_MISSING, 'alice'))
 
-  return { http: `http://127.0.0.1:${port}`, ws: `ws://127.0.0.1:${port}`, gate: wsBacking(wss)!, tracks, stems, legacy, rows, service, clock }
+  return { http: `http://127.0.0.1:${port}`, ws: `ws://127.0.0.1:${port}`, gate: wsBacking(wss)!, tracks, stems, legacy, rows, service, clock, tempDir }
 }
 
 const desc = (seed: number) => ({ ssrc: seed, key: engineKey(seed), candidates: [] })
@@ -336,8 +346,7 @@ describe('backing track — upload (POST /api/rooms/:roomId/backing-track/upload
     assert.ok(!r.tracks.calls.some(c => c.op === 'put'), '검사에서 떨어지면 저장소에 쓰지 않는다')
     assert.equal((await upload(r, 'alice', ROOM, fixture(OK))).status, 201)
     await sleep(1200)
-    const dir = join(tmpdir(), 'band-backing-uploads')
-    assert.deepEqual(existsSync(dir) ? readdirSync(dir) : [], [], '임시 파일이 남지 않는다')
+    assert.deepEqual(existsSync(r.tempDir) ? readdirSync(r.tempDir) : [], [], '임시 파일이 남지 않는다')
   })
 
   /** 본문을 다 보내지 않는 raw 요청. 서버가 끊을 때까지 기다린다(시험 쪽은 스스로 닫지 않는다). 소켓 오류(RST)는 실패가 아니다 */
@@ -545,7 +554,7 @@ describe('backing track — upload (POST /api/rooms/:roomId/backing-track/upload
   })
 
   it('an app without the service answers 503 on all three routes', async () => {
-    const app = createApp({ verifyToken: testVerifier, rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null })
+    const app = createApp({ supabase: null, verifyToken: testVerifier, rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null })
     const server = createServer(app)
     await new Promise<void>(res => server.listen(0, '127.0.0.1', () => res()))
     servers.push(server)

@@ -21,7 +21,7 @@ before(async () => {
   }
   const subscriptionService = new SubscriptionService(createUnavailableSubscriptionRepository('test'), gateway)
   const { createApp } = await import('../src/app')
-  server = createApp({ verifyToken: testVerifier, subscriptionService }).listen(0)
+  server = createApp({ supabase: null, verifyToken: testVerifier, subscriptionService }).listen(0)
   await new Promise(r => server.once('listening', r))
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
 })

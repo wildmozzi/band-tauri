@@ -106,6 +106,7 @@ describe('routes: upload-url quota + complete + resolve', () => {
   let url = ''
   before(async () => {
     server = createApp({
+      supabase: null,
       verifyToken: testVerifier,
       imageStorage: m.adapter,
       legacyImageStorage: legacy.adapter,

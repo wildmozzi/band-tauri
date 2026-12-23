@@ -33,7 +33,7 @@ before(async () => {
   // 앱과 같은 Uploads 객체(소유자 기록 캐시 공유)를 테스트도 쓴다
   uploads = createUploads(readUploadsConfig())
   const { createApp } = await import('../src/app')
-  server = createApp({ verifyToken: testVerifier, uploads }).listen(0)
+  server = createApp({ supabase: null, verifyToken: testVerifier, uploads }).listen(0)
   await new Promise(r => server.once('listening', r))
   const addr = server.address() as { port: number }
   url = `http://127.0.0.1:${addr.port}`

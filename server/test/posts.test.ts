@@ -56,7 +56,7 @@ function memoryPosts() {
 }
 
 async function listen(opts: { images: StorageAdapter | null; posts: PostRepository | null }) {
-  const server = createApp({ verifyToken: testVerifier, imageStorage: opts.images, postRepository: opts.posts, rateLimits: false }).listen(0)
+  const server = createApp({ supabase: null, verifyToken: testVerifier, imageStorage: opts.images, postRepository: opts.posts, rateLimits: false }).listen(0)
   await new Promise(r => server.once('listening', r))
   return { server, url: `http://127.0.0.1:${(server.address() as { port: number }).port}` }
 }
@@ -280,6 +280,7 @@ describe('per-user post write limits (P3-10g, PR #25 L4)', () => {
   const posts = memoryPosts()
   before(async () => {
     server = createApp({
+      supabase: null,
       verifyToken: testVerifier,
       imageStorage: null, postRepository: posts.repo, rateLimits: false,
       postUserLimits: { createPerMinute: 2, createPerDay: 3, editPerMinute: 2 },
