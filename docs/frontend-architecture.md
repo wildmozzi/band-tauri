@@ -119,7 +119,7 @@ client/src/
 | 기기 저장 선호 | 작은 저장소 함수(주입 가능한 storage) | 그 값을 쓰는 기능/계층 | 메트로놈 볼륨, 루프백 보정값, 방 비밀번호 기억 |
 
 실시간 세션 상태 규칙:
-1. **로직은 React 밖에.** 상태기계·재시도·직렬화는 순수 함수나 클래스로 두고 단위 테스트한다(`sessionLogic`, `performSession`, `relayLogic`, `restartLogic`, `performRequestState`, `roomAccess`, `joinLifecycle`). 훅은 그 결과를 React 상태로 옮기기만 한다.
+1. **로직은 React 밖에.** 상태기계·재시도·직렬화는 순수 함수나 클래스로 두고 단위 테스트한다(`sessionLogic`, `performSession`, `relayLogic`, `restartLogic`, `performRequestState`, `roomAccess`, `joinLifecycle`, `signalingClient`). 훅은 그 결과를 React 상태로 옮기기만 한다.
 2. **선택 구독.** 엔진 통계(500ms)·레벨 미터(수십 ms)·녹음 시간(1s)처럼 자주 바뀌는 값을 입장 상태·채팅과 한 객체(컨텍스트)로 내보내면 미니 플레이어·업데이트 알림까지 매 틱 다시 그린다. 상태는 외부 스토어에 두고 컴포넌트는 필요한 조각만 `useSyncExternalStore`로 구독한다(4절). 컨텍스트에는 바뀌지 않는 것(스토어·명령 객체)만 둔다.
 3. **명령은 안정 참조.** `joinRoom`·`sendChatMessage` 같은 함수는 `useCallback`/ref로 고정해 소비자의 effect·memo가 쓸데없이 다시 돌지 않게 한다.
 4. **신원은 서버가 붙인 값만.** 시그널링 메시지의 `from`/`oderId`는 서버가 붙인 값만 쓰고, 다른 클라이언트가 보낸 `isHost`/`userId`를 권한 근거로 쓰지 않는다(CLAUDE.md 서버 규칙의 클라이언트 쪽 짝).
@@ -173,6 +173,7 @@ client/src/
 | `state/signalReducer.ts` | `reduceRoomSignal(state, msg, ctx) → { patch, effects }` 순수 함수. 상태 변경과 부수효과 기술(엔진 세션 호출·관람 수신 닫기·방송 응답·재시도 예약 등)을 돌려준다. React·WS 없이 단위 테스트 |
 | `state/RoomProvider.tsx` | 디스패처·조립자. 시그널링 WS·엔진 세션·브라우저 미디어 훅을 소유하고, 메시지 → 리듀서 → `store.update` + effects 실행. 명령(입장·퇴장·요청 등)은 한 번 만든 안정 객체 하나로 컨텍스트에 둔다(값이 바뀌지 않으므로 리렌더를 퍼뜨리지 않는다) |
 | `state/usePerformWiring.ts`·`useBroadcastWiring.ts`·`useMixerWiring.ts` | Provider 전용 배선 훅(#308 M2). 로직은 만들지 않고 Provider의 effect를 기능별로 옮겨 둔 것: 연주 세션 → 스토어 미러·설정 화면 테스트 막기·끝난 요청 상태 비우기 / 방송 담당 시작·정지·관람자 맞추기·주기 재시도 / 피어 볼륨·마스터·모니터를 세션에 알림·클릭 저장값 복원. Provider는 스토어에서 고른 값을 넘겨 부르기만 한다. 새 배선(음원 등)도 같은 모양으로 Provider 밖 훅에 둔다 |
+| `state/signalingClient.ts` | `SignalingClient`(`createSignalingClient`) — React 없는 WebSocket 클라이언트(#308 M3). 연결·인증 대기 큐·구 서버 fallback·생존 확인(ping/pong)·재연결 예산 타이머·세션/익명 재개·신원 변경 시 연결 버리기를 갖는다. 소켓 생성 함수·시계를 주입받고(시험은 `shared/test/fakeWebSocket`), 화면에 보일 값(연결 상태·clientId·인증 판정)은 콜백으로 알린다. `JoinLifecycle`과 같은 이유로 클래스가 아니라 클로저다. `useSignaling`은 만들고 해제하며 supabase 인증 변화·pagehide를 넘기고 값을 스토어에 미러만 한다. `SignalingHandlers` 모양은 이 파일에 있고 `useSignaling`이 다시 내보낸다 |
 | `state/joinLifecycle.ts` | `JoinLifecycle`(`createJoinLifecycle`) — React 없는 컨트롤러. 입장·재입장·재연결의 상태(화면이 모르는 것)와 명령·연결 이벤트 처리. 아래 "입장·재연결" |
 | `state/useRoomSelector.ts` | `useSyncExternalStore`(React 18 내장, 의존 추가 없음) + 얕은 비교. 선택 결과가 그대로면 그 컴포넌트는 다시 그리지 않는다 |
 | `state/roomHooks.ts` | 아래 얇은 선택자 훅들 |
@@ -195,7 +196,7 @@ client/src/
 
 `useRoom()`(전부 한 객체)은 없앤다 — 다시 생기면 전체 리렌더가 돌아온다.
 
-미디어 훅(`useViewerAudio`·`useWebAudioMixer`·`useRecording`)과 `useSignaling`은 브라우저 객체(RTCPeerConnection·AudioContext·MediaRecorder·WebSocket)를 ref로 갖고, 화면에 보일 값만 스토어 슬라이스에 쓴다. 테스트: `signalReducer.test.ts`(메시지별 상태 변경·효과·처리 순서), `joinLifecycle.test.ts`(입장·재입장·재연결·다시 입장·방 사라짐 확인의 이벤트 순서), `roomSessionStore.test.ts`(바뀐 슬라이스만 교체·파생 값 참조 유지), `RoomProvider.test.tsx`(엔진 통계·채팅이 바뀔 때 그 조각을 구독한 컴포넌트만 다시 그리는지, 입장 중 앱 업데이트 보류).
+미디어 훅(`useViewerAudio`·`useWebAudioMixer`·`useRecording`)과 `useSignaling`은 브라우저 객체(RTCPeerConnection·AudioContext·MediaRecorder·WebSocket)를 ref로 갖고, 화면에 보일 값만 스토어 슬라이스에 쓴다. 테스트: `signalReducer.test.ts`(메시지별 상태 변경·효과·처리 순서), `joinLifecycle.test.ts`(입장·재입장·재연결·다시 입장·방 사라짐 확인의 이벤트 순서), `roomSessionStore.test.ts`(바뀐 슬라이스만 교체·파생 값 참조 유지), `signalingClient.test.ts`(인증 대기 큐·fallback·연결 시간 초과·재개·생존 확인·replaced/gave-up·익명 재개·신원 변경 — React 없이 가짜 WebSocket·가짜 타이머), `RoomProvider.test.tsx`(엔진 통계·채팅이 바뀔 때 그 조각을 구독한 컴포넌트만 다시 그리는지, 입장 중 앱 업데이트 보류).
 
 ### 입장·재연결: `JoinLifecycle` (#308 H3)
 
@@ -205,7 +206,7 @@ client/src/
 - **들어오는 것**: 명령 6개(`join`·`submitPassword`·`retryJoin`·`leave`·`confirmGone`·`reenter` — `RoomActions`의 같은 이름 명령이 그대로 넘긴다), 연결 이벤트 3개(`ready(id, resumed)`·`closed()`·`gaveUp()` — `useSignaling` 핸들러가 바로 부른다. `SignalingHandlers` 모양은 그대로), 방 메시지 쪽 셋: `handleGoneCheckReply(p)`(사라짐 확인의 답이면 여기서 끝), `signalContext(p)`(리듀서에 넘길 재입장 문맥), `runEffect(e)`(리듀서 효과 중 입장 쪽 5개 — 비밀번호 사본·재입장 대기·자동 재시도 — 를 실행하고 true, 나머지는 false라 Provider가 실행한다). 메시지 분배 순서는 Provider에 남는다.
 - **나가는 것**: host(`JoinLifecycleHost`)로만 — 시그널링 통로(`send`·`isOpen`·`restartSignaling`), 조회(`userId`·`canResume`·`wasBroadcaster`·`hasViewer`), 시키기(`session()`의 수명 메서드, `stopBroadcast`·`closeViewers`·`resetRoomMedia`). 엔진·방송·관람 수신·웹 믹서의 객체를 직접 잡지 않고 Provider·React를 import하지 않는다.
 - **판단은 순수 함수 그대로**: 끊긴 동안 유지할지 `viewerHold`, 사라짐 확인의 답 `reduceGoneCheckReply`, 입장 오류·room-state의 상태 변경 `reduceRoomSignal`, 다시 입장 가능 여부 `canReenter`. 이 모듈은 그것들을 순서대로 부르고 상태를 든다.
-- **연결 수명은 `useSignaling`의 것**이다(재연결 예산·백오프·ping·세션 재개 요청). `JoinLifecycle`은 그 결과 이벤트만 받는다.
+- **연결 수명은 `useSignaling`(실제로는 그 안의 `SignalingClient`)의 것**이다(재연결 예산·백오프·ping·세션 재개 요청). `JoinLifecycle`은 그 결과 이벤트만 받는다.
 - **시험**: `joinLifecycle.test.ts`가 진짜 스토어 + 가짜 host로 시나리오마다 이벤트 순서를 고정한다(React·WebSocket·`act` 없음). 재연결 버그는 여기에 시험을 먼저 더한다. `reconnect.test.tsx`(실제 `useSignaling` + Provider + 가짜 WebSocket)는 배선과 연결 수명을 보는 통합 시험으로 그대로 둔다 — 지우지 않는다.
 
 ## 5. 기능 폴더 안 규칙
