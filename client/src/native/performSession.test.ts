@@ -877,6 +877,42 @@ describe('PerformSession 피어/엔진 상태', () => {
     expect(engine.calls).toEqual(['start:me', 'monitor:false:0.8', 'master:0.2'])
   })
 
+  it('시작하는 동안(starting) 바꾼 모니터링·마스터 볼륨은 엔진이 뜰 때 마지막 값으로 맞춘다 (#308 M1 리뷰 L1)', async () => {
+    const { session, start, engine } = setup()
+    session.setMonitor(false, 1)
+    session.setMasterGain(1)
+    engine.holdStart = true
+    const p = start()
+    await flush()
+    expect(session.getState().phase).toBe('starting')
+    session.setMonitor(true, 0.7)
+    session.setMasterGain(0.5)
+    session.setMasterGain(0)
+    engine.finishStart()
+    expect(await p).toBe(true)
+    await flush()
+    expect(engine.calls).toEqual(['start:me', 'monitor:true:0.7', 'master:0'])
+  })
+
+  it('엔진 재시작(restart — ssrc-conflict) 뒤 모니터링·마스터 볼륨을 다시 맞추고, 재시작 중 바꾼 값을 쓴다 (#308 M1 리뷰 L1)', async () => {
+    const { session, start, engine } = setup()
+    session.setMonitor(true, 0.8)
+    session.setMasterGain(0.6)
+    await start()
+    await flush()
+    engine.calls.length = 0
+    engine.holdStart = true
+    session.handleSignal({ type: 'error', code: 'ssrc-conflict', message: 'x' })
+    for (let i = 0; i < 5; i++) await flush()
+    expect(session.getState().phase).toBe('restarting')
+    session.setMasterGain(0.3) // 재시작 중: 기억만
+    expect(engine.calls).toEqual(['stop', 'start:me'])
+    engine.finishStart()
+    for (let i = 0; i < 5; i++) await flush()
+    expect(session.getState().phase).toBe('running')
+    expect(engine.calls).toEqual(['stop', 'start:me', 'monitor:true:0.8', 'master:0.3'])
+  })
+
   it('연주 중이 아닐 때 받은 descriptor는 무시', () => {
     const { session, engine } = setup()
     session.handleSignal({ type: 'native-descriptor', from: 'B', descriptor: desc(5) })
