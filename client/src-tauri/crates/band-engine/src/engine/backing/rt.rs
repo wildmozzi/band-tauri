@@ -169,152 +169,138 @@ impl BackingRt {
     }
 
     /// RT: `render`의 본문. `epoch` = 이 콜백이 처음 읽은 현재 epoch(시험이 "읽은 뒤 바뀐" 경우를 만들 수 있게 나눴다).
+    /// 단계(#309 M3): ① epoch가 바뀌었으면 옛 epoch 소리를 램프로 내린다(`fade_old_epoch`, 콜백을 넘어 이어질 수 있다) →
+    /// ② 지금 epoch의 블록을 제 프레임에 낸다(`play_epoch`, ①이 내림 도중 꺼낸 머리를 먼저 본다) →
+    /// ③ 링이 빈 자리를 언더런으로 센다(`count_underrun`).
     #[inline]
-    fn render_at(&mut self, mut epoch: u32, first: u64, out: &mut [f32]) -> bool {
-        let n = out.len() / 2;
+    fn render_at(&mut self, epoch: u32, first: u64, out: &mut [f32]) -> bool {
         out.fill(0.0);
-        let ramp_frames = self.sh.ramp_frames.load(Ordering::Relaxed).max(1);
-        let step = 1.0 / ramp_frames as f32;
-        let mut pos = 0usize;
-        let mut wrote = false;
-        // 내림 도중 꺼낸, 옛 epoch가 아닌 머리(아래 본 루프가 먼저 본다).
-        let mut carry: Option<BlockHead> = None;
-        if epoch != self.epoch {
-            // 계획이 바뀌었다(정지·이동·곡 교체): 옛 epoch의 이어지는 샘플로 램프를 0까지 내린 뒤 나머지를 버린다.
-            // 내림은 콜백·블록 경계를 넘어 이어진다(`fading`). 내던 소리가 이 콜백으로 이어지지 않으면 내릴 것이 없다.
-            if !self.fading {
-                self.fading = true;
-                if !(self.started && self.next == first) {
-                    self.ramp = 0.0;
-                }
-            }
-            let mut faded = 0u64;
-            while self.ramp > 0.0 && pos < n {
-                let mut b = match self.cur {
-                    Some(b) => {
-                        self.cur = None;
-                        b
-                    }
-                    None => match self.head.try_pop() {
-                        Some(h) if h.epoch == self.epoch => h,
-                        Some(h) => {
-                            // 옛 블록이 떨어졌다
-                            carry = Some(h);
-                            self.ramp = 0.0;
-                            break;
-                        }
-                        None => {
-                            self.ramp = 0.0;
-                            break;
-                        }
-                    },
-                };
-                if b.start != first + pos as u64 {
-                    // 이어지지 않는다(늦음·빈 자리): 여기서 끊는다
-                    self.samples.skip(b.frames as usize * 2);
-                    self.ramp = 0.0;
-                    break;
-                }
-                // 램프가 0에 닿기까지 남은 프레임(올림)
-                let left = ((self.ramp * ramp_frames as f32) as usize).max(1);
-                let want = (b.frames as usize).min(n - pos).min(left);
-                // `pos + want <= n`, `n * 2 <= out.len()`라 늘 있다. 없으면(계산 실수) 머리를 되돌리고 이 콜백을 끝낸다 — RT에서 panic하지 않는다(#309 M2).
-                let Some(dst) = out.get_mut(pos * 2..(pos + want) * 2) else {
-                    self.cur = Some(b);
-                    break;
-                };
-                let take = self.samples.pop_slice(dst) / 2;
-                if let Some(got) = dst.get_mut(..take * 2) {
-                    for f in got.as_chunks_mut::<2>().0 {
-                        self.ramp -= step;
-                        // 부동소수 찌꺼기: 반 걸음보다 작으면 다 내린 것이다(마지막 걸음은 정확히 0)
-                        if self.ramp < step * 0.5 {
-                            self.ramp = 0.0;
-                        }
-                        f[0] *= self.ramp;
-                        f[1] *= self.ramp;
-                    }
-                }
-                b.start += take as u64;
-                b.frames -= take as u32;
-                pos += take;
-                faded += take as u64;
-                wrote |= take > 0;
-                if take < want {
-                    // 규약 위반(머리가 말한 샘플이 없다): 끊는다
-                    self.ramp = 0.0;
-                }
-                if b.frames > 0 {
-                    self.cur = Some(b);
-                }
-            }
-            if faded > 0 {
-                self.sh.faded_frames.fetch_add(faded, Ordering::Relaxed);
-            }
-            self.next = first + pos as u64;
-            if self.ramp > 0.0 {
+        let ramp_frames = self.sh.ramp_frames.load(Ordering::Relaxed).max(1) as usize;
+        let mut p = Pass { first, n: out.len() / 2, ramp_frames, step: 1.0 / ramp_frames as f32, pos: 0, wrote: false };
+        let carry = if epoch != self.epoch {
+            match self.fade_old_epoch(epoch, out, &mut p) {
                 // 콜백이 먼저 끝났다: 다음 콜백에서 이어 내린다(옛 epoch를 그대로 따른다)
-                return wrote;
+                Faded::Ongoing => return p.wrote,
+                Faded::Done { carry } => carry,
             }
-            // 다 내렸다(또는 내릴 것이 없다): 내던 블록의 나머지를 버리고 새 epoch로 넘어간다
-            if let Some(b) = self.cur {
-                self.cur = None;
-                self.samples.skip(b.frames as usize * 2);
+        } else {
+            None
+        };
+        self.play_epoch(epoch, carry, out, &mut p);
+        self.count_underrun(&p);
+        p.wrote
+    }
+
+    /// RT 단계 ①: 계획이 바뀌었다(정지·이동·곡 교체) — 옛 epoch의 이어지는 샘플로 램프를 0까지 내린 뒤 나머지를 버린다.
+    /// 내림은 콜백·블록 경계를 넘어 이어진다(`fading`). 내던 소리가 이 콜백으로 이어지지 않으면 내릴 것이 없다.
+    /// 돌려주는 값 = 아직 내리는 중(`Ongoing` — 이 콜백은 여기서 끝난다)인지, 다 내려 새 epoch(`epoch`)로 넘어갔는지(`Done`).
+    #[inline]
+    fn fade_old_epoch(&mut self, epoch: u32, out: &mut [f32], p: &mut Pass) -> Faded {
+        // 내림 도중 꺼낸, 옛 epoch가 아닌 머리(`play_epoch`가 먼저 본다).
+        let mut carry: Option<BlockHead> = None;
+        if !self.fading {
+            self.fading = true;
+            if !(self.started && self.next == p.first) {
+                self.ramp = 0.0;
             }
-            self.fading = false;
-            self.epoch = epoch;
-            self.started = false;
         }
-        // 옛 epoch 블록은 이번 콜백에서 전부 버린다(상한 = 머리 링 칸 수 + 이번에 낼 블록 수)
-        let mut budget = HEAD_CAPACITY + n;
-        while pos < n {
+        let mut faded = 0u64;
+        while self.ramp > 0.0 && p.pos < p.n {
             let mut b = match self.cur {
                 Some(b) => {
                     self.cur = None;
                     b
                 }
-                None => {
-                    if budget == 0 {
+                None => match self.head.try_pop() {
+                    Some(h) if h.epoch == self.epoch => h,
+                    Some(h) => {
+                        // 옛 블록이 떨어졌다
+                        carry = Some(h);
+                        self.ramp = 0.0;
                         break;
                     }
-                    budget -= 1;
-                    let popped = match carry {
-                        Some(h) => {
-                            carry = None;
-                            Some(h)
-                        }
-                        None => self.head.try_pop(),
-                    };
-                    match popped {
-                        Some(h) if h.epoch == epoch => h,
-                        Some(h) => {
-                            // 읽어 둔 epoch와 다르다. 콜백이 epoch를 읽은 뒤 스레드가 새 epoch를 열고 넣은 블록일 수 있다 —
-                            // 원자값을 다시 읽어 그 값과 같으면 버리지 않고 새 epoch로 넘어간다(#300 리뷰 L1).
-                            let now = self.sh.epoch.load(Ordering::Acquire);
-                            if h.epoch == now && now != epoch {
-                                epoch = now;
-                                self.epoch = now;
-                                self.started = false;
-                                self.ramp = 0.0;
-                                h
-                            } else {
-                                self.samples.skip(h.frames as usize * 2);
-                                continue;
-                            }
-                        }
-                        None => break,
+                    None => {
+                        self.ramp = 0.0;
+                        break;
                     }
-                }
+                },
             };
-            let at = first + pos as u64;
+            if b.start != p.first + p.pos as u64 {
+                // 이어지지 않는다(늦음·빈 자리): 여기서 끊는다
+                self.samples.skip(b.frames as usize * 2);
+                self.ramp = 0.0;
+                break;
+            }
+            // 램프가 0에 닿기까지 남은 프레임(올림)
+            let left = ((self.ramp * p.ramp_frames as f32) as usize).max(1);
+            let want = (b.frames as usize).min(p.n - p.pos).min(left);
+            // `pos + want <= n`, `n * 2 <= out.len()`라 늘 있다. 없으면(계산 실수) 머리를 되돌리고 이 콜백을 끝낸다 — RT에서 panic하지 않는다(#309 M2).
+            let Some(dst) = out.get_mut(p.pos * 2..(p.pos + want) * 2) else {
+                self.cur = Some(b);
+                break;
+            };
+            let take = self.samples.pop_slice(dst) / 2;
+            if let Some(got) = dst.get_mut(..take * 2) {
+                self.ramp_down(got, p.step);
+            }
+            b.start += take as u64;
+            b.frames -= take as u32;
+            p.pos += take;
+            faded += take as u64;
+            p.wrote |= take > 0;
+            if take < want {
+                // 규약 위반(머리가 말한 샘플이 없다): 끊는다
+                self.ramp = 0.0;
+            }
+            if b.frames > 0 {
+                self.cur = Some(b);
+            }
+        }
+        if faded > 0 {
+            self.sh.faded_frames.fetch_add(faded, Ordering::Relaxed);
+        }
+        self.next = p.first + p.pos as u64;
+        if self.ramp > 0.0 {
+            return Faded::Ongoing;
+        }
+        // 다 내렸다(또는 내릴 것이 없다): 내던 블록의 나머지를 버리고 새 epoch로 넘어간다
+        if let Some(b) = self.cur {
+            self.cur = None;
+            self.samples.skip(b.frames as usize * 2);
+        }
+        self.fading = false;
+        self.epoch = epoch;
+        self.started = false;
+        Faded::Done { carry }
+    }
+
+    /// RT 단계 ②: 지금 epoch의 블록을 제 장치 프레임에 낸다 — 아직 멀면 두고, 이미 지났으면 지난 만큼 버리고(`late_frames`) 남은 부분을 낸다.
+    /// `carry`(①이 내림 도중 꺼낸 머리)는 첫 `next_block`이 반드시 가져간다 — ①은 `pos < n`이고 내는 블록(`cur`)이 없을 때만 그것을
+    /// 꺼내고, 그 뒤 `pos`는 그대로라 이 루프가 적어도 한 번 돌고 `budget`도 0이 아니다(#334 리뷰: 남은 머리를 따로 정리할 일이 없다).
+    #[inline]
+    fn play_epoch(&mut self, mut epoch: u32, mut carry: Option<BlockHead>, out: &mut [f32], p: &mut Pass) {
+        // 옛 epoch 블록은 이번 콜백에서 전부 버린다(상한 = 머리 링 칸 수 + 이번에 낼 블록 수)
+        let mut budget = HEAD_CAPACITY + p.n;
+        while p.pos < p.n {
+            let mut b = match self.cur {
+                Some(b) => {
+                    self.cur = None;
+                    b
+                }
+                None => match self.next_block(&mut epoch, &mut budget, &mut carry) {
+                    Some(h) => h,
+                    None => break,
+                },
+            };
+            let at = p.first + p.pos as u64;
             if b.start > at {
                 // 아직 멀다: 이번 콜백 범위 밖이면 둔다
                 let gap = b.start - at;
-                if gap >= (n - pos) as u64 {
+                if gap >= (p.n - p.pos) as u64 {
                     self.cur = Some(b);
                     break;
                 }
-                pos += gap as usize;
+                p.pos += gap as usize;
             } else if b.start < at {
                 // 이미 지났다: 지난 만큼 버리고 남은 부분을 제자리에 낸다
                 let d = (at - b.start).min(b.frames as u64) as u32;
@@ -327,9 +313,9 @@ impl BackingRt {
                     continue;
                 }
             }
-            let want = (b.frames as usize).min(n - pos);
-            // 위 내림 루프와 같다: 늘 있고, 없으면 머리를 되돌리고 끝낸다(#309 M2).
-            let Some(dst) = out.get_mut(pos * 2..(pos + want) * 2) else {
+            let want = (b.frames as usize).min(p.n - p.pos);
+            // 내림 단계와 같다: 늘 있고, 없으면 머리를 되돌리고 끝낸다(#309 M2).
+            let Some(dst) = out.get_mut(p.pos * 2..(p.pos + want) * 2) else {
                 self.cur = Some(b);
                 break;
             };
@@ -337,11 +323,7 @@ impl BackingRt {
             let take = self.samples.pop_slice(dst) / 2;
             if self.ramp < 1.0 {
                 if let Some(got) = dst.get_mut(..take * 2) {
-                    for f in got.as_chunks_mut::<2>().0 {
-                        f[0] *= self.ramp;
-                        f[1] *= self.ramp;
-                        self.ramp = (self.ramp + step).min(1.0);
-                    }
+                    self.ramp_up(got, p.step);
                 }
             }
             if take < want {
@@ -349,33 +331,108 @@ impl BackingRt {
             }
             b.start += take as u64;
             b.frames -= take as u32;
-            pos += take;
-            wrote = true;
+            p.pos += take;
+            p.wrote = true;
             self.started = true;
             self.next = b.start;
             if b.frames > 0 {
                 self.cur = Some(b);
             }
         }
-        // 내림 도중 꺼냈는데 위 루프가 보지 못한 머리(콜백이 꽉 참)는 다음 콜백으로 넘긴다
-        if let Some(h) = carry {
-            if h.epoch == epoch && self.cur.is_none() {
-                self.cur = Some(h);
-            } else {
-                self.samples.skip(h.frames as usize * 2);
+    }
+
+    /// RT: 다음 블록 머리 — 내림 도중 꺼낸 머리(`carry`)가 먼저, 없으면 링에서. 옛 epoch 블록은 샘플째 버리고 다음을 본다
+    /// (`budget`번까지). `None` = 링이 비었거나 상한에 닿았다.
+    #[inline]
+    fn next_block(&mut self, epoch: &mut u32, budget: &mut usize, carry: &mut Option<BlockHead>) -> Option<BlockHead> {
+        loop {
+            if *budget == 0 {
+                return None;
             }
+            *budget -= 1;
+            let h = match *carry {
+                Some(h) => {
+                    *carry = None;
+                    h
+                }
+                None => self.head.try_pop()?,
+            };
+            if h.epoch == *epoch {
+                return Some(h);
+            }
+            // 읽어 둔 epoch와 다르다. 콜백이 epoch를 읽은 뒤 스레드가 새 epoch를 열고 넣은 블록일 수 있다 —
+            // 원자값을 다시 읽어 그 값과 같으면 버리지 않고 새 epoch로 넘어간다(#300 리뷰 L1).
+            let now = self.sh.epoch.load(Ordering::Acquire);
+            if h.epoch == now && now != *epoch {
+                *epoch = now;
+                self.epoch = now;
+                self.started = false;
+                self.ramp = 0.0;
+                return Some(h);
+            }
+            self.samples.skip(h.frames as usize * 2);
         }
-        // 재생이 시작된 뒤 링이 비었다: 소리가 이어져야 하는 자리(`live_until` 앞)면 언더런
-        if pos < n && self.started && self.cur.is_none() {
-            let from = first + pos as u64;
-            let to = (first + n as u64).min(self.sh.live_until.load(Ordering::Acquire));
+    }
+
+    /// RT 단계 ③: 재생이 시작된 뒤 링이 비었다 — 소리가 이어져야 하는 자리(`live_until` 앞)면 언더런으로 세고 램프를 다시 올리게 한다.
+    #[inline]
+    fn count_underrun(&mut self, p: &Pass) {
+        if p.pos < p.n && self.started && self.cur.is_none() {
+            let from = p.first + p.pos as u64;
+            let to = (p.first + p.n as u64).min(self.sh.live_until.load(Ordering::Acquire));
             if to > from {
                 self.sh.underrun_frames.fetch_add(to - from, Ordering::Relaxed);
                 self.ramp = 0.0;
             }
         }
-        wrote
     }
+
+    /// RT: 램프를 한 걸음씩 내리며 곱한다(마지막 걸음은 정확히 0).
+    #[inline]
+    fn ramp_down(&mut self, frames: &mut [f32], step: f32) {
+        for f in frames.as_chunks_mut::<2>().0 {
+            self.ramp -= step;
+            // 부동소수 찌꺼기: 반 걸음보다 작으면 다 내린 것이다
+            if self.ramp < step * 0.5 {
+                self.ramp = 0.0;
+            }
+            f[0] *= self.ramp;
+            f[1] *= self.ramp;
+        }
+    }
+
+    /// RT: 지금 램프 이득을 곱하고 한 걸음씩 올린다(1에서 멈춘다).
+    #[inline]
+    fn ramp_up(&mut self, frames: &mut [f32], step: f32) {
+        for f in frames.as_chunks_mut::<2>().0 {
+            f[0] *= self.ramp;
+            f[1] *= self.ramp;
+            self.ramp = (self.ramp + step).min(1.0);
+        }
+    }
+}
+
+/// 콜백 하나 동안 렌더 단계들이 함께 쓰는 커서(스택 값, RT).
+struct Pass {
+    /// 이 콜백 첫 프레임의 장치 프레임.
+    first: u64,
+    /// 이 콜백의 프레임 수.
+    n: usize,
+    /// 램프 길이(장치 프레임, 1 이상)와 한 걸음.
+    ramp_frames: usize,
+    step: f32,
+    /// 다음에 쓸 콜백 안 프레임.
+    pos: usize,
+    /// `out`에 쓴 것이 있다.
+    wrote: bool,
+}
+
+/// 렌더 단계 ①(`fade_old_epoch`)의 결과.
+enum Faded {
+    /// 아직 내리는 중이다(콜백이 먼저 끝났다).
+    Ongoing,
+    /// 다 내려 새 epoch로 넘어갔다. `carry` = 내림 도중 꺼낸, 옛 epoch가 아닌 머리(`play_epoch`가 먼저 본다).
+    Done { carry: Option<BlockHead> },
 }
 
 #[cfg(test)]
@@ -718,5 +775,86 @@ mod tests {
         let prod = writer.join().unwrap();
         assert!(checked > total - 200);
         assert_eq!(prod.sh.late_frames.load(Ordering::Relaxed), 0);
+    }
+
+    /// 렌더 결과를 고정한다(#309 M3 — `render_at`을 단계 함수로 나눌 때 출력이 한 샘플도 바뀌지 않았음을 본다).
+    /// 결정적 의사난수로 블록 넣기(제자리·빈 자리·늦음·옛 epoch)·epoch 바꾸기·`live_until`·콜백(길이·건너뛰기·"읽은 뒤 바뀐"
+    /// epoch)을 섞어 돌리고, 모든 출력 샘플의 비트·`wrote`·누적 계수를 FNV-1a로 묶는다. 값은 나누기 전 코드에서 얻었다.
+    /// 렌더 논리를 **일부러** 바꾸면 새 값으로 고치고 그 이유를 PR에 적는다.
+    #[test]
+    fn render_output_is_pinned_across_mixed_scenarios() {
+        struct Fnv(u64);
+        impl Fnv {
+            fn eat(&mut self, v: u64) {
+                for b in v.to_le_bytes() {
+                    self.0 = (self.0 ^ b as u64).wrapping_mul(0x100_0000_01b3);
+                }
+            }
+        }
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as u32
+        };
+        let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+        let (mut faded, mut late, mut under) = (0u64, 0u64, 0u64);
+        for scenario in 0..48 {
+            let (mut rt, mut prod) = backing_ring();
+            prod.sh.ramp_frames.store([1u32, 5, 37, 144][scenario % 4], Ordering::Relaxed);
+            let mut e = prod.next_epoch();
+            let mut before = e;
+            prod.set_live_until(u64::MAX);
+            let (mut first, mut wstart) = (0u64, 0u64);
+            let mut out = vec![0.0f32; 2 * 320];
+            for _ in 0..400 {
+                let r = rnd();
+                match r % 16 {
+                    0..=6 | 15 => {
+                        let frames = 1 + (r >> 4) as usize % 256;
+                        let start = match (r >> 12) % 8 {
+                            0 => wstart + 1 + (r >> 15) as u64 % 300,
+                            1 => wstart.saturating_sub(1 + (r >> 15) as u64 % 300),
+                            _ => wstart,
+                        };
+                        let ep = if r % 16 == 15 { e.wrapping_sub(1) } else { e };
+                        if prod.push_block(ep, start, &block(start, frames)) {
+                            wstart = start + frames as u64;
+                        }
+                    }
+                    7..=11 | 14 => {
+                        if r % 16 == 14 {
+                            first += (r >> 4) as u64 % 100;
+                        }
+                        let n = 1 + (r >> 8) as usize % 320;
+                        let o = &mut out[..n * 2];
+                        o.fill(9.0);
+                        let wrote = if (r >> 20) % 8 == 0 { rt.render_at(before, first, o) } else { rt.render(first, o) };
+                        h.eat(wrote as u64);
+                        for x in o.iter() {
+                            h.eat(x.to_bits() as u64);
+                        }
+                        let (u, l) = prod.counts();
+                        h.eat(u);
+                        h.eat(l);
+                        h.eat(prod.faded_frames());
+                        first += n as u64;
+                    }
+                    12 => {
+                        before = e;
+                        e = prod.next_epoch();
+                        wstart = first + (r >> 4) as u64 % 500;
+                        prod.set_live_until(u64::MAX);
+                    }
+                    _ => prod.set_live_until(if (r >> 4) % 2 == 0 { u64::MAX } else { first + (r >> 5) as u64 % 1000 }),
+                }
+            }
+            let (u, l) = prod.counts();
+            faded += prod.faded_frames();
+            late += l;
+            under += u;
+        }
+        // 시나리오가 모든 갈래(내림·늦음·언더런)를 실제로 지난다
+        assert!(faded > 0 && late > 0 && under > 0, "faded {faded} late {late} under {under}");
+        assert_eq!(h.0, 0x1c3d_0759_66e7_b4b0, "렌더 출력 지문(faded {faded} late {late} under {under})");
     }
 }
