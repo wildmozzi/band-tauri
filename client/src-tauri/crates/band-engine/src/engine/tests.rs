@@ -405,7 +405,7 @@ fn out_of_range_device_is_rejected_before_backing_thread_and_network() {
     };
     // 대조: 받는 레이트면 네트워크 단계까지 가서 바인드가 실패한다(이 포트 방법이 실제로 가른다는 확인).
     let reached_net = start_err(48_000);
-    assert!(reached_net.contains("UDP 바인드 실패"), "{reached_net}");
+    assert_eq!(Code::of(&reached_net), Some(Code::EngineBindFailed), "{reached_net}");
     // 범위 밖: 네트워크에 닿기 전에 레이트로 거절한다.
     let rejected = start_err(384_000);
     assert_eq!(Code::of(&rejected), Some(Code::DeviceRateUnsupported), "{rejected}");
@@ -413,4 +413,29 @@ fn out_of_range_device_is_rejected_before_backing_thread_and_network() {
     // 음원 스레드 단계에도 닿지 않았다: 닿았다면 384 kHz는 음원 지원 밖이라 `backing-unsupported-device` 표시가 남는다.
     let playable = backing.plan_transport("none", backing::types::BackingAction::Play, None, 0.0).unwrap_err();
     assert_eq!(Code::of(&playable), Some(Code::EngineNotRunning));
+}
+
+/// 네트워크 없이(측정 전용) 시작한 엔진과 메트로놈 설정의 오류는 코드로 가린다(#309 H1 2단계) — 설명 문장은 비교하지 않는다.
+#[test]
+fn no_network_and_metronome_errors_carry_codes() {
+    let cfg = EngineConfig { buffer_size: 128, ..Default::default() };
+    let mut e = Engine::start(cfg, Arc::new(FakeBackend::silence(48_000)), Arc::new(MixControls::default()), None).unwrap();
+    let code = |r: Result<(), String>| Code::of(&r.unwrap_err());
+    let desc = LocalDescriptor { ssrc: 1, key: String::new(), candidates: vec![] };
+    assert_eq!(code(e.add_peer("p".into(), &desc)), Some(Code::EngineNoNetwork));
+    assert_eq!(code(e.set_relay(None)), Some(Code::EngineNoNetwork));
+    assert_eq!(code(e.set_peer_gain("p", 1.0, false, None)), Some(Code::EngineNoNetwork));
+    let metro = |bpm: f64, ref_peer_id: Option<&str>| metronome::MetronomeConfig {
+        running: true,
+        bpm,
+        beats_per_bar: 4,
+        start_us: Some(0.0),
+        bars: None,
+        ref_peer_id: ref_peer_id.map(str::to_string),
+        beat_unit: None,
+    };
+    assert_eq!(Code::of(&e.set_metronome(metro(120.0, Some("host"))).unwrap_err()), Some(Code::EngineNoNetwork));
+    assert_eq!(Code::of(&e.set_metronome(metro(0.0, None)).unwrap_err()), Some(Code::EngineMetronomeInvalid));
+    assert_eq!(code(e.set_loopback_offset(Some(f64::INFINITY))), Some(Code::EngineMetronomeInvalid));
+    e.stop();
 }

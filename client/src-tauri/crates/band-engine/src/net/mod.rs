@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, RwLock};
 
+use crate::error::{Code, EngineError};
 use band_dsp::config::MAX_PACKET_BYTES;
 use band_dsp::media_link::{MediaTx, PeerKey};
 use crypto::KeyPair;
@@ -229,6 +230,11 @@ fn lan_addresses() -> Vec<Ipv4Addr> {
     }
 }
 
+/// 이 엔진이 모르는 피어(`engine-peer-unknown`) — 엔진·Net의 피어 id 조회가 같이 쓴다.
+pub(crate) fn unknown_peer() -> EngineError {
+    Code::EnginePeerUnknown.err("알 수 없는 피어")
+}
+
 impl Net {
     pub fn start(local_peer_id: String, opts: &NetOptions) -> Result<Net, String> {
         Self::start_with_policy(local_peer_id, opts, &Default::default())
@@ -237,10 +243,10 @@ impl Net {
     /// `start` + 수신 스레드에 걸 코어 배치 정책(P1-21 — 엔진이 설정·환경변수에서 정해 넘긴다. 엔진 없이 여는 `start`는 정책 없음).
     pub(crate) fn start_with_policy(local_peer_id: String, opts: &NetOptions, thread_policy: &crate::sys::placement::PolicyRequest) -> Result<Net, String> {
         if local_peer_id.is_empty() || local_peer_id.len() > peer::MAX_PEER_ID_BYTES {
-            return Err("peerId는 1..64바이트여야 합니다".into());
+            return Err(Code::EnginePeerInvalid.err("peerId는 1..64바이트여야 합니다").into());
         }
         let socket = UdpSocket::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, opts.port)))
-            .map_err(|e| format!("UDP 바인드 실패(포트 {}): {e}", opts.port))?;
+            .map_err(|e| Code::EngineBindFailed.err(format!("UDP 바인드 실패(포트 {}): {e}", opts.port)))?;
         let port = socket.local_addr().map_err(|e| e.to_string())?.port();
 
         let mut candidates = Vec::new();
@@ -320,7 +326,7 @@ impl Net {
                     crate::sys::placement::apply_thread_policy(&s.recv_policy);
                     recv_loop(&s)
                 })
-                .map_err(|e| format!("수신 스레드 생성 실패: {e}"))?,
+                .map_err(|e| Code::EngineThreadFailed.err(format!("수신 스레드 생성 실패: {e}")))?,
         );
         let s = shared.clone();
         let spawn_ctrl = std::thread::Builder::new().name("band-net-ctrl".into()).spawn(move || control_loop(&s));
@@ -332,7 +338,7 @@ impl Net {
                 for t in threads {
                     let _ = t.join();
                 }
-                return Err(format!("제어 스레드 생성 실패: {e}"));
+                return Err(Code::EngineThreadFailed.err(format!("제어 스레드 생성 실패: {e}")).into());
             }
         }
         log::info!("네트워크 시작: port {port}, ssrc {ssrc:08x}");
@@ -373,7 +379,7 @@ impl Net {
         let mut peers = self.shared.peers.write();
         let old_idx = peers.iter().position(|p| p.id() == peer_id);
         if peers.len() - usize::from(old_idx.is_some()) >= MAX_PEERS {
-            return Err("피어는 최대 5명(본인 포함 6명)까지입니다".into());
+            return Err(Code::EnginePeerLimit.err("피어는 최대 5명(본인 포함 6명)까지입니다").into());
         }
         let mut replaced = None;
         let mut retire = None;
@@ -429,7 +435,7 @@ impl Net {
     /// 피어와의 안전 번호(SAS). 양쪽 공개키로 계산하므로 두 사람이 같은 값을 보면 키가 바꿔치기되지
     /// 않은 것이다(시그널링 서버 중간자 탐지, PR #5 M-3).
     pub(crate) fn safety_code(&self, peer_id: &str) -> Result<String, String> {
-        let peer = self.peers().into_iter().find(|p| p.id() == peer_id).ok_or("알 수 없는 피어")?;
+        let peer = self.peers().into_iter().find(|p| p.id() == peer_id).ok_or_else(unknown_peer)?;
         Ok(crypto::safety_code(&self.shared.keys.public_bytes(), peer.public_key()))
     }
 
@@ -446,10 +452,12 @@ impl Net {
             }
             return Ok(());
         };
-        relay::validate_relay_addr(&cfg.addr, self.shared.allow_loopback)?;
-        let mut token = RelayToken::parse(cfg.token, self.shared.ssrc)?;
+        // 주소·토큰·Bind 키를 쓸 수 없으면 모두 `engine-relay-invalid`(설명은 검증이 준 사유 그대로)
+        let invalid = |why: String| -> String { Code::EngineRelayInvalid.err(why).into() };
+        relay::validate_relay_addr(&cfg.addr, self.shared.allow_loopback).map_err(invalid)?;
+        let mut token = RelayToken::parse(cfg.token, self.shared.ssrc).map_err(invalid)?;
         if let Some(k) = cfg.bind_key {
-            token.bind_key = Some(relay::parse_bind_key(k)?);
+            token.bind_key = Some(relay::parse_bind_key(k).map_err(invalid)?);
         }
         let deadline = relay::token_deadline(&token, cfg.expires_in, now, crate::sys::time::unix_secs());
         let moved_from = {
@@ -614,7 +622,7 @@ impl NetShared {
     }
 
     fn peer_by_id(&self, peer_id: &str) -> Result<Arc<Peer>, String> {
-        self.peers.read().iter().find(|p| p.id() == peer_id).cloned().ok_or_else(|| "알 수 없는 피어".to_string())
+        self.peers.read().iter().find(|p| p.id() == peer_id).cloned().ok_or_else(|| unknown_peer().into())
     }
 
     /// 측정하는 쪽: 피어에게 에코를 요청/해제한다. 상태는 Ping에 실어 알리고, 바뀌면 바로 한 번 보낸다.
@@ -625,7 +633,7 @@ impl NetShared {
             let mut e = p.echo();
             // 서로 동시에 에코하면 둘 다 상대 패킷만 되돌리고 자기 클릭은 보내지 않아 측정이 안 된다(PR #13 L1).
             if on && e.reflecting(now) {
-                return Err("이 연주자의 에코 측정에 응답하는 중입니다. 끝난 뒤 다시 시도하세요".into());
+                return Err(Code::MeasureBusy.err("이 연주자의 에코 측정에 응답하는 중입니다. 끝난 뒤 다시 시도하세요").into());
             }
             e.requesting = on;
         }
@@ -644,7 +652,7 @@ impl NetShared {
                     return Err("상대가 에코 측정을 요청하지 않았습니다".into());
                 }
                 if e.requesting {
-                    return Err("내가 이 연주자를 측정하는 중이라 에코할 수 없습니다".into());
+                    return Err(Code::MeasureBusy.err("내가 이 연주자를 측정하는 중이라 에코할 수 없습니다").into());
                 }
                 e.enabled = true;
                 e.ts_offset = None;
@@ -780,6 +788,32 @@ mod copy_tests {
 
     fn add(n: &Net, id: &str, k: u64) {
         n.add_peer(id.into(), &desc(k as u32 + 100), band_dsp::media_link::media_link(PeerKey::from_raw(k)).0).unwrap();
+    }
+
+    /// 피어·릴레이 오류는 코드로 가린다(#309 H1 2단계, 설계 4절 "오류 코드") — 설명 문장은 비교하지 않는다.
+    #[test]
+    fn peer_and_relay_errors_carry_codes() {
+        let mut n = net();
+        n.stop();
+        let code = |r: Result<Option<PeerKey>, String>| Code::of(&r.unwrap_err());
+        let media = |k: u64| band_dsp::media_link::media_link(PeerKey::from_raw(k)).0;
+        assert_eq!(Code::of(&n.safety_code("nobody").unwrap_err()), Some(Code::EnginePeerUnknown));
+        assert_eq!(Code::of(&n.shared().set_echo_mode("nobody", true).unwrap_err()), Some(Code::EnginePeerUnknown));
+        // 내 descriptor·빈 id·후보 없는 descriptor
+        let mine = n.descriptor.clone();
+        assert_eq!(code(n.add_peer("x".into(), &mine, media(1))), Some(Code::EnginePeerInvalid));
+        assert_eq!(code(n.add_peer(String::new(), &desc(7), media(2))), Some(Code::EnginePeerInvalid));
+        assert_eq!(code(n.add_peer("x".into(), &LocalDescriptor { candidates: vec![], ..desc(8) }, media(3))), Some(Code::EnginePeerInvalid));
+        for i in 0..MAX_PEERS as u64 {
+            add(&n, &format!("p{i}"), 10 + i);
+        }
+        assert_eq!(code(n.add_peer("one-more".into(), &desc(99), media(99))), Some(Code::EnginePeerLimit));
+        let relay = |addr: &str, token: &str| {
+            let addr: SocketAddr = addr.parse().unwrap();
+            n.set_relay(Some(RelaySetting { host: "r:1", addr, token, expires_in: None, bind_key: None })).unwrap_err()
+        };
+        assert_eq!(Code::of(&relay("0.0.0.0:3478", "AAAA")), Some(Code::EngineRelayInvalid), "주소");
+        assert_eq!(Code::of(&relay("203.0.113.1:3478", "!!")), Some(Code::EngineRelayInvalid), "토큰");
     }
 
     fn ids(c: &PeerTableCopy) -> Vec<String> {

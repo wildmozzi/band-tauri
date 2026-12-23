@@ -135,7 +135,7 @@ impl EngineManager {
         // 합주 중에는 거부한다: 측정 동안 장치 출력이 처프로 바뀌어 모니터·피어 소리가 끊긴다(PR #13 L5).
         let (job, key) = self.with_engine(|e| {
             if e.has_network() {
-                return Err("합주 중에는 루프백 측정을 할 수 없습니다. 연주를 멈추고 테스트 모드에서 재세요".to_string());
+                return Err(Code::MeasureInSession.err("합주 중에는 루프백 측정을 할 수 없습니다. 연주를 멈추고 테스트 모드에서 재세요").into());
             }
             Ok((e.loopback_job(), e.device_key()))
         })?;

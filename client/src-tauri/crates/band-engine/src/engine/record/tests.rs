@@ -13,6 +13,7 @@ use super::rt_ring::*;
 use super::sidecar::*;
 use super::writer::*;
 use crate::diag::mask::pseudonymize;
+use crate::error::Code;
 use band_dsp::config::LOCAL_SOURCE;
 use crate::engine::wav::RecordFormat;
 
@@ -62,7 +63,8 @@ fn tracks_share_timeline_and_pad_late_peer() {
     let resolve: PeerResolver = Box::new(|ssrc| (ssrc == 7).then(|| "peer-a".to_string()));
     let st = rec.start(opts, &dir, resolve, 0).unwrap();
     assert!(st.folder.ends_with("세션_ 1"), "{}", st.folder);
-    assert!(rec.start(RecordOptions::default(), &dir, Box::new(|_| None), 0).is_err());
+    let again = rec.start(RecordOptions::default(), &dir, Box::new(|_| None), 0).unwrap_err();
+    assert_eq!(Code::of(&again), Some(Code::EngineRecordBusy), "{again}");
 
     let n = 240usize;
     let local = vec![0.25f32; n * 2];
@@ -204,9 +206,11 @@ fn stop_without_callback_times_out_but_finishes() {
     rec.start(RecordOptions::default(), &dir, Box::new(|_| None), 0).unwrap();
     let sum = rec.stop().unwrap();
     assert_eq!(sum.duration_sec, 0.0);
-    assert!(rec.stop().is_err());
+    assert_eq!(Code::of(&rec.stop().unwrap_err()), Some(Code::EngineRecordNotRunning));
+    assert_eq!(Code::of(&rec.set_track_names(HashMap::new()).unwrap_err()), Some(Code::EngineRecordNotRunning));
     // 콜백이 끝점을 아직 안 받았으므로 다음 시작은 거부된다(링을 두 번 넘기지 않음)
-    assert!(rec.start(RecordOptions::default(), &dir, Box::new(|_| None), 0).is_err());
+    let pending = rec.start(RecordOptions::default(), &dir, Box::new(|_| None), 0).unwrap_err();
+    assert_eq!(Code::of(&pending), Some(Code::EngineRecordBusy), "{pending}");
     std::fs::remove_dir_all(&dir).ok();
 }
 
