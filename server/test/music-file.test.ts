@@ -18,8 +18,8 @@ fs.writeFileSync(path.join(base, 'secret.txt'), SECRET) // 업로드 디렉터�
 fs.writeFileSync(path.join(base, 'a', 'victim.txt'), 'do not delete')
 process.env.UPLOAD_DIR = uploadDir
 // 실패 경로를 네트워크·외부 프로그램 없이 결정적으로 만든다: replicate는 토큰이 없으면 바로 실패하고
-// (local은 끝난 뒤에도 30분 타이머가 남아 테스트 프로세스가 안 끝난다), Audiveris는 없는 경로를 가리킨다.
-// 둘 다 모듈 로드 때 읽으므로 import 전에 둔다.
+// (local은 Python을 띄우므로 쓰지 않는다 — local 경로는 demucs-local-timer.test.ts가 따로 본다), Audiveris는 없는 경로를 가리킨다.
+// 둘 다 createApp이 readServerConfig(composition.ts)로 읽으므로 그 전에 둔다.
 process.env.DEMUCS_PROVIDER = 'replicate'
 process.env.REPLICATE_API_TOKEN = ''
 process.env.AUDIVERIS_BAT = path.join(base, 'no-audiveris', 'Audiveris.bat')
