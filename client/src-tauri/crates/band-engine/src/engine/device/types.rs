@@ -38,7 +38,7 @@ pub(crate) enum BackendKind {
 }
 
 impl BackendKind {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             BackendKind::WasapiExclusive => "wasapiExclusive",
             BackendKind::WasapiShared3 => "wasapiShared3",
@@ -48,6 +48,17 @@ impl BackendKind {
         }
     }
 }
+
+/// 시험 표면: 변형 이름 → 보고 문자열(`BackendKind::as_str`). 진단 보고서 도구(`band-diag-report`)의 시험이 보고서의 백엔드 분류를
+/// 이 문자열로 대조한다(#309 M4 — 열거형을 `pub`으로 올리지 않으려고 문자열만 내보낸다).
+#[cfg(any(test, feature = "test-support"))]
+pub const BACKEND_KIND_STRINGS: [(&str, &str); 5] = [
+    ("WasapiExclusive", BackendKind::WasapiExclusive.as_str()),
+    ("WasapiShared3", BackendKind::WasapiShared3.as_str()),
+    ("CpalWasapi", BackendKind::CpalWasapi.as_str()),
+    ("CpalAsio", BackendKind::CpalAsio.as_str()),
+    ("Fake", BackendKind::Fake.as_str()),
+];
 
 /// 열린 스트림 정보.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

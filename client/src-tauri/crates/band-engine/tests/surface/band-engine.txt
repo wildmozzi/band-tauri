@@ -14,17 +14,11 @@ diag/mod.rs	method	shutdown
 diag/mod.rs	method	spawn_recorder
 diag/mod.rs	method	with_timeline
 diag/mod.rs	mod	export
-diag/mod.rs	mod	report
 diag/mod.rs	struct	Diagnostics
 diag/mod.rs	struct	ExportGuard
-diag/report/mod.rs	fn	run
-diag/report/mod.rs	mod	shape
-diag/report/shape.rs	fn	fkey
-diag/report/shape.rs	fn	from_engine_json
-diag/report/shape.rs	fn	from_timeline
-diag/report/shape.rs	fn	totals
-diag/report/shape.rs	type	Shapes
 diag/timeline.rs	fn	to_jsonl
+diag/timeline.rs	method	set_produced
+diag/timeline.rs	method	stats_with_peer
 diag/timeline.rs	struct	Ring
 diag/timeline.rs	struct	Sample
 engine/backing/convert/job.rs	enum	ConvertWorker
@@ -156,6 +150,7 @@ engine/device/mod.rs	use	AudioBackend
 engine/device/mod.rs	use	device_id
 engine/device/select.rs	method	new
 engine/device/select.rs	struct	SystemBackend
+engine/device/types.rs	const	BACKEND_KIND_STRINGS
 engine/device/types.rs	field	channels
 engine/device/types.rs	field	driver
 engine/device/types.rs	field	in_period_frames
@@ -656,6 +651,7 @@ net/connlog.rs	field	ms
 net/connlog.rs	field	outcome
 net/connlog.rs	field	peer_id
 net/connlog.rs	field	phase
+net/connlog.rs	method	for_test
 net/connlog.rs	struct	ConnEvent
 net/crypto.rs	method	generate
 net/crypto.rs	method	open

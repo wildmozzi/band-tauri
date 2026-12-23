@@ -395,40 +395,15 @@ pub fn to_jsonl(tl: &Timeline) -> String {
     out
 }
 
-#[cfg(test)]
-pub(super) mod tests {
+/// 시험용 엔진 통계(실행 중, 릴레이 피어 1명·릴레이 결속) — timeline·export 단위 시험과 진단 보고서 도구(`band-diag-report`)의
+/// 시험이 같이 쓴다(`testing::diag::timeline::stats_with_peer`, #309 M4에서 `tests`에서 옮겼다).
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod fixture {
     use super::*;
     use crate::engine::report::PeerStats;
     use band_dsp::types::RelayStats;
 
-    #[test]
-    fn ring_keeps_capacity_and_order() {
-        let mut r = Ring::new(3);
-        assert!(r.is_empty());
-        for i in 0..5 {
-            r.push(i);
-        }
-        assert_eq!(r.len(), 3);
-        assert_eq!(r.capacity(), 3);
-        assert_eq!(r.dropped(), 2);
-        assert_eq!(r.iter().copied().collect::<Vec<_>>(), vec![2, 3, 4]);
-        assert_eq!(r.last(), Some(&4));
-    }
-
-    #[test]
-    fn ring_zero_capacity_is_one() {
-        let mut r = Ring::new(0);
-        r.push(1);
-        r.push(2);
-        assert_eq!(r.iter().copied().collect::<Vec<_>>(), vec![2]);
-    }
-
-    #[test]
-    fn default_capacity_is_60_minutes() {
-        assert_eq!(DEFAULT_CAPACITY as u64 * SAMPLE_INTERVAL_MS, 60 * 60 * 1000);
-    }
-
-    pub(crate) fn stats_with_peer() -> EngineStats {
+    pub fn stats_with_peer() -> EngineStats {
         let mut s = EngineStats::stopped();
         s.running = true;
         s.backend = "wasapiExclusive".into();
@@ -478,6 +453,44 @@ pub(super) mod tests {
             auto_opus: true,
         });
         s
+    }
+
+    /// 피어 통계의 재생 프레임 누적(`produced`, 크레이트 밖에서 쓸 수 없다)을 정한다 — 진단 보고서 도구 시험이 은닉 % 분모를 만든다.
+    pub fn set_produced(p: &mut PeerStats, produced: u64) {
+        p.produced = produced;
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::fixture::stats_with_peer;
+    use super::*;
+
+    #[test]
+    fn ring_keeps_capacity_and_order() {
+        let mut r = Ring::new(3);
+        assert!(r.is_empty());
+        for i in 0..5 {
+            r.push(i);
+        }
+        assert_eq!(r.len(), 3);
+        assert_eq!(r.capacity(), 3);
+        assert_eq!(r.dropped(), 2);
+        assert_eq!(r.iter().copied().collect::<Vec<_>>(), vec![2, 3, 4]);
+        assert_eq!(r.last(), Some(&4));
+    }
+
+    #[test]
+    fn ring_zero_capacity_is_one() {
+        let mut r = Ring::new(0);
+        r.push(1);
+        r.push(2);
+        assert_eq!(r.iter().copied().collect::<Vec<_>>(), vec![2]);
+    }
+
+    #[test]
+    fn default_capacity_is_60_minutes() {
+        assert_eq!(DEFAULT_CAPACITY as u64 * SAMPLE_INTERVAL_MS, 60 * 60 * 1000);
     }
 
     #[test]

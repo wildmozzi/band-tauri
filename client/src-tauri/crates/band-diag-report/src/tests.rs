@@ -4,18 +4,19 @@
 use std::io::Write;
 
 use super::*;
-use crate::diag::export::{build, AppInfo};
-use crate::diag::timeline::tests::stats_with_peer;
-use crate::diag::Diagnostics;
-use crate::engine::report::EngineSnapshot;
-use crate::net::connlog::{ConnEvent, ConnOutcome, ConnPhase};
+// 엔진은 개발 의존으로만(형식 호환 시험이 실제 내보내기로 zip을 만든다, #309 M4) — 시험 표면 `band_engine::testing::…`만 쓴다.
 use band_dsp::types::PathKind;
+use band_engine::testing::diag::export::{build, AppInfo};
+use band_engine::testing::diag::timeline::{set_produced, stats_with_peer};
+use band_engine::testing::diag::Diagnostics;
+use band_engine::testing::engine::report::EngineSnapshot;
+use band_engine::testing::net::connlog::{ConnEvent, ConnOutcome, ConnPhase};
 
 const T0: u64 = 1_794_388_000_000;
 const PEER: &str = "8a1f0c2e-1111-2222-3333-444455556666";
 
 fn ev(seq: u64, at_ms: u64, phase: ConnPhase, outcome: ConnOutcome, ms: u32) -> ConnEvent {
-    ConnEvent { seq, at_ms, peer_id: PEER.into(), phase, outcome, ms }
+    ConnEvent::for_test(seq, at_ms, PEER, phase, outcome, ms)
 }
 
 /// 120초 합주(WASAPI 독점, LAN 피어 1명): bufferMs 5·5.25·5.5·5.75·6 반복, 은닉 1/s(F 5ms → 0.5%), 확정 손실 1/2s,
@@ -32,10 +33,10 @@ fn sample_diag(session: u64, events: Vec<ConnEvent>) -> Diagnostics {
         let p = &mut stats.peers[0];
         p.path = Some(PathKind::Lan);
         p.buffer_ms = 5.0 + (i % 5) as f32 * 0.25;
-        p.jitter_ms = 1.5;
+        // jitter_ms 1.5는 `stats_with_peer` 그대로(크레이트 밖에서 쓸 수 없는 칸이다).
         p.rtt_ms = Some(1.2);
         p.concealed = i;
-        p.produced = i * 200;
+        set_produced(p, i * 200);
         p.target_ms = 5.5;
         p.loss_shape = band_dsp::jitter::LossShapeStats {
             frame_ms: 5.0,
@@ -249,7 +250,7 @@ fn band_counts_minute_long_excursions() {
 /// 보고서가 문자열로 맞추는 값이 진단 형식(엔진 enum 직렬화)과 같다 — 이름이 바뀌면 여기서 깨진다.
 #[test]
 fn matched_strings_follow_engine_enums() {
-    use crate::engine::device::BackendKind;
+    use band_engine::testing::engine::device::BACKEND_KIND_STRINGS;
     use band_dsp::types::PeerStateKind;
     let name = |v: serde_json::Value| v.as_str().unwrap().to_string();
     assert_eq!(name(serde_json::to_value(PeerStateKind::Connected).unwrap()), "connected");
@@ -259,14 +260,18 @@ fn matched_strings_follow_engine_enums() {
     for (o, s) in [(ConnOutcome::Lan, "lan"), (ConnOutcome::Public, "public"), (ConnOutcome::Relay, "relay"), (ConnOutcome::Failed, "failed"), (ConnOutcome::Aborted, "aborted")] {
         assert_eq!(name(serde_json::to_value(o).unwrap()), s);
     }
-    for (b, c) in [
-        (BackendKind::CpalAsio, BackendClass::Asio),
-        (BackendKind::WasapiExclusive, BackendClass::Exclusive),
-        (BackendKind::WasapiShared3, BackendClass::Shared),
-        (BackendKind::CpalWasapi, BackendClass::Shared),
-        (BackendKind::Fake, BackendClass::Other),
-    ] {
-        assert_eq!(backend_class(b.as_str()), c, "{}", b.as_str());
+    // 엔진 `BackendKind`의 변형 이름 → 보고 문자열(`as_str`). 변형이 늘면 길이 대조에서 깨진다 — 분류를 여기에 더할 것.
+    let classes = [
+        ("CpalAsio", BackendClass::Asio),
+        ("WasapiExclusive", BackendClass::Exclusive),
+        ("WasapiShared3", BackendClass::Shared),
+        ("CpalWasapi", BackendClass::Shared),
+        ("Fake", BackendClass::Other),
+    ];
+    assert_eq!(BACKEND_KIND_STRINGS.len(), classes.len());
+    for (variant, c) in classes {
+        let s = BACKEND_KIND_STRINGS.iter().find(|(v, _)| *v == variant).map(|(_, s)| *s).unwrap_or_else(|| panic!("{variant} 없음"));
+        assert_eq!(backend_class(s), c, "{s}");
     }
 }
 
@@ -1327,4 +1332,17 @@ fn aggregates_are_permutation_invariant() {
     assert_eq!((r.conn.attempts, r.conn.success, r.conn.relay, r.conn.attempts_lower), (3 + 2 + 1, 6, 1, 3 + 1), "{:?}", r.conn);
     assert_eq!(goal_of(&r.goal, "3-1")[0].verdict, Verdict::NotMet, "콘형 쌍인데 릴레이 기록");
     assert_eq!(r.conn.duplicate_files.len(), 1);
+}
+
+/// 시각 문자열(`iso_utc`, 엔진 `diag::export`의 pub(crate) 함수를 옮겨 둔 것)이 엔진과 같다 — 엔진의 공개 `default_file_name`
+/// (같은 함수로 만든다)의 숫자와 대조한다(#309 M4).
+#[test]
+fn iso_utc_matches_engine_file_name() {
+    use band_engine::testing::diag::export::default_file_name;
+    for ms in [0, T0, T0 + 86_399_999, 951_782_400_000 /* 2000-02-29 */, 4_102_444_800_000 /* 2100-01-01 */] {
+        let iso = iso_utc(ms);
+        let digits: String = iso[..19].chars().filter(|c| c.is_ascii_digit()).collect();
+        assert_eq!(default_file_name(ms), format!("band-diag-{}-{}.zip", &digits[..8], &digits[8..14]), "{iso}");
+    }
+    assert_eq!(iso_utc(T0 + 5), "2026-11-11T09:06:40.005Z");
 }

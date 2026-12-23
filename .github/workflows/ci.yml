@@ -150,8 +150,9 @@ jobs:
     # 결정적 테스트만 돈다: 단위 테스트(가상 시간 시뮬레이션 포함) + 벽시계 품질 임계가 없는 통합 테스트.
     # 실패하면 재시도 없이 실패 = 회귀로 본다.
     # 워크스페이스(엔진 R-1 ⑩-1·⑩-2): `client/src-tauri/Cargo.toml`의 `default-members`가 앱(`band`)·`crates/band-engine`·
-    # `crates/band-dsp`를 함께 고르므로 아래 명령(clippy 구성들, 릴리스 예제 check, test)과 realtime 잡의 nextest는 `--workspace`
-    # 없이 세 크레이트를 모두 본다. 통합 테스트·예제·하네스는 전부 `band-engine`에 있다(앱에는 시험이 없다). 하네스는 `band-engine`의
+    # `crates/band-dsp`·`crates/band-diag-report`(진단 zip 도구, #309 M4)를 함께 고르므로 아래 명령(clippy 구성들, 릴리스 예제 check,
+    # test)과 realtime 잡의 nextest는 `--workspace` 없이 네 크레이트를 모두 본다. 통합 테스트·하네스는 전부 `band-engine`에 있다
+    # (앱에는 시험이 없다, 진단 도구의 시험·예제는 `band-diag-report`). 하네스는 `band-engine`의
     # 테스트 타깃 `sim`(`crates/band-engine/tests/sim`, ⑩-3)이라 아래 `cargo test`가 함께 돈다(5분 하네스·fixture 비교 포함).
     name: Rust engine (Windows)
     needs: changes

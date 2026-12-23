@@ -1,0 +1,32 @@
+[package]
+name = "band-diag-report"
+version = "0.1.0"
+description = "진단 zip → 결과표·GOAL 판정 도구(사람이 보낸 진단 내보내기를 읽는다, 도구 전용)"
+authors = ["Band Team"]
+license = "MIT"
+edition = "2021"
+publish = false
+
+# #309 M4: 엔진 크레이트(`band-engine`의 `diag::report`, `test-support` 뒤)에서 옮긴 도구 전용 크레이트. 엔진·앱은 이 크레이트에
+# 의존하지 않는다(판정 기준을 고쳐도 엔진이 바뀐 것처럼 보이지 않게). 읽는 형식은 결정적 코어의 설정·손실 모양 타입(`band-dsp`)과
+# zip/JSON뿐이고, 엔진에는 형식 호환 시험(`report_reads_real_export` 등 — 엔진의 실제 내보내기로 zip을 만든다)으로만 기댄다(개발 의존).
+[dependencies]
+band-dsp = { path = "../band-dsp" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# 진단 zip 읽기. band-engine(내보내기 작성)과 같은 버전·피처.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+# 형식 호환 시험: 엔진의 실제 내보내기(`diag::export::build`)로 zip을 만든다. 백엔드 없이(`default-features = false`) 시험 표면만 —
+# 개발 의존이라 테스트·예제 빌드에서만 합쳐진다(피처 리졸버 2, 제품 구성에는 `test-support`가 들어가지 않는다).
+band-engine = { path = "../band-engine", default-features = false, features = ["test-support"] }
+
+# 진단 zip → 결과표(GOAL-COVERAGE 후보 ②·③, docs/HUMAN-CHECKS.md "zip을 받은 뒤"). 장치를 열지 않는다.
+[[example]]
+name = "diag_report"
+
+# 진단 내보내기의 손실 모양으로 복사·FEC 효과 추정(P2-17h [사람] 절차). 장치를 열지 않는다 — `cargo test`가 단위 시험도 돌린다.
+[[example]]
+name = "loss_shape_estimate"
+test = true

@@ -1,10 +1,10 @@
 //! 진단 zip → 결과표(GOAL-COVERAGE 후보 ②·③). 사람이 실장비·실회선 세션 뒤 "진단 내보내기" zip만 보내면 코디네이터가
-//! `cargo run -p band-engine --example diag_report -- <zip>...`으로 GOAL 판정에 필요한 숫자를 얻는다.
+//! `cargo run -p band-diag-report --example diag_report -- <zip>...`으로 GOAL 판정에 필요한 숫자를 얻는다.
 //!
 //! 읽는 것(`export.rs` 머리말의 zip 구성): `meta.json`(앱 버전·형식·시각), `engine.json`(마지막 세션 설정 — 드라이버·프리셋·
 //! 프레임), `timeline.jsonl`(1초 샘플 — 세션·백엔드·xrun·코어 배치·피어·`conn`). 줄은 `serde_json::Value`로 읽고 필드가 없으면
 //! "없음"으로 둔다 — 옛 형식(P1-18 `conn`, P2-17h `lossShape`, P1-21 `corePlacement` 이전)도 죽지 않는다. 형식이 바뀌어 필드
-//! 이름이 달라지면 시험 `report_reads_real_export`(실제 `diag::export::build`로 만든 zip을 읽는다)가 깨진다. 설정은 `EngineConfig`,
+//! 이름이 달라지면 시험 `report_reads_real_export`(엔진의 실제 `diag::export::build`로 만든 zip을 읽는다 — 개발 의존 `band-engine`)가 깨진다. 설정은 `EngineConfig`,
 //! 손실 모양은 `LossShapeStats` 타입으로 그대로 역직렬화한다.
 //!
 //! meta.format 3(진단 값 노출)부터 읽는 것: 피어 `rebuffers`·`rebufferMs`(리버퍼 실측 — 2-1 "소리 없는 시간"은 이 값과 기대치
@@ -17,7 +17,8 @@
 //! 분모는 재생 프레임 `produced`, 1-4는 피어가 기록된 시간, 3-3은 충족을 내지 않음, 3-2 문턱은 양쪽 zip 중복을 뺀 하한).
 //! 판정 함수마다 "충족으로 잘못 떨어지는 입력"을 시험(`tests.rs` 아래쪽)으로 막아 둔다.
 //!
-//! 도구 전용 모듈이다(`test-support` 피처 — 예제·시험 빌드에서만 들어가고 제품 구성에는 없다). RT 경로와 무관하다.
+//! 도구 전용 크레이트다(#309 M4 — 엔진 크레이트 `band-engine`에서 옮겼다, `publish = false`). 엔진·앱은 이 크레이트에 의존하지
+//! 않는다 — 판정 기준을 고쳐도 엔진 크레이트는 바뀌지 않는다. 엔진에는 시험(`tests.rs`, 개발 의존)으로만 기댄다. RT 경로와 무관하다.
 
 mod render;
 pub mod shape;
@@ -1045,8 +1046,8 @@ fn analyze_session(session: u64, lines: &[&Value], cfg: Option<ConfigSummary>, i
     let mut s = SessionReport {
         session,
         network: lines.last().and_then(|v| v.get("network")).and_then(Value::as_bool),
-        start: start_t.map(super::export::iso_utc),
-        end: end_t.map(super::export::iso_utc),
+        start: start_t.map(iso_utc),
+        end: end_t.map(iso_utc),
         duration_s,
         running_samples: run.len(),
         span_ms: lines.first().zip(lines.last()).map(|(a, b)| (t_of(a), t_of(b))),
@@ -1808,6 +1809,29 @@ pub(crate) fn analyze(d: &Diag) -> FileReport {
         duplicate_of: None,
         sessions,
     }
+}
+
+/// 유닉스 ms → `YYYY-MM-DDTHH:MM:SS.mmmZ`. 엔진 `diag::export`의 같은 함수(pub(crate))와 같은 식이다 — 같은 값인지는
+/// 시험 `iso_utc_matches_engine_file_name`이 엔진의 공개 `default_file_name`과 대조한다.
+pub(crate) fn iso_utc(ms: u64) -> String {
+    let secs = ms / 1000;
+    let (h, mi, s) = ((secs / 3600) % 24, (secs / 60) % 60, secs % 60);
+    let (y, mo, d) = civil_from_days((secs / 86_400) as i64);
+    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{:03}Z", ms % 1000)
+}
+
+// Howard Hinnant의 days → civil 알고리즘
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y, m, d)
 }
 
 /// 예제 `diag_report`의 본체: zip 경로들 → Markdown(또는 `json`이면 같은 값의 JSON). 잘못된 zip은 오류 문장.

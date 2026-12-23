@@ -2,10 +2,10 @@
 //!
 //! ```text
 //! cd client/src-tauri
-//! cargo run -p band-engine --example loss_shape_estimate -- <진단.zip | timeline.jsonl | engine.json> [...]
+//! cargo run -p band-diag-report --example loss_shape_estimate -- <진단.zip | timeline.jsonl | engine.json> [...]
 //! ```
 //!
-//! - 누적·구간 나누기는 `diag::report::shape`(`testing::diag::report::shape`로 — 진단 보고서 도구 `diag_report`와 공유).
+//! - 누적·구간 나누기는 `band_diag_report::shape`(진단 보고서 도구 `diag_report`와 공유).
 //! - zip이면 안의 `timeline.jsonl`(없으면 `engine.json`)을 읽는다.
 //! - `timeline.jsonl`: 피어 샘플의 `lossShape`는 "그 피어 항목 동안 누적"이라 (세션, 피어)마다 마지막 값을 쓴다. 같은 세션에서
 //!   누적이 줄면(피어가 나갔다 다시 들어와 새 항목) 앞 구간을 따로 모아 더한다. 피어가 나간 뒤 내보내도 타임라인에는 남는다.
@@ -25,8 +25,8 @@ use std::io::Read;
 use band_dsp::jitter::LossShapeStats;
 // 누적·구간 나누기는 진단 보고서 도구(`examples/diag_report.rs`)와 같이 쓴다.
 #[cfg(test)]
-use band_engine::testing::diag::report::shape::fkey;
-use band_engine::testing::diag::report::shape::{from_engine_json, from_timeline, totals, Shapes};
+use band_diag_report::shape::fkey;
+use band_diag_report::shape::{from_engine_json, from_timeline, totals, Shapes};
 
 fn load(path: &str) -> Result<Shapes, String> {
     let lower = path.to_ascii_lowercase();
@@ -82,7 +82,7 @@ fn report(name: &str, sh: &LossShapeStats) -> String {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        eprintln!("사용법: cargo run -p band-engine --example loss_shape_estimate -- <진단.zip | timeline.jsonl | engine.json> [...]");
+        eprintln!("사용법: cargo run -p band-diag-report --example loss_shape_estimate -- <진단.zip | timeline.jsonl | engine.json> [...]");
         std::process::exit(2);
     }
     let mut items: Vec<LossShapeStats> = Vec::new();
