@@ -4,22 +4,26 @@
  * 인코딩 테스트는 ffmpeg가 필요하다(FFMPEG_PATH 또는 PATH). 없으면 skip 하되 이유를 출력한다.
  * CI(ubuntu)는 워크플로에서 ffmpeg를 설치한다.
  */
-import { describe, it, before, after } from 'node:test'
+import { describe, it, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'child_process'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import {
-  encodeToOpus,
-  prepareStemForUpload,
+  createStemEncoder,
+  readStemEncodingConfig,
   oggOpusSampleCount,
-  ffmpegPath,
 } from '../src/services/stemEncoder'
 import { stemStoragePaths, stemFormatOf, storagePathFromPublicUrl, STEM_NAMES } from '../src/lib/stemStorage'
 import { cleanupExpiredSeparations } from '../src/services/cleanupService'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'band-stem-'))
+/** 지금 env(FFMPEG_PATH 등)로 만든 인코더 (#307 10번: 모듈 전역 대신 createStemEncoder) */
+const encoder = createStemEncoder(readStemEncodingConfig())
+const ffmpegPath = () => encoder.config.ffmpeg
+const encodeToOpus = encoder.encodeToOpus
+const prepareStemForUpload = encoder.prepareForUpload
 const hasFfmpeg = spawnSync(ffmpegPath(), ['-hide_banner', '-version'], { stdio: 'ignore' }).status === 0
 if (!hasFfmpeg) console.warn(`[stem-encoding.test] ffmpeg 없음 (${ffmpegPath()}) — 인코딩 테스트 skip`)
 if (!hasFfmpeg && process.env.STEM_TEST_REQUIRE_FFMPEG === '1') {
@@ -121,13 +125,10 @@ describe('prepareStemForUpload fallback', () => {
   })
 
   describe('STEM_FORMAT=wav kill switch', () => {
-    let prev: string | undefined
-    before(() => { prev = process.env.STEM_FORMAT; process.env.STEM_FORMAT = 'wav' })
-    after(() => { if (prev === undefined) delete process.env.STEM_FORMAT; else process.env.STEM_FORMAT = prev })
     it('skips encoding', async () => {
       const wav = path.join(dir, 'ks.wav')
       makeWav(wav, 44100, 441)
-      const p = await prepareStemForUpload(wav)
+      const p = await createStemEncoder(readStemEncodingConfig({ STEM_FORMAT: 'wav' })).prepareForUpload(wav)
       assert.deepEqual(p, { path: wav, ext: 'wav', contentType: 'audio/wav', fellBack: false })
     })
   })
@@ -236,7 +237,7 @@ describe('encode limiter (M2: ffmpeg 동시 실행 제한)', () => {
   })
 
   it('concurrent encodeToOpus calls are serialized by the shared limiter (default 1)', { skip: !hasFfmpeg && 'ffmpeg not available' }, async () => {
-    const { encodeLimiter } = await import('../src/services/stemEncoder')
+    const encodeLimiter = encoder.limiter
     const wavs = [0, 1, 2].map(i => { const p = path.join(dir, `q${i}.wav`); makeWav(p, 44100, 44100); return p })
     let peak = 0
     const poll = setInterval(() => { peak = Math.max(peak, encodeLimiter.active) }, 1)

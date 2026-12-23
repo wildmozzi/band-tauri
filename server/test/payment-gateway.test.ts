@@ -32,7 +32,8 @@ describe('classifyTossError', () => {
 
 describe('PaymentService (axios stubbed)', () => {
   it('confirm sends a timeout and an Idempotency-Key per order', async () => {
-    const { paymentService, TOSS_TIMEOUT_MS } = await import('../src/services/paymentService')
+    const { PaymentService, readPaymentConfig, TOSS_TIMEOUT_MS } = await import('../src/services/paymentService')
+    const paymentService = new PaymentService(readPaymentConfig())
     let seen: any
     axios.post = (async (_url: string, _body: unknown, config: any) => { seen = config; return { data: { paymentKey: 'pk', orderId: 'o1' } } }) as any
     const r = await paymentService.confirmPayment('pk', 'o1', 6900)
@@ -41,7 +42,8 @@ describe('PaymentService (axios stubbed)', () => {
     assert.equal(seen.headers['Idempotency-Key'], 'confirm-o1')
   })
   it('L4: cancel has no Idempotency-Key and treats ALREADY_CANCELED_PAYMENT as success', async () => {
-    const { paymentService } = await import('../src/services/paymentService')
+    const { PaymentService, readPaymentConfig } = await import('../src/services/paymentService')
+    const paymentService = new PaymentService(readPaymentConfig())
     let seen: any
     axios.post = (async (_u: string, _b: unknown, config: any) => { seen = config; throw httpErr(400, 'ALREADY_CANCELED_PAYMENT') }) as any
     const r = await paymentService.cancelPayment('pk', 'reason')
@@ -53,12 +55,14 @@ describe('PaymentService (axios stubbed)', () => {
   })
 
   it('confirm without a response → unknown (not a definitive failure)', async () => {
-    const { paymentService } = await import('../src/services/paymentService')
+    const { PaymentService, readPaymentConfig } = await import('../src/services/paymentService')
+    const paymentService = new PaymentService(readPaymentConfig())
     axios.post = (async () => { throw new Error('socket hang up') }) as any
     assert.equal((await paymentService.confirmPayment('pk', 'o1', 6900)).outcome, 'unknown')
   })
   it('lookup: maps fields, 404 → not found, other errors throw; paymentKey is URL-encoded', async () => {
-    const { paymentService } = await import('../src/services/paymentService')
+    const { PaymentService, readPaymentConfig } = await import('../src/services/paymentService')
+    const paymentService = new PaymentService(readPaymentConfig())
     let url = ''
     axios.get = (async (u: string, config: any) => {
       url = u

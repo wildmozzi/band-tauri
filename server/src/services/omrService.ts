@@ -18,12 +18,18 @@ export interface OmrResult {
   warnings?: string[]
 }
 
-// Audiveris 설정
-const AUDIVERIS_BAT = process.env.AUDIVERIS_BAT || 'C:/Program Files/Audiveris/bin/Audiveris.bat'
-const getJavaPath = () => {
-  if (process.env.JAVA_HOME) {
+// Audiveris 설정 (#307 10번: 서버는 composition.readServerConfig가 시작할 때 한 번 읽는다)
+export interface OmrConfig {
+  /** AUDIVERIS_BAT */
+  audiverisBat: string
+  /** JAVA_HOME에서 찾은 java 실행 명령(없으면 PATH의 java) */
+  javaPath: string
+}
+
+const getJavaPath = (javaHomeEnv: string | undefined) => {
+  if (javaHomeEnv) {
     // Windows 경로 처리 및 따옴표 제거
-    const javaHome = process.env.JAVA_HOME.replace(/"/g, '');
+    const javaHome = javaHomeEnv.replace(/"/g, '');
     const javaExePath = path.join(javaHome, 'bin', 'java.exe');
     if (fs.existsSync(javaExePath)) {
       return `"${javaExePath}"`;
@@ -32,13 +38,19 @@ const getJavaPath = () => {
   return 'java';
 }
 
-const JAVA_PATH = getJavaPath()
+export function readOmrConfig(env: Record<string, string | undefined> = process.env): OmrConfig {
+  return {
+    audiverisBat: env.AUDIVERIS_BAT || 'C:/Program Files/Audiveris/bin/Audiveris.bat',
+    javaPath: getJavaPath(env.JAVA_HOME),
+  }
+}
 
 
 /**
  * PDF 파일을 MusicXML로 변환 (Audiveris 사용)
  */
-export async function convertPdfToMusicXml(pdfPath: string): Promise<OmrResult> {
+export async function convertPdfToMusicXml(pdfPath: string, cfg: OmrConfig = readOmrConfig()): Promise<OmrResult> {
+  const { audiverisBat, javaPath } = cfg
   try {
     console.log(`[OMR] PDF → MusicXML 변환 시작: ${pdfPath}`)
 
@@ -52,7 +64,7 @@ export async function convertPdfToMusicXml(pdfPath: string): Promise<OmrResult> 
 
     // 2. Java 설치 확인
     try {
-      await execAsync(`${JAVA_PATH} -version`, {
+      await execAsync(`${javaPath} -version`, {
         windowsHide: true
       })
     } catch (error: any) {
@@ -69,10 +81,10 @@ export async function convertPdfToMusicXml(pdfPath: string): Promise<OmrResult> 
 
 
     // 3. Audiveris BAT 파일 확인
-    if (!fs.existsSync(AUDIVERIS_BAT)) {
+    if (!fs.existsSync(audiverisBat)) {
       return {
         success: false,
-        error: `Audiveris BAT 파일을 찾을 수 없습니다: ${AUDIVERIS_BAT}\n다운로드: https://github.com/Audiveris/audiveris/releases`
+        error: `Audiveris BAT 파일을 찾을 수 없습니다: ${audiverisBat}\n다운로드: https://github.com/Audiveris/audiveris/releases`
       }
     }
 
@@ -86,7 +98,7 @@ export async function convertPdfToMusicXml(pdfPath: string): Promise<OmrResult> 
     // -export: MusicXML 내보내기
     // -output: 출력 디렉토리
     // -option org.audiveris.omr.sheet.Scale.interlineScale=3: 인식 정확도 향상
-    const command = `"${AUDIVERIS_BAT}" -batch -export -output "${outputDir}" -option org.audiveris.omr.sheet.Scale.interlineScale=3 "${pdfPath}"`
+    const command = `"${audiverisBat}" -batch -export -output "${outputDir}" -option org.audiveris.omr.sheet.Scale.interlineScale=3 "${pdfPath}"`
 
     console.log('[OMR] 명령어:', command)
 
@@ -361,11 +373,12 @@ async function validateAndFixMusicXml(xmlContent: string): Promise<{ content: st
 /**
  * Audiveris 설치 확인 헬퍼 함수
  */
-export async function checkAudiverisInstallation(): Promise<{ installed: boolean; message: string }> {
+export async function checkAudiverisInstallation(cfg: OmrConfig = readOmrConfig()): Promise<{ installed: boolean; message: string }> {
+  const { audiverisBat, javaPath } = cfg
   try {
     // Java 확인
     try {
-      const { stdout } = await execAsync(`${JAVA_PATH} -version`)
+      const { stdout } = await execAsync(`${javaPath} -version`)
       console.log('Java 버전:', stdout)
     } catch {
       return {
@@ -375,10 +388,10 @@ export async function checkAudiverisInstallation(): Promise<{ installed: boolean
     }
 
     // Audiveris BAT 확인
-    if (!fs.existsSync(AUDIVERIS_BAT)) {
+    if (!fs.existsSync(audiverisBat)) {
       return {
         installed: false,
-        message: `Audiveris BAT 파일이 없습니다: ${AUDIVERIS_BAT}\n다운로드: https://github.com/Audiveris/audiveris/releases`
+        message: `Audiveris BAT 파일이 없습니다: ${audiverisBat}\n다운로드: https://github.com/Audiveris/audiveris/releases`
       }
     }
 

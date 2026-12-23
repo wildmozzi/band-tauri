@@ -17,7 +17,7 @@ import type { SeparationResult } from '../src/services/demucsProvider'
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'band-music-route-'))
 const uploadDir = path.join(base, 'uploads')
 fs.mkdirSync(uploadDir, { recursive: true })
-process.env.UPLOAD_DIR = uploadDir // lib/uploads가 로드 때 읽는다
+process.env.UPLOAD_DIR = uploadDir // createApp이 readServerConfig로 읽는다
 process.env.STEM_FORMAT = 'wav' // ffmpeg 없이
 
 const MP3 = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0, 0, 0, 0, 0, 0])

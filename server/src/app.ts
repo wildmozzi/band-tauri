@@ -7,7 +7,6 @@ import { createRoomsRouter } from './routes/rooms'
 import { resolveCorsOrigin } from './lib/securityConfig'
 import { passthrough } from './lib/http'
 import { apiLimiter, paymentLimiter } from './lib/rateLimits'
-import { UPLOAD_DIR } from './lib/uploads'
 import { createStorageRouter } from './routes/storage'
 import { createAvatarRouter } from './routes/avatars'
 import type { UploadQuota } from './services/postImageService'
@@ -71,8 +70,10 @@ export function createApp(options: AppOptions = {}) {
   app.use(express.json({ limit: '1mb' }))
   app.use(express.urlencoded({ extended: true, limit: '1mb' }))
 
+  const services = createServices(options)
+
   // 업로드 파일 정적 서빙: 브라우저가 문서로 렌더링하지 않도록 attachment + nosniff(helmet)
-  app.use('/uploads', express.static(UPLOAD_DIR, {
+  app.use('/uploads', express.static(services.uploads.dir, {
     dotfiles: 'deny',
     index: false,
     setHeaders: (res) => {
@@ -80,14 +81,13 @@ export function createApp(options: AppOptions = {}) {
     },
   }))
 
-  const services = createServices(options)
-
   // API 라우트
   const limit = options.rateLimits === false ? passthrough : null
   app.use('/api', limit ?? apiLimiter)
   app.use('/api/music', createMusicRouter(
     services.stemSeparation,
     services.auth,
+    { uploads: services.uploads, ...services.musicConfig },
     { rateLimits: options.rateLimits, separate: options.separateStems },
   ))
   app.use('/api/payment', limit ?? paymentLimiter, createPaymentRouter(services.subscriptionService, services.paymentOrderService, services.auth))

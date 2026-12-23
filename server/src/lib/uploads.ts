@@ -1,73 +1,92 @@
 import * as fs from 'fs'
 import * as path from 'path'
 
-/**
- * 업로드 파일 디렉터리와 안전한 경로 처리 (C1: 경로 순회 방지)
- * UPLOAD_DIR 환경변수로 바꿀 수 있다(테스트용). 기본값: <server>/uploads
- */
-export const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || path.join(__dirname, '..', '..', 'uploads'))
+type Env = Record<string, string | undefined>
+
+export interface UploadsConfig {
+  /** 업로드 파일 디렉터리(절대 경로) */
+  dir: string
+}
+
+/** UPLOAD_DIR 환경변수로 바꿀 수 있다(테스트용). 기본값: <server>/uploads (#307 10번: composition.readServerConfig가 한 번 읽는다) */
+export function readUploadsConfig(env: Env = process.env): UploadsConfig {
+  return { dir: path.resolve(env.UPLOAD_DIR || path.join(__dirname, '..', '..', 'uploads')) }
+}
 
 /** 허용 파일명: 영문/숫자로 시작, 영문/숫자/._- 만. 경로 구분자·dotfile 불가 */
 const SAFE_FILENAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/
 
-export function ensureUploadDir() {
-  if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true })
+/** 업로드 디렉터리 하나와 그 안의 안전한 경로 처리(C1: 경로 순회 방지)·소유자 기록 */
+export interface Uploads {
+  readonly dir: string
+  ensureDir(): void
+  /**
+   * 클라이언트가 준 파일명을 검증하고 업로드 디렉터리 안의 절대경로로 변환한다.
+   * 화이트리스트 → '..' 금지 → basename 일치 → resolve 후 업로드 디렉터리 접두 검사.
+   * 하나라도 실패하면 null.
+   */
+  resolvePath(name: unknown): string | null
+  recordOwner(filename: string, userId: string): void
+  getOwner(filename: string): string | null
+  removeOwner(filename: string): void
 }
 
-/**
- * 클라이언트가 준 파일명을 검증하고 업로드 디렉터리 안의 절대경로로 변환한다.
- * 화이트리스트 → '..' 금지 → basename 일치 → resolve 후 업로드 디렉터리 접두 검사.
- * 하나라도 실패하면 null.
- */
-export function resolveUploadPath(name: unknown): string | null {
-  if (typeof name !== 'string') return null
-  if (!SAFE_FILENAME.test(name)) return null
-  if (name.includes('..')) return null
-  if (path.basename(name) !== name) return null
-  const full = path.resolve(UPLOAD_DIR, name)
-  if (!full.startsWith(UPLOAD_DIR + path.sep)) return null
-  return full
-}
-
-// ---------- 소유자 기록 (파일명 → userId) ----------
-// 업로드 디렉터리의 dotfile에 저장 (SAFE_FILENAME이 dotfile을 막으므로 API/정적 서빙으로 노출되지 않음)
-
-const OWNERS_FILE = path.join(UPLOAD_DIR, '.owners.json')
-let owners: Record<string, string> | null = null
-
-function loadOwners(): Record<string, string> {
-  if (owners) return owners
-  try {
-    owners = JSON.parse(fs.readFileSync(OWNERS_FILE, 'utf8')) as Record<string, string>
-  } catch {
-    owners = {}
+export function createUploads(cfg: UploadsConfig): Uploads {
+  const dir = cfg.dir
+  const ensureDir = () => {
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
   }
-  return owners
-}
 
-function saveOwners() {
-  try {
-    ensureUploadDir()
-    fs.writeFileSync(OWNERS_FILE, JSON.stringify(owners ?? {}))
-  } catch (err) {
-    console.error('[Uploads] Failed to persist owner registry:', err)
+  // ---------- 소유자 기록 (파일명 → userId) ----------
+  // 업로드 디렉터리의 dotfile에 저장 (SAFE_FILENAME이 dotfile을 막으므로 API/정적 서빙으로 노출되지 않음)
+  const ownersFile = path.join(dir, '.owners.json')
+  let owners: Record<string, string> | null = null
+
+  const loadOwners = (): Record<string, string> => {
+    if (owners) return owners
+    try {
+      owners = JSON.parse(fs.readFileSync(ownersFile, 'utf8')) as Record<string, string>
+    } catch {
+      owners = {}
+    }
+    return owners
   }
-}
 
-export function recordUploadOwner(filename: string, userId: string) {
-  loadOwners()[filename] = userId
-  saveOwners()
-}
+  const saveOwners = () => {
+    try {
+      ensureDir()
+      fs.writeFileSync(ownersFile, JSON.stringify(owners ?? {}))
+    } catch (err) {
+      console.error('[Uploads] Failed to persist owner registry:', err)
+    }
+  }
 
-export function getUploadOwner(filename: string): string | null {
-  return loadOwners()[filename] ?? null
-}
-
-export function removeUploadOwner(filename: string) {
-  const o = loadOwners()
-  if (filename in o) {
-    delete o[filename]
-    saveOwners()
+  return {
+    dir,
+    ensureDir,
+    resolvePath(name) {
+      if (typeof name !== 'string') return null
+      if (!SAFE_FILENAME.test(name)) return null
+      if (name.includes('..')) return null
+      if (path.basename(name) !== name) return null
+      const full = path.resolve(dir, name)
+      if (!full.startsWith(dir + path.sep)) return null
+      return full
+    },
+    recordOwner(filename, userId) {
+      loadOwners()[filename] = userId
+      saveOwners()
+    },
+    getOwner(filename) {
+      return loadOwners()[filename] ?? null
+    },
+    removeOwner(filename) {
+      const o = loadOwners()
+      if (filename in o) {
+        delete o[filename]
+        saveOwners()
+      }
+    },
   }
 }
 

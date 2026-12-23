@@ -6,19 +6,11 @@ import { v4 as uuidv4 } from 'uuid'
 import type { HttpAuth } from '../lib/auth'
 import { passthrough, sendServiceError } from '../lib/http'
 import { uploadLimiter } from '../lib/rateLimits'
-import {
-  UPLOAD_DIR,
-  ensureUploadDir,
-  resolveUploadPath,
-  recordUploadOwner,
-  getUploadOwner,
-  removeUploadOwner,
-  matchesFileSignature,
-} from '../lib/uploads'
+import { matchesFileSignature, type Uploads } from '../lib/uploads'
 import { safeUnlink, tryDecodeFilename } from '../lib/files'
 import { convertMp3ToMidi } from '../services/amtService'
-import { separateAudioWithProvider, currentProvider, type SeparationResult } from '../services/demucsProvider'
-import { convertPdfToMusicXml } from '../services/omrService'
+import { separateAudioWithProvider, type DemucsConfig, type SeparationResult } from '../services/demucsProvider'
+import { convertPdfToMusicXml, type OmrConfig } from '../services/omrService'
 import type { StemSeparationService } from '../services/stemSeparationService'
 import { separationIdParams, uploadFilenameParams } from './schemas'
 
@@ -39,11 +31,11 @@ function parseFilename(req: Request, res: Response): string | null {
   return parsed.data.filename
 }
 
-// Multer 설정: 파일 저장 위치 및 파일명 설정
-const storage = multer.diskStorage({
+// Multer 설정: 파일 저장 위치(uploads.dir) 및 파일명 설정
+const diskStorage = (uploads: Uploads) => multer.diskStorage({
   destination: (req, file, cb) => {
-    ensureUploadDir()
-    cb(null, UPLOAD_DIR)
+    uploads.ensureDir()
+    cb(null, uploads.dir)
   },
   filename: (req, file, cb) => {
     // 한글 파일명 문제 해결: ASCII만 사용
@@ -82,13 +74,23 @@ const fileFilter = (req: Request, file: Express.Multer.File, cb: multer.FileFilt
 }
 
 // Multer 인스턴스 생성
-const upload = multer({
-  storage,
+const createUpload = (uploads: Uploads) => multer({
+  storage: diskStorage(uploads),
   fileFilter,
   limits: {
     fileSize: 50 * 1024 * 1024 // 50MB 제한
   }
 })
+
+/** 악보·음원 경로가 쓰는 환경 설정 묶음 (#307 10번: composition이 시작할 때 한 번 읽어 넘긴다) */
+export interface MusicDeps {
+  /** 업로드 디렉터리(UPLOAD_DIR)와 소유자 기록 */
+  uploads: Uploads
+  /** 음원 분리 provider 설정(DEMUCS_PROVIDER 등) */
+  demucs: DemucsConfig
+  /** PDF → MusicXML(Audiveris) 설정 */
+  omr: OmrConfig
+}
 
 export interface MusicRouteOptions {
   /** false면 올리기 두 경로의 IP 제한(uploadLimiter)을 끈다(테스트) */
@@ -104,10 +106,13 @@ export interface MusicRouteOptions {
 export function createMusicRouter(
   stems: StemSeparationService,
   auth: HttpAuth,
+  music: MusicDeps,
   opts: MusicRouteOptions = {},
 ) {
   const { requireAuth } = auth
-  const separate = opts.separate ?? ((filePath: string) => separateAudioWithProvider(filePath))
+  const { uploads } = music
+  const upload = createUpload(uploads)
+  const separate = opts.separate ?? ((filePath: string) => separateAudioWithProvider(filePath, music.demucs))
   const router = express.Router()
   router.post(['/upload-score', '/separate-stems'], opts.rateLimits === false ? passthrough : uploadLimiter)
 
@@ -150,7 +155,7 @@ export function createMusicRouter(
 
       // XML 또는 MIDI 파일인 경우: 바로 성공 응답
       if (['.xml', '.musicxml', '.mid', '.midi'].includes(ext)) {
-        recordUploadOwner(file.filename, userId)
+        uploads.recordOwner(file.filename, userId)
         return res.json({
           success: true,
           fileType: ext.includes('xml') ? 'xml' : 'midi',
@@ -165,7 +170,7 @@ export function createMusicRouter(
       if (ext === '.pdf') {
         console.log('[Music Upload] PDF 파일 변환 시작 (OMR)')
 
-        const omrResult = await convertPdfToMusicXml(file.path)
+        const omrResult = await convertPdfToMusicXml(file.path, music.omr)
 
         if (!omrResult.success || !omrResult.musicXmlPath) {
           // 변환 실패 시 업로드된 파일 삭제
@@ -181,7 +186,7 @@ export function createMusicRouter(
         }
 
         const xmlFileName = path.basename(omrResult.musicXmlPath)
-        recordUploadOwner(xmlFileName, userId)
+        uploads.recordOwner(xmlFileName, userId)
 
         // 원본 PDF 파일 삭제
         if (uploadedFilePath && fs.existsSync(uploadedFilePath)) {
@@ -220,8 +225,8 @@ export function createMusicRouter(
         }
 
         const midiFileName = path.basename(conversionResult.midiPath)
-        recordUploadOwner(midiFileName, userId)
-        recordUploadOwner(file.filename, userId)
+        uploads.recordOwner(midiFileName, userId)
+        uploads.recordOwner(file.filename, userId)
 
         return res.json({
           success: true,
@@ -265,12 +270,12 @@ export function createMusicRouter(
     try {
       const filename = parseFilename(req, res)
       if (filename === null) return
-      const filePath = resolveUploadPath(filename)
+      const filePath = uploads.resolvePath(filename)
       if (!filePath) {
         return res.status(400).json({ success: false, error: '잘못된 파일명입니다.' })
       }
 
-      if (getUploadOwner(filename) !== res.locals.userId) {
+      if (uploads.getOwner(filename) !== res.locals.userId) {
         return res.status(403).json({ success: false, error: '파일에 접근할 권한이 없습니다.' })
       }
 
@@ -283,7 +288,7 @@ export function createMusicRouter(
       }
 
       // 파일 전송 (root 고정: 업로드 디렉터리 밖으로 나갈 수 없음)
-      res.sendFile(filename, { root: UPLOAD_DIR, dotfiles: 'deny', headers: { 'Content-Disposition': 'attachment' } })
+      res.sendFile(filename, { root: uploads.dir, dotfiles: 'deny', headers: { 'Content-Disposition': 'attachment' } })
     } catch (error) {
       console.error('[Music Download] 오류:', error)
       return res.status(500).json({
@@ -301,12 +306,12 @@ export function createMusicRouter(
     try {
       const filename = parseFilename(req, res)
       if (filename === null) return
-      const filePath = resolveUploadPath(filename)
+      const filePath = uploads.resolvePath(filename)
       if (!filePath) {
         return res.status(400).json({ success: false, error: '잘못된 파일명입니다.' })
       }
 
-      if (getUploadOwner(filename) !== res.locals.userId) {
+      if (uploads.getOwner(filename) !== res.locals.userId) {
         return res.status(403).json({ success: false, error: '파일을 삭제할 권한이 없습니다.' })
       }
 
@@ -320,7 +325,7 @@ export function createMusicRouter(
 
       // 파일 삭제
       fs.unlinkSync(filePath)
-      removeUploadOwner(filename)
+      uploads.removeOwner(filename)
 
       return res.json({
         success: true,
@@ -367,7 +372,7 @@ export function createMusicRouter(
         return res.status(400).json({ success: false, error: '파일 내용이 MP3 형식이 아닙니다.' })
       }
 
-      console.log(`[Music Separate] 음원 분리 요청: ${originalFilename} (Provider: ${currentProvider})`)
+      console.log(`[Music Separate] 음원 분리 요청: ${originalFilename} (Provider: ${music.demucs.provider})`)
 
       const userId = res.locals.userId as string
 

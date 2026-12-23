@@ -4,7 +4,7 @@ import { createServer as createHttpServer } from 'http'
 import { createServer as createHttpsServer } from 'https'
 import { readFileSync, existsSync } from 'fs'
 import { createApp } from './app'
-import { supabaseAdmin as supabase } from './lib/supabase'
+import { createSupabaseAdmin } from './lib/supabase'
 import type { WebSocketServer } from 'ws'
 import { initializeWebSocket, wsActivity, wsBacking } from './services/wsService'
 import { scheduleCleanup } from './services/cleanupService'
@@ -15,7 +15,7 @@ import { requirePublicApiUrl } from './lib/securityConfig'
 import { shouldRunMaintenance } from './lib/maintenanceMode'
 import { resolveRoomTracksEnv } from './lib/roomTracksEnv'
 import { scheduleBackingSweeps } from './services/backingTrackService'
-import { createBackingTracks, createServices } from './composition'
+import { createBackingTracks, createServices, readServerConfig } from './composition'
 
 // 운영에서 PUBLIC_API_URL이 없으면 여기서 실패한다 (게시글 이미지 URL이 상대 경로로 저장되는 것을 막음)
 requirePublicApiUrl()
@@ -24,6 +24,10 @@ requirePublicApiUrl()
 const roomTracksEnv = resolveRoomTracksEnv()
 
 const PORT = Number(process.env.PORT || 8080)
+
+// 모듈 밖 환경변수는 여기서 한 번 읽는다(#307 10번, 목록: composition.ServerConfig·.env.example)
+const config = readServerConfig()
+const supabase = createSupabaseAdmin(config.supabase)
 
 // 운영 집계(GET /api/ops/activity, P1-17①)는 아래에서 WS 서버를 만든 뒤부터 값을 돌려준다
 let wss: WebSocketServer | null = null
@@ -41,7 +45,7 @@ else if (backingTracks.uploadsOff === 'public-storage') {
 // 시작 청소(자기 환경 접두사의 옛 프로세스 객체)와 매시 안전망. 환경 접두사로 갈라 두었으므로 주 서버가 아니어도 자기 것은 자기가 치운다
 scheduleBackingSweeps(backingTracks)
 
-const services = createServices({}, supabase)
+const services = createServices({}, supabase, config)
 const app = createApp({ ...services, activity: () => (wss ? wsActivity(wss) : null), backingTracks })
 /** 시그널링에 넘길 음원 삭제 함수: 자기 환경 접두사에 묶여 있다(서비스가 key를 다시 확인한다) */
 const backingDeps = { deleteRoomTrack: (key: string) => backingTracks.deleteObject(key) }

@@ -12,7 +12,7 @@ import {
 import { getDefaultStorage } from '../storage/config'
 import { createSupabaseStorageAdapter } from '../storage/supabaseAdapter'
 import type { StorageAdapter } from '../storage/types'
-import { prepareStemForUpload, CONTENT_TYPES, type PreparedStem, type StemFormat } from './stemEncoder'
+import { createStemEncoder, CONTENT_TYPES, type PreparedStem, type StemEncoder, type StemFormat } from './stemEncoder'
 import { ServiceError } from './errors'
 
 export interface StemRepos {
@@ -26,7 +26,7 @@ export interface StemRepos {
 export function stemReposFor(supabase: SupabaseClient, storage?: StorageAdapter | null): StemRepos {
   return {
     separations: createStemSeparationRepository(supabase),
-    storage: storage ?? getDefaultStorage('audio-stems') ?? createSupabaseStorageAdapter(supabase, 'audio-stems'),
+    storage: storage ?? getDefaultStorage('audio-stems', supabase) ?? createSupabaseStorageAdapter(supabase, 'audio-stems'),
     legacy: createSupabaseStorageAdapter(supabase, 'audio-stems'),
   }
 }
@@ -52,6 +52,8 @@ export class StemSeparationService {
     private readonly repos: StemRepos | null,
     private readonly now: () => Date = () => new Date(),
     private readonly urlTtlSec: number = stemUrlTtlSec(),
+    /** 스템 인코더(인코딩 큐 포함). 서버는 composition이 하나 만들어 넘긴다. 기본: 지금 env로 새로 만든다 */
+    private readonly encoder: StemEncoder = createStemEncoder(),
   ) {}
 
   get available(): boolean {
@@ -92,7 +94,7 @@ export class StemSeparationService {
 
       let prepared: PreparedStem | null = null
       try {
-        prepared = await prepareStemForUpload(localPath)
+        prepared = await this.encoder.prepareForUpload(localPath)
         let { storagePath, error: uploadError } = await put(stemName, prepared.path, prepared.ext)
 
         if (uploadError && prepared.ext === 'ogg') {

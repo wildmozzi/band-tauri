@@ -15,7 +15,6 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 
-export const OPUS_BITRATE = process.env.STEM_OPUS_BITRATE || '160k'
 const ENCODE_TIMEOUT_MS = 5 * 60 * 1000
 
 /**
@@ -24,11 +23,34 @@ const ENCODE_TIMEOUT_MS = 5 * 60 * 1000
  * - 프로세스 우선순위 낮춤: STEM_ENCODE_NICE (기본 10, POSIX nice 값; Windows는 우선순위 클래스로 매핑)
  * - libopus compression_level 5 (기본 10 대비 CPU 약 27%↓, 160k에서 크기 차이 0.1%; 8~9는 10과 출력이 같아 효과 없음), 스레드 1개
  */
-const ENCODE_CONCURRENCY = Math.max(1, Number(process.env.STEM_ENCODE_CONCURRENCY) || 1)
-const ENCODE_NICE = Number.isFinite(Number(process.env.STEM_ENCODE_NICE)) && process.env.STEM_ENCODE_NICE !== ''
-  ? Number(process.env.STEM_ENCODE_NICE)
-  : 10
-const OPUS_COMPRESSION_LEVEL = process.env.STEM_OPUS_COMPRESSION_LEVEL || '5'
+export interface StemEncodingConfig {
+  /** STEM_FORMAT=wav면 인코딩을 끈다(비상 스위치). 기본 ogg */
+  format: StemFormat
+  /** STEM_OPUS_BITRATE (기본 160k) */
+  bitrate: string
+  /** STEM_ENCODE_CONCURRENCY (기본 1) */
+  concurrency: number
+  /** STEM_ENCODE_NICE (기본 10) */
+  nice: number
+  /** STEM_OPUS_COMPRESSION_LEVEL (기본 5) */
+  compressionLevel: string
+  /** FFMPEG_PATH (기본 PATH의 ffmpeg) */
+  ffmpeg: string
+}
+
+/** 스템 인코딩 설정 (#307 10번: 서버는 composition.readServerConfig가 시작할 때 한 번 읽는다) */
+export function readStemEncodingConfig(env: Record<string, string | undefined> = process.env): StemEncodingConfig {
+  return {
+    format: (env.STEM_FORMAT || '').toLowerCase() === 'wav' ? 'wav' : 'ogg',
+    bitrate: env.STEM_OPUS_BITRATE || '160k',
+    concurrency: Math.max(1, Number(env.STEM_ENCODE_CONCURRENCY) || 1),
+    nice: Number.isFinite(Number(env.STEM_ENCODE_NICE)) && env.STEM_ENCODE_NICE !== ''
+      ? Number(env.STEM_ENCODE_NICE)
+      : 10,
+    compressionLevel: env.STEM_OPUS_COMPRESSION_LEVEL || '5',
+    ffmpeg: env.FFMPEG_PATH || 'ffmpeg',
+  }
+}
 
 export interface Limiter {
   <T>(task: () => Promise<T>): Promise<T>
@@ -60,9 +82,6 @@ export function createLimiter(n: number): Limiter {
   return run
 }
 
-/** 프로세스 전역 인코딩 큐 (모든 요청이 공유) */
-export const encodeLimiter = createLimiter(ENCODE_CONCURRENCY)
-
 export type StemFormat = 'ogg' | 'wav'
 
 export interface PreparedStem {
@@ -79,29 +98,60 @@ export const CONTENT_TYPES: Record<StemFormat, string> = {
   wav: 'audio/wav',
 }
 
-export function ffmpegPath(): string {
-  return process.env.FFMPEG_PATH || 'ffmpeg'
+export interface StemEncoder {
+  readonly config: StemEncodingConfig
+  /** 이 인코더의 인코딩 큐 — 서버는 composition이 인코더를 하나만 만들어 모든 요청이 공유한다 */
+  readonly limiter: Limiter
+  /**
+   * WAV(또는 ffmpeg가 읽을 수 있는 임의 오디오) → Opus/Ogg 48kHz 스테레오.
+   * 실패 시 reject (stderr 마지막 부분 포함).
+   */
+  encodeToOpus(inPath: string, outPath: string, opts?: { bitrate?: string; ffmpeg?: string }): Promise<void>
+  /**
+   * 업로드 직전 스템 준비: Opus로 인코딩하고, 실패하면 원본 WAV를 그대로 쓴다.
+   * 성공 시 원본 WAV는 지우지 않는다(호출자가 업로드 후 둘 다 정리).
+   */
+  prepareForUpload(localPath: string, opts?: { ffmpeg?: string }): Promise<PreparedStem>
 }
 
-/**
- * WAV(또는 ffmpeg가 읽을 수 있는 임의 오디오) → Opus/Ogg 48kHz 스테레오.
- * 실패 시 reject (stderr 마지막 부분 포함).
- */
-export function encodeToOpus(inPath: string, outPath: string, opts?: { bitrate?: string; ffmpeg?: string }): Promise<void> {
-  return encodeLimiter(() => runFfmpegOpus(inPath, outPath, opts))
+export function createStemEncoder(cfg: StemEncodingConfig = readStemEncodingConfig()): StemEncoder {
+  const limiter = createLimiter(cfg.concurrency)
+  const encodeToOpus: StemEncoder['encodeToOpus'] = (inPath, outPath, opts) =>
+    limiter(() => runFfmpegOpus(cfg, inPath, outPath, opts))
+  return {
+    config: cfg,
+    limiter,
+    encodeToOpus,
+    async prepareForUpload(localPath, opts) {
+      const wav: PreparedStem = { path: localPath, ext: 'wav', contentType: CONTENT_TYPES.wav, fellBack: false }
+      if (cfg.format === 'wav') return wav
+
+      const outPath = path.join(
+        path.dirname(localPath),
+        `${path.basename(localPath, path.extname(localPath))}.${process.pid}.${Date.now()}.ogg`
+      )
+      try {
+        await encodeToOpus(localPath, outPath, opts)
+        return { path: outPath, ext: 'ogg', contentType: CONTENT_TYPES.ogg, fellBack: false }
+      } catch (err) {
+        console.warn(`[StemEncoder] Opus 인코딩 실패 → WAV 폴백: ${path.basename(localPath)}:`, err instanceof Error ? err.message : err)
+        return { ...wav, fellBack: true }
+      }
+    },
+  }
 }
 
-function runFfmpegOpus(inPath: string, outPath: string, opts?: { bitrate?: string; ffmpeg?: string }): Promise<void> {
+function runFfmpegOpus(cfg: StemEncodingConfig, inPath: string, outPath: string, opts?: { bitrate?: string; ffmpeg?: string }): Promise<void> {
   const args = [
     '-threads', '1',
     '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
     '-i', inPath,
     '-vn', '-map_metadata', '-1',
     '-c:a', 'libopus',
-    '-b:a', opts?.bitrate || OPUS_BITRATE,
+    '-b:a', opts?.bitrate || cfg.bitrate,
     '-vbr', 'on',
     '-application', 'audio',
-    '-compression_level', OPUS_COMPRESSION_LEVEL,
+    '-compression_level', cfg.compressionLevel,
     '-ar', '48000',
     '-ac', '2',
     '-f', 'ogg',
@@ -121,9 +171,9 @@ function runFfmpegOpus(inPath: string, outPath: string, opts?: { bitrate?: strin
         resolve()
       }
     }
-    const proc = spawn(opts?.ffmpeg || ffmpegPath(), args, { stdio: ['ignore', 'ignore', 'pipe'] })
-    if (proc.pid && ENCODE_NICE !== 0) {
-      try { os.setPriority(proc.pid, ENCODE_NICE) } catch { /* 권한 없음 등: 우선순위 그대로 진행 */ }
+    const proc = spawn(opts?.ffmpeg || cfg.ffmpeg, args, { stdio: ['ignore', 'ignore', 'pipe'] })
+    if (proc.pid && cfg.nice !== 0) {
+      try { os.setPriority(proc.pid, cfg.nice) } catch { /* 권한 없음 등: 우선순위 그대로 진행 */ }
     }
     const timer = setTimeout(() => {
       proc.kill('SIGKILL')
@@ -144,27 +194,6 @@ function runFfmpegOpus(inPath: string, outPath: string, opts?: { bitrate?: strin
       done()
     })
   })
-}
-
-/**
- * 업로드 직전 스템 준비: Opus로 인코딩하고, 실패하면 원본 WAV를 그대로 쓴다.
- * 성공 시 원본 WAV는 지우지 않는다(호출자가 업로드 후 둘 다 정리).
- */
-export async function prepareStemForUpload(localPath: string, opts?: { ffmpeg?: string }): Promise<PreparedStem> {
-  const wav: PreparedStem = { path: localPath, ext: 'wav', contentType: CONTENT_TYPES.wav, fellBack: false }
-  if ((process.env.STEM_FORMAT || '').toLowerCase() === 'wav') return wav
-
-  const outPath = path.join(
-    path.dirname(localPath),
-    `${path.basename(localPath, path.extname(localPath))}.${process.pid}.${Date.now()}.ogg`
-  )
-  try {
-    await encodeToOpus(localPath, outPath, opts)
-    return { path: outPath, ext: 'ogg', contentType: CONTENT_TYPES.ogg, fellBack: false }
-  } catch (err) {
-    console.warn(`[StemEncoder] Opus 인코딩 실패 → WAV 폴백: ${path.basename(localPath)}:`, err instanceof Error ? err.message : err)
-    return { ...wav, fellBack: true }
-  }
 }
 
 // ---------------------------------------------------------------------------

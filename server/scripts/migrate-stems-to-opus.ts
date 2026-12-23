@@ -21,7 +21,7 @@ import * as os from 'os'
 import * as path from 'path'
 import { createClient, SupabaseClient } from '@supabase/supabase-js'
 import { STEM_BUCKET, STEM_NAMES, StemName, stemFormatOf, storagePathFromPublicUrl } from '../src/lib/stemStorage'
-import { encodeToOpus, oggOpusDurationSec, wavDurationSec, CONTENT_TYPES } from '../src/services/stemEncoder'
+import { createStemEncoder, oggOpusDurationSec, wavDurationSec, CONTENT_TYPES } from '../src/services/stemEncoder'
 
 export interface SeparationRow {
   id: string
@@ -199,6 +199,9 @@ export async function commitStemUrl(supabase: Db, item: MigrationItem, oggUrl: s
   }
 }
 
+/** 이 스크립트의 인코더 하나(인코딩 큐 공유). 설정은 지금 env(STEM_OPUS_BITRATE 등) */
+const encoder = createStemEncoder()
+
 async function migrateOne(supabase: SupabaseClient, item: MigrationItem, tmp: string): Promise<{ wav: number; ogg: number }> {
   const bucket = supabase.storage.from(STEM_BUCKET)
   const wavFile = path.join(tmp, 'in.wav')
@@ -209,7 +212,7 @@ async function migrateOne(supabase: SupabaseClient, item: MigrationItem, tmp: st
   const wavBuf = Buffer.from(await blob.arrayBuffer())
   fs.writeFileSync(wavFile, wavBuf)
 
-  await encodeToOpus(wavFile, oggFile)
+  await encoder.encodeToOpus(wavFile, oggFile)
   const oggBuf = fs.readFileSync(oggFile)
 
   const wavSec = wavDurationSec(wavBuf)

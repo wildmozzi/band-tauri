@@ -9,9 +9,21 @@ import * as path from 'path'
  * 예시: Basic Pitch API (Spotify), AnthemScore API, Klangio API 등을 사용 가능
  */
 
-// 환경변수에서 API 키를 가져옵니다
-const AMT_API_KEY = process.env.AMT_API_KEY || 'demo-api-key'
-const AMT_API_URL = process.env.AMT_API_URL || 'https://api.example-amt.com'
+export interface AmtConfig {
+  apiKey: string
+  apiUrl: string
+}
+
+/**
+ * AMT_API_KEY / AMT_API_URL (#307 10번: 모듈 로드 때 읽지 않는다).
+ * 지금은 아래 주석 처리된 실제 API 호출 예시만 이 값을 쓴다 — 변환은 가짜 MIDI라 서버 조립(composition)에 묶지 않았다(#307 6번에서 결정).
+ */
+export function readAmtConfig(env: Record<string, string | undefined> = process.env): AmtConfig {
+  return {
+    apiKey: env.AMT_API_KEY || 'demo-api-key',
+    apiUrl: env.AMT_API_URL || 'https://api.example-amt.com',
+  }
+}
 
 interface ConversionResult {
   success: boolean
@@ -30,6 +42,8 @@ export async function convertMp3ToMidi(mp3FilePath: string): Promise<ConversionR
 
     // 실제 상용 API 호출 예시 (Basic Pitch, AnthemScore, Klangio 등)
     /*
+    const { apiKey: AMT_API_KEY, apiUrl: AMT_API_URL } = readAmtConfig()
+
     // 1. 파일을 읽어서 Base64로 인코딩
     const fileBuffer = fs.readFileSync(mp3FilePath)
     const base64Audio = fileBuffer.toString('base64')
