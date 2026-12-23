@@ -47,19 +47,22 @@ async function fakeSeparate(filePath: string): Promise<SeparationResult> {
 const servers: Server[] = []
 let StemSeparationService: typeof StemSvc
 
-async function start(stemSeparation: StemSvc): Promise<string> {
+async function start(stemSeparation: StemSvc, separateStems: (p: string) => Promise<SeparationResult> = fakeSeparate): Promise<string> {
   const { createApp } = await import('../src/app')
-  const server = createApp({ supabase: null, verifyToken: testVerifier, rateLimits: false, stemSeparation, separateStems: fakeSeparate }).listen(0)
+  const server = createApp({ supabase: null, verifyToken: testVerifier, rateLimits: false, stemSeparation, separateStems }).listen(0)
   servers.push(server)
   await new Promise(r => server.once('listening', r))
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`
 }
 
-function upload(url: string, user: string) {
+function upload(url: string, user: string, name = 'song.mp3', body: Uint8Array = MP3, route = 'separate-stems') {
   const fd = new FormData()
-  fd.append('file', new Blob([MP3]), 'song.mp3')
-  return fetch(`${url}/api/music/separate-stems`, { method: 'POST', body: fd, headers: bearer(user) })
+  fd.append('file', new Blob([body]), name)
+  return fetch(`${url}/api/music/${route}`, { method: 'POST', body: fd, headers: bearer(user) })
 }
+
+/** 업로드 폴더에 multer 이름(<시각>_<이름>)으로 남은 파일 */
+const leftovers = (sanitized: string) => fs.readdirSync(uploadDir).filter(n => n.endsWith(`_${sanitized}`))
 
 const rows = [row({}), row({ id: '00000000-0000-4000-8000-000000000002', user_id: 'bob', storage_folder: 'bob/x' })]
 const inserted: StemSeparationRow[] = []
@@ -142,5 +145,80 @@ describe('DELETE /api/music/stem-separation/:id (service errors via sendServiceE
     const url = await start(new StemSeparationService(null))
     const r = await fetch(`${url}/api/music/stem-separation/${rows[0].id}`, { method: 'DELETE' })
     assert.equal(r.status, 503)
+  })
+})
+
+describe('#307 6번: 올린 파일 정리는 한 곳(finally)', () => {
+  it('separate-stems: 분리 실패·예외·로컬 폴백·형식 거부 모두 올린 MP3를 남기지 않는다', async () => {
+    const failing = async (p: string): Promise<SeparationResult> => { seen.push(p); return { success: false, error: 'C:/secret/path stderr' } }
+    let url = await start(new StemSeparationService(null), failing)
+    let r = await upload(url, 'alice', 'fail-one.mp3')
+    assert.equal(r.status, 500)
+    assert.deepEqual(await r.json(), { success: false, error: '음원 분리에 실패했습니다.' })
+    assert.deepEqual(leftovers('fail-one.mp3'), [])
+
+    const throwing = async (p: string): Promise<SeparationResult> => { seen.push(p); throw new Error('boom') }
+    url = await start(new StemSeparationService(null), throwing)
+    r = await upload(url, 'alice', 'throw-one.mp3')
+    assert.equal(r.status, 500)
+    assert.deepEqual(await r.json(), { success: false, error: '음원 분리 중 오류가 발생했습니다.' })
+    assert.deepEqual(leftovers('throw-one.mp3'), [])
+
+    url = await start(new StemSeparationService(null))
+    r = await upload(url, 'alice', 'local-one.mp3')
+    assert.equal(r.status, 200, 'local fallback answer unchanged')
+    assert.deepEqual(leftovers('local-one.mp3'), [], 'the uploaded mp3 is removed (stems stay, as before)')
+    assert.ok(leftovers('local-one_vocals.wav').length === 1)
+
+    r = await upload(url, 'alice', 'not-mp3.mid', new Uint8Array([0x4d, 0x54, 0x68, 0x64]))
+    assert.equal(r.status, 400)
+    assert.deepEqual(await r.json(), { success: false, error: 'MP3 파일만 업로드 가능합니다.' })
+    assert.deepEqual(leftovers('not-mp3.mid'), [])
+
+    r = await upload(url, 'alice', 'fake.mp3', new Uint8Array([1, 2, 3, 4]))
+    assert.equal(r.status, 400)
+    assert.deepEqual(await r.json(), { success: false, error: '파일 내용이 MP3 형식이 아닙니다.' })
+    assert.deepEqual(leftovers('fake.mp3'), [])
+  })
+
+  it('upload-score: 서명 불일치는 지우고, MIDI 원본은 소유자 기록과 함께 남긴다 (응답 그대로)', async () => {
+    const url = await start(new StemSeparationService(null))
+    let r = await upload(url, 'alice', 'bad-score.mid', new Uint8Array([1, 2, 3, 4]), 'upload-score')
+    assert.equal(r.status, 400)
+    assert.deepEqual(await r.json(), { success: false, error: '파일 내용이 확장자와 일치하지 않습니다.' })
+    assert.deepEqual(leftovers('bad-score.mid'), [])
+
+    r = await upload(url, 'alice', 'good-score.mid', new Uint8Array([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6]), 'upload-score')
+    assert.equal(r.status, 200)
+    const body = await r.json() as { fileName: string; fileType: string; message: string }
+    assert.equal(body.fileType, 'midi')
+    assert.equal(body.message, '파일 업로드 성공')
+    assert.deepEqual(leftovers('good-score.mid'), [body.fileName])
+    const dl = await fetch(`${url}/api/music/file/${body.fileName}`, { headers: bearer('alice') })
+    assert.equal(dl.status, 200, 'owner recorded: the uploader can download it')
+    assert.equal((await fetch(`${url}/api/music/file/${body.fileName}`, { headers: bearer('bob') })).status, 403)
+  })
+})
+
+describe('#307 6번: stem-history·stem-separation은 503(저장소 없음) → 401(requireAuth) 순서 그대로', () => {
+  it('저장소 없음: 토큰이 없어도 503', async () => {
+    const url = await start(new StemSeparationService(null))
+    const r = await fetch(`${url}/api/music/stem-history`)
+    assert.equal(r.status, 503)
+    assert.deepEqual(await r.json(), { success: false, error: 'Supabase not configured' })
+  })
+
+  it('저장소 있음: 토큰 없음·틀림은 같은 401 본문, 맞으면 200', async () => {
+    const url = await start(memoryService())
+    for (const headers of [undefined, { Authorization: 'Bearer nope' }]) {
+      for (const [method, route] of [['GET', 'stem-history'], ['DELETE', `stem-separation/${rows[0].id}`]] as const) {
+        const r = await fetch(`${url}/api/music/${route}`, { method, headers })
+        assert.equal(r.status, 401, `${method} ${route}`)
+        assert.deepEqual(await r.json(), { success: false, error: '로그인이 필요합니다.' })
+      }
+    }
+    const r = await fetch(`${url}/api/music/stem-history`, { headers: bearer('alice') })
+    assert.equal(r.status, 200)
+    assert.deepEqual(await r.json(), { success: true, separations: [] })
   })
 })
