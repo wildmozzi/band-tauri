@@ -1,16 +1,12 @@
 import { PLAN_PRICES, PaymentResponse, TossPaymentLookup } from '../types/payment'
-import { supabaseAdmin } from '../lib/supabase'
 import { ConflictError, PlanStateError, StoreUnavailableError } from '../repositories/errors'
 import {
-  createSupabaseSubscriptionRepository,
-  createUnavailableSubscriptionRepository,
   type PaidPlan,
   type PaymentIntent,
   type PaymentRecord,
   type SubscriptionRecord,
   type SubscriptionRepository,
 } from '../repositories/subscriptionRepository'
-import { paymentService } from './paymentService'
 import { ServiceError } from './errors'
 import { FREE_BLOCKED_BY_SCHEDULED_MESSAGE, type PlanState } from './planChange'
 
@@ -578,28 +574,15 @@ function errMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
-let defaultService: SubscriptionService | null = null
-
-/** 운영 기본 인스턴스: Supabase 미설정이면 모든 결제 API가 503 (메모리 폴백 없음) */
-export function getDefaultSubscriptionService(): SubscriptionService {
-  if (!defaultService) {
-    const repo = supabaseAdmin
-      ? createSupabaseSubscriptionRepository(supabaseAdmin)
-      : createUnavailableSubscriptionRepository()
-    defaultService = new SubscriptionService(repo, paymentService)
-  }
-  return defaultService
-}
-
 const RECONCILE_INTERVAL_MS = 5 * 60_000
 const EXPIRY_INTERVAL_MS = 60 * 60_000
 
 /**
- * 주기 작업 (index.ts에서 호출):
+ * 주기 작업 (index.ts에서 호출, 서비스는 composition.ts가 만든 것):
  * - 미확정 결제 재조정: 기동 직후 1회 + 5분마다 (서버 재시작으로 끊긴 승인 복구)
  * - 만료 구독 정리: 1시간마다
  */
-export function scheduleSubscriptionJobs(service: SubscriptionService = getDefaultSubscriptionService()) {
+export function scheduleSubscriptionJobs(service: SubscriptionService) {
   const reconcile = () => service.reconcilePendingPayments().then(
     (r) => { if (r.recorded || r.discarded || r.unresolved) console.log(`[PAYMENT][RECONCILE] recorded=${r.recorded} discarded=${r.discarded} unresolved=${r.unresolved} manualReview=${r.manualReview}`) },
     (err) => console.error('[PAYMENT][RECONCILE] 실행 실패:', errMessage(err)),

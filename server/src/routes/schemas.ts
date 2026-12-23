@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { ROOM_CAPACITY_MAX, ROOM_CAPACITY_MIN } from '../lib/roomCapacity'
+import { POST_CATEGORIES, POST_INSTRUMENTS, POST_LIMITS, postFieldLabel, type FieldIssue } from '../services/postRules'
 
 /**
  * 라우트 입력 스키마 (zod). 알 수 없는 키(body의 userId, amount 등)는 버린다 —
@@ -100,10 +101,7 @@ export const postImageResolveBody = z.object({
   urls: z.array(z.string().min(1).max(2048)).max(20),
 })
 
-/** 게시글 (P3-10d). 서버가 작성자·이미지 참조를 정한다. 이미지 최대 5장(클라이언트 MAX_IMAGES) */
-export const POST_INSTRUMENTS = ['vocal', 'guitar', 'bass', 'keyboard', 'drums', 'other'] as const
-export const POST_CATEGORIES = ['session', 'collab', 'beta', 'feedback', 'general'] as const
-export const POST_LIMITS = { title: 200, content: 20_000, tags: 20, tagLength: 50, images: 5 } as const
+/** 게시글 (P3-10d). 서버가 작성자·이미지 참조를 정한다. 규칙 상수는 services/postRules(postService와 공유) */
 const postTitle = z.string().trim().min(1).max(POST_LIMITS.title)
 const postContent = z.string().trim().min(1).max(POST_LIMITS.content)
 const postTags = z.array(z.string().trim().min(1).max(POST_LIMITS.tagLength)).max(POST_LIMITS.tags)
@@ -131,20 +129,6 @@ export const updatePostBody = z.object({
   instrument: z.string().max(100).optional(),
   category: z.string().max(100).optional(),
 })
-
-export interface FieldIssue {
-  field: string
-  message: string
-}
-
-const POST_FIELD_LABELS: Record<string, string> = {
-  title: '제목', content: '내용', tags: '태그', images: '이미지', instrument: '악기', category: '카테고리',
-}
-
-/** 게시글 필드 이름 → 사용자 표시 이름 */
-export function postFieldLabel(field: string): string {
-  return POST_FIELD_LABELS[field] ?? field
-}
 
 /** 입력 객체에서 path의 값(없으면 undefined) — 필드가 빠졌는지 보려고(zod 4 issue에는 받은 값이 없다) */
 function valueAt(input: unknown, path: readonly PropertyKey[]): unknown {

@@ -1,7 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { supabaseAdmin } from '../lib/supabase'
 import { STEM_NAMES, STEM_REF_PREFIX, isSupabaseStorageUrl, stemKeyFromRef, stemStoragePaths } from '../lib/stemStorage'
 import { safeUnlink, tryDecodeFilename } from '../lib/files'
 import {
@@ -298,13 +297,4 @@ export class StemSeparationService {
     console.log(`[Cleanup] 만료된 음원분리 ${ids.length}개 삭제 완료`)
     return ids.length
   }
-}
-
-let defaultService: StemSeparationService | null = null
-
-export function getDefaultStemSeparationService(): StemSeparationService {
-  if (!defaultService) {
-    defaultService = new StemSeparationService(supabaseAdmin ? stemReposFor(supabaseAdmin) : null)
-  }
-  return defaultService
 }

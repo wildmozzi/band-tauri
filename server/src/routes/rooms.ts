@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { requireAuth } from '../lib/auth'
 import { limiter, sendServiceError } from '../lib/http'
-import { getDefaultRoomService, type RoomService } from '../services/roomService'
+import type { RoomService } from '../services/roomService'
 import { createRoomBody, roomIdParams, setRoomPasswordBody } from './schemas'
 
 /**
@@ -14,7 +14,7 @@ import { createRoomBody, roomIdParams, setRoomPasswordBody } from './schemas'
 
 const UNAVAILABLE = '방 저장소를 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.'
 
-export function createRoomsRouter(service: RoomService = getDefaultRoomService(), opts: { rateLimits?: boolean } = {}) {
+export function createRoomsRouter(service: RoomService, opts: { rateLimits?: boolean } = {}) {
   const router = Router()
   // 방 생성·비밀번호 변경: IP당 분당 30회 (scrypt CPU 소모 방지). rateLimits: false면 끈다(예전엔 무시했다, #307 4번)
   router.use(limiter({ enabled: opts.rateLimits !== false, windowMs: 60_000, limit: 30 }), requireAuth)

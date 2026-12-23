@@ -265,3 +265,90 @@ describe('signaling architecture (S2·S3·S4)', () => {
     assert.ok(!edges('resume').includes('auth'), 'resume must not import auth')
   })
 })
+
+/**
+ * HTTP 쪽 계층(routes → services → repositories, #307 9번). 시그널링과 달리 검사가 없어 역방향 간선이 조용히 생겼다.
+ * - services는 routes를 import하지 않는다(게시글 규칙 상수는 services/postRules로 옮김).
+ * - routes는 repositories 구현을 import하지 않는다 — 오류 분류(repositories/errors)만 본다.
+ * - routes·services가 signaling을 보는 간선은 아래 허용 목록뿐이다. services/wsService는 WS 조립부라 제외한다(위 검사가 따로 본다).
+ * 조립 파일(app.ts·composition.ts·index.ts)은 무엇이든 꽂는 곳이라 검사하지 않는다.
+ */
+const HTTP_SIGNALING_ALLOWED = new Set([
+  'services/backingTrackService -> signaling/backing', // 타입만(BackingGate·BackingOrigin): 라우트가 들어오는 입구 모양
+  'services/backingTrackService -> signaling/protocol', // 계층 0 순수 모듈: 곡 제목 상한·자르기, BackingTrack 타입(WS와 같은 값이어야 한다)
+  'routes/ops -> signaling/registry', // 타입만(ActivityCounts)
+])
+
+/** `src/<dir>/**.ts` → 'dir/name' 모듈 이름 → import 지정자 */
+function srcModules(dirs: string[]): Modules {
+  const out: Modules = new Map()
+  for (const dir of dirs) {
+    for (const entry of readdirSync(join(SRC_DIR, dir), { withFileTypes: true, recursive: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.ts')) continue
+      const abs = join(entry.parentPath, entry.name)
+      out.set(moduleName(SRC_DIR, abs.slice(0, -3)), importSpecifiers(readFileSync(abs, 'utf8')))
+    }
+  }
+  return out
+}
+
+/** 'dir/name' 모듈에서 본 상대 import → src 기준 모듈 이름('signaling/registry' 등). 패키지는 null */
+function resolveFromSrc(fromModule: string, spec: string): string | null {
+  if (!spec.startsWith('.')) return null
+  const abs = resolve(dirname(join(SRC_DIR, ...fromModule.split('/'))), spec).replace(/\.(ts|js)$/, '')
+  return moduleName(SRC_DIR, abs)
+}
+
+function httpLayerViolations(modules: Modules): string[] {
+  const out: string[] = []
+  for (const [name, specs] of modules) {
+    if (name === 'services/wsService') continue
+    const layer = name.split('/')[0]
+    for (const spec of specs) {
+      const target = resolveFromSrc(name, spec)
+      if (!target) continue
+      const to = target.split('/')[0]
+      const edge = `${name} -> ${target}`
+      if (layer === 'services' && to === 'routes') out.push(edge)
+      else if (layer === 'routes' && to === 'repositories' && target !== 'repositories/errors') out.push(edge)
+      else if ((layer === 'routes' || layer === 'services') && to === 'signaling' && !HTTP_SIGNALING_ALLOWED.has(edge)) out.push(edge)
+    }
+  }
+  return out
+}
+
+describe('HTTP layers (#307 9)', () => {
+  const modules = srcModules(['routes', 'services'])
+
+  it('scans the routes and services it is meant to check', () => {
+    assert.ok(modules.has('routes/posts') && modules.has('services/postService') && modules.has('services/postRules'))
+    assert.equal(resolveFromSrc('services/postService', '../routes/schemas'), 'routes/schemas')
+    assert.equal(resolveFromSrc('routes/posts', './schemas.js'), 'routes/schemas')
+    assert.equal(resolveFromSrc('routes/posts', 'express'), null)
+  })
+
+  it('services do not import routes; routes import only repositories/errors; signaling edges are allow-listed', () => {
+    assert.deepEqual(httpLayerViolations(modules), [])
+  })
+
+  it('allow-listed signaling edges still exist (drop stale entries)', () => {
+    const edges = new Set<string>()
+    for (const [name, specs] of modules) for (const spec of specs) edges.add(`${name} -> ${resolveFromSrc(name, spec)}`)
+    assert.deepEqual([...HTTP_SIGNALING_ALLOWED].filter(e => !edges.has(e)), [])
+  })
+
+  // 음성 케이스: 위반을 넣으면 실제로 잡는다
+  it('catches violations planted in a fake module table', () => {
+    const fake: Modules = new Map([
+      ['services/postService', ['../routes/schemas', './postRules']], // services → routes
+      ['routes/rooms', ['../repositories/roomRepository', '../repositories/errors', '../services/roomService']], // 구현 import 하나
+      ['routes/ops', ['../signaling/registry', '../signaling/membership']], // 허용 하나, 목록 밖 하나
+      ['services/wsService', ['../signaling/membership', '../routes/schemas']], // 조립부는 제외
+    ])
+    assert.deepEqual(httpLayerViolations(fake).sort(), [
+      'routes/ops -> signaling/membership',
+      'routes/rooms -> repositories/roomRepository',
+      'services/postService -> routes/schemas',
+    ])
+  })
+})

@@ -118,6 +118,8 @@ server/src/signaling/
 
 `signaling` 밖으로는 `lib/*`·`repositories/*`(타입)와 `services/relayToken`·`services/relayRevoke`(릴레이 회수 UDP 송신, P2-14c)만 import한다. 다른 `services/*`, 특히 `services/wsService`는 금지다(조립은 wsService → signaling 한 방향). 이것도 2.5절 검사가 허용 목록으로 강제한다.
 
+HTTP 쪽(routes → services → repositories)도 같은 시험 파일이 검사한다(#307 9번): `services`는 `routes`를 import하지 않고(게시글 규칙 상수는 `services/postRules.ts`), `routes`는 `repositories/errors`만 import하며, `routes`·`services`(조립부 `wsService` 제외)가 `signaling`을 보는 간선은 허용 목록 셋뿐이다 — `backingTrackService → backing`(타입)·`→ protocol`(계층 0 상수), `ops → registry`(타입).
+
 ### 2.2 공유 상태의 소유자
 
 아래 표의 입구 이름은 설계 때 이름이다. 실제 함수 이름은 표 아래 "S4-3 구현 이름" 문단에 있다. 규칙: **맵 하나에 쓰는 모듈은 하나.** 다른 모듈은 소유 모듈이 내놓은 함수로만 읽고 쓴다. 맵을 모듈 밖으로 내보내지 않는다.
@@ -390,7 +392,7 @@ S2가 가장 크다. 리뷰가 어려우면 모듈 두세 개씩 나눠 올린�
 
 ### 4.3 하지 않는 것 (과한 추상화 금지, D0-2)
 
-- **DI 컨테이너·서비스 로케이터 없음.** 조립은 `index.ts`의 평범한 함수 호출 순서다. 테스트 주입은 지금 있는 `WsDeps`·`WsLimits`·`scryptGate` 세 개로 충분하고 늘리지 않는다.
+- **DI 컨테이너·서비스 로케이터 없음.** 조립은 `index.ts`의 평범한 함수 호출 순서다. HTTP 쪽 운영 서비스(구독·주문·방·음원분리·게시글·저장소, 합주실 음원)는 `src/composition.ts`의 `createServices`·`createBackingTracks`가 한 번 만들고 `index.ts`가 앱과 주기 작업에 같은 객체를 넘긴다(#307 5번, 예전 `getDefault*` 싱글턴 대체). 테스트는 `createApp`에 바꿀 서비스만 넘긴다. 테스트 주입은 지금 있는 `WsDeps`·`WsLimits`·`scryptGate` 세 개로 충분하고 늘리지 않는다.
 - **구현이 하나뿐인 인터페이스 없음.** `RoomStateStore`·`PresenceBackend` 같은 "나중에 Redis로 바꿀" 인터페이스를 지금 만들지 않는다. 필요해지는 날 소유 모듈 하나의 내부를 바꾼다. 이미 있는 `RoomRepository`는 가짜 구현이 테스트에 실제로 있으므로 유지한다.
 - **이벤트 버스·옵저버 없음.** 퇴장 정리는 순서가 계약이라 명시적 호출이다(2.2절).
 - **핸들러 클래스 계층·미들웨어 체인·데코레이터 없음.** 표와 함수.

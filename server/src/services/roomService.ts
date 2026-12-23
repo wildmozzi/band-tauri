@@ -1,6 +1,5 @@
-import { supabaseAdmin } from '../lib/supabase'
 import { ScryptBusyError, hashRoomPassword, validateRoomPassword } from '../lib/roomPassword'
-import { createRoomRepository, type NewRoom, type RoomRepository, type RoomRow } from '../repositories/roomRepository'
+import type { NewRoom, RoomRepository, RoomRow } from '../repositories/roomRepository'
 import { StoreUnavailableError } from '../repositories/errors'
 import { ServiceError } from './errors'
 
@@ -75,10 +74,4 @@ export function createRoomService(rooms: RoomRepository | null): RoomService {
       return { hasPassword: pw !== null }
     },
   }
-}
-
-let defaultService: RoomService | null = null
-export function getDefaultRoomService(): RoomService {
-  if (!defaultService) defaultService = createRoomService(supabaseAdmin ? createRoomRepository(supabaseAdmin) : null)
-  return defaultService
 }

@@ -2,8 +2,8 @@ import { Router, type Response } from 'express'
 import { PLAN_PRICES } from '../types/payment'
 import { requireAuth } from '../lib/auth'
 import { sendServiceError } from '../lib/http'
-import { getDefaultSubscriptionService, scheduledPassView, userSubscriptionView, type SubscriptionService } from '../services/subscriptionService'
-import { createDefaultPaymentOrderService, type PaymentOrderService } from '../services/paymentOrderService'
+import { scheduledPassView, userSubscriptionView, type SubscriptionService } from '../services/subscriptionService'
+import type { PaymentOrderService } from '../services/paymentOrderService'
 import { cancelPaymentBody, changePlanBody, confirmPaymentBody, createOrderBody, orderIdParams } from './schemas'
 
 /**
@@ -55,8 +55,8 @@ const PLANS = {
 const UNAVAILABLE = '결제 시스템을 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.'
 
 export function createPaymentRouter(
-  service: SubscriptionService = getDefaultSubscriptionService(),
-  orders: PaymentOrderService = createDefaultPaymentOrderService(service),
+  service: SubscriptionService,
+  orders: PaymentOrderService,
 ) {
   const router = Router()
 
