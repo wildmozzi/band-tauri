@@ -35,7 +35,7 @@ node scripts/cpu-compare.mjs run --exe before=cpu_profile-<전>.exe --exe after=
 node scripts/cpu-compare.mjs stats --in cpu-runs.csv --before before --after after --set pinned
 ```
 
-- `--pin pe`는 `BAND_CPU_PIN=pe`를 넘긴다. 측정 도구가 `GetSystemCpuSetInformation`의 코어 표에서 LP-E를 뺀 마스크로 프로세스를 고정하고(`sys::placement::pin_process`, 225H에서 `0xFFF`), 출력에 `코어 고정: 0x…`를 찍는다. `--pin 0x…`로 마스크를 직접 줄 수도 있다(그룹 0).
+- `--pin pe`는 `BAND_CPU_PIN=pe`를 넘긴다. 측정 도구가 `GetSystemCpuSetInformation`의 코어 표에서 LP-E를 뺀 마스크로 프로세스를 고정하고(`sys::placement::test_hooks::pin_process` — 시험 입구 `testing::sys::placement::pin_process`, 225H에서 `0xFFF`), 출력에 `코어 고정: 0x…`를 찍는다. `--pin 0x…`로 마스크를 직접 줄 수도 있다(그룹 0).
 - 라운드마다 순서를 뒤집는다(짝수 정순·홀수 역순). 같은 라운드의 전·후 값으로 쌍별 차 % = (후 − 전) / 전 평균 × 100을 낸다.
 - 통계: 평균, 95% t 구간, 부트스트랩 95% 구간(10,000회, 시드 고정).
   - `stats`의 기본 지표는 `worker_pct_avg6`(워커 CPU 6엔진 평균)와 `iter_body_p99_us_avg6`(측정 창 12초의 워커 반복 본문 p99)다.

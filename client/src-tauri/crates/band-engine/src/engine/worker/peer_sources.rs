@@ -253,28 +253,28 @@ impl PeerSources {
             let _ = self.port.give_back(media);
         }
     }
+}
 
+// 시험 갈고리(`test-support`·단위 시험 전용, 제품 빌드에는 없다)를 한 곳에 모은다(#309 L1).
+#[cfg(any(test, feature = "test-support"))]
+impl PeerSources {
     /// 표 길이(하네스·테스트). 제품 코드에는 아래 입구들이 없다.
-    #[cfg(any(test, feature = "test-support"))]
     pub fn table_len(&self) -> usize {
         self.table.len()
     }
 
     /// 표의 `i`번째 피어의 미디어(표 순서 = 추가 순). 하네스·테스트가 `service` 뒤에 피어별 지터 통계를 읽고, 끝에 남은
     /// 수신 큐를 비우는 데 쓴다.
-    #[cfg(any(test, feature = "test-support"))]
     pub fn media_at(&mut self, i: usize) -> &mut PeerMedia {
         &mut self.table[i].media
     }
 
     /// 표의 `i`번째 피어에 배정된 공급 상태의 적응 여유(장치 프레임). 슬롯이 없으면 None(하네스·테스트).
-    #[cfg(any(test, feature = "test-support"))]
     pub fn feed_margin(&self, i: usize) -> Option<usize> {
         self.table.get(i)?.feed.as_ref().map(|f| f.margin())
     }
 
     /// 표의 `i`번째 피어의 슬롯 번호(하네스·테스트).
-    #[cfg(any(test, feature = "test-support"))]
     pub fn feed_slot(&self, i: usize) -> Option<usize> {
         self.table.get(i)?.feed.as_ref().map(|f| f.slot)
     }
