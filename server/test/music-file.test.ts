@@ -29,11 +29,9 @@ let url = ''
 let uploads: typeof import('../src/lib/uploads')
 
 before(async () => {
-  const auth = await import('../src/lib/auth')
-  auth.setTokenVerifier(testVerifier)
   uploads = await import('../src/lib/uploads')
   const { createApp } = await import('../src/app')
-  server = createApp().listen(0)
+  server = createApp({ verifyToken: testVerifier }).listen(0)
   await new Promise(r => server.once('listening', r))
   const addr = server.address() as { port: number }
   url = `http://127.0.0.1:${addr.port}`

@@ -87,24 +87,28 @@ export function createApp(options: AppOptions = {}) {
   app.use('/api', limit ?? apiLimiter)
   app.use('/api/music', createMusicRouter(
     services.stemSeparation,
+    services.auth,
     { rateLimits: options.rateLimits, separate: options.separateStems },
   ))
-  app.use('/api/payment', limit ?? paymentLimiter, createPaymentRouter(services.subscriptionService, services.paymentOrderService))
+  app.use('/api/payment', limit ?? paymentLimiter, createPaymentRouter(services.subscriptionService, services.paymentOrderService, services.auth))
   // 합주실 음원은 방 API보다 먼저 건다(자기 제한·인증을 쓴다). 여기서 맞지 않는 경로는 아래 방 API로 넘어간다
-  app.use('/api/rooms', createBackingTracksRouter(options.backingTracks ?? null, { rateLimits: options.rateLimits, ...options.backingTrackLimits }))
-  app.use('/api/rooms', createRoomsRouter(services.roomService, { rateLimits: options.rateLimits }))
+  app.use('/api/rooms', createBackingTracksRouter(options.backingTracks ?? null, services.auth, { rateLimits: options.rateLimits, ...options.backingTrackLimits }))
+  app.use('/api/rooms', createRoomsRouter(services.roomService, services.auth, { rateLimits: options.rateLimits }))
   app.use('/api/ops', createOpsRouter(options.activity ?? (() => null), options.opsEnv))
   app.use('/api/posts', createPostsRouter(
     createPostService(services.postRepository, services.imageStorage),
+    services.auth,
     { rateLimits: options.rateLimits, userLimits: options.postUserLimits },
   ))
   app.use('/api/storage/avatars', createAvatarRouter(
     services.avatarStorage,
     services.profilePhotoMetadata,
+    services.auth,
     { rateLimits: options.rateLimits },
   ))
   app.use('/api/storage', createStorageRouter(
     services.imageStorage,
+    services.auth,
     {
       rateLimits: options.rateLimits,
       quota: options.imageUploadQuota,

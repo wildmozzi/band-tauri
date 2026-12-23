@@ -8,7 +8,6 @@ import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Server } from 'http'
 import { createApp } from '../src/app'
-import { setTokenVerifier } from '../src/lib/auth'
 import { POST_IMAGE_MAX_BYTES, postImageKeyFromParams, postImageViewUrl } from '../src/lib/imageStorage'
 import { createS3StorageAdapter } from '../src/storage/s3Adapter'
 import type { StorageAdapter } from '../src/storage/types'
@@ -19,7 +18,7 @@ import { startFakeS3, type FakeS3 } from './fakes/fakeS3Server'
 const UID = '11111111-2222-3333-4444-555555555555'
 
 async function listen(storage: StorageAdapter | null): Promise<{ server: Server; url: string }> {
-  const server = createApp({ imageStorage: storage, rateLimits: false }).listen(0)
+  const server = createApp({ verifyToken: testVerifier, imageStorage: storage, rateLimits: false }).listen(0)
   await new Promise(r => server.once('listening', r))
   return { server, url: `http://127.0.0.1:${(server.address() as { port: number }).port}` }
 }
@@ -35,12 +34,10 @@ describe('POST /api/storage/post-images/upload-url (memory store)', () => {
   const mem = memoryStorage('post-images')
   let s: { server: Server; url: string }
   before(async () => {
-    setTokenVerifier(testVerifier)
     s = await listen(mem.adapter)
   })
   after(() => {
     s.server.close()
-    setTokenVerifier()
   })
 
   it('requires authentication', async () => {
@@ -126,14 +123,12 @@ describe('postImageKeyFromParams / postImageViewUrl', () => {
 
 describe('storage not configured', () => {
   it('returns 503', async () => {
-    setTokenVerifier(testVerifier)
     const s = await listen(null)
     try {
       assert.equal((await post(s.url, { contentType: 'image/png', size: 1 }, bearer(UID))).status, 503)
       assert.equal((await fetch(`${s.url}/api/storage/post-images/${UID}/x.png`, { redirect: 'manual' })).status, 503)
     } finally {
       s.server.close()
-      setTokenVerifier()
     }
   })
 })
@@ -142,7 +137,6 @@ describe('end to end with a fake S3 store', () => {
   let s3: FakeS3
   let s: { server: Server; url: string }
   before(async () => {
-    setTokenVerifier(testVerifier)
     s3 = await startFakeS3()
     s = await listen(createS3StorageAdapter({
       endpoint: s3.endpoint, region: s3.region, bucket: s3.bucket,
@@ -152,7 +146,6 @@ describe('end to end with a fake S3 store', () => {
   after(async () => {
     s.server.close()
     await s3.close()
-    setTokenVerifier()
   })
 
   it('upload to pending → /complete (Range read, move) → view through the redirect; a bigger body is refused', async () => {

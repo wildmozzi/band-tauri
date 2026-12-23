@@ -49,7 +49,7 @@ let StemSeparationService: typeof StemSvc
 
 async function start(stemSeparation: StemSvc): Promise<string> {
   const { createApp } = await import('../src/app')
-  const server = createApp({ rateLimits: false, stemSeparation, separateStems: fakeSeparate }).listen(0)
+  const server = createApp({ verifyToken: testVerifier, rateLimits: false, stemSeparation, separateStems: fakeSeparate }).listen(0)
   servers.push(server)
   await new Promise(r => server.once('listening', r))
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`
@@ -81,8 +81,6 @@ function memoryService(): StemSvc {
 }
 
 before(async () => {
-  const auth = await import('../src/lib/auth')
-  auth.setTokenVerifier(testVerifier)
   StemSeparationService = (await import('../src/services/stemSeparationService')).StemSeparationService
 })
 

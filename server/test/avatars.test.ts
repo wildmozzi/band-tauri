@@ -9,7 +9,7 @@ import { after, before, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Server } from 'http'
 import { createApp } from '../src/app'
-import { getBearerToken, setTokenVerifier } from '../src/lib/auth'
+import { getBearerToken } from '../src/lib/auth'
 import { AVATAR_MAX_BYTES, avatarViewUrl } from '../src/lib/avatarStorage'
 import { profilePhotoMetadataPatch, type ProfilePhotoMetadata } from '../src/services/profilePhotoService'
 import type { StorageAdapter } from '../src/storage/types'
@@ -31,7 +31,7 @@ function fakeMeta() {
 }
 
 async function listen(storage: StorageAdapter | null, meta: ProfilePhotoMetadata | null): Promise<{ server: Server; url: string }> {
-  const server = createApp({ avatarStorage: storage, profilePhotoMetadata: meta, imageStorage: null, rateLimits: false }).listen(0)
+  const server = createApp({ verifyToken: testVerifier, avatarStorage: storage, profilePhotoMetadata: meta, imageStorage: null, rateLimits: false }).listen(0)
   await new Promise(r => server.once('listening', r))
   return { server, url: `http://127.0.0.1:${(server.address() as { port: number }).port}` }
 }
@@ -47,8 +47,6 @@ describe('프로필 사진 업로드 (/api/storage/avatars)', () => {
   let mem: ReturnType<typeof memoryStorage>
   let m: ReturnType<typeof fakeMeta>
   let s: { server: Server; url: string }
-  before(() => setTokenVerifier(testVerifier))
-  after(() => setTokenVerifier())
   beforeEach(async () => {
     s?.server.close()
     mem = memoryStorage('avatars')

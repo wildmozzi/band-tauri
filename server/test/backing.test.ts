@@ -16,7 +16,6 @@ import { join } from 'node:path'
 import { createServer, type Server } from 'http'
 import type { WebSocketServer } from 'ws'
 import { createApp, type AppOptions } from '../src/app'
-import { setTokenVerifier } from '../src/lib/auth'
 import { BACKING_MAX_UPLOAD_BYTES } from '../src/lib/backingOgg'
 import { newRoomTracksBootId, resolveRoomTracksEnv } from '../src/lib/roomTracksEnv'
 import type { StemSeparationRow } from '../src/repositories/stemSeparationRepository'
@@ -46,8 +45,6 @@ const ENV = 'test-env'
 const servers: Server[] = []
 const wsServers: WebSocketServer[] = []
 const clients: TestClient[] = []
-
-setTokenVerifier(testVerifier)
 
 after(() => {
   for (const c of clients) c.ws.terminate()
@@ -104,7 +101,7 @@ async function rig(opts: { storage?: null; app?: Partial<AppOptions>; bootId?: s
     maxConcurrentUploads: opts.maxConcurrentUploads,
     now: () => clock.now,
   })
-  const app = createApp({ rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null, backingTracks: service, ...opts.app })
+  const app = createApp({ verifyToken: testVerifier, rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null, backingTracks: service, ...opts.app })
   const server = createServer(app)
   wss = initializeWebSocket(server, null, {
     env: { NODE_ENV: 'test' },
@@ -548,7 +545,7 @@ describe('backing track — upload (POST /api/rooms/:roomId/backing-track/upload
   })
 
   it('an app without the service answers 503 on all three routes', async () => {
-    const app = createApp({ rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null })
+    const app = createApp({ verifyToken: testVerifier, rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null })
     const server = createServer(app)
     await new Promise<void>(res => server.listen(0, '127.0.0.1', () => res()))
     servers.push(server)

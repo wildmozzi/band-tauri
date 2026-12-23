@@ -5,7 +5,6 @@ import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Server } from 'http'
 import { createApp } from '../src/app'
-import { setTokenVerifier } from '../src/lib/auth'
 import { POST_IMAGE_MAX_BYTES, postImageKeyFromParams } from '../src/lib/imageStorage'
 import {
   UploadQuota, VerifiedKeys, cleanupOrphanPostImages, postImageKeyFromAnyUrl, uploadedAtOfKey, verifyPostImageUpload,
@@ -106,8 +105,8 @@ describe('routes: upload-url quota + complete + resolve', () => {
   let server: Server
   let url = ''
   before(async () => {
-    setTokenVerifier(testVerifier)
     server = createApp({
+      verifyToken: testVerifier,
       imageStorage: m.adapter,
       legacyImageStorage: legacy.adapter,
       rateLimits: false,
@@ -119,7 +118,6 @@ describe('routes: upload-url quota + complete + resolve', () => {
   })
   after(() => {
     server.close()
-    setTokenVerifier()
   })
   const post = (path: string, body: unknown, user = UID) => fetch(`${url}/api/storage/post-images/${path}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...bearer(user) }, body: JSON.stringify(body),

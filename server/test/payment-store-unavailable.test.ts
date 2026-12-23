@@ -12,8 +12,6 @@ let url = ''
 let tossCalls = 0
 
 before(async () => {
-  const auth = await import('../src/lib/auth')
-  auth.setTokenVerifier(testVerifier)
   const { SubscriptionService } = await import('../src/services/subscriptionService')
   const { createUnavailableSubscriptionRepository } = await import('../src/repositories/subscriptionRepository')
   const gateway = {
@@ -23,7 +21,7 @@ before(async () => {
   }
   const subscriptionService = new SubscriptionService(createUnavailableSubscriptionRepository('test'), gateway)
   const { createApp } = await import('../src/app')
-  server = createApp({ subscriptionService }).listen(0)
+  server = createApp({ verifyToken: testVerifier, subscriptionService }).listen(0)
   await new Promise(r => server.once('listening', r))
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
 })

@@ -17,6 +17,7 @@ import { newRoomTracksBootId, type RoomTracksEnv } from './lib/roomTracksEnv'
 import { getDefaultStorage } from './storage/config'
 import { createSupabaseStorageAdapter } from './storage/supabaseAdapter'
 import type { StorageAdapter } from './storage/types'
+import { createHttpAuth, supabaseTokenVerifier, type HttpAuth, type TokenVerifier } from './lib/auth'
 
 /**
  * 조립 한 곳(#307 5번): 운영에서 어떤 서비스가 어떤 저장소를 쓰는지는 이 파일만 보면 된다.
@@ -24,6 +25,10 @@ import type { StorageAdapter } from './storage/types'
  * DI 컨테이너가 아니라 평범한 함수다(설계 4.3절).
  */
 export interface AppServices {
+  /** JWT → userId. 기본: supabaseTokenVerifier(supabase) — WS(signaling/supabaseDeps)와 같은 검증기. 테스트는 가짜를 넘긴다 */
+  verifyToken: TokenVerifier
+  /** HTTP 인증(requireAuth 등). 기본: verifyToken으로 만든다 */
+  auth: HttpAuth
   /** 결제/구독. Supabase 미설정이면 모든 결제 API가 503 (메모리 폴백 없음) */
   subscriptionService: SubscriptionService
   /** 결제 주문. Supabase 미설정이면 주문 API가 503 */
@@ -56,11 +61,14 @@ export function createServices(
     const v = overrides[key]
     return v !== undefined ? (v as AppServices[K]) : build()
   }
+  const verifyToken = pick('verifyToken', () => supabaseTokenVerifier(supabase))
   const subscriptionService = pick('subscriptionService', () => new SubscriptionService(
     supabase ? createSupabaseSubscriptionRepository(supabase) : createUnavailableSubscriptionRepository(),
     paymentService,
   ))
   return {
+    verifyToken,
+    auth: pick('auth', () => createHttpAuth(verifyToken)),
     subscriptionService,
     paymentOrderService: pick('paymentOrderService', () => new PaymentOrderService(
       supabase ? createSupabasePaymentOrderRepository(supabase) : createUnavailablePaymentOrderRepository(),

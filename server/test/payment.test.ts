@@ -30,8 +30,6 @@ const orderStatus = async (user: string, orderId: string) =>
   fetch(`${url}/api/payment/orders/${orderId}`, { headers: bearer(user) })
 
 before(async () => {
-  const auth = await import('../src/lib/auth')
-  auth.setTokenVerifier(testVerifier)
   const { paymentService } = await import('../src/services/paymentService')
   // 토스 API 호출 대신 기록만
   paymentService.confirmPayment = async (paymentKey: string, orderId: string, amount: number) => {
@@ -55,7 +53,7 @@ before(async () => {
   const subscriptionService = new SubscriptionService(new MemorySubscriptionRepository(undefined, '016', orderRepo), paymentService, { retryDelaysMs: [] })
   const paymentOrderService = new PaymentOrderService(orderRepo, subscriptionService)
   const { createApp } = await import('../src/app')
-  server = createApp({ subscriptionService, paymentOrderService, rateLimits: false }).listen(0)
+  server = createApp({ verifyToken: testVerifier, subscriptionService, paymentOrderService, rateLimits: false }).listen(0)
   await new Promise(r => server.once('listening', r))
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
 })
@@ -269,7 +267,7 @@ describe('change-plan to free answers from the real state (PR #288 리뷰 H-1)',
     const subscriptionService = new SubscriptionService(repo, paymentService, { retryDelaysMs: [] })
     await subscriptionService.confirmPayment('h1_stuck', 'pk_h1_stuck', 'ord_h1_stuck_1', 'pro')
     const { createApp } = await import('../src/app')
-    const stuck = createApp({ subscriptionService, paymentOrderService: new PaymentOrderService(new MemoryPaymentOrderRepository(), subscriptionService), rateLimits: false }).listen(0)
+    const stuck = createApp({ verifyToken: testVerifier, subscriptionService, paymentOrderService: new PaymentOrderService(new MemoryPaymentOrderRepository(), subscriptionService), rateLimits: false }).listen(0)
     await new Promise(r => stuck.once('listening', r))
     try {
       const r = await fetch(`http://127.0.0.1:${(stuck.address() as { port: number }).port}/api/payment/change-plan`, {

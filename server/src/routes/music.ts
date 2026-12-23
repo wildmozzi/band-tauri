@@ -3,7 +3,7 @@ import multer from 'multer'
 import * as path from 'path'
 import * as fs from 'fs'
 import { v4 as uuidv4 } from 'uuid'
-import { requireAuth, getUserIdFromRequest } from '../lib/auth'
+import type { HttpAuth } from '../lib/auth'
 import { passthrough, sendServiceError } from '../lib/http'
 import { uploadLimiter } from '../lib/rateLimits'
 import {
@@ -103,8 +103,10 @@ export interface MusicRouteOptions {
  */
 export function createMusicRouter(
   stems: StemSeparationService,
+  auth: HttpAuth,
   opts: MusicRouteOptions = {},
 ) {
+  const { requireAuth } = auth
   const separate = opts.separate ?? ((filePath: string) => separateAudioWithProvider(filePath))
   const router = express.Router()
   router.post(['/upload-score', '/separate-stems'], opts.rateLimits === false ? passthrough : uploadLimiter)
@@ -463,7 +465,7 @@ export function createMusicRouter(
         return res.status(503).json({ success: false, error: 'Supabase not configured' })
       }
 
-      const userId = await getUserIdFromRequest(req)
+      const userId = await auth.userIdFromRequest(req)
 
       if (!userId) {
         return res.status(401).json({ success: false, error: '로그인이 필요합니다.' })
@@ -487,7 +489,7 @@ export function createMusicRouter(
         return res.status(503).json({ success: false, error: 'Supabase not configured' })
       }
 
-      const userId = await getUserIdFromRequest(req)
+      const userId = await auth.userIdFromRequest(req)
       if (!userId) {
         return res.status(401).json({ success: false, error: '로그인이 필요합니다.' })
       }
