@@ -814,6 +814,21 @@ mod copy_tests {
         };
         assert_eq!(Code::of(&relay("0.0.0.0:3478", "AAAA")), Some(Code::EngineRelayInvalid), "주소");
         assert_eq!(Code::of(&relay("203.0.113.1:3478", "!!")), Some(Code::EngineRelayInvalid), "토큰");
+        use base64::Engine as _;
+        // 토큰은 맞고 Bind 키만 틀림(서버 `signRelayToken` 구조: 버전·만료·ssrc·room·member·MAC — relay.rs 시험의 token_bytes와 같다)
+        let mut raw = vec![1u8];
+        raw.extend_from_slice(&2_000_000_000u64.to_be_bytes());
+        raw.extend_from_slice(&n.descriptor.ssrc.to_be_bytes());
+        raw.extend_from_slice(&[4, b'r', b'o', b'o', b'm', 4, b'u', b's', b'e', b'r']);
+        raw.extend_from_slice(&[0xAB; 32]);
+        let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&raw);
+        let addr: SocketAddr = "203.0.113.1:3478".parse().unwrap();
+        let with_key = |bind_key: &str| n.set_relay(Some(RelaySetting { host: "r:1", addr, token: &token, expires_in: None, bind_key: Some(bind_key) }));
+        let good_key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7u8; 32]);
+        assert!(with_key(&good_key).is_ok(), "대조: 맞는 토큰·키는 받는다");
+        for bad in ["!!", "AAAA"] {
+            assert_eq!(Code::of(&with_key(bad).unwrap_err()), Some(Code::EngineRelayInvalid), "Bind 키 {bad}");
+        }
     }
 
     fn ids(c: &PeerTableCopy) -> Vec<String> {
