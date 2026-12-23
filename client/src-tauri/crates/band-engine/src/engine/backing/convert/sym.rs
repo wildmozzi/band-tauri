@@ -8,6 +8,7 @@
 //!   길이보다 많을 때)는 여기서 자른다. Symphonia 0.6 MP4는 편집 목록을 읽지 않아 AAC 앞의 인코더 지연(ffmpeg 1024샘플,
 //!   약 23 ms)은 무음으로 남는다.
 
+use crate::error::Code;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -51,7 +52,7 @@ pub(crate) struct SymphoniaSource {
 }
 
 fn unsupported(what: impl std::fmt::Display) -> String {
-    format!("backing-unsupported-format: {what}")
+    Code::BackingUnsupportedFormat.err(what.to_string()).into()
 }
 
 impl SymphoniaSource {
@@ -135,7 +136,7 @@ impl SymphoniaSource {
 
 /// AAC 머리: HE-AAC면 코어 설정으로 바꾸고 경고. 3채널 이상은 거부.
 fn prepare_aac(params: &mut AudioCodecParameters) -> Result<Option<aac::ReducedQuality>, String> {
-    let too_many = |n: usize| format!("backing-unsupported-channels: AAC {n}채널(AAC는 2채널까지 — 5.1은 FLAC·WAV·ALAC로)");
+    let too_many = |n: usize| Code::BackingUnsupportedChannels.err(format!("AAC {n}채널(AAC는 2채널까지 — 5.1은 FLAC·WAV·ALAC로)")).into();
     let Some(asc) = params.extra_data.as_deref().map(aac::parse) else {
         // ADTS 등 머리 없는 AAC: 컨테이너 값만
         if let Some(n) = params.channels.as_ref().map(Channels::count).filter(|n| *n > 2) {
@@ -159,7 +160,7 @@ fn prepare_aac(params: &mut AudioCodecParameters) -> Result<Option<aac::ReducedQ
     }
     if asc.channel_config == 0 {
         // PCE는 거의 다채널(Symphonia 0.6은 PCE를 풀지 못한다)
-        return Err("backing-unsupported-channels: AAC 채널 구성(PCE) — 다채널 AAC는 열 수 없습니다(5.1은 FLAC·WAV·ALAC로)".into());
+        return Err(Code::BackingUnsupportedChannels.err("AAC 채널 구성(PCE) — 다채널 AAC는 열 수 없습니다(5.1은 FLAC·WAV·ALAC로)").into());
     }
     if asc.needs_core_config() {
         params.with_extra_data(asc.lc_core_config().into_boxed_slice()).with_sample_rate(asc.core_rate);
@@ -171,7 +172,7 @@ fn prepare_aac(params: &mut AudioCodecParameters) -> Result<Option<aac::ReducedQ
 fn layout_of(channels: &Channels) -> Result<Vec<Speaker>, String> {
     let n = channels.count();
     if n == 0 || n > MAX_CHANNELS {
-        return Err(format!("backing-unsupported-channels: 채널 {n}개({MAX_CHANNELS}채널까지)"));
+        return Err(Code::BackingUnsupportedChannels.err(format!("채널 {n}개({MAX_CHANNELS}채널까지)")).into());
     }
     let bits = match channels {
         Channels::Positioned(p) => p.bits(),

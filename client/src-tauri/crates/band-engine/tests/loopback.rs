@@ -31,6 +31,7 @@ use band_engine::testing::engine::device::fake::{FakeBackend, OpenGate};
 use band_dsp::jitter as jitter_stats;
 use band_dsp::mixer::MixControls;
 use band_dsp::types::PeerStateKind;
+use band_engine::testing::error::Code;
 use band_engine::testing::engine::Engine;
 use band_engine::testing::manager::EngineManager;
 use band_engine::testing::net::crypto::KeyPair;
@@ -1018,7 +1019,7 @@ fn worker_init_failure_fails_start() {
     let backend = FakeBackend::new(4_000, Arc::new(|_, _, buf: &mut [f32]| buf.fill(0.0)));
     let r = Engine::start(config(128, 5.0), Arc::new(backend), Arc::new(MixControls::default()), None);
     let err = r.err().unwrap_or_default();
-    assert!(err.contains("레이트"), "{err}");
+    assert_eq!(Code::of(&err), Some(Code::DeviceRateUnsupported), "{err}");
 }
 
 /// 192 kHz 초과 장치는 시작을 거절하고, 장치 설정을 192 kHz 이하로 바꾸라고 알린다(#309 M1 — 링 크기가 상한 레이트에서 나온다).
@@ -1029,6 +1030,7 @@ fn device_rate_above_max_is_rejected_with_guidance() {
     let silent = || Arc::new(|_: u64, _: usize, buf: &mut [f32]| buf.fill(0.0));
     let r = Engine::start(config(128, 5.0), Arc::new(FakeBackend::new(384_000, silent())), Arc::new(MixControls::default()), None);
     let err = r.err().unwrap_or_default();
+    assert_eq!(Code::of(&err), Some(Code::DeviceRateUnsupported), "{err}");
     assert!(err.contains("384000Hz") && err.contains("192kHz 이하로"), "{err}");
     let e = Engine::start(config(128, 5.0), Arc::new(FakeBackend::new(192_000, silent())), Arc::new(MixControls::default()), None);
     assert!(e.is_ok_and(|e| e.stats().running), "192 kHz 장치는 받는다");
@@ -1111,7 +1113,7 @@ fn manager_stays_responsive_while_starting() {
     m.stop();
     gate.release();
     let r = starter.join().unwrap();
-    assert!(r.is_err(), "취소되어야 함");
+    assert_eq!(r.err().as_deref().and_then(Code::of), Some(Code::EngineStartCancelled), "취소되어야 함");
     assert!(!m.stats().running, "stop 이후 엔진이 남으면 안 됨");
 }
 
@@ -1139,7 +1141,7 @@ fn stop_then_start_during_slow_start_is_serialized() {
     gate.release();
     let r1 = first.join().unwrap();
     let r2 = second.join().unwrap();
-    assert!(r1.is_err(), "첫 시작은 취소");
+    assert_eq!(r1.err().as_deref().and_then(Code::of), Some(Code::EngineStartCancelled), "첫 시작은 취소");
     assert!(r2.is_ok(), "두 번째 시작은 장치 사용 중 없이 성공해야 함: {r2:?}");
     assert!(m.stats().running);
     // 연속 start 두 번(설정 변경 연타)도 마지막 하나만 남는다

@@ -271,7 +271,7 @@ fn core_placement_is_reported_for_worker_and_recv() {
 /// (환경변수 `BAND_THREAD_POLICY`가 걸린 채로 시험을 돌리면 그 값이 이긴다 — 시험 환경에서는 비워 둔다.)
 #[test]
 fn thread_policy_from_config_is_applied_and_reported() {
-    use crate::sys::placement::{PCoreMode as Mode, PolicyResult};
+    use crate::sys::placement::PolicyResult;
     use band_dsp::config::{PCoreMode, ThreadPolicyConfig};
     if std::env::var(crate::sys::placement::POLICY_ENV).is_ok() {
         return;
@@ -284,10 +284,10 @@ fn thread_policy_from_config_is_applied_and_reported() {
     assert_eq!(serde_json::from_str::<ThreadPolicyConfig>(r#"{"pCoreMode":"adaptive"}"#).unwrap(), ThreadPolicyConfig { high_qos: true, prefer_p_cores: false, p_core_mode: Some(PCoreMode::Adaptive) });
     assert!(serde_json::from_str::<ThreadPolicyConfig>(r#"{"pCoreMode":"soft"}"#).is_err(), "모르는 정책 이름은 설정 오류");
     for (label, tp, want) in [
-        ("옛 preferPCores", legacy_pin, Mode::Pin),
-        ("pin", mode(PCoreMode::Pin), Mode::Pin),
-        ("prefer", mode(PCoreMode::Prefer), Mode::Prefer),
-        ("adaptive", mode(PCoreMode::Adaptive), Mode::Adaptive),
+        ("옛 preferPCores", legacy_pin, PCoreMode::Pin),
+        ("pin", mode(PCoreMode::Pin), PCoreMode::Pin),
+        ("prefer", mode(PCoreMode::Prefer), PCoreMode::Prefer),
+        ("adaptive", mode(PCoreMode::Adaptive), PCoreMode::Adaptive),
     ] {
         let on = |name: &str| start_cfg(name, EngineConfig { buffer_size: 128, thread_policy: Some(tp), ..Default::default() });
         let a = on("pa");
@@ -304,11 +304,11 @@ fn thread_policy_from_config_is_applied_and_reported() {
             for t in [tp.worker, r] {
                 assert_eq!(t.high_qos, PolicyResult::Applied, "{label}: {tp:?}");
                 // 조건부 고정은 시험 기계가 바쁘면 그사이 풀렸을 수 있다(released)
-                let ok = matches!(t.p_cores, PolicyResult::Applied | PolicyResult::Skipped) || (want == Mode::Adaptive && t.p_cores == PolicyResult::Released);
+                let ok = matches!(t.p_cores, PolicyResult::Applied | PolicyResult::Skipped) || (want == PCoreMode::Adaptive && t.p_cores == PolicyResult::Released);
                 assert!(ok, "{label}: {tp:?}");
             }
             // 조건부 고정만 상태를 낸다
-            assert_eq!(tp.adaptive.is_some(), want == Mode::Adaptive, "{label}: {tp:?}");
+            assert_eq!(tp.adaptive.is_some(), want == PCoreMode::Adaptive, "{label}: {tp:?}");
             let j = serde_json::to_string(&s).unwrap();
             assert!(j.contains("\"threadPolicy\":{\"worker\":{\"highQos\":\"applied\",\"pCores\":"), "{j}");
             assert!(j.contains(&format!("\"pCoreMode\":{}", serde_json::to_string(&want).unwrap())), "{j}");
@@ -351,7 +351,7 @@ fn thread_policy_default_is_high_qos_on_p_cores_off() {
         if cfg!(windows) {
             let tp = s.thread_policy.expect("Windows는 스레드 정책을 보고한다");
             assert_eq!((tp.worker, tp.net_recv), (want, Some(want)));
-            assert_eq!((tp.p_core_mode, tp.adaptive), (crate::sys::placement::PCoreMode::Off, None));
+            assert_eq!((tp.p_core_mode, tp.adaptive), (band_dsp::config::PCoreMode::Off, None));
         } else {
             assert!(s.thread_policy.is_none());
         }
@@ -385,4 +385,32 @@ fn thread_policy_explicit_off_is_respected() {
             assert!(s.thread_policy.is_none());
         }
     }
+}
+
+/// 장치 레이트 검사의 **순서**(#309 M1): 범위 밖 장치는 장치를 연 직후에 거절한다 — 음원 스레드도 네트워크(소켓·STUN)도
+/// 시작하지 않는다(워커는 그 뒤 단계다). 검사를 다시 뒤(워커 생성 때)로 옮기면 이 시험이 실패한다.
+/// 보는 방법: UDP 포트를 미리 차지해 두고 그 포트로 네트워크 시작을 요청한다. 네트워크 단계에 닿으면 바인드 실패가 먼저
+/// 나므로(정상 레이트 장치로 대조), 레이트 거절 문구가 나왔다는 것은 네트워크 단계에 닿지 않았다는 뜻이다. 음원 쪽은
+/// `Backing::attach`가 불렸으면 남는 표시(지원 밖 장치 → `backing-unsupported-device`)가 없는지로 본다.
+#[test]
+fn out_of_range_device_is_rejected_before_backing_thread_and_network() {
+    let busy = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    let port = busy.local_addr().unwrap().port();
+    let backing = Arc::new(backing::Backing::default());
+    let start_err = |rate: u32| {
+        let cfg = EngineConfig { buffer_size: 128, udp_port: Some(port), ..Default::default() };
+        let net = NetOptions { port: 0, stun_servers: vec![], gather_lan: false, extra_candidates: vec![], allow_loopback_candidates: true, cancel: None };
+        let r = Engine::start_cancellable(cfg, Arc::new(FakeBackend::silence(rate)), Arc::new(MixControls::default()), backing.clone(), Some(("p".into(), net)), None);
+        r.err().expect("차지된 포트라 시작은 실패해야 한다")
+    };
+    // 대조: 받는 레이트면 네트워크 단계까지 가서 바인드가 실패한다(이 포트 방법이 실제로 가른다는 확인).
+    let reached_net = start_err(48_000);
+    assert!(reached_net.contains("UDP 바인드 실패"), "{reached_net}");
+    // 범위 밖: 네트워크에 닿기 전에 레이트로 거절한다.
+    let rejected = start_err(384_000);
+    assert_eq!(Code::of(&rejected), Some(Code::DeviceRateUnsupported), "{rejected}");
+    assert!(rejected.contains("384000Hz") && rejected.contains("192kHz 이하로"), "{rejected}");
+    // 음원 스레드 단계에도 닿지 않았다: 닿았다면 384 kHz는 음원 지원 밖이라 `backing-unsupported-device` 표시가 남는다.
+    let playable = backing.plan_transport("none", backing::types::BackingAction::Play, None, 0.0).unwrap_err();
+    assert_eq!(Code::of(&playable), Some(Code::EngineNotRunning));
 }

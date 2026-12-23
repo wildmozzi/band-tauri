@@ -1,8 +1,12 @@
 //! 장치 값 타입과 순수 함수(계층 1). `wasapi`·워커·측정·보고가 쓴다.
 
+use crate::error::Code;
 use serde::Serialize;
 
-use band_dsp::config::DriverKind;
+use band_dsp::config::{DriverKind, MAX_DEVICE_RATE};
+
+/// 지원하는 장치 레이트 하한. 상한은 `band_dsp::config::MAX_DEVICE_RATE`(192 kHz — 링 크기가 그 값에서 나온다, #309 M1).
+const MIN_DEVICE_RATE: u32 = 8_000;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +80,24 @@ pub(crate) fn device_tag(name: &str) -> u64 {
 }
 
 impl StreamInfo {
+    /// 열린 장치의 입력·출력 레이트가 지원 범위(8 kHz ~ `MAX_DEVICE_RATE`) 안인지. 엔진 시작이 장치를 연 직후에 부른다
+    /// (#309 M1) — 링·리샘플러·워커는 이 범위를 전제로 한다.
+    pub(crate) fn check_rates(&self) -> Result<(), String> {
+        for (what, r) in [("입력", self.in_rate), ("출력", self.out_rate)] {
+            if r > MAX_DEVICE_RATE {
+                return Err(Code::DeviceRateUnsupported.err(format!(
+                    "{what} 장치 샘플레이트 {r}Hz는 지원하지 않습니다(최대 {}kHz). 장치 설정(Windows 소리 설정의 기본 형식 또는 오디오 인터페이스 제어판)에서 {}kHz 이하로 바꾼 뒤 다시 시작해 주세요",
+                    MAX_DEVICE_RATE / 1000,
+                    MAX_DEVICE_RATE / 1000
+                )).into());
+            }
+            if r < MIN_DEVICE_RATE {
+                return Err(Code::DeviceRateUnsupported.err(format!("지원하지 않는 {what} 장치 레이트: {r}Hz")).into());
+            }
+        }
+        Ok(())
+    }
+
     /// `EngineStats.backend` 문자열: 입·출력이 같으면 하나, 다르면 `입력/출력`.
     pub(crate) fn backend_label(&self) -> String {
         if self.in_backend == self.out_backend {
@@ -123,6 +145,40 @@ mod tests {
         assert_eq!(device_name_from_id(&id), "Focusrite USB ASIO");
         assert_eq!(device_name_from_id("Speakers"), "Speakers");
         assert_eq!(device_id(DriverKind::WasapiExclusive, "X"), "wasapi::X");
+    }
+
+    /// 장치 레이트 범위(#309 M1): 8 kHz ~ 192 kHz. 입력·출력 어느 쪽이든 밖이면 거절하고, 상한 초과는 고치는 방법을 알려 준다.
+    #[test]
+    fn device_rates_outside_range_are_rejected() {
+        let info = |in_rate, out_rate| StreamInfo {
+            in_rate,
+            out_rate,
+            in_channels: 2,
+            out_channels: 2,
+            buffer_frames: 128,
+            in_backend: BackendKind::Fake,
+            out_backend: BackendKind::Fake,
+            in_period_frames: 0,
+            out_period_frames: 0,
+            in_reported_latency_frames: 0,
+            out_reported_latency_frames: 0,
+            in_device_tag: 0,
+            out_device_tag: 0,
+        };
+        for ok in [8_000, 44_100, 48_000, 192_000] {
+            assert_eq!(info(ok, ok).check_rates(), Ok(()), "{ok}");
+        }
+        let high = info(48_000, 384_000).check_rates().unwrap_err();
+        assert!(high.contains("출력 장치 샘플레이트 384000Hz") && high.contains("192kHz 이하로"), "{high}");
+        let high_in = info(192_001, 48_000).check_rates().unwrap_err();
+        assert!(high_in.contains("입력 장치 샘플레이트 192001Hz"), "{high_in}");
+        let low_in = info(7_999, 48_000).check_rates().unwrap_err();
+        assert!(low_in.contains("입력") && low_in.contains("7999Hz"), "{low_in}");
+        let low_out = info(48_000, 0).check_rates().unwrap_err();
+        assert!(low_out.contains("출력") && low_out.contains("0Hz"), "{low_out}");
+        for e in [&high, &high_in, &low_in, &low_out] {
+            assert_eq!(Code::of(e), Some(Code::DeviceRateUnsupported), "{e}");
+        }
     }
 
     #[test]

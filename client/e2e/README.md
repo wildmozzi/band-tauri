@@ -52,6 +52,13 @@ npm run e2e:typecheck
 가짜 Tauri로 본 동작(창 전체 사용·참여 요청 팝업·엔진 진단·채팅, P2-29: 방장의 "정한 마디만 울리기"·녹음 전 카운트인과 취소, 방장이 아닌 연주자는 설정 없이 바로 녹음). 기준 이미지는 엔진·서버 없이 가짜 상태로 그리는 미리보기 `/dev/room?view=performer|member|viewer&theme=dark|light`
 (`src/features/room/dev`, e2e 빌드와 개발 서버에만 있다)를 찍는다. 눈으로 볼 때도 같은 주소를 연다.
 
+
+## 음원 함께 재생 (P2-38 C2)
+`backing.e2e.ts`: 데스크톱 앱 합주실 왼쪽 칸의 음원 칸. 가짜 Tauri(엔진 커맨드는 정해 둔 값만 답한다) + 가짜 시그널링(`backing-control`·`backing-ready`는 기록만 하고,
+서버가 돌려주는 `backing-state`는 시험이 `pushToRoom`으로 보낸다) + 가짜 서버 API(`/api/rooms/:id/backing-track/*`, 기록 목록)로 기록에서 고르기 → 적재 → 준비 → 재생 →
+답이 없는 조작 안내, 파일 올리기의 품질 경고(HE-AAC)를 본다. 모양은 미리보기 `/dev/room?view=performer&backing=<상태>`로 상태마다 넘침이 없는지 보고 주요 상태의 기준 이미지와 비교한다.
+실제 엔진의 소리·동기는 보지 못한다 — docs/HUMAN-CHECKS.md [사람]
+
 ## 테마와 색 대비 (UI 개편 5단계)
 - **색 구성은 다크로 못 박는다**(`playwright.config.ts`의 `colorScheme: 'dark'`). 앱은 시스템 설정을 따르므로, 못 박지 않으면 실행 기계·Playwright 기본값(라이트)에 따라 실제 화면의 테마가 달라진다.
   미리보기(`/dev/*`)의 테마는 주소의 `?theme=`이 정한다. 라이트·시스템 변경을 보는 시험만 그 안에서 `emulateMedia`로 바꾼다.

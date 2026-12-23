@@ -17,6 +17,10 @@ import { expect, test } from './test'
  * → 184.81 kB(P2-34 앞) → 185.11 kB(P2-34 #293: 방 사라짐 확인 답 처리·로그아웃 때 녹음 비우기)
  * → 183.70 kB(결제 화면 API·paymentFlow를 첫 묶음에서 뺌 — 앱 전역은 subscriptionApi만, 합주실에서 나온 이유 안내 지연). 상한은 그대로 185
  * → 184.05 kB(develop, P2-29 뒤) → 184.03 kB(P2-31 #296: 박자 /8·클릭 소리를 더하고, 내 클릭 볼륨·소리 저장값은 데스크톱 전용 지연 모듈로)
+ * → 184.75 kB(develop, #324 뒤) → 184.84 kB(#308 H3 #325: 입장·재연결을 JoinLifecycle로 — host 감싸기와 반환 객체의 속성 이름은 줄지 않는다.
+ *   클래스로 두면 185.14 kB로 넘는다)
+ * → 184.90 kB(develop, #323 뒤) → 178.23 kB(오디오 설정 Provider 본체·native/engineConfig를 지연 묶음으로 — 웹은 고정값, 데스크톱은
+ *   첫 그리기 전에 받아 둔다, AudioSettingsGate). 상한은 그대로 185 — 첫 화면에 실리는 코드(RoomProvider 등)에 더할 때는 먼저 잰다
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 
@@ -27,6 +31,9 @@ const PERFORMER_UI_MARKERS: [chunk: RegExp, marker: string][] = [
   [/^performerUi-.*\.js$/, '공유 메트로놈'],
   [/^performerUi-.*\.js$/, '저장 폴더 확인 중'],
   [/^performerUi-.*\.js$/, '마이크 끄기'],
+  // 음원 함께 재생 화면(P2-38 C2): 음원 칸·고르기 대화상자
+  [/^performerUi-.*\.js$/, '음원 고르기'],
+  [/^performerUi-.*\.js$/, '헤드폰으로 들으세요'],
   [/^EchoMeasure-.*\.js$/, '에코 측정을 요청했습니다'],
   // 엔진 진단 줄 문구(engineDiagFormat — 송신 큐·릴레이, #250): engineDiagLines와 함께 지연 묶음에만
   [/^performerUi-.*\.js$/, '송신 큐 p99'],
@@ -34,6 +41,21 @@ const PERFORMER_UI_MARKERS: [chunk: RegExp, marker: string][] = [
   // 설정 화면 테스트 모니터의 드라이버 리셋 문구(testMonitorReset — AudioSettingsContext가 동적 import, #263 리뷰 M-1)
   [/^testMonitorReset-.*\.js$/, '테스트를 다시 시작했습니다'],
 ]
+
+/**
+ * 오디오 설정 Provider 본체(AudioSettingsContext — 계정 설정 읽기·저장, 장치, 테스트 모니터)와 엔진 설정 규칙(native/engineConfig —
+ * 드라이버 선택지·프리셋·검증)의 고유 문자열. 웹은 본체 없이 고정값을 쓰고 데스크톱은 첫 그리기 전에 받는다(AudioSettingsGate) — 첫 화면 JS에 없어야 한다
+ */
+const LAZY_AUDIO_SETTINGS_MARKERS = ['[AudioSettings] DB 설정 로드 실패', '합주 중에는 테스트할 수 없습니다', '오디오 인터페이스 전용 드라이버']
+
+test('오디오 설정 Provider 본체와 엔진 설정 규칙은 첫 화면 JS에 없다', () => {
+  const firstLoad = firstLoadScripts().map(read).join('\n')
+  const all = readdirSync(dist + 'assets').filter(f => f.endsWith('.js')).map(f => read('assets/' + f)).join('\n')
+  for (const marker of LAZY_AUDIO_SETTINGS_MARKERS) {
+    expect(all.includes(marker), `양성 대조: ${marker}가 어느 묶음엔가 있어야 함`).toBe(true)
+    expect(firstLoad.includes(marker), `${marker}가 첫 화면 JS에 실림`).toBe(false)
+  }
+})
 
 /** 런타임 묶음 모듈의 고유 문자열(mixBridge 워클릿 이름, sessionLogic 액션, performSession 문구·신호) */
 const RUNTIME_MARKERS = [

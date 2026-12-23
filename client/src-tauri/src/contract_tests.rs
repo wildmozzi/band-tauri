@@ -4,6 +4,9 @@
 //! - 계약 타입: Rust 구조체(serde camelCase, `#[serde(skip)]` 제외)의 필드 = `client/src/native/engineTypes.ts`(engineApi.ts가 다시 내보냄)의 같은 interface 필드
 //!   = (문서에 `interface X { … }` 발췌가 있으면) 그 발췌의 필드.
 //!
+//! - 오류 코드: `band_engine::error::Code` = 문서 4절 "오류 코드" 표 = 프론트 목록(`engineErrors.ts`, 음원은 `backingMessages.ts`).
+//!   `"코드: 설명"`을 손으로 쓴 곳이 없는지도 본다(#309 H1).
+//!
 //! 새 커맨드·필드를 더하면 세 곳(또는 두 곳)을 같이 고쳐야 이 시험이 통과한다. 파서는 이 저장소의 서식(한 줄 필드, 4칸/2칸 들여쓰기)만 가정한다.
 
 use std::collections::BTreeSet;
@@ -537,4 +540,60 @@ fn has_top_null_ignores_nested() {
     assert!(!has_top_null(" Record<string, string | null>"));
     assert!(!has_top_null(" { peerId: string | null }[]"));
     assert!(!has_top_null(" nullish"));
+}
+
+/// 문서 4절 "오류 코드" 표(`| \`code\` | 뜻 | 내는 곳 |`)의 코드.
+fn documented_error_codes() -> BTreeSet<String> {
+    let doc = read("docs/overhaul/native-engine-design.md");
+    let start = doc.find("\n**오류 코드**").expect("4절 오류 코드 표 없음");
+    let end = start + doc[start..].find("\n```").expect("오류 코드 표 끝 없음");
+    doc[start..end].lines().filter_map(|l| l.strip_prefix("| `")).filter_map(|l| l.split('`').next()).map(str::to_string).collect()
+}
+
+/// TS 소스 한 구간(`from`부터 `to` 앞까지)의 작은따옴표 kebab-case 리터럴.
+fn ts_codes(src: &str, from: &str, to: &str) -> BTreeSet<String> {
+    let start = src.find(from).unwrap_or_else(|| panic!("{from} 없음"));
+    let end = start + src[start..].find(to).unwrap_or_else(|| panic!("{to} 없음"));
+    src[start..end].split('\'').skip(1).step_by(2).filter(|s| s.contains('-') && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')).map(str::to_string).collect()
+}
+
+/// 오류 코드(#309 H1): 엔진 정의 = 문서 표 = 프론트 목록. 음원 코드는 프론트에 사용자 문구가 있어야 한다.
+#[test]
+fn error_codes_match_frontend_and_design_doc() {
+    use band_engine::error::Code;
+    let all: BTreeSet<String> = Code::ALL.iter().map(|c| c.as_str().to_string()).collect();
+    assert_eq!(all, documented_error_codes(), "error.rs의 Code와 설계 문서 4절 오류 코드 표가 다르다");
+    let (backing, engine): (BTreeSet<String>, BTreeSet<String>) = all.into_iter().partition(|c| c.starts_with("backing-"));
+    let ts = ts_codes(&read("client/src/native/engineErrors.ts"), "export const ENGINE_ERROR_CODES = [", "] as const");
+    assert_eq!(engine, ts, "error.rs의 Code(음원 제외)와 engineErrors.ts의 ENGINE_ERROR_CODES가 다르다");
+    let messages = ts_codes(&read("client/src/native/backingMessages.ts"), "const MESSAGES", "\n}\n");
+    let missing: Vec<_> = backing.difference(&messages).collect();
+    assert!(backing.len() >= 14 && missing.is_empty(), "backingMessages.ts에 문구가 없는 음원 코드: {missing:?}");
+}
+
+/// 코드 글자는 `error.rs`에만 있다: 제품 코드가 `"코드: 설명"`을 손으로 쓰면(오타·목록에 없는 코드) 여기서 걸린다.
+/// 시험 단언(`assert`·`starts_with`)과 주석은 빼고 본다 — IPC 꼴을 확인하는 시험은 글자를 그대로 쓴다.
+#[test]
+fn error_codes_are_not_hand_written() {
+    use band_engine::error::Code;
+    let mut files = Vec::new();
+    let base = root().join("client").join("src-tauri");
+    walk(&base.join("src"), &["rs"], &mut files);
+    walk(&base.join("crates"), &["rs"], &mut files);
+    // 코드의 첫 낱말(`engine`·`measure`·`device`·`backing`)
+    let families: BTreeSet<&str> = Code::ALL.iter().filter_map(|c| c.as_str().split('-').next()).collect();
+    let mut bad = Vec::new();
+    for f in files.iter().filter(|p| !p.components().any(|c| c.as_os_str() == "tests") && !p.ends_with("error.rs") && !p.ends_with("contract_tests.rs")) {
+        let src = std::fs::read_to_string(f).unwrap_or_default();
+        for (n, line) in src.lines().enumerate() {
+            let code_line = !line.trim_start().starts_with("//") && !line.contains("assert") && !line.contains("starts_with");
+            // 다 적힌 코드(`"backing-invalid: …"`)와, 코드 글자를 이어 붙이는 꼴(`"backing-{}: …"`·`"engine-{kind}: …"` — #323 리뷰 M1).
+            let literal = Code::ALL.iter().any(|c| line.contains(&format!("\"{}: ", c.as_str())));
+            let built = families.iter().any(|f| line.contains(&format!("\"{f}-{{")));
+            if code_line && (literal || built) {
+                bad.push(format!("{}:{}", f.display(), n + 1));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "`Code::X.err(..)`로 만들 것: {bad:?}");
 }

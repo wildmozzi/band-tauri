@@ -39,6 +39,8 @@ const NODES: &[(&str, u8)] = &[
     ("sys::pin_adapt", 0),
     ("sys::placement", 0),
     ("sys::time", 0),
+    // 오류 코드(`Code`·`EngineError` — 커맨드 오류의 `"코드: 설명"` 꼴, #309 H1). 어느 계층이든 쓴다.
+    ("error", 0),
     // 1 알고리즘·상태(스레드·소켓 없음). 이 크레이트에 남은 것 — `band-dsp`가 쓰지 않는 순수 노드와 OS 난수·정규식을 쓰는 노드.
     ("engine::device::types", 1),
     ("net::connlog", 1),
@@ -227,6 +229,8 @@ const DSP_EXTERN_ALLOWED: &[&str] = &["opus", "rubato", "ringbuf", "serde", "log
 /// 어댑터(계층 6)가 쓸 수 있는 노드: 제어 평면과 계약 DTO(설정·보고·디스크립터)를 가진 모듈만. 로직은 제어 평면에서 부른다.
 const ADAPTER_MAY_USE: &[&str] = &[
     "manager",
+    // 오류 코드(어댑터가 내는 `backing-*` 코드도 같은 `Code`로 만든다, #309 H1).
+    "error",
     // 앱 설정(녹음 폴더, ⑦-2). 저장 형식·우선순위는 여기, Tauri 경로 조회·대화상자는 어댑터.
     "settings",
     "diag",

@@ -51,8 +51,15 @@ export async function invoke<T>(cmd: string, args?: Record<string, unknown> | Ui
   return options ? tauriInvoke<T>(cmd, args, options) : tauriInvoke<T>(cmd, args)
 }
 
-/** invoke 에러(Rust `Result<T, String>`의 Err)를 사람이 읽을 문자열로 */
-export function engineErrorMessage(err: unknown): string {
+/**
+ * `"코드: "` 머리(설계 문서 4절 "오류 코드"). 엔진 코드는 이 첫 낱말 넷 중 하나로 시작하고, 엔진은 이 꼴의 글을 `Code`로만
+ * 만든다(`contract_tests.rs`) — 이 머리가 있으면 코드다. 낱말이 코드 목록과 맞는지는 engineErrors.test가 본다.
+ * 이 파일은 웹 첫 묶음에 실린다: 코드 목록·코드로 가르는 함수는 여기 두지 않고 데스크톱 지연 묶음의 engineErrors.ts에 둔다(묶음 예산)
+ */
+const CODE_HEAD = /^(engine|measure|device|backing)-[a-z-]+: /
+
+/** invoke 에러(Rust `Result<T, String>`의 Err — 문자열·Error·그 밖의 값)의 글 그대로(코드 포함) */
+function errorText(err: unknown): string {
   if (typeof err === 'string') return err
   if (err instanceof Error) return err.message
   try {
@@ -60,6 +67,11 @@ export function engineErrorMessage(err: unknown): string {
   } catch {
     return String(err)
   }
+}
+
+/** invoke 에러를 사람이 읽을 글로: 코드가 있으면 뗀 설명만(안내·로그용), 없으면 글 그대로 */
+export function engineErrorMessage(err: unknown): string {
+  return errorText(err).replace(CODE_HEAD, '')
 }
 
 // ============================================================================

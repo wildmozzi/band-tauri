@@ -34,7 +34,6 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  justify-content: space-between;
   gap: 12px;
   box-sizing: border-box;
   width: 188px;

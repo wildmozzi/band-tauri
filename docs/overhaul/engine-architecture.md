@@ -58,8 +58,8 @@
 | `band-wasapi` | `wasapi/stream.rs` | 자체 WASAPI 스트림, 엔진 수명 | MMCSS Pro Audio | stop 원자값 + 이벤트, join |
 | `band-wasapi-watch` | `wasapi/stream.rs` | 기본 장치 변경 감시(0.5초) | 기본 | stop 원자값, join |
 | `band-wasapi-enum`, `band-wasapi-probe` | `wasapi/{enumerate, probe}.rs` | 장치 열거·프로브(COM 격리), 호출 동안 | 기본 | 끝나면 join |
-| `band-audio` | `engine/mod.rs` | 장치 열기·스트림 가드 소유(cpal `Stream`이 `!Send`, ASIO/COM), 엔진 수명 | 기본 | `audio_stop` 원자값, join |
-| `band-worker` | `engine/mod.rs` | 엔진 워커, 엔진 수명 | MMCSS Pro Audio(준RT) | `worker_stop` 원자값, join |
+| `band-audio` | `engine/startup.rs`(`open_audio`) | 장치 열기·스트림 가드 소유(cpal `Stream`이 `!Send`, ASIO/COM), 엔진 수명 | 기본 | `audio_stop` 원자값, join |
+| `band-worker` | `engine/startup.rs`(`spawn_worker`) | 엔진 워커, 엔진 수명 | MMCSS Pro Audio(준RT) | `worker_stop` 원자값, join |
 | `band-mix-tap` | `engine/mod.rs` | 믹스 탭 구독 동안 | 기본 | stop 원자값, join(탭 링 소비자를 돌려받음) |
 | `band-record` | `record.rs` | 녹음 중 | 기본 | 핸드오프 닫기, join |
 | `band-backing` | `engine/backing/feeder.rs` | 음원 디코드 → 섞기 → 리샘플 → 음원 링(P2-38), 엔진 수명(장치 레이트가 44.1~192 kHz일 때). 재생 중 10 ms, 쉬는 동안 200 ms 주기 | 기본 | stop 원자값 + `unpark`, join(`Engine::stop`에서 워커보다 먼저) |
@@ -178,7 +178,7 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 
 | 계층 | 노드 |
 |---|---|
-| 0 | `engine::config`, `net::packet`, `engine::prio_slot`(⑩-0), `sys`, `sys::{prio, cpu, time}`(④) |
+| 0 | `engine::config`, `net::packet`, `engine::prio_slot`(⑩-0), `sys`, `sys::{prio, cpu, time}`(④), `error`(오류 코드 `Code`·`EngineError` — 커맨드 오류의 `"코드: 설명"` 꼴, #309 H1) |
 | 1 | `engine::{codec, resample, jitter, relay_codec, mixer, stats, rt_timing, peer_media}`(③), `engine::histo`(⑩-0), `net::{clock, crypto, types, media_link}`(③), `net::connlog`(P1-18), `diag::mask`, `engine::measure::analysis`(⑥-4), `engine::metronome::plan`(⑥-3), `engine::wasapi::format`(⑥-5), `net::peer::ping`(⑥-7) |
 | 2 | `engine::{rt, device, wasapi, record, metronome}`, `engine::{wav, flac}`(⑩-0에서 1 → 2: 파일 I/O), `engine::record::{rt_ring, marks, sidecar, writer}`(⑥-1), `engine::metronome::{click, sched}`(⑥-3), `engine::wasapi::{enumerate, stream, probe}`(⑥-5) |
 | 3 | `net`, `net::{peer, relay, stun, qos}`, `net::peer::descriptor`(⑥-7), `net::txlat`(⑩-0에서 1 → 3: `Mutex`·`Instant::now`) |
@@ -197,7 +197,7 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 
 `tests/architecture.rs`는 파서 하나로 두 소스(`src`, `crates/band-dsp/src`)를 각자의 노드 표(`NODES`, `DSP_NODES` — 이름이 `band_dsp::`로 시작)로 본다. 앱 쪽의 `band_dsp::…` 경로는 그 노드로 가는 간선이라 계층과 `FORBIDDEN`("net은 `band_dsp::{jitter, mixer, peer_media}`를 쓰지 않는다")이 크레이트 경계를 넘어서도 선다. 반대 방향(`band-dsp` → 앱)과 `band-dsp`가 쓸 수 있는 외부 크레이트는 **컴파일러가 막는다** — 그래서 ⑩-0의 닫힘 검사(`dsp_planned_nodes_are_closed`)와 소스의 외부 크레이트 검사(`dsp_planned_nodes_use_only_dsp_crates`)는 없애고, `band-dsp/Cargo.toml`의 의존 목록을 고정하는 검사(`dsp_crate_uses_only_dsp_deps`)로 바꿨다. 시험 전용 표면은 `band-dsp`의 `test-support` 피처(`band-engine`의 `test-support`가 켠다 — ⑩-1에서는 앱) 뒤에 있고 `DSP_TEST_SUPPORT`로 고정한다(`dsp_test_support_items_are_listed` — 하위 파일의 `impl` 블록 안까지). 컴파일러가 막지 않는 std(스레드 생성·파일·소켓·`Instant::now`·`SystemTime`)는 `dsp_crate_has_no_thread_io_or_clock`이 막는다(예외: `SeqCell::read`의 `yield_now`). `sys::*`·`net::crypto`·`diag::mask`·`wav`·`flac`·`engine::media_port`·`net::txlat`은 `DSP_EXCLUDED`라 `band-dsp`에 같은 이름의 노드가 생기면 실패한다. 워커는 `engine::media_port`(제어 쪽 끝)를 쓰지 않는다(⑨b-2부터 계층 5라 계층 규칙이 막는다 — 전에는 `FORBIDDEN`). 두 크레이트의 공개 표면은 항목 단위 목록(`tests/surface/*.txt`)으로 고정한다(`public_surface_is_fixed_and_used_outside`, ⑨b-2 — `engine-stage5-10-scope.md` 6.3절). 하네스 분리는 ⑩-3이다.
 
-**`band-engine`(⑩-2)**: 멤버 `crates/band-engine`이 엔진이다 — `engine`·`net`·`sys`·`diag`·`manager`·`settings`·`testing`(계층 0~5와 7). 앱(`band`, 워크스페이스 루트)에는 `lib.rs`(Tauri 빌더)·`main.rs`·`commands.rs`·`build.rs`·`tauri.conf.json`만 남는다. 경로는 크레이트 이름만 바뀐다(`crate::engine::…` → 앱에서 `band_engine::engine::…`, 옛 경로 재내보내기 없음). 통합 테스트 16개(`architecture.rs` 포함)·예제 2개·fixture는 `crates/band-engine/{tests, examples}`로 옮겼다 — 앱 크레이트에는 시험이 없다. tauri·플러그인은 앱만, `cpal`·`windows`는 `band-engine`의 **백엔드 피처** 뒤다: `backend-cpal`(= `dep:cpal`; `engine::device::{cpal, select}` — `SystemBackend`는 cpal이 폴백이라 이 피처 뒤), `backend-wasapi`(= `dep:windows`; Windows에서 `engine::wasapi`), 기본 피처가 둘 다 켜고 앱은 기본으로 쓴다. `asio`는 앱 → `band-engine/asio` → `cpal/asio`·`band-dsp/asio`로 전달된다. 하네스·시험은 `default-features = false`로 백엔드 없이 빌드된다(가짜 장치 — CI `Clippy (band-engine, 백엔드 없음)`). 자기 자신 개발 의존(⑨a)은 `band-engine`으로 옮겼다(`default-features = false` — 백엔드 피처를 더하지 않는다).
+**`band-engine`(⑩-2)**: 멤버 `crates/band-engine`이 엔진이다 — `engine`·`net`·`sys`·`diag`·`manager`·`settings`·`error`·`testing`(계층 0~5와 7). 앱(`band`, 워크스페이스 루트)에는 `lib.rs`(Tauri 빌더)·`main.rs`·`commands.rs`·`build.rs`·`tauri.conf.json`만 남는다. 경로는 크레이트 이름만 바뀐다(`crate::engine::…` → 앱에서 `band_engine::engine::…`, 옛 경로 재내보내기 없음). 통합 테스트 16개(`architecture.rs` 포함)·예제 2개·fixture는 `crates/band-engine/{tests, examples}`로 옮겼다 — 앱 크레이트에는 시험이 없다. tauri·플러그인은 앱만, `cpal`·`windows`는 `band-engine`의 **백엔드 피처** 뒤다: `backend-cpal`(= `dep:cpal`; `engine::device::{cpal, select}` — `SystemBackend`는 cpal이 폴백이라 이 피처 뒤), `backend-wasapi`(= `dep:windows`; Windows에서 `engine::wasapi`), 기본 피처가 둘 다 켜고 앱은 기본으로 쓴다. `asio`는 앱 → `band-engine/asio` → `cpal/asio`·`band-dsp/asio`로 전달된다. 하네스·시험은 `default-features = false`로 백엔드 없이 빌드된다(가짜 장치 — CI `Clippy (band-engine, 백엔드 없음)`). 자기 자신 개발 의존(⑨a)은 `band-engine`으로 옮겼다(`default-features = false` — 백엔드 피처를 더하지 않는다).
 
 `tests/architecture.rs`(⑩-2부터 `crates/band-engine/tests/`)는 파서 하나로 세 소스를 본다: `crates/band-engine/src`(`NODES`, 접두 없음, 뿌리 `band_engine`), `crates/band-dsp/src`(`DSP_NODES`), 앱 `src`(`APP_NODES` — `band_lib::commands` 등 계층 6). 앱의 `band_engine::…`·`band_dsp::…` 경로는 그 노드로 가는 간선이라 `ADAPTER_MAY_USE`("어댑터는 제어 평면·계약 DTO만")가 크레이트 경계를 넘어서도 선다. 외부 의존 배치는 `engine_crate_deps_follow_graph`가 고정한다: 앱 `[dependencies]` = `APP_EXTERN_ALLOWED`(tauri·플러그인·serde·log·두 크레이트), `band-engine`에 tauri·빌드 스크립트 없음, `cpal`·`windows`는 선택 의존이고 각 백엔드 피처가 켜며 그 크레이트 경로는 백엔드 파일(`engine/device/cpal.rs`, `engine/wasapi/`)에서만 쓰고 모듈 선언이 피처 게이트 뒤에 있다.
 
@@ -226,7 +226,8 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 | `lib.rs` | Tauri 빌더, 커맨드 등록 | 커맨드 추가 |
 | `commands.rs` | Tauri 커맨드(얇은 어댑터) | 커맨드 계약 |
 | `manager.rs` | 엔진 수명(시작·정지 락 밖, 세대 번호), 측정·녹음 지휘 | 수명 규칙 |
-| `engine/mod.rs` | `Engine` 파사드: 스레드 소유, 공개 API, 통계 조립 | 엔진 API |
+| `engine/mod.rs` | `Engine` 파사드: 스레드 소유, 공개 API, 시작·정지 순서(`start_cancellable`·`stop`) | 엔진 API, 시작·정지 순서 |
+| `engine/startup.rs` | 엔진 시작 단계(#309 H2): 링·큐 할당과 끝 나누기(`RtPorts::build` → 콜백·워커·`band-backing`·제어 쪽 묶음), 장치 열기 + 레이트 검사(`open_audio`), 네트워크(`start_network`), 워커(`spawn_worker`) | 링·큐로 이어지는 기능 추가(11절 "시작 순서") |
 | `crates/band-dsp/src/config.rs` | `EngineConfig`, 검증, 상수 | 설정 계약 |
 | `engine/device.rs` | `AudioBackend`, 백엔드 선택, cpal 백엔드(ASIO 우회), 가짜 장치 | 장치 지원 |
 | `engine/wasapi/{mod, format, enumerate, stream, probe}.rs` | 자체 WASAPI(이벤트 구동 독점, IAudioClient3): 형식·24비트 변환·오류 분류(`format`), COM 보조·열거(`enumerate`), 스트림·이벤트 루프·엔진용 열기·기본 장치 감시(`stream`, RT 포함), 스모크 프로브(`probe`). `mod.rs`는 옛 경로 `engine::wasapi::…`를 `pub use`로 유지 | WASAPI |
@@ -273,7 +274,7 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 | `diag/{mod, timeline, mask, export}.rs` | 진단 기록 스레드, 링 버퍼, 마스킹, zip | 진단 |
 | `diag/report/{mod, render, shape}.rs` | 진단 zip → 결과표·GOAL 판정·연결 성공률(`test-support` 뒤, `examples/diag_report.rs`·`loss_shape_estimate.rs`가 `testing::diag::report`로 쓴다) | 진단 도구 |
 
-워커 하위 모듈(단계) 사이 공유 상태는 **명시적으로** 넘긴다(②b, [engine-stage2b-design.md](engine-stage2b-design.md) 2.2절): 읽기 전용 문맥(설정·장치 정보·카운터·컨트롤·소스 뱅크·통계·epoch·stop)은 조정자만 갖는 `WorkerCtx`이고, **조정자가 거기서 쓰는 값만 꺼내 단계 메서드의 인자로 준다**(단계는 `&WorkerCtx`를 받지 않는다). `WorkerParams`는 `Worker::new`의 입력일 뿐이다 — 소유권이 넘어가는 끝(`in_cons`·`prods`·`media_port`)이 섞여 있어 단계에 그대로 줄 수 없다. `net`은 쓰는 단계만 생성 때 받아 갖는다. 단계 사이 값은 반환값·인자(`FeedTiming`, 48k 블록·프레임, `PeerRound.deadline_us`, 입력 쪽 대기량). 전역 상태는 없다.
+워커 하위 모듈(단계) 사이 공유 상태는 **명시적으로** 넘긴다(②b, [engine-stage2b-design.md](engine-stage2b-design.md) 2.2절): 읽기 전용 문맥(설정·장치 정보·카운터·컨트롤·소스 뱅크·통계·epoch·stop)은 조정자만 갖는 `WorkerCtx`이고, **조정자가 거기서 쓰는 값만 꺼내 단계 메서드의 인자로 준다**(단계는 `&WorkerCtx`를 받지 않는다). `WorkerParams`는 `Worker::new`의 입력일 뿐이다 — 소유권이 넘어가는 끝(`WorkerPorts`: `in_cons`·`prods`·`media_port` 등, 엔진 시작의 `RtPorts::build`가 만든다)과 엔진과 나눠 쓰는 값이 함께 들어 있어 단계에 그대로 줄 수 없다. `net`은 쓰는 단계만 생성 때 받아 갖는다. 단계 사이 값은 반환값·인자(`FeedTiming`, 48k 블록·프레임, `PeerRound.deadline_us`, 입력 쪽 대기량). 전역 상태는 없다.
 
 ## 7. 공개 표면과 테스트 표면
 
@@ -396,6 +397,7 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 | Stopping | 슬롯에서 꺼낸 엔진을 락 밖에서 정지(`retire`: join + 합주 엔진의 마지막 연결 이벤트) | 슬롯 밖 지역 변수(`Phase::leave`가 돌려준 엔진) | — |
 
 - **세대 번호**: `start`/`stop`마다 오른다. 블로킹 시작이 끝났을 때 세대가 다르면 결과를 버리고(`start_lock`을 쥔 채 정지해 장치를 놓은 뒤) "취소됨"을 돌려준다. 이전 시작은 `cancel` 원자값으로 일찍 포기한다.
+- **시작 순서**(Starting 안, `Engine::start_cancellable` — 단계 함수는 `engine/startup.rs`, #309 H2). 순서가 계약이다: 설정 검증 → 스레드 정책(`PolicyRequest::for_config`) → 1ms 타이머 → ① `RtPorts::build`(링·큐를 모두 할당하고 끝을 콜백·워커·`band-backing`·제어 쪽 묶음으로 나눔) → ② `open_audio`(`band-audio` 스레드가 장치를 열고, 장치 레이트가 범위 밖이면 여기서 거절) → `Engine` 조립(`start_cancellable` 안의 구조체 리터럴 — 이 뒤로 실패하면 `Engine` drop = `stop`이 시작된 것을 정리) → `band-backing` 스레드 → 〔취소 확인〕 → ③ `start_network`(네트워크가 있을 때만: 소켓·STUN·net 스레드) → 〔취소 확인〕 → ④ `spawn_worker`(리샘플러·인코더 초기화 뒤 `band-worker`). 정지(`Engine::stop`)는 녹음 마무리 → 믹스 탭 → `band-backing` → 워커 → net → 피어 미디어 해제 → 오디오 → 타이머 순이다. **링·큐로 콜백이나 워커와 이어지는 기능을 더할 때는 `RtPorts::build`에서 만들고 그 끝을 쥘 묶음(`WorkerPorts` 등)에 넣는다** — 시작 함수의 순서는 건드리지 않는다. 끝을 쥐는 쪽에 따라 더 고칠 곳: 워커 쪽 끝은 `Worker::new`(묶음을 풀어 단계에 줌), 제어 쪽 끝(`ControlPorts`)은 `Engine` 필드와 `start_cancellable`의 `Engine` 리터럴, 자기 스레드가 있는 기능은 핸들을 `Threads`에 두고 `Engine::stop`의 정지 순서에 자리를 정한다. `Engine`의 필드는 성격별로 묶여 있다: 스레드 핸들(`Threads`), 측정 끝점(`MeasureCtl`), 피어 미디어 등록부(`PeerRegistry`).
 - **누가 전이시키는가**: Idle↔Starting↔Running·Stopping은 커맨드(`manager`). Running↔Degraded는 엔진 스레드(워커의 장치 감시, `band-wasapi`)가 원자값으로 보고만 하고, 정지·재시작 결정은 프론트(`performSession`: `running=false`가 이어지면 정지, L7)가 한다. 엔진이 스스로 재시작하지 않는다(자체 WASAPI의 일시 오류 스트림 재시작은 Running 안의 일).
 - **사례**:
 

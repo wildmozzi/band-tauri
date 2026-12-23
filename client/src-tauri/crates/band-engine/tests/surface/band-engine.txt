@@ -587,8 +587,17 @@ engine/worker/peer_sources.rs	method	table_len
 engine/worker/peer_sources.rs	struct	PeerRound
 engine/worker/peer_sources.rs	struct	PeerSources
 engine/worker/peer_sources.rs	struct	PeerSourcesParts
+error.rs	const	ALL
+error.rs	enum	Code
+error.rs	field	code
+error.rs	field	message
+error.rs	method	as_str
+error.rs	method	err
+error.rs	method	of
+error.rs	struct	EngineError
 lib.rs	mod	diag
 lib.rs	mod	engine
+lib.rs	mod	error
 lib.rs	mod	manager
 lib.rs	mod	net
 lib.rs	mod	settings

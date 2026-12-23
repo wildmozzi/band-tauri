@@ -8,6 +8,7 @@
 //!   Degraded는 엔진이 원자값으로 보고하는 값(`EngineStats::device_lost`)이고, Stopping은 슬롯에서 꺼내
 //!   락 밖에서 정지(`retire`)하는 지역 변수다.
 
+use crate::error::Code;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -121,7 +122,7 @@ impl EngineManager {
     fn begin_measure(&self) -> Result<(MeasureGuard<'_>, Arc<AtomicBool>), String> {
         let mut m = self.measure.lock();
         if m.is_some() {
-            return Err("이미 측정 중입니다".into());
+            return Err(Code::MeasureBusy.err("이미 측정 중입니다").into());
         }
         let cancel = Arc::new(AtomicBool::new(false));
         *m = Some(cancel.clone());
@@ -272,7 +273,7 @@ impl EngineManager {
         // 이전 시작이 끝나(그리고 취소된 결과를 버려 장치를 놓을 때까지) 기다린다.
         let _serial = self.start_lock.lock();
         if self.slot.lock().generation != gen {
-            return Err("엔진 시작이 취소되었습니다".into());
+            return Err(Code::EngineStartCancelled.err("엔진 시작이 취소되었습니다").into());
         }
 
         let network = peer_id.map(|id| (id, self.net_options.clone()));
@@ -284,7 +285,7 @@ impl EngineManager {
             // 그 사이 stop/start가 들어왔다: 이 결과는 버린다. start_lock을 쥔 채 정지하므로
             // 다음 시작은 장치가 닫힌 뒤에 연다.
             drop(result);
-            return Err("엔진 시작이 취소되었습니다".into());
+            return Err(Code::EngineStartCancelled.err("엔진 시작이 취소되었습니다").into());
         }
         // 세대가 같으면 그 사이 아무도 슬롯을 바꾸지 않았다: 아직 이 시작의 Starting이다
         debug_assert!(matches!(s.phase, Phase::Starting { .. }));
@@ -414,8 +415,8 @@ impl EngineManager {
 
     pub fn with_engine<T>(&self, f: impl FnOnce(&mut Engine) -> Result<T, String>) -> Result<T, String> {
         match &mut self.slot.lock().phase {
-            Phase::Idle => Err("엔진이 실행 중이 아닙니다".into()),
-            Phase::Starting { .. } => Err("엔진 시작 중입니다".into()),
+            Phase::Idle => Err(Code::EngineNotRunning.err("엔진이 실행 중이 아닙니다").into()),
+            Phase::Starting { .. } => Err(Code::EngineStarting.err("엔진 시작 중입니다").into()),
             Phase::Running(engine) => f(engine),
         }
     }
@@ -624,7 +625,7 @@ mod tests {
         let (gate, held, b) = gated();
         let m = Arc::new(EngineManager::new(Arc::new(b), net()));
         assert_eq!(phase(&m), P::Idle);
-        assert_eq!(m.with_engine(|_| Ok(())).unwrap_err(), "엔진이 실행 중이 아닙니다");
+        assert_eq!(Code::of(&m.with_engine(|_| Ok(())).unwrap_err()), Some(Code::EngineNotRunning));
         assert!(m.snapshot().is_none());
 
         let m2 = m.clone();
@@ -632,7 +633,7 @@ mod tests {
         assert!(gate.wait_entered(1, HANG));
         assert_eq!(phase(&m), P::Starting);
         assert!(m.is_starting());
-        assert_eq!(m.with_engine(|_| Ok(())).unwrap_err(), "엔진 시작 중입니다");
+        assert_eq!(Code::of(&m.with_engine(|_| Ok(())).unwrap_err()), Some(Code::EngineStarting));
         assert!(m.snapshot().is_none() && !m.stats().running);
         assert!(m.controls().monitor_enabled.load(Ordering::Relaxed), "테스트 모드는 모니터를 켬");
         gate.release();
@@ -681,7 +682,7 @@ mod tests {
         assert!(!Arc::ptr_eq(&cancel_a, &cancel_b) && !cancel_b.load(Ordering::SeqCst), "새 시작은 새 cancel");
         gate.release();
         let (ra, rb) = (a.join().unwrap(), b.join().unwrap());
-        assert_eq!(ra.unwrap_err(), "엔진 시작이 취소되었습니다");
+        assert_eq!(Code::of(&ra.unwrap_err()), Some(Code::EngineStartCancelled));
         assert!(rb.is_ok(), "{rb:?}");
         assert_eq!(phase(&m), P::Running);
 
@@ -699,7 +700,7 @@ mod tests {
         assert_eq!(phase(&m), P::Idle, "stop은 시작을 기다리지 않고 곧바로 Idle");
         assert!(!m.is_starting());
         gate.release();
-        assert_eq!(c.join().unwrap().unwrap_err(), "엔진 시작이 취소되었습니다");
+        assert_eq!(Code::of(&c.join().unwrap().unwrap_err()), Some(Code::EngineStartCancelled));
         assert_eq!(phase(&m), P::Idle, "늦게 끝난 시작이 슬롯을 되살리지 않는다");
         assert!(!held.load(Ordering::SeqCst), "버린 결과의 장치는 닫혔다");
     }
@@ -719,7 +720,7 @@ mod tests {
         assert_eq!(phase(&m), P::Idle);
         assert!(!m.controls().monitor_enabled.load(Ordering::Relaxed), "모니터 복원");
         gate.release();
-        assert_eq!(t.join().unwrap().unwrap_err(), "엔진 시작이 취소되었습니다");
+        assert_eq!(Code::of(&t.join().unwrap().unwrap_err()), Some(Code::EngineStartCancelled));
         assert_eq!(phase(&m), P::Idle, "늦게 끝난 테스트 시작이 엔진을 되살리면 안 됨");
         assert!(!held.load(Ordering::SeqCst), "버린 결과의 장치는 닫혔다");
 
@@ -823,7 +824,7 @@ mod tests {
         assert_eq!(phase(&m), P::Idle);
         gate.release();
         assert!(t.join().unwrap());
-        assert_eq!(a.join().unwrap().unwrap_err(), "엔진 시작이 취소되었습니다");
+        assert_eq!(Code::of(&a.join().unwrap().unwrap_err()), Some(Code::EngineStartCancelled));
         assert_eq!(phase(&m), P::Idle);
         assert!(!held.load(Ordering::SeqCst), "버린 시작의 장치는 닫혔다");
     }

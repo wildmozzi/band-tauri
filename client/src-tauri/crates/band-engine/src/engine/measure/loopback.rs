@@ -1,6 +1,7 @@
 //! 하드웨어 루프백 측정 작업(`engine_measure_loopback`): 카운터 원점 잡기, 자극 재생·녹음, 반복·판정. 시간 모델은
 //! `measure` 모듈 문서.
 
+use crate::error::Code;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -9,7 +10,7 @@ use parking_lot::Mutex;
 use ringbuf::traits::{Consumer, Observer, Producer};
 use serde::Serialize;
 
-use super::analysis::{analyze_loopback, chirp, ms, summarize, verdict_of, LoopbackRun, MeasureVerdict, CANCELLED, MAX_LOOPBACK_MS};
+use super::analysis::{analyze_loopback, chirp, ms, summarize, verdict_of, LoopbackRun, MeasureVerdict, cancelled, is_cancelled, MAX_LOOPBACK_MS};
 use crate::engine::device::StreamInfo;
 use crate::engine::rt::{CaptureSample, MeasureEnds, MeasureShared};
 use band_dsp::stats::AudioCounters;
@@ -116,7 +117,7 @@ impl LoopbackJob {
                 self.info.in_rate, self.info.out_rate
             ));
         }
-        let mut ends = self.ends.lock().take().ok_or("이미 측정 중입니다")?;
+        let mut ends = self.ends.lock().take().ok_or_else(|| Code::MeasureBusy.err("이미 측정 중입니다"))?;
         self.sh.out_override.store(true, Ordering::SeqCst);
         let res = self.run_inner(&mut ends, runs.clamp(1, 20), cancel);
         // 녹음을 끄고(오류로 빠져나온 경우 포함) 출력을 믹스로 되돌린다.
@@ -154,7 +155,7 @@ impl LoopbackJob {
             wait_until(&mut clock, ACK_TIMEOUT, cancel, &mut || self.sh.cap_ack.load(Ordering::Acquire) == req, &mut || {
                 drain(&mut ends.capture, &mut tmp, &mut cap)
             })
-            .map_err(|e| if e == CANCELLED { e } else { "입력 콜백이 돌지 않습니다(입력 장치 확인)".to_string() })?;
+            .map_err(|e| if is_cancelled(&e) { e } else { "입력 콜백이 돌지 않습니다(입력 장치 확인)".to_string() })?;
             let cap_start = self.sh.cap_start.load(Ordering::Relaxed);
             // 콜백 크기는 기준 위치를 잡은 시점의 값을 쓴다(cpal WASAPI 공유처럼 가변이면 끝 값과 다를 수 있다, L7b).
             let b_in = self.counters.in_cb_frames.load(Ordering::Relaxed) as f64;
@@ -168,7 +169,7 @@ impl LoopbackJob {
             wait_until(&mut clock, ACK_TIMEOUT, cancel, &mut || self.sh.stim_ack.load(Ordering::Acquire) == sreq, &mut || {
                 drain(&mut ends.capture, &mut tmp, &mut cap)
             })
-            .map_err(|e| if e == CANCELLED { e } else { "출력 콜백이 돌지 않습니다(출력 장치 확인)".to_string() })?;
+            .map_err(|e| if is_cancelled(&e) { e } else { "출력 콜백이 돌지 않습니다(출력 장치 확인)".to_string() })?;
             let stim_start = self.sh.stim_start.load(Ordering::Relaxed);
             let b_out = self.counters.out_cb_frames.load(Ordering::Relaxed) as f64;
             let listen = Duration::from_secs_f64(STIM_SECONDS + MAX_LOOPBACK_MS / 1000.0);
@@ -268,7 +269,7 @@ fn spin(clock: &mut CounterClock<'_>, dur: Duration, cancel: &AtomicBool, each: 
         if n.is_multiple_of(64) {
             each();
             if cancel.load(Ordering::Relaxed) {
-                return Err(CANCELLED.into());
+                return Err(cancelled());
             }
         }
         std::thread::yield_now();
@@ -291,7 +292,7 @@ fn wait_until(
             return Ok(());
         }
         if cancel.load(Ordering::Relaxed) {
-            return Err(CANCELLED.into());
+            return Err(cancelled());
         }
         if t0.elapsed() > timeout {
             return Err("시간 초과".into());

@@ -2,10 +2,11 @@
 //!
 //! 압축본(`Arc<[u8]>`)과 색인만 든다 — 디코드는 `band-backing` 스레드가 재생하면서 한다. 디스크·네트워크를 건드리지 않는다.
 
+use crate::error::Code;
 use std::sync::Arc;
 
 use band_dsp::backing::decoder::StemDecoder;
-use band_dsp::backing::index::{OggOpusStem, MAX_TRACK_FRAMES};
+use band_dsp::backing::index::{OggError, OggOpusStem, MAX_TRACK_FRAMES};
 
 use super::types::{stem_slot, BackingInfo, BackingStemInfo, MAX_STEMS, MAX_STEM_BYTES, MAX_TOTAL_BYTES};
 
@@ -75,32 +76,32 @@ impl Store {
     pub(crate) fn begin(&mut self, track_id: &str, stems: Vec<BackingStemInfo>, duration_frames: u64) -> Result<(), String> {
         self.clear();
         if !valid_track_id(track_id) {
-            return Err("backing-invalid: trackId".into());
+            return Err(Code::BackingInvalid.err("trackId").into());
         }
         if stems.is_empty() || stems.len() > MAX_STEMS {
-            return Err(format!("backing-invalid: 스템 {}개(1~{MAX_STEMS}개)", stems.len()));
+            return Err(Code::BackingInvalid.err(format!("스템 {}개(1~{MAX_STEMS}개)", stems.len())).into());
         }
         let mut seen = 0u32;
         let mut total = 0u64;
         for s in &stems {
-            let slot = stem_slot(&s.name).ok_or_else(|| format!("backing-invalid: 모르는 스템 이름 {}", s.name))?;
+            let slot = stem_slot(&s.name).ok_or_else(|| Code::BackingInvalid.err(format!("모르는 스템 이름 {}", s.name)))?;
             if seen & (1 << slot) != 0 {
-                return Err(format!("backing-invalid: 스템 이름 중복 {}", s.name));
+                return Err(Code::BackingInvalid.err(format!("스템 이름 중복 {}", s.name)).into());
             }
             seen |= 1 << slot;
             if s.bytes == 0 || s.bytes > MAX_STEM_BYTES {
-                return Err(format!("backing-too-large: {} {}바이트(스템당 {MAX_STEM_BYTES}바이트까지)", s.name, s.bytes));
+                return Err(Code::BackingTooLarge.err(format!("{} {}바이트(스템당 {MAX_STEM_BYTES}바이트까지)", s.name, s.bytes)).into());
             }
             total += s.bytes;
         }
         if total > MAX_TOTAL_BYTES {
-            return Err(format!("backing-too-large: 합계 {total}바이트({MAX_TOTAL_BYTES}바이트까지)"));
+            return Err(Code::BackingTooLarge.err(format!("합계 {total}바이트({MAX_TOTAL_BYTES}바이트까지)")).into());
         }
         if duration_frames == 0 {
-            return Err("backing-invalid: durationFrames".into());
+            return Err(Code::BackingInvalid.err("durationFrames").into());
         }
         if duration_frames > MAX_TRACK_FRAMES {
-            return Err(format!("backing-too-long: {duration_frames}프레임({MAX_TRACK_FRAMES}프레임까지)"));
+            return Err(Code::BackingTooLong.err(format!("{duration_frames}프레임({MAX_TRACK_FRAMES}프레임까지)")).into());
         }
         self.pending = Some(Pending { track_id: track_id.to_string(), duration_frames, stems: stems.into_iter().map(|s| (s, None)).collect() });
         Ok(())
@@ -108,10 +109,10 @@ impl Store {
 
     /// 스템 하나. `begin`에 없는 이름·크기 불일치·다른 곡이면 거부한다(적재분은 그대로 — 다시 보낼 수 있다).
     pub(crate) fn load_stem(&mut self, track_id: &str, stem: &str, bytes: Vec<u8>) -> Result<(), String> {
-        let p = self.pending.as_mut().filter(|p| p.track_id == track_id).ok_or("backing-stale-track: 진행 중인 적재가 아닙니다")?;
-        let (info, slot) = p.stems.iter_mut().find(|(i, _)| i.name == stem).ok_or_else(|| format!("backing-invalid: begin에 없는 스템 {stem}"))?;
+        let p = self.pending.as_mut().filter(|p| p.track_id == track_id).ok_or_else(|| Code::BackingStaleTrack.err("진행 중인 적재가 아닙니다"))?;
+        let (info, slot) = p.stems.iter_mut().find(|(i, _)| i.name == stem).ok_or_else(|| Code::BackingInvalid.err(format!("begin에 없는 스템 {stem}")))?;
         if bytes.len() as u64 != info.bytes {
-            return Err(format!("backing-invalid: {stem} 크기 {}바이트(begin에서 알린 값 {})", bytes.len(), info.bytes));
+            return Err(Code::BackingInvalid.err(format!("{stem} 크기 {}바이트(begin에서 알린 값 {})", bytes.len(), info.bytes)).into());
         }
         *slot = Some(Arc::from(bytes));
         Ok(())
@@ -123,26 +124,30 @@ impl Store {
             Some(p) if p.track_id == track_id => p,
             other => {
                 self.pending = other;
-                return Err("backing-stale-track: 진행 중인 적재가 아닙니다".into());
+                return Err(Code::BackingStaleTrack.err("진행 중인 적재가 아닙니다").into());
             }
         };
         let mut stems = Vec::with_capacity(p.stems.len());
         let mut frames = 0u64;
         let mut memory = 0u64;
         for (info, data) in p.stems {
-            let data = data.ok_or_else(|| format!("backing-invalid: {} 스템을 받지 못했습니다", info.name))?;
-            let stem = OggOpusStem::parse(data, MAX_TRACK_FRAMES).map_err(|e| format!("backing-{}: {} ({})", e.verdict(), info.name, e.code()))?;
+            let data = data.ok_or_else(|| Code::BackingInvalid.err(format!("{} 스템을 받지 못했습니다", info.name)))?;
+            // 길이 초과만 `backing-too-long`, 나머지 검사 실패는 `backing-unsupported-format`.
+            let stem = OggOpusStem::parse(data, MAX_TRACK_FRAMES).map_err(|e| {
+                let code = if matches!(e, OggError::TooLong) { Code::BackingTooLong } else { Code::BackingUnsupportedFormat };
+                code.err(format!("{} ({})", info.name, e.code()))
+            })?;
             let stem = Arc::new(stem);
             // 디코더를 한 번 만들어 본다: 만들 수 있는지와 버퍼 크기(`memoryBytes`에 든다). 재생용 디코더는 스레드가 따로 만든다.
-            let dec = StemDecoder::new(stem.clone()).map_err(|e| format!("backing-unsupported-format: {} ({e})", info.name))?;
+            let dec = StemDecoder::new(stem.clone()).map_err(|e| Code::BackingUnsupportedFormat.err(format!("{} ({e})", info.name)))?;
             memory += (stem.memory_bytes() + dec.memory_bytes()) as u64;
             frames = frames.max(stem.frames());
-            let slot = stem_slot(&info.name).ok_or("backing-invalid: 스템 이름")?;
+            let slot = stem_slot(&info.name).ok_or_else(|| Code::BackingInvalid.err("스템 이름"))?;
             stems.push(Stem { name: info.name, slot, data: stem });
         }
         // 색인이 큰 조작 파일(설계 2.2절)까지 실제 크기로 막는다
         if memory > MAX_TOTAL_BYTES {
-            return Err(format!("backing-too-large: 메모리 {memory}바이트({MAX_TOTAL_BYTES}바이트까지)"));
+            return Err(Code::BackingTooLarge.err(format!("메모리 {memory}바이트({MAX_TOTAL_BYTES}바이트까지)")).into());
         }
         // 알린 길이와 잰 길이가 달라도 거부하지 않는다(잰 값이 기준 — 모든 피어가 같은 바이트에서 잰다). 기록만 남긴다.
         if frames != p.duration_frames {

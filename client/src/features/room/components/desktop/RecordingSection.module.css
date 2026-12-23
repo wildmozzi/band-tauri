@@ -4,6 +4,8 @@
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+  /* 왼쪽 칸의 맨 아래에 붙는다(위는 메트로놈·음원) */
+  margin-top: auto;
   padding-top: 10px;
   border-top: 1px solid var(--ui-line);
 }

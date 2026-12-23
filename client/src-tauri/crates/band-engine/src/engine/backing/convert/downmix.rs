@@ -15,6 +15,8 @@
 //! 넘는 샘플은 인코더에 넣기 전에 ±1로 자른다(드묾 — 정규화하면 흔한 5.1이 3 dB 넘게 작아진다).
 //! 순수 계산이다(스레드·I/O 없음).
 
+use crate::error::Code;
+
 /// 채널 위치(해독기의 위치를 이 표로 옮긴다).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Speaker {
@@ -63,8 +65,8 @@ impl Downmix {
     /// 배치에서 계수표를 만든다. 채널이 없거나 `MAX_CHANNELS`를 넘으면 에러.
     pub(crate) fn new(layout: &[Speaker]) -> Result<Self, String> {
         match layout.len() {
-            0 => Err("backing-unsupported-format: 채널이 없습니다".into()),
-            n if n > MAX_CHANNELS => Err(format!("backing-unsupported-format: 채널 {n}개({MAX_CHANNELS}채널까지)")),
+            0 => Err(Code::BackingUnsupportedFormat.err("채널이 없습니다").into()),
+            n if n > MAX_CHANNELS => Err(Code::BackingUnsupportedFormat.err(format!("채널 {n}개({MAX_CHANNELS}채널까지)")).into()),
             1 => Ok(Self { gains: vec![(1.0, 1.0)], passthrough: true }),
             2 => Ok(Self { gains: vec![(1.0, 0.0), (0.0, 1.0)], passthrough: true }),
             _ => Ok(Self { gains: layout.iter().map(|s| gains(*s)).collect(), passthrough: false }),

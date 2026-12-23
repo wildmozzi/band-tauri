@@ -15,6 +15,7 @@
 //! 세대)가 있으면 `EngineManager` 메서드(`record_stop`·`stats`·`start`·`stop` 등), 실행 중인 엔진 하나에 그대로 넘기기만 하면
 //! `m.with_engine(|e| e.x(..))`. 관리자에 "그냥 넘기기" 메서드를 새로 만들지 않는다(`record_start`·`record_set_track_names`가 그렇게 정리됐다).
 
+use band_engine::error::Code;
 use std::sync::Arc;
 
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request, Response};
@@ -327,27 +328,27 @@ pub async fn engine_cancel_measure(state: State<'_, EngineState>) -> Result<(), 
 /// `backing-raw-required`로 거부한다 — 앱이 이 code를 보고 base64로 바꾼다.
 fn body_bytes(body: &InvokeBody, max: usize) -> Result<Vec<u8>, String> {
     use base64::Engine as _;
-    let too_large = |len: usize| format!("backing-too-large: 본문 {len}바이트({max}바이트까지)");
+    let too_large = |len: usize| Code::BackingTooLarge.err(format!("본문 {len}바이트({max}바이트까지)")).into();
     match body {
         InvokeBody::Raw(bytes) if bytes.len() > max => Err(too_large(bytes.len())),
         InvokeBody::Raw(bytes) => Ok(bytes.clone()),
         InvokeBody::Json(json) => {
             let Some(text) = json.get("base64").and_then(|v| v.as_str()) else {
-                return Err("backing-raw-required: raw 본문이나 base64가 필요합니다".into());
+                return Err(Code::BackingRawRequired.err("raw 본문이나 base64가 필요합니다").into());
             };
             // 채움 문자(=)를 뺀 글자 4개가 3바이트
             let len = text.trim_end_matches('=').len() * 3 / 4;
             if len > max {
                 return Err(too_large(len));
             }
-            base64::engine::general_purpose::STANDARD.decode(text).map_err(|e| format!("backing-invalid: base64 본문({e})"))
+            base64::engine::general_purpose::STANDARD.decode(text).map_err(|e| Code::BackingInvalid.err(format!("base64 본문({e})")).into())
         }
     }
 }
 
 /// 요청 머리글 값(ASCII).
 fn header(request: &Request<'_>, name: &str) -> Result<String, String> {
-    request.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string).ok_or_else(|| format!("backing-invalid: 머리글 {name}이 없습니다"))
+    request.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string).ok_or_else(|| Code::BackingInvalid.err(format!("머리글 {name}이 없습니다")).into())
 }
 
 /// 적재 시작(이전 곡·진행 중 적재는 버린다). 엔진이 꺼져 있어도 된다.
@@ -439,7 +440,7 @@ pub async fn engine_backing_convert_push(state: State<'_, EngineState>, request:
 }
 
 fn convert_id(request: &Request<'_>) -> Result<u32, String> {
-    header(request, "convertId")?.parse().map_err(|_| "backing-invalid: 머리글 convertId가 숫자가 아닙니다".to_string())
+    header(request, "convertId")?.parse().map_err(|_| Code::BackingInvalid.err("머리글 convertId가 숫자가 아닙니다").into())
 }
 
 /// 다 받은 원본을 열어 모양·품질 경고를 알린다.

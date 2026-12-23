@@ -839,7 +839,7 @@ interface BackingState {
 - 머리에 프레임 수가 없는 MP4(timescale ≠ 샘플레이트 — Symphonia는 이때 프레임 수를 주지 않는다)는 트랙 시간 길이(표본 표 합 ÷ timescale)로 어림해 10분 30초 초과를 해독 전에 거부하고 진행률에 쓴다(리뷰 L3). 끝은 여전히 해독이 정한다.
 - 결과가 정확히 10분 30초여도 끝의 필터 꼬리를 잘라 낼 뿐 거부하지 않는다(리뷰 L2 — 해독 중 한도 초과만 `backing-too-long`).
 - **AAC 앞 무음**: isomp4는 edit list를 읽지 않아 AAC 인코더 지연(1024~2048 샘플, 약 23~46 ms)이 곡 앞에 남는다. 모든 피어가 같은 바이트를 재생하므로 정렬에는 영향이 없다.
-- 품질 경고를 "아니오"로 끝내면 오류 문구 없이 올리기를 그친다(`backing-declined`). 확인 창은 지금 `window.confirm`이고 C2 화면이 바꿔 끼운다(`BackingSessionOptions.confirmReduced`).
+- 품질 경고를 "아니오"로 끝내면 오류 문구 없이 올리기를 그친다(`backing-declined`). 확인은 화면이 묻는다(**C2**): 세션이 `upload.phase`를 `confirming`(+ `warning`)으로 두고 `answerReduced(예/아니오)`를 기다린다 — 취소(`cancelUpload`)는 아니오다. `BackingSessionOptions.confirmReduced`를 주면 그것이 대신 묻는다(시험용).
 
 **HE-AAC 실파일 확인**(samples.ffmpeg.org의 HE-AAC 표본 5개 — 커밋하지 않음, `tests/backing_convert.rs`의 ignore 시험 `real_he_aac_files_decode_to_the_end`에 `BAND_HEAAC_DIR`로 다시 돌릴 수 있다): 5개 모두 **끝까지 해독**됐다. 명시 신호(Nero 계층형·역호환 0x2b7)는 `he-aac`/`he-aac-v2`, 신호 없는 22.05 kHz 코어는 `low-rate`로 판정했고 길이는 머리 길이와 같았다(7.848 s ×4, 20.06 s ×1). 고음이 빠진 소리인지는 귀로 확인하지 않았다([사람] 6).
 
@@ -874,6 +874,26 @@ C1 웹뷰 정점(712 MB·1.19 GB·2.54 GB)에서 **원본 + 약 13 MB**로 줄�
 **오류 문구가 필요한 경우**: 50 MB 초과 · 10분 초과 · 지원하지 않는 형식(옛 WAV 기록 포함) · 올리기 실패/변환 실패 · 다른 사람이 올리는 중(409) · 내려받기 실패(다시 시도 버튼, 3회 자동 재시도) · 기록이 만료·삭제됨 · 연주 중이 아님 · 곡이 그사이 바뀜 · 기준 연주자가 나가 일시정지됨 · 기준 연주자의 엔진이 다시 시작되어 일시정지됨 · 조작이 전달되지 않음 · 파일을 열 수 없음(앱 변환 실패) · 서버 미지원 · 엔진 커밋 거부.
 
 **프런트 구조**: 순수 로직 `native/backingLogic.ts`(상태 → 엔진 호출 결정, `seq` 비교, 조작은 돌아온 상태로만 적용 — 3.2절), `performSession`이 `backing-state`를 메트로놈처럼 엔진 세션 메시지로 먼저 처리, 스토어의 연주 세션 미러(`perform.backing`) + 선택자 `useRoomBacking`, 조작 훅 `hooks/useBackingControls.ts`. 개인 음량은 사용자별 localStorage(`band.backingGain.<userId>`, 스템 이름별 — 곡이 바뀌어도 같은 이름이면 유지).
+
+### 4.1 C2 구현 노트 (화면)
+
+**모듈**(모두 `performerUi` 지연 묶음 — 첫 화면 JS는 늘지 않는다): `components/desktop/BackingSection`(접힌 한 줄·안내·오류) → `BackingPanel`(펼친 부분) · `BackingTracks`(트랙 대화상자) · `BackingPicker`(고르기 대화상자), 표시용 순수 함수 `features/room/backingModel.ts`(훅과 화면이 같이 쓴다), 훅 `hooks/useBackingControls`(재생·위치·음량·준비·안내)와 `hooks/useBackingPicker`(고르기·바꾸기 확인·품질 경고), 기록 목록 `features/room/backingHistoryApi.ts`(`/api/music/stem-history`를 직접 부른다 — `backingApi.ts`는 `RoomProvider`가 동적으로 받는 세션용 HTTP라 따로 뒀다). 화면 컴포넌트는 두 훅만 본다.
+
+**위 설계와 다르게 한 것**
+- **접힌 한 줄**: 188px 칸에 제목·시간을 나란히 두면 제목이 40px쯤만 남는다. 재생 버튼 옆에 제목(위)·시간(아래)을 두 줄 글로 쌓고 오른쪽에 펼치기 버튼을 뒀다(높이는 버튼 한 줄 그대로).
+- **트랙은 Popover가 아니라 작은 Dialog**: 왼쪽 칸은 세로로 스크롤되는 칸이라 여섯 줄짜리 팝업이 칸 안에서 잘린다(`kit/Popover`는 overflow를 자르는 조상 안에서 잘린다). 한 줄에 `Switch`(모두에게) + `Slider`(나만), 머리글 아래에 "켜기·끄기는 모두에게, 크기는 나만 바뀝니다."
+- **헤드폰 안내**: 펼친 칸에는 "헤드폰으로 들으세요." 한 줄만 두고(전체 글은 마우스 도움말), 고르기 대화상자 아래에 전체 글을 둔다 — 칸 높이를 아끼려고.
+- **600px 높이**: 접힌 상태는 세 절이 다 들어간다. 펼치면 왼쪽 칸만 세로로 스크롤된다(창은 스크롤되지 않는다 — `e2e/backing`이 상태마다 확인).
+- **올리는 중 n%**: 올리기 진행률은 없다(`fetch` 본문 올리기는 진행을 알 수 없다). "올리는 중"만 보인다. 변환은 n%.
+- **기록 목록**: 끝난(`completed`) 기록만, 만료된 것은 뺀다. 예전 WAV 기록은 "다시 분리해야 쓸 수 있습니다"로 꺼 둔다(서버가 `backing-unsupported-format`으로 거부하는 것을 미리 막는다).
+
+**화면이 처리하는 것**: 맞추는 중(`waiting-sync` → 시간 자리에 "맞추는 중", `backing-unsynced`는 오류가 아니라 안내 줄) · "준비 3/4 — 받는 중: ○○ · 받지 못함: ○○ · 앱 업데이트 필요: ○○"(5초 동안 준비를 알리지 않은 연주자) · 3초 동안 답이 없으면 "조작이 전달되지 않았습니다"(닫기) · 내려받기 실패("다시 받기") · 기준 연주자가 나가거나 엔진이 다시 시작돼 멈춘 이유 · 마지막 조작("○○님이 재생함", 3초 강조) · 곡이 있을 때 고르면 "지금 곡을 바꿉니다" 확인 · 품질 경고(HE-AAC) 확인("그대로 올리기"/"올리지 않기"). 고르기는 두 번 누르면 끝난다(음원 고르기 → 기록).
+
+**kit에 더한 것**: 아이콘 `pause`·`chevronDown`, `Slider`의 `onCommit`(끌기를 놓거나 값을 바꾸는 키를 뗐을 때, 값이 바뀌었을 때만 한 번 — 위치 이동은 놓을 때만 보낸다. Tab으로 들어오거나 수식키를 떼는 것은 보내지 않는다, #327 리뷰 H1).
+
+**바꾸는 중**(#327 리뷰 M1): 곡이 걸린 채로 다른 파일을 넣는 동안에는 지금 곡 줄 아래에 "바꿀 곡: 이름 · 변환 중 n% · 취소"(품질 확인을 기다리면 "확인 필요 · 확인") 줄이 보인다 — 고르기 대화상자를 닫아도 진행과 확인이 사라지지 않는다. 마지막 조작의 3초 강조는 처음 받은 상태에는 하지 않는다(늦게 들어온 사람).
+
+**미리보기·시험**: `/dev/room?view=performer&backing=empty|converting|confirm|loading|ready|playing|unsynced|error|undelivered|left|replacing`(가짜 상태·가짜 명령 — 누르면 따라 바뀐다). `BackingSection.test.tsx`·`backingModel.test.ts`·`backingHistoryApi.test.ts`·`backingSession.test.ts`(확인 흐름), `e2e/backing.e2e.ts`(기록에서 고르기 → 적재 → 준비 → 재생 → 답 없는 조작, 파일 올리기와 품질 경고, 관람 중에는 없음, 상태마다 넘침 없음), 기준 이미지 14장(`e2e/__screenshots__/backing.e2e.ts` — 곡 없음·고르기·변환 중·품질 확인·준비·재생 중·트랙·맞추는 중·받지 못함, 다크·라이트·800×450), `e2e/contrast`에 다섯 상태.
 
 ## 5. 시험
 

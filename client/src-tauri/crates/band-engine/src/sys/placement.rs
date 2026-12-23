@@ -46,6 +46,8 @@ use std::sync::{Arc, OnceLock};
 
 use serde::Serialize;
 
+use band_dsp::config::ThreadPolicyConfig;
+
 use super::pin_adapt::{AdaptivePin, AdaptiveStats, Collector, Decider};
 
 /// 코어 종류.
@@ -191,32 +193,40 @@ pub(crate) fn performance_procs(cpus: &[CpuSetEntry]) -> Vec<(u16, u8)> {
 
 /// 엔진 하나가 워커·수신 스레드에 걸 정책(P1-21). 이 타입의 `Default`는 **정책 없음**(둘 다 꺼짐 — 스레드는 OS 호출 없이
 /// 돈다)이고, 엔진 없이 따로 여는 `Net::start`(시험·프로브)가 쓴다. **엔진의 기본값은 여기가 아니라
-/// `ThreadPolicyConfig::default()`**(HighQoS 켬, P 코어 끔)다 — `Engine::start`가 설정에서 이 타입으로 옮긴다.
+/// `ThreadPolicyConfig::default()`**(HighQoS 켬, P 코어 끔)다 — 엔진 시작이 설정에서 이 타입으로 옮긴다(`PolicyRequest::for_config`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct PolicyChoice {
     pub(crate) high_qos: bool,
     pub(crate) p_cores: PCoreMode,
 }
 
-/// P 코어 정책(파일 머리 주석). 설정(`band_dsp::config::PCoreMode`)과 같은 값이고 `EngineStats.threadPolicy.pCoreMode`로 나간다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum PCoreMode {
-    #[default]
-    Off,
-    Pin,
-    Prefer,
-    Adaptive,
+/// 설정 → 정책: `high_qos`는 그대로, P 코어 정책은 옛 필드(`prefer_p_cores`)까지 풀어서(`ThreadPolicyConfig::p_core_mode`).
+impl From<ThreadPolicyConfig> for PolicyChoice {
+    fn from(t: ThreadPolicyConfig) -> Self {
+        Self { high_qos: t.high_qos, p_cores: t.p_core_mode() }
+    }
 }
 
-impl PCoreMode {
-    fn from_u8(v: u8) -> Self {
-        match v {
-            1 => Self::Pin,
-            2 => Self::Prefer,
-            3 => Self::Adaptive,
-            _ => Self::Off,
-        }
+/// P 코어 정책(파일 머리 주석). 설정의 타입 그대로다(#309 L3 — 전에는 같은 뜻의 열거형이 여기 한 벌 더 있었다).
+/// `EngineStats.threadPolicy.pCoreMode`로 나간다.
+pub(crate) use band_dsp::config::PCoreMode;
+
+/// 원자 칸(`PolicySlot.want_p_cores`)에 넣는 번호. 설정 타입의 선언 순서에 기대지 않게 여기서 정한다.
+fn p_core_code(m: PCoreMode) -> u8 {
+    match m {
+        PCoreMode::Off => 0,
+        PCoreMode::Pin => 1,
+        PCoreMode::Prefer => 2,
+        PCoreMode::Adaptive => 3,
+    }
+}
+
+fn p_core_from_code(v: u8) -> PCoreMode {
+    match v {
+        1 => PCoreMode::Pin,
+        2 => PCoreMode::Prefer,
+        3 => PCoreMode::Adaptive,
+        _ => PCoreMode::Off,
     }
 }
 
@@ -350,6 +360,12 @@ impl PolicyRequest {
     pub(crate) fn for_engine(choice: PolicyChoice) -> Self {
         Self { choice, adaptive: (choice.p_cores == PCoreMode::Adaptive).then(Arc::default) }
     }
+
+    /// 엔진 시작 때: 설정(`EngineConfig.thread_policy`, 없으면 기본 — HighQoS 켬, P 코어 끔) + 환경변수 `BAND_THREAD_POLICY`.
+    /// 스레드를 만들기 전에 한 번 부른다.
+    pub(crate) fn for_config(config: Option<ThreadPolicyConfig>) -> Self {
+        Self::for_engine(policy_for_engine(config.unwrap_or_default().into()))
+    }
 }
 
 /// 조건부 고정에서 이 스레드의 지금 상태(`PolicySlot.pin_state`).
@@ -376,14 +392,14 @@ impl PolicySlot {
     pub(crate) fn requested(req: &PolicyRequest) -> Self {
         Self {
             want_high_qos: AtomicBool::new(req.choice.high_qos),
-            want_p_cores: AtomicU8::new(req.choice.p_cores as u8),
+            want_p_cores: AtomicU8::new(p_core_code(req.choice.p_cores)),
             adaptive: req.adaptive.clone(),
             ..Default::default()
         }
     }
 
     fn choice(&self) -> PolicyChoice {
-        PolicyChoice { high_qos: self.want_high_qos.load(Ordering::Relaxed), p_cores: PCoreMode::from_u8(self.want_p_cores.load(Ordering::Relaxed)) }
+        PolicyChoice { high_qos: self.want_high_qos.load(Ordering::Relaxed), p_cores: p_core_from_code(self.want_p_cores.load(Ordering::Relaxed)) }
     }
 
     /// 이 슬롯이 요청받은 P 코어 정책(`EngineStats.threadPolicy.pCoreMode`).

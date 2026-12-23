@@ -1,7 +1,10 @@
-import type { CSSProperties } from 'react'
+import { useRef, type CSSProperties, type InputHTMLAttributes } from 'react'
 import { cx } from '../cx'
 import base from './base.module.css'
 import styles from './Slider.module.css'
+
+/** 값을 바꾸는 키 — 이 키를 뗐을 때만 onCommit을 본다(Tab·수식키는 아니다) */
+const COMMIT_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'])
 
 export interface SliderProps {
   /** 이름(aria-label) */
@@ -11,6 +14,11 @@ export interface SliderProps {
   'aria-describedby'?: string
   value: number
   onChange: (value: number) => void
+  /**
+   * 끌기를 놓거나 값을 바꾸는 키(방향키·PageUp/Down·Home/End)를 뗐을 때 한 번(그때의 값) — 값이 바뀌었을 때만.
+   * 값이 바뀔 때마다 보내면 안 되는 조작(재생 위치 이동)에 쓴다. Tab으로 들어오거나 제자리를 누른 것은 보내지 않는다
+   */
+  onCommit?: (value: number) => void
   min?: number
   max?: number
   step?: number
@@ -43,6 +51,7 @@ export function Slider({
   'aria-describedby': describedBy,
   value,
   onChange,
+  onCommit,
   min = 0,
   max = 1,
   step = 0.01,
@@ -54,6 +63,16 @@ export function Slider({
   touch,
   className,
 }: SliderProps) {
+  // 끌기·키 누름을 시작할 때의 값: 놓을 때 이 값과 다를 때만 onCommit
+  const startValue = useRef<number | null>(null)
+  const begin = (el: HTMLInputElement) => {
+    if (startValue.current === null) startValue.current = Number(el.value)
+  }
+  const commit = (el: HTMLInputElement) => {
+    const from = startValue.current
+    startValue.current = null
+    if (from !== null && from !== Number(el.value)) onCommit?.(Number(el.value))
+  }
   const safe = Number.isNaN(value) ? min : Math.max(min, Math.min(value, max)) // 값을 아직 모를 때(NaN)는 최소
   const ratio = max > min ? (safe - min) / (max - min) : 0
   return (
@@ -82,6 +101,23 @@ export function Slider({
         value={safe}
         disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
+        {...(onCommit && {
+          onPointerDown: (e) => {
+            // 손잡이를 잡은 채 막대 밖에서 놓아도 pointerup을 받는다
+            if (e.currentTarget.setPointerCapture) e.currentTarget.setPointerCapture(e.pointerId)
+            begin(e.currentTarget)
+          },
+          onPointerUp: (e) => commit(e.currentTarget),
+          onPointerCancel: () => {
+            startValue.current = null
+          },
+          onKeyDown: (e) => {
+            if (COMMIT_KEYS.has(e.key)) begin(e.currentTarget)
+          },
+          onKeyUp: (e) => {
+            if (COMMIT_KEYS.has(e.key)) commit(e.currentTarget)
+          },
+        } satisfies InputHTMLAttributes<HTMLInputElement>)}
       />
       <span className={cx(base.dimTarget, styles.track)} data-part="track" aria-hidden="true">
         <span className={styles.fill} data-part="fill" />

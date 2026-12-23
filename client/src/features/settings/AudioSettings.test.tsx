@@ -33,7 +33,7 @@ vi.mock('../../native/loopbackOffsetStore', async (original) => ({
   clearLoopbackOffset: h.clearLoopbackOffset,
   tauriLoopbackOffsetDeps: () => ({ listDevices: vi.fn(), stats: vi.fn(), setOffset: h.setOffset, storage: h.storage }),
 }))
-vi.mock('./AudioSettingsContext', () => ({ useAudioSettings: () => h.settings }))
+vi.mock('./audioSettingsHook', () => ({ useAudioSettings: () => h.settings }))
 vi.mock('./DevServerSettings', () => ({ DevServerSettingsSection: () => <p>개발 서버 절</p> }))
 
 import { AudioSettings } from './AudioSettings'

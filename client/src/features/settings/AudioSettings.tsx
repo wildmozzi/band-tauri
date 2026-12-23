@@ -4,7 +4,7 @@
  */
 import { useEffect, type ReactNode } from 'react'
 import { diagExport } from '../../native/engineApi'
-import { useAudioSettings } from './AudioSettingsContext'
+import { useAudioSettings } from './audioSettingsHook'
 import { AudioSettingsView } from './components/AudioSettingsView'
 import { DevServerSettingsSection } from './DevServerSettings'
 import { useDebouncedJitterProfile } from './hooks/useDebouncedJitterProfile'

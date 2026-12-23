@@ -7,6 +7,7 @@ import { preloadableModule } from '../../../../shared/lib/preloadable'
 
 const performerUi = preloadableModule(() => import('./performerUi'))
 
+export const BackingSection = performerUi.component('BackingSection')
 export const EngineDiagnostics = performerUi.component('EngineDiagnostics')
 export const EngineRecording = performerUi.component('EngineRecording')
 export const MetronomeSection = performerUi.component('MetronomeSection')

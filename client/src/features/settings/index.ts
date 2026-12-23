@@ -4,13 +4,15 @@ import { preloadableModule } from '../../shared/lib/preloadable'
 /**
  * 오디오 설정 화면(모달·설정 페이지)은 지연 로딩한다(perf/d-web-load): 첫 화면(웹 관람·홈·방 목록)에는 필요 없고, 장치 목록·지연 측정·
  * 진단 내보내기·앱 업데이트까지 딸려 있다. 받는 함수만 내보내고, 쓰는 쪽(App 라우트, Navigation 모달)이 받기 실패 안내와 경계를 붙인다(app/routeScreen).
- * 컨텍스트(AudioSettingsProvider·useAudioSettings)는 그대로 즉시 로드.
+ * 컨텍스트를 읽는 훅(useAudioSettings)과 Provider 입구(AudioSettingsGate)는 즉시 로드, Provider 본체는 데스크톱 앱만 첫 그리기 전에 받는다
+ * (preloadAudioSettingsProvider — main.tsx). 웹은 본체 없이 고정값(webAudioSettings)을 쓴다.
  */
 export const loadAudioSettings = () => import('./AudioSettings')
 export const loadAudioSettingsPage = () => import('./AudioSettingsPage')
 /** 엔진 없이 그리는 미리보기(/dev/shell 전용 — 운영 빌드에는 이 묶음이 없다) */
 export const loadSettingsPreview = () => import('./dev/SettingsPreview')
-export { AudioSettingsProvider, useAudioSettings } from './AudioSettingsContext'
+export { useAudioSettings } from './audioSettingsHook'
+export { AudioSettingsProvider, preloadAudioSettingsProvider } from './AudioSettingsGate'
 
 /**
  * 피어 에코 측정(합주실 연주자 채널: 요청에 답하는 안내 줄 EchoConsent, 채널 메뉴의 측정 대화상자 EchoMeasureDialog)은 데스크톱 앱
