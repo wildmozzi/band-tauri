@@ -1,4 +1,4 @@
-import express, { Request, Response } from 'express'
+import express, { NextFunction, Request, Response } from 'express'
 import multer from 'multer'
 import * as path from 'path'
 import * as fs from 'fs'
@@ -8,9 +8,9 @@ import { passthrough, sendServiceError } from '../lib/http'
 import { uploadLimiter } from '../lib/rateLimits'
 import { matchesFileSignature, type Uploads } from '../lib/uploads'
 import { safeUnlink, tryDecodeFilename } from '../lib/files'
-import { convertMp3ToMidi } from '../services/amtService'
 import { separateAudioWithProvider, type DemucsConfig, type SeparationResult } from '../services/demucsProvider'
-import { convertPdfToMusicXml, type OmrConfig } from '../services/omrService'
+import type { OmrConfig } from '../services/omrService'
+import { processScoreUpload } from '../services/scoreUploadService'
 import type { StemSeparationService } from '../services/stemSeparationService'
 import { separationIdParams, uploadFilenameParams } from './schemas'
 
@@ -127,134 +127,18 @@ export function createMusicRouter(
    * 악보 파일 업로드 및 처리
    */
   router.post('/upload-score', requireAuth, upload.single('file'), async (req: Request, res: Response) => {
-    let uploadedFilePath: string | null = null
-    const userId = res.locals.userId as string
-
-    try {
-      if (!req.file) {
-        return res.status(400).json({
-          success: false,
-          error: '파일이 업로드되지 않았습니다.'
-        })
-      }
-
-      const file = req.file
-      uploadedFilePath = file.path
-      const ext = path.extname(file.originalname).toLowerCase()
-
-      console.log(`[Music Upload] 파일 수신: ${file.originalname} (${ext})`)
-
-      // 확장자만 믿지 않고 매직 바이트 확인
-      if (!matchesFileSignature(file.path, ext)) {
-        safeUnlink(uploadedFilePath)
-        return res.status(400).json({
-          success: false,
-          error: '파일 내용이 확장자와 일치하지 않습니다.'
-        })
-      }
-
-      // XML 또는 MIDI 파일인 경우: 바로 성공 응답
-      if (['.xml', '.musicxml', '.mid', '.midi'].includes(ext)) {
-        uploads.recordOwner(file.filename, userId)
-        return res.json({
-          success: true,
-          fileType: ext.includes('xml') ? 'xml' : 'midi',
-          fileName: file.filename,
-          originalName: file.originalname,
-          filePath: `/uploads/${file.filename}`,
-          message: '파일 업로드 성공'
-        })
-      }
-
-      // PDF 파일인 경우: OMR을 통해 MusicXML로 변환
-      if (ext === '.pdf') {
-        console.log('[Music Upload] PDF 파일 변환 시작 (OMR)')
-
-        const omrResult = await convertPdfToMusicXml(file.path, music.omr)
-
-        if (!omrResult.success || !omrResult.musicXmlPath) {
-          // 변환 실패 시 업로드된 파일 삭제
-          if (uploadedFilePath && fs.existsSync(uploadedFilePath)) {
-            fs.unlinkSync(uploadedFilePath)
-          }
-
-          console.error('[Music Upload] PDF 변환 실패:', omrResult.error)
-          return res.status(500).json({
-            success: false,
-            error: 'PDF 악보를 변환하지 못했습니다.'
-          })
-        }
-
-        const xmlFileName = path.basename(omrResult.musicXmlPath)
-        uploads.recordOwner(xmlFileName, userId)
-
-        // 원본 PDF 파일 삭제
-        if (uploadedFilePath && fs.existsSync(uploadedFilePath)) {
-          fs.unlinkSync(uploadedFilePath)
-        }
-
-        return res.json({
-          success: true,
-          fileType: 'pdf',  // 원본이 PDF였음을 표시
-          fileName: xmlFileName,
-          originalName: file.originalname,
-          filePath: `/uploads/${xmlFileName}`,
-          message: 'PDF 악보를 MusicXML로 변환했습니다',
-          converted: true,
-          warnings: omrResult.warnings
-        })
-      }
-
-      // MP3 파일인 경우: AMT API를 통해 MIDI로 변환
-      if (ext === '.mp3') {
-        console.log('[Music Upload] MP3 파일 변환 시작')
-
-        const conversionResult = await convertMp3ToMidi(file.path)
-
-        if (!conversionResult.success || !conversionResult.midiPath) {
-          // 변환 실패 시 업로드된 파일 삭제
-          if (uploadedFilePath && fs.existsSync(uploadedFilePath)) {
-            fs.unlinkSync(uploadedFilePath)
-          }
-
-          console.error('[Music Upload] MP3 변환 실패:', conversionResult.error)
-          return res.status(500).json({
-            success: false,
-            error: 'MP3 파일을 변환하지 못했습니다.'
-          })
-        }
-
-        const midiFileName = path.basename(conversionResult.midiPath)
-        uploads.recordOwner(midiFileName, userId)
-        uploads.recordOwner(file.filename, userId)
-
-        return res.json({
-          success: true,
-          fileType: 'midi',
-          fileName: midiFileName,
-          originalName: file.originalname,
-          filePath: `/uploads/${midiFileName}`,
-          message: 'MP3 파일을 MIDI로 변환했습니다',
-          converted: true
-        })
-      }
-
-      // 이 코드에 도달하면 안 됨 (fileFilter에서 걸러짐)
+    if (!req.file) {
       return res.status(400).json({
         success: false,
-        error: '지원하지 않는 파일 형식입니다.'
+        error: '파일이 업로드되지 않았습니다.'
       })
-
+    }
+    try {
+      // 형식 분기·소유자 기록·원본 정리는 서비스가 한다(#307 6번). 정리는 서비스의 finally가 예외 때도 한다
+      const result = await processScoreUpload(req.file, res.locals.userId as string, { uploads, omr: music.omr })
+      return res.status(result.status).json(result.body)
     } catch (error) {
       console.error('[Music Upload] 오류:', error)
-      // 에러 발생 시 업로드된 파일 정리
-      if (uploadedFilePath && fs.existsSync(uploadedFilePath)) {
-        try {
-          fs.unlinkSync(uploadedFilePath)
-        } catch (e) {
-          // 무시
-        }
-      }
       return res.status(500).json({
         success: false,
         error: '파일 처리 중 오류가 발생했습니다.'
@@ -357,10 +241,8 @@ export function createMusicRouter(
       const originalFilename = tryDecodeFilename(file.originalname)
       const ext = path.extname(originalFilename).toLowerCase()
 
-      // MP3 파일만 허용
+      // MP3 파일만 허용 (올린 파일은 아래 finally가 지운다)
       if (ext !== '.mp3') {
-        // 업로드된 파일 삭제
-        fs.unlinkSync(file.path)
         return res.status(400).json({
           success: false,
           error: 'MP3 파일만 업로드 가능합니다.'
@@ -368,7 +250,6 @@ export function createMusicRouter(
       }
 
       if (!matchesFileSignature(file.path, ext)) {
-        safeUnlink(file.path)
         return res.status(400).json({ success: false, error: '파일 내용이 MP3 형식이 아닙니다.' })
       }
 
@@ -395,7 +276,7 @@ export function createMusicRouter(
       } else {
         try {
           // DB에는 저장소 참조, 응답에는 서명 GET URL (P3-10)
-          const storageFolder = `${userId || 'anonymous'}/${separationId}`
+          const storageFolder = `${userId}/${separationId}`
           const stemRefs = await stems.uploadStems(
             separationResult.stems as Record<string, string>,
             userId,
@@ -420,8 +301,6 @@ export function createMusicRouter(
             status: 'completed'
           })
 
-          if (fs.existsSync(file.path)) fs.unlinkSync(file.path)
-
           return res.json({
             success: true,
             separationId,
@@ -435,7 +314,8 @@ export function createMusicRouter(
         }
       }
 
-      // Supabase 없거나 실패 시: 로컬 파일명 반환
+      // Supabase 없거나 실패 시: 로컬 파일명 반환.
+      // 이 이름들은 소유자 기록이 없어 /file/:filename이 403을 준다(받을 수 없는 답). 503으로 바꿀지는 동작 변경이라 #307 6번에 남김
       const stemsFileNames: Record<string, string> = {}
       for (const [stemName, stemPath] of Object.entries(separationResult.stems)) {
         if (stemPath) {
@@ -457,25 +337,31 @@ export function createMusicRouter(
         success: false,
         error: '음원 분리 중 오류가 발생했습니다.'
       })
+    } finally {
+      // 올린 MP3는 어느 경로로 끝나든 지운다(#307 6번) — 예전엔 분리 실패·예외·로컬 폴백 때 디스크에 남았다.
+      // 분리 함수는 끝나기 전에 원본을 다 읽었고(스템은 따로 만든다), 원본은 소유자 기록이 없어 내려받을 수도 없다
+      safeUnlink(req.file?.path)
     }
   })
+
+  /**
+   * 저장소가 없으면 503 — 인증(401)보다 먼저다. 예전에 핸들러 안에서 손으로 하던 순서(503 → 401)를 그대로 미들웨어로 옮겼다(#307 6번)
+   */
+  const requireStems = (_req: Request, res: Response, next: NextFunction) => {
+    if (!stems.available) {
+      res.status(503).json({ success: false, error: 'Supabase not configured' })
+      return
+    }
+    next()
+  }
 
   /**
    * GET /api/music/stem-history
    * 사용자의 음원 분리 히스토리 조회
    */
-  router.get('/stem-history', async (req: Request, res: Response) => {
+  router.get('/stem-history', requireStems, requireAuth, async (_req: Request, res: Response) => {
     try {
-      if (!stems.available) {
-        return res.status(503).json({ success: false, error: 'Supabase not configured' })
-      }
-
-      const userId = await auth.userIdFromRequest(req)
-
-      if (!userId) {
-        return res.status(401).json({ success: false, error: '로그인이 필요합니다.' })
-      }
-
+      const userId = res.locals.userId as string
       const separations = await stems.listHistory(userId)
       return res.json({ success: true, separations })
     } catch (error) {
@@ -488,16 +374,9 @@ export function createMusicRouter(
    * DELETE /api/music/stem-separation/:id
    * 분리 결과 삭제 (Storage 파일 + DB 레코드)
    */
-  router.delete('/stem-separation/:id', async (req: Request, res: Response) => {
+  router.delete('/stem-separation/:id', requireStems, requireAuth, async (req: Request, res: Response) => {
     try {
-      if (!stems.available) {
-        return res.status(503).json({ success: false, error: 'Supabase not configured' })
-      }
-
-      const userId = await auth.userIdFromRequest(req)
-      if (!userId) {
-        return res.status(401).json({ success: false, error: '로그인이 필요합니다.' })
-      }
+      const userId = res.locals.userId as string
 
       // 형식이 틀린 id는 DB에 없는 것과 같다 (기존 동작: 조회 실패 → 404)
       const parsed = separationIdParams.safeParse(req.params)

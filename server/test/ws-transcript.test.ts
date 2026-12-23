@@ -22,15 +22,15 @@
  * - `password-rate-limited`·`password-busy`의 `retryAfterMs`(시각 의존). → room-password.test.ts
  * 유예 만료(`participant-left`)는 넣었다: 만료 처리가 한 번에 전원에게 보내므로, 방장이 받은 것을 기다린 뒤 표식으로 나머지를 확인한다.
  */
-import { describe, it, after } from 'node:test'
+import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
-import { createServer, type Server } from 'http'
-import { WebSocket, type WebSocketServer } from 'ws'
-import { initializeWebSocket, type RoomMeta } from '../src/services/wsService'
+import { WebSocket } from 'ws'
+import type { RoomMeta } from '../src/services/wsService'
 import { hashRoomPassword } from '../src/lib/roomPassword'
 import { engineKey, sleep, testVerifier, waitFor, type TestClient } from './helpers'
+import { wsHarness } from './wsHarness'
 import { PROBE_ROOM, settleAll } from './wsSettle'
 
 const FIXTURE = join(__dirname, 'fixtures', 'ws-transcript.json')
@@ -42,16 +42,7 @@ interface Step {
   received: Record<string, unknown[]>
 }
 
-const servers: { server: Server; wss: WebSocketServer }[] = []
-const sockets: WebSocket[] = []
-
-after(() => {
-  for (const ws of sockets) ws.terminate()
-  for (const { server, wss } of servers) {
-    wss.close()
-    server.close()
-  }
-})
+const h = wsHarness()
 
 /**
  * 연결(IP는 Fly-Client-IP로 지정, FLY_APP_NAME이 있을 때만 서버가 믿는다). 서버가 IP 상한으로 바로 닫으면 null.
@@ -60,7 +51,7 @@ after(() => {
 function openOnce(url: string, ip: string): Promise<TestClient | null> {
   return new Promise(resolve => {
     const ws = new WebSocket(url, { headers: { 'fly-client-ip': ip } })
-    sockets.push(ws)
+    h.track(ws)
     const inbox: any[] = []
     const c: TestClient = {
       ws,
@@ -145,8 +136,8 @@ async function runScenario(): Promise<Step[]> {
     vault: { hostId: 'owner', freeJoin: false, hasPassword: true, passwordHash },
   }
 
-  const server = createServer()
-  const wss = initializeWebSocket(server, null, {
+  // 기본값을 섞지 않도록 startWs가 아니라 listen에 옵션을 그대로 넘긴다
+  const { url } = await h.listen({
     env: { NODE_ENV: 'test', FLY_APP_NAME: 'transcript', RELAY_SECRET, RELAY_ADDR: 'relay.example:5000' },
     // 릴레이 회수(RelayRevoke)는 WS 메시지가 아니라 UDP라 대본에 없다(relay-token.test.ts가 본다). 실제 DNS·UDP를 쓰지 않게 버린다
     relaySender: () => {},
@@ -168,9 +159,6 @@ async function runScenario(): Promise<Step[]> {
       updateParticipants: async () => {},
     },
   })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push({ server, wss })
-  const url = `ws://127.0.0.1:${(server.address() as { port: number }).port}`
 
   const ids: string[] = []
   const norm = normalizer(ids)

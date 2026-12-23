@@ -13,7 +13,6 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node
 import { connect as netConnect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createServer, type Server } from 'http'
 import type { WebSocketServer } from 'ws'
 import { createApp, type AppOptions } from '../src/app'
 import { BACKING_MAX_UPLOAD_BYTES } from '../src/lib/backingOgg'
@@ -21,10 +20,11 @@ import { newRoomTracksBootId, resolveRoomTracksEnv } from '../src/lib/roomTracks
 import type { StemSeparationRow } from '../src/repositories/stemSeparationRepository'
 import { BACKING_ORPHAN_AGE_MS, backingTitle, createBackingTrackService, scheduleBackingSweeps } from '../src/services/backingTrackService'
 import { createStorageAdapter } from '../src/storage/config'
-import { initializeWebSocket, wsBacking, type BackingGate, type RoomMeta } from '../src/services/wsService'
+import { wsBacking, type BackingGate, type RoomMeta } from '../src/services/wsService'
 import type { StorageAdapter } from '../src/storage/types'
 import { memoryStorage } from './fakes/memoryStorage'
-import { authJoin, bearer, connect, engineKey, sleep, testVerifier, waitFor, type TestClient } from './helpers'
+import { authJoin, bearer, engineKey, sleep, testVerifier, waitFor, type TestClient } from './helpers'
+import { wsHarness } from './wsHarness'
 
 const FIXTURES = join(__dirname, '..', '..', 'fixtures', 'backing-ogg')
 const fixture = (file: string) => readFileSync(join(FIXTURES, ...file.split('/')))
@@ -42,15 +42,10 @@ const ROOMS: Record<string, RoomMeta> = {
 }
 const ENV = 'test-env'
 
-const servers: Server[] = []
-const wsServers: WebSocketServer[] = []
-const clients: TestClient[] = []
+const harness = wsHarness() // 서버·연결은 after()에서 하네스가 닫는다
 const tempDirs: string[] = []
 
 after(() => {
-  for (const c of clients) c.ws.terminate()
-  for (const w of wsServers) w.close()
-  for (const s of servers) s.close()
   for (const d of tempDirs) rmSync(d, { recursive: true, force: true })
 })
 
@@ -112,21 +107,9 @@ async function rig(opts: { storage?: null; app?: Partial<AppOptions>; bootId?: s
     verifyToken: testVerifier, rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null, backingTracks: service, ...opts.app,
     backingTrackLimits: { tempDir, ...opts.app?.backingTrackLimits },
   })
-  const server = createServer(app)
-  wss = initializeWebSocket(server, null, {
-    env: { NODE_ENV: 'test' },
-    deps: {
-      hasBackend: true,
-      verifyToken: testVerifier,
-      fetchRoomMeta: async roomId => ROOMS[roomId] ?? null,
-      updateParticipants: async () => {},
-      deleteRoomTrack: key => service.deleteObject(key),
-    },
-  })
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
-  servers.push(server)
-  wsServers.push(wss)
-  const port = (server.address() as { port: number }).port
+  const listening = await harness.startWsServer({ rooms: ROOMS, deps: { deleteRoomTrack: key => service.deleteObject(key) } }, app)
+  wss = listening.wss
+  const port = (listening.server.address() as { port: number }).port
 
   // 기록: 본인 것(스템 2개), 남의 것, 만료, 미완료, WAV, 너무 긺, 예전 공개 URL, 객체 없음
   const put = (r: StemSeparationRow, file: string, names = ['vocals', 'drums'], to = stems) => {
@@ -150,8 +133,7 @@ async function rig(opts: { storage?: null; app?: Partial<AppOptions>; bootId?: s
 const desc = (seed: number) => ({ ssrc: seed, key: engineKey(seed), candidates: [] })
 
 async function member(r: Rig, user: string | null, roomId = ROOM) {
-  const c = await connect(r.ws)
-  clients.push(c)
+  const c = await harness.client(r.ws)
   await authJoin(c, user ? `tok:${user}` : null, roomId)
   return c
 }
@@ -555,10 +537,7 @@ describe('backing track — upload (POST /api/rooms/:roomId/backing-track/upload
 
   it('an app without the service answers 503 on all three routes', async () => {
     const app = createApp({ supabase: null, verifyToken: testVerifier, rateLimits: false, imageStorage: null, legacyImageStorage: null, postRepository: null })
-    const server = createServer(app)
-    await new Promise<void>(res => server.listen(0, '127.0.0.1', () => res()))
-    servers.push(server)
-    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/rooms/${ROOM}/backing-track`
+    const base = `${await harness.listenHttp(app)}/api/rooms/${ROOM}/backing-track`
     const h = bearer('alice')
     assert.equal((await fetch(`${base}/upload`, { method: 'POST', headers: h })).status, 503)
     assert.equal((await fetch(`${base}/from-stems`, { method: 'POST', headers: h })).status, 503)
@@ -826,8 +805,7 @@ describe('backing-control — who may operate and in what order', () => {
     const ned = await member(r, 'ned')
     ned.send({ type: 'start-performing', instrument: 'bass' })
     const olga = await performer(r, 'olga', 3, ROOM2)
-    const lobby = await connect(r.ws)
-    clients.push(lobby)
+    const lobby = await harness.client(r.ws)
     const trackId = await load(r, 'alice')
     const play = { type: 'backing-control', trackId, op: 'transport', action: 'play', playing: true, posFrames: 0, startUs: 1, isHost: true, userId: 'alice' }
 

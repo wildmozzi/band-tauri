@@ -3,7 +3,7 @@
 작성: 2026-11-12, 기준 `origin/develop`(ce1628c). 결정의 출처는 [ARCHITECTURE-DECISIONS.md](ARCHITECTURE-DECISIONS.md) D0·D4·D6이고, 이 문서는 그 결정을 서버에 풀어 쓴 상세 설계다. 둘이 다르면 ADR이 맞다.
 메시지 계약은 [overhaul/native-engine-design.md](overhaul/native-engine-design.md) 5절이다. **이 정리는 메시지 종류·필드·순서·에러 코드를 하나도 바꾸지 않는다.**
 
-**상태(S5, 2026-11-12): S0~S4가 끝나 2절은 지금 코드의 모습이다.** 단계별 PR: S0 #82, S1 #86, S2 #87·#88·#89, S3 #93, S4 #99·#101·#104. `services/wsService.ts`(정리 전 1,586줄 한 파일)는 284줄 조립부가 되었고 메시지 처리는 `server/src/signaling/*` 22개 모듈(2,291줄)이 한다(2026-12-22 기준: 조립부 약 400줄, `signaling/*` 23개 모듈 약 3,640줄 — 그 뒤 P2-34·#187·#215·P2-38로 연결 수명과 음원 모듈이 늘었다). 1절은 정리 **전** 지도라 기록으로 남긴다. 설계와 실제가 다른 곳은 2절 각 항목의 "실제:"에 적었다.
+**상태(S5, 2026-11-12): S0~S4가 끝나 2절은 지금 코드의 모습이다.** 단계별 PR: S0 #82, S1 #86, S2 #87·#88·#89, S3 #93, S4 #99·#101·#104. `services/wsService.ts`(정리 전 1,586줄 한 파일)는 284줄 조립부가 되었고 메시지 처리는 `server/src/signaling/*` 22개 모듈(2,291줄)이 한다(2026-12-22 기준: 조립부 약 400줄, `signaling/*` 23개 모듈 약 3,640줄 — 그 뒤 P2-34·#187·#215·P2-38로 연결 수명과 음원 모듈이 늘었다. 2026-12-23: 연결 수명을 `signaling/connection.ts`로 옮겨(#307 2번) 조립부 157줄, `signaling/*` 23개 모듈 3,857줄). 1절은 정리 **전** 지도라 기록으로 남긴다. 설계와 실제가 다른 곳은 2절 각 항목의 "실제:"에 적었다.
 
 ## 0. 범위
 
@@ -245,6 +245,8 @@ const handlers: Record<string, Handler> = {
 
 기존 구조를 유지한다: `server/test/*.test.ts`, `node:test`, 실제 `http.Server` + `initializeWebSocket`에 `deps`(가짜 `verifyToken`·`fetchRoomMeta`)를 주입하는 통합 테스트. 테스트 프레임워크·가짜 계층을 새로 만들지 않는다.
 
+서버 띄우기·연결·정리는 `test/wsHarness.ts` 하나가 한다(#307 11번): 파일마다 `const h = wsHarness()`를 한 번 부르면 `startWs`(테스트 기본 deps)·`listen`(옵션 그대로)·`listenHttp`(WS 없는 HTTP 앱)·`client`·`track`이 나오고 `after()`에서 모두 닫는다. 상태는 그 파일 안에만 있어 테스트 파일이 동시에 돌아도(`npm test`는 동시 실행) 섞이지 않는다. WS 서버를 띄우는 통합 테스트는 모두 이것을 쓴다 — 새 테스트도 `createServer`+`initializeWebSocket`을 복사하지 말 것.
+
 | 파일 | 내용 | 변경 |
 |---|---|---|
 | `ws.test.ts` | 연주 권한, 개발 모드, 중계 역할, 채팅, 속도 제한, 메트로놈, 키 바인딩, descriptor 검증 | 이동 단계에서 **한 줄도 고치지 않는다** |
@@ -341,6 +343,8 @@ S2가 가장 크다. 리뷰가 어려우면 모듈 두세 개씩 나눠 올린�
 | `signaling-architecture.test.ts` | 경계·순환 | — | — | 생성 | ● | ● 예외 목록이 줄어듦 |
 | `client npm run e2e`(시그널링 mock) | 클라이언트가 그 포맷을 해석함(3.3절) | — | — | — | ● 1회 | ● 1회 |
 | 수동: `npm run dev:tauri` 두 창으로 입장·연주·메트로놈·퇴장 | 실제 서버 ↔ 실제 클라이언트 | — | — | — | ● | ● |
+
+"diff 0줄"은 S0~S4 구조 정리 기간의 조건이었다. 그 뒤(#307 11번)로는 서버 띄우기·정리 줄을 `wsHarness`로 바꿨다 — 테스트 본문(보내는 메시지·기대값)은 그대로 두고, 바꾼 PR에 테스트 수가 같다는 것을 적는다.
 
 ### 3.2 메시지 포맷 불변을 무엇이 보장하나 — `ws-transcript`
 

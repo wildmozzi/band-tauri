@@ -7,7 +7,8 @@
  *   const c = await h.client(url)               // 정리 대상으로 기록되는 연결
  *
  * startWs의 기본값(테스트 환경, 백엔드 있음, 'tok:<userId>' 토큰, 참가자 수 기록 없음)은 deps·env로 덮어쓴다.
- * 기본값 없이 옵션을 그대로 넘기려면 listen(options)을 쓴다.
+ * 기본값 없이 옵션을 그대로 넘기려면 listen(options)을 쓴다. WS 없이 HTTP 앱만 띄우려면 listenHttp(app).
+ * 상태는 wsHarness()를 부른 파일 안에만 있다 — 테스트 파일이 동시에 돌아도 서로의 서버·연결을 건드리지 않는다.
  */
 import { after } from 'node:test'
 import { createServer, type RequestListener, type Server } from 'http'
@@ -33,7 +34,7 @@ export interface Listening {
 const FREE_ROOM: RoomMeta = { hostId: 'host', freeJoin: true }
 
 export function wsHarness() {
-  const servers: { server: Server; wss: WebSocketServer }[] = []
+  const servers: { server: Server; wss: WebSocketServer | null }[] = []
   const clients: TestClient[] = []
   const sockets: WebSocket[] = []
 
@@ -41,10 +42,18 @@ export function wsHarness() {
     for (const c of clients) c.ws.terminate()
     for (const ws of sockets) ws.terminate()
     for (const { server, wss } of servers) {
-      wss.close()
+      wss?.close()
       server.close()
     }
   })
+
+  /** WS 없이 HTTP 앱만 127.0.0.1 빈 포트에 띄우고 http:// 주소를 돌려준다. after()에서 닫는다 */
+  async function listenHttp(app: RequestListener): Promise<string> {
+    const server = createServer(app)
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
+    servers.push({ server, wss: null })
+    return `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  }
 
   /** 옵션을 그대로 initializeWebSocket에 넘겨 127.0.0.1 빈 포트에 띄운다. app을 주면 같은 포트에서 HTTP도 받는다 */
   async function listen(options: WsOptions, app?: RequestListener): Promise<Listening> {
@@ -90,5 +99,5 @@ export function wsHarness() {
     }
   }
 
-  return { listen, startWs, startWsServer, client, track, clients: clients as readonly TestClient[] }
+  return { listen, listenHttp, startWs, startWsServer, client, track, clients: clients as readonly TestClient[] }
 }
