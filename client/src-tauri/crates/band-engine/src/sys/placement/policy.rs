@@ -198,7 +198,7 @@ pub(super) const PIN_RELEASED: u8 = 2;
 pub(crate) struct PolicySlot {
     want_high_qos: AtomicBool,
     want_p_cores: AtomicU8,
-    high_qos: AtomicU8,
+    pub(super) high_qos: AtomicU8,
     pub(super) p_cores: AtomicU8,
     /// 조건부 고정의 공유 상태(그 정책일 때만 Some).
     adaptive: Option<Arc<AdaptivePin>>,
