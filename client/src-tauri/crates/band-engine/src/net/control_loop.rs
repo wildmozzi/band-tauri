@@ -27,6 +27,7 @@ pub(super) fn control_loop(s: &NetShared) {
     let mut push = |at: u64, id: &str, phase, outcome, ms| s.conn_log.lock().push(at, id, phase, outcome, ms);
     while !s.stop.load(Ordering::Relaxed) {
         let now = Instant::now();
+        let now_us = s.now_us();
         let peers = s.peers.read().clone();
         s.release_retired();
         let (relay_ready, relay) = {
@@ -54,6 +55,7 @@ pub(super) fn control_loop(s: &NetShared) {
         for p in &peers {
             let (action, path, last_rx, failed, view) = {
                 let mut c = p.conn();
+                c.clock_wanted = p.clock_wanted(now_us);
                 let a = c.tick(now, relay_ready);
                 let view = connlog::ConnView {
                     state: c.state,

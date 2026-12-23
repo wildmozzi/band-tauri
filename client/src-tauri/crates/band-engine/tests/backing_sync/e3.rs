@@ -457,7 +457,7 @@ fn repeated_joins_land_within_two_ms_every_time() {
     let o = run(&sc);
     for (_, back) in v {
         let j = joined(&o, back, back + 3.3e6);
-        assert!((1.7..2.2).contains(&j.wait_s) && j.max <= ALIGN_MS, "{back}: {:.2}초, 최대 {:.2} ms", j.wait_s, j.max);
+        assert!((0.6..1.0).contains(&j.wait_s) && j.max <= ALIGN_MS, "{back}: {:.2}초, 최대 {:.2} ms", j.wait_s, j.max);
     }
 }
 
@@ -480,7 +480,7 @@ fn a_burst_of_small_gaps_does_not_pile_up() {
 }
 
 /// 엔진 시계가 10 ms 뛰거나 회선이 한 방향으로만 4 ms 늘어도 어긋남은 그 크기(한 방향이면 절반 — 원리상 볼 수 없다)로 묶이고 다시
-/// 맞추기가 되풀이되지 않는다. 돌아오는 시간(약 20초)은 `ClockSync`의 창이 정한다 — 긴 판 `clock_jump_scan`.
+/// 맞추기가 되풀이되지 않는다. 돌아오는 시간은 긴 판 `clock_jump_scan`(설계 2.5절 (8)).
 #[test]
 fn clock_and_route_steps_stay_bounded() {
     let at = 6e6;

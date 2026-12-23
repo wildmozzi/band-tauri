@@ -11,6 +11,12 @@ use super::descriptor::{CandidateKind, MAX_CANDIDATES};
 pub(crate) const HELLO_INTERVAL: Duration = Duration::from_millis(100);
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const PING_INTERVAL: Duration = Duration::from_millis(500);
+/// 시계를 쓰는 피어(메트로놈·음원의 기준 피어)와 막 연결한 피어에게 보내는 Ping 간격(P2-38-CS). 제어 스레드가 20 ms마다 보므로
+/// 실제 간격은 약 125 ms(초당 8번)다. 1초 버킷에 표본이 2개에서 8개로 늘어 왕복이 짧은(큐잉이 적은) 표본을 고를 여지가 커진다
+/// (설계 `backing-track-design.md` 2.5절 (8)).
+pub(crate) const PING_FAST_INTERVAL: Duration = Duration::from_millis(120);
+/// 처음 연결된 뒤 이 시간 동안은 누구에게나 빠른 간격으로 보낸다: 기준이 정해지기 전에 시계 표본을 모아 둔다(합류 대기 1초 안).
+pub(crate) const PING_BURST: Duration = Duration::from_secs(2);
 pub(crate) const LOST_AFTER: Duration = Duration::from_secs(5);
 pub(crate) const FAIL_AFTER: Duration = Duration::from_secs(15);
 /// 확정 경로가 아닌 같은 주소에서 인증된 Hello가 이만큼 연속으로 오면 경로를 옮긴다(NAT 리바인딩).
@@ -39,6 +45,16 @@ pub(crate) const PROMOTE_RTT_MARGIN_MS: f32 = 10.0;
 pub(crate) const RELAY_HOLD_MIN: Duration = Duration::from_secs(5);
 pub(crate) const RELAY_HOLD_MAX: Duration = Duration::from_secs(60);
 pub(crate) const FLAP_WINDOW: Duration = Duration::from_secs(30);
+
+/// 연결된 피어에게 Ping을 보내는 간격. `clock_wanted` = 워커가 요즘 이 피어의 시계를 쓴다(`Peer::clock_wanted`),
+/// `connected_for` = 처음 연결된 뒤 지난 시간. 시뮬레이션(`tests/backing_sync.rs`)이 같은 규칙을 쓴다.
+pub(crate) fn ping_interval(clock_wanted: bool, connected_for: Option<Duration>) -> Duration {
+    if clock_wanted || connected_for.is_some_and(|d| d < PING_BURST) {
+        PING_FAST_INTERVAL
+    } else {
+        PING_INTERVAL
+    }
+}
 
 fn seq_newer(a: u32, b: u32) -> bool {
     (a.wrapping_sub(b) as i32) > 0
@@ -145,6 +161,8 @@ pub(crate) struct ConnState {
     pub(crate) last_rx: Option<Instant>,
     pub(crate) last_hello: Option<Instant>,
     pub(crate) last_ping: Option<Instant>,
+    /// 워커가 요즘 이 피어의 시계를 쓴다 — Ping을 빠른 간격으로 보낸다(제어 스레드가 틱 앞에 `Peer::clock_wanted`로 적는다).
+    pub(crate) clock_wanted: bool,
     /// 주소별 마지막 HelloAck 시각(PR #5 L-4: 두 후보 경로가 서로를 굶기지 않게 주소 단위로 제한).
     pub(crate) last_acks: Vec<(SocketAddr, Instant)>,
     pub(crate) rtt_ms: Option<f32>,
@@ -204,6 +222,7 @@ impl ConnState {
             last_rx: None,
             last_hello: None,
             last_ping: None,
+            clock_wanted: false,
             last_acks: Vec::new(),
             rtt_ms: None,
             rebind: None,
@@ -495,9 +514,13 @@ impl ConnState {
         if !(0.0..10_000.0).contains(&rtt_ms) {
             return;
         }
+        // 계수는 Ping 간격에 비례한다: 500 ms마다 1/8(시정수 약 4초). 시계를 쓰는 피어는 표본이 4배 자주 오므로 1/32 —
+        // 통계의 RTT가 피어마다 같은 빠르기로 움직인다(PR #328 리뷰 L4). 연결 직후 2초의 빠른 표본은 1/8 그대로라 첫 값에서
+        // 빨리 자리 잡는다.
+        let k = 0.125 * ping_interval(self.clock_wanted, None).as_secs_f32() / PING_INTERVAL.as_secs_f32();
         self.rtt_ms = Some(match self.rtt_ms {
             None => rtt_ms,
-            Some(r) => r + (rtt_ms - r) * 0.125,
+            Some(r) => r + (rtt_ms - r) * k,
         });
     }
 
@@ -529,8 +552,9 @@ impl ConnState {
                 }
             }
             PeerStateKind::Connected => {
-                // 500ms 핑이 1초 keepalive를 겸한다.
-                if self.last_ping.is_none_or(|t| now.duration_since(t) >= PING_INTERVAL) {
+                // 500ms 핑이 1초 keepalive를 겸한다. 시계를 쓰는 피어·막 연결한 피어는 더 자주(`ping_interval`).
+                let every = ping_interval(self.clock_wanted, self.connected_at.map(|t| now.duration_since(t)));
+                if self.last_ping.is_none_or(|t| now.duration_since(t) >= every) {
                     self.last_ping = Some(now);
                     a.ping = true;
                 }

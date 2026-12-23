@@ -20,7 +20,8 @@ use band_dsp::stats::AudioCounters;
 /// 발행 간격(µs). 읽는 쪽(`band-backing`)은 10 ms마다 깬다. 사상은 직선이라 조금 오래돼도 값이 틀리지 않는다.
 const PUBLISH_US: f64 = 5_000.0;
 
-/// 기준 피어 시계의 표본이 이만큼 모여야 소리를 시작한다(Ping 500 ms 간격이면 연결 뒤 약 1.8초). 표본 하나의 오프셋 오차는 왕복 두
+/// 기준 피어 시계의 표본이 이만큼 모여야 소리를 시작한다(기준 피어·막 연결한 피어에게는 Ping이 약 125 ms 간격이라 연결 뒤 약
+/// 0.4초 — 500 ms 간격이던 때는 약 1.8초, P2-38-CS). 표본 하나의 오프셋 오차는 왕복 두
 /// 방향의 큐잉 차의 절반이라(평균 1 ms 큐잉에서 1.8%가 2 ms를 넘는다) 첫 표본으로 합류하면 첫 소리부터 어긋난다. 넷이면 그 가운데
 /// 왕복이 가장 짧은 것을 고를 수 있다(#301 리뷰 M1, 설계 2.5절 (6)).
 const MIN_REF_SAMPLES: u64 = 4;
@@ -82,7 +83,8 @@ impl BackingStage {
             Some(id) => {
                 let peer = peers.and_then(|c| c.peers().iter().find(|p| p.id() == id));
                 let at = wall_us.max(0.0);
-                let est = peer.and_then(|p| p.clock_estimate(at as u64, lock_wait, site));
+                // 곡 끝까지 나간 계획이면 추정만 읽는다: 빠른 Ping을 붙들지 않는다
+                let est = peer.and_then(|p| p.clock_estimate(at as u64, !self.rt.ended(), lock_wait, site));
                 ref_unsupported = est.is_none() && peer.is_some_and(|p| p.clock_unsupported(lock_wait, site));
                 settled = est.is_some_and(|e| e.samples >= MIN_REF_SAMPLES);
                 est.map(|e| RefClock { offset_us: e.offset_us, drift_ppm: e.drift_ppm, at_us: at.floor() })
@@ -173,6 +175,14 @@ impl BackingSyncProbe {
         self.remove_peer(peer);
         self.net.add_stopped_peer(peer, 0).expect("시험 피어");
         self.net.shared().refresh_copy(&mut self.copy);
+    }
+
+    /// 제어 스레드가 피어 `peer`에게 Ping을 보낼 간격(µs) — 실제 규칙(`ping_interval`)과 워커가 남긴 실제 표시
+    /// (`Peer::clock_wanted`)로 구한다. `now_us` = 내 시계, `connected_for_us` = 연결된 뒤 지난 시간. 피어가 없으면 None.
+    pub fn ping_interval_us(&self, peer: &str, now_us: f64, connected_for_us: f64) -> Option<f64> {
+        let p = self.copy.peers().iter().find(|p| p.id() == peer)?;
+        let connected_for = std::time::Duration::from_micros(connected_for_us.max(0.0) as u64);
+        Some(crate::net::peer::ping_interval(p.clock_wanted(now_us.max(0.0) as u64), Some(connected_for)).as_micros() as f64)
     }
 
     /// 워커 반복 한 번(내 시계 `now_us`). `hidden_us` = 보정할 숨은 출력 지연.

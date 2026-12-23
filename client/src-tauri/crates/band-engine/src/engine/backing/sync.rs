@@ -71,6 +71,9 @@ pub(crate) struct RefPlan {
     /// (번호, 기준 피어 — None = 내 시계).
     cur: Mutex<(u64, Option<Arc<str>>)>,
     gen: AtomicU64,
+    /// 이 번호의 계획이 곡 끝까지 나갔다(0 = 없음). 음원 스레드가 적고 워커가 읽는다: 끝난 뒤에는 기준 피어의 시계를 "쓰는 중"으로
+    /// 표시하지 않는다(P2-38-CS — 빠른 Ping이 다음 계획까지 이어지지 않게).
+    ended: AtomicU64,
     /// 워커가 마지막으로 복사한 번호.
     applied: AtomicU64,
     /// 계획에서 내려온 옛 문자열과 그때의 번호. 워커가 그 번호 이상을 복사한 뒤의 `set`에서 놓는다 — 워커가 마지막 참조가 되어
@@ -84,11 +87,16 @@ const RETIRED_CAP: usize = 16;
 impl Default for RefPlan {
     fn default() -> Self {
         // 번호는 1부터다(0 = 낸 적 없는 칸)
-        Self { cur: Mutex::new((1, None)), gen: AtomicU64::new(1), applied: AtomicU64::new(0), retired: Mutex::new(Vec::with_capacity(RETIRED_CAP)) }
+        Self { cur: Mutex::new((1, None)), gen: AtomicU64::new(1), ended: AtomicU64::new(0), applied: AtomicU64::new(0), retired: Mutex::new(Vec::with_capacity(RETIRED_CAP)) }
     }
 }
 
 impl RefPlan {
+    /// 번호 `tag`의 계획이 곡 끝까지 나갔는가를 적는다(음원 스레드 — 계획을 받을 때와 곡 끝에 닿을 때).
+    pub(crate) fn set_ended(&self, tag: u64, ended: bool) {
+        self.ended.store(if ended { tag } else { 0 }, Ordering::Release);
+    }
+
     /// 기준을 정하고 그 번호를 돌려준다. 지금과 같은 기준이면 번호가 그대로다(사상을 새로 기다리지 않는다).
     pub(crate) fn set(&self, id: Option<&str>) -> u64 {
         let applied = self.applied.load(Ordering::Acquire);
@@ -146,6 +154,11 @@ impl BackingSyncRt {
         (self.mine.0, self.mine.1.as_deref())
     }
 
+    /// 지금 따르는 계획이 곡 끝까지 나갔다(`RefPlan::set_ended`).
+    pub(crate) fn ended(&self) -> bool {
+        self.mine.0 != 0 && self.refs.ended.load(Ordering::Acquire) == self.mine.0
+    }
+
     pub(crate) fn publish(&mut self, r: &MapReport) {
         self.cell.write(&r.pack());
     }
@@ -154,6 +167,26 @@ impl BackingSyncRt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// P2-38-CS(PR #328 리뷰 L2): 곡 끝까지 나간 계획은 워커가 "끝났다"로 본다 — 그 번호일 때만이고, 같은 기준으로 다시 틀면 풀린다.
+    #[test]
+    fn ended_follows_the_plan_the_worker_copied() {
+        let refs = Arc::new(RefPlan::default());
+        let (mut rt, _cell) = BackingSyncRt::new(refs.clone());
+        assert!(!rt.ended(), "복사 전");
+        let tag = refs.set(Some("host"));
+        refs.set_ended(tag, true);
+        assert!(!rt.ended(), "아직 옛 번호를 따른다");
+        assert!(rt.refresh() && rt.ended());
+        // 같은 기준으로 다시 재생: 번호는 그대로이고 음원 스레드가 계획을 받으며 푼다
+        assert_eq!(refs.set(Some("host")), tag);
+        refs.set_ended(tag, false);
+        assert!(!rt.ended());
+        // 끝난 뒤 정지 계획(기준 없음)으로 넘어가면 새 번호다
+        refs.set_ended(tag, true);
+        refs.set(None);
+        assert!(rt.refresh() && !rt.ended());
+    }
 
     #[test]
     fn report_roundtrip_and_tag_filter() {

@@ -245,6 +245,7 @@ impl Run {
         // 곡 끝까지 나간 계획은 다시 틀지 않는다(엔진을 다시 시작해도 `ended`로 남는다)
         let ended = self.ctl.ended_seq.load(Ordering::Acquire) == cmd.seq;
         self.ref_tag = cmd.ref_tag;
+        self.ctl.refs.set_ended(cmd.ref_tag, cmd.playing && ended);
         self.plan = match cmd.start_us {
             Some(start_us) if cmd.playing && !ended && self.track.is_some() => Some(Transport { playing: true, pos_frames: cmd.pos, start_us }),
             _ => None,
@@ -275,6 +276,7 @@ impl Run {
     /// 곡 끝에 닿았다: 스스로 멈춘다.
     fn finish(&mut self) {
         self.ctl.ended_seq.store(self.seq, Ordering::Release);
+        self.ctl.refs.set_ended(self.ref_tag, true);
         self.halt();
         self.plan = None;
     }
