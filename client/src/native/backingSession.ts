@@ -10,6 +10,7 @@
 import type { BackingAction, BackingConvertWarning, BackingStats, BackingStemName, EngineStats } from './engineApi'
 import { convertFile, DECLINED, type ConvertOptions } from './backingConvert'
 import type { BackingEngine } from './backingEngine'
+import { BackingLoader } from './backingLoader'
 import {
   BACKING_STEMS,
   engineTransportOf,
@@ -67,13 +68,7 @@ export interface BackingSessionOptions {
 /** 화면(C2)이 부르는 명령. 실패는 던지지 않고 `BackingView.error`로 나간다 */
 export type BackingCommands = Pick<BackingSession, 'play' | 'pause' | 'seek' | 'setStem' | 'unload' | 'uploadFile' | 'cancelUpload' | 'answerReduced' | 'chooseHistory' | 'retryLoad' | 'setGain' | 'clearError'>
 
-const DOWNLOADS_AT_ONCE = 3
-/** 다시 하면 될 수 있는 적재 실패(회선·서버 일시 오류, 덜 받은 파일). 나머지(곡이 바뀜·원본 없음·엔진이 형식을 거부)는 다시 해도 같다 */
-const RETRYABLE_LOAD_ERRORS = new Set(['backing-network', 'backing-download-failed', 'backing-unavailable', 'backing-rate-limited', 'backing-failed', 'backing-invalid'])
-
 const NO_LOAD: BackingLoad = { status: 'none', progress: 0, durationFrames: null }
-
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 export class BackingSession {
   /** null = 연주 중이 아니다(서버가 상태를 보내지 않는다) */
@@ -98,14 +93,24 @@ export class BackingSession {
   /** 엔진 커맨드를 순서대로(조작 계산·적용·적재가 섞이지 않게) */
   private queue: Promise<unknown> = Promise.resolve()
   private readonly replyTimeoutMs: number
-  private readonly retryDelays: number[]
+  /** 내려받아 엔진에 싣기(#308 L6) */
+  private readonly loader: BackingLoader
   private readonly noStateMs: number
   private readonly convert: NonNullable<BackingSessionOptions['convert']>
   private readonly confirmReduced: NonNullable<BackingSessionOptions['confirmReduced']>
 
   constructor(private readonly engine: BackingEngine, private readonly env: BackingSessionEnv, opts: BackingSessionOptions = {}) {
     this.replyTimeoutMs = opts.replyTimeoutMs ?? 3000
-    this.retryDelays = opts.retryDelaysMs ?? [1000, 2000, 4000]
+    this.loader = new BackingLoader(engine, {
+      getRoomId: () => this.env.getRoomId(),
+      http: () => this.env.http(),
+      enqueue: (fn) => this.enqueue(fn),
+      forgetLoaded: () => {
+        this.loaded = null
+      },
+      onProgress: (progress) => this.patch({ load: { status: 'loading', progress, durationFrames: null } }),
+      ownBytes: (track, signal) => this.ownBytes(track, signal),
+    }, opts.retryDelaysMs ?? [1000, 2000, 4000])
     this.noStateMs = opts.noStateMs ?? 10_000
     this.convert = opts.convert ?? convertFile
     this.confirmReduced = opts.confirmReduced ?? ((warning) => this.askReduced(warning))
@@ -423,7 +428,7 @@ export class BackingSession {
     this.loading = job
     this.patch({ load: { status: 'loading', progress: 0, durationFrames: null } })
     this.report(trackId, 'loading')
-    void this.load(track, abort.signal).then(
+    void this.loader.load(track, abort.signal).then(
       (durationFrames) => {
         if (this.loading !== job) return
         this.loading = null
@@ -444,82 +449,16 @@ export class BackingSession {
     )
   }
 
-  private async load(track: BackingTrack, signal: AbortSignal): Promise<number> {
-    // 내가 올린 곡이면 만든 바이트를 그대로 쓴다. 상태(WS)가 올리기 응답(HTTP)보다 먼저 왔으면 응답을 기다려 본다
+  /** 내가 올린 곡이면 만든 바이트(한 번 쓰고 버린다). 상태(WS)가 올리기 응답(HTTP)보다 먼저 왔으면 응답을 기다려 본다 */
+  private async ownBytes(track: BackingTrack, signal: AbortSignal): Promise<Uint8Array | null> {
     // 응답을 기다리는 것은 올리는 중인 것이 있고 아직 바이트가 없을 때만(변환 중인 다른 파일의 곡일 수는 없다). 다른 곡의 바이트는 건드리지 않는다
-    if (track.source === 'upload' && this.view?.server?.by.clientId === this.env.getSelfId()) {
-      if (this.own?.trackId !== track.trackId && this.upload?.sending) await this.upload.done
-      signal.throwIfAborted()
-      const own = this.own
-      if (own?.trackId === track.trackId) {
-        this.own = null
-        return this.hand(track, [{ name: track.stems[0], bytes: own.bytes.length }], async (store) => store(track.stems[0], own.bytes), signal)
-      }
-    }
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await this.downloadAndHand(track, signal)
-      } catch (err) {
-        signal.throwIfAborted()
-        if (!RETRYABLE_LOAD_ERRORS.has(backingErrorCode(err)) || attempt >= this.retryDelays.length) throw err
-        await wait(this.retryDelays[attempt])
-        signal.throwIfAborted()
-      }
-    }
-  }
-
-  /** URL은 시도마다 새로 받는다(만료되었을 수 있다) */
-  private async downloadAndHand(track: BackingTrack, jobSignal: AbortSignal): Promise<number> {
-    const roomId = this.env.getRoomId()
-    if (!roomId) throw new BackingError('backing-stale-track')
-    const http = await this.env.http()
-    const stems = await http.urls(roomId, track.trackId, jobSignal)
-    // 스템 하나가 실패하면 같은 시도의 나머지도 멈춘다(다음 시도와 섞이지 않게)
-    const attempt = new AbortController()
-    const { signal } = attempt
-    const stop = () => attempt.abort()
-    jobSignal.throwIfAborted()
-    jobSignal.addEventListener('abort', stop)
-    const total = stems.reduce((sum, s) => sum + s.bytes, 0)
-    const received = new Map<string, number>()
-    const onBytes = (name: string) => (n: number) => {
-      received.set(name, n)
-      if (signal.aborted) return
-      const progress = Math.min(1, [...received.values()].reduce((a, b) => a + b, 0) / total)
-      this.patch({ load: { status: 'loading', progress, durationFrames: null } })
-    }
-    return this.hand(track, stems, async (store) => {
-      const left = [...stems]
-      const worker = async () => {
-        for (let s = left.shift(); s; s = left.shift()) await store(s.name, await http.download(s.url, onBytes(s.name), signal))
-      }
-      await Promise.all(Array.from({ length: DOWNLOADS_AT_ONCE }, worker))
-    }, signal).finally(() => {
-      stop()
-      jobSignal.removeEventListener('abort', stop)
-    })
-  }
-
-  /** begin → 스템마다 load → commit. `fill`이 스템을 준비되는 대로 넘긴다(다 모아 두지 않는다). 엔진이 잰 곡 길이를 돌려준다 */
-  private async hand(
-    track: BackingTrack,
-    stems: { name: BackingStemName; bytes: number }[],
-    fill: (store: (name: BackingStemName, bytes: Uint8Array) => Promise<void>) => Promise<void>,
-    signal: AbortSignal,
-  ): Promise<number> {
-    const { trackId } = track
-    const step = <T>(fn: () => Promise<T>) => this.enqueue(async () => {
-      signal.throwIfAborted()
-      return fn()
-    })
-    await step(() => {
-      this.loaded = null // begin이 이전 곡을 버린다
-      return this.engine.begin(trackId, stems.map(({ name, bytes }) => ({ name, bytes })), track.durationFrames)
-    })
-    await fill(async (name, bytes) => {
-      await step(() => this.engine.loadStem(trackId, name, bytes))
-    })
-    return (await step(() => this.engine.commit(trackId))).durationFrames
+    if (track.source !== 'upload' || this.view?.server?.by.clientId !== this.env.getSelfId()) return null
+    if (this.own?.trackId !== track.trackId && this.upload?.sending) await this.upload.done
+    signal.throwIfAborted()
+    const own = this.own
+    if (own?.trackId !== track.trackId) return null
+    this.own = null
+    return own.bytes
   }
 
   private cancelLoad(): void {

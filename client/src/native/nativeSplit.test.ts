@@ -15,6 +15,10 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   nativeRuntime: [],
   performSession: ['native/nativeRuntime.ts'],
   mixBridge: ['native/nativeRuntime.ts'],
+  // 관람 방송의 세 부분(#308 L5): mixBridge가 다시 내보내고, 소스는 링을, 방송은 소스를 쓴다
+  mixRing: ['native/mixBridge.ts', 'native/mixSource.ts'],
+  mixSource: ['native/mixBridge.ts', 'native/mixBroadcaster.ts'],
+  mixBroadcaster: ['native/mixBridge.ts'],
   sessionLogic: ['native/performSession.ts'],
   // 데스크톱 연주 중에만 나오는 문구(#263 리뷰 M-1) — 첫 화면 모듈이 값으로 import하면 웹 첫 묶음에 다시 실린다
   performMessages: ['native/performSession.ts', 'native/deviceRecovery.ts'],
@@ -32,9 +36,11 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   // 엔진 오류 코드 목록·코드로 가르기(#309 H1): 첫 화면 코드는 engineApi의 engineErrorMessage만 쓴다(묶음 예산, #323)
   engineErrors: ['native/backingEngine.ts'],
   backingConvert: ['native/backingSession.ts'],
+  // 내려받아 엔진에 싣기(#308 L6): 음원 세션의 하위 객체
+  backingLoader: ['native/backingSession.ts'],
   backingPrefs: ['native/backingSession.ts'],
   backingLogic: ['native/backingSession.ts', 'native/backingConvert.ts', 'native/backingPrefs.ts', 'features/room/hooks/useBackingControls.ts', 'features/room/backingModel.ts', 'features/room/dev/previewBacking.ts'],
-  backingMessages: ['native/backingSession.ts', 'native/backingConvert.ts', 'features/room/backingApi.ts', 'features/room/hooks/useBackingControls.ts', 'features/room/hooks/useBackingPicker.ts', 'features/room/dev/previewBacking.ts'],
+  backingMessages: ['native/backingSession.ts', 'native/backingLoader.ts', 'native/backingConvert.ts', 'features/room/backingApi.ts', 'features/room/hooks/useBackingControls.ts', 'features/room/hooks/useBackingPicker.ts', 'features/room/dev/previewBacking.ts'],
   backingApi: [],
   // 테스트 모니터 리셋 문구·상한: AudioSettingsContext가 동적 import만 한다
   testMonitorReset: [],

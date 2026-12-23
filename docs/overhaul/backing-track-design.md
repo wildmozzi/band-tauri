@@ -866,7 +866,7 @@ interface BackingState {
 
 ### 3.8 C1 구현 노트 (프런트 연결, 화면 없음)
 
-**모듈**(모두 데스크톱 지연 묶음): `native/backingSession`(컨트롤러 — 상태 적용·적재·조작·올리기, `PerformSession.backing`), `backingLogic`(순수 해석·비교), `backingConvert`(파일 변환), `backingEngine`(커맨드 래퍼), `backingMessages`(code → 문구), `backingPrefs`(내 음량), `features/room/backingApi`(HTTP, `RoomProvider`가 동적 import로 넣어 준다). 화면(C2)은 `hooks/useBackingControls`만 본다.
+**모듈**(모두 데스크톱 지연 묶음): `native/backingSession`(컨트롤러 — 상태 적용·적재·조작·올리기, `PerformSession.backing`), `backingLoader`(내려받아 엔진에 싣기 — 재시도·내가 올린 바이트 지름길, 세션의 하위 객체), `backingLogic`(순수 해석·비교), `backingConvert`(파일 변환), `backingEngine`(커맨드 래퍼), `backingMessages`(code → 문구), `backingPrefs`(내 음량), `features/room/backingApi`(HTTP, `RoomProvider`가 동적 import로 넣어 준다). 화면(C2)은 `hooks/useBackingControls`만 본다.
 
 **정해진 세부**
 
