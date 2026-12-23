@@ -1485,6 +1485,13 @@ fn engine_crate_deps_follow_graph() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let engine = extern_crates(&manifest);
     assert!(!engine.iter().any(|d| d.starts_with("tauri")), "band-engine이 tauri에 의존한다: {engine:?}");
+    // 진단 zip 도구(#309 M4)는 엔진 밖에 둔다: 엔진·앱·band-dsp는 그것에 의존하지 않고(판정 기준을 고쳐도 제품 크레이트가 바뀌지
+    // 않게), 도구는 엔진을 개발 의존(형식 호환 시험)으로만 쓴다 — 일반 의존이면 엔진 전체가 도구의 제품 의존이 된다.
+    for (who, deps) in [("앱", &app), ("band-engine", &engine), ("band-dsp", &extern_crates(&dsp_dir().join("Cargo.toml")))] {
+        assert!(!deps.contains("band_diag_report"), "{who}가 band-diag-report에 일반 의존한다 — 도구 크레이트는 제품이 쓰지 않는다");
+    }
+    let report = extern_crates(&ws_dir().join("crates").join("band-diag-report").join("Cargo.toml"));
+    assert!(report.contains("band_dsp") && !report.contains("band_engine"), "band-diag-report의 일반 의존: {report:?} — 엔진은 개발 의존으로만");
     assert!(!Path::new(env!("CARGO_MANIFEST_DIR")).join("build.rs").exists(), "band-engine에 빌드 스크립트를 두지 않는다");
     let toml = std::fs::read_to_string(&manifest).expect("Cargo.toml");
     let line = |key: &str| toml.lines().map(str::trim).find(|l| l.starts_with(&format!("{key} ="))).unwrap_or_else(|| panic!("band-engine Cargo.toml: {key} 없음"));

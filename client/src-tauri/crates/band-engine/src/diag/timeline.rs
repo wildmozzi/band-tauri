@@ -493,7 +493,6 @@ pub(super) mod tests {
         assert_eq!(DEFAULT_CAPACITY as u64 * SAMPLE_INTERVAL_MS, 60 * 60 * 1000);
     }
 
-
     #[test]
     fn sample_masks_peer_and_relay() {
         let s = Sample::from_stats(1_000, true, 1, &stats_with_peer());
