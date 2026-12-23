@@ -8,7 +8,7 @@
  * - 입장·재입장·재연결의 상태와 명령은 JoinLifecycle(React 밖, state/joinLifecycle)이 갖는다 — 여기서는 만들어 host를 잇기만 한다
  * - 메시지: 내 메아리 무시 → 방 사라짐 확인의 답(JoinLifecycle) → 엔진 세션 → reduceRoomSignal(순수) → store.update + effects 실행
  * - 명령(입장·퇴장·연주·요청·믹서…)을 한 번 만들어 컨텍스트로 내보낸다(참조가 바뀌지 않아 리렌더를 퍼뜨리지 않는다)
- * - 연주 상태에 따른 엔진 적용(웹 믹서 → 엔진 게인, 모니터, 메트로놈 볼륨)과 방송 시작·정지
+ * - 믹서 값(피어 게인·모니터·마스터 볼륨)을 연주 세션에 알림(엔진 적용·재시작 뒤 다시 맞춤은 세션이 한다), 메트로놈 저장값 복원, 방송 시작·정지
  *
  * 결정사항(docs/overhaul/native-engine-design.md): 연주자는 앱 전용, 웹은 관람만. 앱 연주자끼리는 WebRTC를 쓰지 않는다.
  */
@@ -21,13 +21,7 @@ import { metronomeErrorFromCode } from '../../../native/metronomeLogic'
 import type { MixBroadcasterApi, PerformSessionApi } from '../../../native/idleSession'
 import { createMixBridge } from '../../../native/runtimeLoader'
 import { isBackingSignal, isEngineDescriptorErrorCode } from '../../../native/performSignals'
-import {
-  MAX_PERFORMERS,
-  engineErrorMessage,
-  engineSetMasterGain,
-  engineSetMonitor,
-  isNativeApp,
-} from '../../../native/engineApi'
+import { MAX_PERFORMERS, engineErrorMessage, isNativeApp } from '../../../native/engineApi'
 import { setUpdaterInRoom } from '../../../native/updaterGate'
 import { appendChat, makeChatId } from './chatModel'
 import { createJoinLifecycle } from './joinLifecycle'
@@ -62,6 +56,8 @@ const selectProviderView = (s: RoomSnapshot) => ({
   mixSettingsMap: s.mixer.mixSettingsMap,
   masterVolume: s.mixer.masterVolume,
   masterMuted: s.mixer.masterMuted,
+  isMonitoringEnabled: s.local.isMonitoringEnabled,
+  monitorGain: s.local.monitorGain,
 })
 
 /** 명령·부수효과·JoinLifecycle이 부를 때 읽는 최신 의존성 (매 렌더 채운다) */
@@ -326,9 +322,6 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       setMonitor: (enabled, gain) => {
         const g = Math.max(0, Math.min(1, gain))
         store.patch('local', { isMonitoringEnabled: enabled, monitorGain: g })
-        if (d().session.getState().phase === 'running') {
-          engineSetMonitor(enabled, g).catch((err) => console.warn('[Native] 모니터 설정 실패:', engineErrorMessage(err)))
-        }
       },
       toggleInputMuted: () => {
         const s = d().session
@@ -555,17 +548,15 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     }
   }, [running, session, mixSettingsMap, enginePeerIds])
 
+  // 마스터 볼륨·모니터링은 값이 바뀌면 세션에 알리기만 한다 — 연주 중이면 세션이 엔진 큐로 보내고, 엔진이 (재)시작될 때 다시 맞춘다(#308 M1)
   useEffect(() => {
-    if (!running) return
-    engineSetMasterGain(masterMuted ? 0 : masterVolume).catch(() => {})
-  }, [running, masterVolume, masterMuted])
+    session.setMasterGain(masterMuted ? 0 : masterVolume)
+  }, [session, masterVolume, masterMuted])
 
-  // 엔진이 (재)시작되면 모니터 설정 적용
+  const { isMonitoringEnabled, monitorGain } = view
   useEffect(() => {
-    if (!running) return
-    const { isMonitoringEnabled, monitorGain } = store.getSnapshot().local
-    engineSetMonitor(isMonitoringEnabled, monitorGain).catch(() => {})
-  }, [running, store])
+    session.setMonitor(isMonitoringEnabled, monitorGain)
+  }, [session, isMonitoringEnabled, monitorGain])
 
   // 시작할 때(그리고 로그인 사용자가 바뀌면) 저장값을 화면·엔진에 한 번 맞춘다. 앱을 다시 띄워도 엔진(MixControls)과
   // 화면이 어긋나지 않게 한다(PR #36 L5, P2-31). 데스크톱 앱에서만(웹 관람자는 클릭을 듣지 않는다)

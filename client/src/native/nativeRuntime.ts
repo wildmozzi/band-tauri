@@ -3,7 +3,7 @@
  * runtimeLoader가 데스크톱 앱에서만 동적 import한다(앱 첫 그리기 전에 미리 로드). 웹 관람 첫 묶음에는 실리지 않는다.
  * 이 파일을 정적으로 import하지 말 것 — runtimeLoader로만 쓴다.
  */
-import { engineAddPeer, engineRemovePeer, engineSetInputMuted, engineSetMetronome, engineSetPeerGain, engineSetRelay, engineStart, engineStats, engineStop } from './engineApi'
+import { engineAddPeer, engineRemovePeer, engineSetInputMuted, engineSetMasterGain, engineSetMetronome, engineSetMonitor, engineSetPeerGain, engineSetRelay, engineStart, engineStats, engineStop } from './engineApi'
 import { tauriBackingEngine } from './backingEngine'
 import { reapplyLoopbackOffsetInBackground } from './loopbackOffsetStore'
 import { MixBroadcaster, MixSource } from './mixBridge'
@@ -22,6 +22,8 @@ export const tauriEngineBackend: EngineBackend = {
   removePeer: engineRemovePeer,
   setPeerGain: engineSetPeerGain,
   setInputMuted: engineSetInputMuted,
+  setMonitor: engineSetMonitor,
+  setMasterGain: engineSetMasterGain,
   setMetronome: engineSetMetronome,
   stats: engineStats,
   backing: tauriBackingEngine,

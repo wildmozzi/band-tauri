@@ -84,4 +84,34 @@ describe('runtimeLoader', () => {
     expect(realAcquire).toHaveBeenCalledOnce()
     error.mockRestore()
   })
+
+  it('불러오기 실패 중에 정한 모니터링·마스터 볼륨은 진짜 세션으로 넘어갈 때 넘겨 준다 (#308 M1)', async () => {
+    native.app = true
+    vi.doMock('./nativeRuntime', () => {
+      throw new Error('청크 없음')
+    })
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const loader = await import('./runtimeLoader')
+    await loader.preloadNativeRuntime()
+    const session = loader.createPerformSession(env)
+    session.setMonitor(true, 0.6)
+    session.setMasterGain(0.3)
+
+    const calls: string[] = []
+    vi.doMock('./nativeRuntime', () => ({
+      createPerformSession: () => ({
+        getState: () => ({ phase: 'idle', instrument: null, sessionId: null, error: null, stats: null, inputMuted: false }),
+        subscribe: () => () => {},
+        setMonitor: (on: boolean, g: number) => calls.push(`monitor:${on}:${g}`),
+        setMasterGain: (g: number) => calls.push(`master:${g}`),
+        start: async () => {
+          calls.push('start')
+          return true
+        },
+      }),
+    }))
+    await session.start({ instrument: 'guitar', config: {} as never, nickname: 'n', isHost: false })
+    expect(calls).toEqual(['monitor:true:0.6', 'master:0.3', 'start'])
+    error.mockRestore()
+  })
 })

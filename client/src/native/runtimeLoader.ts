@@ -58,6 +58,9 @@ export class DeferredPerformSession implements PerformSessionApi {
   private idle = new IdlePerformSession(RUNTIME_LOAD_FAILED_MESSAGE)
   private real: PerformSessionApi | null = null
   private listeners = new Set<(s: PerformState) => void>()
+  /** idle 동안 화면이 정한 모니터링·마스터 볼륨 — 진짜 세션으로 넘어갈 때 넘겨 준다(진짜 세션이 엔진을 열 때 맞춘다) */
+  private monitor: [enabled: boolean, gain: number] | null = null
+  private masterGain: number | null = null
 
   constructor(private readonly env: SessionEnv) {
     this.idle.subscribe((st) => this.emit(st))
@@ -90,6 +93,8 @@ export class DeferredPerformSession implements PerformSessionApi {
       if (rt && !this.real) {
         this.real = rt.createPerformSession(this.env)
         this.real.subscribe((st) => this.emit(st))
+        if (this.monitor) this.real.setMonitor(...this.monitor)
+        if (this.masterGain !== null) this.real.setMasterGain(this.masterGain)
         this.idle.dispose()
         this.emit(this.real.getState())
       }
@@ -107,6 +112,14 @@ export class DeferredPerformSession implements PerformSessionApi {
   welcome(clientId: string, resumed: boolean): Promise<void> { return this.current.welcome(clientId, resumed) }
   setPeerGain(peerId: string, gain: number, muted: boolean, pan?: number): void { this.current.setPeerGain(peerId, gain, muted, pan) }
   setInputMuted(muted: boolean): void { this.current.setInputMuted(muted) }
+  setMonitor(enabled: boolean, gain: number): void {
+    this.monitor = [enabled, gain]
+    this.current.setMonitor(enabled, gain)
+  }
+  setMasterGain(gain: number): void {
+    this.masterGain = gain
+    this.current.setMasterGain(gain)
+  }
   setHostMetronome(running: boolean, bpm: number, beatsPerBar: number, bars?: number | null): Promise<boolean> { return this.current.setHostMetronome(running, bpm, beatsPerBar, bars) }
   setHostMetronomePlan(running: boolean, bpm: number, beatsPerBar: number, bars?: number | null): Promise<HostMetronomeTicket | null> { return this.current.setHostMetronomePlan(running, bpm, beatsPerBar, bars) }
   pollStats(): Promise<void> { return this.current.pollStats() }

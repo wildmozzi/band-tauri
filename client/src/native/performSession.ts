@@ -72,6 +72,12 @@ export class PerformSession {
   private machine = new NativeSignalMachine()
   /** 엔진에 마지막으로 보낸 입력 뮤트 (엔진 기본값 false) */
   private engineInputMuted = false
+  /**
+   * 화면이 마지막으로 정한 모니터링·마스터 볼륨(#308 M1). 아직 정하지 않았으면 null — 엔진 기본값을 건드리지 않는다.
+   * 엔진이 (재)시작될 때마다 다시 보낸다(합주실이 예전에 `running`을 보고 다시 맞추던 것과 같다)
+   */
+  private monitor: { enabled: boolean; gain: number } | null = null
+  private masterGain: number | null = null
   private state: PerformState = { phase: 'idle', instrument: null, sessionId: null, error: null, stats: null, inputMuted: false }
   private listeners = new Set<(s: PerformState) => void>()
   private queue: Promise<unknown> = Promise.resolve()
@@ -280,6 +286,9 @@ export class PerformSession {
       this.runActions(this.machine.started(selfId, descriptor, this.env.getOtherPerformers()))
       // 엔진 제어값은 엔진을 껐다 켜도 남는다: 멈춘 사이 켠·푼 뮤트를 맞춘다(화면은 켜짐인데 엔진은 무음으로 남지 않게)
       if (this.state.inputMuted || this.engineInputMuted) this.sendInputMuted().catch(() => {})
+      // 모니터링·마스터 볼륨은 엔진이 뜰 때마다 화면 값으로 맞춘다
+      if (this.monitor) this.sendMonitor().catch(() => {})
+      if (this.masterGain !== null) this.sendMasterGain().catch(() => {})
       this.metronome.engineStarted()
       this.backing?.engineStarted()
       return true
@@ -536,6 +545,30 @@ export class PerformSession {
     const muted = this.state.inputMuted
     this.engineInputMuted = muted
     return this.enqueue(() => this.engine.setInputMuted(muted))
+  }
+
+  /** 내 소리 모니터링(켬·끔, 0~1). 값은 기억해 두고 연주 중이면 엔진에도 — 다음 시작 때 다시 맞춘다 */
+  setMonitor(enabled: boolean, gain: number): void {
+    this.monitor = { enabled, gain: Math.max(0, Math.min(1, gain)) }
+    if (this.state.phase !== 'running') return
+    this.sendMonitor().catch((err) => console.warn('[Native] 모니터 설정 실패:', errorText(err)))
+  }
+
+  private sendMonitor(): Promise<unknown> {
+    const { enabled, gain } = this.monitor!
+    return this.enqueue(() => this.engine.setMonitor(enabled, gain))
+  }
+
+  /** 마스터 볼륨(뮤트는 0). 값은 기억해 두고 연주 중이면 엔진에도 — 다음 시작 때 다시 맞춘다 */
+  setMasterGain(gain: number): void {
+    this.masterGain = gain
+    if (this.state.phase !== 'running') return
+    this.sendMasterGain().catch(() => {})
+  }
+
+  private sendMasterGain(): Promise<unknown> {
+    const gain = this.masterGain!
+    return this.enqueue(() => this.engine.setMasterGain(gain))
   }
 
   // ---------------------------------------------------------------- 공유 메트로놈 (P2-3)

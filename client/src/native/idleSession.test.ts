@@ -16,6 +16,8 @@ const backend: EngineBackend = {
   removePeer: noEngine,
   setPeerGain: noEngine,
   setInputMuted: noEngine,
+  setMonitor: noEngine,
+  setMasterGain: noEngine,
   setMetronome: noEngine,
   stats: noEngine,
 }
@@ -62,6 +64,8 @@ const SCRIPT: Array<[string, (s: PerformSessionApi) => unknown]> = [
   ['setPeerGain', (s) => s.setPeerGain('A', 0.5, false, 0)],
   ['setInputMuted 켬', (s) => s.setInputMuted(true)],
   ['setInputMuted 끔', (s) => s.setInputMuted(false)],
+  ['setMonitor', (s) => s.setMonitor(true, 0.5)],
+  ['setMasterGain', (s) => s.setMasterGain(0.3)],
   // 아래 단계는 원격 메트로놈이 켜진 채로도 넣는다 — idle에서 연결 끊김·재개·정지가 메트로놈을 건드리게 바뀌면 드러난다 (#216 리뷰 L-2)
   ['connectionLost', (s) => s.connectionLost()],
   ['metronome A 켬(연결 끊김 전)', (s) => s.handleSignal(metronome('A', true))],
