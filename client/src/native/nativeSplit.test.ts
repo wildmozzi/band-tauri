@@ -36,9 +36,11 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   // 엔진 오류 코드 목록·코드로 가르기(#309 H1): 첫 화면 코드는 engineApi의 engineErrorMessage만 쓴다(묶음 예산, #323)
   engineErrors: ['native/backingEngine.ts'],
   backingConvert: ['native/backingSession.ts'],
+  // 내려받아 엔진에 싣기(#308 L6): 음원 세션의 하위 객체
+  backingLoader: ['native/backingSession.ts'],
   backingPrefs: ['native/backingSession.ts'],
   backingLogic: ['native/backingSession.ts', 'native/backingConvert.ts', 'native/backingPrefs.ts', 'features/room/hooks/useBackingControls.ts', 'features/room/backingModel.ts', 'features/room/dev/previewBacking.ts'],
-  backingMessages: ['native/backingSession.ts', 'native/backingConvert.ts', 'features/room/backingApi.ts', 'features/room/hooks/useBackingControls.ts', 'features/room/hooks/useBackingPicker.ts', 'features/room/dev/previewBacking.ts'],
+  backingMessages: ['native/backingSession.ts', 'native/backingLoader.ts', 'native/backingConvert.ts', 'features/room/backingApi.ts', 'features/room/hooks/useBackingControls.ts', 'features/room/hooks/useBackingPicker.ts', 'features/room/dev/previewBacking.ts'],
   backingApi: [],
   // 테스트 모니터 리셋 문구·상한: AudioSettingsContext가 동적 import만 한다
   testMonitorReset: [],
