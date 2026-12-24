@@ -906,6 +906,89 @@ describe('pa-mix: persistence', () => {
     }
   })
 
+  it('a debounced write that is in flight when the room empties and then fails still honours the attempt cap and drops the entry (re-review N1)', async () => {
+    const store = fakeStore()
+    const warned: string[] = []
+    const realWarn = console.warn
+    console.warn = (...args: unknown[]) => { warned.push(args.map(String).join(' ')) }
+    try {
+      const url = await start({ deps: store.deps, limits: { paSaveDebounceMs: 10, paSaveRetryMs: 20 } })
+      const host = await enter(url, 'tok:host')
+      let release!: () => void
+      store.gate = new Promise<void>(r => { release = r })
+      host.send({ type: 'pa-mix-set', op: 1, target: 'master', gain: 3 })
+      await settle(host)
+      const { epoch } = last(host)
+      assert.ok(await waitFor(() => store.writes === 1), 'the debounced write is at the DB')
+      store.failWrites = Infinity
+      host.send({ type: 'leave' }) // 쓰기가 DB에 가 있는 동안 방이 빈다
+      await settle(host)
+      release()
+      store.gate = null
+      assert.ok(await waitFor(() => warned.some(l => l.includes('giving up'))), 'gives up instead of retrying forever')
+      const writes = store.writes
+      assert.ok(writes <= 5, `at most 5 attempts in total (${writes})`)
+      await sleep(150)
+      assert.equal(store.writes, writes, 'no write after giving up')
+      store.failWrites = 0
+      clear(host)
+      await authJoin(host, null, 'jam')
+      await settle(host)
+      assert.notEqual(last(host).epoch, epoch, 'the empty-room entry was dropped')
+    } finally {
+      console.warn = realWarn
+    }
+  })
+
+  it('…and when the DB comes back, the retry saves the mix and the empty-room entry is dropped (re-review N1)', async () => {
+    const store = fakeStore()
+    const url = await start({ deps: store.deps, limits: { paSaveDebounceMs: 10, paSaveRetryMs: 20 } })
+    const host = await enter(url, 'tok:host')
+    let release!: () => void
+    store.gate = new Promise<void>(r => { release = r })
+    host.send({ type: 'pa-mix-set', op: 1, target: 'master', gain: 3 })
+    await settle(host)
+    const { epoch } = last(host)
+    assert.ok(await waitFor(() => store.writes === 1))
+    store.failWrites = 3 // 진행 중이던 쓰기, 방 비움 쓰기, 첫 다시 쓰기가 실패한다
+    host.send({ type: 'leave' })
+    await settle(host)
+    release()
+    store.gate = null
+    assert.ok(await waitFor(() => store.rows.get('jam')?.master.gain === 3), 'saved by a later retry')
+    const writes = store.writes
+    await sleep(100)
+    assert.equal(store.writes, writes, 'nothing more is written for the empty room')
+    clear(host)
+    await authJoin(host, null, 'jam')
+    await settle(host)
+    assert.notEqual(last(host).epoch, epoch, 'the entry was dropped once saved (the mix is read from the DB again)')
+    assert.deepEqual(last(host).master, { gain: 3 })
+  })
+
+  it('after a failed write, later operations wait for the retry interval instead of writing each time (re-review N2)', async () => {
+    const store = fakeStore()
+    const { url, wss } = await h.startWsServer({ rooms: rooms(), deps: store.deps, limits: { ...LIMITS, paSaveDebounceMs: 100, paSaveMaxWaitMs: 200, paSaveRetryMs: 60_000 } })
+    const host = await enter(url, 'tok:host')
+    store.failWrites = Infinity
+    const t0 = Date.now()
+    let op = 0
+    while (Date.now() - t0 < 1000) {
+      host.send({ type: 'pa-mix-set', op: ++op, target: 'master', gain: (op % 40) / 10 + 0.01 })
+      await sleep(25) // 디바운스보다 촘촘하다: 최대 대기(200 ms)에서 한 번 쓰고 실패한다
+    }
+    await settle(host)
+    assert.ok(op >= 15)
+    assert.equal(store.writes, 1, 'one failed attempt, then nothing until the retry interval')
+    // 손을 떼도 다시 쓰기 간격 전에는 쓰지 않는다
+    await sleep(250)
+    assert.equal(store.writes, 1)
+    // 종료 쓰기는 간격을 기다리지 않는다
+    store.failWrites = 0
+    assert.deepEqual(await wsFlushPaMix(wss, 2000), { rooms: 1, failed: 0, timedOut: false })
+    assert.equal(store.rows.get('jam')?.master.gain, last(host).master.gain)
+  })
+
   it('operations that never pause are still written within the maximum wait (review L2)', async () => {
     const store = fakeStore()
     const url = await start({ deps: store.deps, limits: { paSaveDebounceMs: 150, paSaveMaxWaitMs: 300 } })

@@ -78,8 +78,12 @@ interface RoomPa extends MixValues {
   dirtySince?: number
   /** DB 쓰기가 진행 중이다(dirty는 이미 내려가 있다) — 종료 쓰기가 이것도 기다린다 */
   saving: boolean
-  /** 방이 빈 뒤 쓰기를 시도한 횟수(실패하면 항목을 남기고 다시 쓴다, 상한 EMPTY_SAVE_ATTEMPTS) */
+  /** 방이 빈 뒤 실패한 쓰기 횟수(실패하면 항목을 남기고 다시 쓴다, 상한 EMPTY_SAVE_ATTEMPTS) */
   emptyAttempts: number
+  /** 쓰기가 실패했다: 이때까지는 타이머로 다시 쓰지 않는다(조작이 이어져도 — 실패하는 DB에 조작마다 쓰지 않게). 성공하면 지운다 */
+  retryAt?: number
+  /** 타이머가 세운 쓰기가 줄에서 기다리는 중이다 — 또 세우지 않는다(느리게 실패하는 DB에서 줄이 쌓이지 않게) */
+  saveQueued: boolean
   updatedBy: string | null
   /** unloaded인 동안 만진 것: 다시 읽기에 성공하면 저장 값 위에 이것만 덮는다 */
   touched: Set<string>
@@ -256,10 +260,10 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
   }
 
   /**
-   * 쓰기(줄 안에서). 실패하면 dirty를 남기고 paSaveRetryMs 뒤(또는 다음 조작 때) 다시 쓴다. 합주를 막지 않는다.
-   * "테이블 없음"도 쓰지 못한 것이다: dirty를 남긴다(테이블이 돌아오면 다음 쓰기에서 나간다)
+   * 쓰기 한 번(줄 안에서). 실패하면 dirty를 남기고 다시 쓸 수 있는 때(`retryAt`)를 적는다 — 다시 거는 것은 부른 쪽(`runSave`)이 한다.
+   * "테이블 없음"도 쓰지 못한 것이다: dirty를 남긴다(테이블이 돌아오면 다음 쓰기에서 나간다). 합주를 막지 않는다
    */
-  async function save(roomId: string, room: RoomPa, retry = true): Promise<void> {
+  async function save(roomId: string, room: RoomPa): Promise<void> {
     if (!savable(room)) return
     const since = room.dirtySince
     room.dirty = false
@@ -273,23 +277,63 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
       if (await deps.savePaMix!(roomId, serialize(room), room.updatedBy) === 'no-table') {
         noteNoTable()
         unsaved()
+      } else {
+        room.retryAt = undefined
       }
     } catch (err) {
       unsaved()
+      room.retryAt = Date.now() + limits.paSaveRetryMs
       logFailure(room, `failed to save the mix of room ${roomId.slice(0, 8)}`, err)
-      if (retry && paMixes.get(roomId) === room && !room.saveTimer) scheduleSave(roomId, room, limits.paSaveRetryMs)
     } finally {
       room.saving = false
     }
   }
 
-  /** 쓰기를 건다. delayMs를 주지 않으면 디바운스 — 단 dirty가 된 뒤 paSaveMaxWaitMs를 넘기지 않는다(조작이 쉬지 않고 이어져도 쓴다) */
+  /**
+   * 타이머·방 비움이 세우는 쓰기(줄 안에서): 쓰고, 그 뒤의 일을 **한 곳에서** 정한다.
+   * - 방에 사람이 있다: 쓰지 못한 값이 남았으면 paSaveRetryMs 뒤 다시 쓴다.
+   * - 방이 비었다: 썼으면(또는 쓸 것이 없으면) 항목을 지운다. 실패했으면 항목(값·dirty)을 남기고 다시 쓰되 EMPTY_SAVE_ATTEMPTS번까지 —
+   *   다 실패하면 로그를 남기고 버린다(빈 방 항목이 끝없이 남지 않게). 방이 비기 전에 시작한 쓰기가 빈 뒤에 실패해도 같은 길이다.
+   *   그 사이 누가 들어오면 메모리 값을 그대로 쓴다(옛 DB 값을 읽어 마지막 조작을 잃지 않게, epoch도 그대로).
+   */
+  async function runSave(roomId: string, room: RoomPa): Promise<void> {
+    await save(roomId, room)
+    if (paMixes.get(roomId) !== room) return
+    const unsaved = savable(room)
+    if (registry.roomSize(roomId) > 0) {
+      if (unsaved && !room.saveTimer) scheduleSave(roomId, room, limits.paSaveRetryMs)
+      return
+    }
+    if (unsaved) {
+      if (++room.emptyAttempts < EMPTY_SAVE_ATTEMPTS) return scheduleSave(roomId, room, limits.paSaveRetryMs)
+      console.warn(`[PA] giving up saving the mix of empty room ${roomId.slice(0, 8)} after ${room.emptyAttempts} attempts - the last operations are lost`)
+    }
+    clearRoomTimers(room)
+    paMixes.delete(roomId)
+  }
+
+  /** runSave를 줄에 세운다. 이미 서 있으면 또 세우지 않는다(그 쓰기가 돌 때의 값을 쓴다) */
+  function queueSave(roomId: string, room: RoomPa) {
+    if (room.saveQueued) return
+    room.saveQueued = true
+    void enqueue(room, () => {
+      room.saveQueued = false
+      return runSave(roomId, room)
+    })
+  }
+
+  /**
+   * 쓰기를 건다(있던 타이머는 바꾼다). delayMs를 주지 않으면 디바운스 — 단 dirty가 된 뒤 paSaveMaxWaitMs를 넘기지 않고(조작이 쉬지 않고
+   * 이어져도 쓴다), 쓰기가 실패한 뒤에는 `retryAt` 전으로 당기지 않는다(조작마다 실패하는 쓰기를 보내지 않는다)
+   */
   function scheduleSave(roomId: string, room: RoomPa, delayMs?: number) {
     if (room.saveTimer) clearTimeout(room.saveTimer)
-    const delay = delayMs ?? Math.max(0, Math.min(limits.paSaveDebounceMs, (room.dirtySince ?? Date.now()) + limits.paSaveMaxWaitMs - Date.now()))
+    const now = Date.now()
+    const debounce = Math.max(0, Math.min(limits.paSaveDebounceMs, (room.dirtySince ?? now) + limits.paSaveMaxWaitMs - now))
+    const delay = delayMs ?? Math.max(debounce, (room.retryAt ?? 0) - now)
     room.saveTimer = setTimeout(() => {
       room.saveTimer = undefined
-      void enqueue(room, () => save(roomId, room))
+      queueSave(roomId, room)
     }, delay)
     room.saveTimer.unref?.()
   }
@@ -307,7 +351,7 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
     const idle = Promise.resolve()
     room = {
       epoch: randomBytes(9).toString('base64url'), rev: 1, master: 1, channels: new Map(),
-      phase: 'loading', ready: idle, io: idle, writable: false, dirty: false, saving: false, emptyAttempts: 0, updatedBy: null,
+      phase: 'loading', ready: idle, io: idle, writable: false, dirty: false, saving: false, emptyAttempts: 0, saveQueued: false, updatedBy: null,
       touched: new Set(), touchedMaster: false, resetWhileUnloaded: false, loadRetryMs: limits.paLoadRetryMinMs,
       subscriber: null, by: null, sig: '', lastFailLog: 0,
     }
@@ -434,8 +478,8 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
   }
 
   /**
-   * 방이 비었다(퇴장 정리 7단계): 구독을 지우고, 바뀐 값이 있으면 바로 쓴다. 항목은 쓰기가 끝난 뒤 **그때도 방이 비어 있을 때만**
-   * 지운다 — 그 전에 누가 다시 들어오면 메모리 값을 그대로 쓴다(옛 DB 값을 읽어 마지막 조작을 잃지 않게, epoch도 그대로).
+   * 방이 비었다(퇴장 정리 7단계): 구독을 지우고, 바뀐 값이 있으면 바로 쓴다(`runSave`). 항목은 쓰기가 끝난 뒤 **그때도 방이 비어 있을 때만**
+   * 지운다 — 그 전에 누가 다시 들어오면 메모리 값을 그대로 쓴다.
    */
   function onRoomEmpty(roomId: string) {
     const room = paMixes.get(roomId)
@@ -445,34 +489,7 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
     if (room.saveTimer) clearTimeout(room.saveTimer)
     room.saveTimer = undefined
     room.emptyAttempts = 0
-    void enqueue(room, () => saveThenDrop(roomId, room))
-  }
-
-  /**
-   * 빈 방의 쓰기 → 항목 삭제. **쓰기가 실패하면 항목(값·dirty)을 남기고** paSaveRetryMs 뒤 다시 쓴다(EMPTY_SAVE_ATTEMPTS번까지) —
-   * 그 사이 누가 들어오면 메모리 값을 그대로 쓴다. 방이 다시 찼는데 쓰지 못한 값이 남았으면 다시 쓰기 타이머를 건다.
-   */
-  async function saveThenDrop(roomId: string, room: RoomPa): Promise<void> {
-    await save(roomId, room, false)
-    if (paMixes.get(roomId) !== room) return
-    const again = () => {
-      if (room.saveTimer) return
-      room.saveTimer = setTimeout(() => {
-        room.saveTimer = undefined
-        void enqueue(room, () => saveThenDrop(roomId, room))
-      }, limits.paSaveRetryMs)
-      room.saveTimer.unref?.()
-    }
-    if (registry.roomSize(roomId) > 0) {
-      if (savable(room)) again()
-      return
-    }
-    if (savable(room)) {
-      if (++room.emptyAttempts < EMPTY_SAVE_ATTEMPTS) return again()
-      console.warn(`[PA] giving up saving the mix of empty room ${roomId.slice(0, 8)} after ${room.emptyAttempts} attempts - the last operations are lost`)
-    }
-    clearRoomTimers(room)
-    paMixes.delete(roomId)
+    queueSave(roomId, room)
   }
 
   // ---------- 핸들러 본체 ----------
@@ -671,7 +688,7 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
       if (room.saveTimer) clearTimeout(room.saveTimer)
       room.saveTimer = undefined
       pending.push(enqueue(room, async () => {
-        await save(roomId, room, false)
+        await save(roomId, room)
         if (room.dirty) failed++
       }))
     }
