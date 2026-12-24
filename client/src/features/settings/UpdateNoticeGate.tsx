@@ -2,10 +2,12 @@
 // 웹 관람자는 아무것도 받지 않는다(첫 화면 JS 예산, e2e/bundle-budget). 배너의 스타일(CSS Modules)도 그 청크와 같이 온다.
 import { lazy, Suspense } from 'react'
 import { isUpdaterAvailable } from '../../native/updaterGate'
+import { PieceBoundary } from '../../shared/lib/PieceBoundary'
 
 /**
  * 배너는 조용한 기능이다 — 묶음을 불러오지 못하면(설치본 손상, 오래된 청크 해시, 플러그인 모듈 평가 예외) 아무것도 그리지 않는다.
  * React.lazy 거절은 렌더 중 에러가 되어 루트까지 내려가 앱 전체가 흰 화면이 되므로 여기서 받아 낸다(#266 리뷰 M-1).
+ * 받은 배너가 그리다가 던져도 같다 — 앱 틀 경계(frame)까지 올라가 연주 중인 창 전체를 안내로 바꾸지 않고 배너만 사라진다(#343 재리뷰 L-b).
  */
 const LazyUpdateNotice = lazy(() =>
   import('./UpdateNotice').then(
@@ -21,8 +23,10 @@ const LazyUpdateNotice = lazy(() =>
 export function UpdateNotice() {
   if (!isUpdaterAvailable()) return null
   return (
-    <Suspense fallback={null}>
-      <LazyUpdateNotice />
-    </Suspense>
+    <PieceBoundary name="UpdateNotice" fallback={() => null}>
+      <Suspense fallback={null}>
+        <LazyUpdateNotice />
+      </Suspense>
+    </PieceBoundary>
   )
 }

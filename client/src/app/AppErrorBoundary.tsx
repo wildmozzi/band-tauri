@@ -4,6 +4,7 @@
  *   합주실 세션·미니 플레이어는 라우트 밖이라 남는다.
  * - frame: 전역 Provider(RoomProvider 등) 안쪽, 앱 틀 바깥(App). 머리글·미니 플레이어 같은 라우트 밖 겹이 멈췄을 때 — 틀 없이 창 전체에
  *   안내하지만 Provider는 남는다: 합주 세션(엔진)·메모리 녹음이 살아 있고, 다시 시도·홈으로가 같은 세션으로 돌아온다(#343 리뷰 H-1).
+ *   방에 들어가 있으면 안내 아래에 음소거·나가기를 둔다(extra — features/room의 SessionRescue): 오류가 거듭돼도 앱을 닫지 않고 소리를 끊을 수 있다.
  * - app: 앱 맨 바깥(App). 전역 Provider까지 멈췄을 때의 마지막 경계 — 틀 없이 창 전체에 안내.
  * 지연 화면을 받지 못한 것(shared/lib/preloadable의 ModuleLoadError)은 그 경계가 "불러오지 못했습니다"로 따로 안내한다 —
  * 여기 오는 것은 받은 코드가 그리다가 낸 오류다. 다시 시도는 하위 트리를 새로 그리고, 홈으로는 첫 화면으로 간다.
@@ -21,6 +22,8 @@ interface Props {
   variant: 'screen' | 'frame' | 'app'
   /** 바뀌면 오류를 지우고 새로 그린다(screen: 지금 경로 — 홈에서 홈으로를 누르면 경로가 그대로라 직접 다시 그린다) */
   resetKey?: string
+  /** 안내 아래에 더 놓을 것(frame: 합주 세션의 음소거·나가기 — Provider 안쪽이라 세션 훅을 쓸 수 있다) */
+  extra?: ReactNode
   children: ReactNode
 }
 
@@ -71,6 +74,7 @@ export class AppErrorBoundary extends Component<Props, State> {
             </Link>
           )}
         </div>
+        {this.props.extra}
       </section>
     )
   }
