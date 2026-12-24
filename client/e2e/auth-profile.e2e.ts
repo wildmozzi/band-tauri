@@ -17,7 +17,7 @@ const PHONE = { width: 390, height: 780 }
 const SIZES = { pc: PC, phone: PHONE }
 const PHONES = [[390, 780], [360, 640], [320, 568]] as const
 const THEMES = ['dark', 'light'] as const
-const SHOT = { maxDiffPixels: 0 } as const // 임시: linux 기준 이미지 다시 찍기용 — 다음 커밋에서 되돌린다
+const SHOT = { maxDiffPixelRatio: 0.001 } as const
 
 const signUpForm = (page: Page) => page.getByRole('form', { name: '회원가입' })
 const tab = (page: Page, name: string) => page.getByRole('tab', { name, exact: true })
