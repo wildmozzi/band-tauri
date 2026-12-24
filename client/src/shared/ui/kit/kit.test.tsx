@@ -758,6 +758,61 @@ describe('Popover', () => {
     }
   })
 
+  it('내용 크기 변화(ResizeObserver)는 콜백 안에서 재지 않고 다음 프레임에 잰다, 닫으면 예약한 프레임을 취소한다(P2-36 ①)', () => {
+    // 콜백 안에서 밀거나 뒤집으면 넘침이 바뀌어 WebKit이 "ResizeObserver loop" 오류를 낸다
+    const frames = new Map<number, () => void>()
+    let frameId = 0
+    const callbacks: (() => void)[] = []
+    vi.stubGlobal('requestAnimationFrame', (run: () => void) => (frames.set(++frameId, run), frameId))
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => void frames.delete(id))
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly run: () => void) {}
+        observe() {
+          callbacks.push(this.run)
+        }
+        disconnect() {}
+      },
+    )
+    const measured: Element[] = []
+    const rect = Element.prototype.getBoundingClientRect
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      measured.push(this)
+      return rect.call(this)
+    })
+    try {
+      const view = (isOpen: boolean) => (
+        <Popover open={isOpen} onOpenChange={() => {}} label="참여 요청" trigger={(p) => <UiButton {...p}>요청 1</UiButton>}>
+          <button>받기</button>
+        </Popover>
+      )
+      const { rerender } = render(view(true))
+      const panel = dialog()!
+      const panelMeasures = () => measured.filter((el) => el === panel).length
+      // 열 때는 바로 잰다(첫 그리기에 자리가 맞다)
+      expect(panelMeasures()).toBe(1)
+      expect(callbacks).toHaveLength(1)
+      act(() => callbacks[0]())
+      expect(panelMeasures(), '콜백 안에서는 재지 않는다').toBe(1)
+      expect(frames.size).toBe(1)
+      act(() => {
+        const due = [...frames.values()]
+        frames.clear()
+        due.forEach((run) => run())
+      })
+      expect(panelMeasures(), '다음 프레임에 잰다').toBe(2)
+      // 프레임을 예약한 채 닫으면 취소된다
+      act(() => callbacks[0]())
+      expect(frames.size).toBe(1)
+      rerender(view(false))
+      expect(frames.size).toBe(0)
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('여는 버튼의 mousedown은 열린 동안만 막는다(포커스를 팝업에 둔다)', () => {
     render(<Harness />)
     const press = (el: Element) => {
