@@ -31,6 +31,12 @@ export function ProfileInfo({ email, form }: { email: string | undefined; form: 
             {name}
           </h2>
           <p className={styles.email}>{email}</p>
+          {/* 고른 사진 파일이 맞지 않는 이유 — 사진 옆에(알림 줄이 아니라) */}
+          {form.photoError && (
+            <p className={styles.photoError} role="alert">
+              {form.photoError}
+            </p>
+          )}
         </div>
       </Panel>
 

@@ -1,6 +1,6 @@
-import type { FormEvent, KeyboardEvent } from 'react'
+import { useRef, type FormEvent, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { FormField, FormGroup, Icon, Panel, TextArea, TextInput, UiButton, uiButtonClass, uiText } from '../../../shared/ui/kit'
+import { FormField, FormGroup, Icon, Panel, TextArea, TextInput, UiButton, uiButtonClass, uiText, useFocusInvalid } from '../../../shared/ui/kit'
 import { cx } from '../../../shared/ui/cx'
 import { POST_INSTRUMENTS } from '../postLogic'
 import type { PostFormState } from '../usePostForm'
@@ -23,10 +23,12 @@ export interface PostFormViewProps {
 /**
  * 게시물 작성·수정 폼의 모양: 제목 · 악기 · 내용 · 태그 · 이미지 · 취소/제출.
  * 그리기만 한다 — 입력 상태·검사·이미지 올리기는 usePostForm, 저장은 CreatePost·EditPost.
- * 제목·내용은 필수(브라우저 검사 + 공백뿐이면 usePostForm.validate가 알린다).
+ * 제목·내용은 필수(브라우저 검사 + 공백뿐이면 usePostForm.validate가 그 칸 아래에 이유를 보이고 그 칸으로 포커스를 옮긴다).
  */
 export function PostFormView({ form, heading, back, onCancel, onSubmit, submitLabel, submittingLabel, splitImageSections = false }: PostFormViewProps) {
   const { submitting, uploadProgress } = form
+  const formRef = useRef<HTMLFormElement>(null)
+  useFocusInvalid(formRef, form.invalidAttempts)
 
   // Enter는 태그만 더한다 — 이 칸에서 폼 전체가 제출되지 않게 막는다. 한글을 조합하는 중의 Enter는 조합을 끝내는 것이라 더하지 않는다
   const addTagOnEnter = (e: KeyboardEvent) => {
@@ -45,8 +47,8 @@ export function PostFormView({ form, heading, back, onCancel, onSubmit, submitLa
       <Panel className={styles.panel}>
         <h1 className={styles.title}>{heading}</h1>
 
-        <form className={styles.form} onSubmit={onSubmit}>
-          <FormField label="제목 (필수)">
+        <form ref={formRef} className={styles.form} onSubmit={onSubmit}>
+          <FormField label="제목 (필수)" error={form.titleError}>
             {(control) => (
               <TextInput touch {...control} required value={form.title} onChange={(e) => form.setTitle(e.target.value)} placeholder="게시물 제목을 입력하세요" />
             )}
@@ -68,7 +70,7 @@ export function PostFormView({ form, heading, back, onCancel, onSubmit, submitLa
             </div>
           </FormGroup>
 
-          <FormField label="내용 (필수)">
+          <FormField label="내용 (필수)" error={form.contentError}>
             {(control) => (
               <TextArea
                 touch

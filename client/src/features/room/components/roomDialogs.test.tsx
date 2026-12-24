@@ -201,10 +201,30 @@ describe('RoomSettingsModal', () => {
       editPasswordMode: 'keep', setEditPasswordMode: vi.fn(),
       editPassword: '', setEditPassword: vi.fn(),
       settingsSaving: false,
+      invalidAttempts: 0, titleError: null, passwordError: null,
       handleSaveRoomSettings: vi.fn(),
       ...over,
     }) as unknown as RoomSettingsForm
   const settings = (form: RoomSettingsForm, room: DetailRoom = ROOM) => render(<RoomSettingsModal room={room} form={form} />)
+
+  it('입력 검사에 걸린 이유는 그 칸 아래에 보이고 그 칸과 이어진다 — 첫 잘못된 칸으로 포커스가 간다', () => {
+    Element.prototype.scrollIntoView = vi.fn()
+    const room = { ...ROOM, has_password: false }
+    const view = settings(makeForm({ editPasswordMode: 'set', editPassword: '1' }), room)
+    expect(screen.queryByRole('alert')).toBeNull()
+    view.rerender(<RoomSettingsModal room={room} form={makeForm({ editPasswordMode: 'set', editPassword: '1', invalidAttempts: 1, passwordError: '비밀번호는 6자 이상이어야 합니다.' })} />)
+    const password = screen.getByLabelText('새 비밀번호')
+    expect(screen.getByRole('alert').textContent).toBe('비밀번호는 6자 이상이어야 합니다.')
+    expect(password.getAttribute('aria-invalid')).toBe('true')
+    expect(password.getAttribute('aria-describedby')).toBe(screen.getByRole('alert').id)
+    expect(document.activeElement).toBe(password)
+
+    view.rerender(<RoomSettingsModal room={room} form={makeForm({ fields: makeFields({ title: '' }), invalidAttempts: 2, titleError: '방 제목을 입력하세요.' })} />)
+    const title = screen.getByLabelText('방 제목 (필수)')
+    expect(screen.getByRole('alert').textContent).toBe('방 제목을 입력하세요.')
+    expect(title.getAttribute('aria-invalid')).toBe('true')
+    expect(document.activeElement).toBe(title)
+  })
 
   it('제목·설명·장르·인원을 고치면 그 값을 넘긴다', () => {
     const form = makeForm()

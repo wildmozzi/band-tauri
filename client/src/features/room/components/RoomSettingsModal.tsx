@@ -1,12 +1,16 @@
+import { useId, useRef } from 'react'
 import { RoomFields, VisibilityField } from '../../rooms/form'
-import { Dialog, FormGroup, Select, TextInput, UiButton } from '../../../shared/ui/kit'
+import { Dialog, FormGroup, Select, TextInput, UiButton, useFocusInvalid } from '../../../shared/ui/kit'
 import type { DetailRoom } from '../roomDetailModel'
 import type { PasswordMode, RoomSettingsForm } from '../hooks/useRoomSettingsForm'
 import styles from './RoomSettingsModal.module.css'
 
 /** 방 설정 대화상자 (방장용): 제목·설명·장르·인원·태그·악기 구성·참여 방식·공개 여부·비밀번호. 입력 상태와 저장은 useRoomSettingsForm */
 export function RoomSettingsModal({ room, form }: { room: DetailRoom; form: RoomSettingsForm }) {
-  const { editIsPrivate, editPasswordMode, settingsSaving } = form
+  const { editIsPrivate, editPasswordMode, settingsSaving, passwordError } = form
+  const fieldsRef = useRef<HTMLDivElement>(null)
+  useFocusInvalid(fieldsRef, form.invalidAttempts)
+  const passwordErrorId = useId()
   const passwordModes: { value: PasswordMode; label: string }[] = [
     { value: 'keep', label: '그대로' },
     { value: 'set', label: room.has_password ? '변경' : '설정' },
@@ -29,7 +33,7 @@ export function RoomSettingsModal({ room, form }: { room: DetailRoom; form: Room
         </>
       }
     >
-      <RoomFields fields={form.fields}>
+      <RoomFields fields={form.fields} titleError={form.titleError} rootRef={fieldsRef}>
         {/* 공개 여부·비밀번호는 서버가 그 값을 내려 줄 때만(마이그레이션 008 이후) */}
         {room.is_private !== undefined && <VisibilityField isPrivate={editIsPrivate} onChange={form.setEditIsPrivate} />}
 
@@ -47,9 +51,16 @@ export function RoomSettingsModal({ room, form }: { room: DetailRoom; form: Room
                   value={form.editPassword}
                   onChange={(e) => form.setEditPassword(e.target.value)}
                   maxLength={64}
+                  aria-invalid={passwordError ? true : undefined}
+                  aria-describedby={passwordError ? passwordErrorId : undefined}
                 />
               )}
             </div>
+            {editPasswordMode === 'set' && passwordError && (
+              <p id={passwordErrorId} className={styles.error} role="alert">
+                {passwordError}
+              </p>
+            )}
           </FormGroup>
         )}
       </RoomFields>

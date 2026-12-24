@@ -9,9 +9,9 @@ interface PostImagePickerProps {
   splitSections: boolean
 }
 
-/** 이미지 첨부: 파일 고르기(최대 5개, 각 5MB — 검사는 usePostForm), 고른 이미지 미리보기와 빼기 */
+/** 이미지 첨부: 파일 고르기(최대 5개, 각 5MB — 검사는 usePostForm, 받아들이지 않은 이유는 버튼 아래에), 고른 이미지 미리보기와 빼기 */
 export function PostImagePicker({ form, splitSections }: PostImagePickerProps) {
-  const { fileInputRef, existingImages, previewUrls, totalImages } = form
+  const { fileInputRef, existingImages, previewUrls, totalImages, imageError } = form
 
   return (
     <FormGroup label="이미지 첨부" hint={`최대 ${MAX_IMAGES}개, 각 5MB 이하 (JPG, PNG, GIF, WebP)`}>
@@ -32,6 +32,11 @@ export function PostImagePicker({ form, splitSections }: PostImagePickerProps) {
           {totalImages}/{MAX_IMAGES}
         </span>
       </div>
+      {imageError && (
+        <p className={styles.error} role="alert">
+          {imageError}
+        </p>
+      )}
 
       {splitSections && existingImages.length > 0 && (
         <Thumbs caption="기존 이미지" urls={existingImages} alt="기존 이미지" onRemove={form.handleRemoveExistingImage} />

@@ -345,12 +345,13 @@ describe('사진', () => {
     expect(button('사진 변경').getAttribute('aria-busy')).toBe('false')
   })
 
-  it('맞지 않는 형식은 올리지 않고 알린다', () => {
+  it('맞지 않는 형식은 올리지 않고 사진 옆에 이유를 보인다(알림 줄이 아니다)', () => {
     show()
     Object.defineProperty(fileInput(), 'files', { value: [new File(['GIF89a'], 'a.gif', { type: 'image/gif' })] })
     fireEvent.change(fileInput())
     expect(h.upload).not.toHaveBeenCalled()
-    expect(noticeMessages()).toContainEqual(expect.stringContaining('jpg, png, webp'))
+    expect(screen.getByRole('alert').textContent).toContain('jpg, png, webp')
+    expect(noticeMessages()).toEqual([])
   })
 })
 

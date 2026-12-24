@@ -4,3 +4,10 @@
   align-items: center;
   gap: 6px;
 }
+
+/* 새 비밀번호가 맞지 않는 이유 — 입력 칸의 오류 글(kit FormField)과 같은 모양 */
+.error {
+  margin: 0;
+  color: var(--ui-bad);
+  font-size: var(--ui-fs-sm);
+}

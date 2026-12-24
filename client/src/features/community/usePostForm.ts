@@ -15,7 +15,15 @@ interface SubmitOptions {
   failMessage: string
 }
 
-/** CreatePost/EditPost 공용 폼 상태와 이미지 업로드 로직. */
+export const TITLE_REQUIRED = '제목을 입력해주세요.'
+export const CONTENT_REQUIRED = '내용을 입력해주세요.'
+export const TOO_MANY_IMAGES = `이미지는 최대 ${MAX_IMAGES}개까지 첨부할 수 있습니다.`
+
+/**
+ * CreatePost/EditPost 공용 폼 상태와 이미지 업로드 로직.
+ * 입력 검사에 걸린 이유는 그 칸 옆에 보인다(titleError·contentError·imageError) — 화면 아래 알림 줄은 칸과 떨어져 있고 곧 사라진다.
+ * 저장 실패(서버가 거절한 이유)는 어느 칸의 것이 아니라 알림 줄로 간다.
+ */
 export function usePostForm() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [title, setTitle] = useState('')
@@ -28,6 +36,10 @@ export function usePostForm() {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [previewUrls, setPreviewUrls] = useState<string[]>([])
   const [uploadProgress, setUploadProgress] = useState<string>('')
+  /** 입력 검사에 걸린 제출 횟수 — 한 번이라도 걸린 뒤에는 빈 칸의 문구가 고칠 때까지 보인다 */
+  const [invalidAttempts, setInvalidAttempts] = useState(0)
+  /** 마지막으로 고른 이미지가 받아들여지지 않은 이유(다음에 고르거나 이미지를 빼면 지운다) */
+  const [imageError, setImageError] = useState<string | null>(null)
 
   const totalImages = existingImages.length + selectedFiles.length
 
@@ -43,32 +55,31 @@ export function usePostForm() {
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || [])
     const { valid, errors } = validateImageFiles(files)
-    // 잘못된 파일이 여럿이어도 알림 하나로(알림은 한 번에 몇 개만 보인다)
-    if (errors.length === 1) showNotice(errors[0], 'warn')
-    else if (errors.length > 1) showNotice(`${errors.length}개 파일을 첨부하지 못했습니다 — ${errors.join(' · ')}`, 'warn')
+    // 같은 파일을 다시 골라도 change가 오도록
+    if (fileInputRef.current) fileInputRef.current.value = ''
 
     if (totalImages + valid.length > MAX_IMAGES) {
-      showNotice('이미지는 최대 5개까지 첨부할 수 있습니다.', 'warn')
+      setImageError(TOO_MANY_IMAGES)
       return
     }
+    // 잘못된 파일이 여럿이어도 한 줄로
+    setImageError(errors.length === 0 ? null : errors.length === 1 ? errors[0] : `${errors.length}개 파일을 첨부하지 못했습니다 — ${errors.join(' · ')}`)
 
     const newPreviewUrls = valid.map(file => URL.createObjectURL(file))
     setSelectedFiles(prev => [...prev, ...valid])
     setPreviewUrls(prev => [...prev, ...newPreviewUrls])
-
-    if (fileInputRef.current) {
-      fileInputRef.current.value = ''
-    }
   }
 
   const handleRemoveExistingImage = (index: number) => {
     setExistingImages(prev => prev.filter((_, i) => i !== index))
+    setImageError(null)
   }
 
   const handleRemoveNewFile = (index: number) => {
     URL.revokeObjectURL(previewUrls[index])
     setSelectedFiles(prev => prev.filter((_, i) => i !== index))
     setPreviewUrls(prev => prev.filter((_, i) => i !== index))
+    setImageError(null)
   }
 
   const handleAddTag = () => {
@@ -83,10 +94,13 @@ export function usePostForm() {
     setTags(tags.filter(t => t !== tagToRemove))
   }
 
-  /** 제목·내용이 비었으면 알리고 false. */
+  const titleProblem = title.trim() ? null : TITLE_REQUIRED
+  const contentProblem = content.trim() ? null : CONTENT_REQUIRED
+
+  /** 제목·내용이 비었으면(공백뿐이어도) 그 칸에 이유를 보이고 false. */
   const validate = () => {
-    if (!title.trim() || !content.trim()) {
-      showNotice('제목과 내용을 입력해주세요.', 'warn')
+    if (titleProblem || contentProblem) {
+      setInvalidAttempts((n) => n + 1)
       return false
     }
     return true
@@ -130,6 +144,11 @@ export function usePostForm() {
     previewUrls,
     uploadProgress,
     totalImages,
+    invalidAttempts,
+    /** 제출하려 했는데 비어 있을 때의 문구(채우면 사라진다). 제출하기 전에는 없다 */
+    titleError: invalidAttempts > 0 ? titleProblem : null,
+    contentError: invalidAttempts > 0 ? contentProblem : null,
+    imageError,
     loadPost,
     handleFileSelect,
     handleRemoveExistingImage,
