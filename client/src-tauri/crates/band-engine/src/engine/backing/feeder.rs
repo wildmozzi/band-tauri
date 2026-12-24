@@ -49,12 +49,14 @@ const START_EARLY_MS: u64 = 30;
 /// 스레드가 재생 위치보다 이만큼 넘게 뒤처지면 이어서 만들지 않고 건너뛴다(ms). 그보다 작으면 이어 만들어 따라잡는다 —
 /// 건너뛰면 스템마다 pre-roll 240 ms를 다시 디코드해야 해서 작은 지각에는 손해다.
 const RESYNC_BEHIND_MS: u64 = 500;
-/// 한 번에 섞는 입력 프레임 수.
-/// 이어 붙이는(`splice`) 가장 큰 움직임. 이미 채운 블록 — 앞서 채우는 양, 평소 0.1초이고 언더런 뒤에는 0.25초까지
+/// 이어 붙이는(`splice`) 가장 큰 움직임(ms). 이미 채운 블록 — 앞서 채우는 양, 평소 0.1초이고 언더런 뒤에는 0.25초까지
 /// (`LEAD_MAX_MS`) — 은 옛 자리의 소리로 나가므로 그동안은 움직인 만큼 어긋나 들린다. 이보다 크게 움직였으면 채운 것을 버리고
 /// 다시 놓는다(그만큼 조용하지만 바로 제자리다 — PR #359 리뷰 L2). 30 ms = 합주에서 지연으로 받아들이는 한계쯤이고, 시계 뜀·
 /// 한 방향 지연 변화로 생기는 움직임(수 ms ~ 10 ms)은 그 안이다.
 const SPLICE_MAX_MS: i64 = 30;
+/// 트랙 위치의 1 ms(트랙은 늘 48 kHz — `band_dsp::backing`의 `TRACK_RATE`).
+const TRACK_FRAMES_PER_MS: i64 = 48;
+/// 한 번에 섞는 입력 프레임 수.
 const MIX_CHUNK: usize = 1024;
 /// 트랙 켜기/끄기·음량이 바뀔 때의 램프: 이득 1을 5 ms(240프레임)에 지난다.
 const GAIN_STEP: f32 = 1.0 / 240.0;
@@ -329,7 +331,7 @@ impl Run {
         let (Some(m), Some(plan), Some(dur)) = (map, self.plan, self.track.as_ref().map(|t| t.frames)) else { return false };
         // 새 위치가 계획의 시작 앞이거나 곡 끝 뒤면 이어 붙일 소리가 없다
         let Placement::Start { x, joined: true, .. } = plan.place(&m.map, frame, dur) else { return false };
-        if ((x.raw() - self.vs.position().raw()) >> 32).abs() > SPLICE_MAX_MS * 48 {
+        if ((x.raw() - self.vs.position().raw()) >> 32).abs() > SPLICE_MAX_MS * TRACK_FRAMES_PER_MS {
             return false;
         }
         self.render_block();
@@ -698,6 +700,13 @@ mod tests {
             assert!(step <= step_limit(&[0, 1]), "{ms} ms: 이웃 샘플 차 {step}");
             assert!(quiet < 1e-4, "{ms} ms: 다시 놓으면 조용한 조각이 있다({quiet})");
             assert!(after < 0.02, "{ms} ms: 새 자리와 {after}");
+        }
+        // 한도(30 ms)의 양쪽: 28 ms는 이어 붙이고(조용한 조각 없음) 32 ms는 다시 놓는다
+        for (ms, spliced) in [(28.0, true), (-28.0, true), (32.0, false), (-32.0, false)] {
+            let (resyncs, step, quiet, after, _) = jumped(ms, 72_000);
+            assert_eq!(resyncs, 1, "{ms} ms");
+            assert!(step <= step_limit(&[0, 1]) && after < 0.02, "{ms} ms: 이웃 샘플 차 {step}, 새 자리와 {after}");
+            assert_eq!(quiet > 0.05, spliced, "{ms} ms: 가장 조용한 조각 {quiet}");
         }
     }
 

@@ -166,7 +166,7 @@ struct Run {
     seen: u32,
     /// 뜀을 가리킨 표본 가운데 왕복이 가장 짧은 것.
     best: Sample,
-    /// 후보의 표본들(뜀을 가리키지 않은 것 포함) 가운데 최소 왕복.
+    /// 후보가 시작될 때의 `local`(근처 4초의 최소 왕복)과 후보의 표본들(뜀을 가리키지 않은 것 포함) 가운데 최소 왕복.
     rtt_min: f64,
 }
 
@@ -234,8 +234,8 @@ impl ClockSync {
 
     /// Ping/Pong 표본 하나. `t0_us`/`t3_us` = 내 시계의 Ping 송신·Pong 수신, `remote_us` = 상대 시계.
     ///
-    /// 비용: 거르기·뜀 세기가 표본마다 직선을 한 번 맞춘다(점 17개, 가중치 17 × 17). 릴리스 측정으로 표본 하나 0.6 µs(거르기 전 0.01 µs),
-    /// `estimate` 0.46 µs(전 0.23 µs — 점이 두 배). 엔진은 이 둘을 `Peer.clock` 락 안에서 부른다: 수신 스레드가 초당 최대 8번
+    /// 비용: 거르기·뜀 세기가 표본마다 직선을 한 번 맞춘다(점 17개, 가중치 17 × 17). 릴리스 측정으로 표본 하나 0.62 µs(거르기 전 0.01 µs),
+    /// `estimate` 0.48 µs(전 0.23 µs — 점이 두 배). 엔진은 이 둘을 `Peer.clock` 락 안에서 부른다: 수신 스레드가 초당 최대 8번
     /// 0.6 µs씩 쥐고, 워커가 기다릴 수 있는 가장 긴 시간이 그 0.6 µs다(PR #328 리뷰 L3). 할당은 없다.
     pub fn on_sample(&mut self, t0_us: f64, t3_us: f64, remote_us: f64) {
         let rtt = t3_us - t0_us;
@@ -324,7 +324,8 @@ impl ClockSync {
         let clean = mode == Mode::Clean;
         // 한 방향 지연이 준 뒤의 표본은 창에 넣지 않으므로 `local`은 옛(긴) 왕복이고, 새 표본은 모두 그보다 짧아 큐잉 몫이 0으로
         // 재진다. 그러면 새 표본들끼리의 큐잉 차가 "서로 맞지 않는다"로 읽혀 처음부터 다시 센다(리뷰 M2 — 큐잉 1 ms에서 −10 ms를
-        // 잡는 데 최대 4.2초). 후보의 표본들 가운데 최소 왕복과도 견준다. 시계 뜀(왕복이 그대로)에서는 전과 같다.
+        // 잡는 데 최대 4.2초). 후보의 표본들 가운데 최소 왕복과도 견준다. `Run::rtt_min`은 `local`에서 시작해 내려가기만 하므로
+        // 시계 뜀(왕복이 그대로 — 표본의 왕복이 `local` 아래로 거의 내려가지 않는다)에서는 전과 같다.
         let own_window = own;
         let own = match &self.run {
             Some(r) if r.mode != Mode::Rough => own.max((s.rtt_us - r.rtt_min) * 0.5),
@@ -348,11 +349,13 @@ impl ClockSync {
             true => lo <= r.hi && hi >= r.lo,
             false => hit && (off > 0.0) == r.above && (s.offset_us - r.best.offset_us).abs() <= GATE_MARGIN_US + (s.rtt_us - r.best.rtt_us).abs() * 0.5,
         };
-        let fresh = |seen: u32| Run { mode, line, lo, hi, above: off > 0.0, hits: 1, seen, best: *s, rtt_min: s.rtt_us };
+        let fresh = |seen: u32| Run { mode, line, lo, hi, above: off > 0.0, hits: 1, seen, best: *s, rtt_min: s.rtt_us.min(local) };
         self.run = match self.run.take() {
             Some(mut r) if agrees(&r) => {
                 if s.rtt_us < r.rtt_min {
-                    // 앞 표본들의 큐잉 몫을 그만큼 작게 봤다: 모아 둔 구간을 넓힌다
+                    // 앞 표본들의 큐잉 몫을 그만큼 작게 봤다: 모아 둔 구간을 넓힌다. `rtt_min`이 `local`에서 시작하므로 넓히는 양은
+                    // 새 최소가 `local`보다 내려간 만큼뿐이다 — 그 위는 표본마다 제 큐잉 몫(`own`)에 이미 들어 있다(재리뷰 L2:
+                    // 첫 표본의 왕복에서 시작했을 때는 같은 양을 두 번 봐줬다)
                     let d = (r.rtt_min - s.rtt_us) * 0.5;
                     (r.lo, r.hi, r.rtt_min) = (r.lo - d, r.hi + d, s.rtt_us);
                 }
@@ -632,9 +635,15 @@ mod tests {
     /// `arrivals`에 한 방향(가는 쪽)에만 더해지는 지연 `extra(보낸 시각 µs) → µs`를 얹는다. 참값은 시계만이다(한 방향 지연은 추정을
     /// 그 절반만큼 치우치게 하지만 시계가 바뀐 것은 아니다).
     fn arrivals_on(seed: u64, queue_mean: f64, every_us: f64, loss: f64, jump: Option<(f64, f64)>, secs: f64, extra: impl Fn(f64) -> f64) -> (Vec<(f64, f64, f64)>, impl Fn(f64) -> f64) {
+        arrivals_with(seed, queue_mean, every_us, loss, jump.as_slice(), secs, extra)
+    }
+
+    /// `arrivals_on`에 시계 뜀을 여러 번(`jumps` = (시각 µs, 뛴 양 µs)들 — 양은 쌓인다).
+    fn arrivals_with(seed: u64, queue_mean: f64, every_us: f64, loss: f64, jumps: &[(f64, f64)], secs: f64, extra: impl Fn(f64) -> f64) -> (Vec<(f64, f64, f64)>, impl Fn(f64) -> f64) {
+        let jumps = jumps.to_vec();
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ seed.wrapping_mul(0x2545_F491_4F6C_DD1D));
         let ppm = if seed.is_multiple_of(2) { 200.0 } else { -200.0 };
-        let truth = move |t: f64| t * ppm * 1e-6 + 5e6 + jump.map_or(0.0, |(at, j)| if t >= at { j } else { 0.0 });
+        let truth = move |t: f64| t * ppm * 1e-6 + 5e6 + jumps.iter().filter(|(at, _)| t >= *at).map(|j| j.1).sum::<f64>();
         let mut v = Vec::new();
         let mut t = 1e6;
         while t < secs * 1e6 {
@@ -810,6 +819,49 @@ mod tests {
                 c.on_sample(t0, t3, r);
             }
             assert_eq!(c.restarts, 0, "톱니 씨앗 {seed}");
+        }
+    }
+
+    /// PR #359 재리뷰 M1: 고른 회선의 규칙을 쉬는 동안(다시 시작 뒤 60초)에도 큰 뜀은 거친 회선의 규칙(develop의 것)으로 잡는다 —
+    /// 쉬는 것이 뜀 감지를 잠그지 않는다. +2 ms 뜀으로 다시 시작한 15초 뒤(쉼 한가운데)의 ±10 ms 뜀을 한 번, 큐잉 0.3 ms에서
+    /// 1.5초 · 1 ms에서 4초 안에 잡는다(리뷰어 300씨앗: 평균 1.03 · 1.04초, 최대 1.12 · 3.24초. 쉬지 않을 때는 0.76초). 다시 시작
+    /// 4초 뒤(점 8개 전 — `Early`)의 +10 ms도 같다. 쉬는 동안 **develop으로 돌아가는** 범위는 시계 뜀 약 6 ms 아래 · 한 방향 지연
+    /// 감소 10 ms 아래다(큐잉 1 ms에서 +5 ms 6/300, +6 ms 210/300, 한 방향 −10 ms 74/300 — develop과 같은 값).
+    #[test]
+    fn a_big_jump_is_still_caught_while_the_clean_rule_backs_off() {
+        // (큐잉 평균 µs, 두 번째 뜀까지 초, 그 뒤 다시 시작까지 한도 초)
+        for (queue, gap, within) in [(300.0, 15.0, 1.5), (1_000.0, 15.0, 4.0), (300.0, 4.0, 1.5), (1_000.0, 4.0, 4.0)] {
+            for second in [10_000.0, -10_000.0] {
+                for seed in 1..=40 {
+                    let (first_at, at) = (30e6, 30e6 + gap * 1e6);
+                    let (v, truth) = arrivals_with(seed, queue, 125_000.0, 0.0, &[(first_at, 2_000.0), (at, second)], 30.0 + gap + 20.0, |_| 0.0);
+                    let mut c = ClockSync::new();
+                    let (mut before, mut first, mut worst) = (0, None, 0.0f64);
+                    for (t0, t3, r) in v {
+                        c.on_sample(t0, t3, r);
+                        if t3 < at {
+                            before = c.restarts;
+                        } else if c.restarts > before && first.is_none() {
+                            first = Some((t3 - at) / 1e6);
+                        }
+                        if t3 >= at + 8e6 {
+                            worst = worst.max((c.estimate(t3).unwrap().offset_us - truth(t3)).abs());
+                        }
+                    }
+                    assert_eq!(before, 1, "큐잉 {queue} 씨앗 {seed}: 첫 뜀(+2 ms)은 고른 회선의 규칙으로 한 번 잡는다");
+                    assert!(c.restarts == 2 && first.is_some_and(|f| f <= within), "큐잉 {queue} {gap}초 뒤 {second} 씨앗 {seed}: {first:?}초, 모두 {}회", c.restarts);
+                    assert!(worst < 1_500.0, "큐잉 {queue} {gap}초 뒤 {second} 씨앗 {seed}: 8초 뒤 최악 {worst:.0} µs");
+                }
+            }
+        }
+        // 쉬는 동안의 작은 뜀(+3 ms)은 다시 시작으로 잡지 않는다(develop과 같다) — 쉼이 실제로 걸려 있다는 표시
+        for seed in 1..=40 {
+            let (v, _) = arrivals_with(seed, 300.0, 125_000.0, 0.0, &[(30e6, 2_000.0), (45e6, 3_000.0)], 60.0, |_| 0.0);
+            let mut c = ClockSync::new();
+            for (t0, t3, r) in v {
+                c.on_sample(t0, t3, r);
+            }
+            assert_eq!(c.restarts, 1, "씨앗 {seed}");
         }
     }
 
