@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { PaView } from '../../../../native/paView'
-import { EMPTY_PA } from '../../../../native/paView'
+import { EMPTY_PA, PA_RATE_LIMITED_NOTICE } from '../../../../native/paView'
 import { RoomRuntimeContext, useRoomPa, type RoomActions } from '../../state/roomHooks'
 import { RoomSessionStore, initialRoomState } from '../../state/roomSessionStore'
 
@@ -12,7 +12,7 @@ vi.mock('./performerUiLoader', () => ({ MyStrip: () => <div role="group" aria-la
 vi.mock('../../../settings', () => ({ EchoConsent: () => null, EchoMeasureDialog: () => null }))
 
 import { MixerHead, MixerStrips } from './Mixer'
-import { PaBar, PaClosedNotice, PaStrips } from './PaMixer'
+import { PaBar, PaAwayNotice, PaStrips } from './PaMixer'
 import { PA_DISCONNECTED_TEXT, PA_MISMATCH_NOTICE_MS, PA_MISSING_TEXT, PA_OTHER_TEXT, mixerPanelId, type MixerTab } from './paMixerModel'
 import { useMixerTab } from './usePaMixer'
 
@@ -41,7 +41,7 @@ function Mixer({ initial }: { initial?: MixerTab }) {
   return (
     <>
       <MixerHead tabs={mixer.canControl ? { tab: mixer.tab, onTab: mixer.setTab, listening } : null}>{null}</MixerHead>
-      {mixer.tab === 'pa' ? <PaBar /> : <PaClosedNotice />}
+      {mixer.tab === 'pa' ? <PaBar /> : <PaAwayNotice />}
       {mixer.tab === 'pa' ? <PaStrips id={mixerPanelId('pa')} /> : <MixerStrips isHost={false} id={mixer.canControl ? mixerPanelId('monitor') : undefined} />}
     </>
   )
@@ -82,25 +82,26 @@ describe('탭', () => {
     expect(screen.queryByRole('tab')).toBeNull()
     expect(container.textContent).not.toContain('관객 PA')
     expect(screen.getByRole('group', { name: '믹서' }).id).toBe('')
-    expect(screen.queryByRole('group', { name: '관객 PA 믹서' })).toBeNull()
+    expect(screen.queryByRole('tabpanel')).toBeNull()
   })
 
   it('권한이 있으면 탭 둘 — 처음은 내 모니터이고, 관객 PA를 고르면 설명과 믹서가 바뀐다', () => {
     renderMixer()
-    expect(screen.queryByRole('heading', { level: 2 })).toBeNull()
+    // 탭이 제목 자리를 차지해도 믹서 영역의 제목은 남는다(보이지 않는 제목)
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('믹서')
     expect(screen.getAllByRole('tab').map((t) => [t.textContent, t.getAttribute('aria-selected')])).toEqual([['내 모니터', 'true'], ['관객 PA', 'false']])
     expect(screen.getByText('내 귀에만 들리는 소리')).toBeTruthy()
-    expect(screen.getByRole('tab', { name: '내 모니터' }).getAttribute('aria-controls')).toBe(screen.getByRole('group', { name: '믹서' }).id)
+    expect(screen.getByRole('tab', { name: '내 모니터' }).getAttribute('aria-controls')).toBe(screen.getByRole('tabpanel', { name: '내 모니터' }).id)
 
     fireEvent.click(screen.getByRole('tab', { name: '관객 PA' }))
     expect(screen.getByText('관람자에게 들리는 소리')).toBeTruthy()
-    expect(screen.queryByRole('group', { name: '믹서' })).toBeNull()
-    expect(screen.getByRole('tab', { name: '관객 PA' }).getAttribute('aria-controls')).toBe(screen.getByRole('group', { name: '관객 PA 믹서' }).id)
+    expect(screen.queryByRole('tabpanel', { name: '내 모니터' })).toBeNull()
+    expect(screen.getByRole('tab', { name: '관객 PA' }).getAttribute('aria-controls')).toBe(screen.getByRole('tabpanel', { name: '관객 PA' }).id)
   })
 
   it('권한을 잃으면 탭이 사라지고 내 모니터로 돌아간다 — 다시 얻어도 관객 PA가 저절로 열리지 않는다', () => {
     renderMixer('pa')
-    expect(screen.getByRole('group', { name: '관객 PA 믹서' })).toBeTruthy()
+    expect(screen.getByRole('tabpanel', { name: '관객 PA' })).toBeTruthy()
     act(() => store.update({ pa: { ...EMPTY_PA, notice: '관객 PA 조절 권한이 없어져 관객 PA 탭을 닫았습니다.' } }))
     expect(screen.queryByRole('tab')).toBeNull()
     expect(screen.getByRole('group', { name: '믹서' })).toBeTruthy()
@@ -115,7 +116,7 @@ describe('탭', () => {
 describe('채널과 조작', () => {
   it('현재 연주자(나 포함)마다 채널 하나 + 빈자리 + 방송 전체 — 값은 pa 슬라이스 그대로', () => {
     renderMixer('pa')
-    const groups = within(screen.getByRole('group', { name: '관객 PA 믹서' })).getAllByRole('group').map((g) => g.getAttribute('aria-label'))
+    const groups = within(screen.getByRole('tabpanel', { name: '관객 PA' })).getAllByRole('group').map((g) => g.getAttribute('aria-label'))
     expect(groups).toEqual(['지호 관객 PA 채널', '도윤 관객 PA 채널', '서연 관객 PA 채널', '빈자리', '빈자리', '빈자리', '방송 전체 채널'])
     expect(slider('도윤 관객 음량').getAttribute('aria-valuetext')).toBe('−6 dB')
     expect(within(screen.getByRole('group', { name: '지호 관객 PA 채널' })).getByText('내 입력')).toBeTruthy()
@@ -177,6 +178,43 @@ describe('채널과 조작', () => {
     expect(slider('도윤 관객 음량').value).toBe('0.8')
     fireEvent.pointerUp(window)
     expect(slider('도윤 관객 음량').value).toBe('0.2')
+  })
+
+  it('누르기만 하고 아직 움직이지 않은 동안에도 밖에서 온 값으로 덮지 않는다(리뷰 L2)', () => {
+    renderMixer('pa')
+    fireEvent.pointerDown(slider('도윤 관객 음량'))
+    fireEvent.pointerDown(slider('도윤 관객 패닝'))
+    setPa({ channels: { me: ch(), doyun: ch(0.2, false, -1), seoyeon: ch(1, true) } })
+    expect(slider('도윤 관객 음량').value).toBe('0.5')
+    expect(slider('도윤 관객 패닝').value).toBe('0')
+    fireEvent.pointerUp(window)
+    expect(slider('도윤 관객 음량').value).toBe('0.2')
+    expect(slider('도윤 관객 패닝').value).toBe('-1')
+  })
+
+  it('1보다 큰 값이 와 있으면 그 값까지 범위를 넓혀 손잡이와 글자가 맞는다 — 평소 범위는 0~1(줄이기만)(리뷰 L1)', () => {
+    setPa({ master: 2, channels: { me: ch(), doyun: ch(2), seoyeon: ch(1, true) } })
+    renderMixer('pa')
+    expect(slider('지호 관객 음량').max).toBe('1')
+    const loud = slider('도윤 관객 음량')
+    expect([loud.max, loud.value, loud.getAttribute('aria-valuetext')]).toEqual(['2', '2', '+6 dB'])
+    expect([slider('방송 전체 음량').max, slider('방송 전체 음량').value]).toEqual(['2', '2'])
+    // 살짝 내리면 그만큼만 내려가고(0 dB 아래로 떨어지지 않는다), 값이 1 아래로 오면 범위도 돌아온다
+    fireEvent.change(loud, { target: { value: '1.9' } })
+    expect(pa.set).toHaveBeenCalledWith('doyun', { gain: 1.9 })
+    setPa({ channels: { me: ch(), doyun: ch(0.9), seoyeon: ch(1, true) } })
+    expect(slider('도윤 관객 음량').max).toBe('1')
+  })
+
+  it('채널 레벨 막대는 연주 중에만 그린다 — 관람 중에는 연주자별 레벨을 모른다(방송 레벨만)(리뷰 L3)', () => {
+    const { unmount } = renderMixer('pa')
+    expect(screen.getByRole('meter', { name: '도윤 관객 레벨' })).toBeTruthy()
+    unmount()
+    store.update({ perform: initialRoomState().perform })
+    renderMixer('pa')
+    expect(screen.queryByRole('meter', { name: /관객 레벨$/ })).toBeNull()
+    expect(screen.getByRole('meter', { name: '방송 레벨' })).toBeTruthy()
+    expect(slider('도윤 관객 음량').disabled).toBe(false)
   })
 
   it('기본값으로: 한 번 확인한 뒤에만 reset을 부른다', () => {
@@ -305,11 +343,32 @@ describe('방송 담당 표시와 안내', () => {
     // 받기 시작하면 바로 사라지고, 잠깐 비었다 돌아오면 다시 5초를 센다
     setPa({ broadcaster: 'doyun' })
     expect(screen.queryByRole('status')).toBeNull()
+    // 한 번 알린 뒤에도 다시 비면 그 즉시가 아니라 5초를 채워야 뜬다(리뷰 M1 — 방송 담당이 A → 없음 → B로 바뀌는 순간)
     setPa({ broadcaster: null })
+    expect(screen.queryByRole('status')).toBeNull()
     act(() => void vi.advanceTimersByTime(PA_MISMATCH_NOTICE_MS - 1))
+    expect(screen.queryByRole('status')).toBeNull()
     setPa({ broadcaster: 'doyun' })
     act(() => void vi.advanceTimersByTime(PA_MISMATCH_NOTICE_MS))
     expect(screen.queryByRole('status')).toBeNull()
+    // 다시 비어 5초가 차면 그때 뜬다
+    setPa({ broadcaster: null })
+    act(() => void vi.advanceTimersByTime(PA_MISMATCH_NOTICE_MS))
+    expect(screen.getByRole('status').textContent).toContain(PA_MISSING_TEXT)
+  })
+
+  it('다른 앱이 받는 중이라는 안내도 한 번 뜬 뒤 다시 5초를 센다(리뷰 M1)', () => {
+    vi.useFakeTimers()
+    store.update({ pa: paView({ broadcaster: 'seoyeon' }) })
+    renderMixer('pa')
+    act(() => void vi.advanceTimersByTime(PA_MISMATCH_NOTICE_MS))
+    expect(screen.getByRole('status').textContent).toContain(PA_OTHER_TEXT)
+    setPa({ broadcaster: 'doyun' })
+    setPa({ broadcaster: 'seoyeon' })
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByRole('img', { name: '방송 담당이 아닌 앱' })).toBeNull()
+    act(() => void vi.advanceTimersByTime(PA_MISMATCH_NOTICE_MS))
+    expect(screen.getByRole('status').textContent).toContain(PA_OTHER_TEXT)
   })
 
   it('내가 계산한 방송 담당이 아닌 앱이 5초 넘게 받고 있으면 이름 옆 경고와 안내', () => {
@@ -356,5 +415,25 @@ describe('방송 담당 표시와 안내', () => {
     expect(alert.getByText('관객 PA 변경이 전달되지 않았습니다.')).toBeTruthy()
     fireEvent.click(alert.getByRole('button', { name: '닫기' }))
     expect(pa.dismissNotice).toHaveBeenCalledTimes(1)
+  })
+
+  it('"늦게 전달됩니다"는 되돌린 것이 아니다 — 오류(alert)가 아니라 알림(status)으로 읽는다(리뷰 L5)', () => {
+    store.update({ pa: paView({ notice: PA_RATE_LIMITED_NOTICE }) })
+    renderMixer('pa')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(within(screen.getByRole('status')).getByText(PA_RATE_LIMITED_NOTICE)).toBeTruthy()
+  })
+
+  it('조작 직후 내 모니터 탭으로 옮긴 권한자에게도 세션의 안내가 보인다(리뷰 L7)', () => {
+    renderMixer('monitor')
+    expect(screen.queryByRole('alert')).toBeNull()
+    setPa({ notice: '관객 PA 변경이 전달되지 않았습니다.' })
+    const alert = within(screen.getByRole('alert'))
+    expect(alert.getByText('관객 PA 변경이 전달되지 않았습니다.')).toBeTruthy()
+    fireEvent.click(alert.getByRole('button', { name: '닫기' }))
+    expect(pa.dismissNotice).toHaveBeenCalledTimes(1)
+    setPa({ notice: PA_RATE_LIMITED_NOTICE })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('status').textContent).toContain(PA_RATE_LIMITED_NOTICE)
   })
 })

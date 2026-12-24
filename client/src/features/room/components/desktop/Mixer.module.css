@@ -34,3 +34,15 @@
   min-height: 0;
   border-bottom: 1px solid var(--ui-line);
 }
+
+/* 탭이 있을 때의 믹서 제목: 읽어 주기만 하고 보이지 않는다 */
+.hiddenTitle {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -25,7 +25,7 @@ import { expect, test } from './test'
  *   따로 나온 공용 묶음 gzip 467 B가 첫 화면에 실린다. API 모듈 다섯이 한 모양을 쓰는 쪽을 골랐다(코디네이터 결정). 상한은 그대로 185)
  * → 180.46 kB(develop, #349 뒤) → 181.00 kB(P2-30 C1: 관객 PA 연결 — 스토어 `pa` 슬라이스·리듀서 분기·RoomProvider가 PA 세션에 일을
  *   알리는 자리·미러 훅. 규칙과 세션(paLogic·paSession)은 nativeRuntime 묶음에만 있다. 상한은 그대로 185)
- * → 181.02 kB(develop, #350 뒤) → 181.04 kB(P2-30 C2: 관객 PA 화면 — 첫 화면에는 선택자 훅 useRoomPa만. 탭·믹서·안내는 DesktopRoom 묶음)
+ * → 181.02 kB(develop, #350 뒤) → 181.12 kB(P2-30 C2: 관객 PA 화면 — 첫 화면에는 선택자 훅 useRoomPa와 안내 문구 하나(paView)만. 탭·믹서·안내는 DesktopRoom 묶음)
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 

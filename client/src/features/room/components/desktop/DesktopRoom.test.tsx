@@ -35,7 +35,7 @@ vi.mock('./Mixer', () => ({
 }))
 vi.mock('./PaMixer', () => ({
   PaBar: () => <div data-testid="pa-bar" />,
-  PaClosedNotice: () => <div data-testid="pa-closed" />,
+  PaAwayNotice: () => <div data-testid="pa-closed" />,
   PaStrips: ({ id }: { id?: string }) => <div data-testid="pa-strips" data-id={id ?? ''} />,
 }))
 vi.mock('../RequestsPopover', () => ({ RequestsPopover: () => <button>요청 팝업</button> }))

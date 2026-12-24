@@ -24,7 +24,7 @@ import { RoomSettingsModal } from '../RoomSettingsModal'
 import { AudioStatusBar } from './AudioStatusBar'
 import { BroadcastRecording } from './BroadcastRecording'
 import { EchoRequests, MixerHead, MixerStrips } from './Mixer'
-import { PaBar, PaClosedNotice, PaStrips } from './PaMixer'
+import { PaBar, PaAwayNotice, PaStrips } from './PaMixer'
 import { mixerPanelId, type MixerTab } from './paMixerModel'
 import { useMixerTab } from './usePaMixer'
 import { ParticipationControl, ParticipationNotices } from './Participation'
@@ -131,7 +131,7 @@ export function DesktopRoom({
           <div>
             <ParticipationNotices isPerformer={isPerforming} isHost={isHost} freeJoin={room.free_join} />
             <EchoRequests />
-            {mixer.tab === 'pa' ? <PaBar /> : <PaClosedNotice />}
+            {mixer.tab === 'pa' ? <PaBar /> : <PaAwayNotice />}
           </div>
           {mixer.tab === 'pa' ? <PaStrips id={mixerPanelId('pa')} /> : <MixerStrips isHost={isHost} id={mixer.canControl ? mixerPanelId('monitor') : undefined} />}
           <section className={styles.intro} aria-label="방 소개">

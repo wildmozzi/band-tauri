@@ -11,14 +11,14 @@ import { expect, test } from './test'
 
 const SHOT = { maxDiffPixelRatio: 0.001 } as const
 
-const paMixer = (page: Page) => page.getByRole('group', { name: '관객 PA 믹서' })
+const paMixer = (page: Page) => page.getByRole('tabpanel', { name: '관객 PA' })
 const tab = (page: Page, name: '내 모니터' | '관객 PA') => page.getByRole('tab', { name })
 const listenSwitch = (page: Page) => page.getByRole('switch', { name: '관객 소리 듣기' })
 
 /** 미리보기 화면을 열고 다 그려질 때까지(지연 조각·글꼴) 기다린다 */
 async function openPreview(page: Page, query: string) {
   await page.goto(`/dev/room?${query}`)
-  await expect(page.getByRole('group', { name: /믹서$/ })).toBeVisible()
+  await expect(page.getByRole('group', { name: '믹서' }).or(page.getByRole('tabpanel'))).toBeVisible()
   await expect(page.getByRole('button', { name: /녹음/ }).last()).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
   await page.waitForLoadState('networkidle')
@@ -199,8 +199,14 @@ test.describe('배치·동작 (미리보기)', () => {
     await expect(page.getByText('방송으로 듣는 중')).toBeVisible()
     await expect(listenSwitch(page)).toHaveCount(0)
     await expect(page.getByTestId('pa-broadcaster')).toHaveText('방송 담당: 도윤')
+    // 관람 중에는 연주자별 레벨을 모른다 — 채널 막대 없이 방송 레벨만
+    await expect(page.getByRole('meter', { name: /관객 레벨$/ })).toHaveCount(0)
+    await expect(page.getByRole('meter', { name: '방송 레벨' })).toBeVisible()
     await openPreview(page, 'view=viewer&pa=empty')
     await expect(page.getByTestId('pa-broadcaster')).toContainText('연주자가 없습니다')
+    // 연주자가 없으면 들을 방송도 없다 — 글자의 있고 없음은 기준 이미지 허용치에 묻히므로 단언으로 본다(리뷰 M2)
+    await expect(page.getByText('방송으로 듣는 중')).toHaveCount(0)
+    await expect(listenSwitch(page)).toHaveCount(0)
     await expect(paMixer(page).getByRole('group', { name: '빈자리' })).toHaveCount(6)
     await expect(page.getByRole('slider', { name: '방송 전체 음량' })).toBeEnabled()
   })

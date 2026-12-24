@@ -9,7 +9,19 @@ import { ChannelStrip } from './ChannelStrip'
 import { PerformerMarks } from './PerformerMarks'
 import { StripPan, StripToggle } from './StripParts'
 import { formatGainDb } from './mixerModel'
-import { PA_MASTER_TARGET, buildPaSeats, hideListenNotice, listenNoticeHidden, paMeterScale, paMismatch, paNotice, type PaSeat } from './paMixerModel'
+import {
+  PA_MASTER_TARGET,
+  buildPaSeats,
+  hideListenNotice,
+  listenNoticeHidden,
+  mixerTabId,
+  paAwayNotice,
+  paFaderMax,
+  paMeterScale,
+  paMismatch,
+  paNotice,
+  type PaSeat,
+} from './paMixerModel'
 import { useHeldValue, useSustainedMismatch } from './usePaMixer'
 import styles from './PaMixer.module.css'
 
@@ -153,21 +165,25 @@ function ListenNoticeDialog({ onConfirm, onCancel }: { onConfirm: (hide: boolean
   )
 }
 
-/** 내 모니터 탭에 뜨는 안내: 갖고 있던 조절 권한이 없어져 관객 PA 탭이 닫혔다(세션이 낸 안내 — 닫을 수 있다) */
-export function PaClosedNotice() {
+/**
+ * 내 모니터 탭에 뜨는 관객 PA 안내(세션이 낸 것 — 닫을 수 있다): 갖고 있던 조절 권한이 없어져 탭이 닫혔다,
+ * 또는 조작 직후 탭을 옮긴 권한자에게 온 "전달되지 않았습니다"·"늦게 전달됩니다"
+ */
+export function PaAwayNotice() {
   const { pa, commands } = useRoomPa()
-  if (pa.canControl || !pa.notice) return null
+  const notice = paAwayNotice(pa)
+  if (!notice) return null
   return (
     <Notice
-      tone="warn"
-      role="status"
+      tone={notice.tone}
+      role={notice.tone === 'bad' ? 'alert' : 'status'}
       actions={
         <UiButton size="xs" onClick={() => commands()?.dismissNotice()}>
           닫기
         </UiButton>
       }
     >
-      {pa.notice}
+      {notice.text}
     </Notice>
   )
 }
@@ -179,17 +195,17 @@ export function PaClosedNotice() {
 export function PaStrips({ id }: { id?: string }) {
   const { pa, commands } = useRoomPa()
   const { clientId } = useRoomConnection()
-  const { peerInstruments } = useRoomPerform()
+  const { isPerforming, peerInstruments } = useRoomPerform()
   const connected = usePaConnected()
   const set = useCallback((target: string, patch: Partial<PaChannel>) => commands()?.set(target, patch) ?? false, [commands])
 
   return (
-    <div id={id} className={styles.strips} role="group" aria-label="관객 PA 믹서">
+    <div id={id} className={styles.strips} role="tabpanel" aria-labelledby={mixerTabId('pa')}>
       {buildPaSeats(peerInstruments, clientId, pa.channels, MAX_PERFORMERS).map((seat) =>
         seat.kind === 'empty' ? (
           <ChannelStrip key={seat.key} label="빈자리" sub="빈자리" />
         ) : (
-          <PaChannelStrip key={seat.peerId} seat={seat} receiving={pa.broadcaster === seat.peerId} disabled={!connected} onSet={set} />
+          <PaChannelStrip key={seat.peerId} seat={seat} receiving={pa.broadcaster === seat.peerId} metered={isPerforming} disabled={!connected} onSet={set} />
         ),
       )}
       <PaMasterStrip gain={pa.master} listening={pa.listening} disabled={!connected} onGain={(gain) => set(PA_MASTER_TARGET, { gain })} />
@@ -200,12 +216,15 @@ export function PaStrips({ id }: { id?: string }) {
 function PaChannelStrip({
   seat,
   receiving,
+  metered,
   disabled,
   onSet,
 }: {
   seat: Extract<PaSeat, { kind: 'channel' }>
   /** 이 연주자의 앱이 관객 PA 값을 받아 방송에 적용하고 있다 */
   receiving: boolean
+  /** 연주자별 레벨을 아는가(연주 중 — 엔진이 준다). 관람 중에는 방송 스트림 하나의 레벨뿐이라 채널 막대를 그리지 않는다 */
+  metered: boolean
   disabled: boolean
   onSet: (peerId: string, patch: Partial<PaChannel>) => boolean
 }) {
@@ -229,7 +248,7 @@ function PaChannelStrip({
       sub={isMe ? `${instrument}, 나` : instrument}
       fader={
         <PaFader
-          meter={<PaLevelMeter peerId={peerId} scale={paMeterScale(channel)} label={`${name} 관객 레벨`} />}
+          meter={metered ? <PaLevelMeter peerId={peerId} scale={paMeterScale(channel)} label={`${name} 관객 레벨`} /> : null}
           label={`${name} 관객 음량`}
           gain={channel.gain}
           onGain={(gain) => onSet(peerId, { gain })}
@@ -275,6 +294,7 @@ function PaFader({ meter, label, gain, onGain, disabled }: { meter: ReactNode; l
           label={label}
           orientation="vertical"
           value={shown}
+          max={paFaderMax(Math.max(gain, shown))}
           onChange={(next) => {
             if (onGain(next)) hold(next)
           }}
@@ -310,6 +330,9 @@ function PaLevelMeter({ peerId, scale, label }: { peerId: string; scale: number;
   return <Meter ref={meter} orientation="vertical" label={label} />
 }
 
+/** 방송 레벨 막대가 새 값까지 가는 시간 — 엔진 통계 간격(500 ms)보다 조금 짧게 */
+const PA_LEVEL_GLIDE_MS = 400
+
 const pickPaLevel = (stats: EngineStats | null) => stats?.paLevel ?? null
 
 /** 방송 레벨: 연주 중이면 엔진의 방송 믹스 레벨(`engine_stats.paLevel`), 관람 중이면 받고 있는 방송의 레벨 */
@@ -317,8 +340,28 @@ function BroadcastLevelMeter() {
   const paLevel = useRoomEngineStats(pickPaLevel)
   const { remoteAudioMap } = useRoomMixer()
   const meter = useRef<MeterHandle>(null)
+  // 엔진 통계는 500 ms마다 온다 — 옆의 채널 막대(수십 ms)처럼 보이게 그 사이를 이어 그린다(값 자체는 더 자주 오지 않는다)
+  const drawn = useRef<number | null>(null)
   useEffect(() => {
-    if (paLevel !== null) meter.current?.set(Math.min(1, paLevel))
+    if (paLevel === null) {
+      drawn.current = null
+      return
+    }
+    const to = Math.min(1, paLevel)
+    const from = drawn.current
+    if (from === null) {
+      drawn.current = to
+      meter.current?.set(to)
+      return
+    }
+    const startedAt = performance.now()
+    let frame = requestAnimationFrame(function step(now) {
+      const t = Math.min(1, Math.max(0, (now - startedAt) / PA_LEVEL_GLIDE_MS))
+      drawn.current = from + (to - from) * t
+      meter.current?.set(drawn.current)
+      if (t < 1) frame = requestAnimationFrame(step)
+    })
+    return () => cancelAnimationFrame(frame)
   }, [paLevel])
   const senderId = Object.keys(remoteAudioMap)[0]
   if (paLevel === null && senderId) return <LevelMeter peerId={senderId} label="방송 레벨" />

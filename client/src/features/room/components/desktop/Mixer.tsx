@@ -10,7 +10,7 @@ import { ChannelStrip } from './ChannelStrip'
 import { MasterStrip } from './MasterStrip'
 import { PeerStrip } from './PeerStrip'
 import { buildSeats } from './mixerModel'
-import { MIXER_TABS_ID, type MixerTab } from './paMixerModel'
+import { MIXER_TABS_ID, mixerTabId, type MixerTab } from './paMixerModel'
 import styles from './Mixer.module.css'
 
 const MIXER_TABS: readonly TabItem<MixerTab>[] = [
@@ -25,7 +25,15 @@ const MIXER_TABS: readonly TabItem<MixerTab>[] = [
 export function MixerHead({ tabs, children }: { tabs?: { tab: MixerTab; onTab: (tab: MixerTab) => void; listening: boolean } | null; children: ReactNode }) {
   return (
     <header className={styles.head}>
-      {tabs ? <Tabs idBase={MIXER_TABS_ID} label="믹서 고르기" items={MIXER_TABS} value={tabs.tab} onChange={tabs.onTab} /> : <h2 className={styles.title}>내 모니터</h2>}
+      {tabs ? (
+        <>
+          {/* 탭이 제목 자리를 차지해도 믹서 영역의 제목은 남긴다(화면에는 보이지 않는다) */}
+          <h2 className={styles.hiddenTitle}>믹서</h2>
+          <Tabs idBase={MIXER_TABS_ID} label="믹서 고르기" items={MIXER_TABS} value={tabs.tab} onChange={tabs.onTab} />
+        </>
+      ) : (
+        <h2 className={styles.title}>내 모니터</h2>
+      )}
       <span className={styles.hint}>{tabs?.tab === 'pa' ? '관람자에게 들리는 소리' : '내 귀에만 들리는 소리'}</span>
       {tabs?.tab === 'pa' && tabs.listening && <Tag tone="accent">듣는 중</Tag>}
       {children}
@@ -47,7 +55,7 @@ export function MixerStrips({ isHost, id }: { isHost: boolean; /** 탭이 있을
   const broadcasterName = broadcaster ? (broadcasterId === clientId ? '나' : performerName(broadcaster.nickname, broadcaster.peerId)) : null
 
   return (
-    <div id={id} className={styles.strips} role="group" aria-label="믹서">
+    <div id={id} className={styles.strips} role={id ? 'tabpanel' : 'group'} aria-label={id ? undefined : '믹서'} aria-labelledby={id ? mixerTabId('monitor') : undefined}>
       {buildSeats(peerInstruments, clientId, MAX_PERFORMERS).map((seat) =>
         seat.kind === 'me' ? (
           <MyStrip key="me" info={seat.info} />

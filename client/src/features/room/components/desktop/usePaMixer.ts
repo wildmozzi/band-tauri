@@ -28,17 +28,24 @@ export function useMixerTab(initial: MixerTab = 'monitor') {
 /** 어긋남(`missing`·`other`)이 그대로 5초 넘게 이어지면 그 값을, 아니면 'none'을 준다 — 방송 담당이 바뀌는 순간은 지나간다 */
 export function useSustainedMismatch(mismatch: PaMismatch, delayMs = PA_MISMATCH_NOTICE_MS): PaMismatch {
   const [shown, setShown] = useState<PaMismatch>('none')
+  // 어긋남이 바뀌면(풀렸다 다시 생긴 것 포함) 처음부터 다시 센다 — 한 번 알린 뒤의 짧은 교체 순간에 안내가 바로 뜨지 않게(리뷰 M1)
+  const [watched, setWatched] = useState(mismatch)
+  if (watched !== mismatch) {
+    setWatched(mismatch)
+    setShown('none')
+  }
   useEffect(() => {
     if (mismatch === 'none') return
     const timer = setTimeout(() => setShown(mismatch), delayMs)
     return () => clearTimeout(timer)
   }, [mismatch, delayMs])
-  return shown === mismatch ? shown : 'none'
+  return watched === mismatch && shown === mismatch ? shown : 'none'
 }
 
 /**
  * 손잡이를 잡고 있는 동안에는 밖에서 온 값(서버·다른 권한자)으로 덮지 않는다 — 잡은 손잡이가 손 밑에서 튀지 않게.
- * 놓으면 지금 값(내 조작이 확인되기 전에는 세션이 내 값을 준다)을 따른다. 돌려주는 `bind`는 슬라이더를 감싼 요소에 건다.
+ * 누른 순간의 값부터 잡는다(아직 움직이지 않았어도). 놓으면 지금 값(내 조작이 확인되기 전에는 세션이 내 값을 준다)을 따른다.
+ * 돌려주는 `bind`는 슬라이더를 감싼 요소에 건다.
  */
 export function useHeldValue(value: number): { shown: number; hold: (next: number) => void; bind: { onPointerDownCapture: (e: PointerEvent) => void } } {
   const [held, setHeld] = useState<number | null>(null)
@@ -49,6 +56,7 @@ export function useHeldValue(value: number): { shown: number; hold: (next: numbe
   const onPointerDownCapture = (e: PointerEvent) => {
     if (holding.current || (e.target as HTMLElement).tagName !== 'INPUT') return
     holding.current = true
+    setHeld(value)
     const done = () => {
       window.removeEventListener('pointerup', done, true)
       window.removeEventListener('pointercancel', done, true)

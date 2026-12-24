@@ -14,6 +14,8 @@
  */
 import type { PaChannel, PaView } from './paView'
 
+export { PA_RATE_LIMITED_NOTICE } from './paView'
+
 export const PA_DEFAULT_CHANNEL: PaChannel = { gain: 1, pan: 0, muted: false }
 /** `pending`·`lastOp`에서 전체 음량의 열쇠(채널 열쇠는 peerId — UUID라 겹치지 않는다) */
 export const PA_MASTER = 'master'
@@ -37,8 +39,6 @@ export const PA_RATE_RETRY_MS = 200
 export const PA_RESUBSCRIBE_MS = 5000
 
 export const PA_UNDELIVERED_NOTICE = '관객 PA 변경이 전달되지 않았습니다.'
-/** `pa-rate-limited`: 되돌리지 않고 다시 보내는 중이다 — 확인되면 지운다 */
-export const PA_RATE_LIMITED_NOTICE = '조작이 너무 잦아 관객 PA 변경이 조금 늦게 전달됩니다.'
 /** 갖고 있던 조절 권한이 없어졌다(`pa-not-allowed`·`pa-mix-access { canControl: false }`) — 탭이 닫힌 이유 */
 export const PA_ACCESS_LOST_NOTICE = '관객 PA 조절 권한이 없어져 관객 PA 탭을 닫았습니다.'
 

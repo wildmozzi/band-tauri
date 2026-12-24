@@ -1,3 +1,4 @@
+import { PA_RATE_LIMITED_NOTICE } from '../../../../native/paView'
 import { describe, expect, it } from 'vitest'
 import { PA_MASTER } from '../../../../native/paLogic'
 import type { PeerInstrument } from '../../state/roomHooks'
@@ -11,7 +12,12 @@ import {
   listenNoticeHidden,
   paMeterScale,
   paMismatch,
+  paAwayNotice,
+  paFaderMax,
   paNotice,
+  paSessionNotice,
+  mixerPanelId,
+  mixerTabId,
 } from './paMixerModel'
 
 const performer = (peerId: string, nickname: string): PeerInstrument => ({ peerId, nickname, instrument: 'guitar', isHost: false })
@@ -91,5 +97,25 @@ describe('듣기 전 안내 다시 보지 않기', () => {
     }
     expect(() => hideListenNotice(broken)).not.toThrow()
     expect(listenNoticeHidden(broken)).toBe(false)
+  })
+})
+
+describe('세션 안내의 종류와 페이더 범위 (리뷰 L1·L5·L7)', () => {
+  it('늦게 전달됨만 알림(warn), 그 밖의 세션 안내는 오류(bad)', () => {
+    expect(paNotice({ connected: true, notice: PA_RATE_LIMITED_NOTICE, mismatch: 'none' })).toEqual({ tone: 'warn', text: PA_RATE_LIMITED_NOTICE, dismissable: true })
+    expect(paSessionNotice('관객 PA 변경이 전달되지 않았습니다.').tone).toBe('bad')
+  })
+  it('내 모니터 탭의 안내: 권한을 잃은 이유는 알림, 권한자에게는 세션 안내 그대로, 없으면 null', () => {
+    expect(paAwayNotice({ canControl: false, notice: null })).toBeNull()
+    expect(paAwayNotice({ canControl: true, notice: null })).toBeNull()
+    expect(paAwayNotice({ canControl: false, notice: '닫았습니다' })).toEqual({ tone: 'warn', text: '닫았습니다', dismissable: true })
+    expect(paAwayNotice({ canControl: true, notice: '전달 안 됨' })?.tone).toBe('bad')
+    expect(paAwayNotice({ canControl: true, notice: PA_RATE_LIMITED_NOTICE })?.tone).toBe('warn')
+  })
+  it('페이더 범위의 위 끝: 평소 1(0 dB), 1보다 큰 값이 와 있으면 그 값', () => {
+    expect([paFaderMax(0), paFaderMax(1), paFaderMax(2.5)]).toEqual([1, 1, 2.5])
+  })
+  it('탭과 영역의 id는 kit Tabs와 같은 모양이다', () => {
+    expect([mixerTabId('pa'), mixerPanelId('pa')]).toEqual(['mixer-tab-pa', 'mixer-panel-pa'])
   })
 })
