@@ -123,7 +123,7 @@ export function initializeWebSocket(
   instrumentCountsByServer.set(wss, registry.instrumentCounts)
 
   if (insecureDevMode) {
-    console.warn('[WS][SECURITY] INSECURE dev mode (NODE_ENV=development, ALLOW_INSECURE_WS=1, no Supabase): client-sent userId/isHost are trusted.')
+    console.warn('[WS][SECURITY] INSECURE dev mode (NODE_ENV=development, ALLOW_INSECURE_WS=1, no Supabase): tokens are not verified; each connection is logged in as dev-<clientId> and the server picks the host (client userId/isHost are ignored).')
   } else if (!deps.hasBackend) {
     console.warn('[WS][SECURITY] Supabase not configured - all clients are anonymous viewers.')
   }
