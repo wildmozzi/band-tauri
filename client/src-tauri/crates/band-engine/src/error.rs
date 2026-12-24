@@ -54,6 +54,8 @@ codes! {
     EngineInternal => "engine-internal",
     /// 지터 버퍼 프로필(`jitterProfile`)이 0..1 밖이다.
     EngineJitterInvalid => "engine-jitter-invalid",
+    /// 시작 설정(`EngineConfig` — 버퍼·프레임·채널·비트레이트·지터 범위·프로필)이 범위 밖이다. 설명 = 어느 값인지.
+    EngineConfigInvalid => "engine-config-invalid",
     // --- 네트워크·피어·릴레이 (#309 H1 2단계 — 첫 낱말은 웹 첫 묶음의 글 처리 때문에 `engine`) ---
     /// UDP 소켓을 열지 못했다(포트 사용 중·권한).
     EngineBindFailed => "engine-bind-failed",
@@ -102,6 +104,8 @@ codes! {
     // --- 장치 ---
     /// 오디오 장치를 열지 못했다(없는 장치, 다른 앱이 독점, 드라이버 오류, 응답 없음). 설명은 백엔드가 준 사유.
     DeviceOpenFailed => "device-open-failed",
+    /// 오디오 장치 목록을 읽지 못했다(오디오 서비스·드라이버 오류). 설명 = 백엔드가 준 사유.
+    DeviceListFailed => "device-list-failed",
     /// 장치는 열렸지만 샘플레이트가 지원 범위(8 kHz ~ 192 kHz) 밖이다.
     DeviceRateUnsupported => "device-rate-unsupported",
     // --- 음원 함께 재생(P2-38) ---
@@ -125,6 +129,15 @@ impl Code {
     /// 이 코드의 오류. `Result<_, String>`인 곳에서는 `?`나 `.into()`로 IPC 문자열이 된다.
     pub fn err(self, message: impl Into<String>) -> EngineError {
         EngineError { code: self, message: message.into() }
+    }
+
+    /// 여러 갈래 오류를 한 경계에서 받을 때: 이미 코드가 있으면 그대로, 코드 없는 문장이면 이 코드를 붙인다.
+    pub fn or(self, text: String) -> String {
+        if Code::of(&text).is_some() {
+            text
+        } else {
+            self.err(text).into()
+        }
     }
 
     /// IPC 문자열(`"코드: 설명"`)의 코드. 코드가 없거나(옛 오류) 모르는 코드면 `None`. 시험이 오류 종류를 볼 때 쓴다.
@@ -181,6 +194,13 @@ mod tests {
         assert_eq!(Code::of("jitterProfile은 0..1 범위여야 합니다: 2"), None);
         assert_eq!(Code::of("engine-not-running"), None, "설명 없는 글은 IPC 꼴이 아니다");
         assert_eq!(Code::of("backing-new-code: x"), None);
+    }
+
+    #[test]
+    fn or_keeps_an_existing_code_and_codes_plain_text() {
+        let coded: String = Code::EngineThreadFailed.err("t").into();
+        assert_eq!(Code::EngineInternal.or(coded.clone()), coded);
+        assert_eq!(Code::of(&Code::EngineInternal.or("잘못된 프레임 크기".into())), Some(Code::EngineInternal));
     }
 
     #[test]

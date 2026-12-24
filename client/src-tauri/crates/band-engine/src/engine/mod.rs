@@ -174,7 +174,7 @@ impl Engine {
         cancel: Option<Arc<AtomicBool>>,
     ) -> Result<Engine, String> {
         let cancelled = || cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst));
-        cfg.validate()?;
+        cfg.validate().map_err(|e| Code::EngineConfigInvalid.err(e))?;
         // 워커·수신 스레드 코어 배치 정책(P1-21): 설정(없으면 기본 — HighQoS 켬, P 코어 끔) + 환경변수 `BAND_THREAD_POLICY`.
         // 스레드를 만들기 전에 정한다. 조건부 고정이면 워커·수신 스레드가 함께 보는 공유 상태가 이 안에 하나 있다.
         let thread_policy = PolicyRequest::for_config(cfg.thread_policy);

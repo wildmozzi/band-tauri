@@ -326,7 +326,7 @@ impl Recorder {
         };
         log::info!("녹음 시작: {}Hz {:?} mix={}", rate, opts.format, opts.include_mix);
         self.session = Some(Session { folder, format: opts.format, rate, rt_shared, shared, stop, handle });
-        self.stats().ok_or_else(|| "녹음 상태 없음".to_string())
+        self.stats().ok_or_else(|| Code::EngineInternal.err("녹음 상태 없음").into())
     }
 
     /// 정지 1단계(빠름, 락 안에서): 세션을 떼고 콜백에 반환을 요청한다. 이때부터 `stats()`는 None.

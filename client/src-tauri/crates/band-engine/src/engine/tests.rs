@@ -445,4 +445,9 @@ fn no_network_and_metronome_errors_carry_codes() {
     assert_eq!(code(e.set_jitter_profile(f32::NAN)), Some(Code::EngineJitterInvalid));
     assert_eq!(code(e.set_jitter_profile(0.5)), Some(Code::EngineNoNetwork));
     e.stop();
+    // 시작 설정이 범위 밖이면 시작이 `engine-config-invalid`로 실패한다(#346 리뷰 M1 — 전에는 코드 없는 문장)
+    for bad in [EngineConfig { buffer_size: 1, ..Default::default() }, EngineConfig { jitter_profile: Some(2.0), ..Default::default() }] {
+        let err = Engine::start(bad, Arc::new(FakeBackend::silence(48_000)), Arc::new(MixControls::default()), None).err().expect("범위 밖 설정");
+        assert_eq!(Code::of(&err), Some(Code::EngineConfigInvalid), "{err}");
+    }
 }

@@ -21,6 +21,7 @@ export const ENGINE_ERROR_CODES = [
   'engine-worker-unresponsive',
   'engine-internal',
   'engine-jitter-invalid',
+  'engine-config-invalid',
   // 네트워크·피어·릴레이
   'engine-bind-failed',
   'engine-peer-unknown',
@@ -39,6 +40,7 @@ export const ENGINE_ERROR_CODES = [
   'engine-diag-failed',
   // 장치
   'device-open-failed',
+  'device-list-failed',
   'device-rate-unsupported',
   // 측정
   'measure-busy',
@@ -80,8 +82,10 @@ const NOTICES: Partial<Record<EngineErrorCode, string | ((description: string) =
   'engine-internal': (d) => `오디오 엔진 내부 오류입니다. 진단을 내보내 알려 주세요. (${d})`,
   'engine-record-busy': '이전 녹음을 정리하는 중입니다. 잠시 후 다시 시도하세요.',
   'engine-record-folder-failed': (d) => `녹음 폴더를 쓸 수 없습니다. 다른 폴더를 골라 주세요. (${d})`,
+  'engine-config-invalid': (d) => `오디오 설정 값이 올바르지 않습니다. 오디오 설정을 확인하세요. (${d})`,
   'engine-diag-busy': '이미 진단을 내보내는 중입니다. 열린 저장 창을 확인하세요.',
   'device-open-failed': (d) => `오디오 장치를 열 수 없습니다. 장치가 연결돼 있는지, 다른 앱이 쓰고 있지 않은지 확인하세요. (${d})`,
+  'device-list-failed': (d) => `오디오 장치 목록을 읽지 못했습니다. 장치 연결을 확인한 뒤 다시 시도하세요. (${d})`,
   'measure-in-session': '합주 중에는 루프백 측정을 할 수 없습니다. 합주실을 나간 뒤 측정하세요.',
   'measure-device-stalled': (d) => `오디오 장치에서 소리가 오가지 않습니다. 입력·출력 장치를 확인하세요. (${d})`,
   'measure-timeout': '상대가 제시간에 허용하지 않았습니다. 상대에게 허용을 눌러 달라고 한 뒤 다시 시도하세요.',

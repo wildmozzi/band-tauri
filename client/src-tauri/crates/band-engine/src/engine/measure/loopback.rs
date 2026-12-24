@@ -157,7 +157,7 @@ impl LoopbackJob {
             wait_until(&mut clock, ACK_TIMEOUT, cancel, &mut || self.sh.cap_ack.load(Ordering::Acquire) == req, &mut || {
                 drain(&mut ends.capture, &mut tmp, &mut cap)
             })
-            .map_err(|e| if is_cancelled(&e) { e } else { Code::MeasureDeviceStalled.err("입력 콜백이 돌지 않습니다(입력 장치 확인)").into() })?;
+            .map_err(|e| if is_cancelled(&e) { e } else { Code::MeasureDeviceStalled.err("입력 장치 콜백이 돌지 않습니다").into() })?;
             let cap_start = self.sh.cap_start.load(Ordering::Relaxed);
             // 콜백 크기는 기준 위치를 잡은 시점의 값을 쓴다(cpal WASAPI 공유처럼 가변이면 끝 값과 다를 수 있다, L7b).
             let b_in = self.counters.in_cb_frames.load(Ordering::Relaxed) as f64;
@@ -171,7 +171,7 @@ impl LoopbackJob {
             wait_until(&mut clock, ACK_TIMEOUT, cancel, &mut || self.sh.stim_ack.load(Ordering::Acquire) == sreq, &mut || {
                 drain(&mut ends.capture, &mut tmp, &mut cap)
             })
-            .map_err(|e| if is_cancelled(&e) { e } else { Code::MeasureDeviceStalled.err("출력 콜백이 돌지 않습니다(출력 장치 확인)").into() })?;
+            .map_err(|e| if is_cancelled(&e) { e } else { Code::MeasureDeviceStalled.err("출력 장치 콜백이 돌지 않습니다").into() })?;
             let stim_start = self.sh.stim_start.load(Ordering::Relaxed);
             let b_out = self.counters.out_cb_frames.load(Ordering::Relaxed) as f64;
             let listen = Duration::from_secs_f64(STIM_SECONDS + MAX_LOOPBACK_MS / 1000.0);

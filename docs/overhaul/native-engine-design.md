@@ -473,10 +473,10 @@ off len 필드
 
 ## 4. Tauri 커맨드 (`commands.rs`) — 프론트 계약
 
-모든 커맨드는 `Result<T, String>`. 필드명은 camelCase로 직렬화(`#[serde(rename_all = "camelCase")]`).
+모든 커맨드의 오류는 `commands.rs`의 `Ipc<T>`(= `Result<T, IpcError>`, IPC에는 문자열 하나로 직렬화)이고 **늘 오류 코드가 있다**(아래). 필드명은 camelCase로 직렬화(`#[serde(rename_all = "camelCase")]`).
 모든 커맨드는 `async`(UI 스레드 밖)로 실행된다. `engine_start`의 STUN·장치 열기는 엔진 락 밖에서 하므로, 시작 중에도 다른 커맨드가 막히지 않는다(시작 중 엔진 상태 커맨드는 `engine-starting` 에러, `engine_stats`는 `running: false`). 시작 중 `engine_stop`이나 새 `engine_start`가 오면 진행 중인 시작은 취소된다(장치 열기 뒤·STUN 중에 일찍 포기, 그 시작은 `engine-start-cancelled` 에러). 시작은 직렬화되어 새 시작은 이전 시작이 장치·포트를 놓은 뒤에 연다.
 
-**오류 코드**(#309 H1): 커맨드의 `Err` 문자열은 `"코드: 설명"` 꼴이다 — 코드는 소문자 kebab-case 고정 이름(화면·시험이 오류 종류를 가르는 계약), 설명은 사람이 읽는 한국어 문장(언제든 다듬을 수 있다 — **문장을 비교하지 않는다**). 아직 코드가 없는 오류는 설명만 온다(파일을 건드릴 때 차례로 옮긴다). 정의는 `crates/band-engine/src/error.rs`의 `Code` 하나이고, 프론트는 `client/src/native/engineErrors.ts`(코드 목록·`engineErrorCode`·`isEngineError` — 데스크톱 지연 묶음 전용), `engineApi.ts`의 `engineErrorMessage`(화면에는 코드를 뗀 설명만 보인다 — 웹 첫 묶음에 실리므로 코드의 첫 낱말 `engine`·`measure`·`device`·`backing`만 본다 — 새 코드도 이 네 낱말 중 하나로 시작한다: 피어·릴레이·녹음·메트로놈 코드가 `engine-…`인 까닭)와 음원 문구 `backingMessages.ts`가 읽는다. 아래 표·`Code`·프론트 목록이 같은지는 `src/contract_tests.rs`가 대조한다.
+**오류 코드**(#309 H1): 커맨드의 `Err` 문자열은 `"코드: 설명"` 꼴이다 — 코드는 소문자 kebab-case 고정 이름(화면·시험이 오류 종류를 가르는 계약), 설명은 사람이 읽는 한국어 문장(언제든 다듬을 수 있다 — **문장을 비교하지 않는다**). 엔진 안의 함수는 `Result<_, String>`이라 코드 없는 문장이 생길 수 있는데, 그런 오류가 커맨드 경계(`IpcError`)에 닿으면 `engine-internal`로 감싸 보내고 경고 로그를 남긴다(그 로그로 찾아 제 코드를 붙인다). 모든 커맨드가 `Ipc`를 돌려주는지는 `commands_return_coded_errors`가 소스에서 본다. 정의는 `crates/band-engine/src/error.rs`의 `Code` 하나이고, 프론트는 `client/src/native/engineErrors.ts`(코드 목록·`engineErrorCode`·`isEngineError` — 데스크톱 지연 묶음 전용), `engineApi.ts`의 `engineErrorMessage`(화면에는 코드를 뗀 설명만 보인다 — 웹 첫 묶음에 실리므로 코드의 첫 낱말 `engine`·`measure`·`device`·`backing`만 본다 — 새 코드도 이 네 낱말 중 하나로 시작한다: 피어·릴레이·녹음·메트로놈 코드가 `engine-…`인 까닭)와 음원 문구 `backingMessages.ts`가 읽는다. 아래 표·`Code`·프론트 목록이 같은지는 `src/contract_tests.rs`가 대조한다.
 
 | 코드 | 뜻 | 내는 곳 |
 |---|---|---|
@@ -486,9 +486,10 @@ off len 필드
 | `engine-thread-failed` | 엔진 스레드(오디오·워커·수신·제어·녹음·믹스 탭)를 만들지 못했다 | `engine_start`·`engine_test_start`·`engine_record_start`·`engine_subscribe_mix` |
 | `engine-no-network` | 네트워크 없이(측정 전용) 시작한 엔진이라 피어·릴레이 요청을 받을 수 없다 | 피어·릴레이 커맨드, `engine_set_metronome`(기준 피어 지정) |
 | `engine-worker-unresponsive` | 오디오 워커가 제때 응답하지 않는다(미디어 명령 큐 가득 참·에코 프로브 회수 실패). 엔진을 다시 시작하면 풀린다 | 믹서·음원·메트로놈 커맨드, `engine_measure_echo_peer` |
-| `engine-internal` | 엔진 내부 불변식이 깨졌다(버그 — 소스 링 수·자극 링·스레드 패닉·블로킹 작업 실패). 설명은 진단용 | 모든 커맨드 |
+| `engine-internal` | 엔진 내부 불변식이 깨졌다(버그 — 소스 링 수·자극 링·스레드 패닉·블로킹 작업 실패·워커 초기화(리샘플러·인코더) 실패), 또는 코드 없는 오류가 커맨드 경계에 닿았다. 설명은 진단용 | 모든 커맨드 |
 | `engine-jitter-invalid` | `jitterProfile`이 0..1 밖이다 | `engine_set_jitter_profile` |
-| `engine-bind-failed` | UDP 소켓을 열지 못했다(포트 사용 중·권한) | `engine_start` |
+| `engine-config-invalid` | 시작 설정(버퍼·프레임·채널·비트레이트·지터 범위·프로필)이 범위 밖. 설명 = 어느 값인지 | `engine_start`·`engine_test_start` |
+| `engine-bind-failed` | UDP 소켓을 열거나 설정하지 못했다(포트 사용 중·권한) | `engine_start` |
 | `engine-peer-unknown` | 이 엔진이 모르는 피어 id | `engine_set_peer_gain`·`engine_safety_code`·`engine_set_echo_mode`·`engine_measure_echo_peer` 등 |
 | `engine-peer-limit` | 피어 수 상한(본인 포함 6명)을 넘는다 | `engine_add_peer` |
 | `engine-peer-invalid` | 피어 id·descriptor(공개키·후보 주소)를 쓸 수 없다. 설명 = 검증 사유 | `engine_start`(내 peerId)·`engine_add_peer` |
@@ -502,6 +503,7 @@ off len 필드
 | `engine-diag-busy` | 진단 내보내기가 이미 진행 중(대화상자가 떠 있음) | `diag_export` |
 | `engine-diag-failed` | 진단 묶음을 만들거나 저장하지 못했다. 설명 = 사유 | `diag_export` |
 | `device-open-failed` | 오디오 장치를 열지 못했다(없는 장치·독점·드라이버 오류·응답 없음). 설명 = 백엔드가 준 사유 | `engine_start`·`engine_test_start` |
+| `device-list-failed` | 오디오 장치 목록을 읽지 못했다(오디오 서비스·드라이버 오류). 설명 = 백엔드 사유 | `engine_list_devices` |
 | `device-rate-unsupported` | 장치는 열렸지만 샘플레이트가 지원 범위(8~192 kHz) 밖 | `engine_start`·`engine_test_start` |
 | `measure-busy` | 다른 측정(루프백·에코)이 진행 중 — 이 연주자의 에코에 응답 중이거나 내가 측정 중이라 에코 요청·응답을 할 수 없을 때도 | `engine_measure_loopback`·`engine_measure_echo_peer`·`engine_set_echo_mode` |
 | `measure-cancelled` | 측정을 취소했다(`engine_cancel_measure`, 실패가 아니다) | 위와 같음 |
@@ -524,7 +526,7 @@ off len 필드
 | `backing-raw-required` | raw 본문이나 base64가 필요하다(IPC가 숫자 배열로 떨어짐) | raw 본문 커맨드(`load_stem`·`convert_push`) |
 | `backing-cancelled` | 변환을 취소했다 | `engine_backing_convert_*` |
 | `backing-convert-busy` | 아직 변환 중 | `engine_backing_convert_finish` |
-| `backing-convert-crashed` | 변환기가 죽었거나 멈췄다 | `engine_backing_convert_*` |
+| `backing-convert-crashed` | 변환기가 죽었거나 멈췄다(띄우지 못함·입출력을 열지 못함·응답을 읽지 못함 포함) | `engine_backing_convert_*` |
 
 ```ts
 type DriverKind = 'asio' | 'wasapiShared' | 'wasapiExclusive'

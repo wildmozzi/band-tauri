@@ -15,7 +15,7 @@
 //! 세대)가 있으면 `EngineManager` 메서드(`record_stop`·`stats`·`start`·`stop` 등), 실행 중인 엔진 하나에 그대로 넘기기만 하면
 //! `m.with_engine(|e| e.x(..))`. 관리자에 "그냥 넘기기" 메서드를 새로 만들지 않는다(`record_start`·`record_set_track_names`가 그렇게 정리됐다).
 
-use band_engine::error::Code;
+use band_engine::error::{Code, EngineError};
 use std::sync::Arc;
 
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request, Response};
@@ -102,14 +102,52 @@ impl DiagState {
     }
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| String::from(Code::EngineInternal.err(format!("작업 실패: {e}"))))?
+/// 커맨드 경계의 오류(설계 문서 4절 "오류 코드"): IPC로 나가는 `Err`에는 **늘 코드가 있다**. 엔진 안의 `Result<_, String>`이
+/// 코드 없는 문장을 내면(새로 생긴 경로·놓친 곳) 여기서 `engine-internal`로 감싸고 경고 로그를 남긴다 — 진단 로그로 찾아 제 코드를
+/// 붙인다(#309 H1 리뷰 M1). 직렬화는 `"코드: 설명"` 문자열 하나(계약 그대로).
+#[derive(Debug, PartialEq, Eq)]
+pub struct IpcError(String);
+
+impl From<String> for IpcError {
+    fn from(e: String) -> Self {
+        if Code::of(&e).is_some() {
+            return IpcError(e);
+        }
+        log::warn!("코드 없는 엔진 오류가 커맨드 경계에 닿음(engine-internal로 보냄): {e}");
+        IpcError(Code::EngineInternal.err(e).into())
+    }
+}
+
+impl From<EngineError> for IpcError {
+    fn from(e: EngineError) -> Self {
+        IpcError(e.into())
+    }
+}
+
+impl From<IpcError> for String {
+    fn from(e: IpcError) -> String {
+        e.0
+    }
+}
+
+impl serde::Serialize for IpcError {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.0)
+    }
+}
+
+/// 커맨드 결과. 모든 `#[tauri::command]`의 오류 형은 이것이다(`commands_return_coded_errors`가 본다).
+pub type Ipc<T> = Result<T, IpcError>;
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Ipc<T> {
+    let r = tauri::async_runtime::spawn_blocking(f).await.map_err(|e| Code::EngineInternal.err(format!("작업 실패: {e}")))?;
+    Ok(r?)
 }
 
 #[tauri::command]
-pub async fn engine_list_devices(state: State<'_, EngineState>) -> Result<Vec<DeviceInfo>, String> {
+pub async fn engine_list_devices(state: State<'_, EngineState>) -> Ipc<Vec<DeviceInfo>> {
     let m = state.0.clone();
-    blocking(move || m.backend().list_devices()).await
+    blocking(move || m.backend().list_devices().map_err(|e| Code::DeviceListFailed.or(e))).await
 }
 
 /// 이 빌드가 지원하는 드라이버(P2-7). 기본 배포본은 `asio` 피처 없이 빌드되어 ASIO가 빠진다.
@@ -123,13 +161,13 @@ pub async fn engine_start(
     state: State<'_, EngineState>,
     config: EngineConfig,
     peer_id: String,
-) -> Result<LocalDescriptor, String> {
+) -> Ipc<LocalDescriptor> {
     let m = state.0.clone();
     blocking(move || m.start(config, peer_id)).await
 }
 
 #[tauri::command]
-pub async fn engine_stop(state: State<'_, EngineState>) -> Result<(), String> {
+pub async fn engine_stop(state: State<'_, EngineState>) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || {
         m.stop();
@@ -139,13 +177,13 @@ pub async fn engine_stop(state: State<'_, EngineState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn engine_test_start(state: State<'_, EngineState>, config: EngineConfig) -> Result<(), String> {
+pub async fn engine_test_start(state: State<'_, EngineState>, config: EngineConfig) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || m.start_monitor_only(config)).await
 }
 
 #[tauri::command]
-pub async fn engine_test_stop(state: State<'_, EngineState>) -> Result<(), String> {
+pub async fn engine_test_stop(state: State<'_, EngineState>) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || {
         m.stop_monitor_only();
@@ -162,7 +200,7 @@ pub async fn engine_add_peer(
     peer_id: String,
     descriptor: LocalDescriptor,
     entry_lead_ms: Option<f32>,
-) -> Result<(), String> {
+) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || m.with_engine(|e| e.add_peer_with_entry(peer_id, &descriptor, entry_lead_ms))).await
 }
@@ -186,7 +224,7 @@ pub struct RelayArgs {
 }
 
 #[tauri::command]
-pub async fn engine_set_relay(state: State<'_, EngineState>, relay: Option<RelayArgs>) -> Result<(), String> {
+pub async fn engine_set_relay(state: State<'_, EngineState>, relay: Option<RelayArgs>) -> Ipc<()> {
     let m = state.0.clone();
     // DNS 조회가 블로킹이므로 블로킹 스레드에서(주소 유지 규칙 M3는 `EngineManager::set_relay`)
     blocking(move || match relay {
@@ -197,7 +235,7 @@ pub async fn engine_set_relay(state: State<'_, EngineState>, relay: Option<Relay
 }
 
 #[tauri::command]
-pub async fn engine_remove_peer(state: State<'_, EngineState>, peer_id: String) -> Result<(), String> {
+pub async fn engine_remove_peer(state: State<'_, EngineState>, peer_id: String) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || m.with_engine(|e| e.remove_peer(&peer_id))).await
 }
@@ -209,39 +247,39 @@ pub async fn engine_set_peer_gain(
     gain: f32,
     muted: bool,
     pan: Option<f32>,
-) -> Result<(), String> {
+) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || m.with_engine(|e| e.set_peer_gain(&peer_id, gain, muted, pan))).await
 }
 
 /// 피어와의 안전 번호(5자리×4). 두 연주자가 같은 숫자를 보면 시그널링 서버가 키를 바꿔치기하지 않은 것이다.
 #[tauri::command]
-pub async fn engine_safety_code(state: State<'_, EngineState>, peer_id: String) -> Result<String, String> {
+pub async fn engine_safety_code(state: State<'_, EngineState>, peer_id: String) -> Ipc<String> {
     let m = state.0.clone();
     blocking(move || m.with_engine(|e| e.safety_code(&peer_id))).await
 }
 
 /// 지터 버퍼 '저지연(0) ↔ 안정(1)' 프로필을 실행 중에 바꾼다(P1-5). 다음 `engine_start`에는 `EngineConfig.jitterProfile`을 쓴다.
 #[tauri::command]
-pub async fn engine_set_jitter_profile(state: State<'_, EngineState>, profile: f32) -> Result<(), String> {
+pub async fn engine_set_jitter_profile(state: State<'_, EngineState>, profile: f32) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || m.with_engine(|e| e.set_jitter_profile(profile))).await
 }
 
 #[tauri::command]
-pub async fn engine_set_input_muted(state: State<'_, EngineState>, muted: bool) -> Result<(), String> {
+pub async fn engine_set_input_muted(state: State<'_, EngineState>, muted: bool) -> Ipc<()> {
     state.0.set_input_muted(muted);
     Ok(())
 }
 
 #[tauri::command]
-pub async fn engine_set_monitor(state: State<'_, EngineState>, enabled: bool, gain: f32) -> Result<(), String> {
+pub async fn engine_set_monitor(state: State<'_, EngineState>, enabled: bool, gain: f32) -> Ipc<()> {
     state.0.set_monitor(enabled, gain);
     Ok(())
 }
 
 #[tauri::command]
-pub async fn engine_set_master_gain(state: State<'_, EngineState>, gain: f32) -> Result<(), String> {
+pub async fn engine_set_master_gain(state: State<'_, EngineState>, gain: f32) -> Ipc<()> {
     state.0.set_master_gain(gain);
     Ok(())
 }
@@ -249,21 +287,21 @@ pub async fn engine_set_master_gain(state: State<'_, EngineState>, gain: f32) ->
 /// 공유 메트로놈 계획(P2-3). 방장은 `refPeerId` 없이(시작 시각을 비우면 지금 + 1초), 다른 연주자는
 /// 방장 엔진 peerId와 방장이 알린 `startUs`로 부른다. 적용된 계획을 돌려준다(방장은 이것을 방에 알린다).
 #[tauri::command]
-pub async fn engine_set_metronome(state: State<'_, EngineState>, metronome: MetronomeConfig) -> Result<MetronomePlan, String> {
+pub async fn engine_set_metronome(state: State<'_, EngineState>, metronome: MetronomeConfig) -> Ipc<MetronomePlan> {
     let m = state.0.clone();
     blocking(move || m.with_engine(|e| e.set_metronome(metronome))).await
 }
 
 /// 메트로놈 클릭 볼륨·뮤트(로컬 전용, 엔진 재시작 간 유지).
 #[tauri::command]
-pub async fn engine_set_metronome_gain(state: State<'_, EngineState>, gain: f32, muted: bool) -> Result<(), String> {
+pub async fn engine_set_metronome_gain(state: State<'_, EngineState>, gain: f32, muted: bool) -> Ipc<()> {
     state.0.set_metronome_gain(gain, muted);
     Ok(())
 }
 
 /// 메트로놈 클릭 소리·첫 박 강조(P2-31, 로컬 전용, 엔진 재시작 간 유지).
 #[tauri::command]
-pub async fn engine_set_metronome_sound(state: State<'_, EngineState>, sound: ClickSound, accent: bool) -> Result<(), String> {
+pub async fn engine_set_metronome_sound(state: State<'_, EngineState>, sound: ClickSound, accent: bool) -> Ipc<()> {
     state.0.set_metronome_sound(sound, accent);
     Ok(())
 }
@@ -271,13 +309,13 @@ pub async fn engine_set_metronome_sound(state: State<'_, EngineState>, sound: Cl
 /// 메트로놈 숨은 출력 지연 보정용 루프백 보정값(PR #34 M2(a)). `offsetMs` = `engine_measure_loopback` 결과의 `offsetMs`.
 /// 루프백 측정이 정상이면 엔진이 자동으로 기억하므로, 앱이 저장해 둔 값을 다시 넣거나 끌 때(null) 쓴다.
 #[tauri::command]
-pub async fn engine_set_loopback_offset(state: State<'_, EngineState>, offset_ms: Option<f64>) -> Result<(), String> {
+pub async fn engine_set_loopback_offset(state: State<'_, EngineState>, offset_ms: Option<f64>) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || m.set_loopback_offset(offset_ms)).await
 }
 
 #[tauri::command]
-pub async fn engine_stats(state: State<'_, EngineState>) -> Result<EngineStats, String> {
+pub async fn engine_stats(state: State<'_, EngineState>) -> Ipc<EngineStats> {
     let m = state.0.clone();
     blocking(move || Ok(m.stats())).await
 }
@@ -285,14 +323,14 @@ pub async fn engine_stats(state: State<'_, EngineState>) -> Result<EngineStats, 
 /// 하드웨어 루프백 지연 측정(P1-1). 실행 중인 엔진(보통 테스트 모드)에서 출력 → 입력 케이블로 왕복을 잰다.
 /// 측정 동안 장치 출력은 자극(처프)만 낸다. `runs` 기본 8(1..=20).
 #[tauri::command]
-pub async fn engine_measure_loopback(state: State<'_, EngineState>, runs: Option<u32>) -> Result<LoopbackReport, String> {
+pub async fn engine_measure_loopback(state: State<'_, EngineState>, runs: Option<u32>) -> Ipc<LoopbackReport> {
     let m = state.0.clone();
     blocking(move || m.measure_loopback(runs.unwrap_or(8))).await
 }
 
 /// 에코 모드 동의/해제(에코하는 쪽). 켜기는 그 피어가 에코를 요청 중일 때만 된다(양측 합의).
 #[tauri::command]
-pub async fn engine_set_echo_mode(state: State<'_, EngineState>, peer_id: String, enabled: bool) -> Result<(), String> {
+pub async fn engine_set_echo_mode(state: State<'_, EngineState>, peer_id: String, enabled: bool) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || m.with_engine(|e| e.set_echo_mode(&peer_id, enabled))).await
 }
@@ -305,7 +343,7 @@ pub async fn engine_measure_echo_peer(
     peer_id: String,
     runs: Option<u32>,
     wait_ms: Option<u64>,
-) -> Result<EchoReport, String> {
+) -> Ipc<EchoReport> {
     let m = state.0.clone();
     let wait = std::time::Duration::from_millis(wait_ms.unwrap_or(30_000).min(120_000));
     blocking(move || m.measure_echo(&peer_id, runs.unwrap_or(8), wait)).await
@@ -313,7 +351,7 @@ pub async fn engine_measure_echo_peer(
 
 /// 진행 중인 측정 취소.
 #[tauri::command]
-pub async fn engine_cancel_measure(state: State<'_, EngineState>) -> Result<(), String> {
+pub async fn engine_cancel_measure(state: State<'_, EngineState>) -> Ipc<()> {
     state.0.cancel_measure();
     Ok(())
 }
@@ -353,14 +391,14 @@ fn header(request: &Request<'_>, name: &str) -> Result<String, String> {
 
 /// 적재 시작(이전 곡·진행 중 적재는 버린다). 엔진이 꺼져 있어도 된다.
 #[tauri::command]
-pub async fn engine_backing_begin(state: State<'_, EngineState>, track_id: String, stems: Vec<BackingStemInfo>, duration_frames: u64) -> Result<(), String> {
+pub async fn engine_backing_begin(state: State<'_, EngineState>, track_id: String, stems: Vec<BackingStemInfo>, duration_frames: u64) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || m.backing_begin(&track_id, stems, duration_frames)).await
 }
 
 /// 스템 하나: raw 본문(파일 바이트), 머리글 `trackId`·`stem`.
 #[tauri::command]
-pub async fn engine_backing_load_stem(state: State<'_, EngineState>, request: Request<'_>) -> Result<(), String> {
+pub async fn engine_backing_load_stem(state: State<'_, EngineState>, request: Request<'_>) -> Ipc<()> {
     let (track_id, stem, bytes) = (header(&request, "trackId")?, header(&request, "stem")?, body_bytes(request.body(), MAX_STEM_BYTES as usize)?);
     let m = state.0.clone();
     blocking(move || m.backing_load_stem(&track_id, &stem, bytes)).await
@@ -368,14 +406,14 @@ pub async fn engine_backing_load_stem(state: State<'_, EngineState>, request: Re
 
 /// 색인·검증. 실패하면 적재분을 버리고 에러.
 #[tauri::command]
-pub async fn engine_backing_commit(state: State<'_, EngineState>, track_id: String) -> Result<BackingInfo, String> {
+pub async fn engine_backing_commit(state: State<'_, EngineState>, track_id: String) -> Ipc<BackingInfo> {
     let m = state.0.clone();
     blocking(move || m.backing_commit(&track_id)).await
 }
 
 /// 재생을 멈추고 메모리를 돌려준다.
 #[tauri::command]
-pub async fn engine_backing_unload(state: State<'_, EngineState>) -> Result<(), String> {
+pub async fn engine_backing_unload(state: State<'_, EngineState>) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || {
         m.backing_unload();
@@ -386,7 +424,7 @@ pub async fn engine_backing_unload(state: State<'_, EngineState>) -> Result<(), 
 
 /// 계획 적용(재생·정지·이동). 실행 중인 엔진에서만.
 #[tauri::command]
-pub async fn engine_set_backing_transport(state: State<'_, EngineState>, track_id: String, transport: BackingTransport) -> Result<BackingPlan, String> {
+pub async fn engine_set_backing_transport(state: State<'_, EngineState>, track_id: String, transport: BackingTransport) -> Ipc<BackingPlan> {
     let m = state.0.clone();
     blocking(move || m.set_backing_transport(&track_id, &transport)).await
 }
@@ -398,14 +436,14 @@ pub async fn engine_plan_backing_transport(
     track_id: String,
     action: BackingAction,
     pos_frames: Option<u64>,
-) -> Result<BackingControl, String> {
+) -> Ipc<BackingControl> {
     let m = state.0.clone();
     blocking(move || m.plan_backing_transport(&track_id, action, pos_frames)).await
 }
 
 /// 트랙 켜기/끄기(방 공통 값).
 #[tauri::command]
-pub async fn engine_set_backing_stems(state: State<'_, EngineState>, track_id: String, on: std::collections::HashMap<String, bool>) -> Result<(), String> {
+pub async fn engine_set_backing_stems(state: State<'_, EngineState>, track_id: String, on: std::collections::HashMap<String, bool>) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || m.set_backing_stems(&track_id, &on)).await
 }
@@ -417,7 +455,7 @@ pub async fn engine_set_backing_gain(
     gain: f32,
     muted: bool,
     stems: Option<std::collections::HashMap<String, f32>>,
-) -> Result<(), String> {
+) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || m.set_backing_gain(gain, muted, stems.as_ref())).await
 }
@@ -425,14 +463,14 @@ pub async fn engine_set_backing_gain(
 /// 올릴 파일 변환 시작: 원본 크기(50 MB까지). 변환 번호를 돌려준다 — 아래 커맨드는 모두 그 번호를 받는다(옛 변환이 새 변환을
 /// 건드리지 못하게). 엔진이 꺼져 있어도 된다.
 #[tauri::command]
-pub async fn engine_backing_convert_begin(state: State<'_, EngineState>, source_bytes: u64) -> Result<u32, String> {
+pub async fn engine_backing_convert_begin(state: State<'_, EngineState>, source_bytes: u64) -> Ipc<u32> {
     let m = state.0.clone();
     blocking(move || m.backing_convert_begin(source_bytes)).await
 }
 
 /// 원본 조각: raw 본문(4 MiB까지), 머리글 `convertId`. 받은 바이트 수. 빈 본문은 머리글 없이 `{ received: 0 }`(raw 확인).
 #[tauri::command]
-pub async fn engine_backing_convert_push(state: State<'_, EngineState>, request: Request<'_>) -> Result<serde_json::Value, String> {
+pub async fn engine_backing_convert_push(state: State<'_, EngineState>, request: Request<'_>) -> Ipc<serde_json::Value> {
     let body = body_bytes(request.body(), MAX_CONVERT_CHUNK_BYTES)?;
     let id = if body.is_empty() { 0 } else { convert_id(&request)? };
     let m = state.0.clone();
@@ -445,35 +483,35 @@ fn convert_id(request: &Request<'_>) -> Result<u32, String> {
 
 /// 다 받은 원본을 열어 모양·품질 경고를 알린다.
 #[tauri::command]
-pub async fn engine_backing_convert_open(state: State<'_, EngineState>, convert_id: u32) -> Result<BackingConvertProbe, String> {
+pub async fn engine_backing_convert_open(state: State<'_, EngineState>, convert_id: u32) -> Ipc<BackingConvertProbe> {
     let m = state.0.clone();
     blocking(move || m.backing_convert_open(convert_id)).await
 }
 
 /// 변환 시작.
 #[tauri::command]
-pub async fn engine_backing_convert_start(state: State<'_, EngineState>, convert_id: u32) -> Result<(), String> {
+pub async fn engine_backing_convert_start(state: State<'_, EngineState>, convert_id: u32) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || m.backing_convert_start(convert_id)).await
 }
 
 /// 진행 상태.
 #[tauri::command]
-pub async fn engine_backing_convert_status(state: State<'_, EngineState>, convert_id: u32) -> Result<BackingConvertStatus, String> {
+pub async fn engine_backing_convert_status(state: State<'_, EngineState>, convert_id: u32) -> Ipc<BackingConvertStatus> {
     let m = state.0.clone();
     blocking(move || m.backing_convert_status(convert_id)).await
 }
 
 /// 변환 결과: raw 응답(Ogg Opus 파일 바이트).
 #[tauri::command]
-pub async fn engine_backing_convert_finish(state: State<'_, EngineState>, convert_id: u32) -> Result<Response, String> {
+pub async fn engine_backing_convert_finish(state: State<'_, EngineState>, convert_id: u32) -> Ipc<Response> {
     let m = state.0.clone();
     blocking(move || m.backing_convert_finish(convert_id).map(Response::new)).await
 }
 
 /// 변환 취소(그 번호가 지금 변환이 아니면 아무것도 하지 않는다).
 #[tauri::command]
-pub async fn engine_backing_convert_cancel(state: State<'_, EngineState>, convert_id: u32) -> Result<(), String> {
+pub async fn engine_backing_convert_cancel(state: State<'_, EngineState>, convert_id: u32) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || {
         m.backing_convert_cancel(convert_id);
@@ -483,7 +521,7 @@ pub async fn engine_backing_convert_cancel(state: State<'_, EngineState>, conver
 }
 
 #[tauri::command]
-pub async fn engine_subscribe_mix(state: State<'_, EngineState>, on_chunk: Channel<InvokeResponseBody>) -> Result<(), String> {
+pub async fn engine_subscribe_mix(state: State<'_, EngineState>, on_chunk: Channel<InvokeResponseBody>) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || {
         m.with_engine(|e| {
@@ -498,7 +536,7 @@ pub async fn engine_subscribe_mix(state: State<'_, EngineState>, on_chunk: Chann
 }
 
 #[tauri::command]
-pub async fn engine_unsubscribe_mix(state: State<'_, EngineState>) -> Result<(), String> {
+pub async fn engine_unsubscribe_mix(state: State<'_, EngineState>) -> Ipc<()> {
     // 탭 스레드 join이 있으므로 블로킹 스레드에서
     let m = state.0.clone();
     blocking(move || {
@@ -518,7 +556,7 @@ pub async fn diag_export(
     window: tauri::WebviewWindow,
     engine: State<'_, EngineState>,
     diag: State<'_, DiagState>,
-) -> Result<Option<String>, String> {
+) -> Ipc<Option<String>> {
     use tauri::Manager;
     use tauri_plugin_dialog::DialogExt;
     let m = engine.0.clone();
@@ -579,7 +617,7 @@ fn current_record_dir(app: &tauri::AppHandle, dirs: &RecordDirState) -> Result<s
 
 /// 현재 녹음 저장 폴더(고르지 않았으면 기본 폴더).
 #[tauri::command]
-pub async fn engine_record_folder(app: tauri::AppHandle, dirs: State<'_, RecordDirState>) -> Result<String, String> {
+pub async fn engine_record_folder(app: tauri::AppHandle, dirs: State<'_, RecordDirState>) -> Ipc<String> {
     // 처음 부를 때 설정 파일을 읽는다(디스크 I/O)
     let dirs = dirs.inner().clone();
     blocking(move || current_record_dir(&app, &dirs).map(|p| p.to_string_lossy().into_owned())).await
@@ -600,7 +638,7 @@ pub async fn engine_record_pick_folder(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     dirs: State<'_, RecordDirState>,
-) -> Result<Option<RecordFolderPick>, String> {
+) -> Ipc<Option<RecordFolderPick>> {
     use tauri_plugin_dialog::DialogExt;
     let dirs = dirs.inner().clone();
     blocking(move || {
@@ -629,7 +667,7 @@ pub async fn engine_record_start(
     state: State<'_, EngineState>,
     dirs: State<'_, RecordDirState>,
     options: Option<RecordOptions>,
-) -> Result<RecordStats, String> {
+) -> Ipc<RecordStats> {
     let m = state.0.clone();
     let dirs = dirs.inner().clone();
     blocking(move || {
@@ -644,14 +682,14 @@ pub async fn engine_record_start(
 pub async fn engine_record_set_track_names(
     state: State<'_, EngineState>,
     track_names: std::collections::HashMap<String, String>,
-) -> Result<(), String> {
+) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || m.with_engine(|e| e.record_set_track_names(track_names))).await
 }
 
 /// 녹음 정지. 파일을 마무리하고 요약(세션 폴더의 `session.json`과 같은 내용)을 돌려준다.
 #[tauri::command]
-pub async fn engine_record_stop(state: State<'_, EngineState>) -> Result<RecordSummary, String> {
+pub async fn engine_record_stop(state: State<'_, EngineState>) -> Ipc<RecordSummary> {
     let m = state.0.clone();
     blocking(move || m.record_stop()).await
 }
@@ -886,5 +924,40 @@ mod tests {
         let open = inside.find("blocking(").unwrap() + "blocking".len();
         let at = inside.find("with_engine(").unwrap();
         assert!(open < at && at < close_paren(inside, open), "괄호 안의 호출을 밖으로 보았다");
+    }
+
+    /// #309 H1 리뷰 M1: 모든 커맨드의 오류 형은 `Ipc`(늘 코드가 있다). 새 커맨드가 `Result<_, String>`을 돌려주면 코드 없는 문장이
+    /// IPC로 나갈 수 있다 — 소스에서 `#[tauri::command]` 다음 시그니처를 모두 본다.
+    #[test]
+    fn commands_return_coded_errors() {
+        let src = include_str!("commands.rs").lines().collect::<Vec<_>>().join("\n");
+        let body_end = src.find("#[cfg(test)]").unwrap_or(src.len());
+        let src = &src[..body_end];
+        let (mut checked, mut bad) = (0, Vec::new());
+        for (at, _) in src.match_indices("\n#[tauri::command]") {
+            let sig = &src[at..at + src[at..].find('{').expect("시그니처 끝")];
+            let name = sig.split("fn ").nth(1).and_then(|t| t.split('(').next()).unwrap_or("?").to_string();
+            checked += 1;
+            // 돌려주는 형: 없음, `Ipc<..>`, 또는 실패하지 않는 값(`Vec<..>` 등). `Result`는 안 된다.
+            let ret = sig.split_once("->").map_or("", |(_, r)| r.trim());
+            if ret.contains("Result<") {
+                bad.push(name);
+            }
+        }
+        assert!(checked >= 40, "커맨드가 너무 적게 잡혔다({checked}) — 소스 형태가 바뀌었으면 시험을 고칠 것");
+        assert!(bad.is_empty(), "오류 형이 `Ipc`가 아닌 커맨드: {bad:?}");
+    }
+
+    /// 경계 형 자체: 코드 있는 오류는 그대로, 코드 없는 문장은 `engine-internal`로 감싸고, IPC에는 문자열 하나로 나간다.
+    #[test]
+    fn ipc_error_always_carries_a_code() {
+        let coded = IpcError::from(String::from(Code::MeasureBusy.err("m")));
+        assert_eq!(String::from(coded), "measure-busy: m");
+        let plain = IpcError::from("소켓 설정 실패: x".to_string());
+        assert_eq!(serde_json::to_value(&plain).unwrap(), serde_json::json!("engine-internal: 소켓 설정 실패: x"));
+        let joined = tauri::async_runtime::block_on(blocking(|| Err::<(), String>("잘못된 프레임 크기".into()))).unwrap_err();
+        assert_eq!(Code::of(&String::from(joined)), Some(Code::EngineInternal));
+        let listed = Code::DeviceListFailed.or("호스트 실패".into());
+        assert_eq!(Code::of(&listed), Some(Code::DeviceListFailed));
     }
 }

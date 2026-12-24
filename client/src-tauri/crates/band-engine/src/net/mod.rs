@@ -247,7 +247,7 @@ impl Net {
         }
         let socket = UdpSocket::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, opts.port)))
             .map_err(|e| Code::EngineBindFailed.err(format!("UDP 바인드 실패(포트 {}): {e}", opts.port)))?;
-        let port = socket.local_addr().map_err(|e| e.to_string())?.port();
+        let port = socket.local_addr().map_err(|e| Code::EngineBindFailed.err(format!("UDP 소켓 주소를 읽지 못함: {e}")))?.port();
 
         let mut candidates = Vec::new();
         if opts.gather_lan {
@@ -272,7 +272,7 @@ impl Net {
         candidates.truncate(peer::MAX_CANDIDATES);
         socket
             .set_read_timeout(Some(RECV_TIMEOUT))
-            .map_err(|e| format!("소켓 설정 실패: {e}"))?;
+            .map_err(|e| Code::EngineBindFailed.err(format!("소켓 설정 실패: {e}")))?;
 
         let keys = KeyPair::generate();
         let ssrc: u32 = rand::random();

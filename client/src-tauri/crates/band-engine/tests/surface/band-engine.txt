@@ -590,6 +590,7 @@ error.rs	field	message
 error.rs	method	as_str
 error.rs	method	err
 error.rs	method	of
+error.rs	method	or
 error.rs	struct	EngineError
 lib.rs	mod	diag
 lib.rs	mod	engine
