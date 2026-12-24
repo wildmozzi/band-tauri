@@ -120,8 +120,46 @@ impl From<String> for IpcError {
         if Code::of(&e).is_some() {
             return IpcError(e);
         }
-        log::warn!("코드 없는 엔진 오류가 커맨드 경계에 닿음(engine-internal로 보냄): {e}");
+        if let Some(skipped) = UNCODED_WARN.admit(uncoded_now_ms()) {
+            let more = if skipped > 0 { format!(" (앞 {UNCODED_WARN_EVERY_MS} ms 안에 같은 경고 {skipped}개 생략)") } else { String::new() };
+            log::warn!("코드 없는 엔진 오류가 커맨드 경계에 닿음(engine-internal로 보냄): {e}{more}");
+        }
         IpcError(Code::EngineInternal.err(e).into())
+    }
+}
+
+/// 무코드 오류 경고의 간격(#346 Low). 화면이 같은 커맨드를 되풀이하면(통계 폴링·재시도) 같은 경고가 진단 로그를 덮는다 —
+/// 이 간격에 한 번만 쓰고 그사이 건너뛴 수를 다음 줄에 붙인다. 커맨드 경계(제어 평면)라 RT 경로와 무관하다.
+const UNCODED_WARN_EVERY_MS: u64 = 10_000;
+static UNCODED_WARN: WarnLimiter = WarnLimiter::new(UNCODED_WARN_EVERY_MS);
+
+fn uncoded_now_ms() -> u64 {
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+/// 로그 속도 제한: `every_ms`에 한 번 통과. 통과하면 그사이 막힌 수를 돌려준다. 원자값만(락 없음) — 경합하면 한쪽만 통과한다.
+struct WarnLimiter {
+    every_ms: u64,
+    /// 마지막으로 통과한 시각 + 1(0 = 아직 없음)
+    last: std::sync::atomic::AtomicU64,
+    skipped: std::sync::atomic::AtomicU64,
+}
+
+impl WarnLimiter {
+    const fn new(every_ms: u64) -> Self {
+        Self { every_ms, last: std::sync::atomic::AtomicU64::new(0), skipped: std::sync::atomic::AtomicU64::new(0) }
+    }
+
+    fn admit(&self, now_ms: u64) -> Option<u64> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let last = self.last.load(Relaxed);
+        let due = last == 0 || now_ms.saturating_sub(last - 1) >= self.every_ms;
+        if due && self.last.compare_exchange(last, now_ms + 1, Relaxed, Relaxed).is_ok() {
+            return Some(self.skipped.swap(0, Relaxed));
+        }
+        self.skipped.fetch_add(1, Relaxed);
+        None
     }
 }
 
@@ -996,26 +1034,61 @@ mod tests {
         assert!(open < at && at < close_paren(inside, open), "괄호 안의 호출을 밖으로 보았다");
     }
 
+    /// 소스에서 `#[tauri::command]`·`#[tauri::command(..)]`(속성 인자 있음, #346 Low) 다음 시그니처를 (이름, 돌려주는 형)으로 모은다.
+    fn command_signatures(src: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for (at, m) in src.match_indices("\n#[tauri::command") {
+            // `#[tauri::commands]` 같은 다른 이름은 아니다: 바로 뒤가 `]`(인자 없음)이나 `(`(인자 있음)
+            if !matches!(src[at + m.len()..].chars().next(), Some(']' | '(')) {
+                continue;
+            }
+            let sig = &src[at..at + src[at..].find('{').expect("시그니처 끝")];
+            let name = sig.split("fn ").nth(1).and_then(|t| t.split(['(', '<']).next()).unwrap_or("?").trim().to_string();
+            let ret = sig.split_once("->").map_or("", |(_, r)| r.trim());
+            out.push((name, ret.to_string()));
+        }
+        out
+    }
+
     /// #309 H1 리뷰 M1: 모든 커맨드의 오류 형은 `Ipc`(늘 코드가 있다). 새 커맨드가 `Result<_, String>`을 돌려주면 코드 없는 문장이
-    /// IPC로 나갈 수 있다 — 소스에서 `#[tauri::command]` 다음 시그니처를 모두 본다.
+    /// IPC로 나갈 수 있다 — 소스에서 `#[tauri::command]` 다음 시그니처를 모두 본다. 놓친 형태가 없게 `lib.rs`의
+    /// `generate_handler!`에 등록된 커맨드가 모두 여기서 잡혔는지도 본다(#346 Low: 속성 인자가 있으면 못 보던 구멍).
     #[test]
     fn commands_return_coded_errors() {
         let src = include_str!("commands.rs").lines().collect::<Vec<_>>().join("\n");
         let body_end = src.find("#[cfg(test)]").unwrap_or(src.len());
-        let src = &src[..body_end];
-        let (mut checked, mut bad) = (0, Vec::new());
-        for (at, _) in src.match_indices("\n#[tauri::command]") {
-            let sig = &src[at..at + src[at..].find('{').expect("시그니처 끝")];
-            let name = sig.split("fn ").nth(1).and_then(|t| t.split('(').next()).unwrap_or("?").to_string();
-            checked += 1;
-            // 돌려주는 형: 없음, `Ipc<..>`, 또는 실패하지 않는 값(`Vec<..>` 등). `Result`는 안 된다.
-            let ret = sig.split_once("->").map_or("", |(_, r)| r.trim());
-            if ret.contains("Result<") {
-                bad.push(name);
-            }
-        }
-        assert!(checked >= 40, "커맨드가 너무 적게 잡혔다({checked}) — 소스 형태가 바뀌었으면 시험을 고칠 것");
+        let sigs = command_signatures(&src[..body_end]);
+        // 돌려주는 형: 없음, `Ipc<..>`, 또는 실패하지 않는 값(`Vec<..>` 등). `Result`는 안 된다.
+        let bad: Vec<_> = sigs.iter().filter(|(_, ret)| ret.contains("Result<")).map(|(n, _)| n.clone()).collect();
+        assert!(sigs.len() >= 40, "커맨드가 너무 적게 잡혔다({}) — 소스 형태가 바뀌었으면 시험을 고칠 것", sigs.len());
         assert!(bad.is_empty(), "오류 형이 `Ipc`가 아닌 커맨드: {bad:?}");
+        let lib = include_str!("lib.rs");
+        let handler = &lib[lib.find("generate_handler![").expect("generate_handler!")..];
+        let handler = &handler[..handler.find(']').expect("generate_handler! 끝")];
+        let registered: Vec<&str> = handler.split("commands::").skip(1).map(|t| t.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap()).collect();
+        let missed: Vec<_> = registered.iter().filter(|r| !sigs.iter().any(|(n, _)| n == *r)).collect();
+        assert!(registered.len() >= 40 && missed.is_empty(), "등록된 커맨드 중 시그니처 검사가 못 본 것: {missed:?} (등록 {}개)", registered.len());
+    }
+
+    /// 위 검사가 속성 인자 있는 커맨드도 본다: 가짜 소스로 같은 판정을 돌린다.
+    #[test]
+    fn command_signature_scan_sees_attribute_arguments() {
+        let src = "\n#[tauri::command]\npub async fn a(x: u32) -> Ipc<()> {\n}\n#[tauri::command(rename_all = \"snake_case\")]\npub async fn b(\n    y: u32,\n) -> Result<(), String> {\n}\n#[tauri::commands]\npub fn not_one() {\n}\n";
+        let sigs = command_signatures(src);
+        assert_eq!(sigs, vec![("a".to_string(), "Ipc<()>".to_string()), ("b".to_string(), "Result<(), String>".to_string())]);
+    }
+
+    /// #346 Low: 무코드 경고는 간격에 한 번, 건너뛴 수는 다음 통과 때 넘긴다.
+    #[test]
+    fn uncoded_warning_is_rate_limited() {
+        let l = WarnLimiter::new(1_000);
+        assert_eq!(l.admit(0), Some(0), "첫 경고는 곧바로");
+        assert_eq!(l.admit(10), None);
+        assert_eq!(l.admit(999), None);
+        assert_eq!(l.admit(1_000), Some(2), "간격이 지나면 다시, 건너뛴 수와 함께");
+        assert_eq!(l.admit(1_500), None);
+        assert_eq!(l.admit(5_000), Some(1));
+        assert_eq!(l.admit(5_000), None);
     }
 
     /// 경계 형 자체: 코드 있는 오류는 그대로, 코드 없는 문장은 `engine-internal`로 감싸고, IPC에는 문자열 하나로 나간다.
