@@ -28,7 +28,7 @@ export interface UploadResponse {
 
 /**
  * 악보 파일 업로드
- * @param file - MusicXML, MIDI, 또는 MP3 파일
+ * @param file - MusicXML, MIDI, 또는 PDF 파일 (MP3 → MIDI는 준비 중 — 서버가 501 amt-not-available)
  * @returns 업로드 결과
  */
 export async function uploadMusicFile(file: File): Promise<UploadResponse> {

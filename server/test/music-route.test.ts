@@ -185,6 +185,15 @@ describe('#307 6번: 올린 파일 정리는 한 곳(finally)', () => {
     assert.deepEqual(leftovers('fake.mp3'), [])
   })
 
+  it('upload-score: MP3 → MIDI는 준비 중 — 501 amt-not-available, 가짜 MIDI를 만들지 않고 올린 MP3도 지운다', async () => {
+    const url = await start(new StemSeparationService(null))
+    const before = new Set(fs.readdirSync(uploadDir))
+    const r = await upload(url, 'alice', 'amt-song.mp3', MP3, 'upload-score')
+    assert.equal(r.status, 501)
+    assert.deepEqual(await r.json(), { success: false, code: 'amt-not-available', error: 'MP3 → MIDI 변환은 준비 중이에요.' })
+    assert.deepEqual(fs.readdirSync(uploadDir).filter(n => !before.has(n)), [], 'no fake .mid, no leftover mp3')
+  })
+
   it('upload-score: 서명 불일치는 지우고, MIDI 원본은 소유자 기록과 함께 남긴다 (응답 그대로)', async () => {
     const url = await start(new StemSeparationService(null))
     let r = await upload(url, 'alice', 'bad-score.mid', new Uint8Array([1, 2, 3, 4]), 'upload-score')

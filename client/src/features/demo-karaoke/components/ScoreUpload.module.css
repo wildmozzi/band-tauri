@@ -51,6 +51,16 @@
   font-size: var(--ui-fs-sm);
 }
 
+/* 아직 없는 기능 안내 한 줄 (MP3 → MIDI 준비 중) */
+.soon {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-sm);
+}
+
 .actions {
   display: flex;
   gap: 8px;

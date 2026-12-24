@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../shared/lib/authHeaders', () => ({ authHeaders: async () => ({ Authorization: 'Bearer t' }) }))
 
-import { separateAudioStems } from './musicApi'
+import { separateAudioStems, uploadMusicFile } from './musicApi'
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
@@ -26,5 +26,11 @@ describe('musicApi (#307 6번)', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(200, { success: true, stems, availableStems: ['vocals'], originalFile: 'a.mp3', message: 'ok' })))
     const r = await separateAudioStems(new File(['x'], 'a.mp3'))
     expect(r.stems).toEqual(stems)
+  })
+
+  it('악보 올리기: MP3 변환이 준비 중(501 amt-not-available)이면 그 문구로 실패한다 (가짜 결과 없음)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(501, { success: false, code: 'amt-not-available', error: 'MP3 → MIDI 변환은 준비 중이에요.' })))
+    const r = await uploadMusicFile(new File(['x'], 'a.mp3'))
+    expect(r).toEqual({ success: false, error: 'MP3 → MIDI 변환은 준비 중이에요.' })
   })
 })

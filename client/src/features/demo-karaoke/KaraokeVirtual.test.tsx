@@ -92,8 +92,9 @@ afterEach(() => {
 describe('파일 업로드', () => {
   it('처음: 받는 형식, 업로드는 꺼져 있고, 악보 자리에는 안내, 재생은 꺼져 있다', () => {
     render(<KaraokeVirtual />)
-    expect(screen.getByLabelText('악보 파일').getAttribute('accept')).toBe('.xml,.musicxml,.midi,.mid,.mp3,.pdf')
-    expect(pickText()).toEqual(['클릭하여 파일 선택', 'MusicXML, MIDI, MP3, PDF'])
+    expect(screen.getByLabelText('악보 파일').getAttribute('accept')).toBe('.xml,.musicxml,.midi,.mid,.pdf')
+    expect(pickText()).toEqual(['클릭하여 파일 선택', 'MusicXML, MIDI, PDF'])
+    expect(screen.getByText('준비 중').closest('p')?.textContent).toBe('MP3 → MIDI 자동 변환 준비 중')
     expect(uploadButton()).toHaveProperty('disabled', true)
     expect(screen.queryByRole('button', { name: '취소' })).toBeNull()
     expect(screen.getByText('MusicXML 파일을 업로드하면 악보가 여기에 표시됩니다')).toBeTruthy()
@@ -108,9 +109,18 @@ describe('파일 업로드', () => {
     expect(pickText()).toEqual(['긴_악보.musicxml', '1.50 MB'])
     expect(uploadButton()).toHaveProperty('disabled', false)
     fireEvent.click(button('취소'))
-    expect(pickText()).toEqual(['클릭하여 파일 선택', 'MusicXML, MIDI, MP3, PDF'])
+    expect(pickText()).toEqual(['클릭하여 파일 선택', 'MusicXML, MIDI, PDF'])
     expect(uploadButton()).toHaveProperty('disabled', true)
     expect(screen.queryByRole('button', { name: '취소' })).toBeNull()
+  })
+
+  it('MP3를 고르면 올리지 않고 "준비 중"을 알린다 (가짜 변환 결과 없음, #307 6번)', () => {
+    render(<KaraokeVirtual />)
+    pickFile(file('노래.MP3'))
+    expect(screen.getByText('MP3 → MIDI 변환은 준비 중이에요.')).toBeTruthy()
+    expect(pickText()).toEqual(['클릭하여 파일 선택', 'MusicXML, MIDI, PDF'])
+    expect(uploadButton()).toHaveProperty('disabled', true)
+    expect(api.uploadMusicFile).not.toHaveBeenCalled()
   })
 
   it('업로드 → 고른 파일을 올리고, 올리는 동안 버튼이 꺼지고 진행 안내가 보인다. 끝나면 서버가 준 말을 보인다', async () => {
