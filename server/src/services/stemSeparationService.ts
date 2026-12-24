@@ -215,6 +215,18 @@ export class StemSeparationService {
     return out
   }
 
+  /**
+   * 저장을 끝내지 못한 분리(일부만 올라감·서명 실패)의 저장소 파일을 지운다. DB 기록이 없어 만료 정리가
+   * 찾지 못하는 고아가 되지 않게. 실패는 로그만 — 이미 503으로 답하는 중이다
+   */
+  async discardUploaded(folder: string): Promise<void> {
+    try {
+      await this.need().storage.delete(stemStoragePaths(folder))
+    } catch (e) {
+      console.warn(`[Storage] 저장 실패한 스템 정리 실패 (${folder}):`, (e as Error).message)
+    }
+  }
+
   /** 본인 기록만 삭제 (저장소 .ogg/.wav + DB 행) */
   async deleteSeparation(userId: string, id: string): Promise<void> {
     const { separations, storage } = this.need()

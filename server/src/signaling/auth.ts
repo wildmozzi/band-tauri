@@ -199,8 +199,10 @@ export async function handleAuth(ctx: Ctx<AuthSvc>, msg: Msg) {
       scheduleExpiryCheck(client)
     }
   } else if (insecureDevMode && isNonEmptyString(token, 8192)) {
-    // 개발 모드: 검증 불가. userId는 join 시 클라이언트 값 사용
+    // 개발 모드: 검증 불가. userId는 서버가 연결마다 정한 값(dev-<clientId>) — 클라이언트가 보낸 userId는 어디서도 쓰지 않는다(#308 L7).
+    // 연결마다 달라 같은 사람의 중복 연결 정리·재개는 되지 않지만, 정원은 로그인 사용자로 센다(익명 IP 상한에 막히지 않게)
     client.auth.state = 'authenticated'
+    client.auth.userId = `dev-${id}`
   }
 
   if (client.auth.state !== 'authenticated') {

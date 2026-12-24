@@ -73,7 +73,6 @@ npm install            # 루트에서 실행하면 client, server 워크스페�
 | `HF_SPACE_URL`, `REPLICATE_API_TOKEN` | 프로바이더별 설정 |
 | `TOSS_PAYMENTS_SECRET_KEY` | 결제 승인 → [docs/PAYMENT_SETUP.md](docs/PAYMENT_SETUP.md) |
 | `AUDIVERIS_BAT`, `JAVA_HOME` | PDF → MusicXML 변환(OMR) |
-| `AMT_API_URL`, `AMT_API_KEY` | MP3 → MIDI 변환(선택) |
 | `RELAY_SECRET`, `RELAY_ADDR` | UDP 릴레이 토큰 발급(선택). 비밀은 릴레이와 같은 값(≥32바이트), 주소는 `host:port`. 설정법 → [relay/README.md](relay/README.md) |
 | `RELAY_TOKEN_TTL_SEC` | 릴레이 토큰 수명(기본 120초, 클라이언트가 만료 전 갱신) |
 

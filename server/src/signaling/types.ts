@@ -217,7 +217,7 @@ export interface Client {
     dropped: number
     lastRateLimitNotice: number
   }
-  /** auth: 신원. userId를 쓰는 곳은 auth뿐이다(개발 모드 join의 클라이언트 userId 채택만 예외 — membership, 1.2절 불변 규칙의 유일한 예외 경로) */
+  /** auth: 신원. userId를 쓰는 곳은 auth뿐이다(JWT 검증 값만 — 개발 모드에서도 클라이언트 userId를 채택하지 않는다, #308 L7) */
   auth: {
     state: AuthState
     /** 서버가 검증한 userId (익명이면 undefined) */

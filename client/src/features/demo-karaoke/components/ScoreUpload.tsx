@@ -1,4 +1,4 @@
-import { Icon, UiButton, uiFocusRing } from '../../../shared/ui/kit'
+import { Icon, Tag, UiButton, uiFocusRing } from '../../../shared/ui/kit'
 import { cx } from '../../../shared/ui/cx'
 import type { ScoreUploadState } from '../useScoreUpload'
 import { StatusLine } from './StatusLine'
@@ -13,7 +13,7 @@ export function ScoreUpload({ upload }: { upload: ScoreUploadState }) {
         ref={fileInputRef}
         type="file"
         aria-label="악보 파일"
-        accept=".xml,.musicxml,.midi,.mid,.mp3,.pdf"
+        accept=".xml,.musicxml,.midi,.mid,.pdf"
         onChange={upload.onFileChange}
         disabled={isUploading}
         hidden
@@ -28,10 +28,14 @@ export function ScoreUpload({ upload }: { upload: ScoreUploadState }) {
         ) : (
           <>
             <span>클릭하여 파일 선택</span>
-            <span className={styles.note}>MusicXML, MIDI, MP3, PDF</span>
+            <span className={styles.note}>MusicXML, MIDI, PDF</span>
           </>
         )}
       </button>
+      {/* MP3 → MIDI(자동 채보)는 아직 없다 — 서버도 501 amt-not-available (#307 6번). 가짜 결과를 보이지 않는다 */}
+      <p className={styles.soon}>
+        MP3 → MIDI 자동 변환 <Tag>준비 중</Tag>
+      </p>
 
       {status && <StatusLine status={status} />}
 

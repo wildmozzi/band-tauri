@@ -47,7 +47,6 @@ function rig(): Rig {
     send: (p) => void sent.push(p),
     isOpen: () => env.open,
     restartSignaling: () => void calls.push('restartSignaling'),
-    userId: () => env.userId,
     canResume: () => !!env.userId || env.anonResume,
     wasBroadcaster: () => env.wasBroadcaster,
     session: () => session,
@@ -127,7 +126,7 @@ describe('입장', () => {
   it('join 1회(isRejoin 없음) — 방·방장·비밀번호를 싣고, 서버 확인(room-state)에서 입력한 비밀번호를 기억한다', () => {
     const r = rig()
     r.lifecycle.join('r1', true, 'pw')
-    expect(r.sent).toEqual([{ type: 'join', roomId: 'r1', nickname: '', isHost: true, userId: 'u1', password: 'pw' }])
+    expect(r.sent).toEqual([{ type: 'join', roomId: 'r1', nickname: '', password: 'pw' }])
     expect(conn(r)).toMatchObject({ currentRoomId: 'r1', roomJoined: false, isRoomHost: true, joinFeedback: '룸 입장 시도 중...' })
     r.recv(ROOM_STATE)
     expect(conn(r)).toMatchObject({ roomJoined: true, joinError: null })
@@ -274,7 +273,7 @@ describe('재연결', () => {
     expect(conn(r).peers).toEqual([])
     reconnect(r, 'c1', true)
     expect(r.joins()).toHaveLength(2)
-    expect(r.joins()[1]).toEqual({ type: 'join', roomId: 'r1', nickname: '', isHost: false, userId: 'u1', password: 'pw', isRejoin: true })
+    expect(r.joins()[1]).toEqual({ type: 'join', roomId: 'r1', nickname: '', password: 'pw', isRejoin: true })
     expect(r.calls.filter((c) => c.startsWith('stop'))).toEqual([])
     expect(last(r.calls)).toBe('welcome:c1:true')
   })
@@ -457,7 +456,7 @@ describe('포기·밀려남 뒤 다시 입장 (P1-15b)', () => {
     r.env.open = true
     reconnect(r, 'c9', false)
     expect(r.joins()).toHaveLength(2)
-    expect(r.joins()[1]).toEqual({ type: 'join', roomId: 'r1', nickname: '', isHost: false, userId: 'u1', password: 'pw' })
+    expect(r.joins()[1]).toEqual({ type: 'join', roomId: 'r1', nickname: '', password: 'pw' })
     // 일반 입장이라 거부돼도 "재연결 뒤 거부"가 아니다
     expect(r.lifecycle.signalContext({ type: 'x' }).rejoining).toBe(false)
   })

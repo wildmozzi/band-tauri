@@ -26,7 +26,7 @@ export const isAuthenticated = (c: Client) => c.auth.state === 'authenticated' &
 /**
  * 로그인으로 보나 — 채팅·연주 시작·auth-result의 `authenticated` 판정은 모두 이것 하나로 한다.
  * 운영: JWT로 검증한 userId가 있을 때만(`isAuthenticated`).
- * insecureDevMode(로컬 개발, Supabase 없음): auth를 보낸 연결도 로그인으로 본다(userId 없이도).
+ * insecureDevMode(로컬 개발, Supabase 없음): auth를 보낸 연결도 로그인으로 본다(userId는 서버가 정한 dev-<clientId>, #308 L7).
  * userId로 사람을 찾거나 엔진(native)에 묶인 동작(음원·메트로놈·엔진 세션·연주 요청)은 이 예외 없이 `isAuthenticated`를 쓴다.
  */
 export const isLoggedIn = (c: Client, insecureDevMode: boolean) =>

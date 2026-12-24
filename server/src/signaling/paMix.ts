@@ -115,7 +115,7 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
   const recheck = new Set<string>()
 
   const loggedIn = (c: Client) => isLoggedIn(c, insecureDevMode)
-  /** 채널 열쇠: userId. 개발 모드(userId 없음)는 clientId — 그때는 DB에 쓰지 않는다 */
+  /** 채널 열쇠: userId(개발 모드는 서버가 정한 dev-<clientId>, DB에 쓰지 않는다). userId 없는 연결은 개발 모드에서만 clientId */
   const keyOf = (c: Client): string | undefined => c.auth.userId ?? (insecureDevMode ? c.id : undefined)
   const canControl = (c: Client) => loggedIn(c) && c.member.caps?.paControl === true
   const own = (c: Client) => (c.pa ??= { set: new TokenBucket(limits.paSetBurst, limits.paSetPerSec), ackOp: 0, lastRateNotice: 0 })

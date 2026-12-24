@@ -258,11 +258,53 @@ describe('M2: insecureDevMode requires development + ALLOW_INSECURE_WS=1', async
     })
   }
 
-  it('trusts client identity only with explicit opt-in in development', async () => {
+  // #308 L7: 개발 모드도 클라이언트가 보낸 isHost·userId를 읽지 않는다. 방장은 서버가 정한다(방장 없는 방에 들어온 로그인 연결)
+  it('dev mode: host is decided by the server (first logged-in joiner), client isHost/userId are ignored', async () => {
     const url = await startWs(noBackend({ NODE_ENV: 'development', ALLOW_INSECURE_WS: '1' }))
-    const c = await client(url)
-    await authJoin(c, 'anything', 'r1', { userId: 'dev', isHost: true })
-    assert.ok(c.has(m => m.type === 'room-state' && m.isHost === true))
+    const first = await client(url)
+    await authJoin(first, 'anything', 'dev-r1', { isHost: false })
+    assert.ok(first.has(m => m.type === 'auth-result' && m.authenticated === true))
+    assert.ok(first.has(m => m.type === 'room-state' && m.isHost === true), 'first logged-in joiner is host even if it says isHost:false')
+
+    const second = await client(url)
+    await authJoin(second, 'anything', 'dev-r1', { userId: 'dev', isHost: true })
+    assert.ok(second.has(m => m.type === 'room-state' && m.isHost === false), 'claiming isHost:true does not make a second host')
+
+    // 같은 userId를 보내도 서로 중복 연결로 끊지 않는다(userId를 채택하지 않으므로)
+    const third = await client(url)
+    await authJoin(third, 'anything', 'dev-r1', { userId: 'dev', isHost: true })
+    await sleep(50)
+    assert.equal(second.closedCode, null, 'same client-sent userId must not kick the other connection')
+
+    // 방장이 나가면 다음에 들어온 로그인 연결이 방장
+    first.send({ type: 'leave' })
+    await sleep(50)
+    const fourth = await client(url)
+    await authJoin(fourth, 'anything', 'dev-r1')
+    assert.ok(fourth.has(m => m.type === 'room-state' && m.isHost === true))
+
+    // auth를 보내지 않은(익명) 연결은 빈 방이어도 방장이 아니다
+    const anon = await client(url)
+    await authJoin(anon, null, 'dev-r2', { isHost: true })
+    assert.ok(anon.has(m => m.type === 'room-state' && m.isHost === false))
+  })
+
+  it('dev mode: a host that drops uncleanly is host again on reconnect (no 30 s ghost host)', async () => {
+    const url = await startWs(noBackend({ NODE_ENV: 'development', ALLOW_INSECURE_WS: '1' }))
+    const host = await client(url)
+    await authJoin(host, 'anything', 'dev-r3')
+    assert.ok(host.has(m => m.type === 'room-state' && m.isHost === true))
+    const member = await client(url)
+    await authJoin(member, 'anything', 'dev-r3')
+    const hostId = host.id
+    host.ws.terminate() // 망 끊김(1006) — 인증 연결이면 원래 유예 대상
+    assert.ok(await member.waitFor(m => m.type === 'participant-left' && m.oderId === hostId), 'the dropped host leaves at once')
+
+    const back = await client(url)
+    back.send({ type: 'auth', accessToken: 'anything', resumeClientId: hostId })
+    back.send({ type: 'join', roomId: 'dev-r3' })
+    assert.ok(await back.waitFor(m => m.type === 'room-state'))
+    assert.ok(back.has(m => m.type === 'room-state' && m.isHost === true), 'reconnecting host is host again')
   })
 })
 

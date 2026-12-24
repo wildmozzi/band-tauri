@@ -7,7 +7,9 @@ interface ScoreUploadOptions {
   onUploadError?: (error: string) => void
 }
 
-/** 가상음악의 악보 파일(MusicXML·MIDI·MP3·PDF) 올리기: 파일 고르기 → 업로드 → 결과 알림. 모양은 components/ScoreUpload */
+export const MP3_NOT_READY = 'MP3 → MIDI 변환은 준비 중이에요.'
+
+/** 가상음악의 악보 파일(MusicXML·MIDI·PDF) 올리기: 파일 고르기 → 업로드 → 결과 알림. 모양은 components/ScoreUpload */
 export function useScoreUpload({ onUploadSuccess, onUploadError }: ScoreUploadOptions) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [isUploading, setIsUploading] = useState(false)
@@ -16,6 +18,13 @@ export function useScoreUpload({ onUploadSuccess, onUploadError }: ScoreUploadOp
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
+    // 파일 창에서 "모든 파일"로 MP3를 골라도 올리지 않는다 — 변환은 준비 중(서버도 501, #307 6번)
+    if (file && file.name.toLowerCase().endsWith('.mp3')) {
+      setSelectedFile(null)
+      e.target.value = ''
+      setStatus({ kind: 'error', text: MP3_NOT_READY })
+      return
+    }
     if (file) {
       setSelectedFile(file)
       setStatus(null)
