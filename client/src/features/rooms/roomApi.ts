@@ -1,6 +1,6 @@
 // 방 생성/비밀번호 API (P2-6). 비밀번호는 서버가 해시해서 저장하므로 방 생성은 서버를 거친다.
 // 방 조회는 Supabase: 비공개 방도 id를 알면 get_room(id)로 조회한다(목록에는 RLS로 숨김).
-import { apiRequest } from '../../shared/lib/apiRequest'
+import { apiFetch, apiRequest } from '../../shared/lib/apiRequest'
 import { supabase } from '../../shared/lib/supabaseClient'
 
 export interface CreateRoomInput {
@@ -47,7 +47,8 @@ export const OCCUPANCY_MAX_ROOMS = 100
  * 서버가 숫자만 내준다(로그인 없이, GET /api/rooms/occupancy).
  */
 export async function fetchRoomOccupancy(ids: readonly string[]): Promise<RoomOccupancy> {
-  const res = await fetch(`${getApiUrl()}/api/rooms/occupancy?ids=${ids.slice(0, OCCUPANCY_MAX_ROOMS).map(encodeURIComponent).join(',')}`)
+  // 공개 API — 인증 헤더를 붙이지 않는다(목록은 로그인 없이 본다)
+  const res = await apiFetch(`/api/rooms/occupancy?ids=${ids.slice(0, OCCUPANCY_MAX_ROOMS).map(encodeURIComponent).join(',')}`, { auth: false })
   if (!res.ok) throw new Error(`악기 자리 조회 실패 (${res.status})`)
   return ((await res.json()) as { rooms: RoomOccupancy }).rooms
 }
