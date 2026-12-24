@@ -11,6 +11,7 @@ import {
   type RefObject,
 } from 'react'
 import { cx } from '../cx'
+import { fitSide, verticalBounds } from './popoverFit'
 import base from './base.module.css'
 import styles from './Popover.module.css'
 
@@ -162,7 +163,8 @@ function PopoverPanel({ id, label, align, side, className, rootRef, triggerRef, 
   // 실제로 띄운 쪽: 고른 쪽에 자리가 없고 반대쪽에 있으면 뒤집는다
   const [placed, setPlaced] = useState(side)
 
-  // 가로로 화면 밖이면 안쪽으로 밀고, 세로로 자리가 없으면 뒤집는다(열 때·창 크기·내용 크기가 바뀔 때)
+  // 가로로 화면 밖이면 안쪽으로 밀고, 세로로 자리가 없으면 뒤집는다(열 때·창 크기·내용 크기가 바뀔 때, 그리고 열린 채 페이지나 조상 칸이 스크롤될 때 —
+  // 버튼이 움직이면 남는 자리가 달라진다). 뒤집은 결과는 다음 판단에 들어가지 않아(고른 쪽과 잰 값만 본다) 스크롤 중에 떨리지 않는다
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
@@ -177,10 +179,21 @@ function PopoverPanel({ id, label, align, side, className, rootRef, triggerRef, 
     }
     keepInView()
     window.addEventListener('resize', keepInView)
+    // 스크롤은 프레임마다 한 번만 다시 잰다. scroll은 위로 퍼지지 않으므로 capture로 조상 스크롤 칸의 것까지 듣는다
+    let frame = 0
+    const onScroll = () => {
+      frame ||= requestAnimationFrame(() => {
+        frame = 0
+        keepInView()
+      })
+    }
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true })
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(keepInView)
     observer?.observe(el)
     return () => {
       window.removeEventListener('resize', keepInView)
+      window.removeEventListener('scroll', onScroll, { capture: true })
+      cancelAnimationFrame(frame)
       observer?.disconnect()
     }
   }, [align, side, rootRef])
@@ -222,34 +235,4 @@ function PopoverPanel({ id, label, align, side, className, rootRef, triggerRef, 
       {children}
     </div>
   )
-}
-
-/** 버튼과 팝업 사이 틈(Popover.module.css의 .below·.above와 같다) */
-const ANCHOR_GAP = 6
-
-/** 세로 자리: 화면과, overflow로 자르는 조상들(스크롤 칸 등)이 겹치는 범위 */
-function verticalBounds(from: HTMLElement): { top: number; bottom: number } {
-  let top = 0
-  let bottom = window.innerHeight
-  for (let node = from.parentElement; node && node !== document.body; node = node.parentElement) {
-    const s = getComputedStyle(node)
-    if (s.overflowY === 'visible' && s.overflow === 'visible') continue
-    const r = node.getBoundingClientRect()
-    top = Math.max(top, r.top)
-    bottom = Math.min(bottom, r.bottom)
-  }
-  return { top, bottom }
-}
-
-/** 고른 쪽에 들어가면 그쪽, 아니면 반대쪽에 들어갈 때만 반대쪽. 둘 다 안 들어가면 고른 쪽 그대로(내용은 칸이 스크롤한다) */
-function fitSide(
-  side: 'bottom' | 'top',
-  height: number,
-  anchor: { top: number; bottom: number },
-  bounds: { top: number; bottom: number },
-): 'bottom' | 'top' {
-  const room = { top: anchor.top - ANCHOR_GAP - bounds.top, bottom: bounds.bottom - anchor.bottom - ANCHOR_GAP }
-  const other = side === 'top' ? 'bottom' : 'top'
-  if (height <= room[side]) return side
-  return height <= room[other] ? other : side
 }
