@@ -143,14 +143,13 @@ export class StemSeparationService {
     }
   }
 
-  /** 분리 기록 저장. 실패는 로그만 (스템은 이미 업로드됨 — 기존 동작) */
+  /**
+   * 분리 기록 저장. DB 오류는 throw — 예전엔 로그만 남기고 성공으로 답해서, 사용자는 기록(히스토리·삭제)이 없는
+   * 스템을 받았고 저장소에는 주인 없는 스템이 남았다. 호출자(separate-stems)가 올린 스템을 지우고 503으로 답한다
+   */
   async saveRecord(row: NewStemSeparation): Promise<void> {
-    try {
-      await this.need().separations.insert(row)
-      console.log(`[DB] Separation record saved: ${row.id} as "${row.original_filename}"`)
-    } catch (dbError) {
-      console.error('[DB] Failed to save separation record:', dbError)
-    }
+    await this.need().separations.insert(row)
+    console.log(`[DB] Separation record saved: ${row.id} as "${row.original_filename}"`)
   }
 
   /** 사용자의 미만료 완료 기록 (최근순 50개), 스템 URL은 signStemRef 규칙. DB 오류는 throw */
@@ -250,7 +249,9 @@ export class StemSeparationService {
     try {
       await separations.deleteById(id)
     } catch (deleteError) {
-      throw new ServiceError(500, { success: false, error: (deleteError as Error).message })
+      // 내부 DB 메시지는 로그에만 — 응답은 고정 문구(서버 보안 점검 규칙)
+      console.error(`[Delete] DB 기록 삭제 실패 (${id}):`, (deleteError as Error).message)
+      throw new ServiceError(500, { success: false, error: '분리 기록 삭제에 실패했습니다.' })
     }
     console.log(`[Delete] Separation deleted: ${id}`)
   }
