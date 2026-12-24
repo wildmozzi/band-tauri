@@ -13,15 +13,24 @@ RoomHeader      방 이름 · "연주자 n/6, 관람 m명" · (방장) RequestsP
 ├ 왼쪽 188px    MetronomeSection(연주 중) · EngineRecording(연주 중) / BroadcastRecording(관람 중)
 ├ 가운데        MixerHead(믹서 이름 + ParticipationControl) · 안내 줄(ParticipationNotices·EchoRequests)
 │               · MixerStrips(MyStrip · PeerStrip×n · 빈자리 · [관람 중: BroadcastStrip] · MasterStrip) · 방 소개 · AudioStatusBar("자세히" → EngineDiagnostics)
+│               (관객 PA 탭이면 안내 줄에 PaBar, 믹서 자리에 PaStrips — 아래 "관객 PA 탭")
 └ 오른쪽 240px  RoomChat
 ```
 
 - **모양과 동작을 나눈다.** 컴포넌트는 `state/roomHooks`의 선택 구독 훅으로 읽고 그리기만 한다. 조작 흐름·지역 상태는 `hooks/`(연주 참여 `usePerformControls`, 메트로놈 `useMetronomeControls`, 엔진 녹음 `useEngineRecording`, 거절 사유 `useRejectPicker`), 표시용 계산은 순수 함수(`mixerModel`·`engineText`·`engineDiagLines`·`earLatency`)에 둔다.
-- **채널 스트립은 틀 하나**(`ChannelStrip`: 아바타·이름·보조 글·페이더·음량·패닝·버튼·맨 아래 줄)에 종류별 내용만 끼운다. 줄마다 높이가 정해져 있어 내용이 빠져도 옆 스트립과 맞고, 남는 높이는 페이더 줄만 갖는다. 나중에 탭(관객 PA)은 `MixerHead`의 제목 자리에, 사진·레벨은 스트립의 아바타·페이더 자리에 들어간다.
+- **채널 스트립은 틀 하나**(`ChannelStrip`: 아바타·이름·보조 글·페이더·음량·패닝·버튼·맨 아래 줄)에 종류별 내용만 끼운다. 줄마다 높이가 정해져 있어 내용이 빠져도 옆 스트립과 맞고, 남는 높이는 페이더 줄만 갖는다. 관객 PA 탭도 같은 틀을 쓴다. 나중에 사진·레벨은 스트립의 아바타·페이더 자리에 들어간다.
 - **높이 배분은 가운데 칸의 grid 한 줄**(`DesktopRoom.module.css`): 믹서 `minmax(258px, 428px)`, 방 소개 `minmax(0, 1fr)`. 창이 낮아지면 방 소개가 먼저 사라지고 그다음 페이더가 줄어든다. 높이 420px·폭 780px 아래에서만 페이지가 스크롤된다(`e2e/desktop-room`이 검사).
 - **레벨 막대는 다시 그리지 않는다**: `LevelMeter`가 `useRoomLevel`로 스토어를 직접 구독해 `Meter.set()`을 부른다.
 - **연주 중에만 그리는 조각**(MyStrip·MetronomeSection·EngineRecording·EngineDiagnostics)은 `performerUi` 묶음, 나머지는 `DesktopRoom` 묶음이다([구조 문서](frontend-architecture.md) 1절).
 - 에코 측정 대화상자·오디오 설정(features/settings)도 새 디자인이다(아래 "오디오 설정"). 합주실의 대화상자·안내 띠·입장 전 화면·미니 플레이어는 아래 "합주실 둘레".
+- **관객 PA 탭**(P2-30, `PaMixer.tsx`·`paMixerModel.ts`·`usePaMixer.ts` — 설계 [audience-pa-design](overhaul/audience-pa-design.md) 5절):
+  - **탭은 서버가 준 조절 권한(`pa.canControl`)이 있을 때만 생긴다**(`isHost`가 아니다). 권한이 없으면 `MixerHead`는 지금까지의 제목(`<h2>내 모니터`)만 그리고 탭·`관객 PA`라는 글자·`mixer-panel-*` id 모두 DOM에 없다. 권한이 있으면 제목 자리가 kit `Tabs`(`내 모니터` | `관객 PA`)가 되고 설명이 `관람자에게 들리는 소리`로 바뀐다. 고른 탭은 `useMixerTab`(DesktopRoom)이 갖는다 — 권한을 잃으면 내 모니터로 돌아가고 닫힌 이유(`PaClosedNotice`)가 안내 줄에 뜬다.
+  - **`PaBar`**(안내 줄 자리 한 줄, 왼쪽 강조색 띠): `방송 담당: ○○`(서버가 준 `broadcaster` — 연주자가 없으면 "연주자가 없습니다"), `관객 소리 듣기` 스위치(연주 중이 아니면 `방송으로 듣는 중`), `기본값으로`(대화상자로 한 번 확인). 그 아래 안내는 **가장 급한 것 하나만**(`paNotice`: 끊김 > 세션 안내(전달 안 됨·늦게 전달됨) > 방송 담당 어긋남) — 800×450에서도 창 하나에 들어가야 해서다. 방송 담당 어긋남(아무도 받지 않음·내가 계산한 담당과 다른 앱)은 5초 넘게 이어질 때만 알린다(`useSustainedMismatch`).
+  - **`PaStrips`**: 개인 믹서와 같은 `ChannelStrip` 틀(자리 여섯 + `방송 전체`)에 위쪽 강조색 한 줄. 채널은 현재 연주자(나 포함 — 내 입력도 채널 하나)의 음량·좌우·음소거이고 값은 스토어 `pa` 슬라이스, 조작은 `RoomActions.pa().set`만 부른다(개인 믹서 명령과 섞이지 않는다 — `PaMixer.test.tsx`). 이름표는 `○○ 관객 음량`·`○○ 관객 패닝`으로 개인 믹서와 다르다. 채널 레벨은 소스 레벨 × PA 게인, 방송 레벨은 `engine_stats.paLevel`(관람 중이면 받는 방송의 레벨). 페이더 범위는 개인 믹서와 같은 0~1(−∞~0 dB)이다 — 서버·엔진은 4(+12 dB)까지 받지만 화면에서는 올리지 않는다.
+  - **끄는 동안 덮어쓰지 않는다**: 손잡이를 잡고 있는 동안(`useHeldValue` — pointerdown부터 창의 pointerup까지) 그 페이더는 밖에서 온 값(다른 권한자의 조작)으로 움직이지 않고, 놓으면 지금 값을 따른다. 내 조작의 메아리는 세션이 막는다(`paLogic`의 `pending`).
+  - **듣는 중**: 켜면 머리줄과 `방송 전체` 채널에 `듣는 중` 꼬리표. **관객 PA 탭을 떠나면 꺼진다**(탭 전환·권한 잃음·화면 나감 — `useMixerTab`). 모니터링을 꺼 둔 사람이 켜면 먼저 하울링 안내 대화상자(확인/취소, `다시 보지 않기`는 이 기기 `band_pa_listen_notice_v1`).
+  - **끊긴 동안**(`signalStatus`가 `connected`가 아님): 페이더·좌우·음소거·기본값으로를 끄고 "연결이 끊겨 조절할 수 없습니다." — `관객 소리 듣기`는 그대로 쓴다.
+  - 미리보기 `/dev/room?view=performer|viewer&pa=tab|listening|empty|undelivered|closed`(`pa`가 없으면 권한 없는 사람의 화면), 기준 이미지·동작 `e2e/audience-pa`.
 - **업데이트 알림**(화면 아래 가운데, `settings/UpdateNotice`)이 떠 있으면 그 높이(`--ui-bottom-notice`)만큼 화면 아래를 비운다 — 상태 줄과 믹서가 가리지 않는다.
 
 ### 웹 관람 화면 (`features/room/components/spectator`, UI 개편 2단계 B)

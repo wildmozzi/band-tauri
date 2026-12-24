@@ -24,9 +24,19 @@ vi.mock('./performerUiLoader', () => ({
   EngineRecording: ({ peers, roomTitle }: { peers: unknown; roomTitle: string }) => <div data-testid="engine-recording">{JSON.stringify({ peers, roomTitle })}</div>,
 }))
 vi.mock('./Mixer', () => ({
-  MixerHead: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  MixerStrips: () => <div data-testid="strips" />,
+  MixerHead: ({ tabs, children }: { tabs?: { tab: string; onTab: (tab: string) => void; listening: boolean } | null; children: React.ReactNode }) => (
+    <div data-testid="mixer-head" data-tab={tabs?.tab ?? 'none'} data-listening={String(tabs?.listening ?? false)}>
+      {tabs && <button onClick={() => tabs.onTab(tabs.tab === 'pa' ? 'monitor' : 'pa')}>탭 바꾸기</button>}
+      {children}
+    </div>
+  ),
+  MixerStrips: ({ id }: { id?: string }) => <div data-testid="strips" data-id={id ?? ''} />,
   EchoRequests: () => <div data-testid="echo-requests" />,
+}))
+vi.mock('./PaMixer', () => ({
+  PaBar: () => <div data-testid="pa-bar" />,
+  PaClosedNotice: () => <div data-testid="pa-closed" />,
+  PaStrips: ({ id }: { id?: string }) => <div data-testid="pa-strips" data-id={id ?? ''} />,
 }))
 vi.mock('../RequestsPopover', () => ({ RequestsPopover: () => <button>요청 팝업</button> }))
 vi.mock('./AudioStatusBar', () => ({ AudioStatusBar: () => null }))
@@ -126,6 +136,27 @@ describe('DesktopRoom 배선', () => {
     expect(hooks.openRoomSettings).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: '방 설정' }))
     expect(hooks.openRoomSettings).toHaveBeenCalledTimes(1)
+  })
+
+  it('관객 PA(P2-30): 조절 권한이 없으면 머리줄에 탭을 넘기지 않고(방장 화면이어도 — 권한은 서버가 준 canControl), 개인 믹서만 그린다', () => {
+    renderRoom(true)
+    expect(screen.getByTestId('mixer-head').dataset.tab).toBe('none')
+    expect(screen.getByTestId('strips').dataset.id).toBe('')
+    expect(screen.queryByTestId('pa-strips')).toBeNull()
+    expect(screen.queryByTestId('pa-bar')).toBeNull()
+  })
+
+  it('관객 PA(P2-30): 권한이 있으면 탭을 넘기고, 관객 PA 탭에서는 개인 믹서 대신 관객 PA 믹서와 도구 줄을 그린다', () => {
+    store.update({ pa: { ...store.getSnapshot().pa, canControl: true, epoch: 'e1', listening: true } })
+    renderRoom(false)
+    expect(screen.getByTestId('mixer-head').dataset.tab).toBe('monitor')
+    expect(screen.getByTestId('strips').dataset.id).toBe('mixer-panel-monitor')
+    expect(screen.getByTestId('pa-closed')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '탭 바꾸기' }))
+    expect(screen.getByTestId('mixer-head').dataset).toMatchObject({ tab: 'pa', listening: 'true' })
+    expect(screen.getByTestId('pa-strips').dataset.id).toBe('mixer-panel-pa')
+    expect(screen.getByTestId('pa-bar')).toBeTruthy()
+    expect(screen.queryByTestId('strips')).toBeNull()
   })
 
   it('화면 어디든 누르면 막혀 있던 소리 재생을 푼다', () => {

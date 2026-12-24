@@ -25,6 +25,7 @@ import { expect, test } from './test'
  *   따로 나온 공용 묶음 gzip 467 B가 첫 화면에 실린다. API 모듈 다섯이 한 모양을 쓰는 쪽을 골랐다(코디네이터 결정). 상한은 그대로 185)
  * → 180.46 kB(develop, #349 뒤) → 181.00 kB(P2-30 C1: 관객 PA 연결 — 스토어 `pa` 슬라이스·리듀서 분기·RoomProvider가 PA 세션에 일을
  *   알리는 자리·미러 훅. 규칙과 세션(paLogic·paSession)은 nativeRuntime 묶음에만 있다. 상한은 그대로 185)
+ * → 181.02 kB(develop, #350 뒤) → 181.04 kB(P2-30 C2: 관객 PA 화면 — 첫 화면에는 선택자 훅 useRoomPa만. 탭·믹서·안내는 DesktopRoom 묶음)
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 
@@ -32,6 +33,9 @@ const FIRST_LOAD_JS_GZIP_KB = 185
 const PERFORMER_UI_MARKERS: [chunk: RegExp, marker: string][] = [
   [/^DesktopRoom-.*\.js$/, '메트로놈과 녹음'],
   [/^DesktopRoom-.*\.js$/, '내 귀에만 들리는 소리'],
+  // 관객 PA 탭(P2-30 C2): 탭·도구 줄·듣기 전 안내
+  [/^DesktopRoom-.*\.js$/, '관람자에게 들리는 소리'],
+  [/^DesktopRoom-.*\.js$/, '하울링이 날 수 있어요'],
   [/^performerUi-.*\.js$/, '공유 메트로놈'],
   [/^performerUi-.*\.js$/, '저장 폴더 확인 중'],
   [/^performerUi-.*\.js$/, '마이크 끄기'],

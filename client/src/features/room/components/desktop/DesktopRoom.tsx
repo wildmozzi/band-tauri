@@ -10,7 +10,7 @@ import { useCopyNotice } from '../../hooks/useCopyNotice'
 import { usePerformControls } from '../../hooks/usePerformControls'
 import { useRoomHostActions } from '../../hooks/useRoomHostActions'
 import { useRoomSettingsForm } from '../../hooks/useRoomSettingsForm'
-import { useRoomConnection, useRoomMixer, useRoomPerform, useRoomRecordings, useRoomRequests } from '../../state/roomHooks'
+import { useRoomConnection, useRoomMixer, useRoomPa, useRoomPerform, useRoomRecordings, useRoomRequests } from '../../state/roomHooks'
 import { instrumentUsage, performerName, type DetailRoom } from '../../roomDetailModel'
 import { AudioFallbackBanner } from '../AudioFallbackBanner'
 import { DeviceNoticeBanner } from '../DeviceNoticeBanner'
@@ -24,6 +24,9 @@ import { RoomSettingsModal } from '../RoomSettingsModal'
 import { AudioStatusBar } from './AudioStatusBar'
 import { BroadcastRecording } from './BroadcastRecording'
 import { EchoRequests, MixerHead, MixerStrips } from './Mixer'
+import { PaBar, PaClosedNotice, PaStrips } from './PaMixer'
+import { mixerPanelId, type MixerTab } from './paMixerModel'
+import { useMixerTab } from './usePaMixer'
 import { ParticipationControl, ParticipationNotices } from './Participation'
 import { RequestsPopover } from '../RequestsPopover'
 import { RoomHeader } from './RoomHeader'
@@ -41,6 +44,7 @@ export function DesktopRoom({
   hostNickname,
   isHost,
   onLeave,
+  initialMixerTab,
 }: {
   room: DetailRoom
   hostNickname: string | null
@@ -48,6 +52,8 @@ export function DesktopRoom({
   isHost: boolean
   /** 방을 떠나 목록으로 */
   onLeave: () => void
+  /** 처음 열어 둘 믹서 탭(미리보기용 — 관객 PA 탭은 권한이 있을 때만 열린다) */
+  initialMixerTab?: MixerTab
 }) {
   useHideAppChrome()
   const navigate = useNavigate()
@@ -60,6 +66,9 @@ export function DesktopRoom({
   const settings = useRoomSettingsForm(room, room.id, user?.id, isHost)
   const { handleSyncParticipants, handleDeleteRoom } = useRoomHostActions({ roomId: room.id, userId: user?.id, isHost, peerCount: peers.length, leaveRoom })
   const perform = usePerformControls(room.id, room.free_join, isHost)
+  // 관객 PA(P2-30): 탭은 서버가 준 조절 권한으로만 생긴다(isHost가 아니다)
+  const mixer = useMixerTab(initialMixerTab)
+  const paListening = useRoomPa().pa.listening
   const { copyNotice, copyText } = useCopyNotice()
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [chatDraft, setChatDraft] = useState('')
@@ -107,7 +116,7 @@ export function DesktopRoom({
         </aside>
 
         <div className={styles.center}>
-          <MixerHead>
+          <MixerHead tabs={mixer.canControl ? { tab: mixer.tab, onTab: mixer.setTab, listening: paListening } : null}>
             <ParticipationControl
               isPerformer={isPerforming}
               isHost={isHost}
@@ -122,8 +131,9 @@ export function DesktopRoom({
           <div>
             <ParticipationNotices isPerformer={isPerforming} isHost={isHost} freeJoin={room.free_join} />
             <EchoRequests />
+            {mixer.tab === 'pa' ? <PaBar /> : <PaClosedNotice />}
           </div>
-          <MixerStrips isHost={isHost} />
+          {mixer.tab === 'pa' ? <PaStrips id={mixerPanelId('pa')} /> : <MixerStrips isHost={isHost} id={mixer.canControl ? mixerPanelId('monitor') : undefined} />}
           <section className={styles.intro} aria-label="방 소개">
             <div className={styles.introBody}>
               <p className={styles.introMeta}>
