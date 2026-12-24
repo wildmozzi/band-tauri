@@ -78,6 +78,28 @@ const CARRY_SPAN_US: f64 = 8_000_000.0;
 /// 넘기는 기울기는 창의 점들이 직선에서 벗어난 양(가중 rms, µs)이 이 아래일 때만이다. 고른 회선(큐잉 평균 1 ms)의 점들은 0.1 ms쯤
 /// 벗어나고, 창 안에서 한 방향 지연이 2 ms 바뀌었으면(오프셋 1 ms 계단) 0.4 ms쯤 벗어난다.
 const KEEP_RESID_US: f64 = 300.0;
+/// 고른 회선 규칙의 다시 시작은 추정이 이만큼 넘게 움직일 때만이다. 서보는 1 ms 아래로 움직인 것을 공백으로 치지 않으므로
+/// (`servo::GAP_MIN_US`) 그 아래의 다시 시작은 소리에는 아무 일도 없이 창과 기울기만 버린다(PR #359 리뷰 M1).
+const MOVE_MIN_US: f64 = 1_000.0;
+/// 움직임이 작아 다시 시작하지 않았으면 이만큼(창 하나)은 고른 회선 규칙을 쓰지 않는다 — 그 표본들이 평소처럼 창에 들어가 추정이
+/// 천천히 옮겨 간다(안 그러면 같은 표본들이 후보를 되풀이해 채우고 추정은 제자리다).
+const CLEAN_SKIP_US: f64 = 16_000_000.0;
+/// 회선의 기준 지연이 올랐다: 최근 `LEVEL_SPAN_US`의 최소 왕복이 창의 최소 왕복보다 `max(LEVEL_US, 거칠기 / 2)` 넘게 길다. 그런
+/// 회선은 한 방향 지연이 오르내리는 회선이고, 지연이 줄 때의 표본은 **뜀처럼 보인다**(왕복이 창의 옛 점들만큼 짧고 오프셋이 다르다).
+/// 그때마다 다시 시작하면 20~40초에 한 번씩 창을 버리는데 추정이 더 맞아지지는 않는다 — 한 방향 변화는 원리상 볼 수 없다(리뷰 M1).
+/// 오른 것을 본 뒤 `CLEAN_HOLD_US` 동안은 고른 회선 규칙을 쓰지 않는다(거친 회선의 규칙 = P2-38-CS 그대로). 문턱이 거칠기를
+/// 따르는 까닭: 큐잉 평균 1.5 ms 회선의 6초 최소 왕복은 그것만으로 0.75 ms를 가끔 넘는다(그 판에서 ±2 ms 뜀을 7% 놓쳤다).
+const LEVEL_US: f64 = 750.0;
+const LEVEL_SPAN_US: f64 = 6_000_000.0;
+const CLEAN_HOLD_US: f64 = 30_000_000.0;
+/// 다시 시작한 뒤(어느 규칙으로든) 이만큼은 고른 회선 규칙을 쓰지 않는다: 창을 버렸으니 지연이 올랐던 흔적도 없어 위 잣대로는
+/// 못 가른다(지연이 창보다 오래 올라 있다 줄 때, +10 ms가 올라 거친 회선의 규칙으로 다시 시작한 뒤 줄 때). 되풀이되더라도 고른
+/// 회선 규칙의 다시 시작은 1분에 한 번을 넘지 않는다. 치르는 값: 뜀 뒤 1분 안의 **두 번째** 작은 뜀은 전처럼 15초가 걸린다.
+const CLEAN_BACKOFF_US: f64 = 60_000_000.0;
+/// 표본 간격(이동 평균)이 이보다 길면 고른 회선 규칙을 쓰지 않는다. 후보는 표본 `RUN_MAX_SAMPLES`개 안에 모이면 되는데 500 ms
+/// 간격이면 그것이 16초라, 붙들어 둔 추정이 낡아 뛰지 않았는데 다시 시작했다(리뷰 L1 — 16판 가운데 6판에서 300씨앗에 1~4회, 한
+/// 방향이 4초 붐볐다 6초 풀리는 회선에서 191회). 음원의 기준 피어는 120 ms 간격이고 손실 30%에서도 평균 약 190 ms다.
+const CLEAN_GAP_US: f64 = 300_000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Sample {
@@ -144,6 +166,8 @@ struct Run {
     seen: u32,
     /// 뜀을 가리킨 표본 가운데 왕복이 가장 짧은 것.
     best: Sample,
+    /// 후보의 표본들(뜀을 가리키지 않은 것 포함) 가운데 최소 왕복.
+    rtt_min: f64,
 }
 
 /// 직선 맞춤의 결과.
@@ -156,6 +180,8 @@ struct Fit {
     /// 다시 시작할 때 새 창에 넘길 만한 기울기: 이 창이 스스로 맞춘 것이고 창이 넉넉하다. 넘겨받은 기울기는 다시 넘기지 않는다 —
     /// 틀린 기울기가 다시 시작을 부르고 그 다시 시작이 같은 기울기를 넘기는 고리를 끊는다.
     keep: Option<f64>,
+    /// 창의 폭(가장 옛 점 ~ 가장 새 점, µs).
+    span_us: f64,
 }
 
 /// 피어 하나의 시계 오프셋 추정기.
@@ -175,6 +201,11 @@ pub struct ClockSync {
     /// 회선의 거칠기(µs, `ROUGH_ALPHA`)와 거기 넣은 표본 수.
     rough_us: f64,
     rough_n: u32,
+    /// 고른 회선 규칙을 쓸 수 있는 때(이 시각부터 — `CLEAN_HOLD_US`·`CLEAN_BACKOFF_US`·`CLEAN_SKIP_US`).
+    clean_from_us: f64,
+    /// 표본 간격의 이동 평균(µs, `CLEAN_GAP_US`)과 바로 앞 표본의 시각.
+    gap_us: f64,
+    last_mid_us: Option<f64>,
     /// 뜀으로 다시 시작한 횟수(`ClockEstimate::restarts`).
     restarts: u32,
 }
@@ -226,6 +257,8 @@ impl ClockSync {
                 self.bucket_start_us = Some(mid);
                 self.samples = 0;
                 (self.run, self.carry) = (None, None);
+                // 끊기기 전 회선의 거칠기·간격으로 방식을 고르지 않는다(리뷰 L5)
+                (self.rough_us, self.rough_n, self.clean_from_us, self.gap_us, self.last_mid_us) = (0.0, 0, 0.0, 0.0, None);
             }
         }
         if self.judge(&s) {
@@ -250,19 +283,34 @@ impl ClockSync {
     fn judge(&mut self, s: &Sample) -> bool {
         let pts = || self.cur.iter().chain(self.prev.iter().flatten());
         let n = pts().count();
-        let Some(f) = self.fit(s.mid_us) else { return false };
+        let Some(f) = self.fit(s.mid_us, true) else { return false };
+        // 창이 넉넉해졌으면 넘겨받은 기울기는 끝이다. 남겨 두면 Ping이 오래 끊겼다 돌아와 창이 다시 좁아질 때 한참 전의 기울기가
+        // 되살아난다(리뷰 L4)
+        if f.span_us >= CARRY_SPAN_US {
+            self.carry = None;
+        }
         // 근처에 점이 없으면(어긋난 표본만 4초 넘게 이어졌다) 창 전체의 최소 왕복과 견준다
         let local = pts().filter(|o| s.mid_us - o.mid_us <= LOCAL_US).map(|o| o.rtt_us).fold(f64::INFINITY, f64::min);
         let local = if local.is_finite() { local } else { f.est.rtt_us };
         let own = ((s.rtt_us - local) * 0.5).max(0.0);
         self.rough_n = self.rough_n.saturating_add(1);
-        self.rough_us += ROUGH_ALPHA.max(1.0 / self.rough_n as f64) * ((s.rtt_us - f.est.rtt_us).max(0.0) - self.rough_us);
+        let alpha = ROUGH_ALPHA.max(1.0 / self.rough_n as f64);
+        self.rough_us += alpha * ((s.rtt_us - f.est.rtt_us).max(0.0) - self.rough_us);
+        if let Some(last) = self.last_mid_us {
+            self.gap_us += alpha * ((s.mid_us - last).abs() - self.gap_us);
+        }
+        self.last_mid_us = Some(s.mid_us);
+        let recent = pts().filter(|o| s.mid_us - o.mid_us <= LEVEL_SPAN_US).map(|o| o.rtt_us).fold(f64::INFINITY, f64::min);
+        if recent.is_finite() && recent - f.est.rtt_us > LEVEL_US.max(0.5 * self.rough_us) {
+            self.clean_from_us = self.clean_from_us.max(s.mid_us + CLEAN_HOLD_US);
+        }
+        let clean_ok = self.rough_us <= CLEAN_ROUGH_US && s.mid_us >= self.clean_from_us && self.gap_us <= CLEAN_GAP_US;
         let gated = n >= GATE_MIN_POINTS && (s.offset_us - f.est.offset_us).abs() > own + f.queue_us + GATE_MARGIN_US;
 
         let mode = match &self.run {
             Some(r) => r.mode,
             None if n < GATE_MIN_POINTS => Mode::Early,
-            None if self.rough_us <= CLEAN_ROUGH_US => Mode::Clean,
+            None if clean_ok => Mode::Clean,
             None => Mode::Rough,
         };
         let now = |slope: f64, queue_us: f64, keep: Option<f64>| Line { mid_us: s.mid_us, offset_us: f.est.offset_us, slope, queue_us, keep };
@@ -274,9 +322,19 @@ impl ClockSync {
             (None, Mode::Clean) => now(f.slope.unwrap_or(0.0), f.queue_us, f.keep),
         };
         let clean = mode == Mode::Clean;
+        // 한 방향 지연이 준 뒤의 표본은 창에 넣지 않으므로 `local`은 옛(긴) 왕복이고, 새 표본은 모두 그보다 짧아 큐잉 몫이 0으로
+        // 재진다. 그러면 새 표본들끼리의 큐잉 차가 "서로 맞지 않는다"로 읽혀 처음부터 다시 센다(리뷰 M2 — 큐잉 1 ms에서 −10 ms를
+        // 잡는 데 최대 4.2초). 후보의 표본들 가운데 최소 왕복과도 견준다. 시계 뜀(왕복이 그대로)에서는 전과 같다.
+        let own_window = own;
+        let own = match &self.run {
+            Some(r) if r.mode != Mode::Rough => own.max((s.rtt_us - r.rtt_min) * 0.5),
+            _ => own,
+        };
         let off = s.offset_us - (line.offset_us + line.slope * (s.mid_us - line.mid_us));
         let margin = if clean { JUMP_MARGIN_US } else { GATE_MARGIN_US };
         let hit = self.rough_n >= ROUGH_MIN_SAMPLES && off.abs() > own + line.queue_us + margin;
+        // 창의 왕복에 견주면 뜀을 가리키는데 후보의 왕복에 견줘 큐잉 몫이 커서 세지 않은 표본: 후보가 살아 있는 동안은 창에도 넣지 않는다
+        let held = self.rough_n >= ROUGH_MIN_SAMPLES && off.abs() > own_window + line.queue_us + margin;
         // 뛴 것이면 어긋난 표본들이 **서로** 맞는다(새 오프셋 하나를 가리킨다).
         // - 고른 회선(처음 몇 초의 고른 회선 포함): 표본마다 참 오프셋이 있을 구간(오프셋 ± 큐잉 몫)이 겹쳐야 한다. 뜀을 가리키지 않는 표본도 그 구간이 후보와
         //   겹치면(왕복이 길어 옛 값과도 새 값과도 맞는다) 후보를 깨지 않고, 겹치지 않으면(옛 값만 맞다) 후보를 버린다.
@@ -285,14 +343,19 @@ impl ClockSync {
         let (lo, hi) = (s.offset_us - half, s.offset_us + half);
         // 처음 몇 초라도 회선이 고르면 고른 회선처럼 맞춰 본다: 이어져야 한다는 잣대로는 왕복이 긴 표본 하나가 후보를 깨고, 그 사이
         // 창이 섞여 10 ms 뜀을 16초 끄는 회가 남았다(큐잉 1 ms에서 300씨앗에 몇 회)
-        let tolerant = clean || (mode == Mode::Early && self.rough_us <= CLEAN_ROUGH_US);
+        let tolerant = clean || (mode == Mode::Early && clean_ok);
         let agrees = |r: &Run| match tolerant {
             true => lo <= r.hi && hi >= r.lo,
             false => hit && (off > 0.0) == r.above && (s.offset_us - r.best.offset_us).abs() <= GATE_MARGIN_US + (s.rtt_us - r.best.rtt_us).abs() * 0.5,
         };
-        let fresh = |seen: u32| Run { mode, line, lo, hi, above: off > 0.0, hits: 1, seen, best: *s };
+        let fresh = |seen: u32| Run { mode, line, lo, hi, above: off > 0.0, hits: 1, seen, best: *s, rtt_min: s.rtt_us };
         self.run = match self.run.take() {
             Some(mut r) if agrees(&r) => {
+                if s.rtt_us < r.rtt_min {
+                    // 앞 표본들의 큐잉 몫을 그만큼 작게 봤다: 모아 둔 구간을 넓힌다
+                    let d = (r.rtt_min - s.rtt_us) * 0.5;
+                    (r.lo, r.hi, r.rtt_min) = (r.lo - d, r.hi + d, s.rtt_us);
+                }
                 if hit {
                     (r.lo, r.hi, r.hits, r.line.keep) = (r.lo.max(lo), r.hi.min(hi), r.hits + 1, line.keep);
                     if s.rtt_us < r.best.rtt_us {
@@ -312,8 +375,14 @@ impl ClockSync {
             // 뜀을 가리킨 표본은 창에 넣지 않는다: 넣으면 후보가 차기 전에 추정이 새 값 쪽으로 끌려가(고른 회선·처음 몇 초는 거르지
             // 않는다) 다시 시작할 때 움직이는 양이 줄고 — 서보가 그만큼을 느린 길로 따라간다 — 후보가 깨지면 다음 후보는 이미 섞인
             // 추정과 견준다
-            return gated || hit;
+            return gated || hit || (held && self.run.is_some());
         };
+        if clean && (r.best.offset_us - (r.line.offset_us + r.line.slope * (r.best.mid_us - r.line.mid_us))).abs() <= MOVE_MIN_US {
+            // 움직일 양이 작다: 다시 시작하지 않고 한동안 평소처럼 창에 넣는다
+            self.run = None;
+            self.clean_from_us = self.clean_from_us.max(s.mid_us + CLEAN_SKIP_US);
+            return gated;
+        }
         // 시계가 뛰었다: 옛 표본을 버리고 어긋난 표본들 가운데 가장 좋은 것에서 다시 시작한다. 기울기는 넘겨준다
         self.prev = [None; BUCKETS];
         self.cur = Some(r.best);
@@ -321,16 +390,18 @@ impl ClockSync {
         self.samples = JUMP_SAMPLES as u64;
         self.restarts = self.restarts.wrapping_add(1);
         (self.run, self.carry) = (None, r.line.keep);
+        self.clean_from_us = self.clean_from_us.max(r.best.mid_us + CLEAN_BACKOFF_US);
         true
     }
 
     /// `at_us`(내 시계)에서의 오프셋 추정. 표본이 없으면 None.
     pub fn estimate(&self, at_us: f64) -> Option<ClockEstimate> {
-        self.fit(at_us).map(|f| f.est)
+        self.fit(at_us, false).map(|f| f.est)
     }
 
     /// 직선 맞춤.
-    fn fit(&self, at_us: f64) -> Option<Fit> {
+    /// `judging` = 표본을 견주는 데 쓴다: 추정의 큐잉 몫과 넘길 기울기도 구한다(`estimate`는 워커가 반복마다 부르므로 뺀다).
+    fn fit(&self, at_us: f64, judging: bool) -> Option<Fit> {
         let pts = || self.cur.iter().chain(self.prev.iter().flatten());
         // 다음 표본이 오면 창을 비울 만큼 끊겨 있다(`on_sample`의 `steps > BUCKETS`와 같은 때): 남은 것은 옛 표본뿐이다
         let stale = self.bucket_start_us.is_some_and(|b| at_us - b >= (BUCKETS + 1) as f64 * BUCKET_US);
@@ -388,15 +459,17 @@ impl ClockSync {
             samples: if stale { 0 } else { self.samples },
             restarts: self.restarts,
         };
-        excess[..n].sort_unstable_by(f64::total_cmp);
+        if judging {
+            excess[..n].sort_unstable_by(f64::total_cmp);
+        }
         // 넘길 만한 기울기인가: 점들이 직선에 붙어 있어야 한다. 한 방향 지연이 바뀐 창은 앞뒤 점이 계단을 이뤄 기울기가 가짜다
         // (15초 사이 5 ms면 약 300ppm)
         let resid = || {
             let sq = pts().zip(&weights).map(|(s, &w)| w * (s.offset_us - o_mean - k * (s.mid_us - t_mean)).powi(2)).sum::<f64>();
             (sq / sw).sqrt()
         };
-        let keep = slope.filter(|_| carried.is_none() && n >= GATE_MIN_POINTS && tmax - tmin >= CARRY_SPAN_US && resid() <= KEEP_RESID_US);
-        Some(Fit { est, queue_us: EST_QUEUE_GAIN * excess[n / 2] * 0.5, slope, keep })
+        let keep = slope.filter(|_| judging && carried.is_none() && n >= GATE_MIN_POINTS && tmax - tmin >= CARRY_SPAN_US && resid() <= KEEP_RESID_US);
+        Some(Fit { est, queue_us: EST_QUEUE_GAIN * excess[n / 2] * 0.5, slope, keep, span_us: tmax - tmin })
     }
 }
 
@@ -553,13 +626,19 @@ mod tests {
     /// 도착 순서대로 넣는 표본열(왕복이 Ping 간격보다 길면 뒤바뀐다). 편도 8 ms + 지수 큐잉, 시계 ±200ppm, Ping 간격에 0~20 ms
     /// 흔들림(제어 스레드 주기), `jump` = (시각 µs, 상대 시계가 뛴 양 µs). 돌려주는 것: (t0, t3, 상대 시계) 목록과 참값 함수.
     fn arrivals(seed: u64, queue_mean: f64, every_us: f64, loss: f64, jump: Option<(f64, f64)>, secs: f64) -> (Vec<(f64, f64, f64)>, impl Fn(f64) -> f64) {
+        arrivals_on(seed, queue_mean, every_us, loss, jump, secs, |_| 0.0)
+    }
+
+    /// `arrivals`에 한 방향(가는 쪽)에만 더해지는 지연 `extra(보낸 시각 µs) → µs`를 얹는다. 참값은 시계만이다(한 방향 지연은 추정을
+    /// 그 절반만큼 치우치게 하지만 시계가 바뀐 것은 아니다).
+    fn arrivals_on(seed: u64, queue_mean: f64, every_us: f64, loss: f64, jump: Option<(f64, f64)>, secs: f64, extra: impl Fn(f64) -> f64) -> (Vec<(f64, f64, f64)>, impl Fn(f64) -> f64) {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ seed.wrapping_mul(0x2545_F491_4F6C_DD1D));
         let ppm = if seed.is_multiple_of(2) { 200.0 } else { -200.0 };
         let truth = move |t: f64| t * ppm * 1e-6 + 5e6 + jump.map_or(0.0, |(at, j)| if t >= at { j } else { 0.0 });
         let mut v = Vec::new();
         let mut t = 1e6;
         while t < secs * 1e6 {
-            let d1 = 8000.0 + rng.exp(queue_mean);
+            let d1 = 8000.0 + rng.exp(queue_mean) + extra(t);
             let d2 = 8000.0 + rng.exp(queue_mean);
             if rng.next_f64() >= loss {
                 v.push((t, t + d1 + d2, t + d1 + truth(t + d1)));
@@ -679,6 +758,96 @@ mod tests {
                 }
                 assert_eq!(c.restarts, 0, "큐잉 {queue} 간격 {every} 손실 {loss} 씨앗 {seed}");
             }
+        }
+    }
+
+    /// PR #359 리뷰 M1: 한 방향 지연이 오르내리는 회선(다른 트래픽이 한쪽 큐를 채웠다 비운다)에서 지연이 줄 때마다 다시 시작하지
+    /// 않는다. 줄어든 뒤의 표본은 뜀처럼 보이는데(왕복이 창의 옛 점들만큼 짧고 오프셋이 다르다) 다시 시작해도 추정이 더 맞아지지
+    /// 않고 창과 기울기만 버린다. e049f92c는 +5 ms가 10초마다 오르내리는 회선에서 130초에 씨앗마다 6회까지 다시 시작했다
+    /// (develop 0회) — 지금은 많아야 1회(창에 오른 흔적이 없는 첫 번째)이고, 최악 오차는 develop보다 나쁘지 않다.
+    #[test]
+    fn a_line_whose_one_way_delay_wavers_does_not_keep_restarting() {
+        // (더해지는 양 µs, 올라 있는 초, 주기 초, 올라서 시작하나, 큐잉 평균 µs, 씨앗당 다시 시작 한도, develop의 10초 뒤 최악 오차 µs — 300씨앗)
+        let cases = [
+            (1_000.0, 10.0, 20.0, true, 300.0, 0, 730.0),
+            (2_000.0, 10.0, 20.0, true, 300.0, 1, 1_360.0),
+            (3_000.0, 20.0, 40.0, true, 300.0, 1, 2_130.0),
+            (5_000.0, 20.0, 40.0, true, 300.0, 1, 3_510.0),
+            (5_000.0, 20.0, 40.0, true, 1_000.0, 1, 3_830.0),
+            (5_000.0, 10.0, 20.0, true, 300.0, 1, 3_300.0),
+            (5_000.0, 10.0, 20.0, false, 300.0, 0, 3_260.0),
+            (5_000.0, 20.0, 40.0, false, 300.0, 0, 3_430.0),
+            (3_000.0, 20.0, 40.0, false, 300.0, 1, 2_080.0),
+            (5_000.0, 6.0, 30.0, true, 300.0, 1, 2_310.0),
+            // 거르기 문턱(4 ms)을 넘는 +10 ms는 오를 때마다 전부터 다시 시작했다(develop 씨앗당 6~7회): 그보다 늘지 않는다
+            (10_000.0, 10.0, 20.0, true, 300.0, 7, 6_860.0),
+            (10_000.0, 10.0, 20.0, false, 300.0, 6, 6_870.0),
+        ];
+        for (amp, on, period, on_first, queue, limit, before) in cases {
+            let mut worst = 0.0f64;
+            for seed in 1..=40 {
+                let extra = move |t: f64| {
+                    let phase = (t / 1e6) % period;
+                    if (on_first && phase < on) || (!on_first && phase >= period - on) { amp } else { 0.0 }
+                };
+                let (v, truth) = arrivals_on(seed, queue, 125_000.0, 0.0, None, 130.0, extra);
+                let mut c = ClockSync::new();
+                for (t0, t3, r) in v {
+                    c.on_sample(t0, t3, r);
+                    if t3 >= 10e6 {
+                        worst = worst.max((c.estimate(t3).unwrap().offset_us - truth(t3)).abs());
+                    }
+                }
+                assert!(c.restarts <= limit, "+{amp} µs {on}/{period}초 올라서 시작 {on_first} 큐잉 {queue} 씨앗 {seed}: 다시 시작 {}회", c.restarts);
+            }
+            assert!(worst <= before + 150.0, "+{amp} µs {on}/{period}초 올라서 시작 {on_first} 큐잉 {queue}: 최악 {worst:.0} µs (develop {before})");
+        }
+        // 톱니(30초에 걸쳐 0 → 4 ms로 오르다 뚝 떨어진다)
+        for seed in 1..=40 {
+            let (v, _) = arrivals_on(seed, 300.0, 125_000.0, 0.0, None, 130.0, |t| ((t / 1e6) % 30.0) / 30.0 * 4_000.0);
+            let mut c = ClockSync::new();
+            for (t0, t3, r) in v {
+                c.on_sample(t0, t3, r);
+            }
+            assert_eq!(c.restarts, 0, "톱니 씨앗 {seed}");
+        }
+    }
+
+    /// PR #359 리뷰 M2: 한 방향 지연이 줄어든 것을 꼬리 없이 잡는다. 줄어든 뒤의 표본은 창에 넣지 않으므로 그 표본들의 큐잉 몫을
+    /// 옛(긴) 왕복에 견줘 0으로 쟀고, 서로 맞지 않는다며 처음부터 다시 세어 큐잉 1 ms에서 최대 4.2초가 걸렸다(develop 1.13초,
+    /// 다만 −10 ms는 300씨앗 가운데 237을 놓쳤다). 후보의 표본들 가운데 최소 왕복에 견준다 — 300씨앗에서 평균 0.77초, 최대 1.13초.
+    #[test]
+    fn a_one_way_delay_drop_is_caught_without_a_tail() {
+        for drop in [10_000.0, 20_000.0, 40_000.0] {
+            for seed in 1..=60 {
+                let (v, truth) = arrivals_on(seed, 1_000.0, 125_000.0, 0.0, None, 75.0, move |t| if t < 60e6 { drop } else { 0.0 });
+                let (first, n, _) = after_jump(v, truth, 60e6, 5e6);
+                assert!(n == 1 && first.is_some_and(|f| f <= 1.5), "−{drop} µs 씨앗 {seed}: {first:?}초, {n}회");
+            }
+        }
+    }
+
+    /// PR #359 리뷰 L1: Ping 간격이 길면(500 ms) 고른 회선 규칙을 쓰지 않는다 — 후보를 모으는 표본 32개가 16초라 붙들어 둔 추정이
+    /// 낡는다. e049f92c는 아래 판들에서 300씨앗에 1~4회, 한 방향이 4초 붐볐다 6초 풀리는 회선에서 191회 다시 시작했다(develop 0).
+    #[test]
+    fn a_slow_ping_line_never_restarts() {
+        for (queue, loss) in [(1_000.0, 0.3), (1_500.0, 0.3), (2_000.0, 0.0), (2_000.0, 0.3), (3_000.0, 0.0), (4_000.0, 0.0)] {
+            for seed in 1..=60 {
+                let (v, _) = arrivals(seed, queue, 500_000.0, loss, None, 120.0);
+                let mut c = ClockSync::new();
+                for (t0, t3, r) in v {
+                    c.on_sample(t0, t3, r);
+                }
+                assert_eq!(c.restarts, 0, "큐잉 {queue} 손실 {loss} 씨앗 {seed}");
+            }
+        }
+        for seed in 1..=60 {
+            let (v, _) = arrivals_on(seed, 300.0, 500_000.0, 0.0, None, 120.0, |t| if (t / 1e6) % 10.0 < 4.0 { 5_000.0 } else { 0.0 });
+            let mut c = ClockSync::new();
+            for (t0, t3, r) in v {
+                c.on_sample(t0, t3, r);
+            }
+            assert_eq!(c.restarts, 0, "4초 붐빔 / 6초 풀림 씨앗 {seed}");
         }
     }
 

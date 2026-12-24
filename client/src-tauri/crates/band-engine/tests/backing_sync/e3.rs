@@ -321,6 +321,32 @@ fn route_step_scan() {
     }
 }
 
+/// 한 방향 지연이 `on`초 올랐다 내리기를 `period`초마다 되풀이한다(20초부터 끝까지).
+fn waver(sc: &mut Scenario, ms: f64, on: f64, period: f64, secs: f64) {
+    let mut from = 20.0;
+    while from < secs {
+        sc.detours.push(Detour { from: from * 1e6, to: (from + on) * 1e6, out_us: ms * 1e3, back_us: 0.0, cut: false });
+        from += period;
+    }
+}
+
+/// PR #359 리뷰 M1: 한 방향 지연이 오르내리는 회선(다른 트래픽이 한쪽 큐를 채웠다 비운다). 지연이 줄 때마다 시계 추정이 다시
+/// 시작하면 그때마다 음원을 다시 맞추는데 정렬은 나아지지 않는다(한 방향 변화는 원리상 볼 수 없다).
+#[test]
+#[ignore = "측정: 한 방향 지연이 오르내리는 회선"]
+fn wavering_delay_scan() {
+    let secs = 130.0;
+    for (ms, on, period) in [(2.0, 20.0, 40.0), (3.0, 20.0, 40.0), (5.0, 20.0, 40.0), (5.0, 10.0, 20.0), (5.0, 6.0, 30.0), (10.0, 10.0, 20.0), (10.0, 20.0, 40.0)] {
+        let js = jobs(&DRIFTS, 4);
+        let r = par_map(&js, |&(dev, d, s)| {
+            let mut sc = room(dev, d, 400.0 + ms * 3.0 + on + period / 100.0, secs, s);
+            waver(&mut sc, ms, on, period, secs);
+            step_result(&run(&sc), 20e6, secs * 1e6)
+        });
+        print_steps(&format!("한 방향 +{ms} ms, {on}초 올랐다 내림({period}초 주기)"), &r);
+    }
+}
+
 /// P2-38-CS 서보 후속 2의 세 경우(설계 2.5절 (10)): 연결 직후(시계 추정이 점 8개를 모으기 전)의 시계 뜀, 작은 뜀(±1~3 ms), 한 방향
 /// 지연이 줄어든 때. 잰 구간은 사건부터 끝까지다.
 #[test]
@@ -553,6 +579,23 @@ fn a_burst_of_small_gaps_does_not_pile_up() {
         let (other, hit) = (&o.stats[1 - who], &o.stats[who]);
         assert!(peak < 8.0 && other.resyncs == 0 && (1..=n as u64).contains(&hit.resyncs), "{who}: 최대 {peak:.2} ms, {hit:?}");
         assert_eq!(o.silence(who, at, f64::INFINITY), 0.0, "{who}: 무음");
+    }
+}
+
+/// PR #359 리뷰 M1: 한 방향 지연이 오르내리는 회선에서 지연이 줄 때마다 다시 맞추지 않는다. 거르기 문턱(4 ms) 아래의 오르내림은
+/// 다시 맞춤 0회이고 최대 오차는 그 절반 남짓(원리상 볼 수 없는 몫)이다 — e049f92c는 +5 ms 20초/40초 주기에서 130초에 3회씩 다시
+/// 맞췄다. 긴 판은 `wavering_delay_scan`(develop과 같다: 다시 맞춤 0회, 최대 2.32·3.23·3.78 ms).
+#[test]
+fn a_wavering_one_way_delay_does_not_cause_resyncs() {
+    // (ms, 올라 있는 초, 주기 초, 최대 오차 한도 ms — 잰 값 +0.3)
+    for (ms, on, period, limit) in [(3.0, 10.0, 20.0, 2.6), (5.0, 10.0, 20.0, 3.6)] {
+        let secs = 75.0;
+        let mut sc = room(DEVICES[0], DRIFTS[1], 400.0 + ms, secs, 1);
+        waver(&mut sc, ms, on, period, secs);
+        let o = run(&sc);
+        let r = step_result(&o, 20e6, secs * 1e6);
+        assert!(r[4] == 0.0 && r[5] == 0.0, "+{ms} ms: 다시 맞춤 {}회, 무음 {} ms, {:?}", r[4], r[5], o.stats);
+        assert!(r[2] <= limit, "+{ms} ms: 최대 오차 {:.2} ms", r[2]);
     }
 }
 

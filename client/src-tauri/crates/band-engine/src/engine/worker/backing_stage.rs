@@ -105,14 +105,14 @@ impl BackingStage {
     }
 
     /// 기준 시계 추정이 뜀으로 다시 시작했으면(`ClockEstimate::restarts`가 올랐다) 그 움직인 양 — 새 추정 − 바로 앞 추정을 지금까지 이은
-    /// 값 — 을 더해 둔다. 서보는 이것을 장치 공백과 같이 다룬다(4 ms 넘으면 다시 맞추고, 1~4 ms면 잠깐 빠른 한도 — 설계 2.5절 (9)).
+    /// 값 — 을 더해 둔다. 서보는 이것을 장치 공백과 같이 다룬다(1.5 ms 넘으면 다시 맞추고, 1~1.5 ms면 잠깐 빠른 한도 — 설계 2.5절 (9)·(10)).
     /// 기준이 바뀌었거나 추정이 없던 뒤의 첫 추정은 견줄 앞 값이 없어 세지 않는다(피어 객체가 새것이면 횟수도 0부터다).
     fn note_restart(&mut self, tag: u64, est: Option<&ClockEstimate>, at_us: f64) {
         let prev = self.ref_seen.take().filter(|p| p.0 == tag);
         let Some(e) = est else { return };
         if let Some((_, p, p_at)) = prev.filter(|p| e.restarts > p.1.restarts) {
             // 횟수가 둘 넘게 올랐어도 하나로 센다: 세대는 "이어지지 않는다"는 표시일 뿐이고 움직인 양은 아래에서 통째로 잰다
-            // (다시 시작 하나에 표본 8개 = 1초가 들어 이 틱 간격에는 두 번 생기지 않는다).
+            // (다시 시작 하나에 표본 6~8개 = 0.75~1초가 들어 이 틱 간격에는 두 번 생기지 않는다).
             self.ref_restarts = self.ref_restarts.wrapping_add(1);
             self.ref_jump_us += e.offset_us - (p.offset_us + p.drift_ppm * 1e-6 * (at_us - p_at));
         }

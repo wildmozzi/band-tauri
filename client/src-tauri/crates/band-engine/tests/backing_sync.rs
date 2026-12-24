@@ -775,18 +775,19 @@ fn a_ping_in_flight_across_a_route_change_does_not_yank_the_map() {
     assert_eq!(o.stats[1].resyncs, 0);
 }
 
-/// 장치 공백: 1.5 ms를 넘으면 다시 맞춰(이어 붙이기 — 무음 없음, 설계 2.5절 (10)) 0.6초 안에, 그 아래는 속도로 2 ms 안에 머문다
-/// (#301 리뷰 M2). 다시 맞춤이 무음이던 때는 문턱이 4 ms였고 3 ms 공백은 ±1000ppm으로 2초 안에 돌아왔다.
+/// 장치 공백: 1.5 ms를 넘으면 다시 맞춰 0.6초 안에, 그 아래는 속도로 2 ms 안에 머문다(#301 리뷰 M2). 30 ms까지는 이어 붙여
+/// 무음이 없고(설계 2.5절 (10)), 그보다 크면 채운 것을 버리고 다시 놓는다 — 옛 자리의 소리가 그만큼 어긋난 채 0.1초 나가는
+/// 것보다 조용한 편이 낫다(PR #359 리뷰 L2). 다시 맞춤이 늘 무음이던 때는 문턱이 4 ms였고 3 ms 공백은 2초 안에 돌아왔다.
 #[test]
 fn device_gaps_recover_quickly() {
-    for (ms, limit_s, resync) in [(1.2, 0.6, false), (3.0, 0.6, true), (6.0, 0.6, true), (50.0, 0.6, true)] {
+    for (ms, limit_s, resync) in [(1.2, 0.6, false), (3.0, 0.6, true), (6.0, 0.6, true), (20.0, 0.6, true), (50.0, 0.6, true)] {
         let at = 8e6;
         let (o, _) = case_run(DEVICES[0], DRIFTS[3], Case::Gap { who: 1, at, ms }, 14.0, 2);
         let back = back_within(&o, at);
         assert!(back <= limit_s, "{ms} ms 공백: {back:.2}초");
         let silent: f64 = o.silent[1].iter().map(|e| e.1).sum();
         assert_eq!((o.stats[1].resyncs, o.stats[0].resyncs), (resync as u64, 0), "{ms} ms");
-        assert!(silent == 0.0, "{ms} ms 공백: 무음 {silent:.0} ms");
+        assert!((silent == 0.0) == (ms <= 30.0) && silent < 200.0, "{ms} ms 공백: 무음 {silent:.0} ms");
     }
 }
 
