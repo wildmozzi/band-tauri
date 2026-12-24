@@ -1545,7 +1545,7 @@ pub(crate) fn aggregate_conn(files: &[FileReport]) -> ConnAgg {
     let relay = n("relay");
     let (failed, aborted) = (n("failed"), n("aborted"));
     let attempts = direct + relay + failed + aborted + pending;
-    let pct = |k: usize| (attempts > 0).then(|| k as f64 * 100.0 / attempts as f64);
+    let pct = |k: usize| (attempts > 0).then_some(k as f64 * 100.0 / attempts as f64);
     ConnAgg {
         sessions: units.len(),
         attempts,
