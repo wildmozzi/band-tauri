@@ -30,7 +30,7 @@ export interface SliderProps {
   /** 읽어 줄 값(예: '−3 dB') */
   valueText?: string
   disabled?: boolean
-  /** 좁은 화면(폭 768px 이하)에서 손잡이를 24px, 잡는 높이를 44px로 키운다(가로) */
+  /** 좁은 화면(폭 768px 이하, 가로로 든 휴대폰은 높이 540px 이하)에서 손잡이를 24px, 잡는 높이를 44px로 키운다(가로) */
   touch?: boolean
   className?: string
 }

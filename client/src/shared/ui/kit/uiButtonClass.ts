@@ -8,7 +8,7 @@ export interface UiButtonLook {
   variant?: 'primary' | 'secondary' | 'ghost' | 'accent' | 'danger'
   /** md 32 · sm 24 · xs 20 px(좁은 자리의 작은 버튼 — 채널 스트립) */
   size?: 'xs' | 'sm' | 'md'
-  /** 좁은 화면(폭 768px 이하 — 휴대폰·태블릿 세로)에서 누르는 자리를 44px로 키운다. 웹 화면의 버튼에 쓴다 */
+  /** 좁은 화면(폭 768px 이하 — 휴대폰·태블릿 세로, 높이 540px 이하 — 가로로 든 휴대폰)에서 누르는 자리를 44px로 키운다. 웹 화면의 버튼에 쓴다 */
   touch?: boolean
 }
 

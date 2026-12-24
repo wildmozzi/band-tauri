@@ -8,7 +8,7 @@ export interface TextInputProps extends Omit<InputHTMLAttributes<HTMLInputElemen
   type?: 'text' | 'search' | 'email' | 'password' | 'url' | 'tel' | 'date'
   /** 잘못된 값 표시(aria-invalid). 이유 글은 aria-describedby로 잇는다 */
   invalid?: boolean
-  /** 좁은 화면(폭 768px 이하)에서 높이를 44px로 키운다(글자는 16px — iOS가 입력칸을 확대하지 않게) */
+  /** 좁은 화면(폭 768px 이하, 가로로 든 휴대폰은 높이 540px 이하)에서 높이를 44px로 키운다(글자는 16px — iOS가 입력칸을 확대하지 않게) */
   touch?: boolean
 }
 

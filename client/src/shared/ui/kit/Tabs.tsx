@@ -17,7 +17,7 @@ export interface TabsProps<Id extends string> {
   items: readonly TabItem<Id>[]
   value: Id
   onChange: (id: Id) => void
-  /** 좁은 화면(폭 768px 이하)에서 탭의 누르는 자리를 44px로 키운다. 폭이 모자라면 ScrollRow로 감싼다 */
+  /** 좁은 화면(폭 768px 이하, 가로로 든 휴대폰은 높이 540px 이하)에서 탭의 누르는 자리를 44px로 키운다. 폭이 모자라면 ScrollRow로 감싼다 */
   touch?: boolean
   className?: string
 }

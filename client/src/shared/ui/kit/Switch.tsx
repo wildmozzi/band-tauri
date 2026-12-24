@@ -13,7 +13,7 @@ export interface SwitchProps {
   /** 스위치 밖에 따로 그린 설명(상태 줄 등)의 id — 설명 뒤에 덧붙는다 */
   'aria-describedby'?: string
   disabled?: boolean
-  /** 좁은 화면(폭 768px 이하)에서 누르는 줄 높이를 44px로 키운다 */
+  /** 좁은 화면(폭 768px 이하, 가로로 든 휴대폰은 높이 540px 이하)에서 누르는 줄 높이를 44px로 키운다 */
   touch?: boolean
   className?: string
 }

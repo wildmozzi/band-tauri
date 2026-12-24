@@ -730,6 +730,34 @@ describe('Popover', () => {
     }
   })
 
+  it('Tab으로 나가는 닫기를 거절하면 그 표시가 남지 않는다 — 나중에 닫을 때 포커스를 잃었으면 버튼으로 돌아간다(P2-40 ③)', () => {
+    vi.useFakeTimers()
+    try {
+      const view = (isOpen: boolean) => (
+        <>
+          <Popover open={isOpen} onOpenChange={() => {}} label="참여 요청" trigger={(p) => <UiButton {...p}>요청 1</UiButton>}>
+            <button>받기</button>
+          </Popover>
+          <button>바깥 버튼</button>
+        </>
+      )
+      const { rerender } = render(view(true))
+      const outside = screen.getByRole('button', { name: '바깥 버튼' })
+      // Tab으로 나감 → 닫기 요청을 쓰는 쪽이 거절해 열린 채로 남는다
+      act(() => {
+        outside.focus()
+        vi.runAllTimers()
+      })
+      expect(dialog()).not.toBeNull()
+      // 그 뒤 포커스가 갈 곳을 잃은 채로 밖에서 닫으면 버튼으로 돌아간다(남은 표시가 있으면 Tab으로 나간 것으로 보고 그대로 둔다)
+      act(() => outside.blur())
+      rerender(view(false))
+      expect(document.activeElement).toBe(trigger())
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('여는 버튼의 mousedown은 열린 동안만 막는다(포커스를 팝업에 둔다)', () => {
     render(<Harness />)
     const press = (el: Element) => {
