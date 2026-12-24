@@ -1,13 +1,14 @@
-import * as Tone from 'tone'
+import type { Gain, GrainPlayer, ToneAudioBuffer } from 'tone'
 import { getMusicFileUrl } from './musicApi'
 import { fetchAndDecodeStem, type DecodeContext } from './stemAudio'
+import { loadTone, PlayerDisposedError, startAudioInGesture, type ToneModule } from './toneAudio'
 
 export interface StemTrack {
   name: string
   url: string
-  buffer: Tone.ToneAudioBuffer | null
-  gainNode: Tone.Gain | null
-  source: Tone.GrainPlayer | null
+  buffer: ToneAudioBuffer | null
+  gainNode: Gain | null
+  source: GrainPlayer | null
   enabled: boolean
 }
 
@@ -20,6 +21,9 @@ export interface PlayerControls {
  * Tone.js 기반 다중 트랙 오디오 플레이어
  * 여러 스템을 동시에 재생하고 각 스템을 개별적으로 제어
  * GrainPlayer를 사용하여 템포와 음정을 독립적으로 조절
+ *
+ * Tone.js는 스템을 처음 올릴 때 받는다(toneAudio) — 만들기만 해서는 오디오 컨텍스트를 열지 않는다.
+ * 그 전에 정한 볼륨·템포·음정은 기억했다가 그때 반영한다.
  */
 export class MultiTrackPlayer {
   private tracks: Map<string, StemTrack> = new Map()
@@ -32,7 +36,9 @@ export class MultiTrackPlayer {
   private lastPositionTime: number = 0   // audioPosition이 확정된 시점
 
   // 오디오 효과
-  private masterGain: Tone.Gain | null = null
+  private tone: ToneModule | null = null
+  private masterGain: Gain | null = null
+  private masterVolume: number = 1.0
   private playbackRate: number = 1.0
   private pitchShift: number = 0
   private stemVolumes: Map<string, number> = new Map()
@@ -41,23 +47,21 @@ export class MultiTrackPlayer {
   private progressCallback?: (progress: number, currentTime: number) => void
   private progressInterval?: number
 
-  // Tone.js 초기화 여부
-  private isInitialized: boolean = false
-
-  constructor() {
-    this.initializeAudio()
-  }
+  // dispose 뒤에 끝난 받기·디코딩이 노드를 다시 만들지 않게
+  private disposed: boolean = false
 
   /**
-   * Tone.js 오디오 초기화
+   * Tone.js를 받고(처음 한 번) 마스터 게인을 만든다. Web Audio가 없으면 AudioUnsupportedError
    */
-  private initializeAudio() {
-    if (this.isInitialized) return
-
-    this.masterGain = new Tone.Gain(1.0).toDestination()
-    this.isInitialized = true
-
-    console.log('[MultiTrackPlayer] Tone.js initialized')
+  private async ensureAudio(): Promise<ToneModule> {
+    const Tone = this.tone ?? (await loadTone())
+    if (this.disposed) throw new PlayerDisposedError()
+    this.tone = Tone
+    if (!this.masterGain) {
+      this.masterGain = new Tone.Gain(this.masterVolume).toDestination()
+      console.log('[MultiTrackPlayer] Tone.js initialized')
+    }
+    return Tone
   }
 
   /**
@@ -65,17 +69,16 @@ export class MultiTrackPlayer {
    * @param stems - 스템 파일명 맵 { vocals: 'file1.mp3', drums: 'file2.mp3', ... }
    */
   async loadStems(stems: Record<string, string>): Promise<void> {
-    if (!this.masterGain) {
-      throw new Error('Audio not initialized')
-    }
+    // 누르기 안에서 불린다(기록에서 불러오기) — 무엇이든 기다리기 전에 오디오 컨텍스트를 깨운다(Safari, toneAudio.startAudioInGesture).
+    // 여기서 Tone.start()를 기다리지 않는다: 누르기 밖이면 Safari에서 끝나지 않는다. 재생 버튼의 누르기(play)가 다시 깨운다
+    startAudioInGesture()
+    const Tone = await this.ensureAudio()
+    const masterGain = this.masterGain!
 
     console.log('[MultiTrackPlayer] Loading stems:', stems)
 
     // 기존 트랙 정리
     this.clearTracks()
-
-    // Tone.js 시작 (브라우저 정책)
-    await Tone.start()
 
     // 모든 스템 로드 (병렬)
     const loadPromises = Object.entries(stems).map(async ([stemName, stemUrl]) => {
@@ -89,10 +92,15 @@ export class MultiTrackPlayer {
         const buffer = new Tone.ToneAudioBuffer()
         const audioContext = Tone.getContext().rawContext as unknown as DecodeContext
         buffer.set(await fetchAndDecodeStem(audioContext, url))
+        // 받는 동안 정리됐으면(화면을 떠남·다른 곡을 고름) 노드를 만들지 않는다
+        if (this.disposed) {
+          buffer.dispose()
+          return
+        }
 
         // GainNode 생성 (개별 볼륨 제어용)
         const gainNode = new Tone.Gain(1.0)
-        gainNode.connect(this.masterGain!)
+        gainNode.connect(masterGain)
 
         // 트랙 정보 저장
         const track: StemTrack = {
@@ -119,6 +127,8 @@ export class MultiTrackPlayer {
     })
 
     await Promise.all(loadPromises)
+    // 디코딩하는 동안 정리됐다 — 올린 것이 없다
+    if (this.disposed) throw new PlayerDisposedError()
 
     console.log(`[MultiTrackPlayer] All stems loaded. Duration: ${this.duration.toFixed(2)}s`)
   }
@@ -131,8 +141,8 @@ export class MultiTrackPlayer {
       throw new Error('No tracks loaded')
     }
 
-    // Tone.js 시작 (브라우저 정책)
-    await Tone.start()
+    // Tone.js 시작 (브라우저 정책) — 트랙이 있으면 Tone은 이미 받았다
+    await this.tone!.start()
 
     // 일시정지 상태에서 재개
     if (this.isPaused) {
@@ -149,6 +159,7 @@ export class MultiTrackPlayer {
    * 새로운 재생 시작
    */
   private startNewPlayback(startOffset: number) {
+    const Tone = this.tone!
     console.log(`[startNewPlayback] called with offset=${startOffset}, playbackRate=${this.playbackRate}`)
 
     // 기존 소스 정리
@@ -282,9 +293,9 @@ export class MultiTrackPlayer {
    * @returns 현재 시간 (초)
    */
   getCurrentTime(): number {
-    if (this.isPlaying) {
+    if (this.isPlaying && this.tone) {
       // 경과 시간 * 재생속도 + 마지막 확정 위치
-      const elapsed = Tone.now() - this.lastPositionTime
+      const elapsed = this.tone.now() - this.lastPositionTime
       const currentTime = this.audioPosition + elapsed * this.playbackRate
       // 디버깅용 (1초마다 출력)
       if (Math.floor(elapsed) % 5 === 0 && elapsed > 0 && elapsed < 0.1) {
@@ -352,6 +363,7 @@ export class MultiTrackPlayer {
    */
   setMasterVolume(volume: number) {
     const clamped = Math.max(0, Math.min(1, volume))
+    this.masterVolume = clamped
     if (this.masterGain) {
       this.masterGain.gain.value = clamped
     }
@@ -372,14 +384,14 @@ export class MultiTrackPlayer {
   setTempo(tempo: number) {
     const clampedTempo = Math.max(0.5, Math.min(2.0, tempo))
 
-    if (this.isPlaying) {
+    if (this.isPlaying && this.tone) {
       // 현재 위치를 새 앵커로 저장
       this.audioPosition = this.getCurrentTime()
-      this.lastPositionTime = Tone.now()
+      this.lastPositionTime = this.tone.now()
       this.playbackRate = clampedTempo
 
       // 모든 소스에 동일한 오디오 시각에 rate 적용 (드리프트 방지)
-      const changeAt = Tone.now()
+      const changeAt = this.tone.now()
       this.tracks.forEach((track) => {
         if (track.source) {
           try {
@@ -505,7 +517,7 @@ export class MultiTrackPlayer {
       this.masterGain = null
     }
 
-    this.isInitialized = false
+    this.disposed = true
 
     console.log('[MultiTrackPlayer] Disposed')
   }

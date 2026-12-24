@@ -333,6 +333,6 @@ tokens.css                :root,[data-theme='dark'] / [data-theme='light'] — �
 
 ## 9. 데모 기능 (합주 목표 밖)
 
-- `demo-karaoke`·`demo-recording`·`demo-mixlab`은 [GOAL.md](GOAL.md) 밖의 데모다. 유지하되 라우트 지연 화면(`app/routeScreen`)으로만 받는다 — Tone.js·악보(OSMD)는 `/karaoke`에 들어갈 때만 내려받는다.
+- `demo-karaoke`·`demo-recording`·`demo-mixlab`은 [GOAL.md](GOAL.md) 밖의 데모다. 유지하되 라우트 지연 화면(`app/routeScreen`)으로만 받는다 — 악보(OSMD)는 `/karaoke`에 들어갈 때, 소리 엔진(Tone.js)은 그 안에서 스템·MIDI를 처음 올릴 때 내려받는다(`demo-karaoke/toneAudio` — Tone.js는 import되는 순간 AudioContext와 Worker를 만들므로 플레이어는 타입만 정적으로 import한다. Web Audio가 없는 브라우저에서도 화면은 뜨고 이유를 알린다, P2-41 ①).
 - 다른 기능은 데모를 import하지 않는다 — 참조는 app의 라우트(`app/routes.tsx`·`app/routeTable.ts`)와 dev 미리보기(`app/dev/ShellPreview.tsx`)뿐이다. 지울 때는 그 폴더, 그 참조 줄, 데모를 보는 e2e(`karaoke-screens`·`payment-stems`와 `bundle-budget`·`lazy-routes`·`contrast`·`mobile-layout`·`client-errors`의 데모 경로)를 같이 정리한다(ADR D3).
 - 남은 구조 정리는 구조 점검 이슈(#308)에 있다. 끝난 일을 이 문서에 할 일로 남기지 않는다.

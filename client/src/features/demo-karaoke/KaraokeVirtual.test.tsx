@@ -55,6 +55,7 @@ vi.mock('./ScoreDisplay', () => ({
 import { KaraokeVirtual } from './KaraokeVirtual'
 import { getMusicFileUrl } from './musicApi'
 import { noticeMessages, resetNotices } from '../../shared/ui/notify/testing'
+import { PlayerDisposedError } from './toneAudio'
 
 const player = () => players[players.length - 1]
 const file = (name: string, size = 3) => new File([new Uint8Array(size)], name)
@@ -188,6 +189,27 @@ describe('올린 파일 → 악보와 플레이어', () => {
     expect(disabledOf('재생')).toEqual([true])
   })
 
+  it('받는 동안 플레이어가 정리되면(탭·화면을 떠남) 실패로 알리지 않는다 — MusicXML·MIDI 모두 (#358 리뷰 L1)', async () => {
+    const leaving = vi.spyOn(console, 'error')
+    api.uploadMusicFile.mockResolvedValue({ success: true, fileType: 'xml', fileName: 'stored.musicxml', originalName: 'song.musicxml' })
+    const view = render(<KaraokeVirtual />)
+    player().loadMidiFromObject.mockRejectedValue(new PlayerDisposedError())
+    player().loadMidi.mockRejectedValue(new PlayerDisposedError())
+    pickFile(file('song.musicxml'))
+    fireEvent.click(uploadButton())
+    await screen.findByText('현재 파일:')
+    await waitFor(() => expect(player().loadMidiFromObject).toHaveBeenCalled())
+
+    api.uploadMusicFile.mockResolvedValue({ success: true, fileType: 'midi', fileName: 'stored.mid', originalName: 'song.mid' })
+    pickFile(file('song.mid'))
+    fireEvent.click(uploadButton())
+    await waitFor(() => expect(player().loadMidi).toHaveBeenCalled())
+    await act(async () => {})
+    expect(noticeMessages()).toEqual([])
+    expect(leaving).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
   it('MIDI: 그 파일 주소를 플레이어에 올리고, 악보 자리에는 지원하지 않는다는 안내', async () => {
     await uploaded({ fileType: 'midi', fileName: 'stored.mid', originalName: 'song.mid' }, 'song.mid')
     expect(player().loadMidi).toHaveBeenCalledWith(getMusicFileUrl('stored.mid'))
@@ -224,6 +246,18 @@ describe('플레이어 (재생·악기·템포)', () => {
     expect(player().stop).toHaveBeenCalledTimes(1)
     expect(disabledOf('재생', '일시정지', '정지')).toEqual([false, true, true])
     expect(screen.getByRole('progressbar', { name: '재생 진행' }).getAttribute('aria-valuenow')).toBe('0')
+  })
+
+  it('아직 플레이어에 올라오지 않았는데(소리 엔진·파일을 받는 중) 재생을 누르면 "재생 중"이 되지 않고 준비 중이라고 알린다 (#358 리뷰 L2)', async () => {
+    await uploaded({ fileType: 'midi', fileName: 'stored.mid', originalName: 'song.mid' }, 'song.mid')
+    player().play.mockResolvedValueOnce(false)
+    fireEvent.click(button('재생'))
+    await waitFor(() => expect(noticeMessages()).toContainEqual('아직 재생을 준비하고 있습니다. 잠시 뒤 다시 눌러 주세요.'))
+    expect(disabledOf('재생', '일시정지', '정지')).toEqual([false, true, true])
+
+    // 다 올라온 뒤에는 재생된다
+    fireEvent.click(button('재생'))
+    await waitFor(() => expect(disabledOf('재생', '일시정지', '정지')).toEqual([true, false, false]))
   })
 
   it('재생이 실패하면 이유를 알림창에', async () => {

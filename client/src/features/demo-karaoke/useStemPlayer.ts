@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { MultiTrackPlayer } from './MultiTrackPlayer'
 import { progressAt } from './musicRoomLogic'
+import { PlayerDisposedError } from './toneAudio'
 import { showNotice } from '../../shared/ui/notify'
 
 /**
@@ -52,13 +53,22 @@ export function useStemPlayer(hasStems: boolean) {
     }
   }, [])
 
-  /** 스템을 플레이어에 올리고 길이를 읽는다 */
-  const loadStems = async (stems: Record<string, string>) => {
-    if (playerRef.current) {
-      await playerRef.current.loadStems(stems)
-      const state = playerRef.current.getState()
-      setDuration(state.duration)
+  /**
+   * 스템을 플레이어에 올리고 길이를 읽는다. 올렸으면 true, 받는 동안 화면·탭을 떠났거나 다른 곡을 골라 그 플레이어가 정리됐으면 false
+   * (실패가 아니다 — 알리지 않는다). 누르기 안에서 기다림 없이 부른다: 플레이어가 그 자리에서 오디오 컨텍스트를 깨운다(Safari)
+   */
+  const loadStems = async (stems: Record<string, string>): Promise<boolean> => {
+    const player = playerRef.current
+    if (!player) return false
+    try {
+      await player.loadStems(stems)
+    } catch (error) {
+      if (error instanceof PlayerDisposedError) return false
+      throw error
     }
+    if (playerRef.current !== player) return false
+    setDuration(player.getState().duration)
+    return true
   }
 
   /** 다른 곡을 불러오기 전: 플레이어를 새로 만들고 재생 상태·스템 상태를 비운다 */
