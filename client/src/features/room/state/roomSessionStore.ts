@@ -10,6 +10,7 @@
 import type { EngineStats, MetronomeBeatUnit, MetronomeClickSound, PeerStats } from '../../../native/engineApi'
 import type { MetronomeView } from '../../../native/metronomeLogic'
 import type { PerformState } from '../../../native/performSession'
+import { EMPTY_PA, type PaView } from '../../../native/paView'
 import { computeViewers, selectBroadcaster } from '../../../native/broadcastLogic'
 import type { JoinError } from '../../rooms'
 import type { ChatMessage } from './chatModel'
@@ -120,6 +121,11 @@ export interface RoomState {
   recording: RecordingSlice
   local: LocalSlice
   miniPlayer: { active: boolean }
+  /**
+   * 관객 PA(관람 방송 전용 믹스, P2-30) — 관객 PA 세션(native/paSession)의 미러. 권한(`canControl`)이 없으면 값이 비어 있다.
+   * 웹에서는 늘 빈 값이다(PA 세션이 없다)
+   */
+  pa: PaView
 }
 
 export interface RoomDerived {
@@ -203,6 +209,7 @@ export function initialRoomState(over: Partial<RoomState> = {}): RoomState {
       sessionEnded: null,
     },
     miniPlayer: { active: false },
+    pa: EMPTY_PA,
     ...over,
   }
 }
@@ -285,7 +292,7 @@ function createDeriver(): (s: RoomState) => RoomDerived {
 }
 
 const SLICES = [
-  'connection', 'roster', 'perform', 'chat', 'requests', 'viewer', 'mixer', 'levels', 'recording', 'local', 'miniPlayer',
+  'connection', 'roster', 'perform', 'chat', 'requests', 'viewer', 'mixer', 'levels', 'recording', 'local', 'miniPlayer', 'pa',
 ] as const satisfies readonly (keyof RoomState)[]
 
 /** 슬라이스 하나의 필드들을 바꾸는 패치 (값이 모두 같으면 null) */

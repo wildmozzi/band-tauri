@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { engineStatsFixture, metronomeStatsFixture } from './testing/engineStats'
-import type { EngineConfig, EngineStats, LocalDescriptor, MetronomeConfig, PeerStats, RelayConfig, RelayStats } from './engineApi'
+import type { EngineConfig, EngineStats, LocalDescriptor, MetronomeConfig, PeerPa, PeerStats, RelayConfig, RelayStats } from './engineApi'
 import type { BackingEngine } from './backingEngine'
 import type { BackingHttp } from './backingSession'
 import { DEFAULT_ENGINE_CONFIG } from './engineConfig'
@@ -100,8 +100,11 @@ class FakeEngine implements EngineBackend {
   }
   /** 피어별 마지막 entryLeadMs(진단 3-3) */
   entryLeads = new Map<string, number | null | undefined>()
-  addPeer(peerId: string, _descriptor?: LocalDescriptor, entryLeadMs?: number | null) {
+  /** 피어별 마지막 관객 PA 처음 값(P2-30) */
+  peerPas = new Map<string, PeerPa | null | undefined>()
+  addPeer(peerId: string, _descriptor?: LocalDescriptor, entryLeadMs?: number | null, pa?: PeerPa | null) {
     this.entryLeads.set(peerId, entryLeadMs)
+    this.peerPas.set(peerId, pa)
     return this.track(`add:${peerId}`, async () => {
       if (this.addPeerFailures > 0) {
         this.addPeerFailures--
@@ -161,12 +164,13 @@ function setup(opts: { others?: string[]; opts?: PerformSessionOptions } = {}) {
   const engine = new FakeEngine()
   const clock = { now: 0 }
   const sent: SignalOut[] = []
-  const env = { selfId: 'me' as string | null, roomId: 'room' as string | null, others: opts.others ?? [] }
+  const env = { selfId: 'me' as string | null, roomId: 'room' as string | null, others: opts.others ?? [], pa: {} as Record<string, PeerPa> }
   const session = new PerformSession(engine, {
     send: (p) => sent.push(p),
     getSelfId: () => env.selfId,
     getRoomId: () => env.roomId,
     getOtherPerformers: () => env.others,
+    peerPa: (peerId) => env.pa[peerId] ?? null,
   }, { retryDelaysMs: [5, 5, 5], reconnectTimeoutMs: 30, deadStatsThreshold: 2, relayRetryMs: 20, now: () => clock.now, deviceRecoveryDelaysMs: [5, 5], deviceResetRetryDelaysMs: [5, 5, 5], deviceNoticeMs: 200, ...opts.opts })
   const start = (config: EngineConfig = DEFAULT_ENGINE_CONFIG) => session.start({ instrument: 'guitar', config, nickname: 'n', isHost: false })
   const types = () => sent.map((m) => m.type + ('to' in m ? `>${m.to}` : ''))
@@ -402,6 +406,24 @@ describe('PerformSession 피어/엔진 상태', () => {
     await session.pollStats()
     expect(engine.calls.filter((c) => c === 'stats')).toHaveLength(2)
     expect(session.getState().phase).toBe('idle')
+  })
+
+  it('P2-30: 피어를 붙일 때 그 연주자의 관객 PA 값(gain·pan)을 같이 넘긴다 — 엔진 재시작 뒤 다시 붙일 때도, 값이 없으면 null', async () => {
+    const { session, start, engine, env } = setup({ others: ['B', 'C'] })
+    env.pa.B = { gain: 0.5, muted: true, pan: -0.25 }
+    await start()
+    session.handleSignal({ type: 'native-descriptor', from: 'B', descriptor: desc(50) })
+    session.handleSignal({ type: 'native-descriptor', from: 'C', descriptor: desc(60) })
+    await flush()
+    expect(Object.fromEntries(engine.peerPas)).toEqual({ B: { gain: 0.5, muted: true, pan: -0.25 }, C: null })
+    // 새 clientId로 엔진을 다시 연 뒤(피어별 PA 값이 사라졌다) 다시 붙일 때는 그때의 값
+    env.pa.B = { gain: 2, muted: false, pan: 1 }
+    engine.peerPas.clear()
+    env.selfId = 'me2'
+    await session.welcome('me2', false)
+    session.handleSignal({ type: 'native-descriptor', from: 'B', descriptor: desc(50) })
+    await flush()
+    expect(engine.peerPas.get('B')).toEqual({ gain: 2, muted: false, pan: 1 })
   })
 
   it('P1-20: 연주 시작 → 첫 피어 소리 = (add_peer 시각 − 시작) + 엔진 firstAudioMs, 가장 빠른/늦은 피어', async () => {

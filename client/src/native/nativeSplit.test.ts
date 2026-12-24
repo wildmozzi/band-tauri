@@ -33,6 +33,10 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   restartLogic: ['native/performSession.ts', 'native/deviceRecovery.ts', 'native/performMetronome.ts'],
   performErrorText: ['native/performSession.ts', 'native/performRelay.ts', 'native/peerConnector.ts', 'native/performMetronome.ts'],
   backingEngine: ['native/nativeRuntime.ts', 'native/backingConvert.ts'],
+  // 관객 PA(P2-30): 세션은 런타임 묶음만, 규칙(순수 함수)은 세션만 값으로 import한다. 첫 화면 코드(스토어·RoomProvider)는 형식과
+  // 빈 값(paView)만 쓴다
+  paSession: ['native/nativeRuntime.ts'],
+  paLogic: ['native/paSession.ts'],
   // 엔진 오류 코드 목록·코드로 가르기·화면 안내(#309 H1): 첫 화면 코드는 engineApi의 engineErrorMessage만 쓴다(묶음 예산, #323).
   // 아래는 데스크톱 지연 묶음(연주 세션·연주자 UI·오디오 설정 본체·측정·진단 버튼) 안의 파일이다 — 첫 화면 JS에 없는 것은 묶음 예산 e2e가 본다
   engineErrors: [

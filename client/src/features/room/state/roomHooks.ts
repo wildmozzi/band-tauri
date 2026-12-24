@@ -6,6 +6,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo } from 'react'
 import { isNativeApp, type EngineStats, type MetronomeBeatUnit, type MetronomeClickSound, type PeerStats } from '../../../native/engineApi'
 import type { BackingCommands } from '../../../native/backingSession'
+import type { PaCommands } from '../../../native/paSession'
 import type { FirstAudioSummary } from '../../../native/firstAudio'
 import type { HostMetronomeTicket } from '../../../native/performSession'
 import type { RoomSessionStore, RoomSnapshot } from './roomSessionStore'
@@ -65,6 +66,8 @@ export interface RoomActions {
 
   /** 음원 함께 재생(P2-38) 명령. 데스크톱 앱이 아니면 null */
   backing: () => BackingCommands | null
+  /** 관객 PA 조작(P2-30 — 채널·전체 음량·초기화·관객 소리 듣기). 데스크톱 앱에만 있다(웹은 null). 값은 스토어의 `pa` 슬라이스 */
+  pa: () => PaCommands | null
 
   setMixVolume: (peerId: string, volume: number) => void
   setMixPan: (peerId: string, pan: number) => void

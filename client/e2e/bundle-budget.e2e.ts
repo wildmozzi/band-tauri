@@ -23,6 +23,8 @@ import { expect, test } from './test'
  *   첫 그리기 전에 받아 둔다, AudioSettingsGate). 상한은 그대로 185 — 첫 화면에 실리는 코드(RoomProvider 등)에 더할 때는 먼저 잰다
  * → 178.60 kB(develop, #335 뒤) → 178.98 kB(#308 L3: 서버 API 호출 공통 shared/lib/apiRequest — 첫 화면의 subscriptionApi·roomApi가 쓰므로
  *   따로 나온 공용 묶음 gzip 467 B가 첫 화면에 실린다. API 모듈 다섯이 한 모양을 쓰는 쪽을 골랐다(코디네이터 결정). 상한은 그대로 185)
+ * → 180.46 kB(develop, #349 뒤) → 181.00 kB(P2-30 C1: 관객 PA 연결 — 스토어 `pa` 슬라이스·리듀서 분기·RoomProvider가 PA 세션에 일을
+ *   알리는 자리·미러 훅. 규칙과 세션(paLogic·paSession)은 nativeRuntime 묶음에만 있다. 상한은 그대로 185)
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 
@@ -73,6 +75,10 @@ test('엔진 오류 코드 목록·안내는 첫 화면 JS에 없다', () => {
 
 /** 런타임 묶음 모듈의 고유 문자열(mixBridge 워클릿 이름, sessionLogic 액션, performSession 문구·신호) */
 const RUNTIME_MARKERS = [
+  // 관객 PA(P2-30 C1): 세션(paSession)과 규칙(paLogic) — 첫 화면에는 형식·빈 값(paView)과 리듀서 분기만 실린다
+  'pa-mix-subscribe',
+  'pa-unknown-channel',
+  '관객 PA 변경이 전달되지 않았습니다',
   'mix-ring-processor',
   'rejectPeer',
   'addPeerFailed',

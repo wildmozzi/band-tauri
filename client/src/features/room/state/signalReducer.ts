@@ -51,6 +51,10 @@ export type RoomEffect =
   | { type: 'server-error'; code: unknown; message: unknown }
   /** 방장이 나를 관람자로 내렸다(P2-9): 엔진 세션을 알림 없이 멈추고 안내 (서버가 이미 연주 상태를 지웠다) */
   | { type: 'demoted'; message: string }
+  /** 관객 PA(P2-30) 메시지(`pa-mix-state`·`pa-mix-access`·`pa-*` 에러): 관객 PA 세션에 넘긴다(데스크톱 앱에만 있다 — 웹은 버린다) */
+  | { type: 'pa-signal'; payload: SignalPayload }
+  /** room-state를 받았다(입장·세션 재개·재연결): 방송 중이면 관객 PA를 다시 구독한다 */
+  | { type: 'pa-room-state' }
 
 export interface SignalContext {
   selfId: string | null
@@ -118,7 +122,20 @@ function withoutKey<T>(obj: Record<string, T>, key: string): Record<string, T> {
 const UNHANDLED: SignalResult = { handled: false, patch: null, effects: [] }
 
 export function reduceRoomSignal(s: RoomState, p: SignalPayload, ctx: SignalContext): SignalResult {
-  return reduceChat(s, p, ctx) ?? reduceRequests(s, p) ?? reduceJoinError(s, p, ctx) ?? reduceParticipants(s, p, ctx) ?? UNHANDLED
+  return reduceChat(s, p, ctx) ?? reduceRequests(s, p) ?? reduceJoinError(s, p, ctx) ?? reducePa(p) ?? reduceParticipants(s, p, ctx) ?? UNHANDLED
+}
+
+// --- 관객 PA (P2-30) ---
+
+/**
+ * 관객 PA 메시지는 방 상태를 여기서 바꾸지 않는다: 적용 규칙(`epoch`·`rev`, 내 조작의 메아리)과 엔진 적용은 관객 PA 세션
+ * (native/paSession — 데스크톱 전용 지연 묶음)이 하고, 그 결과가 스토어의 `pa` 슬라이스로 미러된다. 구독 거부(`pa-subscribe-rejected`)를
+ * 포함해 어떤 PA 에러도 방 화면을 바꾸지 않는다
+ */
+function reducePa(p: SignalPayload): SignalResult | null {
+  const paError = p.type === 'error' && typeof p.code === 'string' && p.code.startsWith('pa-')
+  if (p.type !== 'pa-mix-state' && p.type !== 'pa-mix-access' && !paError) return null
+  return { handled: true, patch: null, effects: [{ type: 'pa-signal', payload: p }] }
 }
 
 // --- 채팅 ---
@@ -283,6 +300,8 @@ function reduceParticipants(s: RoomState, p: SignalPayload, ctx: SignalContext):
       // 재개했는데 서버는 내가 연주자가 아니라고 한다(끊긴 사이 내려졌는데 알림이 유실됨 등): 아무도 못 듣는 "연주 중"으로 남지 않게 멈춘다
       const ghost = ctx.verifySelfPerforming === true && p.isPerforming === false && (s.perform.phase === 'running' || s.perform.phase === 'restarting')
       if (ghost) effects.push({ type: 'stop-broadcast' }, { type: 'demoted', message: LOST_PERFORMER_MESSAGE })
+      // 방송을 멈출 일이 있으면 그 뒤에: 방송 중이면 관객 PA를 다시 구독하고, 아니면 남았을지 모를 옛 구독을 지운다
+      effects.push({ type: 'pa-room-state' })
       return {
         handled: true,
         patch: {

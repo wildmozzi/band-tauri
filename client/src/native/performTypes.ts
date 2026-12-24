@@ -3,7 +3,7 @@
  * performSession이 그대로 다시 내보내므로 쓰는 쪽은 `./performSession`에서 받아도 된다. 하위 객체(performMetronome 등)는
  * 세션을 import하지 않으려고 여기서 바로 받는다(docs/frontend-architecture.md 3절).
  */
-import type { EngineConfig, EngineStats, LocalDescriptor, MetronomeConfig, MetronomePlan, RelayConfig } from './engineApi'
+import type { EngineConfig, EngineStats, LocalDescriptor, MetronomeConfig, MetronomePlan, PeerPa, RelayConfig } from './engineApi'
 import type { MetronomeView } from './metronomeLogic'
 import type { FirstAudioSummary } from './firstAudio'
 import type { BackingHttp } from './backingSession'
@@ -13,8 +13,8 @@ import type { BackingView } from './backingLogic'
 export interface EngineBackend {
   start(config: EngineConfig, peerId: string): Promise<LocalDescriptor>
   stop(): Promise<unknown>
-  /** `entryLeadMs`: 입장 → 이 호출(ms, 진단 전용 — `engineAddPeer`) */
-  addPeer(peerId: string, descriptor: LocalDescriptor, entryLeadMs?: number | null): Promise<unknown>
+  /** `entryLeadMs`: 입장 → 이 호출(ms, 진단 전용 — `engineAddPeer`). `pa`: 이 피어의 관객 PA 처음 값(P2-30, 없으면 엔진 기본값) */
+  addPeer(peerId: string, descriptor: LocalDescriptor, entryLeadMs?: number | null, pa?: PeerPa | null): Promise<unknown>
   /** 릴레이 설정/토큰 갱신 (engine_set_relay) */
   setRelay(relay: RelayConfig | null): Promise<unknown>
   removePeer(peerId: string): Promise<unknown>
@@ -39,6 +39,8 @@ export interface SessionEnv {
   getRoomId(): string | null
   /** 지금 알고 있는 다른 연주자 id */
   getOtherPerformers(): string[]
+  /** 엔진에 피어를 붙일 때 같이 넘길 그 연주자의 관객 PA 값(P2-30, paSession.peerPa). 없으면 엔진 기본값으로 붙인다 */
+  peerPa?(peerId: string): PeerPa | null
   /** 음원 함께 재생(P2-38)이 쓰는 로그인 사용자(내 음량 저장)와 서버 HTTP(features가 넣어 준다) */
   backing?: { getUserId(): string | null; http(): Promise<BackingHttp> }
 }

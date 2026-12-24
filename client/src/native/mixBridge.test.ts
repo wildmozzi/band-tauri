@@ -232,7 +232,7 @@ class FakePc {
   }
 }
 
-function broadcaster(opts: { timeout?: number } = {}) {
+function broadcaster(opts: { timeout?: number; onStart?: () => Promise<unknown> | void; onStop?: () => void } = {}) {
   FakePc.all = []
   const deps = new FakeGraphDeps()
   const src = new MixSource(deps)
@@ -240,6 +240,8 @@ function broadcaster(opts: { timeout?: number } = {}) {
   const b = new MixBroadcaster(src, (p) => sent.push(p), undefined, {
     createPeerConnection: () => new FakePc() as unknown as PeerConnectionLike,
     connectTimeoutMs: opts.timeout ?? 30,
+    onStart: opts.onStart,
+    onStop: opts.onStop,
   })
   return { b, src, deps, sent }
 }
@@ -320,6 +322,74 @@ describe('MixBroadcaster', () => {
     await flush()
     expect(src.refCount).toBe(0)
     expect(b.isActive).toBe(false)
+  })
+})
+
+describe('MixBroadcaster 실제 방송 시작·정지 알림(관객 PA, P2-30)', () => {
+  useFakeClock()
+
+  it('시작 알림이 끝난 뒤에 offer한다 — 이미 방송 중인 start에는 다시 알리지 않는다', async () => {
+    let release: () => void = () => {}
+    const log: string[] = []
+    const { b, sent } = broadcaster({
+      onStart: () => {
+        log.push('start')
+        return new Promise<void>((r) => { release = r })
+      },
+      onStop: () => log.push('stop'),
+    })
+    const p = b.start(['v1'])
+    await flush()
+    expect(sent).toEqual([])
+    release()
+    await p
+    await flush()
+    expect(sent.filter((m) => m.type === 'offer')).toHaveLength(1)
+    await b.start(['v1', 'v2'])
+    expect(log).toEqual(['start'])
+  })
+
+  it('정지 알림은 실제로 방송을 멈출 때 한 번 — 멈춰 있는 stop()(끊겨 유지 중의 정리·퇴장 연타)에는 없다', async () => {
+    const log: string[] = []
+    const { b } = broadcaster({ onStart: () => void log.push('start'), onStop: () => log.push('stop') })
+    b.stop()
+    expect(log).toEqual([])
+    await b.start(['v1'])
+    b.stop()
+    b.stop()
+    expect(log).toEqual(['start', 'stop'])
+  })
+
+  it('시작 알림을 기다리는 동안 멈추면 offer하지 않고, 시작 알림이 실패해도 방송은 시작한다', async () => {
+    let release: () => void = () => {}
+    const stopped = broadcaster({ onStart: () => new Promise<void>((r) => { release = r }) })
+    const p = stopped.b.start(['v1'])
+    await flush()
+    stopped.b.stop()
+    release()
+    await p
+    await flush()
+    expect(stopped.sent).toEqual([])
+    expect(stopped.src.refCount).toBe(0)
+
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const failing = broadcaster({ onStart: () => Promise.reject(new Error('x')) })
+    await failing.b.start(['v1'])
+    await flush()
+    expect(failing.sent.filter((m) => m.type === 'offer')).toHaveLength(1)
+    vi.restoreAllMocks()
+  })
+
+  it('믹스 소스를 열지 못하면(엔진 정지 등) 정지 알림으로 되돌린다', async () => {
+    const log: string[] = []
+    const { b, deps, src } = broadcaster({ onStart: () => void log.push('start'), onStop: () => log.push('stop') })
+    deps.holdGraph = true
+    const p = b.start(['v1'])
+    await flush()
+    src.invalidate()
+    deps.finishGraph()
+    await p
+    expect(log).toEqual(['start', 'stop'])
   })
 })
 

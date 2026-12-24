@@ -3,10 +3,11 @@
  * runtimeLoader가 데스크톱 앱에서만 동적 import한다(앱 첫 그리기 전에 미리 로드). 웹 관람 첫 묶음에는 실리지 않는다.
  * 이 파일을 정적으로 import하지 말 것 — runtimeLoader로만 쓴다.
  */
-import { engineAddPeer, engineRemovePeer, engineSetInputMuted, engineSetMasterGain, engineSetMetronome, engineSetMonitor, engineSetPeerGain, engineSetRelay, engineStart, engineStats, engineStop } from './engineApi'
+import { engineAddPeer, engineRemovePeer, engineResetPa, engineSetPaGain, engineSetPaMaster, engineSetPaMonitor, engineSetInputMuted, engineSetMasterGain, engineSetMetronome, engineSetMonitor, engineSetPeerGain, engineSetRelay, engineStart, engineStats, engineStop } from './engineApi'
 import { tauriBackingEngine } from './backingEngine'
 import { reapplyLoopbackOffsetInBackground } from './loopbackOffsetStore'
 import { MixBroadcaster, MixSource } from './mixBridge'
+import { PaSession, type PaHost } from './paSession'
 import { PerformSession, type EngineBackend, type SessionEnv } from './performSession'
 
 export const tauriEngineBackend: EngineBackend = {
@@ -33,7 +34,21 @@ export function createPerformSession(env: SessionEnv): PerformSession {
   return new PerformSession(tauriEngineBackend, env)
 }
 
-export function createMixBridge(send: (payload: Record<string, unknown> & { type: string }) => void, onViewerCountChange: (connected: number) => void) {
+/** `hooks`: 실제 방송 시작·정지에 걸 일(관객 PA 구독·해제 — MixBroadcasterOptions.onStart·onStop) */
+export function createMixBridge(
+  send: (payload: Record<string, unknown> & { type: string }) => void,
+  onViewerCountChange: (connected: number) => void,
+  hooks: { onStart?: () => Promise<unknown> | void; onStop?: () => void } = {},
+) {
   const mixSource = new MixSource()
-  return { mixSource, broadcaster: new MixBroadcaster(mixSource, send, onViewerCountChange) }
+  return { mixSource, broadcaster: new MixBroadcaster(mixSource, send, onViewerCountChange, hooks) }
+}
+
+/** 관객 PA 세션(P2-30) */
+export function createPaSession(host: PaHost): PaSession {
+  const pa = new PaSession({ setPaGain: engineSetPaGain, setPaMaster: engineSetPaMaster, setPaMonitor: engineSetPaMonitor, resetPa: engineResetPa, stats: engineStats }, host)
+  // 보통은 방에 들어가기 전에 만들어진다. 이미 방 안이면(엔진 런타임을 늦게 불러왔다) 서버가 먼저 보낸 권한·상태를 놓쳤다 — 한 번 묻는다
+  // (권한이 없으면 `pa-not-allowed`가 오고 세션은 아무것도 하지 않는다)
+  if (host.isOpen()) host.send({ type: 'pa-mix-get' })
+  return pa
 }

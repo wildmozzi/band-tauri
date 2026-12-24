@@ -36,6 +36,8 @@ vi.mock('../../../native/runtimeLoader', () => ({
     mixSource: { invalidate() {}, resume() {} },
     broadcaster: { stop() {}, start: async () => {}, syncViewers() {}, hasPeer: () => false },
   }),
+  // 관객 PA 세션(P2-30)은 데스크톱 앱에만 있다 — 여기서는 웹처럼 없다(Provider에 붙었을 때는 paWiring.test.tsx)
+  createPaSession: () => () => null,
 }))
 // 로그인 상태 (토큰이 있어야 resumeClientId를 보낸다)
 vi.mock('../../../shared/lib/supabaseClient', () => ({

@@ -39,6 +39,8 @@ vi.mock('../../../native/runtimeLoader', () => ({
     mixSource: { invalidate() {}, resume() {} },
     broadcaster: { stop() {}, start: async () => {}, syncViewers() {}, hasPeer: () => false },
   }),
+  // 관객 PA 세션(P2-30)은 데스크톱 앱에만 있다 — 여기서는 웹처럼 없다(Provider에 붙었을 때는 paWiring.test.tsx)
+  createPaSession: () => () => null,
 }))
 vi.mock('./useSignaling', async (importOriginal) => {
   const { useRef } = await import('react')
