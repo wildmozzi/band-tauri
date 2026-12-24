@@ -111,6 +111,22 @@ export class FakeSignaling {
     this.limiters.delete(roomId)
   }
 
+  /**
+   * GET /api/rooms/occupancy(P2-36 ⑦)의 답: 시험이 setRoom으로 넣은 참가자 중 연주 중인 사람의 악기별 수(서버 registry.instrumentCounts와 같은 규칙).
+   * 사람이 없는 방은 빠진다
+   */
+  instrumentCounts(roomIds: readonly string[]): Record<string, Record<string, number>> {
+    const out: Record<string, Record<string, number>> = {}
+    for (const id of roomIds) {
+      for (const p of this.rooms.get(id)?.participants ?? []) {
+        if (!p.isPerforming || !p.instrument) continue
+        const counts = (out[id] ??= {})
+        counts[p.instrument] = (counts[p.instrument] ?? 0) + 1
+      }
+    }
+    return out
+  }
+
   /** type이 같은 받은 메시지 */
   messages(type: string): SignalMessage[] {
     return this.received.filter(m => m.type === type)

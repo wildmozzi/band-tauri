@@ -14,7 +14,7 @@ const room = (fields: Partial<Room> & Pick<Room, 'id' | 'title' | 'genre'>): Roo
 
 /**
  * 합주실 목록 미리보기(/dev/shell?screen=rooms)의 가짜 방 — 개발 서버와 e2e 빌드에서만 받는다.
- * 상태 셋(입장 가능·녹음 중·잠김), 비밀번호, 긴 이름, 숨는 태그, 악기 자리가 한 번씩 나온다.
+ * 상태 셋(입장 가능·녹음 중·잠김), 비밀번호, 긴 이름, 숨는 태그, 악기 자리(찬 자리/정원, 연주 중인 수를 모를 때의 정원만)가 한 번씩 나온다.
  */
 export const PREVIEW_ROOMS: Room[] = [
   room({
@@ -29,6 +29,7 @@ export const PREVIEW_ROOMS: Room[] = [
       { instrument: 'bass', count: 1 },
       { instrument: 'drums', count: 1 },
     ],
+    instrumentFilled: { guitar: 1, drums: 1 },
     freeJoin: false,
   }),
   room({
@@ -44,6 +45,7 @@ export const PREVIEW_ROOMS: Room[] = [
       { instrument: 'keyboard', count: 1 },
       { instrument: 'bass', count: 1 },
     ],
+    instrumentFilled: { keyboard: 1 },
     freeJoin: false,
     hasPassword: true,
   }),
@@ -57,6 +59,7 @@ export const PREVIEW_ROOMS: Room[] = [
     capacity: 4,
     tags: ['세션구함'],
     instrumentSlots: [{ instrument: 'bass', count: 1 }],
+    instrumentFilled: {},
   }),
   room({
     id: 'preview-5',

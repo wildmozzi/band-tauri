@@ -53,3 +53,50 @@ test('내비게이션으로 즉시 로드 화면 ↔ 지연 로딩 화면을 오
   await expect(page).toHaveURL(/\/rooms$/)
   await expect(roomRows(page).first()).toBeVisible()
 })
+
+test.describe('지연 화면의 실행 오류 (P2-39 ②)', () => {
+  test('받은 화면이 그리다가 오류를 내면 앱 틀 안에 "문제가 생겼습니다"(받기 실패 문구 아님) — 홈으로·다른 화면으로 빠져나간다', async ({ page, mock, consoleErrors }) => {
+    // 서버가 뜻밖의 모양을 준 경우: 태그가 배열이 아니면 글 목록이 그리다가 TypeError를 낸다
+    consoleErrors.allow(/\[AppErrorBoundary\] screen |The above error occurred|TypeError|is not a function|Minified React error/)
+    const post = mock.supabase.db.table('posts').find((p) => p.id === GUITAR_POST.id)!
+    post.tags = '깨진 값'
+
+    await page.goto('/community')
+    const alert = page.getByRole('alert').filter({ hasText: '화면에 문제가 생겼습니다' })
+    await expect(alert).toBeVisible()
+    await expect(alert).toContainText('이 화면을 그리다가 오류가 났습니다')
+    await expect(page.getByText(/불러오지 못했습니다/)).toHaveCount(0)
+    // 앱 틀(머리글·주 메뉴)은 살아 있다 — 다른 화면으로 이동하면 그 화면이 뜬다
+    await mainNav(page).getByRole('link', { name: '합주실', exact: true }).click()
+    await expect(roomRows(page).first()).toBeVisible()
+    await expect(alert).toHaveCount(0)
+
+    // 다시 들어가서 홈으로
+    await page.goto('/community')
+    await expect(alert).toBeVisible()
+    await alert.getByRole('link', { name: '홈으로' }).click()
+    await expect(h1('온라인 합주실')(page)).toBeVisible()
+    await expect(alert).toHaveCount(0)
+  })
+})
+
+test.describe('실행 오류 안내의 모양 (P2-39 ②)', () => {
+  test.beforeEach(({ browserName }) => test.skip(browserName !== 'chromium', '시각 기준 이미지는 chromium만'))
+
+  for (const theme of ['dark', 'light'] as const) {
+    for (const [size, viewport] of Object.entries({ pc: { width: 1200, height: 700 }, phone: { width: 390, height: 780 } })) {
+      test(`${theme}, ${size}`, async ({ page, mock, consoleErrors }) => {
+        consoleErrors.allow(/\[AppErrorBoundary\] screen |The above error occurred|TypeError|is not a function|Minified React error/)
+        mock.supabase.db.table('posts').find((p) => p.id === GUITAR_POST.id)!.tags = '깨진 값'
+        await page.addInitScript((value) => localStorage.setItem('band.theme', value), theme)
+        await page.setViewportSize(viewport)
+        await page.goto('/community')
+        await expect(page.getByRole('alert').filter({ hasText: '화면에 문제가 생겼습니다' })).toBeVisible()
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+        await page.evaluate(() => document.fonts.ready)
+        await page.mouse.move(0, 0)
+        await expect(page).toHaveScreenshot(`screen-error-${theme}-${size}.png`, { maxDiffPixelRatio: 0.001 })
+      })
+    }
+  }
+})

@@ -31,6 +31,11 @@ export const isAuthenticated = (c: Client) => c.auth.state === 'authenticated' &
  */
 export const isLoggedIn = (c: Client, insecureDevMode: boolean) =>
   isAuthenticated(c) || (insecureDevMode && c.auth.state === 'authenticated')
+/** 합주실에서 고를 수 있는 악기 id — 클라이언트 features/rooms/roomModel의 AVAILABLE_INSTRUMENTS와 같다(바꾸면 함께) */
+export const ROOM_INSTRUMENTS = ['vocal', 'guitar', 'bass', 'keyboard', 'drums', 'other'] as const
+const ROOM_INSTRUMENT_SET: ReadonlySet<string> = new Set(ROOM_INSTRUMENTS)
+const isRoomInstrument = (v: string): boolean => ROOM_INSTRUMENT_SET.has(v)
+
 /** 연주자 = 연주 중이거나 방장 */
 export const isPerformer = (c: Client) => c.perform.isPerforming || c.member.isHost
 
@@ -188,11 +193,34 @@ export function createRegistry() {
     return { activeRooms, performers, viewers, resuming, connections: clients.size }
   }
 
+  /**
+   * 합주실 목록의 악기 자리 표시(P2-36 ⑦): 방마다 악기별로 지금 연주 중인 사람 수. 숫자만 — 사용자 정보는 내보내지 않는다.
+   * 재개 유예 중인 Client도 자리를 잡고 있으므로 센다. 연주 중인데 악기가 없으면 세지 않는다. 사람이 없는 방은 결과에 없다.
+   * 악기 값은 연주자가 보낸 자유 글자라(start-performing) 아는 악기 id(ROOM_INSTRUMENTS)만 센다 — 로그인 없이 읽는 응답에 사용자가 넣은 글자가
+   * 나가지 않고, `constructor` 같은 값이 객체의 물려받은 속성과 섞이지 않는다(프로토타입 없는 객체, #343 리뷰 M-2)
+   */
+  function instrumentCounts(roomIds: readonly string[]): Record<string, Record<string, number>> {
+    const out: Record<string, Record<string, number>> = Object.create(null)
+    for (const roomId of roomIds) {
+      const counts: Record<string, number> = Object.create(null)
+      let any = false
+      for (const id of rooms.get(roomId) ?? []) {
+        const c = clients.get(id)
+        const instrument = c?.perform.isPerforming ? c.perform.instrument : undefined
+        if (!instrument || !isRoomInstrument(instrument)) continue
+        counts[instrument] = (counts[instrument] ?? 0) + 1
+        any = true
+      }
+      if (any) out[roomId] = counts
+    }
+    return out
+  }
+
   return {
     addClient, removeClient, getClient, clientCount, allClients,
     addToRoom, removeFromRoom, hasRoom, isInRoom, roomSize, deleteRoom, roomMemberIds, roomMembers,
     broadcastLeft, getRoomParticipants, broadcastToRoom, findRoomHost, getRoomPeer,
-    activityCounts,
+    activityCounts, instrumentCounts,
   }
 }
 

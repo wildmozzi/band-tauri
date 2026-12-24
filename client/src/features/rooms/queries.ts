@@ -5,6 +5,8 @@
  * 쿼리 키
  *   ['rooms', 'list']            공개 합주실 목록 (DB 행 전체, 화면에서 publicRooms/toRoom 변환)
  *   ['rooms', 'mine', userId]    내가 만든 방
+ *   ['rooms', 'list', 'occupancy', ids]  목록에 보이는 방들의 악기별 연주 중인 수(서버 메모리, P2-36 ⑦). 목록 아래 키라 목록 무효화에 같이 다시 읽고,
+ *                                누가 연주를 시작·멈추는 것은 DB에 남지 않아 15초마다도 다시 읽는다
  *   ['rooms', 'detail', roomId]  방 상세 (RoomDetail, 기본값을 채운 DetailRoom). 비공개 방도 id로 조회된다
  *
  * 무효화 규칙
@@ -23,11 +25,11 @@
  *   사용자 전환(features/auth) 때 상세·공개 목록은 사용자와 무관해 초기화하지 않는다
  */
 import { useEffect } from 'react'
-import { useMutation, useMutationState, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useMutationState, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import type { TablesUpdate } from '../../shared/lib/database.types'
 import { isSupabaseConfigured, supabase } from '../../shared/lib/supabaseClient'
 import { removeQueriesWhenUnobserved } from '../../shared/lib/removeQueriesWhenUnobserved'
-import { fetchRoomById } from './roomApi'
+import { fetchRoomById, fetchRoomOccupancy } from './roomApi'
 import type { DbRoom, MyRoom } from './roomModel'
 import { normalizeDetailRoom, type DetailRoom } from './roomModel'
 
@@ -36,6 +38,7 @@ export const roomKeys = {
   list: () => [...roomKeys.all, 'list'] as const,
   mines: () => [...roomKeys.all, 'mine'] as const,
   mine: (userId: string | null | undefined) => [...roomKeys.mines(), userId ?? null] as const,
+  occupancy: (ids: readonly string[]) => [...roomKeys.list(), 'occupancy', ids.join(',')] as const,
   details: () => [...roomKeys.all, 'detail'] as const,
   detail: (roomId: string | null | undefined) => [...roomKeys.details(), roomId ?? null] as const,
 }
@@ -116,6 +119,23 @@ export const roomsApi = {
 }
 
 // ---------- 훅 ----------
+
+/**
+ * 목록에 보이는 방들의 악기별 연주 중인 수(data.asked = 물은 방). 못 받으면(서버 없음·오류) 쓰는 쪽은 정원만 보인다 —
+ * 한 번 받은 뒤 다시 읽기가 실패해도 react-query는 data를 남기므로 isError를 함께 본다(useRoomList, #343 리뷰 L-4).
+ * 방이 바뀌어 다시 물을 때는 앞 숫자를 둔다(깜빡임 없음 — 그동안 새로 생긴 방은 asked에 없어 정원만)
+ */
+export function useRoomOccupancyQuery(ids: readonly string[]) {
+  return useQuery({
+    queryKey: roomKeys.occupancy(ids),
+    queryFn: () => fetchRoomOccupancy(ids),
+    enabled: ids.length > 0,
+    staleTime: 5_000,
+    refetchInterval: 15_000,
+    retry: false,
+    placeholderData: keepPreviousData,
+  })
+}
 
 /** 보이는 방 목록 + 실시간 변경 시 재조회 */
 export function useRoomsQuery() {

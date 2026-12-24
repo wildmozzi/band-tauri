@@ -7,7 +7,7 @@
 import type { ComponentType } from 'react'
 import { loadAudioSettings } from '../features/settings'
 import { reloadApp } from '../native/reloadApp'
-import { preloadableModule, type PreloadErrorContext } from '../shared/lib/preloadable'
+import { preloadableModule, preloadErrorText, type PreloadErrorContext } from '../shared/lib/preloadable'
 import { LoadFailedNotice } from '../shared/ui/kit/core'
 import styles from './routeScreen.module.css'
 
@@ -27,7 +27,8 @@ type PreloadableModule<M extends Record<string, unknown>> = ReturnType<typeof pr
 
 /** 기능이 가진(미리 받기도 하는) 지연 모듈의 name 컴포넌트를 라우트 화면으로 — 로그인 화면(features/auth의 authScreen) */
 export function routeScreenOf<M extends Record<string, unknown>, K extends keyof M & string>(module: PreloadableModule<M>, name: K): ComponentType {
-  return module.component(name, { suspense: false, renderError: routeLoadFailed }) as ComponentType
+  // 화면 하나 크기 — 실행 오류는 화면 자리의 앱 오류 경계(app/AppErrorBoundary)가 "홈으로"까지 주며 안내한다
+  return module.component(name, { suspense: false, renderError: routeLoadFailed, runtimeErrors: 'propagate' }) as ComponentType
 }
 
 /** load가 주는 모듈의 name 컴포넌트를 라우트 화면으로 */
@@ -35,11 +36,14 @@ export function routeScreen<M extends Record<string, unknown>, K extends keyof M
   return routeScreenOf(preloadableModule(load), name)
 }
 
-/** 머리글의 오디오 설정 창(지연). 못 받으면 화면 아래에 안내(다시 시도·닫기, 거듭 실패하면 새로고침) — 그 밖의 화면은 그대로 */
+/**
+ * 머리글의 오디오 설정 창(지연). 못 받거나 그리다가 오류를 내면 화면 아래에 안내(다시 시도·닫기, 거듭 받기 실패면 새로고침) — 그 밖의 화면과
+ * 합주 세션은 그대로다(연주 중에 여는 창이다, #343 리뷰 H-1)
+ */
 export const AudioSettingsModal = preloadableModule(loadAudioSettings).component('AudioSettings', {
-  renderError: ({ retry, repeated, props }) => (
+  renderError: ({ kind, retry, repeated, props }) => (
     <LoadFailedNotice className={styles.floating} onRetry={retry} onReload={repeated ? reloadApp : undefined} onClose={(props as { onClose: () => void }).onClose}>
-      오디오 설정을 불러오지 못했습니다.
+      {preloadErrorText(kind, '오디오 설정을 불러오지 못했습니다.')}
     </LoadFailedNotice>
   ),
 })

@@ -71,6 +71,11 @@
   gap: 2px;
 }
 
+/* 좁은 화면에서 옆으로 미는 줄이라 버튼은 줄지 않는다(합주실 목록 장르 버튼과 같다, P2-40 ①) */
+.instrument {
+  flex: none;
+}
+
 .tagFilter {
   display: flex;
   flex-wrap: wrap;

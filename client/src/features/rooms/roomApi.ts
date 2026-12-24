@@ -1,6 +1,6 @@
 // 방 생성/비밀번호 API (P2-6). 비밀번호는 서버가 해시해서 저장하므로 방 생성은 서버를 거친다.
 // 방 조회는 Supabase: 비공개 방도 id를 알면 get_room(id)로 조회한다(목록에는 RLS로 숨김).
-import { apiRequest } from '../../shared/lib/apiRequest'
+import { apiFetch, apiRequest } from '../../shared/lib/apiRequest'
 import { supabase } from '../../shared/lib/supabaseClient'
 
 export interface CreateRoomInput {
@@ -34,6 +34,25 @@ export async function createRoom(input: CreateRoomInput): Promise<RoomRecord> {
 export async function setRoomPassword(roomId: string, password: string | null): Promise<boolean> {
   const { hasPassword } = await call<{ hasPassword: boolean }>('PUT', `/api/rooms/${encodeURIComponent(roomId)}/password`, { password })
   return hasPassword
+}
+
+/** 방마다 악기별 연주 중인 수: { [roomId]: { [instrument]: n } }. 사람이 없는 방은 빠진다 */
+export type RoomOccupancy = Record<string, Record<string, number>>
+
+/** 한 번에 물을 수 있는 방 수(서버 OCCUPANCY_MAX_ROOMS) — 넘는 방(오래된 쪽)은 묻지 않는다 */
+export const OCCUPANCY_MAX_ROOMS = 100
+
+/**
+ * 합주실 목록의 악기 자리 표시 (P2-36 ⑦): 누가 어떤 악기를 연주 중인지는 DB에 없고 시그널링 서버 메모리에만 있다 —
+ * 서버가 숫자만 내준다(로그인 없이, GET /api/rooms/occupancy).
+ */
+export async function fetchRoomOccupancy(ids: readonly string[]): Promise<{ asked: readonly string[]; rooms: RoomOccupancy }> {
+  const asked = ids.slice(0, OCCUPANCY_MAX_ROOMS)
+  // 공개 API — 인증 헤더를 붙이지 않는다(목록은 로그인 없이 본다)
+  const res = await apiFetch(`/api/rooms/occupancy?ids=${asked.map(encodeURIComponent).join(',')}`, { auth: false })
+  if (!res.ok) throw new Error(`악기 자리 조회 실패 (${res.status})`)
+  // 물은 방(asked)도 돌려준다 — 묻지 않은 방(100개 넘음·앞 응답을 쓰는 동안 새로 생긴 방)을 0으로 적지 않으려고(#343 리뷰 L-3)
+  return { asked, rooms: ((await res.json()) as { rooms: RoomOccupancy }).rooms }
 }
 
 /** PostgREST: uuid 형식이 아닌 id(잘린 초대 링크·오타) — 일시 오류가 아니라 "그런 방 없음"이다 (#197 리뷰 L-1) */

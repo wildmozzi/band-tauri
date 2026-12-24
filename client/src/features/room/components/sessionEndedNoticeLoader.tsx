@@ -3,23 +3,23 @@
  * 문지기만 두고 안내 본체는 뜰 때 받는다(e2e/bundle-budget). 받지 못하면 그 자리에 안내(다시 시도·닫기)를 보인다
  */
 import type { ReactNode } from 'react'
-import { preloadableModule, type PreloadErrorContext } from '../../../shared/lib/preloadable'
+import { preloadableModule, preloadErrorText, type PreloadErrorContext } from '../../../shared/lib/preloadable'
 import { LoadFailedNotice } from '../../../shared/ui/kit/core'
 import { useSessionEndedNotice } from '../state/roomHooks'
 import styles from './floatingLoadFailed.module.css'
 
 const sessionEndedNotice = preloadableModule(() => import('./SessionEndedNotice'))
 
-function LoadFailed({ retry }: { retry: () => void }) {
+function LoadFailed({ kind, retry }: { kind: PreloadErrorContext['kind']; retry: () => void }) {
   const { dismiss } = useSessionEndedNotice()
   return (
     <LoadFailedNotice className={styles.floating} onRetry={retry} onClose={dismiss}>
-      합주실에서 나온 이유를 알리는 안내를 불러오지 못했습니다.
+      {preloadErrorText(kind, '합주실에서 나온 이유를 알리는 안내를 불러오지 못했습니다.')}
     </LoadFailedNotice>
   )
 }
 
-const renderFailed = ({ retry }: PreloadErrorContext): ReactNode => <LoadFailed retry={retry} />
+const renderFailed = ({ kind, retry }: PreloadErrorContext): ReactNode => <LoadFailed kind={kind} retry={retry} />
 
 const LazySessionEndedNotice = sessionEndedNotice.component('SessionEndedNotice', { renderError: renderFailed })
 

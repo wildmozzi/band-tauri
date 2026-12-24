@@ -11,7 +11,7 @@ const chunkError = () => new Error('Failed to fetch dynamically imported module'
 const reloadApp = vi.hoisted(() => vi.fn())
 vi.mock('../../native/reloadApp', () => ({ reloadApp }))
 vi.mock('../auth', () => ({ useAuth: () => ({ user: h.user }) }))
-vi.mock('./queries', () => ({ useRoomsQuery: () => ({ data: [], isLoading: false, isError: false, error: null, refetch: async () => {} }) }))
+vi.mock('./queries', () => ({ useRoomsQuery: () => ({ data: [], isLoading: false, isError: false, error: null, refetch: async () => {} }), useRoomOccupancyQuery: () => ({ data: undefined, isError: false }) }))
 vi.mock('./lazyImports', () => ({
   importMyRooms: async () => {
     h.loads.myRooms++

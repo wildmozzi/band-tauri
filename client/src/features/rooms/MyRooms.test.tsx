@@ -83,7 +83,7 @@ describe('목록', () => {
     const facts = (title: string) => within(within(row(title)).getByRole('list', { name: '방 정보' })).getAllByRole('listitem').map((li) => li.textContent)
     expect(facts('금요일 잼')).toEqual(['열림', '블루스', '2/6명', '승인 필요', '2026년 11월 1일'])
     expect(within(row('금요일 잼')).getByText('셔플 위주')).toBeTruthy()
-    expect(within(row('금요일 잼')).getByRole('list', { name: '악기 자리' }).textContent).toBe('기타 0/2')
+    expect(within(row('금요일 잼')).getByRole('list', { name: '악기 자리' }).textContent).toBe('기타 2자리')
     expect(within(row('금요일 잼')).queryByText('비공개')).toBeNull()
     expect(within(row('금요일 잼')).queryByRole('img', { name: '비밀번호' })).toBeNull()
 

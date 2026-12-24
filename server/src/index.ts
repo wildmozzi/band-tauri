@@ -6,7 +6,7 @@ import { readFileSync, existsSync } from 'fs'
 import { createApp } from './app'
 import { createSupabaseAdmin } from './lib/supabase'
 import type { WebSocketServer } from 'ws'
-import { initializeWebSocket, wsActivity, wsBacking } from './services/wsService'
+import { initializeWebSocket, wsActivity, wsBacking, wsInstrumentCounts } from './services/wsService'
 import { scheduleCleanup } from './services/cleanupService'
 import { scheduleSubscriptionJobs } from './services/subscriptionService'
 import { scheduleOrderJobs } from './services/paymentOrderService'
@@ -46,7 +46,7 @@ else if (backingTracks.uploadsOff === 'public-storage') {
 scheduleBackingSweeps(backingTracks)
 
 const services = createServices({}, supabase, config)
-const app = createApp({ ...services, supabase, activity: () => (wss ? wsActivity(wss) : null), backingTracks })
+const app = createApp({ ...services, supabase, activity: () => (wss ? wsActivity(wss) : null), instrumentCounts: (ids) => (wss ? wsInstrumentCounts(wss, ids) : null), backingTracks })
 /** 시그널링에 넘길 음원 삭제 함수: 자기 환경 접두사에 묶여 있다(서비스가 key를 다시 확인한다) */
 const backingDeps = { deleteRoomTrack: (key: string) => backingTracks.deleteObject(key) }
 /** WS에 넘길 의존: 음원 삭제 + HTTP와 같은 토큰 검증기 객체(composition.ts가 만든 것, #307 8번) */
