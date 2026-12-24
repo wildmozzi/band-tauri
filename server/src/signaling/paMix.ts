@@ -106,7 +106,7 @@ const RATE_NOTICE_MS = 100
 /** 빈 방의 쓰기 시도 상한(처음 + 다시 쓰기). 다 실패하면 로그를 남기고 메모리 항목을 버린다 — 빈 방 항목이 끝없이 남지 않게 */
 const EMPTY_SAVE_ATTEMPTS = 5
 
-export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: Pick<WsDeps, 'fetchPaMix' | 'savePaMix'>, limits: WsLimits, insecureDevMode: boolean) {
+export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: Pick<WsDeps, 'fetchPaMix' | 'savePaMix'>, limits: WsLimits, insecureDevMode: boolean, tableClock: () => number = Date.now) {
   const paMixes = new Map<string, RoomPa>()
   /** `room_pa_mix`가 없다(마이그레이션 017 전): 이 프로세스의 저장을 끈다. paTableRecheckMs마다 새 방을 올릴 때 다시 확인한다 */
   let tableMissing = false
@@ -157,7 +157,7 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
   // ---------- 읽기·쓰기 ----------
 
   function noteNoTable() {
-    tableCheckedAt = Date.now()
+    tableCheckedAt = tableClock()
     if (tableMissing) return
     tableMissing = true
     console.warn('[PA] room_pa_mix table is missing (migration 017 not applied) - audience PA mixes are kept in memory only')
@@ -178,7 +178,7 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
 
   /** 처음 읽기. 저장소가 없거나 테이블이 없으면 기본값으로 메모리에서만 돈다(writable=false) */
   async function load(roomId: string, room: RoomPa): Promise<void> {
-    if (!deps.fetchPaMix || insecureDevMode || (tableMissing && Date.now() - tableCheckedAt < limits.paTableRecheckMs)) {
+    if (!deps.fetchPaMix || insecureDevMode || (tableMissing && tableClock() - tableCheckedAt < limits.paTableRecheckMs)) {
       room.phase = 'loaded'
       return
     }

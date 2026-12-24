@@ -215,15 +215,23 @@ export class StemSeparationService {
   }
 
   /**
-   * 저장을 끝내지 못한 분리(일부만 올라감·서명 실패)의 저장소 파일을 지운다. DB 기록이 없어 만료 정리가
-   * 찾지 못하는 고아가 되지 않게. 실패는 로그만 — 이미 503으로 답하는 중이다
+   * 저장을 끝내지 못한 분리(일부만 올라감·서명 실패·기록 저장 실패)의 저장소 파일을 지운다. DB 기록이 없어 만료 정리가
+   * 찾지 못하는 고아가 되지 않게. 한 번 더 시도하고(일시 오류), 그래도 실패하면 손으로 지울 수 있게 폴더를 error 로그로 남긴다
+   * — 이미 503으로 답하는 중이라 던지지 않는다(PR #357 리뷰 L4)
    */
-  async discardUploaded(folder: string): Promise<void> {
-    try {
-      await this.need().storage.delete(stemStoragePaths(folder))
-    } catch (e) {
-      console.warn(`[Storage] 저장 실패한 스템 정리 실패 (${folder}):`, (e as Error).message)
+  async discardUploaded(folder: string): Promise<boolean> {
+    const paths = stemStoragePaths(folder)
+    let last: unknown
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        await this.need().storage.delete(paths)
+        return true
+      } catch (e) {
+        last = e
+      }
     }
+    console.error(`[Storage] 저장 실패한 스템 정리 실패 — 고아 스템이 남았다, 손으로 지울 것: audio-stems/${folder}:`, (last as Error).message)
+    return false
   }
 
   /** 본인 기록만 삭제 (저장소 .ogg/.wav + DB 행) */

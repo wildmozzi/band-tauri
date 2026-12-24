@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { RepositoryError, toRepositoryError } from './errors'
+import { toRepositoryError } from './errors'
 
 /** stem_separations 행 (006_stem_separations.sql) */
 export interface StemSeparationRow {
@@ -61,34 +61,37 @@ export function createStemSeparationRepository(supabase: SupabaseClient): StemSe
         .gt('expires_at', now.toISOString())
         .order('created_at', { ascending: false })
         .limit(limit)
-      // 라우트가 이 메시지를 그대로 응답에 쓰던 기존 동작 유지 → 원문 메시지 보존
-      if (error) throw new RepositoryError(error.message, error.code)
+      if (error) throw toRepositoryError(error, 'stem_separations.listCompletedByUser')
       return (data ?? []) as StemSeparationRow[]
     },
 
     async findById(id) {
-      const { data, error } = await table().select('*').eq('id', id).single()
-      // .single(): 0행이면 PGRST116 에러 → 없음으로 취급 (기존 동작: 조회 실패는 404)
-      if (error || !data) return null
-      return data as StemSeparationRow
+      const { data, error } = await table().select('*').eq('id', id).maybeSingle()
+      // 0행만 "없음"이다. 연결 오류·타임아웃은 던진다 — 예전엔 모두 null이라, 음원 URL 발급이 DB가 잠깐 끊긴 것을
+      // "기록이 만료·삭제됨"으로 보고 합주실의 곡을 내렸다(PR #357 리뷰 M1). uuid 형식이 아닌 id(22P02)는 없는 것과 같다
+      if (error) {
+        if (error.code === '22P02') return null
+        throw toRepositoryError(error, 'stem_separations.findById')
+      }
+      return (data ?? null) as StemSeparationRow | null
     },
 
     async deleteById(id) {
       const { error } = await table().delete().eq('id', id)
-      if (error) throw new RepositoryError(error.message, error.code)
+      if (error) throw toRepositoryError(error, 'stem_separations.deleteById')
     },
 
     async listExpired(now) {
       const { data, error } = await table()
         .select('id, storage_folder')
         .lt('expires_at', now.toISOString())
-      if (error) throw new RepositoryError(error.message, error.code)
+      if (error) throw toRepositoryError(error, 'stem_separations.listExpired')
       return (data ?? []) as { id: string; storage_folder: string | null }[]
     },
 
     async deleteByIds(ids) {
       const { error } = await table().delete().in('id', ids)
-      if (error) throw new RepositoryError(error.message, error.code)
+      if (error) throw toRepositoryError(error, 'stem_separations.deleteByIds')
     },
   }
 }

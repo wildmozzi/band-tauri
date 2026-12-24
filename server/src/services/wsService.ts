@@ -100,7 +100,7 @@ export function initializeWebSocket(
   const performers = createPerformers(roomMeta, insecureDevMode)
   const metronome = createMetronome(registry, roomMeta, deps, limits)
   const backing = createBacking(registry, deps)
-  const paMix = createPaMix(registry, roomMeta, deps, limits, insecureDevMode)
+  const paMix = createPaMix(registry, roomMeta, deps, limits, insecureDevMode, options.paMixClock)
   const nativeSession = createNativeSession(registry, env, options.relaySender)
   const participantTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const resume = createResume(registry)

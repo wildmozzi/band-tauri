@@ -457,3 +457,37 @@ describe('viewerRelay: from is set by the server, targets outside the room are u
     assert.deepEqual(all.map(types), [[], [], []])
   })
 })
+
+describe('start-performing: a failed room lookup is not "not approved" (PR #357 review)', () => {
+  it('a free_join performer re-sending start-performing during a DB outage keeps performing (last read room meta)', async (t) => {
+    let dbDown = false
+    const url = await h.startWs({
+      limits: { msgBurst: 1000, msgPerSec: 1000, joinBurst: 1000, joinPerSec: 1000, maxConnectionsPerIp: 1000, maxAnonymousPerIpPerRoom: 100 },
+      deps: {
+        verifyToken,
+        fetchRoomMeta: async (roomId) => {
+          if (roomId === PROBE_ROOM) return null
+          if (dbDown) throw new Error('db timeout')
+          return roomMeta(roomId)
+        },
+      },
+    })
+    const r = room('free')
+    const player = await enter(url, 'tok:player', r)
+    player.send({ type: 'start-performing', instrument: 'guitar' })
+    await settle(player)
+    assert.ok(!player.inbox.some(m => m.type === 'error'), 'free_join: starts without approval')
+
+    // 방 정보 캐시(30초)가 지난 뒤 DB가 끊긴 상태에서 재전송(엔진 재시작 #208)과 다른 악기 재전송
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    t.mock.timers.tick(31_000)
+    dbDown = true
+    clear(player)
+    player.send({ type: 'start-performing', instrument: 'guitar' })
+    player.send({ type: 'start-performing', instrument: 'bass' })
+    await settle(player)
+    assert.ok(!player.inbox.some(m => m.type === 'error'), `no perform-not-approved: ${JSON.stringify(player.inbox)}`)
+    const updates = player.inbox.filter(m => m.type === 'performer-updated' && m.isPerforming === false)
+    assert.equal(updates.length, 0, 'not dropped from performing')
+  })
+})

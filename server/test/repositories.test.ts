@@ -265,9 +265,19 @@ describe('stemSeparationRepository', () => {
     assert.deepEqual(m.log[0].at(-1), ['eq', ['user_id', 'u1']])
     assert.deepEqual(m.log[1].at(-1), ['is', ['user_id', null]])
   })
-  it('listCompletedByUser keeps the raw DB error message (route echoes it)', async () => {
+  it('listCompletedByUser throws a RepositoryError (the route answers a fixed message)', async () => {
     const m = mockSupabase(() => err('raw message'))
-    await assert.rejects(createStemSeparationRepository(m.client).listCompletedByUser('u1', new Date(), 50), { message: 'raw message' })
+    await assert.rejects(createStemSeparationRepository(m.client).listCompletedByUser('u1', new Date(), 50),
+      (e: unknown) => e instanceof RepositoryError && /raw message/.test((e as Error).message))
+  })
+  it('findById: no row is null, a malformed id is null, any other DB error throws (PR #357 M1)', async () => {
+    assert.equal(await createStemSeparationRepository(mockSupabase(() => ok(null)).client).findById('x'), null)
+    assert.equal(await createStemSeparationRepository(mockSupabase(() => err('bad uuid', '22P02')).client).findById('x'), null)
+    const found = mockSupabase(() => ok({ id: 'id1' }))
+    assert.deepEqual(await createStemSeparationRepository(found.client).findById('id1'), { id: 'id1' })
+    assert.deepEqual(found.log[0].at(-1), ['maybeSingle', []])
+    await assert.rejects(createStemSeparationRepository(mockSupabase(() => err('connection timeout', '57014')).client).findById('id1'),
+      (e: unknown) => e instanceof RepositoryError)
   })
 })
 
@@ -318,6 +328,26 @@ describe('StemSeparationService (repository mocks)', () => {
     const svc = new StemSeparationService(repos({ existing: ['song.mp3', 'song (2).mp3', 'songbook.mp3'] }).repos)
     assert.equal(await svc.resolveRecordFilename('u1', 'song.mp3'), 'song (3).mp3')
     assert.equal(await new StemSeparationService(repos().repos).resolveRecordFilename('u1', 'song.mp3'), 'song.mp3')
+  })
+
+  it('discardUploaded retries once, then logs the orphan folder instead of throwing (PR #357 L4)', async () => {
+    let calls = 0
+    const flaky = repos()
+    const okOnSecond = { ...flaky.repos, storage: { ...flaky.repos.storage, delete: async () => { if (calls++ === 0) throw new Error('blip') } } }
+    assert.equal(await new StemSeparationService(okOnSecond).discardUploaded('u1/id1'), true)
+    assert.equal(calls, 2)
+
+    const down = repos({ removeFails: true })
+    const errors: string[] = []
+    const realError = console.error
+    console.error = (...a: unknown[]) => { errors.push(a.map(String).join(' ')) }
+    try {
+      assert.equal(await new StemSeparationService(down.repos).discardUploaded('u1/id1'), false)
+    } finally {
+      console.error = realError
+    }
+    assert.equal(down.removed.length, 2, 'tried twice')
+    assert.ok(errors.some(l => l.includes('audio-stems/u1/id1')), 'the orphan folder is logged')
   })
 
   it('unconfigured service reports unavailable', () => {

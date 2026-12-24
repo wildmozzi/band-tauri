@@ -10,7 +10,7 @@ import type { Client, LeaveReason, WsLimits } from './types'
  * 승인 유예(끊김 → APPROVAL_GRACE_MS 뒤 만료)는 퇴장 정리(onLeave)가 걸고, 재입장(releaseGraceOnRejoin)이 푼다.
  */
 export function createPerformers(roomMeta: RoomMetaStore, insecureDevMode: boolean) {
-  const { getRoomMetaOrNull } = roomMeta
+  const { getRoomMetaOrLastKnown } = roomMeta
   /**
    * roomId → (userId → 승인 기록). 방장 승인 기록 (H1). exp: 만료 시각 | null=무기한.
    * instrument: 방장이 승인한 악기(approve-perform의 요청 악기, approve-instrument-change의 새 악기). 승인제 방에서 방장이 아닌
@@ -61,7 +61,7 @@ export function createPerformers(roomMeta: RoomMetaStore, insecureDevMode: boole
     if (insecureDevMode) return true
     if (client.member.isHost) return true
     if (hasApproval(roomId, client.auth.userId)) return true
-    const meta = await getRoomMetaOrNull(roomId)
+    const meta = await getRoomMetaOrLastKnown(roomId)
     return !!meta && meta.freeJoin
   }
 
@@ -78,7 +78,7 @@ export function createPerformers(roomMeta: RoomMetaStore, insecureDevMode: boole
     if (insecureDevMode || client.member.isHost) return requested
     const approved = approvedInstrument(roomId, client.auth.userId)
     if (approved === undefined || approved === requested) return requested
-    const meta = await getRoomMetaOrNull(roomId)
+    const meta = await getRoomMetaOrLastKnown(roomId)
     if (!meta?.freeJoin) return approved
     // free_join에서 본인이 바꾼 악기를 승인 기록에도 반영한다: 방이 다시 승인제로 바뀐 뒤 재전송(#208)이 옛 승인 악기로
     // 조용히 되돌려지지 않게 (#225 리뷰 L-2)

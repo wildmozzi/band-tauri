@@ -197,15 +197,27 @@ describe('roomMeta', () => {
     assert.equal(calls, 2, 'join (maxAgeMs 0) ignores the cache')
   })
 
-  it('does not cache a failed lookup; getRoomMetaOrNull turns it into null', async () => {
+  it('does not cache a failed lookup; getRoomMetaOrLastKnown gives null when never read', async () => {
     let fail = true
     let calls = 0
     const meta = createRoomMeta(deps(async () => { calls++; if (fail) throw new Error('db down'); return META }), false)
     await assert.rejects(meta.getRoomMeta('r'), /db down/)
-    assert.equal(await meta.getRoomMetaOrNull('r'), null)
+    assert.equal(await meta.getRoomMetaOrLastKnown('r'), null)
     fail = false
     assert.deepEqual(await meta.getRoomMeta('r'), META)
     assert.equal(calls, 3)
+  })
+
+  it('getRoomMetaOrLastKnown falls back to the last read value (any age) when the DB fails, like checkHost', async () => {
+    const FREE: RoomMeta = { hostId: 'host', freeJoin: true }
+    let fail = false
+    const meta = createRoomMeta(deps(async () => { if (fail) throw new Error('db down'); return FREE }), false)
+    assert.deepEqual(await meta.getRoomMetaOrLastKnown('r'), FREE)
+    fail = true
+    await sleep(5)
+    assert.deepEqual(await meta.getRoomMetaOrLastKnown('r', 0), FREE, 'stale value, not "no room"')
+    meta.forget('r')
+    assert.equal(await meta.getRoomMetaOrLastKnown('r', 0), null, 'never read: fail-closed')
   })
 
   it('checkHost uses the DB host, falls back to the last read value when the DB fails (stale)', async () => {
