@@ -120,7 +120,7 @@ impl From<String> for IpcError {
         if Code::of(&e).is_some() {
             return IpcError(e);
         }
-        if let Some(skipped) = UNCODED_WARN.admit(uncoded_now_ms()) {
+        if let Some(skipped) = UNCODED_WARN.admit(warn_site(&e), uncoded_now_ms()) {
             let more = if skipped > 0 { format!(" (앞 {UNCODED_WARN_EVERY_MS} ms 안에 같은 경고 {skipped}개 생략)") } else { String::new() };
             log::warn!("코드 없는 엔진 오류가 커맨드 경계에 닿음(engine-internal로 보냄): {e}{more}");
         }
@@ -129,37 +129,56 @@ impl From<String> for IpcError {
 }
 
 /// 무코드 오류 경고의 간격(#346 Low). 화면이 같은 커맨드를 되풀이하면(통계 폴링·재시도) 같은 경고가 진단 로그를 덮는다 —
-/// 이 간격에 한 번만 쓰고 그사이 건너뛴 수를 다음 줄에 붙인다. 커맨드 경계(제어 평면)라 RT 경로와 무관하다.
+/// **오류 자리별로** 이 간격에 한 번만 쓰고 그사이 건너뛴 수를 다음 줄에 붙인다. 자리가 따로라 되풀이되는 오류 하나가
+/// 드문 다른 오류를 가리지 않는다(#355 리뷰 M1). 커맨드 경계(제어 평면)라 RT 경로와 무관하다(락을 써도 된다).
 const UNCODED_WARN_EVERY_MS: u64 = 10_000;
-static UNCODED_WARN: WarnLimiter = WarnLimiter::new(UNCODED_WARN_EVERY_MS);
+/// 따로 세는 자리 수. 넘치면 가장 오래 전에 찍은 자리를 비운다(그 자리는 다음에 곧바로 찍힌다 — 가리는 쪽이 아니다).
+const UNCODED_WARN_SITES: usize = 16;
+static UNCODED_WARN: WarnLimiter<UNCODED_WARN_SITES> = WarnLimiter::new(UNCODED_WARN_EVERY_MS);
 
 fn uncoded_now_ms() -> u64 {
     static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     T0.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
 }
 
-/// 로그 속도 제한: `every_ms`에 한 번 통과. 통과하면 그사이 막힌 수를 돌려준다. 원자값만(락 없음) — 경합하면 한쪽만 통과한다.
-struct WarnLimiter {
-    every_ms: u64,
-    /// 마지막으로 통과한 시각 + 1(0 = 아직 없음)
-    last: std::sync::atomic::AtomicU64,
-    skipped: std::sync::atomic::AtomicU64,
+/// 오류 자리: 첫 `:` 앞(엔진 문장은 "무엇 실패: 사유" 꼴 — 사유의 경로·숫자는 매번 다를 수 있다), 없으면 앞 48글자. 해시로 줄인다.
+fn warn_site(e: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let head = e.split(':').next().unwrap_or(e);
+    let head: String = head.chars().take(48).collect();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    head.hash(&mut h);
+    h.finish()
 }
 
-impl WarnLimiter {
+/// 자리별 로그 속도 제한: 자리마다 `every_ms`에 한 번 통과, 통과하면 그 자리에서 그사이 막힌 수를 돌려준다.
+/// 고정 크기 표(할당 없음)와 짧은 락 하나 — 커맨드 경계에서만 부른다.
+struct WarnLimiter<const N: usize> {
+    every_ms: u64,
+    /// (자리, 마지막으로 통과한 시각, 건너뛴 수) — `None`은 빈 칸
+    sites: std::sync::Mutex<[Option<(u64, u64, u64)>; N]>,
+}
+
+impl<const N: usize> WarnLimiter<N> {
     const fn new(every_ms: u64) -> Self {
-        Self { every_ms, last: std::sync::atomic::AtomicU64::new(0), skipped: std::sync::atomic::AtomicU64::new(0) }
+        Self { every_ms, sites: std::sync::Mutex::new([None; N]) }
     }
 
-    fn admit(&self, now_ms: u64) -> Option<u64> {
-        use std::sync::atomic::Ordering::Relaxed;
-        let last = self.last.load(Relaxed);
-        let due = last == 0 || now_ms.saturating_sub(last - 1) >= self.every_ms;
-        if due && self.last.compare_exchange(last, now_ms + 1, Relaxed, Relaxed).is_ok() {
-            return Some(self.skipped.swap(0, Relaxed));
+    fn admit(&self, site: u64, now_ms: u64) -> Option<u64> {
+        let mut sites = self.sites.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(slot) = sites.iter_mut().flatten().find(|s| s.0 == site) {
+            if now_ms.saturating_sub(slot.1) < self.every_ms {
+                slot.2 += 1;
+                return None;
+            }
+            let skipped = std::mem::take(&mut slot.2);
+            slot.1 = now_ms;
+            return Some(skipped);
         }
-        self.skipped.fetch_add(1, Relaxed);
-        None
+        // 처음 보는 자리: 빈 칸, 없으면 가장 오래 전에 찍은 칸을 쓴다
+        let at = sites.iter().position(Option::is_none).unwrap_or_else(|| (0..N).min_by_key(|&i| sites[i].map_or(0, |s| s.1)).unwrap_or(0));
+        sites[at] = Some((site, now_ms, 0));
+        Some(0)
     }
 }
 
@@ -1058,14 +1077,20 @@ mod tests {
         let src = include_str!("commands.rs").lines().collect::<Vec<_>>().join("\n");
         let body_end = src.find("#[cfg(test)]").unwrap_or(src.len());
         let sigs = command_signatures(&src[..body_end]);
-        // 돌려주는 형: 없음, `Ipc<..>`, 또는 실패하지 않는 값(`Vec<..>` 등). `Result`는 안 된다.
-        let bad: Vec<_> = sigs.iter().filter(|(_, ret)| ret.contains("Result<")).map(|(n, _)| n.clone()).collect();
+        // 돌려주는 형: 없음, `Ipc<..>`, 또는 실패하지 않는 값의 허용 목록. 목록을 뒤집어(허용만 통과) `Result` 형 별칭·`Option`·
+        // 맨 `String`도 잡는다(#355 리뷰 L2). 실패하지 않는 새 커맨드를 더하면 여기에 그 형을 적는다.
+        const INFALLIBLE: &[&str] = &["Vec<DriverKind>"];
+        let bad: Vec<_> = sigs.iter().filter(|(_, ret)| !(ret.is_empty() || ret.starts_with("Ipc<") || INFALLIBLE.contains(&ret.as_str()))).map(|(n, r)| format!("{n} -> {r}")).collect();
         assert!(sigs.len() >= 40, "커맨드가 너무 적게 잡혔다({}) — 소스 형태가 바뀌었으면 시험을 고칠 것", sigs.len());
         assert!(bad.is_empty(), "오류 형이 `Ipc`가 아닌 커맨드: {bad:?}");
         let lib = include_str!("lib.rs");
         let handler = &lib[lib.find("generate_handler![").expect("generate_handler!")..];
         let handler = &handler[..handler.find(']').expect("generate_handler! 끝")];
-        let registered: Vec<&str> = handler.split("commands::").skip(1).map(|t| t.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap()).collect();
+        // 등록 항목은 모두 `commands::` — 다른 모듈의 커맨드는 이 검사가 보지 못하므로 막는다(#355 리뷰 L3)
+        let entries: Vec<&str> = handler["generate_handler![".len()..].split(',').map(str::trim).filter(|t| !t.is_empty()).collect();
+        let foreign: Vec<_> = entries.iter().filter(|t| !t.starts_with("commands::")).collect();
+        assert!(foreign.is_empty(), "commands.rs 밖의 커맨드가 등록됐다(이 검사가 못 본다): {foreign:?}");
+        let registered: Vec<&str> = entries.iter().map(|t| t.trim_start_matches("commands::")).collect();
         let missed: Vec<_> = registered.iter().filter(|r| !sigs.iter().any(|(n, _)| n == *r)).collect();
         assert!(registered.len() >= 40 && missed.is_empty(), "등록된 커맨드 중 시그니처 검사가 못 본 것: {missed:?} (등록 {}개)", registered.len());
     }
@@ -1078,17 +1103,25 @@ mod tests {
         assert_eq!(sigs, vec![("a".to_string(), "Ipc<()>".to_string()), ("b".to_string(), "Result<(), String>".to_string())]);
     }
 
-    /// #346 Low: 무코드 경고는 간격에 한 번, 건너뛴 수는 다음 통과 때 넘긴다.
+    /// #346 Low·#355 M1: 무코드 경고는 자리별로 간격에 한 번, 건너뛴 수는 다음 통과 때 넘긴다. 되풀이되는 오류가 다른 오류를
+    /// 가리지 않고, 표가 넘쳐도 새 자리는 곧바로 찍힌다.
     #[test]
-    fn uncoded_warning_is_rate_limited() {
-        let l = WarnLimiter::new(1_000);
-        assert_eq!(l.admit(0), Some(0), "첫 경고는 곧바로");
-        assert_eq!(l.admit(10), None);
-        assert_eq!(l.admit(999), None);
-        assert_eq!(l.admit(1_000), Some(2), "간격이 지나면 다시, 건너뛴 수와 함께");
-        assert_eq!(l.admit(1_500), None);
-        assert_eq!(l.admit(5_000), Some(1));
-        assert_eq!(l.admit(5_000), None);
+    fn uncoded_warning_is_rate_limited_per_site() {
+        let l = WarnLimiter::<2>::new(1_000);
+        let (a, b, c) = (warn_site("소켓 설정 실패: 10048"), warn_site("소켓 설정 실패: 10013"), warn_site("녹음 파일 실패: C:\\x"));
+        assert_eq!(a, b, "사유만 다르면 같은 자리");
+        assert_ne!(a, c);
+        assert_eq!(l.admit(a, 0), Some(0), "첫 경고는 곧바로");
+        assert_eq!(l.admit(a, 10), None);
+        assert_eq!(l.admit(c, 20), Some(0), "되풀이되는 다른 오류가 창을 차지해도 새 오류는 찍힌다");
+        assert_eq!(l.admit(a, 999), None);
+        assert_eq!(l.admit(c, 500), None);
+        assert_eq!(l.admit(a, 1_000), Some(2), "간격이 지나면 다시, 그 자리에서 건너뛴 수와 함께");
+        let d = warn_site("세 번째 자리");
+        assert_eq!(l.admit(d, 1_100), Some(0), "표가 차도 새 자리는 곧바로(가장 오래된 c 칸을 씀)");
+        assert_eq!(l.admit(a, 1_200), None, "a는 그대로 제한");
+        assert_eq!(l.admit(c, 1_300), Some(0), "밀려난 자리는 다시 처음처럼");
+        assert_eq!(warn_site(&"가".repeat(100)), warn_site(&format!("{}나", "가".repeat(60))), "콜론 없으면 앞 48글자");
     }
 
     /// 경계 형 자체: 코드 있는 오류는 그대로, 코드 없는 문장은 `engine-internal`로 감싸고, IPC에는 문자열 하나로 나간다.

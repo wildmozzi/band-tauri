@@ -160,7 +160,9 @@ impl AutoCodec {
                         None => match spare(ich, bitrate) {
                             Ok(s) => s,
                             Err(e) => {
-                                log::warn!("{}: 자동 전환용 Opus 인코더 생성 실패: {e}", peer.id());
+                                // `e`가 이미 "자동 코덱 Opus 인코더 생성 실패: …"다(IPC로 나가지 않으니 코드 접두사는 뗀다)
+                                let msg = Code::of(&e).map_or(e.as_str(), |c| &e[c.as_str().len() + 2..]);
+                                log::warn!("{}: {msg}", peer.id());
                                 continue;
                             }
                         },
