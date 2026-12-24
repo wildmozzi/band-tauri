@@ -312,9 +312,12 @@ fn thread_policy_from_config_is_applied_and_reported() {
             let j = serde_json::to_string(&s).unwrap();
             assert!(j.contains("\"threadPolicy\":{\"worker\":{\"highQos\":\"applied\",\"pCores\":"), "{j}");
             assert!(j.contains(&format!("\"pCoreMode\":{}", serde_json::to_string(&want).unwrap())), "{j}");
-            // 정책을 걸어도 소리는 흐른다(워커 반복·수신 표본이 계속 는다)
+            // 정책을 걸어도 소리는 흐른다(워커 반복·수신 표본이 계속 는다). 워커는 반복 **처음**에 표본을 세고 **끝**에
+            // `iters`를 올린다 — `n0`을 읽을 때 반복 하나가 돌고 있었으면(표본은 이미 `n0`에 있고 `iters`는 아직) 반복 50번
+            // 동안 새 표본은 49개일 수 있다(약 1/12~1/24로 실패하던 원인). 반복을 하나 더 기다리면 `n0` 뒤에 시작한 반복이
+            // 50개 이상이라 같은 조건(새 표본 50개 이상)을 늘 만족해야 한다.
             let n0 = a.stats().core_placement.unwrap().worker.samples;
-            run_iters(&[&a], 50);
+            run_iters(&[&a], 51);
             assert!(a.stats().core_placement.unwrap().worker.samples >= n0 + 50, "{label}");
         } else {
             assert!(s.thread_policy.is_none());
