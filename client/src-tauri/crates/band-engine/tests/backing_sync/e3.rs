@@ -87,6 +87,32 @@ fn ten_minute_drift_scan() {
     }
 }
 
+/// 따르는 쪽 서보 오차의 최대가 어디서 오는가: 따르는 쪽 장치(레이트·콜백 크기)와 회선 큐잉을 바꿔 가며 잰다.
+#[test]
+#[ignore = "측정: 따르는 쪽 서보 오차 최대 — 장치·큐잉별"]
+fn servo_peak_scan() {
+    let secs = env("BAND_SYNC_SECS", 302.0);
+    for queue_us in [1_000.0, 0.0] {
+        for fol in [(48_000u32, 128usize), (44_100, 441), (48_000, 480), (44_100, 128), (48_000, 1024)] {
+            let dev: Device = (48_000, 128, fol.0, fol.1);
+            let js: Vec<Job> = jobs(&DRIFTS, 4).into_iter().filter(|j| j.0 == DEVICES[0]).collect();
+            let r = par_map(&js, |&(_, d, s)| {
+                let mut sc = room(dev, d, 0.0, secs, s);
+                sc.queue_us = queue_us;
+                run(&sc)
+            });
+            let late = |o: &Outcome, who: usize| o.servo[who].iter().filter(|e| e.0 > 12e6).map(|e| e.1).collect::<Vec<_>>();
+            let per: Vec<f64> = r.iter().map(|o| worst(late(o, 1).into_iter())).collect();
+            let over = r.iter().map(|o| late(o, 1).windows(2).filter(|w| w[0].abs() <= 0.3 && w[1].abs() > 0.3).count()).sum::<usize>();
+            println!(
+                "서보 최대 큐잉 {queue_us} 따르는 쪽 {}/{} | 따르는 쪽 {} | 회별 최대 {:.2}~{:.2} | 0.3 넘은 횟수 {over} | 기준 {} | 정렬 {}",
+                fol.0, fol.1, cell(r.iter().flat_map(|o| late(o, 1))), per.iter().copied().fold(f64::INFINITY, f64::min), worst(per.iter().copied()),
+                cell(r.iter().flat_map(|o| late(o, 0))), cell(r.iter().flat_map(|o| o.within(12e6, f64::INFINITY))),
+            );
+        }
+    }
+}
+
 // ───────────────────────── 합류 ─────────────────────────
 
 /// 합류 하나의 결과.
@@ -246,10 +272,10 @@ fn step_result(o: &Outcome, at: f64, end: f64) -> [f64; 6] {
 
 fn print_steps(name: &str, r: &[[f64; 6]]) {
     let f = |k: usize| summarize(r.iter().map(|x| x[k]));
-    let (b, m, end, n, sil) = (f(0), f(2), f(3), f(4), f(5));
+    let (b, h, m, end, n, sil) = (f(0), f(1), f(2), f(3), f(4), f(5));
     println!(
-        "{name} | 2ms 안까지 평균 {:.1} 최대 {:.1}s | 오차 최대 평균 {:.2} 최대 {:.2} ms | 끝 10초 평균 {:+.2} ms | 다시 맞춤 평균 {:.1} 최대 {:.0}회 | 무음 평균 {:.0} 최대 {:.0} ms",
-        b.mean, b.max, m.mean, m.max, end.mean, n.mean, n.max, sil.mean, sil.max,
+        "{name} | 2ms 안까지 평균 {:.1} 최대 {:.1}s | 0.5ms 안까지 평균 {:.1} 최대 {:.1}s | 오차 최대 평균 {:.2} 최대 {:.2} ms | 끝 10초 평균 {:+.2} ms | 다시 맞춤 평균 {:.1} 최대 {:.0}회 | 무음 평균 {:.0} 최대 {:.0} ms",
+        b.mean, b.max, h.mean, h.max, m.mean, m.max, end.mean, n.mean, n.max, sil.mean, sil.max,
     );
 }
 
@@ -438,6 +464,16 @@ fn drift_does_not_accumulate() {
     assert!(summarize(o.within(30e6, f64::INFINITY)).mean.abs() < 0.5);
 }
 
+/// 콜백이 긴 따르는 쪽(48k/1024 = 21 ms)도 서보 오차가 0.3 ms 안이다(P2-38-CS 서보 후속, 설계 2.5절 (9)). 전에는 시간축이 150 ms 창의
+/// 관측 7개가 모두 늦은 때마다(10여 초에 한 번) 공백으로 읽어 다시 시작했고, 그때마다 사상이 0.4~0.7 ms 떴다 내려왔다 — 이 회에서 최대 0.6 ms대.
+#[test]
+fn long_callbacks_do_not_shake_the_follower() {
+    let o = run(&room((48_000, 128, 48_000, 1024), DRIFTS[0], 0.0, 40.0, 2));
+    all_within(&o, 0.0, f64::INFINITY, "48k/1024 40초");
+    let peak = worst(o.servo[1].iter().filter(|e| e.0 > 12e6).map(|e| e.1));
+    assert!(peak <= 0.3 && o.stats.iter().all(|s| s.resyncs == 0), "따르는 쪽 서보 오차 최대 {peak:.3} ms, {:?}", o.stats);
+}
+
 /// 한도 밖 장치(±1200ppm): `speedLimited`로 드러나고, 다시 맞추기를 되풀이하지 않으며, 벌어진 것이 다시 준다(10분 판에서는 1분쯤 뒤
 /// 2 ms 안 — 설계 2.5절 (7)).
 #[test]
@@ -479,17 +515,25 @@ fn a_burst_of_small_gaps_does_not_pile_up() {
     }
 }
 
-/// 엔진 시계가 10 ms 뛰거나 회선이 한 방향으로만 4 ms 늘어도 어긋남은 그 크기(한 방향이면 절반 — 원리상 볼 수 없다)로 묶이고 다시
-/// 맞추기가 되풀이되지 않는다. 돌아오는 시간은 긴 판 `clock_jump_scan`(설계 2.5절 (8)).
+/// 엔진 시계가 10 ms 뛰면 시계 추정이 다시 시작하는 대로(약 1초) 다시 맞춰 2 ms 안으로 돌아온다 — 전에는 ±300ppm으로 27~32초를 따라갔다
+/// (P2-38-CS 서보 후속, 설계 2.5절 (9)). 회선이 한 방향으로만 4 ms 늘어도 어긋남은 그 절반(원리상 볼 수 없다)으로 묶이고 다시 맞추지
+/// 않는다. 긴 판은 `clock_jump_scan`·`route_step_scan`.
 #[test]
 fn clock_and_route_steps_stay_bounded() {
-    let at = 6e6;
-    let mut sc = room(DEVICES[0], DRIFTS[1], 51.0, 12.0, 1);
-    sc.events.push(Event::ClockJump { who: 1, at, us: 10_000.0 });
-    let o = run(&sc);
-    let peak = worst(o.within(at, f64::INFINITY));
-    assert!((5.0..11.0).contains(&peak) && o.stats[1].resyncs <= 2, "최대 {peak:.2} ms, {:?}", o.stats[1]);
+    // 뜀은 시계 추정이 거르기를 시작한 뒤(점 8개 = 연결 뒤 약 8초)여야 다시 시작으로 잡힌다
+    let at = 12e6;
+    for who in [1, 0] {
+        let mut sc = room(DEVICES[0], DRIFTS[1], 51.0, 20.0, 1);
+        sc.events.push(Event::ClockJump { who, at, us: 10_000.0 });
+        let o = run(&sc);
+        let (peak, back) = (worst(o.within(at, f64::INFINITY)), back_within(&o, at));
+        // 뛴 쪽은 자기 시간축이 공백으로 읽어 한 번, 따르는 쪽은 시계 추정이 다시 시작할 때 한 번
+        let n = o.stats.iter().map(|s| s.resyncs).sum::<u64>();
+        assert!((5.0..11.0).contains(&peak) && back < 2.5 && (1..=2).contains(&n), "{who}: 최대 {peak:.2} ms, {back:.2}초, {:?}", o.stats);
+        assert!(worst(o.within(at + 4e6, f64::INFINITY)) < 1.0, "{who}: 4초 뒤");
+    }
 
+    let at = 6e6;
     let mut sc = room(DEVICES[0], DRIFTS[1], 121.0, 20.0, 1);
     sc.detours = vec![Detour { from: at, to: f64::INFINITY, out_us: 4_000.0, back_us: 0.0, cut: false }];
     let o = run(&sc);

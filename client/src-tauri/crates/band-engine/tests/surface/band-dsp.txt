@@ -46,6 +46,7 @@ backing/plan.rs	field	jump_us
 backing/plan.rs	field	offset_us
 backing/plan.rs	field	playing
 backing/plan.rs	field	pos_frames
+backing/plan.rs	field	restarts
 backing/plan.rs	field	start_us
 backing/plan.rs	field	synced
 backing/plan.rs	method	compose
@@ -94,6 +95,7 @@ backing/varispeed.rs	struct	Varispeed
 clock.rs	field	drift_ppm
 clock.rs	field	extrapolation_us
 clock.rs	field	offset_us
+clock.rs	field	restarts
 clock.rs	field	rtt_us
 clock.rs	field	samples
 clock.rs	method	estimate

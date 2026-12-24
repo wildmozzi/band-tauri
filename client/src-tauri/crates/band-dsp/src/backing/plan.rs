@@ -21,11 +21,15 @@ pub struct RefClock {
     pub drift_ppm: f64,
     /// 추정을 요청한 내 시계 시각(µs).
     pub at_us: f64,
+    /// 추정이 뜀으로 다시 시작한 횟수와, 그때마다 추정이 움직인 양의 누적 합(µs — 다시 시작 직전 추정을 그 시각까지 이은 값과의 차).
+    /// 워커가 센다(`BackingStage`). 사상의 `generation`·`jump_us`에 장치 시간축의 것과 더해 실린다.
+    pub restarts: u32,
+    pub jump_us: f64,
 }
 
 impl RefClock {
     /// 내가 기준이다(계획에 `refPeerId` 없음): offset 0, 기울기 0.
-    pub const OWN: RefClock = RefClock { offset_us: 0.0, drift_ppm: 0.0, at_us: 0.0 };
+    pub const OWN: RefClock = RefClock { offset_us: 0.0, drift_ppm: 0.0, at_us: 0.0, restarts: 0, jump_us: 0.0 };
 }
 
 /// 장치 프레임 → 기준 시계 귀 시각 사상. 워커가 `SeqCell`로 발행하고 `band-backing` 스레드가 읽는다.
@@ -38,9 +42,10 @@ pub struct EarMap {
     pub f0: u64,
     /// 기준 피어 시계 표본이 있다. false면 내지 않는다.
     pub synced: bool,
-    /// 장치 시간축이 다시 시작한 횟수(`DeviceMap::generation`).
+    /// 사상이 이어지지 않게 움직인 횟수: 장치 시간축의 다시 시작(`DeviceMap::generation`) + 기준 시계 추정의 다시 시작
+    /// (`RefClock::restarts`).
     pub generation: u32,
-    /// 다시 시작으로 움직인 양의 누적 합(내 시계 µs, `DeviceMap::jump_us`). 서보가 앞뒤의 차로 공백의 크기를 안다.
+    /// 그때마다 사상이 움직인 양의 누적 합(µs, `DeviceMap::jump_us` + `RefClock::jump_us`). 서보가 앞뒤의 차로 크기를 안다.
     pub jump_us: f64,
 }
 
@@ -59,8 +64,8 @@ impl EarMap {
             b_us: dev.frame_us * (1.0 + drift),
             f0: dev.f0,
             synced: reference.is_some(),
-            generation: dev.generation,
-            jump_us: dev.jump_us,
+            generation: dev.generation.wrapping_add(r.restarts),
+            jump_us: dev.jump_us + r.jump_us,
         }
     }
 
@@ -175,7 +180,7 @@ mod tests {
     #[test]
     fn compose_applies_reference_clock_and_slopes() {
         let d = dev(44_100.0, 9_000_000.0, 441_000, 400.0);
-        let r = RefClock { offset_us: 123_456.0, drift_ppm: -150.0, at_us: 9_010_000.0 };
+        let r = RefClock { offset_us: 123_456.0, drift_ppm: -150.0, at_us: 9_010_000.0, restarts: 2, jump_us: -6_000.0 };
         let m = EarMap::compose(&d, 441, 0.0, Some(r));
         let b = 1e6 / 44_100.0 * (1.0 + 400e-6) * (1.0 - 150e-6);
         assert!((m.b_us / b - 1.0).abs() < 1e-15);
@@ -186,6 +191,8 @@ mod tests {
             let want = local + 123_456.0 - 150e-6 * (local - 9_010_000.0);
             assert!((m.ear_ref_us(f) - want).abs() < 1e-3, "{f}: {} {want}", m.ear_ref_us(f));
         }
+        // 기준 시계 추정의 다시 시작은 장치 시간축의 것(세대 3, 움직임 0)에 더해진다
+        assert_eq!((m.generation, m.jump_us), (5, -6_000.0));
         assert!(!EarMap::compose(&d, 441, 0.0, None).synced);
     }
 
@@ -239,7 +246,7 @@ mod tests {
     fn two_devices_place_the_same_track_frame_at_the_same_reference_time() {
         // 기준(A): 자기 시계. 따르는 쪽(B): 시계가 A보다 2.5초 느리고 80ppm 빠르게 간다, 장치는 300ppm 느리다.
         let a = EarMap::compose(&dev(48_000.0, 10_000_000.0, 480_000, -200.0), 128, 900.0, Some(RefClock::OWN));
-        let rb = RefClock { offset_us: 2_500_000.0, drift_ppm: -80.0, at_us: 7_500_000.0 };
+        let rb = RefClock { offset_us: 2_500_000.0, drift_ppm: -80.0, at_us: 7_500_000.0, ..RefClock::OWN };
         let b = EarMap::compose(&dev(44_100.0, 7_500_000.0, 441_000, 300.0), 441, 4_000.0, Some(rb));
         let t = Transport::play_from(240_000, 10_000_000.0);
         let dur = 28_800_000;
