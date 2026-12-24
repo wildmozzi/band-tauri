@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { filterRooms } from './roomFilters'
-import { useRoomsQuery } from './queries'
+import { useRoomOccupancyQuery, useRoomsQuery } from './queries'
 import { publicRooms, toRoom, type Room } from './roomModel'
 
 const EMPTY: Room[] = []
@@ -17,7 +17,14 @@ export function useRoomList() {
     if (roomsQuery.error) console.error('Failed to fetch rooms:', roomsQuery.error)
   }, [roomsQuery.error])
 
-  const rooms = useMemo(() => (roomsQuery.data ? publicRooms(roomsQuery.data).map(toRoom) : EMPTY), [roomsQuery.data])
+  const baseRooms = useMemo(() => (roomsQuery.data ? publicRooms(roomsQuery.data).map(toRoom) : EMPTY), [roomsQuery.data])
+  // 악기 자리가 있는 방만 묻는다(P2-36 ⑦). 못 받았으면 숫자 없이 정원만
+  const slotRoomIds = useMemo(() => baseRooms.filter((r) => r.instrumentSlots.some((s) => s.count > 0)).map((r) => r.id), [baseRooms])
+  const occupancy = useRoomOccupancyQuery(slotRoomIds).data
+  const rooms = useMemo(
+    () => (occupancy ? baseRooms.map((r) => ({ ...r, instrumentFilled: occupancy[r.id] ?? {} })) : baseRooms),
+    [baseRooms, occupancy],
+  )
   const filtered = useMemo(() => filterRooms(rooms, filter), [rooms, filter])
   // 설정이 없으면(쿼리 비활성) 로딩 표시 없이 빈 목록
   const loading = roomsQuery.isLoading

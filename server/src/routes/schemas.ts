@@ -74,6 +74,18 @@ export const roomIdParams = z.object({
   id: idString,
 })
 
+/** 방 악기 자리 집계에 한 번에 물을 수 있는 방 수(합주실 목록 한 화면) */
+export const OCCUPANCY_MAX_ROOMS = 100
+
+/** GET /api/rooms/occupancy?ids=a,b — 쉼표로 이은 방 id(UUID 모양) 1~100개, 겹치면 하나로 */
+export const roomOccupancyQuery = z.object({
+  ids: z
+    .string()
+    .max(OCCUPANCY_MAX_ROOMS * 37)
+    .transform((s) => [...new Set(s.split(',').map((id) => id.trim()).filter(Boolean))])
+    .pipe(z.array(idString).min(1).max(OCCUPANCY_MAX_ROOMS)),
+})
+
 export const setRoomPasswordBody = z.object({
   /** null 또는 빈 문자열 → 비밀번호 해제 */
   password: z.string().max(256).nullable(),

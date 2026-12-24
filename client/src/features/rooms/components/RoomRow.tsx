@@ -48,7 +48,7 @@ export function RoomRow({ room, signedIn, tagsExpanded, onToggleTags }: RoomRowP
           </Link>
         </h3>
         <p className={styles.vibe}>{room.vibe}</p>
-        <RoomExtras tags={room.tags} slots={room.instrumentSlots} tagsExpanded={tagsExpanded} onToggleTags={(e) => onToggleTags(e, room.id)} />
+        <RoomExtras tags={room.tags} slots={room.instrumentSlots} filled={room.instrumentFilled} tagsExpanded={tagsExpanded} onToggleTags={(e) => onToggleTags(e, room.id)} />
       </div>
 
       <div className={styles.meta}>

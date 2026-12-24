@@ -188,11 +188,32 @@ export function createRegistry() {
     return { activeRooms, performers, viewers, resuming, connections: clients.size }
   }
 
+  /**
+   * 합주실 목록의 악기 자리 표시(P2-36 ⑦): 방마다 악기별로 지금 연주 중인 사람 수. 숫자만 — 사용자 정보는 내보내지 않는다.
+   * 재개 유예 중인 Client도 자리를 잡고 있으므로 센다. 연주 중인데 악기가 없으면 세지 않는다. 사람이 없는 방은 결과에 없다
+   */
+  function instrumentCounts(roomIds: readonly string[]): Record<string, Record<string, number>> {
+    const out: Record<string, Record<string, number>> = {}
+    for (const roomId of roomIds) {
+      const counts: Record<string, number> = {}
+      let any = false
+      for (const id of rooms.get(roomId) ?? []) {
+        const c = clients.get(id)
+        const instrument = c?.perform.isPerforming ? c.perform.instrument : undefined
+        if (!instrument) continue
+        counts[instrument] = (counts[instrument] ?? 0) + 1
+        any = true
+      }
+      if (any) out[roomId] = counts
+    }
+    return out
+  }
+
   return {
     addClient, removeClient, getClient, clientCount, allClients,
     addToRoom, removeFromRoom, hasRoom, isInRoom, roomSize, deleteRoom, roomMemberIds, roomMembers,
     broadcastLeft, getRoomParticipants, broadcastToRoom, findRoomHost, getRoomPeer,
-    activityCounts,
+    activityCounts, instrumentCounts,
   }
 }
 

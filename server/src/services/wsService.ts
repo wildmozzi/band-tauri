@@ -45,6 +45,14 @@ export function wsActivity(wss: WebSocketServer): ActivityCounts | null {
 }
 
 
+/** 서버별 방 악기 자리 집계 (P2-36 ⑦). 상태 맵은 내보내지 않고 숫자만 돌려주는 함수를 건다 */
+const instrumentCountsByServer = new WeakMap<WebSocketServer, (roomIds: readonly string[]) => Record<string, Record<string, number>>>()
+
+/** 이 WS 서버에서 그 방들의 악기별 연주자 수 (GET /api/rooms/occupancy). 모르는 서버면 null */
+export function wsInstrumentCounts(wss: WebSocketServer, roomIds: readonly string[]): Record<string, Record<string, number>> | null {
+  return instrumentCountsByServer.get(wss)?.(roomIds) ?? null
+}
+
 /** 서버별 합주실 음원 입구 (P2-38). 상태 맵은 내보내지 않고 함수만 건다 — routes/backingTracks.ts가 쓴다 */
 const backingByServer = new WeakMap<WebSocketServer, BackingGate>()
 
@@ -95,6 +103,7 @@ export function initializeWebSocket(
   const wss = new WebSocketServer({ server, maxPayload: MAX_MESSAGE_BYTES })
   activityByServer.set(wss, () => registry.activityCounts(resume.isSuspended))
   backingByServer.set(wss, backing)
+  instrumentCountsByServer.set(wss, registry.instrumentCounts)
 
   if (insecureDevMode) {
     console.warn('[WS][SECURITY] INSECURE dev mode (NODE_ENV=development, ALLOW_INSECURE_WS=1, no Supabase): client-sent userId/isHost are trusted.')

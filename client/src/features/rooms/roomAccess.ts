@@ -25,10 +25,13 @@ export interface RoomEntryTarget {
   state?: { from: string }
 }
 
-/** 목록에서 방으로 들어가는 곳: 잠긴 방은 로그인해야 들어간다 — 로그인 화면으로 보내고 돌아올 방을 넘긴다 */
+/**
+ * 목록에서 방으로 들어가는 곳: 잠긴 방은 로그인해야 들어간다 — 로그인 화면으로 보내고 돌아올 방을 넘긴다.
+ * 돌아올 곳은 주소(?from=)에도 싣는다: 링크를 새 탭으로 열면 history state(state.from)는 따라가지 않는다(P2-36 ⑤, features/auth/useAuthRedirect)
+ */
 export function roomEntryTarget(room: { id: string; status: string }, signedIn: boolean): RoomEntryTarget {
   const path = `/rooms/${room.id}`
-  return room.status === 'locked' && !signedIn ? { to: '/auth', state: { from: path } } : { to: path }
+  return room.status === 'locked' && !signedIn ? { to: `/auth?from=${encodeURIComponent(path)}`, state: { from: path } } : { to: path }
 }
 
 /** 초대 링크. 데스크톱 앱(tauri://)에서는 웹 주소(VITE_PUBLIC_WEB_URL)를 쓴다 */

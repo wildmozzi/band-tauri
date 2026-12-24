@@ -28,9 +28,14 @@ const state = vi.hoisted(() => ({
   user: null as { id: string } | null,
   rooms: { data: undefined as unknown, isLoading: false, isError: false, error: null as unknown, refetch: vi.fn(async () => {}) },
   loads: 0,
+  occupancy: { data: undefined as unknown },
+  occupancyIds: [] as readonly string[],
 }))
 vi.mock('../auth', () => ({ useAuth: () => ({ user: state.user }) }))
-vi.mock('./queries', () => ({ useRoomsQuery: () => state.rooms }))
+vi.mock('./queries', () => ({
+  useRoomsQuery: () => state.rooms,
+  useRoomOccupancyQuery: (ids: readonly string[]) => ((state.occupancyIds = ids), state.occupancy),
+}))
 // 내 합주실 대화상자는 지연 조각이다(받기 실패는 lazyScreens.test, 안의 동작은 MyRooms.test)
 vi.mock('./lazyImports', () => ({
   importMyRooms: async () => {
@@ -69,6 +74,7 @@ const genre = (name: string) => within(screen.getByRole('group', { name: '장르
 beforeEach(() => {
   state.user = null
   state.rooms = { data: ROOMS, isLoading: false, isError: false, error: null, refetch: vi.fn(async () => {}) }
+  state.occupancy = { data: undefined }
 })
 afterEach(cleanup)
 
@@ -213,5 +219,24 @@ describe('로그인이 필요한 버튼', () => {
     fireEvent.click(button('내 합주실'))
     fireEvent.click(button('대화상자에서 만들기'))
     expect(where().pathname).toBe('/rooms/create')
+  })
+})
+
+describe('악기 자리 (P2-36 ⑦)', () => {
+  const SLOTTED = dbRoom({ id: 'room-slots', title: '자리 있는 방', instrument_slots: [{ instrument: 'guitar', count: 2 }, { instrument: 'drums', count: 1 }] })
+  const slots = () => within(screen.getByRole('list', { name: '악기 자리' })).getAllByRole('listitem').map((li) => li.textContent)
+
+  it('자리가 있는 공개 방만 서버에 묻고, 받은 연주 중인 수를 악기마다 적는다', () => {
+    state.rooms.data = [...ROOMS, SLOTTED]
+    state.occupancy = { data: { 'room-slots': { guitar: 1 } } }
+    show()
+    expect(state.occupancyIds).toEqual(['room-slots'])
+    expect(slots()).toEqual(['기타 1/2', '드럼 0/1'])
+  })
+
+  it('못 받았으면 정원만 적는다(0으로 꾸며 적지 않는다)', () => {
+    state.rooms.data = [SLOTTED]
+    show()
+    expect(slots()).toEqual(['기타 2자리', '드럼 1자리'])
   })
 })

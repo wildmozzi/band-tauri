@@ -116,6 +116,8 @@ export interface Room {
   status: RoomStatus
   tags: string[]
   instrumentSlots: InstrumentSlot[]
+  /** 악기별 지금 연주 중인 수(서버 메모리, P2-36 ⑦). 모르면(못 받음) 없다 — 자리는 정원만 보인다 */
+  instrumentFilled?: Record<string, number>
   freeJoin: boolean
   /** 입장 시 비밀번호 필요 */
   hasPassword: boolean
