@@ -4,7 +4,7 @@ export type LevelListener = (input: number, output: number) => void
 
 /**
  * 테스트 모니터의 엔진 통계(0.1초마다 읽는다)를 React 밖에 둔다 — 컨텍스트 값으로 두면 읽을 때마다 설정 화면 전체와
- * 컨텍스트를 쓰는 합주실까지 다시 그린다(docs/frontend-architecture.md 3절 "선택 구독").
+ * 컨텍스트를 쓰는 합주실까지 다시 그린다(docs/frontend-architecture.md 3절 실시간 세션 상태 규칙 2 "선택 구독").
  * - 레벨(입력·출력)은 읽을 때마다 `subscribeLevels`의 구독자에게 바로 넘긴다(레벨 막대가 리렌더 없이 그린다).
  * - 나머지 값은 `hooks/useTestStat`이 고른 값으로 읽는다. 실제 통계에는 읽을 때마다 달라지는 값(cpu·corePlacement 등)이
  *   있어 통계 전체를 구독하면 매번 다시 그리게 된다 — 자기가 보이는 값이 달라진 컴포넌트만 다시 그려야 한다.
