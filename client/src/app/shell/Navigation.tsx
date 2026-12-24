@@ -26,22 +26,27 @@ export function Navigation({ hidden = false }: { hidden?: boolean }) {
 
   // 메트로놈 패널의 "지연 측정 열기"(P2-3c): 합주실을 떠나지 않게 오디오 설정 모달을 열고 지연 측정 절로 스크롤한다
   useEffect(() => {
+    // 기다리는 중인 스크롤 프레임. 화면에서 내려가거나 다시 열면 지난 것을 취소한다 — 남겨 두면 내려간 뒤에 스크롤을 부른다
+    let frame = 0
     const open = () => {
       setShowAudioSettings(true)
       // 모달은 지연 로딩이라 처음 열 때는 그 절이 몇 프레임 뒤에 생긴다 — 생길 때까지(최대 약 2초) 기다렸다가 스크롤
       let tries = 120
       const scroll = () => {
+        frame = 0
         const el = document.getElementById(LATENCY_MEASURE_SECTION_ID)
         if (el) el.scrollIntoView({ block: 'start' })
-        else if (--tries > 0) requestAnimationFrame(scroll)
+        else if (--tries > 0) frame = requestAnimationFrame(scroll)
       }
-      requestAnimationFrame(scroll)
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(scroll)
     }
     window.addEventListener(OPEN_LATENCY_MEASURE_EVENT, open)
     // 합주실 "저장된 장치를 찾을 수 없어 기본 장치로 시작" 알림의 "오디오 설정"(P2-27): 모달만 연다
     const openSettings = () => setShowAudioSettings(true)
     window.addEventListener(OPEN_AUDIO_SETTINGS_EVENT, openSettings)
     return () => {
+      cancelAnimationFrame(frame)
       window.removeEventListener(OPEN_LATENCY_MEASURE_EVENT, open)
       window.removeEventListener(OPEN_AUDIO_SETTINGS_EVENT, openSettings)
     }
