@@ -114,7 +114,8 @@ impl EchoProbe {
             id,
             peer_id,
             peer_ssrc,
-            enc: Encoder::new(codec, ich, bitrate)?,
+            // 스트림 값은 이 엔진의 검증된 설정에서 온다 — 실패는 코덱 라이브러리 쪽(내부 오류)
+            enc: Encoder::new(codec, ich, bitrate).map_err(|e| Code::EngineInternal.err(format!("에코 프로브 인코더 생성 실패: {e}")))?,
             ich,
             frame: vec![0.0; frame * ich],
             payload: vec![0u8; MAX_PAYLOAD_BYTES],

@@ -10,6 +10,7 @@
 //!
 //! 바뀌는 이유: 코덱·패킷 플래그·송신 API. 모르는 것: 입력 장치·리샘플, 소스 링, 메트로놈.
 
+use crate::error::Code;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -45,7 +46,8 @@ impl SendPath {
         let frame = cfg.frame_samples();
         let ich = cfg.channels as usize;
         let bitrate = cfg.opus_bitrate();
-        let encoder = Encoder::new(cfg.codec, ich, bitrate)?;
+        // 설정은 시작 때 검증됐다(채널 1·2, 비트레이트 범위) — 여기서 실패하면 코덱 라이브러리 쪽 문제(내부 오류).
+        let encoder = Encoder::new(cfg.codec, ich, bitrate).map_err(|e| Code::EngineInternal.err(format!("송신 인코더 생성 실패: {e}")))?;
         let mut flags = 0;
         if encoder.is_opus() {
             flags |= FLAG_OPUS;
@@ -53,7 +55,7 @@ impl SendPath {
         if ich == 2 {
             flags |= FLAG_STEREO;
         }
-        let frame_code = frame_code.ok_or("잘못된 프레임 크기")?;
+        let frame_code = frame_code.ok_or_else(|| String::from(Code::EngineConfigInvalid.err("잘못된 프레임 크기")))?;
         let auto = if cfg.codec == CodecKind::Pcm16 { Some(AutoCodec::new(frame, ich, bitrate)?) } else { None };
         Ok(Self {
             net,

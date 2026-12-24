@@ -101,7 +101,8 @@ pub(crate) fn run(src: &mut dyn AudioSource, ctl: &Control, serial: u32) -> Resu
     let info = src.info().clone();
     let mix = Downmix::new(&info.layout)?;
     let ch = mix.channels();
-    let rs = StreamResampler::new(info.rate, OUT_RATE, 2, ResampleQuality::HighQuality)?;
+    // 레이트는 올린 파일에서 온다 — 리샘플러가 못 받는 레이트면 지원하지 않는 형식
+    let rs = StreamResampler::new(info.rate, OUT_RATE, 2, ResampleQuality::HighQuality).map_err(|e| Code::BackingUnsupportedFormat.err(format!("샘플레이트 {} Hz: {e}", info.rate)))?;
     let expected = info.frames.map_or(0, |f| out_frames(f, info.rate));
     let enc = OggOpusEncoder::open(MAX_TRACK_FRAMES, expected, serial)?;
     let mut sink = Sink { rs, enc, slice: vec![0.0; SLICE_FRAMES * 2] };

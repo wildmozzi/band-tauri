@@ -315,7 +315,7 @@ impl Worker {
         let net_side = match &net {
             Some(net) => Some(NetSide { send: SendPath::new(net.clone(), &cfg, epoch, frame_code)?, table: PeerTable::new(net.clone()) }),
             None => {
-                frame_code.ok_or("잘못된 프레임 크기")?;
+                frame_code.ok_or_else(|| String::from(crate::error::Code::EngineConfigInvalid.err("잘못된 프레임 크기")))?;
                 None
             }
         };
