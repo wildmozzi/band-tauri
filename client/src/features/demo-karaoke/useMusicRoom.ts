@@ -20,6 +20,7 @@ import { stemFileExtension, fetchStemForDownload, saveBlob } from './stemAudio'
 import { allStemsEnabled, dataUrlToBlob, hasDuplicateSeparation, nonEmptyStems, stemFileNameFromPath } from './musicRoomLogic'
 import type { KaraokeStatus } from './karaokeStatus'
 import { useStemPlayer } from './useStemPlayer'
+import { AudioUnsupportedError } from './toneAudio'
 import { showNotice, useAskConfirm } from '../../shared/ui/notify'
 
 /** kit Slider는 숫자를 준다 — useStemPlayer는 range 입력의 change 이벤트를 받는다(훅은 그대로 둔다) */
@@ -231,7 +232,8 @@ export function useMusicRoom() {
       setStatus({ kind: 'done', text: `"${separation.original_filename}" 불러오기 완료` })
     } catch (error) {
       console.error('Failed to load from history:', error)
-      showNotice('분리 결과를 불러오지 못했습니다.', 'bad')
+      // 소리를 낼 수 없는 브라우저면 그 이유를 말한다(다시 해도 같다)
+      showNotice(error instanceof AudioUnsupportedError ? error.message : '분리 결과를 불러오지 못했습니다.', 'bad')
       setStatus(null)
     } finally {
       setLoadingStemsFromHistory(false)

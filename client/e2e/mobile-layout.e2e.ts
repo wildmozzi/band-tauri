@@ -1153,12 +1153,10 @@ test.describe('좁은 화면: 노래방 주요 조작을 진짜로 누른다 (UI
     }
   }
 
-  test('기록 열기·불러오기, 세션 끄기, 재생·일시정지·정지, 재생 위치, 탭 옮기기, 악기 고르기', async ({ page, hasTouch, browserName }) => {
-    // Linux(CI)의 Playwright WebKit에서 이 미리보기를 열면 페이지가 불안정하게 닫힌다 — 원인은 모른다(#285).
-    // 알려진 것: CI 실행 46902836944에서 webkit은 첫 시도에 닫히고 재시도에 통과, webkit-iphone은 두 번 다 닫혔다.
-    // 닫히기 전 약 19초 동안 기록 버튼이 나타나지 않았고, 마지막 콘솔 줄은 Tone.js의 버전 안내였다.
-    // Windows WebKit(로컬)과 chromium에서는 통과한다. CI의 손가락 누르기는 아래 chromium 터치 실행이 맡는다.
-    test.skip(browserName === 'webkit' && process.platform === 'linux', 'Linux WebKit에서 페이지가 불안정하게 닫힌다(원인 모름)')
+  test('기록 열기·불러오기, 세션 끄기, 재생·일시정지·정지, 재생 위치, 탭 옮기기, 악기 고르기', async ({ page, hasTouch }) => {
+    // Linux(CI)의 Playwright WebKit에서 이 미리보기를 열면 페이지가 가끔 닫혀 한동안 건너뛰었다(#285, CI 실행 46902836944: 기록 버튼이
+    // 나타나기 전에 닫혔고 마지막 콘솔 줄은 Tone.js의 버전 안내). 그때는 노래방 묶음에 Tone.js가 같이 있어, 소리를 쓰지 않는 이 미리보기도
+    // 받자마자 AudioContext와 Worker를 만들었다. 지금은 소리가 필요할 때만 받는다(P2-41 ①② — karaoke-audio가 지킨다).
     test.setTimeout(60_000)
     await pressThrough(page, hasTouch ? [false, true] : [false])
   })

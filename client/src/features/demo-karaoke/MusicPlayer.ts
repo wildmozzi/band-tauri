@@ -1,6 +1,6 @@
-import * as Tone from 'tone'
+import type { Part, PolySynth } from 'tone'
 import { Midi } from '@tonejs/midi'
-import { handleMidiInput } from './SynthDrum'
+import { loadTone, type ToneModule } from './toneAudio'
 
 export type InstrumentType = 'piano' | 'guitar' | 'drum'
 
@@ -17,30 +17,49 @@ export interface PlayerState {
  * - 드럼 악기: SynthDrum(handleMidiInput) + MIDI 드럼 맵
  * - 여러 악기를 동시에 선택해 같은 MIDI를 함께 재생 가능
  * - Tone.Transport / Tone.Part 로 스케줄링 유지
+ *
+ * Tone.js와 드럼 합성기(SynthDrum — Tone의 컨텍스트를 쓴다)는 MIDI를 처음 올릴 때 받는다(toneAudio) —
+ * 만들기만 해서는 오디오 컨텍스트를 열지 않는다. 그 전에 고른 악기는 기억했다가 그때 신스를 만든다.
  */
 export class MusicPlayer {
   // 개별 멜로디 신스
-  private pianoSynth: Tone.PolySynth | null = null
-  private guitarSynth: Tone.PolySynth | null = null
+  private pianoSynth: PolySynth | null = null
+  private guitarSynth: PolySynth | null = null
+
+  private tone: ToneModule | null = null
+  private drum: typeof import('./SynthDrum') | null = null
+  // dispose 뒤에 끝난 받기가 신스를 다시 만들지 않게
+  private disposed = false
 
   private midi: Midi | null = null
-  private parts: Tone.Part[] = []
+  private parts: Part[] = []
   private onProgressCallback?: (progress: number, measure: number) => void
   private progressInterval?: number
 
   // 현재 활성화된 악기 목록 (여러 개 가능)
   private activeInstruments: InstrumentType[] = ['piano']
 
-  constructor() {
-    // 기본으로 피아노 초기화
-    this.ensureInstrumentInitialized('piano')
+  /**
+   * Tone.js와 드럼 합성기를 받고(처음 한 번) 고른 악기의 신스를 만든다. Web Audio가 없으면 AudioUnsupportedError
+   */
+  private async ensureAudio(): Promise<ToneModule> {
+    if (!this.tone) {
+      const [Tone, drum] = await Promise.all([loadTone(), import('./SynthDrum')])
+      if (this.disposed) throw new Error('Player disposed')
+      this.tone = Tone
+      this.drum = drum
+    }
+    this.activeInstruments.forEach(inst => this.ensureInstrumentInitialized(inst))
+    return this.tone
   }
 
   /**
-   * 특정 악기용 신스가 준비되어 있는지 확인하고 없으면 생성
+   * 특정 악기용 신스가 준비되어 있는지 확인하고 없으면 생성 (Tone을 받기 전이면 받은 뒤 ensureAudio가 만든다)
    * - 드럼은 SynthDrum(handleMidiInput) 사용하므로 Tone 쪽 신스는 만들지 않음
    */
   private ensureInstrumentInitialized(instrument: InstrumentType) {
+    const Tone = this.tone
+    if (!Tone) return
     switch (instrument) {
       case 'piano':
         if (!this.pianoSynth) {
@@ -136,6 +155,7 @@ export class MusicPlayer {
    * MIDI 데이터 로드 (공통 로직)
    */
   private async loadMidiData(midiData: Midi): Promise<void> {
+    const Tone = await this.ensureAudio()
     this.midi = midiData
 
     console.log(`[MusicPlayer] MIDI loaded:`, {
@@ -197,7 +217,7 @@ export class MusicPlayer {
         // 드럼이 선택된 경우: 한 번만 SynthDrum 트리거
         if (this.activeInstruments.includes('drum')) {
           const midiVelocity = Math.round(velocity * 127)
-          handleMidiInput(event.midi, midiVelocity)
+          this.drum?.handleMidiInput(event.midi, midiVelocity)
         }
 
         // 피아노
@@ -230,7 +250,8 @@ export class MusicPlayer {
    * 재생 시작
    */
   async play() {
-    if (this.parts.length === 0) {
+    const Tone = this.tone
+    if (!Tone || this.parts.length === 0) {
       console.warn('[MusicPlayer] No MIDI loaded')
       return
     }
@@ -258,7 +279,7 @@ export class MusicPlayer {
    * 일시정지
    */
   pause() {
-    Tone.Transport.pause()
+    this.tone?.Transport.pause()
     this.stopProgressTracking()
     console.log('[MusicPlayer] Playback paused')
   }
@@ -267,8 +288,11 @@ export class MusicPlayer {
    * 정지
    */
   stop() {
-    Tone.Transport.stop()
-    Tone.Transport.position = 0
+    // Tone을 받기 전(아무것도 올리지 않음)이면 멈출 것이 없다
+    if (this.tone) {
+      this.tone.Transport.stop()
+      this.tone.Transport.position = 0
+    }
     this.stopProgressTracking()
     console.log('[MusicPlayer] Playback stopped')
   }
@@ -277,7 +301,8 @@ export class MusicPlayer {
    * 템포 변경
    */
   setTempo(bpm: number) {
-    Tone.Transport.bpm.value = bpm
+    // MIDI를 올리면 그 파일의 템포로 시작한다 — 그 전의 값은 쓰이지 않는다
+    if (this.tone) this.tone.Transport.bpm.value = bpm
     console.log(`[MusicPlayer] Tempo changed to ${bpm} BPM`)
   }
 
@@ -285,11 +310,12 @@ export class MusicPlayer {
    * 현재 재생 상태 가져오기
    */
   getState(): PlayerState {
+    const transport = this.tone?.Transport
     return {
-      isPlaying: Tone.Transport.state === 'started',
-      currentTime: Tone.Transport.seconds,
+      isPlaying: transport?.state === 'started',
+      currentTime: transport?.seconds ?? 0,
       duration: this.midi?.duration || 0,
-      tempo: Tone.Transport.bpm.value
+      tempo: transport?.bpm.value ?? 120
     }
   }
 
@@ -306,6 +332,8 @@ export class MusicPlayer {
   private startProgressTracking() {
     this.stopProgressTracking()
 
+    const Tone = this.tone
+    if (!Tone) return
     this.progressInterval = window.setInterval(() => {
       if (this.midi && this.onProgressCallback) {
         const progress = Tone.Transport.seconds / this.midi.duration
@@ -347,6 +375,7 @@ export class MusicPlayer {
    * 리소스 정리
    */
   dispose() {
+    this.disposed = true
     this.stop()
     this.clearParts()
 

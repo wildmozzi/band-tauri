@@ -11,6 +11,8 @@ interface FakePlayer {
   dispose: ReturnType<typeof vi.fn>
 }
 const players = vi.hoisted(() => [] as FakePlayer[])
+/** 켜면 음악재생 방의 플레이어를 만들 때 오류가 난다 */
+const broken = vi.hoisted(() => ({ stems: false }))
 vi.mock('./MultiTrackPlayer', () => ({
   MultiTrackPlayer: class {
     kind = 'stems'
@@ -18,6 +20,7 @@ vi.mock('./MultiTrackPlayer', () => ({
     dispose = vi.fn()
     onProgress() {}
     constructor() {
+      if (broken.stems) throw new Error('param must be an AudioParam')
       players.push(this as unknown as FakePlayer)
     }
   },
@@ -36,7 +39,9 @@ vi.mock('./MusicPlayer', () => ({
 vi.mock('./ScoreDisplay', () => ({ ScoreDisplay: () => null }))
 vi.mock('../auth', () => ({ useAuth: () => ({ user: null }) }))
 
+import { PIECE_ERROR_MESSAGE } from '../../shared/lib/preloadable'
 import { Karaoke } from './Karaoke'
+import { AUDIO_UNSUPPORTED_MESSAGE } from './toneAudio'
 
 const tab = (name: string) => screen.getByRole('tab', { name })
 const alive = () => players.filter((p) => p.dispose.mock.calls.length === 0).map((p) => p.kind)
@@ -47,7 +52,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   players.length = 0
+  broken.stems = false
 })
 
 describe('Karaoke', () => {
@@ -76,6 +83,38 @@ describe('Karaoke', () => {
     expect(alive()).toEqual(['stems'])
     expect(players).toHaveLength(3)
     expect(players[2]).not.toBe(stems)
+  })
+
+  it('Web Audio가 없는 브라우저면 소리를 낼 수 없다고 먼저 알리고 화면은 그대로 그린다. 있으면 알리지 않는다', () => {
+    const view = render(<Karaoke />, { wrapper: createQueryWrapper().wrapper })
+    expect(screen.getByRole('status').textContent).toBe(AUDIO_UNSUPPORTED_MESSAGE)
+    expect(screen.getByRole('region', { name: 'MP3 파일 업로드' })).toBeTruthy()
+    view.unmount()
+
+    vi.stubGlobal('AudioContext', class {})
+    render(<Karaoke />, { wrapper: createQueryWrapper().wrapper })
+    expect(screen.queryByText(AUDIO_UNSUPPORTED_MESSAGE)).toBeNull()
+  })
+
+  it('탭의 플레이어가 오류를 내도 제목·탭은 남고 그 자리에 안내한다 — 다른 탭으로 옮길 수 있고, 다시 시도하면 돌아온다 (P2-41 ①)', () => {
+    broken.stems = true
+    render(<Karaoke />, { wrapper: createQueryWrapper().wrapper })
+    expect(screen.getByRole('heading', { level: 1, name: '노래방 (데모)' })).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain(PIECE_ERROR_MESSAGE)
+    expect(screen.queryByRole('region', { name: 'MP3 파일 업로드' })).toBeNull()
+
+    // 다른 탭은 그대로 뜬다
+    fireEvent.click(tab('가상음악'))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('region', { name: '악보 및 플레이어' })).toBeTruthy()
+
+    // 돌아오면 또 실패하고, 원인이 풀린 뒤 다시 시도하면 화면이 뜬다
+    fireEvent.click(tab('음악재생 방'))
+    expect(screen.getByRole('alert').textContent).toContain(PIECE_ERROR_MESSAGE)
+    broken.stems = false
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('region', { name: 'MP3 파일 업로드' })).toBeTruthy()
   })
 
   it('화면을 떠나면 살아 있던 플레이어를 정리한다', () => {
