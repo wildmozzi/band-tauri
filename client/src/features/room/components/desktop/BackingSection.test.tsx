@@ -10,13 +10,18 @@ import { PREVIEW_BACKING_HISTORY, previewBacking, type PreviewBacking } from '..
 const room = vi.hoisted(() => ({
   view: null as unknown,
   stats: null as unknown,
+  recording: false,
   performers: {} as Record<string, { peerId: string; nickname: string; instrument: string }>,
   commands: null as Record<string, ReturnType<typeof vi.fn>> | null,
 }))
-vi.mock('../../state/roomHooks', () => ({
-  useRoomBacking: () => ({ view: room.view, performerIds: Object.keys(room.performers).join(','), performers: room.performers, selfId: 'me', commands: () => room.commands }),
-  useRoomEngineStats: () => room.stats,
-}))
+vi.mock('../../state/roomHooks', async () => {
+  const { pickIsRecording } = await import('../../state/engineStatsPicks')
+  return {
+    useRoomBacking: () => ({ view: room.view, performerIds: Object.keys(room.performers).join(','), performers: room.performers, selfId: 'me', commands: () => room.commands }),
+    // 음원 통계(위치·동기)와 "녹음 중인지"를 따로 구독한다
+    useRoomEngineStats: (pick: unknown) => (pick === pickIsRecording ? room.recording : room.stats),
+  }
+})
 vi.mock('../../../auth', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }))
 
 import { BackingSection } from './BackingSection'
@@ -47,6 +52,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+  room.recording = false
 })
 
 describe('BackingSection (P2-38 C2)', () => {
@@ -139,6 +145,32 @@ describe('BackingSection (P2-38 C2)', () => {
     expect(room.commands!.seek).toHaveBeenCalledWith(0)
     fireEvent.click(screen.getByRole('button', { name: '내리기' }))
     expect(room.commands!.unload).toHaveBeenCalled()
+  })
+
+  it('녹음이 시작되면 펼친 칸을 접는다(녹음 칸이 보이게, #327 리뷰 L5) — 녹음 중에 다시 펼칠 수 있고, 녹음이 끝나도 그대로다', () => {
+    const view = show('playing')
+    const tree = () => (
+      <QueryClientProvider client={new QueryClient()}>
+        <BackingSection />
+      </QueryClientProvider>
+    )
+    const toggle = () => screen.getByRole('button', { name: '음원 자세히' })
+    expand()
+    expect(screen.getByTestId('backing-panel')).toBeTruthy()
+
+    room.recording = true
+    view.rerender(tree())
+    expect(screen.queryByTestId('backing-panel')).toBeNull()
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+
+    // 녹음 중에도 다시 펼칠 수 있다 — 통계 틱(다시 그리기)이 와도 그대로
+    expand()
+    view.rerender(tree())
+    expect(screen.getByTestId('backing-panel')).toBeTruthy()
+
+    room.recording = false
+    view.rerender(tree())
+    expect(screen.getByTestId('backing-panel')).toBeTruthy()
   })
 
   it('위치 막대: 끄는 동안은 화면만, 놓으면 그 위치로 옮긴다', () => {
