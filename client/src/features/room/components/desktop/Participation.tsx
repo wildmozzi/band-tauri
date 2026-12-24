@@ -1,5 +1,5 @@
 import { Icon, Notice, UiButton } from '../../../../shared/ui/kit'
-import { MAX_PERFORMERS } from '../../../../native/engineApi'
+import { MAX_PERFORMERS } from '../../../../native/engineEnv'
 import { useRoomMixer, useRoomPerform, useRoomRequests } from '../../state/roomHooks'
 import { instrumentInfo } from '../../roomDetailModel'
 import styles from './Participation.module.css'

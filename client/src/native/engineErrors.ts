@@ -9,7 +9,7 @@
  * **데스크톱 지연 묶음 전용**이다(nativeSplit.test의 RUNTIME_ONLY) — 웹 첫 묶음 코드가 값으로 import하면 목록이 첫 화면 JS에
  * 실린다(묶음 예산 e2e). 화면에 보일 글만 필요하면 engineApi의 `engineErrorMessage`를 쓴다.
  */
-import { engineErrorMessage } from './engineApi'
+import { engineErrorMessage } from './engineEnv'
 
 export const ENGINE_ERROR_CODES = [
   // 엔진 수명

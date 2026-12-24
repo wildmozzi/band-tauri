@@ -42,6 +42,7 @@ vi.mock('./tossPayments', () => ({ tossPaymentsService: { requestPayment: h.requ
 import { SERVICE_NAME } from '../../shared/lib/brand'
 import { FIXTURE_SCHEDULED, planChangeFixture, SCHEDULED_EXISTS_REASON } from './dev/planChangeFixtures'
 import { Payment } from './Payment'
+import { noticeMessages, resetNotices } from '../../shared/ui/notify/testing'
 
 function Where() {
   const { pathname, search } = useLocation()
@@ -66,7 +67,6 @@ const order = (planType: 'standard' | 'pro', amount: number): CreateOrderRespons
   success: true,
   order: { orderId: `order_${planType}_1`, planType, amount, expiresAt: '2026-12-02T00:00:00Z' },
 })
-let alertSpy: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   h.user = { id: 'u1', email: 'doyun@example.com' }
@@ -83,10 +83,11 @@ beforeEach(() => {
     info: planChangeFixture(h.plan ?? 'free', h.prices.status === 'ready' ? { prices: h.prices.prices } : {}),
   })
   h.refreshChange.mockClear()
-  alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
+  resetNotices()
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 afterEach(() => {
+  resetNotices()
   cleanup()
   vi.restoreAllMocks()
 })
@@ -121,7 +122,7 @@ describe('Payment 결제 버튼 → 주문·결제창', () => {
     })
     // 주문 발급이 먼저다
     expect(h.createOrder.mock.invocationCallOrder[0]).toBeLessThan(h.requestPayment.mock.invocationCallOrder[0])
-    expect(alertSpy).not.toHaveBeenCalled()
+    expect(noticeMessages()).toEqual([])
   })
 
   it('보이는 금액은 서버 가격표의 값이고, 결제창에는 서버가 발급한 주문 금액을 넘긴다', async () => {
@@ -141,7 +142,7 @@ describe('Payment 결제 버튼 → 주문·결제창', () => {
     fireEvent.click(agree())
     await act(async () => fireEvent.click(payButton()))
     expect(h.requestPayment).not.toHaveBeenCalled()
-    expect(alertSpy).toHaveBeenCalledWith('요금제 가격이 변경되었습니다. 새 가격을 확인한 뒤 다시 결제해 주세요.')
+    expect(noticeMessages()).toContainEqual('요금제 가격이 변경되었습니다. 새 가격을 확인한 뒤 다시 결제해 주세요.')
     expect(h.refreshPrices).toHaveBeenCalledTimes(1)
     expect(h.refreshChange).toHaveBeenCalledTimes(1)
     expect(payButton().disabled).toBe(false)
@@ -180,7 +181,7 @@ describe('Payment 결제 버튼 → 주문·결제창', () => {
     fireEvent.click(agree())
     await act(async () => fireEvent.click(screen.getByRole('button', { name: '₩5,450 결제하기' })))
     expect(h.requestPayment.mock.calls[0][0]).toMatchObject({ amount: 5450, orderId: 'order_pro_1' })
-    expect(alertSpy).not.toHaveBeenCalled()
+    expect(noticeMessages()).toEqual([])
   })
 
   it.each([
@@ -213,7 +214,7 @@ describe('Payment 결제 버튼 → 주문·결제창', () => {
     fireEvent.click(agree())
     await act(async () => fireEvent.click(payButton()))
     expect(h.requestPayment).not.toHaveBeenCalled()
-    expect(alertSpy).toHaveBeenCalledWith('결제 금액이 변경되었습니다. 새 금액을 확인한 뒤 다시 결제해 주세요.')
+    expect(noticeMessages()).toContainEqual('결제 금액이 변경되었습니다. 새 금액을 확인한 뒤 다시 결제해 주세요.')
     expect(h.refreshChange).toHaveBeenCalledTimes(1)
   })
 
@@ -249,7 +250,7 @@ describe('Payment 결제 버튼 → 주문·결제창', () => {
     fireEvent.click(agree())
     await act(async () => fireEvent.click(screen.getByRole('button', { name: '₩6,900 결제하기' })))
     expect(h.requestPayment).not.toHaveBeenCalled()
-    expect(alertSpy).toHaveBeenCalledTimes(1)
+    expect(noticeMessages()).toHaveLength(1)
     h.createOrder.mockResolvedValue(order('pro', 6900))
     await act(async () => fireEvent.click(payButton()))
     expect(h.requestPayment.mock.calls[0][0]).toMatchObject({ amount: 6900 })
@@ -327,7 +328,7 @@ describe('Payment 결제 버튼 → 주문·결제창', () => {
     show('/payment?plan=pro')
     fireEvent.click(agree())
     await act(async () => fireEvent.click(payButton()))
-    expect(alertSpy).toHaveBeenCalledWith('요청이 너무 많습니다.')
+    expect(noticeMessages()).toContainEqual('요청이 너무 많습니다.')
     expect(h.requestPayment).not.toHaveBeenCalled()
     expect(payButton().disabled).toBe(false)
   })
@@ -338,7 +339,7 @@ describe('Payment 결제 버튼 → 주문·결제창', () => {
     show('/payment?plan=standard')
     fireEvent.click(agree())
     await act(async () => fireEvent.click(payButton()))
-    expect(alertSpy).toHaveBeenCalledWith('VITE_TOSS_PAYMENTS_CLIENT_KEY가 설정되지 않았습니다')
+    expect(noticeMessages()).toContainEqual('VITE_TOSS_PAYMENTS_CLIENT_KEY가 설정되지 않았습니다')
   })
 
   it('이메일이 없는 계정이면 "로그인이 필요합니다." 알림, 주문을 만들지 않는다', async () => {
@@ -346,7 +347,7 @@ describe('Payment 결제 버튼 → 주문·결제창', () => {
     show('/payment?plan=standard')
     fireEvent.click(agree())
     await act(async () => fireEvent.click(payButton()))
-    expect(alertSpy).toHaveBeenCalledWith('로그인이 필요합니다.')
+    expect(noticeMessages()).toContainEqual('로그인이 필요합니다.')
     expect(h.createOrder).not.toHaveBeenCalled()
   })
 

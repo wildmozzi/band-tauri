@@ -10,7 +10,7 @@
  * 앱 실행 중 isNativeApp()은 바뀌지 않으므로 두 갈래가 도중에 바뀌어 하위 트리가 리마운트되지 않는다.
  */
 import type { ReactNode } from 'react'
-import { isNativeApp } from '../../native/engineApi'
+import { isNativeApp } from '../../native/engineEnv'
 import { reloadApp } from '../../native/reloadApp'
 import { preloadableModule, type PreloadErrorContext } from '../../shared/lib/preloadable'
 import { LoadFailedNotice } from '../../shared/ui/kit/core'

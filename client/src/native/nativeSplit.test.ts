@@ -37,7 +37,7 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   // 빈 값(paView)만 쓴다
   paSession: ['native/nativeRuntime.ts'],
   paLogic: ['native/paSession.ts'],
-  // 엔진 오류 코드 목록·코드로 가르기·화면 안내(#309 H1): 첫 화면 코드는 engineApi의 engineErrorMessage만 쓴다(묶음 예산, #323).
+  // 엔진 오류 코드 목록·코드로 가르기·화면 안내(#309 H1): 첫 화면 코드는 engineEnv의 engineErrorMessage만 쓴다(묶음 예산, #323).
   // 아래는 데스크톱 지연 묶음(연주 세션·연주자 UI·오디오 설정 본체·측정·진단 버튼) 안의 파일이다 — 첫 화면 JS에 없는 것은 묶음 예산 e2e가 본다
   engineErrors: [
     'native/backingEngine.ts',
@@ -112,5 +112,69 @@ describe('엔진 런타임은 지연 묶음에만', () => {
       }
     }
     expect(offenders).toEqual([])
+  })
+})
+
+/**
+ * 첫 화면 묶음(main.tsx에서 값 import·re-export로 닿는 모듈)에 엔진 커맨드 래퍼가 들어오지 않는다(#353 재리뷰 L-e).
+ * 첫 화면 코드는 isNativeApp·engineErrorMessage·엔진 상수를 engineEnv에서 가져온다 — engineApi를 값으로 가져오면 커맨드 래퍼 전부와
+ * `@tauri-apps/api/core`가 첫 화면 JS에 실린다. 묶음 예산 e2e도 잡지만 어느 import 때문인지는 이 시험이 경로로 알려 준다.
+ * 동적 import()는 따라가지 않는다. 값이 하나도 없는 import(`import { type A }`)는 빌드에서 지워지므로 따라가지 않는다.
+ */
+const FIRST_LOAD_FORBIDDEN = ['native/engineApi.ts', '@tauri-apps/api/core']
+
+function resolveImport(from: string, spec: string): string | null {
+  if (!spec.startsWith('.')) return spec
+  const base = join(from, '..', spec).replace(/\\/g, '/')
+  const exact = base.replace(/\.(js|mjs)$/, '')
+  for (const c of [base, `${exact}.ts`, `${exact}.tsx`, `${exact}/index.ts`, `${exact}/index.tsx`]) {
+    try {
+      if (readdirSync(join(c, '..')).includes(c.split('/').pop()!) && /\.(ts|tsx)$/.test(c)) return c
+    } catch {
+      // 폴더가 없다
+    }
+  }
+  return null
+}
+
+/** 그 파일이 값으로 정적 import·re-export하는 것(파일은 절대 경로, 패키지는 이름) */
+function valueImports(file: string): string[] {
+  const text = readFileSync(file, 'utf8')
+  const out: string[] = []
+  for (const m of text.matchAll(/^(?:import|export)\s+(?!type\b)([^;'"]*?)\s*(?:from\s+)?['"]([^'"]+)['"]/gms)) {
+    const clause = m[1].trim()
+    const braces = /^\{([^}]*)\}$/.exec(clause)
+    // `{ type A, type B }`처럼 값이 없는 것은 빌드에서 지워진다
+    if (braces && braces[1].split(',').map((s) => s.trim()).filter(Boolean).every((s) => s.startsWith('type '))) continue
+    if (clause.endsWith('import(') || /\bimport\($/.test(clause)) continue
+    const target = resolveImport(file, m[2])
+    if (target) out.push(target)
+  }
+  return out
+}
+
+describe('첫 화면 묶음에 엔진 커맨드 래퍼가 없다', () => {
+  it('main.tsx에서 값 import로 engineApi·@tauri-apps/api/core에 닿지 않는다', () => {
+    const start = join(SRC, 'main.tsx').replace(/\\/g, '/')
+    const cameFrom = new Map<string, string | null>([[start, null]])
+    const queue = [start]
+    const hits: string[] = []
+    while (queue.length) {
+      const file = queue.shift()!
+      for (const next of valueImports(file)) {
+        if (cameFrom.has(next)) continue
+        cameFrom.set(next, file)
+        const rel = next.startsWith('/') || /^[A-Za-z]:/.test(next) ? relative(SRC, next).replace(/\\/g, '/') : next
+        if (FIRST_LOAD_FORBIDDEN.includes(rel)) {
+          const chain: string[] = []
+          for (let at: string | null = next; at; at = cameFrom.get(at) ?? null) chain.unshift(at.includes('/src/') ? relative(SRC, at).replace(/\\/g, '/') : at)
+          hits.push(chain.join(' → '))
+          continue
+        }
+        if (/\.(ts|tsx)$/.test(next) && (next.startsWith('/') || /^[A-Za-z]:/.test(next))) queue.push(next)
+      }
+    }
+    expect(cameFrom.size, '첫 화면 모듈을 찾았다').toBeGreaterThan(50)
+    expect(hits).toEqual([])
   })
 })

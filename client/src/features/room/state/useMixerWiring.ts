@@ -5,7 +5,7 @@
  * - 내 클릭 설정 저장값: 시작할 때(로그인 사용자가 바뀌면 다시) 화면·엔진에 맞춘다
  */
 import { useEffect, useRef } from 'react'
-import { isNativeApp } from '../../../native/engineApi'
+import { isNativeApp } from '../../../native/engineEnv'
 import type { PerformSessionApi } from '../../../native/idleSession'
 import type { RoomSessionStore, RoomSnapshot } from './roomSessionStore'
 

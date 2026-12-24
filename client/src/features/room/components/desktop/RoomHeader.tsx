@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { IconButton, UiButton } from '../../../../shared/ui/kit'
-import { MAX_PERFORMERS } from '../../../../native/engineApi'
+import { MAX_PERFORMERS } from '../../../../native/engineEnv'
 import styles from './RoomHeader.module.css'
 
 /**

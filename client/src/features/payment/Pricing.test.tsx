@@ -33,6 +33,7 @@ vi.mock('./planPrices', async (original) => ({
 
 import { FIXTURE_SCHEDULED, planChangeFixture, SCHEDULED_EXISTS_REASON } from './dev/planChangeFixtures'
 import { Pricing } from './Pricing'
+import { noticeMessages, resetNotices } from '../../shared/ui/notify/testing'
 
 /** 지금 주소와 넘겨받은 state.from */
 function Where() {
@@ -60,7 +61,6 @@ const downgrade = async () => {
   fireEvent.click(button('무료로 시작하기'))
   await act(async () => fireEvent.click(confirmButton()))
 }
-let alertSpy: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   h.user = null
@@ -72,11 +72,10 @@ beforeEach(() => {
   // 서버 견적은 지금 요금제(15일 남음)에 맞춘 값이다 — 시험마다 바꿀 수 있다
   h.change = () => ({ status: 'ready', info: planChangeFixture(h.plan ?? 'free') })
   h.refreshChange.mockClear()
-  alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {})
+  resetNotices()
 })
 afterEach(() => {
   cleanup()
-  alertSpy.mockRestore()
 })
 
 describe('Pricing 버튼 → 동작', () => {
@@ -88,7 +87,7 @@ describe('Pricing 버튼 → 동작', () => {
     fireEvent.click(button(name))
     expect(where()).toBe(`/auth|/payment?plan=${plan}`)
     expect(h.downgradeToFree).not.toHaveBeenCalled()
-    expect(alertSpy).not.toHaveBeenCalled()
+    expect(noticeMessages()).toEqual([])
   })
 
   // 예전에는 로그인 전에도 무료 카드가 "현재 플랜"(꺼짐)이라 이 길에 닿을 수 없었다
@@ -101,7 +100,7 @@ describe('Pricing 버튼 → 동작', () => {
     expect(where()).toBe('/auth|')
     expect(h.downgradeToFree).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(alertSpy).not.toHaveBeenCalled()
+    expect(noticeMessages()).toEqual([])
   })
 
   it.each([
@@ -219,7 +218,7 @@ describe('Pricing 무료로 내리기 (서버에서 해지)', () => {
     // 확인 창이 닫히며 돌아갈 버튼은 꺼질 수 있다 — 포커스가 body로 빠지지 않고 안내에 있다
     expect(document.activeElement).not.toBe(document.body)
     expect(document.activeElement?.contains(notice)).toBe(true)
-    expect(alertSpy).not.toHaveBeenCalled()
+    expect(noticeMessages()).toEqual([])
     expect(where()).toBe('/pricing|')
     // 닫기
     fireEvent.click(button('닫기'))
@@ -287,7 +286,7 @@ describe('Pricing 무료로 내리기 (서버에서 해지)', () => {
     expect(within(confirmDialog()).getByRole('alert').textContent).toBe('결제 시스템을 일시적으로 사용할 수 없습니다.')
     expect(confirmButton().textContent).toBe('다시 시도')
     expect(confirmButton().disabled).toBe(false)
-    expect(alertSpy).not.toHaveBeenCalled()
+    expect(noticeMessages()).toEqual([])
     // 요금제는 서버 답으로만 바뀐다 — 실패했으니 Pro가 여전히 현재 플랜이다
     expect(within(card('Pro 플랜')).getByText('현재 플랜')).toBeTruthy()
 

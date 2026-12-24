@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { engineErrorMessage } from './engineApi'
+import { engineErrorMessage } from './engineEnv'
 import { ENGINE_ERROR_CODES, engineErrorCode, engineErrorText, isEngineError } from './engineErrors'
 
 describe('엔진 오류 읽기', () => {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { MultiTrackPlayer } from './MultiTrackPlayer'
 import { progressAt } from './musicRoomLogic'
+import { showNotice } from '../../shared/ui/notify'
 
 /**
  * 음악재생 방의 멀티트랙 플레이어(데모): 플레이어 수명, 재생·일시정지·정지, 진행률 바 드래그 탐색,
@@ -85,7 +86,7 @@ export function useStemPlayer(hasStems: boolean) {
   // 재생 컨트롤
   const handlePlay = async () => {
     if (!playerRef.current || !hasStems) {
-      alert('먼저 MP3 파일을 업로드하고 분리해주세요.')
+      showNotice('먼저 MP3 파일을 업로드하고 분리해주세요.', 'warn')
       return
     }
 
@@ -95,7 +96,7 @@ export function useStemPlayer(hasStems: boolean) {
       setIsPaused(false)
     } catch (error) {
       console.error('[MusicRoom] Play error:', error)
-      alert('재생 실패')
+      showNotice('재생하지 못했습니다.', 'bad')
     }
   }
 

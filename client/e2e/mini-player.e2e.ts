@@ -532,9 +532,9 @@ test.describe('미니 플레이어: 세션이 흔들릴 때', () => {
   test('방장이 방을 삭제하면 한 번만 떠나고 미니 플레이어가 없다', async ({ page, mock }) => {
     await mock.loginAs(ALICE)
     await enterRoom(page, mock)
-    page.on('dialog', d => void d.accept())
     await page.getByRole('button', { name: /정보/ }).first().click()
     await page.getByRole('dialog').getByRole('button', { name: /삭제/ }).click()
+    await page.getByRole('dialog', { name: '이 합주실을 삭제할까요?' }).getByRole('button', { name: '삭제' }).click()
     await expect(page).toHaveURL(/\/rooms$/)
     await expect(mini(page)).toHaveCount(0)
     await goHome(page)
@@ -666,6 +666,9 @@ test.describe('미니 플레이어: 방 이름', () => {
     await navLink(page, '합주실').click()
     await expect(mini(page).getByText(ROCK_ROOM.title, { exact: true })).toBeVisible()
     await expect.poll(() => mock.supabase.realtimeSubscriptions('rooms')).toBeGreaterThan(0)
+    // 목록의 첫 조회가 끝난 뒤에 바꾼다 — 첫 조회 중에 온 변경은 그 조회에 묻혀 다시 읽지 않는다(react-query는 진행 중인 첫 조회를
+    // 다시 시작하지 않는다). 그러면 아래 양성 대조가 시점에 따라 실패한다(#353 재리뷰 N-3, webkit)
+    await expect(roomCard(page, POP_ROOM.title)).toBeVisible()
     // 어느 방이 바뀌든(서버가 입·퇴장마다 고친다) 방 상세를 다시 읽지 않는다
     const reads: string[] = []
     page.on('request', r => { if (r.url().includes('/rpc/get_room')) reads.push(r.url()) })

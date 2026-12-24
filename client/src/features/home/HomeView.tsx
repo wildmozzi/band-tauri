@@ -4,7 +4,7 @@ import { AppDownloadButton } from '../../shared/ui/AppDownloadButton'
 import { Panel, Tag, uiButtonClass, uiText } from '../../shared/ui/kit/core'
 import { cx } from '../../shared/ui/cx'
 import { SERVICE_NAME } from '../../shared/lib/brand'
-import { MAX_PERFORMERS } from '../../native/engineApi'
+import { MAX_PERFORMERS } from '../../native/engineEnv'
 import styles from './HomeView.module.css'
 
 // 사실만 적는다 (P3-12 ③): 측정되지 않은 지연 수치·리전·경쟁사명은 쓰지 않는다

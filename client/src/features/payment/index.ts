@@ -4,7 +4,6 @@ export { loadPayment, loadPaymentFail, loadPaymentSuccess, loadPricing } from '.
 export { PlanStatus } from './PlanStatus'
 export { PremiumProvider } from './PremiumContext'
 export { PremiumModal } from './PremiumModal'
-export { ALL_PLAN_FEATURES, NO_PAID_ONLY_NOTICE, PLANNED_NOTICE, plannedFeaturesFor } from './planFeatures'
 export { PLAN_NAMES, PLAN_TERM_LABEL } from './plans'
 export { usePremium } from './usePremium'
 export type { PaymentPreviewProps } from './dev/PaymentPreview'

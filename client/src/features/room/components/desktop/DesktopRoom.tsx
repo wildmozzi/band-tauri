@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { uiText } from '../../../../shared/ui/kit'
 import { cx } from '../../../../shared/ui/cx'
 import { useHideAppChrome } from '../../../../shared/lib/appChrome'
+import { useNoticeAnchor } from '../../../../shared/ui/notify'
 import { OPEN_AUDIO_SETTINGS_EVENT } from '../../../../native/audioSettingsEvents'
-import { MAX_PERFORMERS } from '../../../../native/engineApi'
+import { MAX_PERFORMERS } from '../../../../native/engineEnv'
 import { useAuth } from '../../../auth'
 import { useCopyNotice } from '../../hooks/useCopyNotice'
 import { usePerformControls } from '../../hooks/usePerformControls'
@@ -56,6 +57,9 @@ export function DesktopRoom({
   initialMixerTab?: MixerTab
 }) {
   useHideAppChrome()
+  // 알림 줄은 채팅 칸 위쪽에 — 화면 아래 가운데에는 상태 줄·믹서(음소거·마이크 끄기)가 있다. 채팅 글은 아래부터 쌓여 위쪽이 비어 있다
+  const chatRef = useRef<HTMLElement>(null)
+  useNoticeAnchor(chatRef)
   const navigate = useNavigate()
   const { user } = useAuth()
   const { clientId, peers, leaveRoom } = useRoomConnection()
@@ -145,7 +149,7 @@ export function DesktopRoom({
           <AudioStatusBar isPerformer={isPerforming} isHost={isHost} hasAnyPerformer={performerCount > 0} peers={otherPerformers} />
         </div>
 
-        <RoomChat className={styles.chat} draft={chatDraft} onDraftChange={setChatDraft} />
+        <RoomChat rootRef={chatRef} className={styles.chat} draft={chatDraft} onDraftChange={setChatDraft} />
       </div>
 
       {copyNotice && (

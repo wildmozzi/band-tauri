@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { isSupabaseConfigured } from '../../../shared/lib/supabaseClient'
 import { buildRoomUpdate, NEW_ROOM_FIELDS, patchRoomDetailCache, roomEditFieldsOf, setRoomPassword, useRoomFields, useUpdateRoomMutation, validateRoomPasswordInput, validateRoomTitle } from '../../rooms'
 import type { DetailRoom } from '../roomDetailModel'
+import { showNotice } from '../../../shared/ui/notify'
 
 export type PasswordMode = 'keep' | 'set' | 'clear'
 
@@ -47,13 +48,13 @@ export function useRoomSettingsForm(room: DetailRoom | null, roomId: string | un
 
     const titleProblem = validateRoomTitle(fields.values.title)
     if (titleProblem) {
-      alert(titleProblem)
+      showNotice(titleProblem, 'warn')
       return
     }
     if (editPasswordMode === 'set') {
       const problem = validateRoomPasswordInput(editPassword)
       if (problem) {
-        alert(problem)
+        showNotice(problem, 'warn')
         return
       }
     }
@@ -80,7 +81,7 @@ export function useRoomSettingsForm(room: DetailRoom | null, roomId: string | un
       if (openings.current === opening) setShowRoomSettings(false)
     } catch (err) {
       console.error('Failed to update room settings:', err)
-      alert(settingsSaveErrorMessage(err))
+      showNotice(settingsSaveErrorMessage(err), 'bad')
     } finally {
       setSettingsSaving(false)
     }

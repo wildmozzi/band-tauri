@@ -6,7 +6,7 @@
  * - 방 참여 여부: RoomProvider는 본체가 로드되기 전에도 setUpdaterInRoom을 부른다. 값을 여기서 들고 있다가
  *   본체가 로드되며 bindUpdaterInRoom으로 이어 받는다 — 로드 전에 들어온 "방 안" 상태가 사라지지 않게(연주 중 설치 보류).
  */
-import { isNativeApp } from './engineApi'
+import { isNativeApp } from './engineEnv'
 
 export function isUpdaterAvailable(): boolean {
   return isNativeApp()

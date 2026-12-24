@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const native = vi.hoisted(() => ({ app: false }))
-vi.mock('./engineApi', async (importOriginal) => ({
+vi.mock('./engineEnv', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   isNativeApp: () => native.app,
 }))

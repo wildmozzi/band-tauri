@@ -3,6 +3,7 @@ import { uploadPostImage } from './queries'
 import { PostSaveError, type Post } from './communityApi'
 import { UploadError } from '../../shared/lib/uploadError'
 import { MAX_IMAGES, addUniqueTag, uploadSequentially, validateImageFiles } from './postLogic'
+import { showNotice } from '../../shared/ui/notify'
 
 interface SubmitOptions {
   /** 이미지 업로드 후 저장 단계에 표시할 문구 */
@@ -42,10 +43,12 @@ export function usePostForm() {
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || [])
     const { valid, errors } = validateImageFiles(files)
-    errors.forEach(message => alert(message))
+    // 잘못된 파일이 여럿이어도 알림 하나로(알림은 한 번에 몇 개만 보인다)
+    if (errors.length === 1) showNotice(errors[0], 'warn')
+    else if (errors.length > 1) showNotice(`${errors.length}개 파일을 첨부하지 못했습니다 — ${errors.join(' · ')}`, 'warn')
 
     if (totalImages + valid.length > MAX_IMAGES) {
-      alert('이미지는 최대 5개까지 첨부할 수 있습니다.')
+      showNotice('이미지는 최대 5개까지 첨부할 수 있습니다.', 'warn')
       return
     }
 
@@ -83,7 +86,7 @@ export function usePostForm() {
   /** 제목·내용이 비었으면 알리고 false. */
   const validate = () => {
     if (!title.trim() || !content.trim()) {
-      alert('제목과 내용을 입력해주세요.')
+      showNotice('제목과 내용을 입력해주세요.', 'warn')
       return false
     }
     return true
@@ -107,7 +110,7 @@ export function usePostForm() {
     } catch (error) {
       console.error(opts.logLabel, error)
       // 서버가 거절한 이유(예: 저장할 수 없는 이미지, 이미지 일일 한도·용량, 로그인 필요, 연결 실패)는 그대로 보여준다
-      alert(error instanceof PostSaveError || error instanceof UploadError ? error.message : opts.failMessage)
+      showNotice(error instanceof PostSaveError || error instanceof UploadError ? error.message : opts.failMessage, 'bad')
     } finally {
       setSubmitting(false)
       setUploadProgress('')

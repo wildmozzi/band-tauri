@@ -26,6 +26,12 @@ import { expect, test } from './test'
  * → 180.46 kB(develop, #349 뒤) → 181.00 kB(P2-30 C1: 관객 PA 연결 — 스토어 `pa` 슬라이스·리듀서 분기·RoomProvider가 PA 세션에 일을
  *   알리는 자리·미러 훅. 규칙과 세션(paLogic·paSession)은 nativeRuntime 묶음에만 있다. 상한은 그대로 185)
  * → 181.02 kB(develop, #350 뒤) → 181.12 kB(P2-30 C2: 관객 PA 화면 — 첫 화면에는 선택자 훅 useRoomPa와 안내 문구 하나(paView)만. 탭·믹서·안내는 DesktopRoom 묶음)
+ * → 182.94 kB(P2-42 ⑦: alert·confirm 대신 앱 전역 알림 줄 — shared/ui/notify의 store·NoticeHost. 확인·복사 창(kit Dialog)은 처음 물을 때 받는 지연 묶음)
+ * → 184.61 kB(#353 리뷰: 창 묶음을 못 받을 때의 대신 확인 창(첫 화면 부품만, useModalFocus 없이), 실패 알림 멈춤·포커스 되돌리기, 합주실 채팅 칸 자리)
+ * → 181.33 kB(#353 재리뷰: 첫 화면 코드의 엔진 이름을 engineEnv로 — engineApi 커맨드 래퍼·@tauri-apps/api/core가 지연 묶음으로(-1.98),
+ *   미니 플레이어 본체 지연(방에 들어가면 미리 받음, -0.82), 요금제 화면 문구 planFeatures를 payment/account 입구로(-0.48)).
+ * → 181.46 kB(#353 재리뷰 2: 대신 확인 창이 키를 먼저 받기·창 묶음이 멈추면 3초 뒤 대신 창·실패 알림을 밀어내지 않기)
+ *   알림 그리기는 지연 묶음으로 보내지 않는다 — 연결이 끊겼을 때가 알림이 가장 필요한 때다. 남은 여유 3.5 kB
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 

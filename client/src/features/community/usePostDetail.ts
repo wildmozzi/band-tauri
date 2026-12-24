@@ -14,6 +14,7 @@ import {
   useUpdateCommentMutation,
   type CommunityUser,
 } from './queries'
+import { showNotice } from '../../shared/ui/notify'
 
 const EMPTY_COMMENTS: Comment[] = []
 const EMPTY_TAGS: { tag: string; count: number }[] = []
@@ -65,7 +66,7 @@ export function usePostDetail(postId: string | undefined, user: CommunityUser | 
 
   const handleLike = async () => {
     if (!post || !user) {
-      if (!user) alert('좋아요를 누르려면 로그인이 필요합니다.')
+      if (!user) showNotice('좋아요를 누르려면 로그인이 필요합니다.', 'info')
       return
     }
 
@@ -85,7 +86,7 @@ export function usePostDetail(postId: string | undefined, user: CommunityUser | 
       return true
     } catch (error) {
       console.error('Failed to add comment:', error)
-      alert('댓글 작성에 실패했습니다.')
+      showNotice('댓글 작성에 실패했습니다.', 'bad')
       return false
     }
   }
@@ -97,7 +98,7 @@ export function usePostDetail(postId: string | undefined, user: CommunityUser | 
       await addCommentMutation.mutateAsync({ postId: post.id, content, parentId, user })
     } catch (error) {
       console.error('Failed to add reply:', error)
-      alert('답글 작성에 실패했습니다.')
+      showNotice('답글 작성에 실패했습니다.', 'bad')
     }
   }
 
@@ -107,7 +108,7 @@ export function usePostDetail(postId: string | undefined, user: CommunityUser | 
       await updateComment.mutateAsync({ postId, commentId, content })
     } catch (error) {
       console.error('Failed to update comment:', error)
-      alert('댓글 수정에 실패했습니다.')
+      showNotice('댓글 수정에 실패했습니다.', 'bad')
     }
   }
 
@@ -117,7 +118,7 @@ export function usePostDetail(postId: string | undefined, user: CommunityUser | 
       await deleteComment.mutateAsync({ postId, commentId })
     } catch (error) {
       console.error('Failed to delete comment:', error)
-      alert('댓글 삭제에 실패했습니다.')
+      showNotice('댓글 삭제에 실패했습니다.', 'bad')
     }
   }
 
@@ -131,7 +132,7 @@ export function usePostDetail(postId: string | undefined, user: CommunityUser | 
       forgetPost(queryClient, post.id)
     } catch (error) {
       console.error('Failed to delete post:', error)
-      alert('게시물 삭제에 실패했습니다.')
+      showNotice('게시물 삭제에 실패했습니다.', 'bad')
     }
   }
 

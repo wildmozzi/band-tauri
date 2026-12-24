@@ -5,5 +5,7 @@
  */
 export { formatDate, usePlanChange } from '../planChange'
 export { ScheduledPass } from '../ScheduledPass'
+// 요금제 화면 문구 — 공개 API에 두면 지연 화면 여럿이 같이 쓰는 것이라 첫 화면 묶음에 실린다
+export { ALL_PLAN_FEATURES, NO_PAID_ONLY_NOTICE, PLANNED_NOTICE, plannedFeaturesFor } from '../planFeatures'
 // 미리보기(features/profile/dev)가 서버 없이 그릴 때 쓰는 모양
 export { ScheduledPassView } from '../components/ScheduledPassView'

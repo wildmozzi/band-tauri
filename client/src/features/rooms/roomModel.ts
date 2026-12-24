@@ -1,5 +1,5 @@
 // 합주실 목록/내 합주실/설정 모달에서 쓰는 타입·상수·순수 함수.
-import { MAX_PERFORMERS } from '../../native/engineApi'
+import { MAX_PERFORMERS } from '../../native/engineEnv'
 
 export const GENRES = [
   '록', '재즈', '블루스', '클래식', '팝', '힙합',

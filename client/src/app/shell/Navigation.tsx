@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { isNativeApp } from '../../native/engineApi'
+import { isNativeApp } from '../../native/engineEnv'
 import { LATENCY_MEASURE_SECTION_ID, OPEN_AUDIO_SETTINGS_EVENT, OPEN_LATENCY_MEASURE_EVENT } from '../../native/audioSettingsEvents'
 import { profilePhotoOf, useAuth, useAuthScreenPreload } from '../../features/auth'
 import { PlanStatus } from '../../features/payment'

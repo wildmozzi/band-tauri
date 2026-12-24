@@ -9,6 +9,7 @@ import { usePlanPrices, useRefreshPlanPrices } from './planPrices'
 import { usePlanChange, useRefreshPlanChange } from './planChange'
 import { usePremium } from './usePremium'
 import { CheckoutFrame, CheckoutUnavailable, CheckoutView, type CheckoutPlan } from './components/CheckoutView'
+import { showNotice } from '../../shared/ui/notify'
 
 /** 로그인 확인 중에도 결제 화면 배치를 유지한다 */
 const inPaymentPage = (checking: ReactElement) => <CheckoutFrame>{checking}</CheckoutFrame>
@@ -67,12 +68,12 @@ export function Payment() {
 
   const handlePayment = async () => {
     if (!agreementChecked) {
-      alert('이용약관에 동의해주세요.')
+      showNotice('이용약관에 동의해주세요.', 'warn')
       return
     }
 
     if (!user || !user.email) {
-      alert('로그인이 필요합니다.')
+      showNotice('로그인이 필요합니다.', 'info')
       return
     }
 
@@ -113,7 +114,7 @@ export function Payment() {
     } catch (error) {
       console.error('Payment request failed:', error)
       const errorMessage = error instanceof Error ? error.message : '결제 요청 중 오류가 발생했습니다. 다시 시도해주세요.'
-      alert(errorMessage)
+      showNotice(errorMessage, 'bad')
     } finally {
       setIsProcessing(false)
     }
