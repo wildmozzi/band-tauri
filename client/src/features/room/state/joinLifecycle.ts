@@ -42,8 +42,6 @@ export interface JoinLifecycleHost {
   isOpen(): boolean
   /** 연결이 없으면 재개 없이 새로 연다. 연결(시도)이 살아 있으면 아무것도 하지 않는다 */
   restartSignaling(): void
-  /** 로그인 사용자 id (join의 구 서버 호환 필드) */
-  userId(): string | null
   /** 끊긴 뒤 같은 clientId로 세션 재개를 요청할 수 있는가 (로그인, 또는 익명 재개 토큰 보유) */
   canResume(): boolean
   /** 끊기기 직전 내가 방송 담당이었는가 — 화면에 마지막으로 그려진 값(끊기면 clientId가 먼저 비어 스토어 값은 이미 꺼져 있다) */
@@ -96,13 +94,11 @@ export function createJoinLifecycle(store: RoomSessionStore, host: JoinLifecycle
   function joinMessage(isRejoin: boolean): SignalPayload | null {
     const c = store.getSnapshot().connection
     if (!c.currentRoomId) return null
-    // isHost/userId는 구 서버 호환용. 새 서버는 무시하고 auth 토큰과 DB로 판정한다.
+    // 신원(userId)·방장(isHost)은 보내지 않는다 — 서버가 auth 토큰과 DB로 정한다(#308 L7, 서버는 개발 모드에서도 읽지 않는다)
     return {
       type: 'join',
       roomId: c.currentRoomId,
       nickname: c.nickname,
-      isHost: c.isRoomHost,
-      userId: host.userId(),
       ...(roomPassword ? { password: roomPassword } : {}),
       ...(isRejoin ? { isRejoin: true } : {}),
     }

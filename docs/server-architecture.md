@@ -9,7 +9,7 @@
 
 - 대상(정리 전 기준): `server/src/services/wsService.ts`와 그것이 쓰는 `lib/roomPassword.ts`, `lib/roomCapacity.ts`, `lib/securityConfig.ts`, `services/relayToken.ts`, `repositories/roomRepository.ts`.
 - 대상 아님: HTTP 쪽(`routes/` → `services/` → `repositories/`)은 P3-5(#6)에서 이미 계층화됐다. 결제·게시글·스템·저장소는 합주 목표와 무관하고 지금 구조로 충분하다.
-- 불변 규칙(모든 단계): **서버는 클라이언트가 보낸 신원(`userId`·`isHost`·`from`·`isRejoin`)을 믿지 않는다.** 신원은 JWT(`verifyToken`), 권한은 DB(`rooms.host_id`, `free_join`)와 서버 메모리의 승인 기록이다. 유일한 예외는 `isInsecureDevMode`(Supabase 없음 + `NODE_ENV=development` + `ALLOW_INSECURE_WS=1`)다.
+- 불변 규칙(모든 단계): **서버는 클라이언트가 보낸 신원(`userId`·`isHost`·`from`·`isRejoin`)을 믿지 않는다.** 신원은 JWT(`verifyToken`), 권한은 DB(`rooms.host_id`, `free_join`)와 서버 메모리의 승인 기록이다. `isInsecureDevMode`(Supabase 없음 + `NODE_ENV=development` + `ALLOW_INSECURE_WS=1`)에서도 클라이언트가 보낸 `userId`·`isHost`는 읽지 않는다(#308 L7) — 그 모드는 토큰을 검증하지 못해 auth를 보낸 연결에 서버가 연결마다 `dev-<clientId>`를 userId로 주고, 방장도 서버가 정한다(방장이 없는 방에 들어온 로그인 연결).
 
 ## 1. 정리 전 책임 지도 (S0 기준, 기록)
 
@@ -160,7 +160,7 @@ interface Client {
 
 `userId`는 `auth`만 쓴다. 다른 모듈에는 읽기 전용이다 — 불변 규칙의 코드 표현이다. 설계는 개발 모드에서 `join`의 `userId`를 받는 유일한 경로도 `auth.adoptInsecureUserId()`로 `auth` 안에 두려 했다(실제는 아래).
 
-**실제(설계와 다른 점 1)**: `Client`는 위 여섯 묶음 그대로다(`signaling/types.ts`). 한 가지만 다르다 — 개발 모드의 `userId` 채택은 `auth.adoptInsecureUserId()`로 옮기지 않고 `membership.handleJoin` 첫머리에 남겼다. 계층 3 안 순서가 membership < resume < auth(2.1절)라 membership이 auth를 부를 수 없기 때문이다. 이 경로는 `isInsecureDevMode`일 때만 열리고 `Client` 주석에 유일한 예외로 적었다. "다른 모듈에는 읽기 전용"도 타입(`readonly`)으로 강제하지 않았다 — 쓰는 곳은 auth(검증·승격)와 이 개발 모드 경로뿐이고 `grep "auth.userId ="`로 감사한다.
+**실제(설계와 다른 점 1)**: `Client`는 위 여섯 묶음 그대로다(`signaling/types.ts`). 예전에는 개발 모드의 `userId` 채택이 `membership.handleJoin` 첫머리에 예외로 남아 있었으나 #308 L7에서 없앴다(개발 모드도 join의 `userId`·`isHost`를 읽지 않는다). "다른 모듈에는 읽기 전용"은 타입(`readonly`)으로 강제하지 않았다 — 쓰는 곳은 auth(검증·승격·개발 모드의 서버 지정 `dev-<clientId>`)뿐이고 `grep "auth.userId ="`로 감사한다.
 
 **권한 판정의 예외 — 메모리 `registry`**(P2-38): CLAUDE.md의 "신원은 JWT, 권한은 DB"에서 **방 멤버십**은 예외다. 방에 누가 있고 누가 연주자인지는 DB에 없다(`rooms` 행에는 인원 수뿐). 그래서 "이 방의 연주자인가"는 이 서버 메모리의 `registry`로 판정한다 — 거기 들어가는 연결은 JWT로 검증된 것뿐이고(`auth`), 연주자 여부는 서버가 승인·기록한 값이다. 이 예외를 쓰는 곳: 메트로놈 중계 대상, 릴레이 토큰 발급, 그리고 합주실 음원의 HTTP 3개(`routes/backingTracks.ts` — 올리기·기록 고르기는 "그 방에서 엔진을 켠 연주자", 서명 URL은 "그 방의 연주자")와 `backing-control`·`backing-ready`. HTTP 라우트는 `registry`를 직접 보지 않고 `BackingGate`의 함수(`userId`는 `requireAuth`가 검증한 값)만 부른다. 같은 메모리에서 **숫자만** 읽는 공개 경로가 하나 더 있다: `GET /api/rooms/occupancy?ids=…`(`routes/roomOccupancy.ts`, P2-36 ⑦) — 합주실 목록의 악기 자리 표시용으로 방마다 악기별 연주 중인 수만 내준다(사용자 정보 없음, 로그인 없이, 판정에는 쓰지 않는다). 라우트는 `wsInstrumentCounts`(`registry.instrumentCounts`)만 부른다. DB로 판정하는 것은 그대로다: 방장(`rooms.host_id`), 음원분리 기록의 소유(`stem_separations.user_id`). 클라이언트가 보낸 `userId`·`isHost`·`from`은 어느 경로에서도 읽지 않는다.
 
@@ -278,7 +278,7 @@ const handlers: Record<string, Handler> = {
 | auth | `auth` 없이 온 메시지 거부, 토큰 검증 실패는 익명 | `ws.test.ts` "denies anonymous viewers even in a free_join room" | 있음. **빈 곳**: 인증된 연결이 다른 사용자의 토큰으로 재인증해도 `userId`가 바뀌지 않음, 방 안의 익명은 승격되지 않음, 만료 후 4001 |
 | resume | 다른 사용자가 `resumeClientId`로 세션을 가져가지 못함 | `ws-session.test.ts` "does not let a different user take over the session" | 있음 |
 | resume | 익명 재개는 서버가 준 1회용 토큰 + 같은 방일 때만(틀린 토큰·쓴 토큰·다른 방·만료·JWT 있는 연결 거부, P2-18c) | `ws-resume-anon.test.ts` | 있음 |
-| membership | `join`의 `userId`·`isHost`·`isRejoin` 무시 | `ws.test.ts` "client-sent identity is NOT trusted…"(env 3종), "a fake isRejoin still announces the participant", `room-password.test.ts` "does not trust client-sent isHost/userId to bypass the password" | 있음 |
+| membership | `join`의 `userId`·`isHost`·`isRejoin` 무시 | `ws.test.ts` "client-sent identity is NOT trusted…"(env 3종)·"dev mode: host is decided by the server…"(개발 모드), "a fake isRejoin still announces the participant", `room-password.test.ts` "does not trust client-sent isHost/userId to bypass the password" | 있음 |
 | capacity | 방장 예외·자리 예약이 JWT `userId` 기준 | `room-capacity.test.ts` "host always gets in", "a performer dropped past the resume grace gets priority…" | 있음. **빈 곳**: `isHost: true`를 보낸 비방장이 꽉 찬 방에 못 들어감 |
 | performers | `start-performing`의 `isHost` 무시, 승인은 서버 기록 | `ws.test.ts` "denies a logged-in member in a locked room without approval" | 있음 |
 | requests | 승인·거절은 DB 방장만 | 승인 흐름은 `ws.test.ts` H1 안에 있음 | **빈 곳**: 비방장이 보낸 `approve-perform`/`approve-instrument-change`가 무시됨, 악기 변경 요청 흐름 전체 |

@@ -113,7 +113,6 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     send: (p) => deps().send(p),
     isOpen: () => deps().isOpen(),
     restartSignaling: () => deps().restartSignaling(),
-    userId: () => userIdRef.current ?? null,
     canResume: () => !!userIdRef.current || deps().hasAnonResume(),
     wasBroadcaster: () => deps().isBroadcaster,
     session: () => deps().session,

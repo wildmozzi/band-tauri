@@ -10,7 +10,7 @@ import {
   MAX_ROOM_ID_LENGTH, PARTICIPANT_UPDATE_DEBOUNCE_MS, ROOM_UNAVAILABLE_RETRY_MS,
   isNonEmptyString, sanitizeNickname, type Msg,
 } from './protocol'
-import { send, type Registry } from './registry'
+import { isLoggedIn, send, type Registry } from './registry'
 import type { Requests } from './requests'
 import type { RoomMetaStore } from './roomMeta'
 import type { Client, LeaveReason, WsDeps, WsLimits } from './types'
@@ -185,11 +185,17 @@ async function checkRoom(ctx: Ctx<MembershipSvc>, roomId: string): Promise<JoinP
   return { isHost, passwordHash, capacity }
 }
 
-/** join 1단계 — 방 확인 (백엔드 없음): DB가 없어 방장은 개발 모드에서만 클라이언트 값. 동기(await 없음 — 원래도 없었다) */
-function localRoomPlan(ctx: Ctx<MembershipSvc>, msg: Msg): JoinPlan {
+/**
+ * join 1단계 — 방 확인 (백엔드 없음). 동기(await 없음 — 원래도 없었다).
+ * DB가 없어 방장을 DB로 정할 수 없다. 개발 모드(insecureDevMode)에서는 서버가 정한다: 로그인으로 본 연결 중
+ * 방장이 없는 방에 들어온 사람(=처음 들어온 사람, 방장이 나간 뒤 처음 들어온 사람)이 방장이다.
+ * 클라이언트가 보낸 `isHost`·`userId`는 개발 모드에서도 읽지 않는다(#308 L7 — 서버는 클라이언트 신원을 믿지 않는다).
+ */
+function localRoomPlan(ctx: Ctx<MembershipSvc>, roomId: string): JoinPlan {
   const { client } = ctx
-  const { limits, insecureDevMode } = ctx.svc
-  const isHost = insecureDevMode && client.auth.state === 'authenticated' ? msg.isHost === true : false
+  const { limits, insecureDevMode, registry } = ctx.svc
+  const host = registry.findRoomHost(roomId)
+  const isHost = isLoggedIn(client, insecureDevMode) && insecureDevMode && (host === null || host === client)
   return { isHost, passwordHash: null, capacity: limits.maxRoomParticipants }
 }
 
@@ -201,18 +207,13 @@ export async function handleJoin(ctx: Ctx<MembershipSvc>, msg: Msg) {
   const { ws, client, id, svc } = ctx
   const { getClient, isInRoom } = svc.registry
   const { checkRoomPassword } = svc.password
-  const { deps, insecureDevMode } = svc
+  const { deps } = svc
 
   const roomId = msg.roomId
   if (!isNonEmptyString(roomId, MAX_ROOM_ID_LENGTH)) return
 
-  // 개발 모드에서만 클라이언트 userId 사용 (그 외에는 auth로 확정된 값만)
-  if (insecureDevMode && client.auth.state === 'authenticated' && !client.auth.userId && isNonEmptyString(msg.userId, 128)) {
-    client.auth.userId = msg.userId
-  }
-
   // 1. 방 확인 + 방장 판정 (백엔드가 있으면 DB 기준). 백엔드가 없으면 await하지 않는다(원래와 같음)
-  const plan = deps.hasBackend ? await checkRoom(ctx, roomId) : localRoomPlan(ctx, msg)
+  const plan = deps.hasBackend ? await checkRoom(ctx, roomId) : localRoomPlan(ctx, roomId)
   if (!plan) return
   // DB 조회 중 연결이 끊겼으면 중단
   if (getClient(id) !== client) return
