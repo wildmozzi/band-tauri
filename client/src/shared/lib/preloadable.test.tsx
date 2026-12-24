@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Component, startTransition, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ModuleLoadError, PRELOAD_FAILED_MESSAGE, preloadableModule } from './preloadable'
+import { ModuleLoadError, PIECE_ERROR_MESSAGE, PRELOAD_FAILED_MESSAGE, preloadableModule } from './preloadable'
 
 const Hello = ({ name }: { name: string }) => <p>안녕 {name}</p>
 
@@ -287,7 +287,7 @@ describe('preloadableModule — 바깥 Suspense를 쓰는 라우트 화면(suspe
 })
 
 
-describe('preloadableModule — 받은 조각의 실행 오류 (P2-39 ②)', () => {
+describe('preloadableModule — 받은 조각의 실행 오류 (P2-39 ②, #343 리뷰 H-1·M-1)', () => {
   afterEach(() => cleanup())
 
   /** 바깥 경계: 받은 오류를 글로 보인다 */
@@ -301,18 +301,72 @@ describe('preloadableModule — 받은 조각의 실행 오류 (P2-39 ②)', () 
     }
   }
 
-  const Broken = (): ReactNode => {
-    throw new Error('그리기 오류')
+  let broken = true
+  const Broken = ({ onClose }: { onClose?: () => void }): ReactNode => {
+    if (broken) throw new Error('그리기 오류')
+    return <p>회복한 조각 {onClose ? '(닫기 있음)' : ''}</p>
   }
+  afterEach(() => {
+    broken = true
+  })
 
   it.each([
     ['받아 둔 조각', true],
     ['지연으로 받은 조각', false],
-  ])('%s이 그리다가 낸 오류는 "불러오지 못했습니다"가 아니라 바깥 경계로 간다', async (_, preloaded) => {
+  ])('%s의 실행 오류는 기본으로 그 자리에서 잡는다 — 받기 실패 문구가 아니고, 옆 트리·바깥 경계는 그대로, 다시 시도로 회복', async (_, preloaded) => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const m = preloadableModule(async () => ({ Broken }))
     if (preloaded) await m.preload()
-    const Comp = m.component('Broken', { renderError: () => <p role="alert">받기 실패 안내</p> })
+    const Comp = m.component('Broken')
+    const onClose = vi.fn()
+    render(
+      <Outer>
+        <p>옆 화면</p>
+        <Suspense fallback={null}>
+          <Comp onClose={onClose} />
+        </Suspense>
+      </Outer>,
+    )
+    expect((await screen.findByRole('alert')).textContent).toContain(PIECE_ERROR_MESSAGE)
+    expect(screen.queryByText(PRELOAD_FAILED_MESSAGE)).toBeNull()
+    expect(screen.queryByText(/바깥 경계/)).toBeNull()
+    expect(screen.getByText('옆 화면')).toBeTruthy()
+    expect(error.mock.calls.some((args: unknown[]) => String(args[0]) === '[preloadable] Broken 실행 오류:')).toBe(true)
+    // 대화상자처럼 onClose가 있으면 닫기도 준다
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    broken = false
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(await screen.findByText('회복한 조각 (닫기 있음)')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    error.mockRestore()
+  })
+
+  it('renderError가 있으면 실행 오류도 그 자리·모양으로 그리고 kind로 알린다(받기 실패는 kind: load)', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const kinds: string[] = []
+    const renderError = ({ kind }: { kind: string }) => (kinds.push(kind), <p role="alert">안내: {kind}</p>)
+    const ok = preloadableModule(async () => ({ Broken }))
+    const Comp = ok.component('Broken', { renderError })
+    const { unmount } = render(<Comp />)
+    expect((await screen.findByRole('alert')).textContent).toBe('안내: runtime')
+    unmount()
+    const failing = preloadableModule<{ Broken: typeof Broken }>(() => Promise.reject(new Error('청크 없음')))
+    const Failing = failing.component('Broken', { renderError })
+    render(<Failing />)
+    expect((await screen.findByRole('alert')).textContent).toBe('안내: load')
+    expect(new Set(kinds)).toEqual(new Set(['runtime', 'load']))
+    error.mockRestore()
+  })
+
+  it.each([
+    ['받아 둔 조각', true],
+    ['지연으로 받은 조각', false],
+  ])("runtimeErrors: 'propagate'면 %s의 실행 오류를 바깥 경계로 넘긴다(화면 하나 크기·앱을 감싸는 Provider)", async (_, preloaded) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const m = preloadableModule(async () => ({ Broken }))
+    if (preloaded) await m.preload()
+    const Comp = m.component('Broken', { renderError: () => <p role="alert">받기 실패 안내</p>, runtimeErrors: 'propagate' })
     render(
       <Outer>
         <Suspense fallback={null}>
@@ -322,16 +376,14 @@ describe('preloadableModule — 받은 조각의 실행 오류 (P2-39 ②)', () 
     )
     expect(await screen.findByText('바깥 경계: 그리기 오류')).toBeTruthy()
     expect(screen.queryByText('받기 실패 안내')).toBeNull()
-    expect(screen.queryByText(PRELOAD_FAILED_MESSAGE)).toBeNull()
-    // 받기 실패 기록([preloadable])으로 남기지 않는다
-    expect(error.mock.calls.some((args) => String(args[0]).startsWith('[preloadable]'))).toBe(false)
+    expect(error.mock.calls.some((args: unknown[]) => String(args[0]).startsWith('[preloadable]'))).toBe(false)
     error.mockRestore()
   })
 
-  it('받기 실패는 ModuleLoadError로 그 자리에서 잡고 바깥 경계로 올리지 않는다', async () => {
+  it('받기 실패는 ModuleLoadError로 그 자리에서 잡고 바깥 경계로 올리지 않는다(propagate여도)', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const m = preloadableModule<{ Broken: typeof Broken }>(() => Promise.reject(new Error('청크 없음')))
-    const Comp = m.component('Broken')
+    const Comp = m.component('Broken', { runtimeErrors: 'propagate' })
     render(
       <Outer>
         <Comp />
@@ -339,7 +391,7 @@ describe('preloadableModule — 받은 조각의 실행 오류 (P2-39 ②)', () 
     )
     expect(await screen.findByText(PRELOAD_FAILED_MESSAGE)).toBeTruthy()
     expect(screen.queryByText(/바깥 경계/)).toBeNull()
-    const logged = error.mock.calls.find((args) => String(args[0]).startsWith('[preloadable]'))
+    const logged = error.mock.calls.find((args: unknown[]) => String(args[0]).startsWith('[preloadable]'))
     expect(logged?.[1]).toBeInstanceOf(ModuleLoadError)
     expect((logged?.[1] as Error).message).toBe('청크 없음')
     error.mockRestore()

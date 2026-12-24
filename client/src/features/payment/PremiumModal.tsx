@@ -1,5 +1,5 @@
 import { reloadApp } from '../../native/reloadApp'
-import { preloadableModule, type PreloadErrorContext } from '../../shared/lib/preloadable'
+import { preloadableModule, preloadErrorText, type PreloadErrorContext } from '../../shared/lib/preloadable'
 import { LoadFailedNotice } from '../../shared/ui/kit/core'
 import type { PremiumDialogProps } from './PremiumDialog'
 import styles from './PremiumModal.module.css'
@@ -14,9 +14,9 @@ interface PremiumModalProps extends PremiumDialogProps {
  */
 const dialog = preloadableModule(() => import('./PremiumDialog'))
 const PremiumDialog = dialog.component('PremiumDialog', {
-  renderError: ({ retry, repeated, props }: PreloadErrorContext) => (
+  renderError: ({ kind, retry, repeated, props }: PreloadErrorContext) => (
     <LoadFailedNotice className={styles.loadFailed} onRetry={retry} onReload={repeated ? reloadApp : undefined} onClose={(props as { onClose: () => void }).onClose}>
-      프리미엄 안내를 불러오지 못했습니다.
+      {preloadErrorText(kind, '프리미엄 안내를 불러오지 못했습니다.')}
     </LoadFailedNotice>
   ),
 })

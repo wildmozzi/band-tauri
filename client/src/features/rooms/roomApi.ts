@@ -46,11 +46,13 @@ export const OCCUPANCY_MAX_ROOMS = 100
  * 합주실 목록의 악기 자리 표시 (P2-36 ⑦): 누가 어떤 악기를 연주 중인지는 DB에 없고 시그널링 서버 메모리에만 있다 —
  * 서버가 숫자만 내준다(로그인 없이, GET /api/rooms/occupancy).
  */
-export async function fetchRoomOccupancy(ids: readonly string[]): Promise<RoomOccupancy> {
+export async function fetchRoomOccupancy(ids: readonly string[]): Promise<{ asked: readonly string[]; rooms: RoomOccupancy }> {
+  const asked = ids.slice(0, OCCUPANCY_MAX_ROOMS)
   // 공개 API — 인증 헤더를 붙이지 않는다(목록은 로그인 없이 본다)
-  const res = await apiFetch(`/api/rooms/occupancy?ids=${ids.slice(0, OCCUPANCY_MAX_ROOMS).map(encodeURIComponent).join(',')}`, { auth: false })
+  const res = await apiFetch(`/api/rooms/occupancy?ids=${asked.map(encodeURIComponent).join(',')}`, { auth: false })
   if (!res.ok) throw new Error(`악기 자리 조회 실패 (${res.status})`)
-  return ((await res.json()) as { rooms: RoomOccupancy }).rooms
+  // 물은 방(asked)도 돌려준다 — 묻지 않은 방(100개 넘음·앞 응답을 쓰는 동안 새로 생긴 방)을 0으로 적지 않으려고(#343 리뷰 L-3)
+  return { asked, rooms: ((await res.json()) as { rooms: RoomOccupancy }).rooms }
 }
 
 /** PostgREST: uuid 형식이 아닌 id(잘린 초대 링크·오타) — 일시 오류가 아니라 "그런 방 없음"이다 (#197 리뷰 L-1) */

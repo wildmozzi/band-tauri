@@ -8,7 +8,7 @@
  */
 import type { ReactNode } from 'react'
 import { reloadApp } from '../../../../native/reloadApp'
-import { preloadableModule, type PreloadErrorContext } from '../../../../shared/lib/preloadable'
+import { preloadableModule, preloadErrorText, type PreloadErrorContext } from '../../../../shared/lib/preloadable'
 import { IconButton, LoadFailedNotice } from '../../../../shared/ui/kit/core'
 import { importPerformerMenu, importRecordingsModal, importRequestsPopover, importRoomInfoModal, importRoomSettingsModal } from './lazyImports'
 import styles from './lazyParts.module.css'
@@ -21,10 +21,10 @@ const performerMenu = preloadableModule(importPerformerMenu)
 
 /** 대화상자를 못 받았을 때: 화면 아래에 뜨는 안내(다시 시도 · 닫기). close는 그 대화상자의 닫기 동작을 props에서 꺼낸다 */
 function dialogFailed<P>(message: string, close: (props: P) => () => void) {
-  return function DialogFailed({ retry, repeated, props }: PreloadErrorContext): ReactNode {
+  return function DialogFailed({ kind, retry, repeated, props }: PreloadErrorContext): ReactNode {
     return (
       <LoadFailedNotice className={styles.floating} onRetry={retry} onReload={repeated ? reloadApp : undefined} onClose={close(props as P)}>
-        {message}
+        {preloadErrorText(kind, message)}
       </LoadFailedNotice>
     )
   }
@@ -46,8 +46,8 @@ export const RecordingsModal = recordings.component('RecordingsModal', {
  * 다시 시도를 새로고침으로 바꾸지 않는다 — 연결이 돌아온 뒤에도 방을 나가야만 도구를 열 수 있게 된다(#278 리뷰 M-1)
  */
 function toolFailed(what: (props: object) => string) {
-  return function ToolFailed({ retry, repeated, props }: PreloadErrorContext): ReactNode {
-    const failed = `${what(props)} 불러오지 못했습니다.`
+  return function ToolFailed({ kind, retry, repeated, props }: PreloadErrorContext): ReactNode {
+    const failed = kind === 'runtime' ? `${what(props)} 그리다가 문제가 생겼습니다.` : `${what(props)} 불러오지 못했습니다.`
     return (
       <>
         <IconButton touch icon="warning" aria-label={`${failed} 다시 시도`} onClick={retry} />

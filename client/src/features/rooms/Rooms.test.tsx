@@ -28,7 +28,7 @@ const state = vi.hoisted(() => ({
   user: null as { id: string } | null,
   rooms: { data: undefined as unknown, isLoading: false, isError: false, error: null as unknown, refetch: vi.fn(async () => {}) },
   loads: 0,
-  occupancy: { data: undefined as unknown },
+  occupancy: { data: undefined as unknown, isError: false } as { data: unknown; isError?: boolean },
   occupancyIds: [] as readonly string[],
 }))
 vi.mock('../auth', () => ({ useAuth: () => ({ user: state.user }) }))
@@ -228,10 +228,24 @@ describe('악기 자리 (P2-36 ⑦)', () => {
 
   it('자리가 있는 공개 방만 서버에 묻고, 받은 연주 중인 수를 악기마다 적는다', () => {
     state.rooms.data = [...ROOMS, SLOTTED]
-    state.occupancy = { data: { 'room-slots': { guitar: 1 } } }
+    state.occupancy = { data: { asked: ['room-slots'], rooms: { 'room-slots': { guitar: 1 } } } }
     show()
     expect(state.occupancyIds).toEqual(['room-slots'])
     expect(slots()).toEqual(['기타 1/2', '드럼 0/1'])
+  })
+
+  it('묻지 않은 방(앞 응답을 쓰는 동안 새로 생긴 방 등)은 0이 아니라 정원만 (리뷰 L-3)', () => {
+    state.rooms.data = [SLOTTED]
+    state.occupancy = { data: { asked: ['room-other'], rooms: {} } }
+    show()
+    expect(slots()).toEqual(['기타 2자리', '드럼 1자리'])
+  })
+
+  it('한 번 받은 뒤 다시 읽기가 실패하고 있으면 옛 숫자 대신 정원만 (리뷰 L-4)', () => {
+    state.rooms.data = [SLOTTED]
+    state.occupancy = { data: { asked: ['room-slots'], rooms: { 'room-slots': { guitar: 1 } } }, isError: true }
+    show()
+    expect(slots()).toEqual(['기타 2자리', '드럼 1자리'])
   })
 
   it('못 받았으면 정원만 적는다(0으로 꾸며 적지 않는다)', () => {

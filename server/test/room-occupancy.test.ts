@@ -82,8 +82,19 @@ describe('실제 WS 서버의 악기별 연주자 수', () => {
     assert.deepEqual(JSON.parse(text), { [ROOM]: { drums: 1, guitar: 2 }, [OTHER]: { bass: 1 } })
     for (const secret of ['host-user', 'player-a', 'viewer-user', host.id, a.id]) assert.ok(!text.includes(secret), `응답에 ${secret}이 있으면 안 된다`)
 
+    // 아는 악기 id만 센다: 사용자가 넣은 글자(한글 문장·연락처)나 객체 속성 이름은 응답에 나가지 않는다(#343 리뷰 M-2)
+    for (const [client, instrument] of [[viewer, '연락처 010-0000-0000'], [b, 'constructor']] as const) {
+      client.send({ type: 'stop-performing' })
+      client.send({ type: 'start-performing', instrument })
+    }
+    assert.ok(await waitFor(() => wsInstrumentCounts(wss, [ROOM])?.[ROOM]?.guitar === 1), '아는 악기 아닌 값은 세지 않는다')
+    const odd = JSON.stringify(await counts())
+    assert.deepEqual(JSON.parse(odd), { [ROOM]: { drums: 1, guitar: 1 }, [OTHER]: { bass: 1 } })
+    for (const word of ['연락처', 'constructor', '010']) assert.ok(!odd.includes(word), `응답에 ${word}이 있으면 안 된다`)
+    for (const v of Object.values(JSON.parse(odd)[ROOM])) assert.equal(typeof v, 'number')
+
     b.send({ type: 'stop-performing' })
-    assert.ok(await waitFor(() => wsInstrumentCounts(wss, [ROOM])?.[ROOM]?.guitar === 1), '멈추면 빠진다')
+    assert.ok(await waitFor(() => wsInstrumentCounts(wss, [ROOM])?.[ROOM]?.guitar === 1), '멈추면 빠진다(b는 이미 세지 않는 값)')
     a.send({ type: 'leave' })
     other.send({ type: 'leave' })
     assert.ok(await waitFor(() => !wsInstrumentCounts(wss, [ROOM])?.[ROOM]?.guitar), '나가면 빠진다')

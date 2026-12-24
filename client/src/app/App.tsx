@@ -77,7 +77,10 @@ function App() {
             <PremiumProvider>
               <AudioSettingsProvider>
                 <RoomProvider>
-                  <AppContent />
+                  {/* 라우트 밖 겹(머리글의 창·미니 플레이어·안내)이 멈춰도 RoomProvider는 남는다 — 합주 세션·녹음 유지(#343 리뷰 H-1) */}
+                  <AppErrorBoundary variant="frame">
+                    <AppContent />
+                  </AppErrorBoundary>
                 </RoomProvider>
               </AudioSettingsProvider>
             </PremiumProvider>

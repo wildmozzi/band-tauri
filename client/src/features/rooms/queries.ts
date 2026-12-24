@@ -121,8 +121,9 @@ export const roomsApi = {
 // ---------- 훅 ----------
 
 /**
- * 목록에 보이는 방들의 악기별 연주 중인 수. 못 받으면(서버 없음·오류) data가 없다 — 화면은 정원만 보인다.
- * 방이 바뀌어 다시 물을 때는 앞 숫자를 둔다(깜빡임 없음)
+ * 목록에 보이는 방들의 악기별 연주 중인 수(data.asked = 물은 방). 못 받으면(서버 없음·오류) 쓰는 쪽은 정원만 보인다 —
+ * 한 번 받은 뒤 다시 읽기가 실패해도 react-query는 data를 남기므로 isError를 함께 본다(useRoomList, #343 리뷰 L-4).
+ * 방이 바뀌어 다시 물을 때는 앞 숫자를 둔다(깜빡임 없음 — 그동안 새로 생긴 방은 asked에 없어 정원만)
  */
 export function useRoomOccupancyQuery(ids: readonly string[]) {
   return useQuery({

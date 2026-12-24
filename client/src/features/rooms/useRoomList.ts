@@ -20,11 +20,14 @@ export function useRoomList() {
   const baseRooms = useMemo(() => (roomsQuery.data ? publicRooms(roomsQuery.data).map(toRoom) : EMPTY), [roomsQuery.data])
   // 악기 자리가 있는 방만 묻는다(P2-36 ⑦). 못 받았으면 숫자 없이 정원만
   const slotRoomIds = useMemo(() => baseRooms.filter((r) => r.instrumentSlots.some((s) => s.count > 0)).map((r) => r.id), [baseRooms])
-  const occupancy = useRoomOccupancyQuery(slotRoomIds).data
-  const rooms = useMemo(
-    () => (occupancy ? baseRooms.map((r) => ({ ...r, instrumentFilled: occupancy[r.id] ?? {} })) : baseRooms),
-    [baseRooms, occupancy],
-  )
+  const occupancyQuery = useRoomOccupancyQuery(slotRoomIds)
+  // 다시 읽기가 실패하는 동안은 옛 숫자를 두지 않는다(L-4). 물은 방만 숫자를 채운다 — 묻지 않은 방은 0이 아니라 모름(L-3)
+  const occupancy = occupancyQuery.isError ? undefined : occupancyQuery.data
+  const rooms = useMemo(() => {
+    if (!occupancy) return baseRooms
+    const asked = new Set(occupancy.asked)
+    return baseRooms.map((r) => (asked.has(r.id) ? { ...r, instrumentFilled: occupancy.rooms[r.id] ?? {} } : r))
+  }, [baseRooms, occupancy])
   const filtered = useMemo(() => filterRooms(rooms, filter), [rooms, filter])
   // 설정이 없으면(쿼리 비활성) 로딩 표시 없이 빈 목록
   const loading = roomsQuery.isLoading
