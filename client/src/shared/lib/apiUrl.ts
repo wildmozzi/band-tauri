@@ -34,7 +34,7 @@ export function getDevServerSetting(): string | null {
   }
 }
 
-/** 개발 서버 입력값 저장(null/빈 값이면 지워서 기본값 localhost:8080). 서비스 모듈이 주소를 모듈 로드 때 읽으므로 저장 후 새로고침해야 한다 */
+/** 개발 서버 입력값 저장(null/빈 값이면 지워서 기본값 localhost:8080). API 호출은 부를 때 주소를 읽지만(apiRequest), 이미 연 연결·받아 둔 조회는 옛 주소라 저장 후 새로고침한다 */
 export function setDevServerSetting(value: string | null): void {
   try {
     if (value && value.trim()) window.localStorage.setItem(DEV_SERVER_STORAGE_KEY, value.trim())

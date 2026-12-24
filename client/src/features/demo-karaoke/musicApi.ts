@@ -1,12 +1,18 @@
 /**
  * 음악 파일 업로드 및 관리 API 서비스
  */
-import { getApiUrl } from '../../shared/lib/apiUrl'
-import { authHeaders } from '../../shared/lib/authHeaders'
+import { apiFetch, apiRequest, apiUrl, type ApiReply } from '../../shared/lib/apiRequest'
 
-// VITE_API_URL 또는 (auto) 현재 호스트:8080 — shared/lib/apiUrl
-const API_BASE_URL = getApiUrl()
+// 음원 분리 Python API(개발용 — 우리 서버가 아니다)
 const DEMUCS_API_URL = import.meta.env.VITE_DEMUCS_API_URL || 'http://localhost:8000'
+
+/** 받은 본문. 응답이 없거나 JSON이 아니면 그 이유로, 2xx가 아니면 서버 문구(없으면 fallback)로 던진다 */
+function jsonOrThrow<T = Record<string, unknown>>(reply: ApiReply, fallback: string): T {
+  if (!reply.reached) throw reply.cause
+  if (reply.body === undefined) throw new Error(reply.httpOk ? 'Invalid JSON response' : fallback)
+  if (!reply.httpOk) throw new Error(reply.error ?? fallback)
+  return reply.data as T
+}
 
 export interface UploadResponse {
   success: boolean
@@ -30,19 +36,8 @@ export async function uploadMusicFile(file: File): Promise<UploadResponse> {
     const formData = new FormData()
     formData.append('file', file)
 
-    const response = await fetch(`${API_BASE_URL}/api/music/upload-score`, {
-      method: 'POST',
-      body: formData,
-      headers: await authHeaders()
-    })
-
-    const data = await response.json()
-
-    if (!response.ok) {
-      throw new Error(data.error || `Upload failed: ${response.status}`)
-    }
-
-    return data
+    const reply = await apiRequest('/api/music/upload-score', { method: 'POST', body: formData })
+    return jsonOrThrow<UploadResponse>(reply, `Upload failed: ${reply.reached ? reply.status : 0}`)
   } catch (error) {
     console.error('Upload error:', error)
     return {
@@ -58,7 +53,7 @@ export async function uploadMusicFile(file: File): Promise<UploadResponse> {
  * @returns Blob 데이터
  */
 export async function downloadMusicFile(fileName: string): Promise<Blob> {
-  const response = await fetch(`${API_BASE_URL}/api/music/file/${encodeURIComponent(fileName)}`, { headers: await authHeaders() })
+  const response = await apiFetch(`/api/music/file/${encodeURIComponent(fileName)}`)
 
   if (!response.ok) {
     throw new Error(`Download failed: ${response.status}`)
@@ -73,7 +68,7 @@ export async function downloadMusicFile(fileName: string): Promise<Blob> {
  * @returns 파일 URL
  */
 export function getMusicFileUrl(fileName: string): string {
-  return `${API_BASE_URL}/uploads/${fileName}`
+  return apiUrl(`/uploads/${fileName}`)
 }
 
 /**
@@ -81,10 +76,7 @@ export function getMusicFileUrl(fileName: string): string {
  * @param fileName - 파일명
  */
 export async function deleteMusicFile(fileName: string): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}/api/music/file/${encodeURIComponent(fileName)}`, {
-    method: 'DELETE',
-    headers: await authHeaders()
-  })
+  const response = await apiFetch(`/api/music/file/${encodeURIComponent(fileName)}`, { method: 'DELETE' })
 
   if (!response.ok) {
     throw new Error(`Delete failed: ${response.status}`)
@@ -212,19 +204,10 @@ async function separateViaBackend(
     const formData = new FormData()
     formData.append('file', file)
 
-    const headers: HeadersInit = await authHeaders()
-
-    const response = await fetch(`${API_BASE_URL}/api/music/separate-stems`, {
-      method: 'POST',
-      body: formData,
-      headers
-    })
-
-    const data = await response.json()
-
-    if (!response.ok) {
-      throw new Error(data.error || `Separation failed: ${response.status}`)
-    }
+    const reply = await apiRequest('/api/music/separate-stems', { method: 'POST', body: formData })
+    const data = jsonOrThrow<{
+      success: boolean; stems?: Record<string, unknown>; availableStems?: string[]; originalFile?: string; message?: string
+    }>(reply, `Separation failed: ${reply.reached ? reply.status : 0}`)
 
     // Supabase URL이면 그대로, 로컬 파일명이면 uploads 경로 붙이기
     const stems: SeparatedStems = {}
@@ -232,7 +215,7 @@ async function separateViaBackend(
       for (const [key, fileName] of Object.entries(data.stems)) {
         const url = (fileName as string).startsWith('http')
           ? (fileName as string)
-          : `${API_BASE_URL}/uploads/${fileName}`
+          : apiUrl(`/uploads/${fileName}`)
         stems[key as keyof SeparatedStems] = url
       }
     }
@@ -294,15 +277,7 @@ export function getAvailableStemsFromSeparation(separation: StemSeparation): str
 
 /** 분리 히스토리. 실패하면 throw (캐시 계층용 — 실패를 빈 목록으로 저장하지 않게) */
 export async function fetchStemHistory(): Promise<StemSeparation[]> {
-  const headers: HeadersInit = await authHeaders()
-
-  const response = await fetch(`${API_BASE_URL}/api/music/stem-history`, { headers })
-  const data = await response.json()
-
-  if (!response.ok) {
-    throw new Error(data.error || 'Failed to fetch history')
-  }
-
+  const data = jsonOrThrow<{ separations?: StemSeparation[] }>(await apiRequest('/api/music/stem-history'), 'Failed to fetch history')
   return data.separations || []
 }
 
@@ -318,17 +293,9 @@ export async function getStemHistory(): Promise<StemSeparation[]> {
 
 export async function deleteStemSeparation(separationId: string): Promise<boolean> {
   try {
-    const headers: HeadersInit = await authHeaders()
-
-    const response = await fetch(`${API_BASE_URL}/api/music/stem-separation/${separationId}`, {
-      method: 'DELETE',
-      headers
-    })
-
-    if (!response.ok) {
-      const data = await response.json()
-      throw new Error(data.error || 'Failed to delete separation')
-    }
+    const reply = await apiRequest(`/api/music/stem-separation/${separationId}`, { method: 'DELETE' })
+    if (!reply.reached) throw reply.cause
+    if (!reply.httpOk) throw new Error(reply.error ?? 'Failed to delete separation')
 
     return true
   } catch (error) {
