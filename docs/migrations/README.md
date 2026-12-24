@@ -1,6 +1,6 @@
 # Database Migration Guide
 
-> 운영 반영(007~016)의 전체 순서·백업·확인·되돌리기는 [../DEPLOY-CUTOVER.md](../DEPLOY-CUTOVER.md)에 한데 모았다. 아래 각 절은 마이그레이션별 세부 점검의 원본이다.
+> 운영 반영(007~017)의 전체 순서·백업·확인·되돌리기는 [../DEPLOY-CUTOVER.md](../DEPLOY-CUTOVER.md)에 한데 모았다. 아래 각 절은 마이그레이션별 세부 점검의 원본이다.
 
 ## 📝 마이그레이션 실행 방법
 
@@ -489,3 +489,35 @@ WHERE proname IN ('post_likes_sync_count', 'comments_sync_count', 'posts_guard_c
 3. **실제 경로 확인**: 작성자가 **아닌** 계정으로 앱에서 남의 글에 좋아요 1회 → 위 일치 쿼리가 여전히 0행이고 해당 글 `likes_count`가 +1인지 확인. 취소 후 −1, 댓글 작성/삭제도 같은 방식으로 확인.
    (트리거 함수 소유자가 posts RLS를 우회하는지는 운영에서만 확인 가능 — PGlite 테스트는 슈퍼유저로 돈다.)
 4. 이 단계까지 끝난 뒤 클라이언트를 배포한다.
+
+## 🎚️ 017: 관객 PA 믹스 저장 (P2-30)
+
+`017_room_pa_mix.sql` — **운영 실행은 사람 승인 후**(S1 병합과 따로 — 설계 [audience-pa-design.md](../overhaul/audience-pa-design.md) 7절 결정 10). 앞선 마이그레이션에 기대지 않는다(`rooms`만 참조). 재실행 안전, 기존 행·다른 테이블을 바꾸지 않는다 — 백업 불필요.
+
+017이 하는 일: 테이블 `public.room_pa_mix(room_id PK → rooms ON DELETE CASCADE, mix JSONB(8 KB 상한), updated_by, updated_at)` 하나. `room_secrets`(008)와 같은 모양으로 RLS를 켜고 정책을 두지 않으며 `REVOKE ALL … FROM PUBLIC, anon, authenticated` + `GRANT ALL … TO service_role` — 서버만 읽고 쓴다. `rooms`에 열을 더하지 않는 이유는 `rooms`가 클라이언트가 읽는 테이블이라서다(권한 없는 사람에게 PA 값이 보이면 안 된다).
+
+| 조합 | 동작 |
+|---|---|
+| 새 서버 + 017 전 DB | 서버는 뜬다. PA는 메모리로만 동작(방이 비거나 서버가 재시작하면 기본값). "테이블 없음"(`42P01`·`PGRST205`)을 코드로 구분해 **저장만** 끄고 로그 한 줄을 남긴다. 10분마다 다시 확인해 테이블이 생기면 그 뒤 새로 올리는 방부터 저장한다(재배포 불필요) |
+| 옛 서버 + 017 뒤 DB | 무해하다. 새 테이블 하나뿐이고 `rooms`·기존 함수·정책에 손대지 않는다. 옛 서버는 그 테이블을 읽지 않는다 |
+| 순서 | 서버 배포와 017 실행은 어느 쪽이 먼저여도 된다. 017을 먼저 해 두면 배포 직후부터 저장된다 |
+
+`server/test/migration-017.test.ts`가 PGlite에서 실행해 RLS 켜짐·정책 0개, PUBLIC·anon·authenticated 권한 없음(Supabase식 기본 권한을 흉내 낸 상태에서), service_role 읽기·쓰기, 8 KB 상한, 방 삭제 연쇄, 재실행, 되돌린 뒤 다시 실행을 확인한다. 서버 쪽 "테이블 없음" 동작은 `server/test/pa-mix.test.ts` "a missing table (before migration 017)…".
+
+### 017 실행 체크리스트
+
+1. [ ] 사용자 승인을 받았는지(코드 병합과 따로).
+2. [ ] `017_room_pa_mix.sql` 파일 전체 실행.
+3. [ ] 확인:
+   ```sql
+   SELECT relrowsecurity FROM pg_class WHERE oid = 'public.room_pa_mix'::regclass;                         -- true
+   SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'room_pa_mix';            -- 0
+   SELECT has_table_privilege('anon', 'public.room_pa_mix', 'SELECT')          AS anon_select,            -- false
+          has_table_privilege('authenticated', 'public.room_pa_mix', 'SELECT') AS auth_select,            -- false
+          has_table_privilege('service_role', 'public.room_pa_mix', 'INSERT')  AS service_insert;         -- true
+   ```
+4. [ ] 새 서버가 떠 있으면: 방장이 PA 값을 바꾸고 2초 뒤 `SELECT room_id, updated_at FROM public.room_pa_mix;`에 행이 생기는지(서버가 "테이블 없음"을 본 뒤라면 최대 10분 뒤 새로 들어간 방부터).
+
+### 017 되돌리기
+
+`DROP TABLE IF EXISTS public.room_pa_mix;` 하나. 다른 객체가 이 테이블을 참조하지 않는다(함수·뷰·정책·트리거 없음). 잃는 것은 저장된 PA 설정뿐이고(전원 기본값으로 돌아감) 새 서버는 "테이블 없음"으로 메모리 동작을 이어 간다. 되돌린 뒤 파일을 다시 실행해도 된다. 방을 지우면 `ON DELETE CASCADE`로 그 방의 행도 지워진다.

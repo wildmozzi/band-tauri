@@ -76,7 +76,7 @@ server/src/signaling/
   auth.ts           B: handleAuth, 재인증, 토큰 만료 타이머, jwtExpiryMs. 재개는 resume을 부른다
   resume.ts         C: suspended(createResume: drop·find·findLive·findAnon·issueAnonToken·suspendedAnonymous·isSuspended·add·clearTimers), suspendOnClose,
                     attachSession(연결 상태 이식·ctx 교체), announceResumed(재개 알림)
-  roomMeta.ts       D: 방 정보 캐시·진행 중 조회 합치기, checkHost
+  roomMeta.ts       D: 방 정보 캐시·진행 중 조회 합치기, checkHost, checkCapability(권한 이름으로 묻는 입구 — 지금은 'pa-control' = DB 방장, P2-30)
   membership.ts     E: join/leave, room-state, 중복 연결 대체, 참가자 수 DB 디바운스
   capacity.ts       E: countRoomSeats, checkCapacity, seatHolds, recentlyLeft (소켓 없이 테스트 가능한 계산)
   password.ts       E: checkRoomPassword (lib/roomPassword의 limiter·scrypt 게이트를 WS 에러로 잇는 얇은 층)
@@ -85,6 +85,8 @@ server/src/signaling/
   descriptor.ts     G: parseEngineKey, parseCandidates (순수)
   metronome.ts      H: metronomes, parseMetronomeState, 중계·재전송·이양 정지
   backing.ts        H2: 합주실 음원(P2-38) — backings(곡 + 조작 상태·seq), backing-control·backing-ready, 늦은 입장 재전송, 기준 엔진 이탈 일시정지, HTTP 쪽 입구(BackingGate)
+  paMix.ts          H3: 관객 PA(P2-30) — 관람 방송 전용 믹스. [상태 소유] 방마다 epoch·rev·전체/채널 값·구독자(방송 담당 한 명),
+                    pa-mix-get/set/reset/subscribe/unsubscribe, 권한 캐시(pa-mix-access), 저장(room_pa_mix: 디바운스·방 비움·종료 때 쓰기, 읽기 실패·테이블 없음 대응)
   requests.ts       I: 참여 요청, 악기 변경 요청
   chat.ts           J
   viewerRelay.ts    K: offer/answer/ice-candidate
@@ -104,15 +106,15 @@ server/src/signaling/
 0  protocol · types · rateLimit · descriptor · ctx    (순수. 계층 0 밖의 signaling 모듈을 모름)
    roomDeps · supabaseDeps                           (WsDeps 어댑터, S1. 계층 0)
 1  registry · roomMeta                                (공유 조회)
-2  capacity · password · performers · metronome · backing · requests · nativeSession · chat · viewerRelay
+2  capacity · password · performers · metronome · backing · paMix · requests · nativeSession · chat · viewerRelay
 3  membership · resume · auth                         (2의 정리 함수를 순서대로 부른다)
 4  dispatch · connection
 5  index                                             (실제: 조립부 services/wsService.ts, signaling 밖)
 ```
 
-계층 2의 모듈끼리는 1.2절에 적은 간선만 허용한다: `nativeSession → metronome`(재전송·ssrc 변경 정지), `nativeSession → backing`(음원 상태 재전송·기준 엔진 이탈, P2-38), `requests → performers`(승인 기록, 악기 변경), `performers → nativeSession`(연주 중단 시 ssrc 삭제). 이 네 간선은 **허용 목록**으로 고정한다(2.5절 검사). `performers`(연주 중단)·`requests`(연주자 내리기)가 음원에 알리는 것은 import 없이 구조 타입(`StopPerformingSvc`·`DemoteSvc`의 `backing.onPerformerStopped`)으로 한다.
+계층 2의 모듈끼리는 1.2절에 적은 간선만 허용한다: `nativeSession → metronome`(재전송·ssrc 변경 정지), `nativeSession → backing`(음원 상태 재전송·기준 엔진 이탈, P2-38), `nativeSession → paMix`(엔진이 내려가면 관객 PA 구독 해제, P2-30 — 타입 import), `requests → performers`(승인 기록, 악기 변경), `performers → nativeSession`(연주 중단 시 ssrc 삭제). 이 다섯 간선은 **허용 목록**으로 고정한다(2.5절 검사). `performers`(연주 시작·중단)·`requests`(연주자 내리기)가 음원·관객 PA에 알리는 것은 import 없이 구조 타입(`StopPerformingSvc`·`DemoteSvc`의 `backing.onPerformerStopped`, `StartPerformingSvc`·`StopPerformingSvc`·`DemoteSvc`의 `paMix.onPerformersChanged`)으로 한다.
 
-계층 3 안에도 순서가 있다(S4-1): **membership < resume < auth**. 허용 간선은 `resume → membership`(유예 만료 때 `handleLeave(close)`, 재개 때 `sendRoomState` — 2.6절·1.2-6)과 `auth → resume`(auth 메시지의 `resumeClientId`로 재개) 두 개이고, 계층 2의 네 간선과 같은 허용 목록에 둔다. 계층 4는 `connection → dispatch`(순차 체인 안에서 메시지 처리, 2.3절) 하나를 같은 목록에 둔다. 역방향 `membership → resume`·`resume → auth`는 순환이라 금지하고 음성 테스트로 고정한다. 그런데 membership의 중복 연결 정리는 유예 해제(`resume.drop`, 2.2절 표)를 불러야 한다. 이 한 곳만 import 대신 `svc.resume`(`createResume`가 만든 객체)을 `MembershipSvc`에 `{ drop(c): void }` 구조 타입으로 적어 부른다(순환 방지용 주입). 재개 흐름의 인증 필드(`authState`·`tokenExp`·만료 타이머)는 auth가 정하므로 resume은 auth를 모른다: auth가 `attachSession`(resume) → 인증 필드·만료 타이머(auth) → `announceResumed`(resume) 순으로 부른다.
+계층 3 안에도 순서가 있다(S4-1): **membership < resume < auth**. 허용 간선은 `resume → membership`(유예 만료 때 `handleLeave(close)`, 재개 때 `sendRoomState` — 2.6절·1.2-6)과 `auth → resume`(auth 메시지의 `resumeClientId`로 재개) 두 개이고, 계층 2의 다섯 간선과 같은 허용 목록에 둔다. 계층 4는 `connection → dispatch`(순차 체인 안에서 메시지 처리, 2.3절) 하나를 같은 목록에 둔다. 역방향 `membership → resume`·`resume → auth`는 순환이라 금지하고 음성 테스트로 고정한다. 그런데 membership의 중복 연결 정리는 유예 해제(`resume.drop`, 2.2절 표)를 불러야 한다. 이 한 곳만 import 대신 `svc.resume`(`createResume`가 만든 객체)을 `MembershipSvc`에 `{ drop(c): void }` 구조 타입으로 적어 부른다(순환 방지용 주입). 재개 흐름의 인증 필드(`authState`·`tokenExp`·만료 타이머)는 auth가 정하므로 resume은 auth를 모른다: auth가 `attachSession`(resume) → 인증 필드·만료 타이머(auth) → `announceResumed`(resume) 순으로 부른다.
 
 계층 0 안의 간선(예: `descriptor → protocol`의 타입 import, `supabaseDeps → roomDeps`)은 허용한다. 계층 0은 실행 상태가 없는 순수 코드라 서로 참조해도 결합이 생기지 않는다.
 
@@ -138,6 +140,7 @@ HTTP 쪽(routes → services → repositories)도 같은 시험 파일이 검사
 | `backings`(방 → 곡·재생 계획·`seq`·준비 표시), `uploading`(올리는 중인 방), `Client.backing`(조작 버킷·descriptor 순번) | `backing` | `onDescriptor`·`onEngineDown`(nativeSession), `onPerformerStopped`(performers·requests), `onMemberLeft`·`onRoomEmpty`(membership), HTTP 쪽 `BackingGate`(`canLoad`·`isRoomPerformer`·`beginUpload`/`endUpload`·`commitLoad`·`current`·`sourceGone`·`referencedUploadKeys` — 조립부가 `wsBacking(wss)`로 내놓는다) |
 | `performRequests`, `instrumentChangeRequests` | `requests` | `pendingFor(roomId)`(room-state), `onLeave`, `onRoomEmpty` |
 | `relayConfig` | `nativeSession` | 없음 |
+| 관객 PA 상태(`rooms`: epoch·rev·값·구독자, 테이블 없음 표시) (P2-30) | `paMix` | `onMemberJoined(client)`·`onMemberLeft`·`onRoomEmpty`(membership·resume), `onPerformersChanged(roomId)`(performers·requests), `onEngineDown`(nativeSession), `takeSet`·`noteRateLimited`(connection), `sweep`·`flush`·`clearTimers`(조립부) |
 
 **`Client`는 객체 하나로 두되 필드를 소유 묶음으로 나눈다.** 연결당 상태의 메모리 상한이 연결 수라는 성질(키 바인딩 주석)과 세션 재개의 "옛 `Client`에 새 소켓 붙이기"를 유지하려면 한 객체가 맞다.
 
@@ -148,9 +151,10 @@ interface Client {
   conn:    { ws, ip, chain, pending, isAlive, msgBucket, relayBucket, chatBucket, joinBucket, leaveOwed, dropped, lastRateLimitNotice }  // connection
   auth:    { state, userId, tokenExp, expiryTimer }                                                              // auth
   resume:  { timer, pendingMetronomeStop, pendingDemoted, anonTokenHash }                                                       // resume (pendingDemoted: P2-9, requests가 켬)
-  member:  { roomId, nickname, isHost }                                                                          // membership (isHost는 roomMeta.checkHost도 갱신)
+  member:  { roomId, nickname, isHost, caps }                                                                    // membership (isHost는 roomMeta.checkHost도 갱신, caps는 paMix가 갱신 — 퇴장 때 membership이 지움)
   perform: { isPerforming, instrument }                                                                          // performers
   native:  { active, ssrc, key }                                                                                 // nativeSession
+  pa:      { set, ackOp, lastRateNotice }                                                                        // paMix (P2-30: pa-mix-set 전용 버킷, 이 연결이 마지막으로 처리된 op) — 처음 쓸 때 만든다
 }
 ```
 
@@ -172,9 +176,11 @@ function handleLeave(svc, client, roomId, reason) {
   requests.onLeave(roomId, id, registry.findRoomHost(roomId))                    // 4 방장에게 *-cancelled
   registry.broadcastLeft(roomId, id)                                             // 5 participant-left
   metronome.onMemberLeft(roomId, id); backing.onMemberLeft(roomId, id)           // 6 음원: 준비 표시 삭제, 기준이면 일시정지 → backing-state
+  paMix.onMemberLeft(roomId, id)                                                 //   관객 PA: 구독 해제, 수신자에게 연주자 목록 갱신(P2-30)
   if (registry.roomSize(roomId) === 0) {                                         // 7
     registry.deleteRoom(roomId); requests.onRoomEmpty(roomId); metronome.onRoomEmpty(roomId)
     backing.onRoomEmpty(roomId)                                                  //   음원 상태 + 올린 곡 삭제 (P2-38)
+    paMix.onRoomEmpty(roomId)                                                    //   관객 PA: 바로 쓰기 → 쓰기가 끝나고도 방이 비어 있을 때만 메모리 항목 삭제 (P2-30)
     roomMeta.forget(roomId)
   }
 }
@@ -205,6 +211,8 @@ const handlers: Record<string, Handler> = {
   'request-perform': handleRequestPerform, 'approve-perform': handleApprovePerform,  // requests … 요청 계열 8개
   'demote-performer': handleDemotePerformer,                                    // requests (P2-9 연주자 내리기)
   'backing-control': handleBackingControl, 'backing-ready': handleBackingReady,  // backing (P2-38 합주실 음원)
+  'pa-mix-get': handlePaMixGet, 'pa-mix-set': handlePaMixSet, 'pa-mix-reset': handlePaMixReset,
+  'pa-mix-subscribe': handlePaMixSubscribe, 'pa-mix-unsubscribe': handlePaMixUnsubscribe,  // paMix (P2-30 관객 PA)
 }
 ```
 
@@ -228,6 +236,7 @@ const handlers: Record<string, Handler> = {
 | 키·ssrc 바인딩 | 인스턴스가 다르면 같은 키·ssrc 충돌을 못 본다(위장 방지가 방 전체에서 성립하지 않음) |
 | 메트로놈 상태 | 늦게 들어온 연주자가 다른 인스턴스에서는 재전송을 못 받는다 |
 | 음원 상태·조작 순서(`backings`, P2-38) | `seq`와 "마지막 조작이 이긴다"는 인스턴스 안에서만 성립한다. 다른 인스턴스의 연주자는 곡·재생 계획을 못 받고, HTTP 요청이 다른 인스턴스로 가면 `backing-not-performer`(403)다. 올린 곡은 `room-tracks/<환경>/<bootId>/…`에 두고 **시작할 때 같은 환경의 다른 bootId 객체를 지우므로** 두 대가 같은 `ROOM_TRACKS_ENV`를 쓰면 서로의 곡을 지운다 |
+| 관객 PA 믹스(`paMix`, P2-30) | `epoch`·`rev`·조작 순서·구독자(방송 담당)는 인스턴스 안에서만 성립한다. 방장과 방송 담당이 다른 인스턴스에 붙으면 조절이 방송에 닿지 않고, 두 인스턴스가 같은 `room_pa_mix` 행을 서로 덮어쓴다(쓰기는 주 서버만 — `writeParticipantCounts`와 같은 스위치). 종료 신호 때 쓰기(2초)도 자기 메모리의 방만 본다 |
 | 비밀번호 실패 제한·scrypt 게이트 | 한도가 인스턴스 수만큼 늘어난다 |
 | IP당 연결 수 | 위와 같음 |
 | `current_participants` 쓰기 | 각 인스턴스가 자기 방 크기로 덮어쓴다. 시작할 때 `resetAllParticipantCounts()`가 **다른 인스턴스가 쓴 값까지 0으로** 만든다 |
@@ -235,6 +244,7 @@ const handlers: Record<string, Handler> = {
 
 인스턴스가 1대여도 생기는 한계도 있다.
 
+- **종료 신호(SIGTERM·SIGINT)를 받으면 바뀐 관객 PA 믹스만 한 번 쓰고 끝낸다**(`lib/shutdown.ts`, 상한 2초 + 1초 뒤 강제 종료, P2-30). 이미 DB에 가 있는 쓰기도 기다리고, 로그는 저장된 방 수와 실패한 방 수를 따로 적는다(`saved N of M … K FAILED`). 그 밖의 상태는 아래대로 버린다. fly가 주는 종료 대기 시간(`kill_timeout`)은 `fly.toml`에 적지 않았고 실제 머신 값은 확인하지 않았다.
 - **서버 재시작·배포는 모든 세션을 버린다.** 상태가 전부 메모리라 `main` 배포(fly 자동 배포)마다 접속자 전원이 새 clientId로 다시 들어오고, 연주자는 엔진을 재시작한다. 재개 유예(30초)는 프로세스가 살아 있을 때만 유효하다. 운영 규칙 "합주 중 배포 금지"와 배포 전 확인 경로(`GET /api/ops/activity`, `npm run ops:active`)는 [RELEASE.md](RELEASE.md) 4절(P1-17①).
 - `fly.toml`은 `min_machines_running = 1`만 정하고 **최대 1대를 강제하지 않는다.** `fly scale count 2`를 하면 위 표가 그대로 일어난다. 운영 문서에 "시그널링은 1대 고정"을 적어야 한다(설정 변경이라 [확인]).
 - 256MB·공유 CPU 1개에 scrypt(16MiB × 동시 2)가 같이 돈다. 시그널링과 같은 이벤트 루프는 아니지만(libuv 스레드풀) 메모리는 나눠 쓴다.
@@ -256,6 +266,7 @@ const handlers: Record<string, Handler> = {
 | `ws-identity.test.ts` | 모듈별 신원 불신 테스트(아래 표) 중 빈 것 | S0에서 추가 |
 | `signaling-units.test.ts` | 소켓 없이: `capacity`(자리 계산), `metronome.dropIfHostChanged`, `roomMeta`(캐시·진행 중 조회), `descriptor` | 해당 모듈이 떨어져 나오는 단계에서 추가 |
 | `backing.test.ts`, `backing-ogg.test.ts` | 합주실 음원(P2-38): HTTP 3개의 권한·입력 검사, 조작 순서·거부·준비 상태·늦은 입장·기준 이탈, 올린 곡 삭제와 환경 접두사 / 올리기 검사기를 `fixtures/backing-ogg` 전체로 엔진과 대조 | P2-38 S1에서 추가 |
+| `pa-mix.test.ts`, `migration-017.test.ts`, `shutdown.test.ts` | 관객 PA(P2-30 S1): 권한 없는 조회·조절·구독 거부(값 없음), 방송 담당 한 명만 구독·교체 뒤 같은 epoch·rev·값, epoch·rev·ackOp, 권한 캐시, 저장(방 비움·재시작·늦은 쓰기·종료·테이블 없음·읽기 실패·상한 32), 방송 담당 규칙을 `fixtures/broadcaster-rule`로 앱과 대조 / 017을 PGlite에서 실행(RLS·권한 회수·되돌리기) / 종료 신호 | P2-30 S1에서 추가 |
 | `signaling-architecture.test.ts` | `signaling/*.ts`의 import 간선이 2.1절 계층·허용 목록 안인지 검사(엔진 `tests/architecture/`와 같은 역할, 예외 목록은 고정 상수) | S2에서 추가 |
 
 서버에는 ESLint가 없다. 경계 검사 하나 때문에 린트 도구를 들이지 않고, import 문을 읽는 60줄 남짓의 테스트로 강제한다(D0-3 "규칙은 도구가 강제").
@@ -274,6 +285,7 @@ const handlers: Record<string, Handler> = {
 | nativeSession | 중계 descriptor의 `from`은 서버가 붙임, 안의 `from`/`userId` 버림, 키·ssrc는 JWT 사용자에 묶임, 릴레이 토큰의 `memberId`는 검증된 `userId` | `ws.test.ts` "rejects another user's descriptor…relays server-built fields only", `relay-token.test.ts` "issues a token bound to room, verified userId, and descriptor ssrc" | 있음 |
 | metronome | 방장은 DB로 판정, `from`은 서버가 붙임. 선택 필드 `bars`(P2-29, 1..999)는 있으면 검증해 중계·재전송하고 없으면 옛 모양 그대로 | `ws.test.ts` "relays only the host's valid metronome…", "relays and replays the bar limit (P2-29), keeps the old shape without it, rejects bad values" | 있음 |
 | backing | 조작·준비는 그 방의 인증된 연주자 + 엔진 켬만(관람자·익명·엔진 끈 연주자 `backing-not-performer`, 방 밖 무시). `by`·`refPeerId`·`seq`는 서버가 붙이고 메시지의 `from`·`by`·`refPeerId`·`userId`는 버림. HTTP는 토큰의 `userId`만(본문의 `userId`·`isHost` 무시), 남의 음원분리 기록 거부. 기준 이탈 때 위치는 서버 시각으로만(클라이언트 `startUs` 안 씀) | `backing.test.ts` "rejects everyone who is not an engine-on performer…", "applies operations in arrival order, bumps seq, and stamps identity itself", "rejects spectators, anonymous members and engine-off performers…", "rejects other people’s, expired…records", `signaling-units.test.ts` "estimates the pause position from server time only…" | 있음 |
+| paMix | 조회·조절은 `checkCapability('pa-control')`(지금은 DB 방장, 2초 캐시)을 통과한 로그인 연결만 — 그 밖은 `pa-not-allowed`이고 값을 싣지 않는다. 구독은 서버가 보기에 방송 담당(연주 중 + 엔진 켬 + 연주 중인 방장 아니면 clientId 최소)인 한 명만. 메시지의 `isHost`·`userId`·`from`은 읽지 않고 `by`·`broadcaster`·`epoch`·`rev`는 서버가 붙인다. 권한 없는 구독자에게는 `broadcaster`·`by`를 보내지 않는다 | `pa-mix.test.ts` "rejects get/set/reset from non-host performers, viewers, anonymous viewers and other rooms…", "does not trust isHost / userId sent on join either", "rejects viewers, engine-off performers and non-broadcaster performers with no values", "a former host is refused at once…" | 있음 |
 | chat | `nickname`·`from`·`timestamp`를 서버가 새로 구성. 보내는 사람은 JWT로 검증한 로그인 연결만(익명은 `chat-login-required`, 클라이언트가 보낸 신원 필드 무시) | `ws.test.ts` "rebuilds chat messages and drops non-string payloads", "P2-14c: anonymous viewers cannot chat" | 있음 |
 | viewerRelay | `from` 덮어씀, 방 밖·비연주자 사이 중계 차단 | `ws.test.ts` "does not relay offers between two non-performers" | 있음. **빈 곳**: 클라이언트가 보낸 `from`이 덮어써지는지, 다른 방 대상(`to`) 차단 |
 

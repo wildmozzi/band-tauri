@@ -62,6 +62,17 @@ export function createRoomMeta(deps: WsDeps, insecureDevMode: boolean) {
     return { isHost: client.member.isHost, hostUserId: meta?.hostId ?? null, stale }
   }
 
+  /**
+   * 권한 확인(P2-30, 설계 audience-pa-design 1.4절): "이 연결이 이 방에서 이 일을 할 수 있는가"를 묻는 한 곳.
+   * 지금은 권한이 `pa-control`(관객 PA 조절) 하나이고 DB 방장(`rooms.host_id` = JWT userId)만 통과한다 — checkHost와 같은 규칙이다:
+   * DB 조회가 실패하면 마지막으로 읽은 값으로 판단하고(stale), 읽은 적이 없으면 거부. 클라이언트가 보낸 isHost·userId는 보지 않는다.
+   * 음향 엔지니어 역할이 생기면 이 함수가 `room_roles` 같은 테이블도 본다(호출부는 그대로).
+   */
+  async function checkCapability(client: Client, _capability: Capability, maxAgeMs = ROOM_META_TTL_MS): Promise<{ allowed: boolean; stale: boolean }> {
+    const host = await checkHost(client, maxAgeMs)
+    return { allowed: host.isHost, stale: host.stale }
+  }
+
   async function refreshHost(client: Client): Promise<boolean> {
     return (await checkHost(client)).isHost
   }
@@ -87,7 +98,10 @@ export function createRoomMeta(deps: WsDeps, insecureDevMode: boolean) {
     return roomMetaCache.size
   }
 
-  return { getRoomMeta, getRoomMetaOrNull, checkHost, refreshHost, forget, sweep, cacheSize }
+  return { getRoomMeta, getRoomMetaOrNull, checkHost, checkCapability, refreshHost, forget, sweep, cacheSize }
 }
+
+/** 방 안에서 따로 확인하는 권한의 이름. `pa-control` = 관객 PA(관람 방송 믹스) 조절 */
+export type Capability = 'pa-control'
 
 export type RoomMetaStore = ReturnType<typeof createRoomMeta>

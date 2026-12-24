@@ -879,6 +879,24 @@ interface BackingStats extends BackingPlan { trackId: string; state: 'ready' | '
   - 기준 피어(마지막으로 재생·이동한 사람)의 엔진이 사라지면(퇴장·연주 중단·`native-leave`·새 ssrc) 서버가 어림한 위치로 **일시정지**한다(`by.action = 'ref-lost'`, `by.reason = 'left' | 'engine-restart'`). 어림에는 서버 시각만 쓰고 클라이언트가 준 `startUs`는 쓰지 않는다. WS만 끊긴 유예 중에는 유지한다.
   - 방이 비면 상태와 올린 음원을 지운다. 옛 앱은 이 메시지들을 무시한다(그 연주자만 음원이 안 들림).
 
+- **관객 PA — 관람 방송 전용 믹스**(P2-30, **서버(S1)만 구현됨 — 엔진(E1)·앱 연결(C1)·화면(C2)은 미구현**, 상세 [audience-pa-design.md](audience-pa-design.md) 1~2절, 타입 `server/src/signaling/protocol.ts`의 `PaMixState`): 관람자가 듣는 소리의 연주자별 볼륨·팬·음소거와 전체 볼륨을 방 단위로 서버가 갖고, 방송 담당 앱 한 곳이 엔진에 적용한다. 모두 새 메시지이고 기존 메시지는 바뀌지 않는다.
+  - C→S `pa-mix-get {}` · `pa-mix-set { op, target: { peerId } | 'master', gain?, pan?, muted? }` · `pa-mix-reset { op }` — **권한자만**. `pa-mix-subscribe {}` · `pa-mix-unsubscribe {}` — 방송 담당 앱.
+    - `op`는 그 연결이 붙이는 1 이상의 정수(조작마다 +1). `gain`은 `0..4`(선형, 1 = 0 dB), `pan`은 `−1..1`, `muted`는 불리언. `master`에는 `gain`만. `gain`·`pan`·`muted` 가운데 하나는 있어야 한다. `peerId`는 **지금 그 방에서 연주 중인 연결**의 clientId다(연주하지 않는 방장·관람자·다른 방은 `pa-unknown-channel`).
+  - S→C `pa-mix-state { epoch, rev, canControl, ackOp, master: { gain }, channels: [{ peerId, gain, pan, muted }], broadcaster?, by? }`.
+    - `channels`는 지금 연주 중인 연결 전원(기본값 포함, 서버의 연주자 순서). 값은 서버가 `userId`별로 기억하므로 같은 계정이 다시 연주하면(새 clientId여도) 저장된 값이 돌아온다.
+    - `epoch`는 서버가 그 방의 PA 상태를 메모리에 올릴 때마다 새로 만드는 무작위 문자열, `rev`는 그 안에서 1부터 **값이 바뀔 때마다** +1. 앱은 **`epoch`가 다르면 무조건 적용, 같으면 `rev`가 같거나 크면 적용**한다(연주자 목록·방송 담당만 바뀐 상태와 `get`·다시 구독의 답은 `rev`가 같다). 서버 재시작·방이 비었다 다시 참 → 새 `epoch`, `rev` 1.
+    - `ackOp`는 **받는 그 연결**이 보낸 조작 가운데 서버가 처리한 마지막 `op`(없으면 0, 세션 재개에서는 이어짐). 같은 값을 다시 보내면 `rev`는 그대로이고 보낸 사람만 `ackOp`가 오른 상태를 받는다.
+    - `broadcaster`(지금 구독자의 clientId 또는 `null`)와 `by: { clientId, nickname }`(마지막으로 값을 바꾼 사람)는 `canControl: true`인 사람에게만 싣는다. 권한 없는 구독자가 받는 상태에는 두 열쇠가 없다.
+  - S→C `pa-mix-access { canControl }` — 서버가 그 연결의 권한이 바뀐 것을 알았을 때(입장·세션 재개에서 권한이 있으면 한 번, 그 뒤는 바뀔 때만). `true`이면 현재 `pa-mix-state`가 바로 뒤따른다. 권한 회수는 다음 조작에서 즉시, 가만히 있으면 하트비트(30초)에서 알려진다.
+  - **권한**: `pa-control` 권한은 서버가 DB로 판정한다(지금은 `rooms.host_id` = JWT `userId`, 조작마다 다시 확인 — 캐시 최대 2초, DB 조회 실패 때는 마지막으로 읽은 값). 메시지의 `isHost`·`userId`·`from`은 읽지 않는다. 권한이 없으면 `pa-not-allowed`이고 **값을 싣지 않는다**. 개발 모드(DB 없음)는 `member.isHost`를 쓴다.
+  - **구독**: 서버가 받아들이는 것은 (1) 로그인 (2) 그 방에서 연주 중 (3) 엔진 켬(`native-descriptor`를 보냄) (4) **서버가 보기에 방송 담당** — 연주 중인 방장이 있으면 그 연결, 없으면 연주 중인 연결 가운데 clientId 사전순 최소(앱 `selectBroadcaster`와 같은 규칙, 공용 예시 `fixtures/broadcaster-rule/cases.json`) — 인 연결 **하나**다. 아니면 `pa-subscribe-rejected` + `reason: 'not-performing' | 'engine-off' | 'not-broadcaster'`(값 없음). 앱은 descriptor를 보낸 **뒤에** 구독하고, 거부되면 연주자 목록이 바뀌었을 때 다시 구독한다. 구독은 여러 번 보내도 된다(현재 상태를 다시 받는다).
+    - 구독자가 방송 담당 자격을 잃으면(퇴장·연주 중단·내려짐·`native-leave`·유예 만료·중복 연결 대체·방 이동·더 앞선 연주자 등장) 서버가 구독을 풀고 권한자에게 `broadcaster: null`을 보낸다. 다음 방송 담당이 구독하면 같은 `epoch`·`rev`·값을 받는다. 구독자가 없는 동안(옛 앱이 방송 중) 권한자는 `broadcaster: null`을 본다.
+    - 세션 재개: 유예 동안 구독은 유지된다. 앱은 재개 뒤 다시 구독해 그 사이 값을 따라잡는다(권한자는 서버가 `pa-mix-access` + 상태를 다시 보낸다).
+  - 실패: `error { code: 'pa-not-allowed' | 'pa-subscribe-rejected' | 'pa-invalid' | 'pa-unknown-channel' | 'pa-rate-limited', reason? }`. 값을 바꾸지 않는다.
+  - 속도 제한: **권한이 확인된 연결**의 `pa-mix-set`은 연결당 **초당 40개(순간 60)** 전용 버킷을 쓴다(`pa-rate-limited`, 알림은 100 ms에 한 번 — 앱은 200 ms 뒤 마지막 값을 다시 보낸다). 이때 **일반 메시지 버킷(초당 20)은 거치지 않는다** — 페이더를 끄는 동안(채널당 초당 20개) 일반 제한에 걸리지 않게(설계 2.2절의 "일반 버킷에 더해"와 다른 점, S1에서 정함). 권한 없는 연결의 `pa-mix-set`(어차피 `pa-not-allowed`)과 나머지 `pa-mix-*`는 일반 버킷이다.
+  - 저장: 값이 바뀌면 마지막 조작 2초 뒤(조작이 이어져도 첫 변경 뒤 10초 안에) DB(`room_pa_mix`, 마이그레이션 017 — service_role만)에 쓰고, 방이 비거나 서버가 종료 신호를 받을 때도 쓴다. 쓰기가 실패하면 값을 메모리에 남기고 30초 뒤 다시 쓴다(빈 방은 5번까지 시도한 뒤 버린다). 테이블이 없으면 저장만 꺼지고 메모리로 동작한다. 저장 값을 읽지 못한 동안에는 쓰지 않는다(저장된 믹스를 기본값으로 덮지 않게).
+  - 옛 앱은 이 메시지들을 모르고(무시), 옛 서버는 `pa-mix-*`를 무시한다(답 없음).
+
 ## 6. 프론트 흐름
 
 - 연주 시작(앱): `engine_start` → descriptor를 `native-descriptor`로 브로드캐스트. 새 연주자가 들어오거나 `native-descriptor`를 받으면 `engine_add_peer`, 아직 내 descriptor를 그 피어에게 안 보냈으면 `to`로 보낸다(양방향 동시 펀칭).

@@ -25,7 +25,7 @@ const SERVICES_DIR = join(SRC_DIR, 'services')
 const LAYERS: Record<string, number> = {
   protocol: 0, types: 0, rateLimit: 0, descriptor: 0, roomDeps: 0, supabaseDeps: 0, ctx: 0,
   registry: 1, roomMeta: 1,
-  capacity: 2, password: 2, performers: 2, metronome: 2, requests: 2, nativeSession: 2, chat: 2, viewerRelay: 2, backing: 2,
+  capacity: 2, password: 2, performers: 2, metronome: 2, requests: 2, nativeSession: 2, chat: 2, viewerRelay: 2, backing: 2, paMix: 2,
   membership: 3, resume: 3, auth: 3,
   dispatch: 4, connection: 4,
   index: 5,
@@ -33,7 +33,8 @@ const LAYERS: Record<string, number> = {
 
 /**
  * 같은 계층 안에서 허용하는 간선 — 계층 안의 순서를 정하는 설계 규칙(2.1절)이다.
- * 계층 2(1.2절): 재전송·ssrc 변경 정지, 승인 기록·악기 변경, 연주 중단 시 ssrc 삭제, 음원 상태 재전송·기준 엔진 이탈(P2-38).
+ * 계층 2(1.2절): 재전송·ssrc 변경 정지, 승인 기록·악기 변경, 연주 중단 시 ssrc 삭제, 음원 상태 재전송·기준 엔진 이탈(P2-38),
+ * 엔진이 내려가면 관객 PA 구독 해제(P2-30).
  * 계층 3(S4-1, 순서 membership < resume < auth): 유예 만료 퇴장·재개 room-state(resume → membership), auth 메시지의 재개(auth → resume).
  * 역방향(membership → resume, resume → auth)은 순환이라 금지 — membership의 중복 연결 정리는 svc.resume.drop 구조 타입으로 부른다(2.2절).
  * 계층 4(2.3절): 연결 수명이 순차 체인 안에서 디스패치를 부른다(connection → dispatch). 역방향은 순환이라 금지.
@@ -41,6 +42,7 @@ const LAYERS: Record<string, number> = {
 const SAME_LAYER_ALLOWED = new Set([
   'nativeSession->metronome',
   'nativeSession->backing',
+  'nativeSession->paMix',
   'requests->performers',
   'performers->nativeSession',
   'resume->membership',

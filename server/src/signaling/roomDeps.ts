@@ -1,5 +1,42 @@
+import { StoreUnavailableError } from '../repositories/errors'
+import type { PaMixRepository } from '../repositories/paMixRepository'
 import type { RoomRepository } from '../repositories/roomRepository'
 import type { WsDeps } from './types'
+
+/**
+ * room_pa_mix 접근 (P2-30, 설계 audience-pa-design 1.2·1.3절). "테이블 없음"(017 전 — 42P01·PGRST205)은 여기서 값으로 바꾼다:
+ * 시그널링은 그 프로세스의 저장만 끄고 메모리로 돈다. 그 밖의 오류는 일시 오류라 그대로 던진다(시그널링이 다시 시도한다).
+ * write=false(주 서버가 아님 — 위 writeParticipantCounts와 같은 스위치)면 읽기만 한다: savePaMix를 내놓지 않는다.
+ * 저장소가 없으면(Supabase 미설정) 둘 다 내놓지 않는다 → PA는 메모리로만 돈다.
+ */
+export function paMixDeps(
+  repo: PaMixRepository | null,
+  { write = true }: { write?: boolean } = {},
+): Pick<WsDeps, 'fetchPaMix' | 'savePaMix'> {
+  if (!repo) return {}
+  const noTable = (err: unknown) => err instanceof StoreUnavailableError
+  return {
+    fetchPaMix: async (roomId) => {
+      try {
+        return { status: 'ok', mix: await repo.find(roomId) }
+      } catch (err) {
+        if (noTable(err)) return { status: 'no-table' }
+        throw err
+      }
+    },
+    ...(write ? {
+      savePaMix: async (roomId, mix, userId) => {
+        try {
+          await repo.upsert(roomId, mix, userId)
+          return 'ok'
+        } catch (err) {
+          if (noTable(err)) return 'no-table'
+          throw err
+        }
+      },
+    } : {}),
+  }
+}
 
 /**
  * rooms 테이블 접근 (repository). 방 조회 오류는 로그 후 다시 던진다: "방 없음(null)"으로 삼키면

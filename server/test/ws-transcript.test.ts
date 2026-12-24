@@ -7,7 +7,7 @@
  *
  * - 단계 동기화: 각 단계는 보낸 쪽 → 나머지 전원 순으로 표식 메시지(wsSettle.ts)의 응답을 기다린다(sleep 없음).
  *   기록은 단계별·클라이언트별이라 클라이언트 사이 도착 순서에 기대지 않는다.
- * - 정규화: clientId → c1·c2…(연결 순서), timestamp·serverNow·expiresAt → <t>, 릴레이 token·bindKey → <token>
+ * - 정규화: clientId → c1·c2…(연결 순서), timestamp·serverNow·expiresAt → <t>, 릴레이 token·bindKey → <token>, 관객 PA epoch → <epoch>
  *   (값은 relay-token.test.ts가 따로 검증). 나머지는 그대로.
  * - 기준 파일 갱신: `UPDATE_WS_TRANSCRIPT=1 npm test`. 기준 파일을 고치는 PR은 메시지 계약 변경이므로
  *   docs/overhaul/native-engine-design.md 5절도 같은 PR에서 고친다.
@@ -101,6 +101,8 @@ function normalizer(ids: string[]) {
     }
     if (TIME_KEYS.has(key) && typeof v === 'number') return '<t>'
     if (TOKEN_KEYS.has(key) && typeof v === 'string') return '<token>'
+    // 관객 PA(P2-30)의 epoch는 상태를 메모리에 올릴 때마다 새로 만드는 무작위 문자열이다
+    if (key === 'epoch' && typeof v === 'string') return '<epoch>'
     if (typeof v === 'string') {
       const i = ids.indexOf(v)
       if (i >= 0) return `c${i + 1}`

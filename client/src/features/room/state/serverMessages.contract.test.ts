@@ -48,6 +48,14 @@ function walk(dir: string, out: string[] = []): string[] {
   return out
 }
 
+/**
+ * 서버가 먼저 나간 것(앱 수신 처리는 뒤 단계). 관객 PA(P2-30)는 서버(S1)가 먼저이고 앱 연결은 C1이다
+ * (docs/overhaul/audience-pa-design.md 9절) — 그 사이 서버는 이 메시지들을 옛 앱에게도 보내고(방장에게 `pa-mix-*`),
+ * 앱은 모르는 type을 무시한다. **C1이 수신 처리를 넣으면 아래 목록에서 지운다**: 다루기 시작했는데 목록에 남아 있으면 시험이 실패한다.
+ */
+const PENDING_TYPES = ['pa-mix-state', 'pa-mix-access']
+const PENDING_ERROR_CODES = ['pa-not-allowed', 'pa-subscribe-rejected', 'pa-invalid', 'pa-unknown-channel', 'pa-rate-limited']
+
 const clientSources = () => walk(join(ROOT, 'client', 'src')).map((p) => readFileSync(p, 'utf8'))
 
 describe('서버 → 클라이언트 메시지 계약', () => {
@@ -56,14 +64,14 @@ describe('서버 → 클라이언트 메시지 계약', () => {
     expect(types.length).toBeGreaterThanOrEqual(25)
     const srcs = clientSources()
     const handled = (t: string) => srcs.some((s) => new RegExp(`(case |=== |!== )'${t}'`).test(s))
-    expect(types.filter((t) => !handled(t))).toEqual([])
+    expect(types.filter((t) => !handled(t)).sort()).toEqual([...PENDING_TYPES].sort())
   })
 
   it('서버 에러 code를 모두 클라이언트가 안다', () => {
     const codes = serverErrorCodes()
     expect(codes.length).toBeGreaterThanOrEqual(15)
     const srcs = clientSources()
-    expect(codes.filter((c) => !srcs.some((s) => s.includes(`'${c}'`)))).toEqual([])
+    expect(codes.filter((c) => !srcs.some((s) => s.includes(`'${c}'`))).sort()).toEqual([...PENDING_ERROR_CODES].sort())
   })
 
   it('서버 메시지 reducer의 case는 모두 서버 유니언에 있다', () => {
