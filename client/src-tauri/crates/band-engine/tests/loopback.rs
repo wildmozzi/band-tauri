@@ -1347,17 +1347,27 @@ fn audience_pa_mix_is_independent_of_personal_mix() {
     };
     let near = |x: f32, want: f32| (x / want - 1.0).abs() < 0.15;
 
-    // 기본값: 방송 = 내 귀 = A의 사인(0 dB)
-    let (tap0, dev0) = settle("기본값", &|t, d| t > 0.25 && d > 0.25);
-    assert!(near(tap0, dev0), "기본값에서는 방송과 개인 믹스가 같다: {tap0} vs {dev0}");
+    // 기본값: 방송 = 내 귀 = A의 사인(0 dB). 기준값(tap0)은 아래 모든 비율의 분모라 정상 상태에서 잡아야 한다 —
+    // 탭은 방금 구독해서 첫 50ms 창이 A 소리가 막 들어오는 순간(은닉→실제 소리 크로스페이드)에 걸릴 수 있다.
+    // 예전 조건(> 0.25)은 그 창(0.317, 정상 0.354의 90%)을 기준으로 받아들여 뒤 비교가 ±15%를 넘었다(1/15 실패).
+    // 그래서 두 창 모두 사인 RMS(진폭/√2)의 ±3% 안일 때까지 기다린다.
+    let sine_rms = SINE_AMP / 2f32.sqrt();
+    let steady = |x: f32| (x / sine_rms - 1.0).abs() < 0.03;
+    let (tap0, dev0) = settle("기본값", &|t, d| steady(t) && steady(d));
     assert!(!b.stats().pa_monitor);
 
-    // ① 개인 믹서로 A를 음소거: 내 귀는 무음, 방송은 그대로
+    // ① 개인 믹서로 A를 음소거: 내 귀는 무음, 방송은 그대로(같은 창에서 함께 확인 — 한 창만 은닉에 걸려도 다시 잰다)
     b.set_peer_gain("alice", 1.0, true, None).unwrap();
-    let (t, _) = settle("개인 음소거", &|_, d| d < 1e-3);
-    assert!(near(t, tap0), "개인 음소거가 방송을 바꿨다: {t} vs {tap0}");
-    let pa_level = b.stats().pa_level;
-    assert!(near(pa_level, tap0), "paLevel {pa_level} = 방송 믹스 레벨 {tap0}");
+    settle("개인 음소거", &|t, d| d < 1e-3 && near(t, tap0));
+    // paLevel은 콜백 한 번(128프레임)의 RMS라 한 번 읽으면 은닉 콜백에 걸릴 수 있다 — 맞을 때까지 기다린다.
+    let mut pa_level = 0.0;
+    assert!(
+        wait_until(HANG, || {
+            pa_level = b.stats().pa_level;
+            near(pa_level, tap0)
+        }),
+        "paLevel {pa_level} = 방송 믹스 레벨 {tap0}"
+    );
     assert!(b.stats().output_level < 1e-3);
 
     // ② PA 게인 0.5 → 방송 절반, 전체 음량 0.5 → 다시 절반. 내 귀는 계속 무음(개인 음소거 그대로)

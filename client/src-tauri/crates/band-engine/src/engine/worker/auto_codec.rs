@@ -7,6 +7,7 @@
 //! 정책 자체는 `relay_codec.rs`다. 피어마다 전용 인코더라 전환 순간 예열과 예상 손실(%)이 피어별이다.
 //! 바뀌는 이유: 전환 정책 연동. 모르는 것: 설정 코덱 인코더, 소켓, 캡처.
 
+use crate::error::Code;
 use std::time::{Duration, Instant};
 
 use band_dsp::codec::Encoder;
@@ -69,7 +70,8 @@ const AUTO_SLOTS: usize = MAX_PEERS + 1;
 
 /// 새 인코더 + 페이로드 버퍼.
 fn spare(ich: usize, bitrate: u32) -> Result<Spare, String> {
-    Ok((Encoder::new(CodecKind::Opus, ich, bitrate)?, vec![0u8; MAX_PAYLOAD_BYTES]))
+    let enc = Encoder::new(CodecKind::Opus, ich, bitrate).map_err(|e| Code::EngineInternal.err(format!("자동 코덱 Opus 인코더 생성 실패: {e}")))?;
+    Ok((enc, vec![0u8; MAX_PAYLOAD_BYTES]))
 }
 
 /// 네트워크가 있고 설정 코덱이 PCM16일 때만 있다(`SendPath.auto: Option<AutoCodec>`).
@@ -158,7 +160,9 @@ impl AutoCodec {
                         None => match spare(ich, bitrate) {
                             Ok(s) => s,
                             Err(e) => {
-                                log::warn!("{}: 자동 전환용 Opus 인코더 생성 실패: {e}", peer.id());
+                                // `e`가 이미 "자동 코덱 Opus 인코더 생성 실패: …"다(IPC로 나가지 않으니 코드 접두사는 뗀다)
+                                let msg = Code::of(&e).map_or(e.as_str(), |c| &e[c.as_str().len() + 2..]);
+                                log::warn!("{}: {msg}", peer.id());
                                 continue;
                             }
                         },
