@@ -7,7 +7,7 @@ export function GenreFilter({ value, onChange }: { value: string; onChange: (fil
   return (
     <ScrollRow className={styles.filters} current={value} role="group" aria-label="장르">
       {ROOM_FILTERS.map((filter) => (
-        <UiButton key={filter.id} touch size="sm" variant="ghost" pressed={value === filter.id} onClick={() => onChange(filter.id)}>
+        <UiButton key={filter.id} touch size="sm" variant="ghost" className={styles.filter} pressed={value === filter.id} onClick={() => onChange(filter.id)}>
           {filter.label}
         </UiButton>
       ))}
