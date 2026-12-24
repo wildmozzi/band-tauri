@@ -298,6 +298,9 @@ impl EngineManager {
                     s.monitor_before_test = Some(self.controls.monitor_enabled.load(Ordering::Relaxed));
                 }
                 self.controls.monitor_enabled.store(true, Ordering::Relaxed);
+                // 테스트 모드는 내 입력을 듣는 화면이다: "관객 소리 듣기"가 켜진 채 남아 있었으면 끈다(P2-30 — 켜져 있으면 개인
+                // 믹스 대신 PA 믹스가 나가 테스트 모드의 모니터·메트로놈 확인이 어긋난다). 상태는 `engine_stats.paMonitor`로 보인다.
+                self.controls.pa_monitor.store(false, Ordering::Relaxed);
             }
             (s.generation, old_session, old)
         };
@@ -673,8 +676,12 @@ mod tests {
         assert_eq!(c.pa_local_lr_gains(), (0.0, 0.0), "내 입력 PA 음소거");
         assert_eq!(Code::of(&m.set_pa_gain(Some("alice"), 1.0, false, None).unwrap_err()), Some(Code::EngineNotRunning));
 
+        // 테스트 모드는 듣는 중을 끈다(켜진 채 남으면 모니터를 꺼 둔 내 입력이 PA 믹스로 스피커에 나간다)
         m.start_monitor_only(cfg()).unwrap();
         assert_eq!(Code::of(&m.set_pa_gain(Some("alice"), 1.0, false, None).unwrap_err()), Some(Code::EngineNoNetwork));
+        assert!(!m.stats().pa_monitor && !c.pa_monitor.load(Ordering::Relaxed), "테스트 모드 시작이 듣는 중을 끄지 않았다");
+        assert_eq!(c.pa_master.load(), 4.0, "나머지 PA 값은 그대로");
+        m.set_pa_monitor(true);
         assert!(m.stats().pa_monitor);
         m.reset_pa();
         m.stop_monitor_only();

@@ -87,6 +87,75 @@ fn read_left(path: &Path) -> Vec<f32> {
     s.iter().step_by(2).map(|&v| v as f32 / 8_388_607.0).collect()
 }
 
+/// 24비트 스테레오 WAV의 (L, R) 프레임.
+fn read_stereo(path: &Path) -> Vec<[f32; 2]> {
+    let mut r = hound::WavReader::open(path).unwrap();
+    assert_eq!((r.spec().channels, r.spec().bits_per_sample), (2, 24));
+    let s: Vec<f32> = r.samples::<i32>().map(|v| v.unwrap() as f32 / 8_388_607.0).collect();
+    s.as_chunks::<2>().0.to_vec()
+}
+
+/// P2-30(관객 PA) — 워커 배선: 워커가 소스 슬롯에 쓰는 게인 세 벌(장치 버스 / 녹음 믹스 / 관객 PA)이 제자리에 간다.
+/// 실제 엔진 둘(A 사인 → B, B도 사인 입력)에서 개인 믹서와 PA를 서로 다른 값으로 두고 B에서 믹스 트랙을 녹음한다.
+/// - 믹스 트랙 = soft clip(내 입력 × 1 + 피어 × **개인** 게인·팬) — 같은 녹음의 내 트랙·피어 트랙으로 샘플마다 다시 계산해 비교.
+///   모니터는 꺼 두었고(버스 0) PA는 피어 음소거·내 입력 왼쪽 끝 0.3이라, 인자가 한 칸이라도 바뀌면 값이 달라진다.
+/// - 믹스 탭(방송) = 내 입력 × **PA** 값만: 오른쪽은 무음(왼쪽 끝 팬), 왼쪽은 0.3·√2 배 — 개인 게인도 녹음 믹스 게인(1)도 아니다.
+#[test]
+fn worker_feeds_personal_gains_to_mix_track_and_pa_gains_to_tap() {
+    let _g = RT_LOCK.lock();
+    let controls = Arc::new(MixControls::default());
+    controls.set_pa_local(0.3, false, -1.0);
+    let a = Engine::start(config(256, 5.0), Arc::new(sine_backend()), Arc::new(MixControls::default()), Some(("alice".into(), test_net()))).unwrap();
+    let mut b = Engine::start(config(256, 5.0), Arc::new(sine_backend()), controls.clone(), Some(("bob".into(), test_net()))).unwrap();
+    a.add_peer("bob".into(), &with_candidate(b.descriptor().unwrap(), local_addr(&b))).unwrap();
+    b.add_peer("alice".into(), &with_candidate(a.descriptor().unwrap(), local_addr(&a))).unwrap();
+    assert!(wait_connected(&a) && wait_connected(&b), "연결 실패");
+    // 개인 믹서: 피어 0.5·오른쪽으로 절반(L·R이 다르다). PA: 피어 음소거.
+    b.set_peer_gain("alice", 0.5, false, Some(0.5)).unwrap();
+    b.set_pa_gain("alice", 1.0, true, None).unwrap();
+    // 팬 법칙(cos/sin · √2)으로 따로 계산한 개인 게인
+    let th = (0.5f32 + 1.0) * std::f32::consts::FRAC_PI_4;
+    let (gl, gr) = (0.5 * th.cos() * 2f32.sqrt(), 0.5 * th.sin() * 2f32.sqrt());
+    assert!(gl > 0.1 && gr > gl + 0.1, "개인 게인 L {gl} R {gr}");
+    std::thread::sleep(Duration::from_millis(500));
+
+    let tap: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::new()));
+    let t = tap.clone();
+    b.subscribe_mix(Box::new(move |bytes| t.lock().extend(bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b))))).unwrap();
+    let dir = tmp("pa-wiring");
+    b.record_start(RecordOptions { include_mix: true, ..Default::default() }, &dir).unwrap();
+    std::thread::sleep(Duration::from_millis(1200));
+    let sum = b.recorder().lock().stop().unwrap();
+    let tap = std::mem::take(&mut *tap.lock());
+    drop(a);
+    drop(b);
+    assert!(sum.error.is_none() && sum.dropped_frames == 0, "{sum:?}");
+
+    let folder = PathBuf::from(&sum.folder);
+    let file = |k: TrackKind| folder.join(&sum.tracks.iter().find(|t| t.kind == k).unwrap().file);
+    let (me, peer, mix) = (read_stereo(&file(TrackKind::Local)), read_stereo(&file(TrackKind::Peer)), read_stereo(&file(TrackKind::Mix)));
+    assert!(me.len() > 40_000 && me.len() == peer.len() && me.len() == mix.len());
+    let rms = |v: &[[f32; 2]], ch: usize| (v.iter().map(|f| f[ch] * f[ch]).sum::<f32>() / v.len() as f32).sqrt();
+    assert!(rms(&me, 0) > 0.3 && rms(&peer, 0) > 0.3, "두 소스 모두 소리가 있어야 한다: {} {}", rms(&me, 0), rms(&peer, 0));
+    let mut worst = 0f32;
+    for ((m, p), x) in me.iter().zip(&peer).zip(&mix) {
+        let want = [band_dsp::mixer::soft_clip(m[0] + p[0] * gl), band_dsp::mixer::soft_clip(m[1] + p[1] * gr)];
+        worst = worst.max((x[0] - want[0]).abs()).max((x[1] - want[1]).abs());
+    }
+    println!("워커 배선: 믹스 트랙 − (내 입력 + 피어 × 개인 게인) 최대 차이 {worst:.2e}, 믹스 rms L {:.4} R {:.4}", rms(&mix, 0), rms(&mix, 1));
+    assert!(worst < 1e-5, "믹스 트랙이 개인 믹스가 아니다: 최대 차이 {worst}");
+    assert!((rms(&mix, 1) - rms(&mix, 0)).abs() > 0.01, "개인 팬이 믹스 트랙에 실려야 한다(시험이 공회전)");
+
+    // 방송(탭): 내 입력 × PA(0.3, 왼쪽 끝) 뿐 — 피어는 PA 음소거
+    let tap = tap.as_chunks::<2>().0;
+    assert!(tap.len() > 20_000, "탭 {}프레임", tap.len());
+    let (tl, tr) = (rms(tap, 0), rms(tap, 1));
+    let want = rms(&me, 0) * 0.3 * 2f32.sqrt();
+    println!("워커 배선: 탭 rms L {tl:.4}(기대 {want:.4}) R {tr:.6}");
+    assert!((tl / want - 1.0).abs() < 0.05 && tr < 1e-6, "방송이 PA 값이 아니다: L {tl} (기대 {want}), R {tr}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn records_local_and_peer_tracks_aligned() {
     let _g = RT_LOCK.lock();

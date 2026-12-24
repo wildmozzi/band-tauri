@@ -289,7 +289,7 @@ engine/metronome/sched.rs	struct	MetronomeCtl
 engine/metronome/sched.rs	struct	MetronomeRt
 engine/metronome/sched.rs	struct	OutClock
 engine/mod.rs	method	add_peer
-engine/mod.rs	method	add_peer_with_entry
+engine/mod.rs	method	add_peer_with_pa
 engine/mod.rs	method	backing
 engine/mod.rs	method	config
 engine/mod.rs	method	controls

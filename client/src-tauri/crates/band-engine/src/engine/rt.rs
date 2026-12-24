@@ -1003,6 +1003,9 @@ mod tests {
         let (local, peer) = signals(600);
         let want: Vec<f32> = local.iter().zip(&peer).map(|(l, p)| soft_clip(0.0 + l * 1.0 + p * 1.0)).collect();
         assert_eq!(bits(&tap0), bits(&want));
+        // 기본 상태의 장치 출력도 PA 전과 같은 식: (개인 버스 + 음원 0 + 클릭 0) × 마스터 → soft clip. 모니터가 꺼져 있어 피어뿐이다.
+        let want_dev: Vec<f32> = peer.iter().map(|p| soft_clip((0.0 + p * 1.0 + 0.0 + 0.0) * 1.0)).collect();
+        assert_eq!(bits(&dev0), bits(&want_dev), "듣는 중이 꺼져 있으면 장치 출력은 관객 PA 전과 비트 단위로 같다");
         assert!(local.iter().zip(&peer).any(|(l, p)| (l + p).abs() > 0.9), "시험 신호가 soft clip 구간을 지나야 한다");
         let rms = (want.iter().map(|x| x * x).sum::<f32>() / want.len() as f32).sqrt();
         assert!((pa_level0 - rms).abs() < 1e-3, "paLevel {pa_level0} = soft clip 뒤 PA 버스 RMS {rms}");
