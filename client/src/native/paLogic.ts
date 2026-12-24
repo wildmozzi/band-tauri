@@ -6,6 +6,9 @@
  *   표시만 바뀐 상태와 `get`·다시 구독의 답이다 — 버리면 새로 들어온 연주자의 저장된 값이 방송에 들어가지 않는다.
  * - 내 조작의 메아리: 채널마다 서버가 아직 반영하지 않은 내 조작(`pending`)이 있으면 그 채널은 서버 값으로 덮지 않는다(화면도 엔진도).
  *   `ackOp`가 그 조작 번호에 닿으면 기록을 지우고 서버 값을 따른다. 다른 `epoch`의 상태는 확인 안 된 채널이 있어도 이긴다.
+ * - 조작 번호는 **보내는 순간** 붙인다(`markPaSent`). 서버의 `ackOp`는 연결 단위 최댓값이라, 50 ms 자리를 기다리는 조작에 번호를 먼저
+ *   붙이면 다른 채널의 뒤 번호가 먼저 확인될 때 보내지도 않은 조작이 "확인됨"으로 지워진다. 아직 보내지 않은 조작(`op: null`)은
+ *   어떤 `ackOp`로도 지워지지 않는다.
  * - 새 연결(재개가 아닌 welcome)에서는 조작 번호를 1로 돌리고 기록을 비운다 — 서버의 `ackOp`가 연결마다 0부터다.
  * - 구독: descriptor를 보낸 연결에서, 방송 중일 때만. 거부는 권한 거부가 아니다(탭을 닫지 않는다).
  */
@@ -23,7 +26,7 @@ export const PA_ACK_TIMEOUT_MS = 2000
 export const PA_SEND_INTERVAL_MS = 50
 /** `pa-rate-limited` 뒤 마지막 값을 다시 보내기까지 */
 export const PA_RATE_RETRY_MS = 200
-/** `pa-subscribe-rejected`(`not-broadcaster`) 뒤 한 번 다시 구독하기까지 */
+/** `pa-subscribe-rejected`(`not-broadcaster`) 뒤 한 번 다시 구독하기까지(또 거부되면 타이머로는 다시 하지 않는다) */
 export const PA_RESUBSCRIBE_MS = 5000
 
 export const PA_UNDELIVERED_NOTICE = '관객 PA 변경이 전달되지 않았습니다.'
@@ -41,7 +44,8 @@ export interface PaStateMsg {
 
 /** 서버가 아직 반영하지 않은 내 조작 하나(채널 또는 전체 음량). `value`는 그 조작 뒤의 값 전체 */
 export interface PaPending {
-  op: number
+  /** 서버에 보낸 조작 번호. null이면 지금 값을 아직 보내지 않았다(50 ms 자리 대기·속도 제한 뒤 다시 보낼 것) — 어떤 `ackOp`로도 지워지지 않는다 */
+  op: number | null
   value: PaChannel
 }
 
@@ -90,7 +94,7 @@ export function applyPaState(st: PaState, msg: PaStateMsg): PaState {
   if (prev && prev.epoch === msg.epoch && msg.rev < prev.rev) return st
   let pending: Record<string, PaPending> = {}
   if (prev?.epoch === msg.epoch && msg.canControl) {
-    for (const [key, p] of Object.entries(st.pending)) if (msg.ackOp < p.op) pending[key] = p
+    for (const [key, p] of Object.entries(st.pending)) if (p.op === null || msg.ackOp < p.op) pending[key] = p
     if (Object.keys(pending).length === Object.keys(st.pending).length) pending = st.pending
   }
   return { ...st, server: msg, canControl: msg.canControl, pending }
@@ -117,14 +121,34 @@ export function paMasterOf(st: PaState): number {
   return st.pending[PA_MASTER]?.value.gain ?? st.server?.master ?? 1
 }
 
-/** 조작 하나를 내 값으로 올린다(서버 전송은 부른 쪽). 권한이 없거나 그 채널이 없으면 null */
-export function localPaSet(st: PaState, target: string, patch: Partial<PaChannel>): { state: PaState; op: number; value: PaChannel } | null {
+/** 조작 하나를 내 값으로 올린다 — 아직 보내지 않은 것으로(번호는 보낼 때 `markPaSent`). 권한이 없거나 그 채널이 없으면 null */
+export function localPaSet(st: PaState, target: string, patch: Partial<PaChannel>): { state: PaState; value: PaChannel } | null {
   if (!st.canControl || !st.server) return null
   const cur = target === PA_MASTER ? { ...PA_DEFAULT_CHANNEL, gain: paMasterOf(st) } : paChannelOf(st, target)
   if (!cur) return null
-  const op = st.op + 1
   const value = { ...cur, ...patch }
-  return { state: { ...st, op, pending: { ...st.pending, [target]: { op, value } } }, op, value }
+  return { state: { ...st, pending: { ...st.pending, [target]: { op: null, value } } }, value }
+}
+
+/** 그 채널의 지금 값을 보내는 순간: 다음 조작 번호를 붙인다(전송 순서 = 번호 순서). 확인 안 된 조작이 없으면 null */
+export function markPaSent(st: PaState, key: string): { state: PaState; op: number } | null {
+  const p = st.pending[key]
+  if (!p) return null
+  const op = st.op + 1
+  return { state: { ...st, op, pending: { ...st.pending, [key]: { ...p, op } } }, op }
+}
+
+/** 보낸 조작을 서버가 버렸을 수 있다(`pa-rate-limited`): 확인 안 된 조작을 모두 "아직 보내지 않음"으로 돌려 뒤 번호의 확인에 지워지지 않게 한다 */
+export function unsendPaPending(st: PaState): PaState {
+  const entries = Object.entries(st.pending)
+  if (entries.every(([, p]) => p.op === null)) return st
+  return { ...st, pending: Object.fromEntries(entries.map(([key, p]) => [key, { ...p, op: null }])) }
+}
+
+/** 보낸 조작이 거부됐다(`pa-invalid`·`pa-unknown-channel` — 어느 것인지 서버가 알려 주지 않는다): 보낸 뒤 확인 안 된 것만 버린다. 아직 보내지 않은 값은 둔다 */
+export function dropPaSent(st: PaState): PaState {
+  const kept = Object.entries(st.pending).filter(([, p]) => p.op === null)
+  return kept.length === Object.keys(st.pending).length ? st : { ...st, pending: Object.fromEntries(kept) }
 }
 
 /** 초기화(전원 0 dB·가운데·음소거 해제, 전체 0 dB): 모든 채널과 전체 음량을 같은 조작 번호의 기본값으로 올린다 */
@@ -153,7 +177,8 @@ export function paViewOf(st: PaState, listening: boolean, notice: string | null)
   const channels: Record<string, PaChannel> = {}
   for (const peerId of Object.keys(s.channels)) channels[peerId] = st.pending[peerId]?.value ?? s.channels[peerId]
   const lastOp: Record<string, number> = {}
-  for (const [key, p] of Object.entries(st.pending)) lastOp[key] = p.op
+  // 아직 보내지 않은 조작은 0(확인 안 된 채널이라는 표시는 열쇠가 있는 것으로 충분하다)
+  for (const [key, p] of Object.entries(st.pending)) lastOp[key] = p.op ?? 0
   return { epoch: s.epoch, rev: s.rev, canControl: true, master: paMasterOf(st), channels, broadcaster: s.broadcaster, listening, lastOp, notice }
 }
 

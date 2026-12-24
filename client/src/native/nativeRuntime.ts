@@ -46,5 +46,9 @@ export function createMixBridge(
 
 /** 관객 PA 세션(P2-30) */
 export function createPaSession(host: PaHost): PaSession {
-  return new PaSession({ setPaGain: engineSetPaGain, setPaMaster: engineSetPaMaster, setPaMonitor: engineSetPaMonitor, resetPa: engineResetPa, stats: engineStats }, host)
+  const pa = new PaSession({ setPaGain: engineSetPaGain, setPaMaster: engineSetPaMaster, setPaMonitor: engineSetPaMonitor, resetPa: engineResetPa, stats: engineStats }, host)
+  // 보통은 방에 들어가기 전에 만들어진다. 이미 방 안이면(엔진 런타임을 늦게 불러왔다) 서버가 먼저 보낸 권한·상태를 놓쳤다 — 한 번 묻는다
+  // (권한이 없으면 `pa-not-allowed`가 오고 세션은 아무것도 하지 않는다)
+  if (host.isOpen()) host.send({ type: 'pa-mix-get' })
+  return pa
 }

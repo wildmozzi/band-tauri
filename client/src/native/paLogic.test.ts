@@ -11,8 +11,10 @@ import {
   applyPaAccess,
   applyPaState,
   dropPaPending,
+  dropPaSent,
   localPaReset,
   localPaSet,
+  markPaSent,
   paChannelOf,
   paEngineDiff,
   paMasterOf,
@@ -20,6 +22,7 @@ import {
   paViewOf,
   parsePaState,
   resetPaOps,
+  unsendPaPending,
   type PaState,
   type PaStateMsg,
   type PaSubFacts,
@@ -86,13 +89,14 @@ describe('epoch·rev', () => {
 describe('내 조작의 메아리(op·ackOp)', () => {
   it('음소거 켬 → 끔을 연달아 보낸 뒤 첫 조작의 상태(ackOp 1)가 와도 "끔"을 유지한다', () => {
     let st = withState()
-    const on = localPaSet(st, 'B', { muted: true })!
+    const on = markPaSent(localPaSet(st, 'B', { muted: true })!.state, 'B')!
     expect(on.op).toBe(1)
-    const off = localPaSet(on.state, 'B', { muted: false })!
+    const off = markPaSent(localPaSet(on.state, 'B', { muted: false })!.state, 'B')!
     expect(off.op).toBe(2)
     st = applyPaState(off.state, msg({ rev: 2, ackOp: 1, channels: { me: ch(), B: ch({ muted: true }) } }))
     expect(paChannelOf(st, 'B')?.muted).toBe(false)
     expect(st.pending.B.op).toBe(2)
+    expect(applyPaState(st, msg({ rev: 3, ackOp: 2 })).pending).toEqual({})
     // ackOp가 따라잡으면 기록을 지우고 서버 값으로 맞춘다
     st = applyPaState(st, msg({ rev: 3, ackOp: 2, channels: { me: ch(), B: ch({ muted: false, gain: 0.9 }) } }))
     expect(st.pending).toEqual({})
@@ -127,13 +131,45 @@ describe('내 조작의 메아리(op·ackOp)', () => {
     expect(localPaReset(withState({ canControl: false }))).toBeNull()
   })
 
-  it('2초 안에 확인이 없으면 그 조작만 서버 값으로 되돌린다 — 그새 더 새 조작이 있으면 두지 않는다', () => {
-    const first = localPaSet(withState(), 'B', { gain: 2 })!
-    const second = localPaSet(first.state, 'B', { gain: 3 })!
-    expect(dropPaPending(second.state, 'B', first.op)).toBe(second.state)
-    const back = dropPaPending(second.state, 'B', second.op)
+  it('2초 안에 확인이 없으면 그 채널만 서버 값으로 되돌린다', () => {
+    const st = localPaSet(localPaSet(withState(), 'B', { gain: 2 })!.state, 'me', { gain: 3 })!.state
+    const back = dropPaPending(st, 'B')
     expect(paChannelOf(back, 'B')?.gain).toBe(1)
+    expect(paChannelOf(back, 'me')?.gain).toBe(3)
     expect(dropPaPending(back, 'B')).toBe(back)
+  })
+
+  it('번호는 보내는 순간 붙는다: 아직 보내지 않은 조작은 다른 채널의 더 높은 ackOp로 지워지지 않는다(리뷰 #350 M1)', () => {
+    // A: 0.5를 보냈고(op 1) 0.4가 50 ms 자리를 기다린다. B: 그 사이 보냈다(op 2)
+    let st = withState({ channels: { A: ch(), B: ch() } })
+    st = markPaSent(localPaSet(st, 'A', { gain: 0.5 })!.state, 'A')!.state
+    st = localPaSet(st, 'A', { gain: 0.4 })!.state
+    expect(st.pending.A.op).toBeNull()
+    st = markPaSent(localPaSet(st, 'B', { gain: 0.5 })!.state, 'B')!.state
+    expect(st.pending.B.op).toBe(2)
+    // B의 메아리(ackOp 2 — 서버의 A는 0.5)
+    st = applyPaState(st, msg({ rev: 3, ackOp: 2, channels: { A: ch({ gain: 0.5 }), B: ch({ gain: 0.5 }) } }))
+    expect(Object.keys(st.pending)).toEqual(['A'])
+    expect(paChannelOf(st, 'A')?.gain).toBe(0.4)
+    // 보낼 때 그다음 번호를 받는다
+    const sent = markPaSent(st, 'A')!
+    expect(sent.op).toBe(3)
+    expect(applyPaState(sent.state, msg({ rev: 4, ackOp: 3, channels: { A: ch({ gain: 0.4 }), B: ch({ gain: 0.5 }) } })).pending).toEqual({})
+    expect(markPaSent(withState(), 'A')).toBeNull()
+  })
+
+  it('속도 제한: 확인 안 된 조작을 모두 "아직 보내지 않음"으로 돌린다 / 거부: 보낸 것만 버리고 보내지 않은 값은 둔다', () => {
+    let st = withState({ channels: { A: ch(), B: ch() } })
+    st = markPaSent(localPaSet(st, 'A', { gain: 0.5 })!.state, 'A')!.state
+    st = localPaSet(st, 'B', { gain: 0.3 })!.state
+    const dropped = dropPaSent(st)
+    expect(Object.keys(dropped.pending)).toEqual(['B'])
+    expect(dropPaSent(dropped)).toBe(dropped)
+    const unsent = unsendPaPending(st)
+    expect(Object.values(unsent.pending).map((p) => p.op)).toEqual([null, null])
+    expect(unsendPaPending(unsent)).toBe(unsent)
+    // 버려진 A(op 1)보다 높은 번호가 확인돼도 A의 값이 남는다
+    expect(paChannelOf(applyPaState(unsent, msg({ rev: 2, ackOp: 5, channels: { A: ch(), B: ch() } })), 'A')?.gain).toBe(0.5)
   })
 
   it('초기화: 모든 채널과 전체 음량이 한 조작 번호의 기본값이 되고, 확인되면 기록이 빈다', () => {
@@ -149,15 +185,15 @@ describe('내 조작의 메아리(op·ackOp)', () => {
 
 describe('연결·epoch가 바뀔 때', () => {
   it('새 연결(재개가 아닌 welcome): op가 1부터이고 기록이 비어 서버 값이 적용된다', () => {
-    let st = localPaSet(withState(), 'B', { gain: 2 })!.state
-    st = localPaSet(st, 'me', { muted: true })!.state
+    let st = markPaSent(localPaSet(withState(), 'B', { gain: 2 })!.state, 'B')!.state
+    st = markPaSent(localPaSet(st, 'me', { muted: true })!.state, 'me')!.state
     expect(st.op).toBe(2)
     st = resetPaOps(st)
     expect(st.pending).toEqual({})
     // 새 연결의 ackOp는 0부터다 — 기록이 남아 있었으면 이 값이 버려졌다
     st = applyPaState(st, msg({ rev: 9, ackOp: 0, channels: { me: ch(), B: ch({ gain: 0.7 }) } }))
     expect(paChannelOf(st, 'B')?.gain).toBe(0.7)
-    expect(localPaSet(st, 'B', { gain: 1.5 })!.op).toBe(1)
+    expect(markPaSent(localPaSet(st, 'B', { gain: 1.5 })!.state, 'B')!.op).toBe(1)
   })
 
   it('비울 것이 없으면 받은 상태 그대로', () => {
@@ -173,8 +209,8 @@ describe('연결·epoch가 바뀔 때', () => {
   })
 
   it('세션 재개(같은 연결 상태 — ackOp가 이어진다)에서는 기록이 남고, 확인된 채널의 기록만 지워진다', () => {
-    let st = localPaSet(withState(), 'B', { gain: 2 })!.state // op 1
-    st = localPaSet(st, 'me', { gain: 3 })!.state // op 2
+    let st = markPaSent(localPaSet(withState(), 'B', { gain: 2 })!.state, 'B')!.state // op 1
+    st = markPaSent(localPaSet(st, 'me', { gain: 3 })!.state, 'me')!.state // op 2
     // 재개 뒤 다시 받은 상태: 서버는 op 1까지 반영했다
     st = applyPaState(st, msg({ rev: 2, ackOp: 1, channels: { me: ch(), B: ch({ gain: 2 }) } }))
     expect(Object.keys(st.pending)).toEqual(['me'])
@@ -195,7 +231,10 @@ describe('연결·epoch가 바뀔 때', () => {
 
 describe('화면에 내보내는 값', () => {
   it('권한자: 내 조작을 얹은 값과 확인 안 된 채널의 조작 번호', () => {
-    const st = localPaSet(withState({ broadcaster: 'B' }), 'B', { gain: 2 })!.state
+    const unsent = localPaSet(withState({ broadcaster: 'B' }), 'B', { gain: 2 })!.state
+    // 아직 보내지 않은 조작은 0번으로 보인다(확인 안 된 채널이라는 표시는 같다)
+    expect(paViewOf(unsent, true, null).lastOp).toEqual({ B: 0 })
+    const st = markPaSent(unsent, 'B')!.state
     expect(paViewOf(st, true, null)).toEqual({
       epoch: 'e1', rev: 1, canControl: true, master: 1, channels: { me: ch(), B: ch({ gain: 2 }) }, broadcaster: 'B', listening: true, lastOp: { B: 1 }, notice: null,
     })

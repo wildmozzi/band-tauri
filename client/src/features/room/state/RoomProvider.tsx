@@ -105,6 +105,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   const [pa] = useState(() => createPaSession({
     send: (p) => deps().send(p),
     isOpen: () => deps().isOpen() && store.getSnapshot().connection.currentRoomId !== null,
+    selfId: () => store.getSnapshot().connection.clientId,
   }))
 
   // 입장·재입장·재연결 (state/joinLifecycle, #308 H3). host는 부를 때의 최신 의존성을 읽는다

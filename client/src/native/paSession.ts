@@ -22,14 +22,17 @@ import {
   applyPaAccess,
   applyPaState,
   dropPaPending,
+  dropPaSent,
   localPaReset,
   localPaSet,
+  markPaSent,
   paChannelOf,
   paEngineDiff,
   paSubscribeAction,
   paViewOf,
   parsePaState,
   resetPaOps,
+  unsendPaPending,
   type PaState,
   type PaSubEvent,
 } from './paLogic'
@@ -49,6 +52,8 @@ export interface PaHost {
   send(payload: Record<string, unknown> & { type: string }): void
   /** 시그널링이 열려 있고 방 안이다 */
   isOpen(): boolean
+  /** 지금 연결의 내 clientId — 세션이 연결(`connected`)보다 늦게 만들어졌을 때 읽는다(엔진 런타임을 늦게 불러온 경우) */
+  selfId?(): string | null
 }
 
 export interface PaSessionOptions {
@@ -74,6 +79,10 @@ export class PaSession {
   /** `not-broadcaster`로 거부됐다: 연주자 목록이 바뀌면 다시 구독한다 */
   private retryOnRoster = false
   private retryTimer: Timer | null = null
+  /** 5초 뒤 다시 구독은 한 번뿐이다(또 거부되면 연주자 변경·descriptor·room-state에서만) — 상태를 받거나 방송·연결이 새로 시작하면 다시 쓸 수 있다 */
+  private retryUsed = false
+  /** 재개가 아닌 새 연결에서 권한을 갖고 있었다: 다음 `room-state` 뒤 서버에 한 번 물어 본다(서버는 권한이 있을 때만 먼저 알려 준다) */
+  private verifyAccess = false
   /** 방송 시작이 첫 상태를 기다리는 중이면 그것을 끝내는 함수 */
   private waiters: (() => void)[] = []
 
@@ -93,6 +102,7 @@ export class PaSession {
 
   constructor(private readonly engine: PaEngine, private readonly host: PaHost, opts: PaSessionOptions = {}) {
     this.now = opts.now ?? (() => performance.now())
+    this.selfId = host.selfId?.() ?? null
   }
 
   // ---------------------------------------------------------------- 상태
@@ -120,6 +130,8 @@ export class PaSession {
     if (same) return
     this.descriptorSent = false
     this.mayBeSubscribed = false
+    this.retryUsed = false
+    this.verifyAccess = this.st.canControl
     this.clearOpTimers()
     this.st = resetPaOps(this.st)
     this.emit()
@@ -138,6 +150,11 @@ export class PaSession {
   /** `room-state`를 받았다(입장·세션 재개·재연결): 방송 중이면 다시 구독해 끊긴 사이 바뀐 값을 받고, 아니면 남았을지 모를 옛 구독을 지운다 */
   roomState(): void {
     this.trySubscribe('room-state')
+    // 끊긴 사이 권한을 잃었으면 서버는 새 연결에 아무것도 보내지 않는다: 물어서 `pa-not-allowed`면 탭을 닫는다
+    if (this.verifyAccess && this.host.isOpen()) {
+      this.verifyAccess = false
+      if (this.st.canControl) this.host.send({ type: 'pa-mix-get' })
+    }
   }
 
   /** 연주자 목록이 바뀌었다(`performer-updated`·`participant-left`): 방송 담당이 아니라고 거부됐었으면 다시 구독한다 */
@@ -157,6 +174,7 @@ export class PaSession {
    */
   broadcastStarted(): Promise<unknown> {
     this.broadcasting = true
+    this.retryUsed = false
     const sent = this.trySubscribe('broadcast-start')
     if (this.st.canControl && this.st.server) return this.queue
     if (!sent) {
@@ -185,6 +203,7 @@ export class PaSession {
     if (!this.broadcasting) return
     this.broadcasting = false
     this.retryOnRoster = false
+    this.retryUsed = false
     this.clearRetry()
     this.releaseWaiters()
     if (this.host.isOpen() && this.mayBeSubscribed) {
@@ -203,6 +222,8 @@ export class PaSession {
     this.descriptorSent = false
     this.mayBeSubscribed = false
     this.retryOnRoster = false
+    this.retryUsed = false
+    this.verifyAccess = false
     this.clearRetry()
     this.releaseWaiters()
     this.clearOpTimers()
@@ -222,6 +243,8 @@ export class PaSession {
       if (next === this.st) return true
       this.st = next
       this.retryOnRoster = false
+      this.retryUsed = false
+      this.verifyAccess = false
       this.clearRetry()
       for (const key of [...this.ackTimers.keys()]) if (!(key in next.pending)) this.clearAck(key)
       this.syncEngine()
@@ -240,25 +263,34 @@ export class PaSession {
         this.access(false)
         return true
       case 'pa-subscribe-rejected':
-        // 권한 거부가 아니다 — 탭·화면은 그대로 두고 다시 구독한다(다음 descriptor·room-state, not-broadcaster면 연주자 변경·5초 뒤)
+        // 권한 거부가 아니다 — 탭·화면은 그대로 두고 다시 구독한다(다음 descriptor·room-state, not-broadcaster면 연주자 변경·5초 뒤 한 번)
         console.info('[PA] 구독이 거부됐습니다 — 방송은 기본 믹스로 나갑니다:', p.reason)
         this.releaseWaiters()
         if (p.reason === 'not-broadcaster' && this.broadcasting) {
           this.retryOnRoster = true
-          this.retryTimer ??= setTimeout(() => {
-            this.retryTimer = null
-            this.trySubscribe('retry')
-          }, PA_RESUBSCRIBE_MS)
+          if (!this.retryUsed && !this.retryTimer) {
+            this.retryUsed = true
+            this.retryTimer = setTimeout(() => {
+              this.retryTimer = null
+              this.trySubscribe('retry')
+            }, PA_RESUBSCRIBE_MS)
+          }
         }
         return true
       case 'pa-invalid':
       case 'pa-unknown-channel':
-        // 어느 조작인지 서버가 알려 주지 않는다: 확인 안 된 조작을 모두 서버 값으로 되돌린다
+        // 어느 조작인지 서버가 알려 주지 않는다: 보낸 뒤 확인 안 된 조작을 서버 값으로 되돌린다(아직 보내지 않은 값은 둔다)
         console.warn('[PA] 조작이 거부됐습니다:', p.code)
-        this.revert()
+        this.revertSent()
         return true
       case 'pa-rate-limited':
-        // 되돌리지 않고 마지막 값을 잠시 뒤 한 번 더 보낸다
+        // 되돌리지 않고 마지막 값을 잠시 뒤 한 번 더 보낸다. 서버가 어느 조작을 버렸는지 모르므로 확인 안 된 것을 모두
+        // "아직 보내지 않음"으로 돌린다 — 뒤 번호의 확인(`ackOp`)이 버려진 조작의 기록을 지우지 못하게
+        this.st = unsendPaPending(this.st)
+        for (const [key, pending] of Object.entries(this.st.pending)) {
+          this.unsent.set(key, key === PA_MASTER ? { gain: pending.value.gain } : pending.value)
+        }
+        this.emit()
         this.rateTimer ??= setTimeout(() => {
           this.rateTimer = null
           this.resendPending()
@@ -279,11 +311,14 @@ export class PaSession {
     this.st = r.state
     this.notice = null
     this.unsent.set(target, { ...this.unsent.get(target), ...patch })
-    this.armAck(target, r.op)
+    this.armAck(target)
     if (!this.sendTimers.has(target)) {
       const wait = PA_SEND_INTERVAL_MS - (this.now() - (this.lastSentAt.get(target) ?? -Infinity))
       if (wait <= 0) this.flushSend(target)
-      else this.sendTimers.set(target, setTimeout(() => this.flushSend(target), wait))
+      else this.sendTimers.set(target, setTimeout(() => {
+        this.flushSend(target)
+        this.emit()
+      }, wait))
     }
     this.syncEngine()
     this.emit()
@@ -299,7 +334,7 @@ export class PaSession {
     this.st = r.state
     this.notice = null
     this.host.send({ type: 'pa-mix-reset', op: r.op })
-    for (const key of Object.keys(r.state.pending)) this.armAck(key, r.op)
+    for (const key of Object.keys(r.state.pending)) this.armAck(key)
     this.syncEngine()
     this.emit()
     return true
@@ -350,9 +385,12 @@ export class PaSession {
     if (!canControl) {
       this.clearOpTimers()
       this.notice = null
-      // 방송 중이면 구독자로 계속 받는다(값은 엔진에 두고 화면에서만 뺀다). 아니면 값을 버리고 엔진도 기본값으로
-      if (this.broadcasting) this.syncEngine()
-      else this.resetEngine()
+      // 방송 중이면 구독자로 계속 받는다(값은 엔진에 두고 화면에서만 뺀다). 아니면 값을 버리고 엔진도 기본값으로.
+      // "관객 소리 듣기"는 어느 쪽이든 끈다 — 탭이 사라져 화면에서는 끌 길이 없다
+      if (this.broadcasting) {
+        this.syncEngine()
+        this.setListening(false)
+      } else this.resetEngine()
     }
     this.emit()
   }
@@ -412,36 +450,47 @@ export class PaSession {
     this.sendTimers.delete(key)
     const patch = this.unsent.get(key)
     this.unsent.delete(key)
-    const pending = this.st.pending[key]
-    if (!patch || !pending) return
+    if (!patch) return
+    // 그 사이 채널이 사라졌으면(연주자가 나갔다) 보내지 않고 기록을 버린다
+    if (key !== PA_MASTER && !paChannelOf(this.st, key)) {
+      this.clearAck(key)
+      this.st = dropPaPending(this.st, key)
+      return
+    }
+    // 번호는 보내는 순간 붙인다(전송 순서 = 번호 순서 — paLogic 머리말)
+    const sent = markPaSent(this.st, key)
+    if (!sent) return
+    this.st = sent.state
     this.lastSentAt.set(key, this.now())
-    this.sendSet(key, pending.op, patch)
+    this.sendSet(key, sent.op, patch)
+    this.armAck(key)
   }
 
   private sendSet(key: string, op: number, patch: Partial<PaChannel>) {
     this.host.send(key === PA_MASTER ? { type: 'pa-mix-set', op, target: PA_MASTER, gain: patch.gain } : { type: 'pa-mix-set', op, target: { peerId: key }, ...patch })
   }
 
-  /** 속도 제한 뒤: 확인 안 된 채널의 지금 값을 한 번 더 보낸다 */
+  /** 속도 제한 뒤: 아직 보내지 않은 것으로 돌려 둔 채널의 지금 값을 새 번호로 보낸다(50 ms 자리를 기다리는 채널은 제 타이머가 보낸다) */
   private resendPending() {
     if (!this.host.isOpen()) return
     for (const [key, p] of Object.entries(this.st.pending)) {
-      if (key !== PA_MASTER && !paChannelOf(this.st, key)) continue
-      this.unsent.delete(key)
-      this.sendSet(key, p.op, p.value)
-      this.armAck(key, p.op)
+      if (p.op === null && !this.sendTimers.has(key)) this.flushSend(key)
     }
+    this.emit()
   }
 
-  /** 이 조작이 2초 안에 확인되지 않으면 그 채널을 서버 값으로 되돌리고 알린다 */
-  private armAck(key: string, op: number) {
+  /** 이 채널의 조작이 2초 안에 확인되지 않으면 서버 값으로 되돌리고 알린다(조작·전송마다 다시 건다) */
+  private armAck(key: string) {
     this.clearAck(key)
     this.ackTimers.set(key, setTimeout(() => {
       this.ackTimers.delete(key)
-      const next = dropPaPending(this.st, key, op)
+      const next = dropPaPending(this.st, key)
       if (next === this.st) return
       this.st = next
       this.unsent.delete(key)
+      const timer = this.sendTimers.get(key)
+      if (timer) clearTimeout(timer)
+      this.sendTimers.delete(key)
       this.notice = PA_UNDELIVERED_NOTICE
       this.syncEngine()
       this.emit()
@@ -454,11 +503,11 @@ export class PaSession {
     this.ackTimers.delete(key)
   }
 
-  private revert() {
-    this.clearOpTimers()
-    const next = dropPaPending(this.st)
+  private revertSent() {
+    const next = dropPaSent(this.st)
     if (next === this.st) return
     this.st = next
+    for (const key of [...this.ackTimers.keys()]) if (!(key in next.pending)) this.clearAck(key)
     this.syncEngine()
     this.emit()
   }

@@ -188,12 +188,16 @@ describe('구독 거부(pa-subscribe-rejected)', () => {
     expect(types()).toHaveLength(2)
     await advance(PA_RESUBSCRIBE_MS)
     expect(types()).toHaveLength(3)
+    // 또 거부돼도 타이머로는 다시 하지 않는다(리뷰 #350 L2) — 연주자 목록이 바뀌면 다시 한다
+    pa.handleSignal(rejected('not-broadcaster'))
     await advance(PA_RESUBSCRIBE_MS * 3)
     expect(types()).toHaveLength(3) // 5초 뒤는 한 번뿐
+    pa.performersChanged()
+    expect(types()).toHaveLength(4)
     // 받아들여지면 연주자 변경에 더 구독하지 않는다
     pa.handleSignal(state())
     pa.performersChanged()
-    expect(types()).toHaveLength(3)
+    expect(types()).toHaveLength(4)
   })
 
   it('거부되면 방송 시작은 기다리지 않고 기본 믹스로 간다', async () => {
@@ -441,7 +445,48 @@ describe('조작(권한자)', () => {
     world.clock += 50
     await advance(50)
     expect(sent).toHaveLength(2)
-    expect(sent[1]).toEqual({ type: 'pa-mix-set', op: 4, target: { peerId: 'B' }, gain: 0.7, pan: 0.5 })
+    // 번호는 보내는 순서대로 붙는다
+    expect(sent[1]).toEqual({ type: 'pa-mix-set', op: 2, target: { peerId: 'B' }, gain: 0.7, pan: 0.5 })
+    expect(pa.getView().lastOp).toEqual({ B: 2 })
+  })
+
+  it('50 ms 자리를 기다리는 조작은 다른 채널의 확인(더 높은 ackOp)에 지워지지 않고 마지막 값이 나간다(리뷰 #350 M1)', async () => {
+    const s = setup()
+    s.performing()
+    s.pa.handleSignal(state({ canControl: true, channels: { A: ch(), B: ch() } }))
+    s.pa.engineChanged(['A', 'B'])
+    const { pa, sent, world, engineCalls } = s
+    pa.set('A', { gain: 0.5 }) // 바로 나간다
+    world.clock += 10
+    await advance(10)
+    pa.set('A', { gain: 0.4 }) // 50 ms 자리 대기
+    world.clock += 10
+    await advance(10)
+    pa.set('B', { gain: 0.5 }) // 바로 나간다
+    expect(sent.map((m) => m.op)).toEqual([1, 2])
+    // B의 메아리가 먼저 온다(서버의 A는 아직 0.5)
+    pa.handleSignal(state({ canControl: true, rev: 3, ackOp: 2, channels: { A: ch({ gain: 0.5 }), B: ch({ gain: 0.5 }) } }))
+    await flush()
+    expect(pa.getView().channels.A.gain).toBe(0.4)
+    expect(engineCalls.filter((c) => c.startsWith('gain:A'))).toEqual(['gain:A:1:false:0', 'gain:A:0.5:false:0', 'gain:A:0.4:false:0'])
+    world.clock += 30
+    await advance(30)
+    expect(last(sent)).toEqual({ type: 'pa-mix-set', op: 3, target: { peerId: 'A' }, gain: 0.4 })
+    pa.handleSignal(state({ canControl: true, rev: 4, ackOp: 3, channels: { A: ch({ gain: 0.4 }), B: ch({ gain: 0.5 }) } }))
+    expect(pa.getView()).toMatchObject({ channels: { A: { gain: 0.4 } }, lastOp: {}, notice: null })
+    // 확인됐으므로 2초 뒤에도 되돌리지 않는다
+    await advance(PA_ACK_TIMEOUT_MS)
+    expect(pa.getView()).toMatchObject({ channels: { A: { gain: 0.4 } }, notice: null })
+  })
+
+  it('보내지 못한 채 2초가 지나면(자리를 기다리는 동안 끊겼다) 되돌리고 알린다', async () => {
+    const { pa, sent, world } = controller()
+    pa.set('B', { gain: 0.9 })
+    pa.set('B', { gain: 0.8 })
+    world.open = false
+    await advance(PA_ACK_TIMEOUT_MS + 100)
+    expect(pa.getView()).toMatchObject({ channels: { B: { gain: 1 } }, lastOp: {}, notice: PA_UNDELIVERED_NOTICE })
+    expect(sent.filter((m) => m.type === 'pa-mix-set').length).toBeLessThanOrEqual(2)
   })
 
   it('음소거 켬 → 끔 뒤 첫 조작의 메아리(ackOp 1)가 와도 화면·엔진이 "끔"을 유지하고, ackOp가 따라잡으면 서버 값을 따른다', async () => {
@@ -514,17 +559,65 @@ describe('조작(권한자)', () => {
     expect(pa.getView().channels.B.gain).toBe(0.5)
     await advance(PA_RATE_RETRY_MS)
     expect(sent).toHaveLength(2)
-    expect(sent[1]).toEqual({ type: 'pa-mix-set', op: 1, target: { peerId: 'B' }, gain: 0.5, pan: 0, muted: false })
+    expect(sent[1]).toEqual({ type: 'pa-mix-set', op: 2, target: { peerId: 'B' }, gain: 0.5, pan: 0, muted: false })
   })
 
-  it('pa-invalid·pa-unknown-channel: 확인 안 된 조작을 서버 값으로 되돌린다', () => {
-    const { pa } = controller()
+  it('pa-rate-limited: 서버가 버린 조작보다 높은 번호가 확인돼도 그 채널의 값을 다시 보낸다(리뷰 #350 M1)', async () => {
+    const s = setup()
+    s.performing()
+    s.pa.handleSignal(state({ canControl: true, channels: { A: ch(), B: ch() } }))
+    const { pa, sent } = s
+    pa.set('A', { gain: 0.5 }) // op 1 — 서버가 버린다
+    pa.set(PA_MASTER, { gain: 2 }) // op 2 — 통과한다
+    pa.handleSignal({ type: 'error', code: 'pa-rate-limited', message: 'x' })
+    pa.handleSignal(state({ canControl: true, rev: 2, ackOp: 2, master: 2, channels: { A: ch(), B: ch() } }))
+    expect(pa.getView()).toMatchObject({ master: 2, channels: { A: { gain: 0.5 } } })
+    await advance(PA_RATE_RETRY_MS)
+    expect(sent.slice(2)).toEqual([
+      { type: 'pa-mix-set', op: 3, target: { peerId: 'A' }, gain: 0.5, pan: 0, muted: false },
+      { type: 'pa-mix-set', op: 4, target: PA_MASTER, gain: 2 },
+    ])
+    pa.handleSignal(state({ canControl: true, rev: 4, ackOp: 4, master: 2, channels: { A: ch({ gain: 0.5 }), B: ch() } }))
+    expect(pa.getView().lastOp).toEqual({})
+  })
+
+  it('pa-invalid·pa-unknown-channel: 보낸 뒤 확인 안 된 조작을 서버 값으로 되돌린다', async () => {
+    const { pa, world } = controller()
     pa.set('B', { gain: 0.5 })
     expect(pa.handleSignal({ type: 'error', code: 'pa-unknown-channel', message: 'x' })).toBe(true)
     expect(pa.getView()).toMatchObject({ channels: { B: { gain: 1 } }, lastOp: {} })
+    world.clock += 50
     pa.set('B', { gain: 0.5 })
     expect(pa.handleSignal({ type: 'error', code: 'pa-invalid', message: 'x' })).toBe(true)
     expect(pa.getView().channels.B.gain).toBe(1)
+    // 되돌린 조작의 2초 타이머는 남지 않는다
+    await advance(PA_ACK_TIMEOUT_MS)
+    expect(pa.getView().notice).toBeNull()
+  })
+
+  it('거부는 아직 보내지 않은 다른 채널의 값을 버리지 않는다 — 그 값은 제때 나간다(리뷰 #350 L5)', async () => {
+    const { pa, sent, world } = controller()
+    pa.set('me', { gain: 0.5 }) // 자리를 쓴다
+    world.clock += 10
+    pa.set('me', { gain: 0.6 }) // 50 ms 자리 대기
+    pa.set('B', { gain: 0.5 }) // 바로 나간다 — 그 순간 B가 나갔다
+    pa.handleSignal({ type: 'error', code: 'pa-unknown-channel', message: 'x' })
+    expect(pa.getView()).toMatchObject({ channels: { B: { gain: 1 }, me: { gain: 0.6 } } })
+    world.clock += 40
+    await advance(40)
+    expect(last(sent)).toEqual({ type: 'pa-mix-set', op: 3, target: { peerId: 'me' }, gain: 0.6 })
+  })
+
+  it('자리를 기다리는 동안 그 채널이 사라지면(연주자가 나갔다) 보내지 않는다', async () => {
+    const { pa, sent, world } = controller()
+    pa.set('B', { gain: 0.5 })
+    pa.set('B', { gain: 0.6 })
+    pa.handleSignal(state({ canControl: true, rev: 2, ackOp: 1, channels: { me: ch() } }))
+    world.clock += 50
+    await advance(50)
+    expect(sent.filter((m) => m.type === 'pa-mix-set')).toHaveLength(1)
+    await advance(PA_ACK_TIMEOUT_MS)
+    expect(pa.getView()).toMatchObject({ lastOp: {}, notice: null })
   })
 
   it('pa-not-allowed·pa-mix-access false: 탭을 닫고(값을 버리고) 엔진을 기본값으로 돌린다', async () => {
@@ -597,5 +690,68 @@ describe('모르는 메시지', () => {
     expect(pa.handleSignal({ type: 'room-state' })).toBe(false)
     expect(pa.handleSignal({ type: 'error', code: 'rate-limited' })).toBe(false)
     expect(pa.handleSignal({ type: 'pa-mix-state', epoch: 1 })).toBe(true) // 모양이 틀린 상태는 버린다
+  })
+})
+
+describe('리뷰 #350 Low', () => {
+  it('L1: 방송 중 권한을 잃으면 "관객 소리 듣기"를 끈다(값은 구독자로 엔진에 남는다)', async () => {
+    const { pa, performing, engineCalls } = setup()
+    performing()
+    pa.engineChanged(['B'])
+    void pa.broadcastStarted()
+    pa.handleSignal(state({ canControl: true, channels: { me: ch(), B: ch({ gain: 0.5 }) } }))
+    pa.setListening(true)
+    await flush()
+    expect(pa.getView().listening).toBe(true)
+    pa.handleSignal({ type: 'pa-mix-access', canControl: false })
+    await flush()
+    expect(pa.getView()).toMatchObject({ canControl: false, listening: false })
+    expect(last(engineCalls)).toBe('monitor:false')
+    expect(engineCalls).not.toContain('reset')
+    expect(pa.peerPa('B')).toEqual({ gain: 0.5, muted: false, pan: 0 })
+  })
+
+  it('L3: 재개가 아닌 새 연결에서 권한을 갖고 있었으면 room-state 뒤 한 번 물어, 거부되면 탭을 닫는다', async () => {
+    const { pa, types } = setup()
+    pa.connected('me', false)
+    pa.roomState()
+    expect(types()).toEqual([]) // 권한을 가진 적 없으면 묻지 않는다
+    pa.handleSignal(state({ canControl: true }))
+    // 세션 재개(같은 clientId)는 묻지 않는다
+    pa.connected('me', true)
+    pa.roomState()
+    expect(types()).toEqual([])
+    // 새 연결: 서버는 권한이 없어진 사람에게 아무것도 보내지 않는다
+    pa.connected('me2', false)
+    expect(pa.getView().canControl).toBe(true)
+    pa.roomState()
+    pa.roomState()
+    expect(types()).toEqual(['pa-mix-get'])
+    pa.handleSignal({ type: 'error', code: 'pa-not-allowed', message: 'x' })
+    expect(pa.getView().canControl).toBe(false)
+  })
+
+  it('L3: 새 연결에서 서버가 먼저 상태를 보냈으면(권한이 그대로다) 묻지 않는다', () => {
+    const { pa, types } = setup()
+    pa.connected('me', false)
+    pa.handleSignal(state({ canControl: true }))
+    pa.connected('me2', false)
+    pa.handleSignal(state({ canControl: true, epoch: 'e2' }))
+    pa.roomState()
+    expect(types()).toEqual([])
+  })
+
+  it('L4: 세션이 연결보다 늦게 만들어져도 내 채널이 엔진의 내 입력에 들어간다', async () => {
+    const engineCalls: string[] = []
+    const pa = new PaSession({
+      setPaGain: async (peerId, gain, muted, pan) => void engineCalls.push(`gain:${peerId}:${gain}:${muted}:${pan}`),
+      setPaMaster: async (gain) => void engineCalls.push(`master:${gain}`),
+      setPaMonitor: async () => {},
+      resetPa: async () => {},
+      stats: async () => ({ paMonitor: false }),
+    }, { send: () => {}, isOpen: () => true, selfId: () => 'me' })
+    pa.handleSignal(state({ canControl: true, channels: { me: ch({ gain: 0.5 }), B: ch() } }))
+    await flush()
+    expect(engineCalls).toEqual(['master:1', 'gain:null:0.5:false:0'])
   })
 })
