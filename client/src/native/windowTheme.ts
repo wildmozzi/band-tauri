@@ -9,12 +9,12 @@ import { appSetTheme } from './engineApi'
 export function syncWindowTheme(controller: ThemeController, send: typeof appSetTheme = appSetTheme): () => void {
   let last: string | null = null
   const push = () => {
-    // 시스템 따르기 중 OS 테마가 바뀌어도 다시 알린다(창 색은 앱이 OS 테마로 다시 정한다)
+    // 시스템 따르기 중 OS 테마가 바뀌어도 다시 알린다. 창 색은 웹뷰가 그리는 값(resolved)으로 정한다 — 창의 OS 테마는 늦게 바뀔 수 있다(#361 리뷰 L-2)
     const { preference, resolved } = controller.getSnapshot()
     const key = `${preference}/${resolved}`
     if (key === last) return
     last = key
-    send(preference).catch((e: unknown) => console.warn('[theme] 창 바탕색을 알리지 못함:', e))
+    send(preference, resolved).catch((e: unknown) => console.warn('[theme] 창 바탕색을 알리지 못함:', e))
   }
   push()
   return controller.subscribe(push)

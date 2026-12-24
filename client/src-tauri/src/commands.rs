@@ -664,21 +664,33 @@ pub async fn engine_unsubscribe_mix(state: State<'_, EngineState>) -> Ipc<()> {
     .await
 }
 
-/// 테마 고르기를 알린다(P2-42 ⑥, `crate::theme`). 부른 창의 바탕색을 바로 바꾸고(크기 바꿀 때 비는 곳), 다음 시작 때 창을 처음부터
-/// 그 색으로 만들도록 앱 설정 폴더에 남긴다. 저장 실패는 경고 로그만 — 이번 실행은 웹뷰가 이미 그 테마로 그리고 있다.
+/// 테마 고르기를 알린다(P2-42 ⑥, `crate::theme`). 부른 창의 바탕색을 웹뷰가 지금 그리는 테마(`resolved`)로 바로 바꾸고(크기 바꿀 때
+/// 비는 곳), 다음 시작 때 창을 처음부터 그 색으로 만들도록 고른 값(`preference`)을 앱 설정 폴더에 남긴다(부른 순서대로, #361 리뷰 L-3).
+/// 저장 실패는 경고 로그만 — 이번 실행은 웹뷰가 이미 그 테마로 그리고 있다.
 #[tauri::command]
-pub async fn app_set_theme(app: tauri::AppHandle, window: tauri::WebviewWindow, preference: crate::theme::ThemePreference) {
-    let color = crate::theme::background(preference, window.theme().ok());
-    if let Err(e) = window.set_background_color(Some(color)) {
+pub async fn app_set_theme(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    saves: State<'_, crate::theme::ThemeSaves>,
+    preference: crate::theme::ThemePreference,
+    resolved: crate::theme::ResolvedTheme,
+) -> Ipc<()> {
+    let ticket = saves.ticket();
+    if let Err(e) = window.set_background_color(Some(resolved.color())) {
         log::warn!("창 바탕색을 바꾸지 못함: {e}");
     }
-    let Some(path) = crate::theme::file_path(&app) else { return };
-    let saved = tauri::async_runtime::spawn_blocking(move || crate::theme::save(&path, preference)).await;
+    let Some(path) = crate::theme::file_path(&app) else { return Ok(()) };
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        app.state::<crate::theme::ThemeSaves>().save_in_order(ticket, &path, preference)
+    })
+    .await;
     match saved {
-        Ok(Ok(())) => {}
+        Ok(Ok(_)) => {}
         Ok(Err(e)) => log::warn!("테마 설정을 남기지 못함: {e}"),
         Err(e) => log::warn!("테마 설정 저장 작업 실패: {e}"),
     }
+    Ok(())
 }
 
 /// 진단 내보내기(P2-5). 저장 대화상자(zip)를 열고, 고른 경로에 진단 zip을 쓴다. 취소하면 `null`.

@@ -26,6 +26,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(commands::EngineState::default())
         .manage(commands::DiagState::default())
+        // 테마 저장 순서(#361 리뷰 L-3)
+        .manage(theme::ThemeSaves::default())
         // 페이지를 다시 읽으면(F5·Ctrl+R 등) 앞 페이지의 엔진을 정지한다(`EngineState::stop_orphaned`, 발굴 3차). 콜백은 메인
         // 스레드라 정지(join·녹음 마무리)는 별도 스레드에서.
         .on_page_load(|webview, payload| {
