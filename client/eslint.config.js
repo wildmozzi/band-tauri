@@ -160,8 +160,19 @@ export default defineConfig([
       'import-x/no-cycle': ['error', { ignoreExternal: true }],
       // 브라우저 alert·confirm·prompt는 쓰지 않는다(P2-42 ⑦): 화면을 멈추고 디자인·테마·키보드 규칙 밖이며 Tauri 웹뷰에서 모양이 제각각이다.
       // 안내는 shared/ui/notify의 showNotice(알림 줄)나 화면 안 Notice, 되돌릴 수 없는 일의 확인은 askConfirm(kit Dialog)으로.
-      // no-alert는 부르는 것(window.alert(...) 포함)을, no-restricted-globals는 함수로 넘기는 것(onError={alert})까지 막는다
+      // no-alert는 부르는 것(window.alert(...) 포함)을, no-restricted-globals는 맨이름 참조(onError={alert})를,
+      // no-restricted-properties는 window·globalThis·self에서 꺼내는 것(self.alert(), const f = window.confirm, const { prompt } = window)을 막는다
       'no-alert': 'error',
+      'no-restricted-properties': [
+        'error',
+        ...['window', 'globalThis', 'self'].flatMap((object) =>
+          ['alert', 'confirm', 'prompt'].map((property) => ({
+            object,
+            property,
+            message: `브라우저 ${property}() 대신 shared/ui/notify의 showNotice·askConfirm(또는 화면 안 Notice)을 쓴다.`,
+          })),
+        ),
+      ],
       'no-restricted-globals': [
         'error',
         ...['alert', 'confirm', 'prompt'].map((name) => ({

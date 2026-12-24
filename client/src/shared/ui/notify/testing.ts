@@ -5,10 +5,37 @@
 import { answerConfirm, getNoticeState, registerNoticeHost, resetNotices as resetStore, subscribeNotices, type ConfirmRequest, type NoticeItem } from './noticeStore'
 
 const activeStubs = new Set<ConfirmStub>()
+/** 시험용 그릴 곳: NoticeHost 없이도 알림이 쌓이게 하고(noticeMessages로 읽는다), stubConfirm이 없을 때의 확인에는 "취소"로 답한다 */
+let testHost: (() => void) | null = null
 
-/** 알림·확인 상태를 처음으로 하고 남은 stubConfirm을 끝낸다(beforeEach·afterEach에서) */
+function installTestHost() {
+  if (testHost) return
+  const unregister = registerNoticeHost()
+  let seen: ConfirmRequest | null = null
+  const unsubscribe = subscribeNotices(() => {
+    const req = getNoticeState().confirm
+    if (!req || req === seen || activeStubs.size > 0) return
+    seen = req
+    queueMicrotask(() => {
+      if (getNoticeState().confirm === req) answerConfirm(false)
+    })
+  })
+  testHost = () => {
+    unsubscribe()
+    unregister()
+  }
+}
+
+/** 시험용 그릴 곳을 뗀다 — 진짜 NoticeHost를 그리는 시험, "그릴 곳이 없을 때"를 보는 시험에서 */
+export function removeTestHost(): void {
+  testHost?.()
+  testHost = null
+}
+
+/** 알림·확인 상태를 처음으로 하고 남은 stubConfirm을 끝낸다(beforeEach·afterEach에서). 시험용 그릴 곳을 붙인다 */
 export function resetNotices(): void {
   for (const stub of [...activeStubs]) stub.restore()
+  installTestHost()
   resetStore()
 }
 
@@ -27,7 +54,7 @@ export interface ConfirmStub {
 
 /**
  * 확인 창이 뜰 때마다 stub.answer로 답한다(시험 중에 바꿀 수 있다). 물은 것은 requests에 쌓인다. 끝나면 restore()를 부른다.
- * NoticeHost가 붙은 것처럼 센다 — 붙은 곳이 없으면 askConfirm은 묻지 않고 false다.
+ * 그릴 곳이 하나 더 붙은 것처럼 센다 — 붙은 곳이 없으면 askConfirm은 묻지 않고 false다.
  */
 export function stubConfirm(answer: boolean): ConfirmStub {
   const unregister = registerNoticeHost()

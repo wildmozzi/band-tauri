@@ -2,7 +2,7 @@ import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { isSupabaseConfigured } from '../../../shared/lib/supabaseClient'
 import { forgetRoomDetail, useDeleteRoomMutation, useSyncParticipantsMutation } from '../../rooms'
-import { askConfirm, showNotice } from '../../../shared/ui/notify'
+import { showNotice, useAskConfirm } from '../../../shared/ui/notify'
 
 /** 방장 전용: 참여자 수 새로고침(서버 기준 값 다시 읽기), 합주실 삭제 */
 export function useRoomHostActions(opts: {
@@ -13,6 +13,8 @@ export function useRoomHostActions(opts: {
   leaveRoom: () => void
 }) {
   const { roomId, userId, isHost, peerCount, leaveRoom } = opts
+  // 합주실 화면이 내려가면(강퇴·세션 종료로 이동) 열린 삭제 확인은 취소로 닫힌다 — 내려간 화면의 삭제·이동이 나중에 실행되지 않는다
+  const askConfirm = useAskConfirm()
   const navigate = useNavigate()
   const qc = useQueryClient()
   const syncParticipants = useSyncParticipantsMutation()

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RELOAD_IN_ROOM_MESSAGE, RELOAD_IN_ROOM_TITLE, reloadApp } from './reloadApp'
 import { isInRoom, setUpdaterInRoom } from './updaterGate'
-import { resetNotices, stubConfirm } from '../shared/ui/notify/testing'
+import { removeTestHost, resetNotices, stubConfirm } from '../shared/ui/notify/testing'
 
 const reload = vi.fn()
 vi.stubGlobal('location', { reload })
@@ -36,6 +36,7 @@ describe('reloadApp', () => {
   })
 
   it('확인 창을 그릴 곳(NoticeHost)이 없으면 묻지도 새로고침하지도 않는다', async () => {
+    removeTestHost()
     setUpdaterInRoom(true)
     await reloadApp()
     expect(reload).not.toHaveBeenCalled()

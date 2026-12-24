@@ -7,7 +7,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 import { ALICE } from './fixtures'
-import { signInForm, siteHeader } from './screens'
+import { appNotices, signInForm, siteHeader } from './screens'
 import { expect, test } from './test'
 import { expectTouchTargets } from './touchTargets'
 import { relayout } from './relayout'
@@ -445,7 +445,7 @@ test.describe('프로필 (실제 화면)', () => {
     await page.getByLabel('YouTube').fill('https://youtube.com/@alice')
     await press(page, page.getByRole('button', { name: '저장' }))
     await expect(page.getByRole('button', { name: '수정하기' })).toBeVisible()
-    await expect(page.getByTestId('app-notices').getByRole('status')).toHaveText('프로필이 업데이트되었습니다.')
+    await expect(appNotices(page, 'calm')).toHaveText('프로필이 업데이트되었습니다.')
     expect(mock.supabase.userUpdates).toEqual([
       { nickname: '앨리스베이스', bio: '새 소개', instagram: ALICE.instagram, youtube: 'https://youtube.com/@alice', twitter: '' },
     ])
@@ -467,7 +467,7 @@ test.describe('프로필 (실제 화면)', () => {
     const chooser = page.waitForEvent('filechooser')
     await press(page, page.getByRole('button', { name: '사진 변경' }))
     await (await chooser).setFiles({ name: 'a.gif', mimeType: 'image/gif', buffer: Buffer.from('GIF89a') })
-    await expect(page.getByTestId('app-notices').getByRole('status')).toContainText('jpg, png, webp')
+    await expect(appNotices(page, 'calm')).toContainText('jpg, png, webp')
   })
 
   test('요금제 탭의 링크는 요금제 화면으로 간다, 쓰던 값은 탭을 옮겨도 남는다', async ({ page }) => {

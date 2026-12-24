@@ -161,13 +161,13 @@ describe('업로드와 분리', () => {
     expect(separateButton()).toHaveProperty('disabled', true)
   })
 
-  it('서버가 거절하면(요금제 한도 등) 서버가 준 이유를 그대로 알림창과 실패 안내에 보이고, 고른 파일은 남는다', async () => {
+  it('서버가 거절하면(요금제 한도 등) 서버가 준 이유를 그대로 실패 안내에 보이고(알림 줄로 한 번 더 읽지 않는다), 고른 파일은 남는다', async () => {
     api.separateAudioStems.mockResolvedValue({ success: false, error: '이번 달 음원 분리 횟수를 모두 사용했습니다.' })
     renderRoom()
     pickFile(mp3())
     fireEvent.click(separateButton())
     expect((await screen.findByRole('alert')).textContent).toBe('오류: 이번 달 음원 분리 횟수를 모두 사용했습니다.')
-    expect(noticeMessages()).toContainEqual('음원을 분리하지 못했습니다: 이번 달 음원 분리 횟수를 모두 사용했습니다.')
+    expect(noticeMessages()).toEqual([])
     expect(screen.queryByRole('region', { name: '세션 선택' })).toBeNull()
     expect(screen.getByTestId('stem-upload-file').textContent).toBe('봄날.mp3')
     expect(separateButton()).toHaveProperty('disabled', false)

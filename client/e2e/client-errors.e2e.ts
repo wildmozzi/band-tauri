@@ -5,6 +5,7 @@
  */
 import { ALICE, GUITAR_POST, ROCK_ROOM } from './fixtures'
 import { expect, test } from './test'
+import { appNotices } from './screens'
 
 const PNG_1X1 = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
@@ -56,7 +57,7 @@ test('게시글 이미지 업로드를 서버가 거절하면 서버가 준 이�
   await page.locator('input[type="file"]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: PNG_1X1 })
 
   await page.getByRole('button', { name: '게시하기' }).click()
-  await expect(page.getByTestId('app-notices').getByRole('alert')).toHaveText(reason)
+  await expect(appNotices(page, 'bad')).toHaveText(reason)
   expect(mock.api.calls.some(c => c.method === 'POST' && c.path === '/api/posts')).toBe(false)
 })
 

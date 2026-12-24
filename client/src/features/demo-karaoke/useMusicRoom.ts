@@ -20,7 +20,7 @@ import { stemFileExtension, fetchStemForDownload, saveBlob } from './stemAudio'
 import { allStemsEnabled, dataUrlToBlob, hasDuplicateSeparation, nonEmptyStems, stemFileNameFromPath } from './musicRoomLogic'
 import type { KaraokeStatus } from './karaokeStatus'
 import { useStemPlayer } from './useStemPlayer'
-import { askConfirm, showNotice } from '../../shared/ui/notify'
+import { showNotice, useAskConfirm } from '../../shared/ui/notify'
 
 /** kit Slider는 숫자를 준다 — useStemPlayer는 range 입력의 change 이벤트를 받는다(훅은 그대로 둔다) */
 const rangeEvent = (value: number) => ({ target: { value: String(value) } }) as ChangeEvent<HTMLInputElement>
@@ -30,6 +30,8 @@ const rangeEvent = (value: number) => ({ target: { value: String(value) } }) as 
  * 재생·탐색·스템 켜기/끄기·볼륨·템포·음정은 useStemPlayer. 모양은 components/MusicRoomView가 그린다.
  */
 export function useMusicRoom() {
+  // 노래방 화면이 내려가면 열린 확인(삭제·다시 분리)은 취소로 닫힌다
+  const askConfirm = useAskConfirm()
   // 상태 관리
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [isSeparating, setIsSeparating] = useState(false)
@@ -130,8 +132,8 @@ export function useMusicRoom() {
     } catch (error) {
       console.error('[MusicRoom] Upload error:', error)
       const reason = error instanceof Error ? error.message : 'Unknown error'
+      // 화면 안 안내(role=alert)가 이유를 읽어 준다 — 알림 줄로 한 번 더 띄우지 않는다
       setStatus({ kind: 'error', text: `오류: ${reason}` })
-      showNotice(`음원을 분리하지 못했습니다: ${reason}`, 'bad')
     } finally {
       setIsSeparating(false)
     }

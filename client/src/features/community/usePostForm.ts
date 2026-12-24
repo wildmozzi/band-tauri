@@ -43,7 +43,9 @@ export function usePostForm() {
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || [])
     const { valid, errors } = validateImageFiles(files)
-    errors.forEach(message => showNotice(message, 'warn'))
+    // 잘못된 파일이 여럿이어도 알림 하나로(알림은 한 번에 몇 개만 보인다)
+    if (errors.length === 1) showNotice(errors[0], 'warn')
+    else if (errors.length > 1) showNotice(`${errors.length}개 파일을 첨부하지 못했습니다 — ${errors.join(' · ')}`, 'warn')
 
     if (totalImages + valid.length > MAX_IMAGES) {
       showNotice('이미지는 최대 5개까지 첨부할 수 있습니다.', 'warn')

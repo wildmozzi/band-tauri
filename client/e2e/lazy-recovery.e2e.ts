@@ -168,6 +168,33 @@ test.describe('새로고침은 합주실에 있으면 먼저 묻는다', () => {
     expect(mock.signaling.messages('join').length).toBe(joins)
     await expect(alert).toBeVisible()
   })
+  // #353 리뷰 H-1: 조각을 못 받는 상황(배포 뒤 옛 묶음, 연결 끊김)이면 확인 창 묶음도 못 받는다 — 그래도 물을 수 있어야 회복된다
+  test('확인 창 묶음까지 계속 못 받아도 첫 화면 부품으로 묻고, 확인하면 새로고침한다', async ({ page, mock, consoleErrors }) => {
+    consoleErrors.allow(/Failed to load resource|Importing a module script failed|dynamically imported module|Unable to preload|^(TypeError|ModuleLoadError): (Load failed|Failed to fetch)( @ |$)/)
+    const part = PARTS[1]
+    await blockable(page, JS(part.chunk))
+    const dialogs = await blockable(page, JS('NoticeDialogs'))
+    await part.open(page, mock)
+    await part.button(page).click()
+    const alert = page.getByRole('alert').filter({ hasText: part.message })
+    await alert.getByRole('button', { name: '다시 시도' }).click()
+    await alert.getByRole('button', { name: '새로고침' }).click()
+    const ask = page.getByRole('alertdialog', { name: '새로고침할까요?' })
+    await expect(ask).toBeVisible()
+    expect(dialogs.blocked.length).toBeGreaterThan(0)
+    await expect(ask).toContainText('합주실')
+    await expect(ask.getByRole('button', { name: '취소' })).toBeFocused()
+    // 받기 실패 안내(1200)·업데이트 알림보다 위에 그려진다 — 가운데 점이 이 창이다
+    const box = (await ask.boundingBox())!
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[role="alertdialog"]') != null, [box.x + box.width / 2, box.y + box.height / 2])).toBe(true)
+    // 취소하면 그대로, 다시 눌러 확인하면 새로고침
+    await page.keyboard.press('Escape')
+    await expect(ask).toHaveCount(0)
+    await alert.getByRole('button', { name: '새로고침' }).click()
+    const reloaded = page.waitForEvent('load')
+    await ask.getByRole('button', { name: '새로고침' }).click()
+    await reloaded
+  })
 })
 
 test.describe('받는 동안의 안내', () => {

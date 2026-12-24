@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { isSupabaseConfigured } from '../../shared/lib/supabaseClient'
 import { useDeleteRoomMutation, useMyRoomsQuery } from './queries'
 import type { MyRoom } from './roomModel'
-import { askConfirm, showNotice } from '../../shared/ui/notify'
+import { showNotice, useAskConfirm } from '../../shared/ui/notify'
 
 /** 내 합주실 대화상자가 그릴 것: 불러오는 중 · 실패(받은 목록 없음) · 받은 목록 */
 export type MyRoomsState = { status: 'loading' } | { status: 'error' } | { status: 'ready'; rooms: MyRoom[] }
@@ -11,6 +11,8 @@ export type MyRoomsState = { status: 'loading' } | { status: 'error' } | { statu
 export function useMyRooms(userId: string | undefined) {
   const { data, error, isFetching, refetch } = useMyRoomsQuery(userId)
   const deleteRoom = useDeleteRoomMutation()
+  // 내 합주실 창이 닫히면 열린 삭제 확인도 취소로 닫힌다
+  const askConfirm = useAskConfirm()
 
   useEffect(() => {
     if (error) console.error('Failed to fetch my rooms:', error)
