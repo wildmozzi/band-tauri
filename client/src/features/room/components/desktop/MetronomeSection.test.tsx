@@ -25,22 +25,34 @@ const metro = (over: Partial<MetronomeStats>) => ({ synced: true, outputLatencyM
 describe('MetronomeSection 출력 지연 보정 표시 (P2-3c)', () => {
   afterEach(() => cleanup())
 
-  it('보정 없음이면 루프백 측정 안내와 측정 화면 열기', () => {
+  const soundButton = () => screen.getByRole('button', { name: '클릭 소리 (나만)' })
+
+  it('보정 없음이면 클릭 소리 단추에 표시, 팝업 안에 루프백 측정 안내와 측정 화면 열기', () => {
     room.engineStats = { metronome: metro({}) }
     const onOpen = vi.fn()
     window.addEventListener(OPEN_LATENCY_MEASURE_EVENT, onOpen)
     render(<MetronomeSection isHost={false} />)
+    // 왼쪽 칸에는 줄을 두지 않는다(낮은 창에서 녹음 단추를 밀어내지 않게)
+    expect(screen.queryByTestId('metronome-latency')).toBeNull()
+    expect(soundButton().title).toBe('클릭 소리 (나만) — 출력 지연 보정 없음')
+    fireEvent.click(soundButton())
     const line = screen.getByTestId('metronome-latency')
     expect(line.dataset.source).toBe('none')
-    expect(line.textContent).toContain('루프백 측정을 하면 클릭이 더 정확해집니다')
-    fireEvent.click(screen.getByRole('button', { name: '지연 측정 열기' }))
+    expect(line.textContent).toBe('출력 지연 보정: 없음지연 측정 열기')
+    const open = screen.getByRole('button', { name: '지연 측정 열기' })
+    expect(open.title).toBe('루프백 측정을 하면 클릭이 더 정확해집니다(연주를 멈춘 뒤).')
+    fireEvent.click(open)
     expect(onOpen).toHaveBeenCalledTimes(1)
+    // 측정 화면으로 넘어가며 팝업을 닫는다
+    expect(screen.queryByTestId('metronome-latency')).toBeNull()
     window.removeEventListener(OPEN_LATENCY_MEASURE_EVENT, onOpen)
   })
 
-  it('드라이버 보고·루프백 측정이면 출처와 값만', () => {
+  it('드라이버 보고·루프백 측정이면 팝업 안에 출처와 값만, 단추 표시 없음', () => {
     room.engineStats = { metronome: metro({ outputLatencyMs: 4.2, outputLatencySource: 'loopback' }) }
     render(<MetronomeSection isHost={false} />)
+    expect(soundButton().title).toBe('클릭 소리 (나만)')
+    fireEvent.click(soundButton())
     expect(screen.getByTestId('metronome-latency').textContent).toBe('출력 지연 보정: 루프백 측정 4.2ms')
     expect(screen.queryByRole('button', { name: '지연 측정 열기' })).toBeNull()
   })
@@ -48,6 +60,7 @@ describe('MetronomeSection 출력 지연 보정 표시 (P2-3c)', () => {
   it('엔진 꺼짐(통계 없음)이면 표시하지 않는다', () => {
     room.engineStats = null
     render(<MetronomeSection isHost={false} />)
+    fireEvent.click(soundButton())
     expect(screen.queryByTestId('metronome-latency')).toBeNull()
   })
 })

@@ -107,6 +107,7 @@ function DialogPreview({ dialog, isHost }: { dialog: PreviewDialog; isHost: bool
  * 대화상자: ?dialog=info | settings | recordings | instrument | instrument-change | signout(로그아웃 전 확인, P2-34 ③ — &recording=1이면 녹음 중) — 고른 화면 위에 그 대화상자를 열어 둔다
  * 음원 함께 재생(P2-38, 연주 화면만): ?backing=empty | converting | confirm | loading | ready | playing | unsynced | error | undelivered | left | replacing — 없으면 음원 칸을 그리지 않는다
  * 로그인이 끝나 나옴 안내(P2-34 ⑤): ?ended=signed-out | switched — 빈 바탕 위에 그 안내만 그린다
+ * 출력 지연 보정(P2-3c, 연주 화면만): ?latency=none이면 보정 없음(클릭 소리 단추 표시·팝업의 측정 안내) — 없으면 드라이버 보고
  * ?theme=dark(기본) | light — 테마는 이 화면의 바깥 컨테이너에만 건다(웹 화면 위아래의 사이트 머리글·바닥글은 실제 테마를 따른다).
  */
 export function RoomPreview() {
@@ -118,6 +119,7 @@ export function RoomPreview() {
   const ended = ENDED.find((x) => x === params.get('ended')) ?? null
   const recordingNow = params.get('recording') === '1'
   const backing = PREVIEW_BACKINGS.find((x) => x === params.get('backing')) ?? null
+  const latencyNone = params.get('latency') === 'none'
   const qc = useQueryClient()
   const runtime = useMemo<RoomRuntime>(() => {
     // 미니 플레이어의 방 이름은 방 상세 캐시에서 온다
@@ -127,13 +129,18 @@ export function RoomPreview() {
     // 로그아웃 전 확인: 녹음 둘(하나는 이미 내려받음)
     if (dialog === 'signout') store.patch('recording', { recordings: [PREVIEW_RECORDINGS[0], { ...PREVIEW_RECORDINGS[1], downloaded: true }], isRecording: recordingNow })
     // 음원 함께 재생: 가짜 상태·엔진 통계와 내 음원분리 기록(고르기 대화상자)
-    if (backing && state.perform.stats) {
+    let stats = state.perform.stats
+    if (latencyNone && stats) {
+      stats = { ...stats, metronome: { ...stats.metronome, outputLatencyMs: null, outputLatencySource: null } }
+      store.patch('perform', { stats })
+    }
+    if (backing && stats) {
       const fake = previewBacking(backing)
-      store.patch('perform', { backing: fake.view, stats: { ...state.perform.stats, backing: fake.stats } })
+      store.patch('perform', { backing: fake.view, stats: { ...stats, backing: fake.stats } })
       qc.setQueryData(backingHistoryKey(undefined), PREVIEW_BACKING_HISTORY)
     }
     return { store, actions: previewActions(store, backing ? previewBackingCommands(store) : null) }
-  }, [view, ended, dialog, recordingNow, backing, qc])
+  }, [view, ended, dialog, recordingNow, backing, latencyNone, qc])
 
   return (
     <div data-theme={theme} data-testid="room-preview">

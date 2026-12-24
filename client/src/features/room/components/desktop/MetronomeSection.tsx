@@ -35,7 +35,7 @@ function parseMeter(v: string): { beats: number; unit: MetronomeBeatUnit } {
 const LEVEL_CLASS = [undefined, styles.group, styles.downbeat] as const
 
 /**
- * 왼쪽 칸의 공유 메트로놈(P2-3): 빠르기·박자, 방장의 시작/정지·값 고치기, 내 클릭 크기(나만), 출력 지연 보정 안내.
+ * 왼쪽 칸의 공유 메트로놈(P2-3): 빠르기·박자, 방장의 시작/정지·값 고치기, 내 클릭 크기(나만). 출력 지연 보정 안내는 클릭 소리 팝업 안(보정이 없으면 단추에 표시).
  * 동기 진단 줄은 엔진 진단("자세히")에 있다.
  */
 export function MetronomeSection({ isHost }: { isHost: boolean }) {
@@ -119,7 +119,17 @@ export function MetronomeSection({ isHost }: { isHost: boolean }) {
             side="top"
             align="end"
             className={styles.soundPopup}
-            trigger={(p) => <IconButton {...p} size="sm" icon="settings" aria-label="클릭 소리 (나만)" />}
+            trigger={(p) => (
+              <IconButton
+                {...p}
+                size="sm"
+                icon="settings"
+                aria-label="클릭 소리 (나만)"
+                // 보정이 없으면 단추에 표시를 달아 안에 있는 측정 안내를 찾게 한다
+                className={cx(m.latency?.needsMeasure && styles.needsMeasure)}
+                {...(m.latency?.needsMeasure && { title: '클릭 소리 (나만) — 출력 지연 보정 없음' })}
+              />
+            )}
           >
             {/* 내 클릭 소리·첫 박 강조(P2-31) — 각자 취향. 엔진이 합성하고 관람 방송·녹음에는 들어가지 않는다 */}
             <div className={styles.sound}>
@@ -134,26 +144,37 @@ export function MetronomeSection({ isHost }: { isHost: boolean }) {
               <Checkbox checked={m.accent} onChange={m.setAccent}>
                 <span title="끄면 모든 박을 같은 소리로 들려줍니다(나만).">첫 박 강조</span>
               </Checkbox>
+              {/* 출력 지연 보정(P2-3c): 실제 엔진은 늘 보내므로 왼쪽 칸에 두면 낮은 창(800×450)에서 녹음 단추를 밀어낸다 — 여기 둔다.
+                  엔진 진단("자세히")에도 같은 값이 있다 */}
+              {m.latency && (
+                <p className={cx(styles.hint, styles.latency)} data-testid="metronome-latency" data-source={m.latency.source ?? 'none'}>
+                  {m.latency.text}
+                  {/* 보정 없음: 낮은 창(800×450)에서도 팝업이 칸 위로 잘리지 않게 안내는 단추 하나로 줄이고 설명은 단추 도움말에 둔다 */}
+                  {m.latency.needsMeasure && (
+                    <>
+                      <br />
+                      <UiButton
+                        variant="ghost"
+                        size="sm"
+                        className={styles.link}
+                        title="루프백 측정을 하면 클릭이 더 정확해집니다(연주를 멈춘 뒤)."
+                        onClick={() => {
+                          setSoundOpen(false)
+                          window.dispatchEvent(new CustomEvent(OPEN_LATENCY_MEASURE_EVENT))
+                        }}
+                      >
+                        지연 측정 열기
+                      </UiButton>
+                    </>
+                  )}
+                </p>
+              )}
             </div>
           </Popover>
           <IconButton size="sm" icon={m.muted ? 'mute' : 'volume'} pressed={m.muted} aria-label="클릭 소리 끄기 (나만)" onClick={m.toggleMuted} />
         </span>
         <Slider label="클릭 크기" cap="bar" tone="neutral" value={m.volume} onChange={m.setVolume} valueText={`${Math.round(m.volume * 100)}%`} />
       </div>
-
-      {m.latency && (
-        <p className={styles.hint} data-testid="metronome-latency" data-source={m.latency.source ?? 'none'}>
-          {m.latency.text}
-          {m.latency.needsMeasure && (
-            <>
-              {' — '}루프백 측정을 하면 클릭이 더 정확해집니다(연주를 멈춘 뒤).{' '}
-              <UiButton variant="ghost" size="sm" className={styles.link} onClick={() => window.dispatchEvent(new CustomEvent(OPEN_LATENCY_MEASURE_EVENT))}>
-                지연 측정 열기
-              </UiButton>
-            </>
-          )}
-        </p>
-      )}
     </section>
   )
 }

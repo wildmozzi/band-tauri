@@ -184,6 +184,30 @@ test.describe('배치 (미리보기)', () => {
     await expect(diag.getByRole('button', { name: '진단 내보내기' })).toBeInViewport({ ratio: 1 })
   })
 
+  for (const [query, text] of [
+    ['', /^출력 지연 보정: 드라이버 보고 8\.4ms$/],
+    ['&latency=none', /^출력 지연 보정: 없음지연 측정 열기$/],
+  ] as const) {
+    test(`출력 지연 보정은 왼쪽 칸이 아니라 클릭 소리 팝업에 있고, 800×450에서도 화면 안에 보인다${query && ' — 보정 없음'}`, async ({ page }) => {
+      await page.setViewportSize({ width: 800, height: 450 })
+      await openPreview(page, `view=performer${query}`)
+      // 미리보기는 실제 엔진처럼 메트로놈 통계를 보낸다 — 왼쪽 칸에는 줄이 없고 녹음 단추가 보인다
+      await expect(page.getByTestId('metronome-latency')).toHaveCount(0)
+      await expect(page.getByRole('button', { name: '멀티트랙 녹음' })).toBeInViewport({ ratio: 1 })
+      await page.getByRole('button', { name: '클릭 소리 (나만)' }).click()
+      const popup = page.getByRole('dialog', { name: '클릭 소리 (나만)' })
+      await expect(popup.getByTestId('metronome-latency')).toHaveText(text)
+      await expect(popup).toBeInViewport({ ratio: 1 })
+      // 왼쪽 칸은 세로 스크롤 상자라 넘친 팝업이 잘린다 — 팝업이 칸 안에서 끝난다
+      const side = (await page.getByRole('complementary', { name: '메트로놈과 녹음' }).boundingBox())!
+      const box = (await popup.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(side.x)
+      expect(box.x + box.width).toBeLessThanOrEqual(side.x + side.width)
+      expect(box.y).toBeGreaterThanOrEqual(side.y)
+      expect(await pageOverflow(page)).toEqual({ x: 0, y: 0 })
+    })
+  }
+
   test('채널 메뉴는 800×450에서도 화면 안에 들어오고 페이지를 스크롤시키지 않는다 — 내리기 확인까지', async ({ page }) => {
     await page.setViewportSize({ width: 800, height: 450 })
     await openPreview(page, 'view=performer')
