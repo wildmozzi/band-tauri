@@ -5,8 +5,11 @@
 //! 정하고(`try_start` — 시작 전이면 그 프레임, 지났으면 지금 위치에 합류), 블록마다 서보가 비율을 정한다(`produce`, 2.5절 (3)).
 //! - 사상이 없거나 아직 못 쓰면(`MapReport::ready` — 기준 시계 표본이 모자람 포함) 시작하지 않고 기다린다. 이미 내던 중이면 마지막 비율로 잇는다(서보·적분을 멈춘다 —
 //!   기준 피어가 나가면 서버가 방을 일시정지한다).
-//! - 서보가 다시 맞추라고 하거나(오차 20 ms, 장치 공백이면 4 ms) 스레드가 500 ms 넘게 밀렸으면 새 epoch로 지금 위치에 다시 놓는다(다시 맞추기, `resyncs` — 앞서
-//!   채운 양만큼 무음). 시간축의 세대가 오른 것만으로는 다시 맞추지 않는다.
+//! - 서보가 다시 맞추라고 하면(오차 20 ms, 장치 공백·시계 추정의 다시 시작이면 1.5 ms) 흐름을 끊지 않고 **이어 붙인다**(`splice`): 이미 채운
+//!   블록은 그대로 내고, 다음 블록에서 옛 위치의 소리를 새 위치의 소리로 한 블록(약 5 ms)에 걸쳐 넘긴다 — 무음이 없다(P2-38-CS 서보
+//!   후속 2, 설계 2.5절 (10)). 전에는 채운 것을 버리고 다시 놓아 앞서 채운 양(약 97 ms)만큼 조용했다.
+//! - 이어 붙일 수 없으면(사상이 없다, 새 위치가 곡 밖이다) 또는 스레드가 500 ms 넘게 밀렸으면 새 epoch로 지금 위치에 다시 놓는다(앞서
+//!   채운 양만큼 무음). 둘 다 `resyncs`로 센다. 시간축의 세대가 오른 것만으로는 다시 맞추지 않는다.
 //!
 //! 시계를 읽지 않는다: 시간은 워커의 사상과 콜백의 재생 프레임으로만 안다(2피어 시뮬레이션이 같은 코드를 가상 시간으로 돈다).
 
@@ -46,6 +49,13 @@ const START_EARLY_MS: u64 = 30;
 /// 스레드가 재생 위치보다 이만큼 넘게 뒤처지면 이어서 만들지 않고 건너뛴다(ms). 그보다 작으면 이어 만들어 따라잡는다 —
 /// 건너뛰면 스템마다 pre-roll 240 ms를 다시 디코드해야 해서 작은 지각에는 손해다.
 const RESYNC_BEHIND_MS: u64 = 500;
+/// 이어 붙이는(`splice`) 가장 큰 움직임(ms). 이미 채운 블록 — 앞서 채우는 양, 평소 0.1초이고 언더런 뒤에는 0.25초까지
+/// (`LEAD_MAX_MS`) — 은 옛 자리의 소리로 나가므로 그동안은 움직인 만큼 어긋나 들린다. 이보다 크게 움직였으면 채운 것을 버리고
+/// 다시 놓는다(그만큼 조용하지만 바로 제자리다 — PR #359 리뷰 L2). 30 ms = 합주에서 지연으로 받아들이는 한계쯤이고, 시계 뜀·
+/// 한 방향 지연 변화로 생기는 움직임(수 ms ~ 10 ms)은 그 안이다.
+const SPLICE_MAX_MS: i64 = 30;
+/// 트랙 위치의 1 ms(트랙은 늘 48 kHz — `band_dsp::backing`의 `TRACK_RATE`).
+const TRACK_FRAMES_PER_MS: i64 = 48;
 /// 한 번에 섞는 입력 프레임 수.
 const MIX_CHUNK: usize = 1024;
 /// 트랙 켜기/끄기·음량이 바뀔 때의 램프: 이득 1을 5 ms(240프레임)에 지난다.
@@ -98,6 +108,8 @@ pub(crate) struct Run {
     mix: Vec<f32>,
     stem_buf: Vec<f32>,
     out: Vec<f32>,
+    /// 이어 붙일 때 옛 위치에서 이어 만든 블록(`splice`).
+    tail: Vec<f32>,
 }
 
 /// 실행 중인 스레드의 손잡이(엔진이 든다).
@@ -178,6 +190,7 @@ impl Run {
             mix: vec![0.0; MIX_CHUNK * 2],
             stem_buf: vec![0.0; MIX_CHUNK * 2],
             out: vec![0.0; BLOCK_FRAMES * 2],
+            tail: vec![0.0; BLOCK_FRAMES * 2],
         })
     }
 
@@ -307,6 +320,42 @@ impl Run {
         }
     }
 
+    /// 이어 붙이기: 장치 프레임 `frame`에서 시작하는 블록부터 사상이 말하는 위치로 옮긴다. 이미 채운 블록은 그대로 나가고(앞서 채운
+    /// 양만큼은 옛 자리의 소리다), 이 블록은 옛 위치에서 이어 만든 소리에서 새 위치의 소리로 올림 코사인으로 넘어간다 — 같은 곡의
+    /// 수 ms~수십 ms 떨어진 두 자리라 넘어가는 동안(256프레임, 48 kHz에서 5.3 ms) 소리가 끊기지 않는다. 디코더는 새 자리로
+    /// 옮긴다 — 켜진 스템마다 새 자리로 seek한다(pre-roll 240 ms씩 디코드, 다시 놓을 때와 같은 비용이고 이 스레드에서 치른다.
+    /// 2 ms만 움직여도 그렇다: 디코더가 든 80 ms 버퍼 안의 자리로 옮기는 지름길은 만들지 않았다 — 다시 맞추기는 드물고
+    /// 앞서 채운 0.1초가 그 시간을 덮는다). false = 못 한다(부르는 쪽이 다시 놓는다): 새 위치에 소리가 없거나 움직임이
+    /// `SPLICE_MAX_MS`보다 크다.
+    fn splice(&mut self, map: Option<&MapReport>, frame: u64) -> bool {
+        let (Some(m), Some(plan), Some(dur)) = (map, self.plan, self.track.as_ref().map(|t| t.frames)) else { return false };
+        // 새 위치가 계획의 시작 앞이거나 곡 끝 뒤면 이어 붙일 소리가 없다
+        let Placement::Start { x, joined: true, .. } = plan.place(&m.map, frame, dur) else { return false };
+        if ((x.raw() - self.vs.position().raw()) >> 32).abs() > SPLICE_MAX_MS * TRACK_FRAMES_PER_MS {
+            return false;
+        }
+        self.render_block();
+        self.tail.copy_from_slice(&self.out);
+        self.vs.reset(x);
+        self.servo.reset();
+        for d in &mut self.decs {
+            d.parked = true;
+        }
+        // 새 자리의 첫 블록: 오차 0에서 시작하므로 피드포워드 비율이다(다시 맞추라고 하지 않는다)
+        let steered = self.steer(map, frame);
+        debug_assert!(steered, "방금 놓은 자리에서 다시 맞추기");
+        self.render_block();
+        let n = BLOCK_FRAMES as f32;
+        for (i, (o, t)) in self.out.as_chunks_mut::<2>().0.iter_mut().zip(self.tail.as_chunks::<2>().0).enumerate() {
+            let w = 0.5 - 0.5 * (std::f32::consts::PI * (i as f32 + 0.5) / n).cos();
+            o[0] = t[0] + (o[0] - t[0]) * w;
+            o[1] = t[1] + (o[1] - t[1]) * w;
+        }
+        self.push_out(dur);
+        self.ctl.resyncs.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+
     /// 다시 맞추기: 채운 것을 버리고 지금 위치에 다시 놓는다. 사상이 없으면 동기가 돌아올 때까지 조용하다.
     fn resync(&mut self, map: Option<&MapReport>) {
         self.halt();
@@ -365,8 +414,11 @@ impl Run {
                 break;
             }
             if !self.steer(map, next) {
-                // 같은 사상으로 다시 놓으면 오차가 0이라 되풀이되지 않는다
-                return self.resync(map);
+                // 같은 사상으로 옮기면 오차가 0이라 되풀이되지 않는다
+                if !self.splice(map, next) {
+                    return self.resync(map);
+                }
+                continue;
             }
             self.produce();
         }
@@ -391,6 +443,12 @@ impl Run {
     /// 블록 하나(장치 256프레임)를 만들어 링에 넣는다.
     fn produce(&mut self) {
         let Some(dur) = self.track.as_ref().map(|t| t.frames) else { return };
+        self.render_block();
+        self.push_out(dur);
+    }
+
+    /// 리샘플러의 지금 위치에서 블록 하나를 `self.out`에 만든다.
+    fn render_block(&mut self) {
         let mut need = self.vs.input_needed(BLOCK_FRAMES);
         while need > 0 {
             let n = need.min(MIX_CHUNK).min(self.vs.input_space());
@@ -404,6 +462,10 @@ impl Run {
         }
         self.out.fill(0.0);
         self.vs.render(&mut self.out);
+    }
+
+    /// `self.out`을 흐름의 다음 블록으로 링에 넣는다.
+    fn push_out(&mut self, dur: u64) {
         // 다음 블록의 첫 위치가 곡 끝 이상이면 이 블록이 마지막이다(끝 뒤의 입력은 0이라 블록 뒤쪽은 무음)
         let last = self.vs.position().floor() >= dur as i64;
         let Some(p) = &mut self.play else { return };
@@ -476,5 +538,215 @@ impl Run {
         let x = TrackPos::from_raw(self.vs.position().raw() - self.vs.step_raw() * ahead).floor();
         self.ctl.pos_frames.store(x.clamp(plan.pos_frames as i64, dur.max(plan.pos_frames) as i64) as u64, Ordering::Relaxed);
         self.ctl.live_seq.store(self.seq, Ordering::Release);
+    }
+}
+
+/// 실제 디코드 경로의 이어 붙이기(PR #359 리뷰 M3). 가상 시간 시뮬레이션(`tests/backing_sync.rs`)은 디코더 대신 위치를 말하는 신호를
+/// 쓰므로 `mix_into` → `StemDecoder`(Ogg Opus) → 리샘플러 → 링 → 콜백(`BackingRt::render`)을 지나는 길은 여기서 본다. 스레드 없이
+/// `Run::tick`을 콜백 하나(128프레임)마다 부른다.
+#[cfg(test)]
+mod tests {
+    use super::super::rt::{backing_ring, BackingRt};
+    use super::super::store::{tests::tone_ogg, Store};
+    use super::super::sync::BackingSyncRt;
+    use super::super::types::BackingStemInfo;
+    use super::*;
+    use band_dsp::backing::plan::EarMap;
+
+    const RATE: u32 = 48_000;
+    const BUF: usize = 128;
+    /// 스템 둘: (이름, Hz, 진폭). 50 ms를 옮겨도 위상이 겹치지 않는 주파수다.
+    const STEMS: [(&str, f32, f32); 2] = [("drums", 437.0, 0.2), ("bass", 1013.0, 0.2)];
+    /// 곡 시작(트랙 프레임 0)이 귀에 닿는 장치 프레임.
+    const START_FRAME: u64 = 24_000;
+
+    struct Rig {
+        ctl: Arc<Ctl>,
+        run: Run,
+        rt: BackingRt,
+        sync: BackingSyncRt,
+        counters: Arc<AudioCounters>,
+        map: EarMap,
+        /// 지금까지 콜백이 낸 소리(왼쪽 채널). 색인 = 장치 프레임.
+        out: Vec<f32>,
+    }
+
+    impl Rig {
+        /// `frames`프레임짜리 두 스템 곡을 올리고 재생 계획을 건다.
+        fn new(frames: usize) -> Rig {
+            let mut store = Store::default();
+            let oggs: Vec<Vec<u8>> = STEMS.iter().map(|&(_, hz, amp)| tone_ogg(frames, hz, amp)).collect();
+            store.begin("t", STEMS.iter().zip(&oggs).map(|(s, o)| BackingStemInfo { name: s.0.into(), bytes: o.len() as u64 }).collect(), frames as u64).unwrap();
+            for (s, o) in STEMS.iter().zip(oggs) {
+                store.load_stem("t", s.0, o).unwrap();
+            }
+            let track = store.commit("t").unwrap();
+            let ctl = Arc::new(Ctl::default());
+            let (sync, cell) = BackingSyncRt::new(ctl.refs.clone());
+            let (rt, prod) = backing_ring();
+            let counters = Arc::new(AudioCounters::default());
+            ctl.attach(prod.shared().clone(), cell.clone(), None);
+            let run = Run::new(ctl.clone(), prod, counters.clone(), cell, RATE).unwrap();
+            let map = EarMap { a_us: 1e6, b_us: 1e6 / RATE as f64, f0: 0, synced: true, generation: 1, jump_us: 0.0 };
+            ctl.update(|c| {
+                c.track = Some(track);
+                c.playing = true;
+                c.pos = 0;
+                c.start_us = Some(map.a_us + map.b_us * START_FRAME as f64);
+                c.ref_tag = ctl.refs.set(None);
+                (true, ())
+            });
+            let mut rig = Rig { ctl, run, rt, sync, counters, map, out: Vec::new() };
+            rig.publish();
+            rig
+        }
+
+        fn publish(&mut self) {
+            self.sync.refresh();
+            self.sync.publish(&MapReport { tag: self.sync.reference().0, map: self.map, limited: false, ref_unsupported: false, settled: true });
+        }
+
+        /// 사상이 `ms`만큼 움직였다(시계 뜀): 같은 장치 프레임이 그만큼 늦은 기준 시각 = 그만큼 뒤의 트랙 위치.
+        fn jump(&mut self, ms: f64) {
+            self.map.a_us += ms * 1e3;
+            self.map.jump_us += ms * 1e3;
+            self.map.generation += 1;
+            self.publish();
+        }
+
+        /// 장치 프레임 `until`까지 콜백과 스레드를 번갈아 돌린다. 돌려주는 값 = 재생 계획이 살아 있는가.
+        fn run_to(&mut self, until: usize) -> bool {
+            let mut live = true;
+            let mut buf = [0.0f32; BUF * 2];
+            while self.out.len() < until {
+                live = self.run.tick();
+                buf.fill(0.0);
+                self.rt.render(self.out.len() as u64, &mut buf);
+                self.out.extend(buf.as_chunks::<2>().0.iter().map(|f| f[0]));
+                self.counters.out_played_frames.store(self.out.len() as u64, Ordering::Relaxed);
+            }
+            live
+        }
+
+        /// `stems`(STEMS의 색인)만 켜져 있을 때 트랙 위치 `x`의 소리.
+        fn tone(x: f64, stems: &[usize]) -> f32 {
+            stems.iter().map(|&i| (x * STEMS[i].1 as f64 * std::f64::consts::TAU / 48_000.0).sin() as f32 * STEMS[i].2).sum()
+        }
+
+        /// 장치 프레임 `[from, to)`의 소리가 "트랙 위치 = 장치 프레임 − START_FRAME + `shift_ms`"의 소리와 다른 정도(RMS).
+        fn rms_off(&self, from: usize, to: usize, shift_ms: f64, stems: &[usize]) -> f32 {
+            let sq: f32 = (from..to).map(|f| (self.out[f] - Self::tone(f as f64 - START_FRAME as f64 + shift_ms * 48.0, stems)).powi(2)).sum();
+            (sq / (to - from) as f32).sqrt()
+        }
+
+        /// `[from, to)`에서 이웃한 샘플의 가장 큰 차.
+        fn max_step(&self, from: usize, to: usize) -> f32 {
+            self.out[from..to].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+        }
+
+        /// `[from, to)`를 64프레임씩 잘랐을 때 가장 조용한 조각의 RMS.
+        fn quietest(&self, from: usize, to: usize) -> f32 {
+            self.out[from..to].chunks(64).map(|c| (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).sqrt()).fold(f32::INFINITY, f32::min)
+        }
+    }
+
+    /// 두 톤 합의 이웃 샘플 차의 상한(진폭 × 2π·Hz/48000의 합)에 코덱 잡음 여유.
+    fn step_limit(stems: &[usize]) -> f32 {
+        stems.iter().map(|&i| STEMS[i].2 * std::f32::consts::TAU * STEMS[i].1 / 48_000.0).sum::<f32>() * 1.25
+    }
+
+    /// 뜀 `ms`를 장치 프레임 `at`에 알린 뒤의 결과: (다시 맞춘 횟수, 뜀 앞뒤 0.5초에서 가장 큰 이웃 샘플 차, 가장 조용한 조각,
+    /// 뜀 0.3~0.5초 뒤의 소리가 새 자리와 다른 정도, 뜀 전 0.2초의 소리가 옛 자리와 다른 정도).
+    fn jumped(ms: f64, at: usize) -> (u64, f32, f32, f32, f32) {
+        let mut rig = Rig::new(4 * 48_000);
+        rig.run_to(at);
+        rig.jump(ms);
+        assert!(rig.run_to(at + 24_000));
+        let (under, late) = rig.ctl.rt_counts();
+        assert_eq!((under, late), (0, 0), "{ms} ms: 언더런·늦은 블록");
+        (
+            rig.ctl.resyncs.load(Ordering::Relaxed),
+            rig.max_step(at - 9_600, at + 24_000),
+            rig.quietest(at - 9_600, at + 24_000),
+            rig.rms_off(at + 14_400, at + 24_000, ms, &[0, 1]),
+            rig.rms_off(at - 9_600, at, 0.0, &[0, 1]),
+        )
+    }
+
+    /// 사상이 ±2~25 ms 움직이면 무음도 딸깍도 없이 새 자리로 넘어간다: 이웃 샘플 차가 소리 자신의 것보다 크지 않고, 조용한 조각이
+    /// 없고, 넘어간 뒤의 소리는 새 자리의 소리다(실제 Ogg Opus 스템 둘을 실제 디코더로).
+    #[test]
+    fn a_splice_through_the_real_decoder_is_seamless_and_lands_on_the_new_position() {
+        for ms in [2.0, -2.0, 10.0, -10.0, 25.0, -25.0] {
+            // 뜀을 알리는 때를 블록(256)·콜백(128) 경계와 어긋나게도 둔다
+            for at in [72_000, 72_000 + 128 * 7] {
+                let (resyncs, step, quiet, after, before) = jumped(ms, at);
+                // 잰 값: 이웃 샘플 차 0.0383(소리 자신의 상한 0.0380), 가장 조용한 조각 0.12~0.17, 옛·새 자리와의 차 0.0015~0.0017
+                assert_eq!(resyncs, 1, "{ms} ms");
+                assert!(step <= step_limit(&[0, 1]), "{ms} ms @{at}: 이웃 샘플 차 {step} (한도 {})", step_limit(&[0, 1]));
+                assert!(quiet > 0.05, "{ms} ms @{at}: 조용한 조각 RMS {quiet}");
+                assert!(before < 0.02 && after < 0.02, "{ms} ms @{at}: 옛 자리와 {before}, 새 자리와 {after}");
+            }
+        }
+    }
+
+    /// `SPLICE_MAX_MS`보다 크게 움직이면 이어 붙이지 않고 다시 놓는다: 잠깐(앞서 채우는 양쯤) 조용하고 그 뒤는 새 자리의 소리다.
+    /// 내릴 때·올릴 때는 콜백의 램프라 딸깍은 없다.
+    #[test]
+    fn a_move_past_the_splice_limit_falls_back_to_a_hard_resync() {
+        for ms in [50.0, -50.0] {
+            let (resyncs, step, quiet, after, _) = jumped(ms, 72_000);
+            assert_eq!(resyncs, 1, "{ms} ms");
+            assert!(step <= step_limit(&[0, 1]), "{ms} ms: 이웃 샘플 차 {step}");
+            assert!(quiet < 1e-4, "{ms} ms: 다시 놓으면 조용한 조각이 있다({quiet})");
+            assert!(after < 0.02, "{ms} ms: 새 자리와 {after}");
+        }
+        // 한도(30 ms)의 양쪽: 28 ms는 이어 붙이고(조용한 조각 없음) 32 ms는 다시 놓는다
+        for (ms, spliced) in [(28.0, true), (-28.0, true), (32.0, false), (-32.0, false)] {
+            let (resyncs, step, quiet, after, _) = jumped(ms, 72_000);
+            assert_eq!(resyncs, 1, "{ms} ms");
+            assert!(step <= step_limit(&[0, 1]) && after < 0.02, "{ms} ms: 이웃 샘플 차 {step}, 새 자리와 {after}");
+            assert_eq!(quiet > 0.05, spliced, "{ms} ms: 가장 조용한 조각 {quiet}");
+        }
+    }
+
+    /// 스템을 끄는 램프(240프레임) 도중에 이어 붙여도 딸깍이 없고, 끝난 뒤에는 켜진 스템만 새 자리에서 난다.
+    #[test]
+    fn a_splice_during_a_stem_toggle_ramp_is_seamless() {
+        for ms in [2.0, -10.0] {
+            let at = 72_000;
+            let mut rig = Rig::new(4 * 48_000);
+            rig.run_to(at);
+            let bass = rig.run.decs[1].slot;
+            rig.ctl.stem_on[bass].store(false, Ordering::Relaxed);
+            rig.jump(ms);
+            rig.run_to(at + 24_000);
+            assert_eq!(rig.ctl.resyncs.load(Ordering::Relaxed), 1);
+            let step = rig.max_step(at - 9_600, at + 24_000);
+            assert!(step <= step_limit(&[0, 1]), "{ms} ms: 이웃 샘플 차 {step}");
+            assert!(rig.quietest(at - 9_600, at + 24_000) > 0.05, "{ms} ms: 조용한 조각");
+            let after = rig.rms_off(at + 14_400, at + 24_000, ms, &[0]);
+            assert!(after < 0.02, "{ms} ms: 켜진 스템의 새 자리와 {after}");
+        }
+    }
+
+    /// 곡 끝 근처에서 움직여도(이어 붙일 새 자리가 곡 끝을 넘는 때 포함) 딸깍 없이 끝난다 — 재생 계획이 끝나고 `ended`가 선다.
+    #[test]
+    fn a_splice_near_the_track_end_ends_cleanly() {
+        let frames = 96_000usize;
+        let end = START_FRAME as usize + frames;
+        for ms in [2.0, 10.0, 25.0, -10.0] {
+            // 뜀을 알리는 때: 곡 끝 160 ms 전부터 10 ms 간격
+            for back in (0..16).map(|k| 480 * (k + 1)) {
+                let mut rig = Rig::new(frames);
+                rig.run_to(end - back);
+                rig.jump(ms);
+                let live = rig.run_to(end + 14_400);
+                assert!(!live, "{ms} ms, 끝 {back}프레임 전: 계획이 끝나지 않았다");
+                assert_eq!(rig.ctl.ended_seq.load(Ordering::Acquire), rig.ctl.cmd().seq, "{ms} ms, 끝 {back}프레임 전");
+                let step = rig.max_step(end - 24_000, end + 14_400);
+                assert!(step <= step_limit(&[0, 1]), "{ms} ms, 끝 {back}프레임 전: 이웃 샘플 차 {step}");
+            }
+        }
     }
 }
