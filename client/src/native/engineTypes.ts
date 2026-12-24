@@ -118,7 +118,7 @@ export interface RelayStats {
   /** 릴레이 상한(2Mbps/2500pps)의 90% 초과: 릴레이가 패킷을 버리기 시작한다(PCM16 + 릴레이 피어 여럿) */
   overBudget: boolean
   /** 코덱이 PCM16인데 릴레이 대역(상한의 90%)에 닿아 릴레이 경로 피어에게 Opus로 자동 전환해 보내는 중(P1-4c) */
-  autoOpus?: boolean
+  autoOpus: boolean
 }
 
 /**
@@ -165,8 +165,8 @@ export interface SendQueueStats {
 export interface CpuStats {
   /** 워커 스레드 CPU(%, 스레드 사이클 / TSC). 앱 전체 CPU 아님. Windows x64가 아니거나 첫 창 전이면 null */
   workerPct: number | null
-  /** 음원 스레드(`band-backing`, P2-38) CPU(%, 같은 방식). 스레드가 없거나 첫 창 전이면 null, 옛 엔진이면 없음 */
-  backingPct?: number | null
+  /** 음원 스레드(`band-backing`, P2-38) CPU(%, 같은 방식). 스레드가 없거나 첫 창 전이면 null */
+  backingPct: number | null
   callbackLoadPct: number
   callbackP50Us: number
   callbackP99Us: number
@@ -178,15 +178,27 @@ export interface CpuStats {
   callbacks: number
   /** 창 길이(ms). 0이면 아직 첫 창 전 */
   windowMs: number
-  /** 워커 수면 overshoot(요청보다 늦게 깬 양) 중앙값·p99·최대(µs, P2-17c). 옛 엔진이면 없음 */
-  workerWakeP50Us?: number
-  workerWakeP99Us?: number
-  workerWakeMaxUs?: number
+  /** 워커 수면 overshoot(요청보다 늦게 깬 양) 중앙값·p99·최대(µs, P2-17c) */
+  workerWakeP50Us: number
+  workerWakeP99Us: number
+  workerWakeMaxUs: number
   /** 은닉 마감 여유(µs, 고정 1500). 대략 150µs + overshoot p99 + 워커 반복 시간을 덮어야 한다 */
-  deadlineGuardUs?: number
-  /** 직전 창 워커 기다림 중 FINE_POLL 수면·마감 직전 돌기 비율(%, P2-17g). 나머지는 POLL. 옛 엔진이면 없음 */
-  workerFineNapPct?: number
-  workerSpinPct?: number
+  deadlineGuardUs: number
+  /** 직전 창 워커 기다림 중 FINE_POLL 수면·마감 직전 돌기 비율(%, P2-17g). 나머지는 POLL */
+  workerFineNapPct: number
+  workerSpinPct: number
+}
+
+/**
+ * engine_add_peer의 `pa`: 이 피어의 관객 PA(관람 방송 전용 믹스) 처음 값(P2-30). engine_set_pa_gain과 같은 뜻.
+ * 방송 담당이 피어를 붙일 때 같이 넘기면 붙은 직후 기본값(0 dB)으로 관객에게 나가는 순간이 없다.
+ */
+export interface PeerPa {
+  /** 0..4 (1 = 0 dB) */
+  gain: number
+  muted: boolean
+  /** -1(왼쪽)..1(오른쪽), 생략하면 가운데 */
+  pan?: number
 }
 
 /** engine_set_relay 인자: 서버 relay-token 메시지의 addr/token/expiresIn */
@@ -222,35 +234,35 @@ export interface PeerStats {
   concealed: number
   level: number
   /** 실제 재생 지연(ms): 벽시계로 잰 버퍼 지연(소스 링 포함) + 장치 출력 버퍼. bufferMs와 크게 벌어지면 숨은 지연 누적 */
-  playoutMs?: number
+  playoutMs: number
   /** 이 피어가 나에게 에코 측정을 요청 중(동의를 물어야 함) */
-  echoRequested?: boolean
+  echoRequested: boolean
   /** 내가 이 피어의 소리를 되돌려 보내는 중(동의함) */
-  echoActive?: boolean
+  echoActive: boolean
   /** 이 피어가 내 소리를 되돌려 보내는 중(내 에코 측정 진행 중) */
-  peerEchoing?: boolean
+  peerEchoing: boolean
   /** 이 피어에게 마지막으로 보낸 내 소리의 코덱(아직 안 보냈으면 null) */
-  txCodec?: CodecKind | null
+  txCodec: CodecKind | null
   /** txCodec이 PCM16 설정에서 자동 전환한 Opus다(이유는 txCodecReason) */
-  txCodecAuto?: boolean
-  /** 자동 전환 이유(txCodecAuto일 때). 옛 엔진 빌드에는 없다 */
-  txCodecReason?: TxCodecReason | null
-  /** 이 피어가 알려 온 내 소리의 수신 손실률·은닉률(%, 그쪽 최근 5초). 보고가 3초 넘게 없으면 null(옛 엔진, 그쪽 재생 전) */
-  remoteLossPct?: number | null
-  remoteConcealPct?: number | null
-  /** engine_add_peer → 이 피어와 처음 Connected(ms, P1-20). 아직이면 null. 재연결·경로 전환으로 다시 재지 않는다(옛 엔진에는 없다) */
-  connectMs?: number | null
+  txCodecAuto: boolean
+  /** 자동 전환 이유(txCodecAuto일 때) */
+  txCodecReason: TxCodecReason | null
+  /** 이 피어가 알려 온 내 소리의 수신 손실률·은닉률(%, 그쪽 최근 5초). 보고가 3초 넘게 없으면 null(그쪽이 옛 앱이거나 재생 전) */
+  remoteLossPct: number | null
+  remoteConcealPct: number | null
+  /** engine_add_peer → 이 피어와 처음 Connected(ms, P1-20). 아직이면 null. 재연결·경로 전환으로 다시 재지 않는다 */
+  connectMs: number | null
   /** engine_add_peer → 이 피어의 실제 소리가 처음 재생된 순간(ms, P1-20). 아직이면 null. 리셋 규칙은 connectMs와 같다 */
-  firstAudioMs?: number | null
-  /** 상대 송신 프레임(ms, P2-8b): 이 피어에게서 받은 Audio 헤더 값(2.5 | 5 | 10). 아직 못 받았거나 옛 엔진이면 null/없음 */
-  remoteFrameMs?: number | null
-  /** 상대 입력 장치 버퍼(ms, P2-8b): 이 피어가 Ping으로 알려 온 그쪽 실측 콜백 크기. 옛 엔진이거나 보고가 3초 넘게 없으면 null/없음 */
-  remoteInputBufferMs?: number | null
-  /** net 재전송 창에서 버린 이 피어의 수신 패킷(누적, 이 피어 항목 동안). Dup = 이미 받은 seq의 사본·재전송(망 중복·경로 전환 중 두 경로 수신·재생 공격), Stale = Audio seq 창(1024패킷)보다 옛 패킷. 수신 큐 전에 버려 late·lossPct에 없다. 옛 엔진에는 없다 */
-  rxDupDropped?: number
-  rxStaleDropped?: number
-  /** 손실 모양·은닉 방식·도착 여유(P2-17h, 이 피어 항목 동안 누적). FEC/중복 전송 결정용 측정. 옛 엔진에는 없다 */
-  lossShape?: LossShapeStats
+  firstAudioMs: number | null
+  /** 상대 송신 프레임(ms, P2-8b): 이 피어에게서 받은 Audio 헤더 값(2.5 | 5 | 10). 아직 못 받았으면 null */
+  remoteFrameMs: number | null
+  /** 상대 입력 장치 버퍼(ms, P2-8b): 이 피어가 Ping으로 알려 온 그쪽 실측 콜백 크기. 그쪽이 옛 앱이거나 보고가 3초 넘게 없으면 null */
+  remoteInputBufferMs: number | null
+  /** net 재전송 창에서 버린 이 피어의 수신 패킷(누적, 이 피어 항목 동안). Dup = 이미 받은 seq의 사본·재전송(망 중복·경로 전환 중 두 경로 수신·재생 공격), Stale = Audio seq 창(1024패킷)보다 옛 패킷. 수신 큐 전에 버려 late·lossPct에 없다. */
+  rxDupDropped: number
+  rxStaleDropped: number
+  /** 손실 모양·은닉 방식·도착 여유(P2-17h, 이 피어 항목 동안 누적). FEC/중복 전송 결정용 측정. */
+  lossShape: LossShapeStats
 }
 
 /** 손실 모양 통계(P2-17h, 설계 1.2절 "손실 모양 통계") */
@@ -259,8 +271,8 @@ export interface LossShapeStats {
   frameMs: number
   /** 끝내 안 온 seq의 연속 길이 히스토그램(버킷 1, 2, 3–4, 5–8, 9–16, 17+ 패킷 — peerDiagFormat LOSS_RUN_BUCKETS). 최근 256패킷 안의 손실은 아직 확정 전이라 없다 */
   lossRuns: number[]
-  /** lossRuns 17+ 버킷 연속들의 패킷 수 합(긴 버스트 손실 수를 정확히). 옛 엔진에는 없다 */
-  lossLongPkts?: number
+  /** lossRuns 17+ 버킷 연속들의 패킷 수 합(긴 버스트 손실 수를 정확히). */
+  lossLongPkts: number
   /** 도착했지만 재생 마감을 놓친 seq의 연속 길이 히스토그램(같은 버킷) */
   lateRuns: number[]
   /** 도착 여유 = 직접 잰 "은닉 마감 − 도착"(ms, 버킷 <0, 0–0.5, 0.5–1, 1–2, 2–2.5, 2.5–3, 3–5, 5–7.5, 7.5–10, ≥10 — ARRIVAL_MARGIN_BUCKETS) 히스토그램. 꺼낸 패킷마다(제때 재생 ≥ 0) + 마감 놓친 패킷마다(< 0). ≥ F 비율 = 1프레임 늦은 복사본/FEC가 마감 안에 드는 비율 */
@@ -382,54 +394,58 @@ export interface EngineStats {
   deviceBuffer: number
   inputLevel: number
   outputLevel: number
+  /** 관객 PA 믹스(관람 방송으로 나가는 소리) 레벨, 0..1 선형 RMS(P2-30). 정지 상태면 0 */
+  paLevel: number
+  /** "관객 소리 듣기"(`engine_set_pa_monitor`)가 켜져 있다 — 장치 출력이 관객 PA 믹스다(P2-30). 엔진 재시작 간 유지 */
+  paMonitor: boolean
   xruns: number
   /** 로컬 처리 지연(GOAL 1절 정의: 입력 버퍼+프레임+출력 링+출력 버퍼). 콜백 구동 믹스라 출력 링은 0 */
   estLatencyMs: number
-  /** 내 소리의 송신 프레임(ms, 설정 frameMs — 모든 피어에게 같다. 코덱은 피어별 txCodec). 정지 상태면 0, 옛 엔진이면 없음 */
-  txFrameMs?: number
+  /** 내 소리의 송신 프레임(ms, 설정 frameMs — 모든 피어에게 같다. 코덱은 피어별 txCodec). 정지 상태면 0 */
+  txFrameMs: number
   /** 모니터 경로(내 입력 → 내 출력) 지연 */
-  monitorLatencyMs?: number
+  monitorLatencyMs: number
   /** 오디오 스트림 에러 누적(비치명 포함) */
-  streamErrors?: number
+  streamErrors: number
   /** 장치를 잃음(콜백 1초 정지, 장치 분리·무효화, 기본 장치 변경). true면 running=false */
-  deviceLost?: boolean
-  /** 드라이버가 리셋을 요청했다(ASIO kAsioResetRequest — 제어판에서 버퍼 크기·샘플레이트 변경 등, P1-11). 엔진이 디바운스한 뒤 켜고 엔진이 끝날 때까지 유지. true면 deviceLost도 true. 옛 엔진이면 없음 */
-  deviceReset?: boolean
+  deviceLost: boolean
+  /** 드라이버가 리셋을 요청했다(ASIO kAsioResetRequest — 제어판에서 버퍼 크기·샘플레이트 변경 등, P1-11). 엔진이 디바운스한 뒤 켜고 엔진이 끝날 때까지 유지. true면 deviceLost도 true */
+  deviceReset: boolean
   /** 스트림이 복구되지 않는 오류로 멈춤(치명 오류, 재시작 반복 실패). 장치는 남아 있을 수 있다. true면 running=false */
-  streamFailed?: boolean
+  streamFailed: boolean
   /** 일시 오류 반복으로 자체 WASAPI 스트림을 재시작한 횟수 */
-  streamRestarts?: number
+  streamRestarts: number
   /** 캡처 DATA_DISCONTINUITY 횟수(입력 오버런, xruns에도 포함). 자체 WASAPI만 센다 */
-  inputDiscontinuities?: number
+  inputDiscontinuities: number
   /** 장치가 SILENT로 표시한 캡처 패킷 수(자체 WASAPI) */
-  inputSilentPackets?: number
+  inputSilentPackets: number
   /** 실제 출력 장치 주기(ms). 자체 WASAPI는 장치에 설정된 주기, cpal은 실측 콜백 크기 */
-  devicePeriodMs?: number
-  /** 리샘플러(P2-17e). 입·출력 장치가 모두 48kHz(리샘플 없음)거나 정지 상태면 null, 옛 엔진이면 없음 */
-  resampler?: ResamplerStats | null
+  devicePeriodMs: number
+  /** 리샘플러(P2-17e). 입·출력 장치가 모두 48kHz(리샘플 없음)거나 정지 상태면 null */
+  resampler: ResamplerStats | null
   /** 실제로 열린 오디오 백엔드(`AudioBackendKind`, 입·출력이 다르면 `입력/출력`). 정지 상태면 빈 문자열 */
-  backend?: string
+  backend: string
   /** 스레드 우선순위 설정 결과(MMCSS 등록 여부, 1ms 타이머) */
-  threadPriority?: ThreadPriorityStats
-  /** 하이브리드 CPU 코어 배치(P1-21): 워커·수신 스레드가 P/E/LP-E 코어에서 돈 비율(시작부터 누적). 비Windows·옛 엔진은 null/없음 */
-  corePlacement?: CorePlacementStats | null
-  /** 워커·수신 스레드에 적용한 코어 배치 정책과 결과(P1-21 2단계, 기본은 둘 다 off). 비Windows·정지 상태·옛 엔진은 null/없음 */
-  threadPolicy?: ThreadPolicyStats | null
+  threadPriority: ThreadPriorityStats
+  /** 하이브리드 CPU 코어 배치(P1-21): 워커·수신 스레드가 P/E/LP-E 코어에서 돈 비율(시작부터 누적). 비Windows는 null */
+  corePlacement: CorePlacementStats | null
+  /** 워커·수신 스레드에 적용한 코어 배치 정책과 결과(P1-21 2단계, 기본은 둘 다 off). 비Windows·정지 상태는 null */
+  threadPolicy: ThreadPolicyStats | null
   peers: PeerStats[]
   /** 릴레이 등록 상태. 릴레이를 설정하지 않았으면 null/undefined */
-  relay?: RelayStats | null
+  relay: RelayStats | null
   /** 오디오 UDP DSCP 마킹 상태. 네트워크 미시작이면 null */
-  qos?: QosStats | null
+  qos: QosStats | null
   /** 송신 큐 지연(직전 2초 창). 네트워크 미시작이면 null */
-  sendQueue?: SendQueueStats | null
-  /** 공유 메트로놈 상태(P2-3). 옛 엔진이면 없음 */
-  metronome?: MetronomeStats
-  /** 워커 CPU·RT 콜백 실행시간(P1-10). 옛 엔진이면 없음 */
-  cpu?: CpuStats
-  /** 합주 녹음 상태(P2-4). 녹음 중이 아니면 null, 옛 엔진이면 없음 */
-  recording?: RecordStats | null
-  /** 음원 함께 재생 상태(P2-38). 곡이 없으면 null, 옛 엔진이면 없음. 엔진이 꺼져 있어도 적재된 곡이 있으면 나온다 */
-  backing?: BackingStats | null
+  sendQueue: SendQueueStats | null
+  /** 공유 메트로놈 상태(P2-3) */
+  metronome: MetronomeStats
+  /** 워커 CPU·RT 콜백 실행시간(P1-10) */
+  cpu: CpuStats
+  /** 합주 녹음 상태(P2-4). 녹음 중이 아니면 null */
+  recording: RecordStats | null
+  /** 음원 함께 재생 상태(P2-38). 곡이 없으면 null. 엔진이 꺼져 있어도 적재된 곡이 있으면 나온다 */
+  backing: BackingStats | null
 }
 
 // ── 음원 함께 재생(P2-38, 설계 1.6절) ──
@@ -595,10 +611,10 @@ export interface RecordSummary {
   startedAtMs: number
   tracks: RecordTrack[]
   error: string | null
-  /** 은닉·버림·언더런 구간 수(모든 트랙 합, P2-4a). 옛 엔진이면 없음 */
-  markers?: number
-  /** 마커 사이드카 파일 이름(세션 폴더 안, `markers.json`). 쓰지 못했으면 null, 옛 엔진이면 없음 */
-  markersFile?: string | null
+  /** 은닉·버림·언더런 구간 수(모든 트랙 합, P2-4a) */
+  markers: number
+  /** 마커 사이드카 파일 이름(세션 폴더 안, `markers.json`). 쓰지 못했으면 null */
+  markersFile: string | null
 }
 
 /** `markers.json`의 구간 하나(P2-4a). 위치는 녹음 시작 기준 프레임 = 트랙 파일 샘플 위치 */
@@ -621,15 +637,15 @@ export interface RecordMarkersFile {
   mergeGapFrames: number
   accuracyFrames: number
   lostEvents: number
-  /** 트랙·종류별 구간 상한(1만)을 넘어 세기만 한 이벤트 수. 옛 엔진에는 없다. */
-  overflowEvents?: number
+  /** 트랙·종류별 구간 상한(1만)을 넘어 세기만 한 이벤트 수. */
+  overflowEvents: number
   tracks:{ file: string; name: string; kind: RecordTrack['kind']; peerId: string | null; markers: RecordMarker[] }[]
 }
 
 /** `engine_record_pick_folder` 결과. saveError: 고른 폴더를 앱 설정에 남기지 못함(이번 실행만 그 폴더, 다음 실행은 이전 폴더·기본) */
 export interface RecordFolderPick {
   folder: string
-  saveError?: string | null
+  saveError: string | null
 }
 
 /**
@@ -670,8 +686,12 @@ export interface MetronomePlan {
 }
 
 export interface MetronomeStats extends MetronomePlan {
-  /** 마디 수 제한이 있는 계획의 박을 다 울렸다(늦게 받아 남은 박이 없을 때도). 옛 엔진이면 없음 */
-  finished?: boolean
+  /** 울릴 마디 수. 계속 울리면 null(통계에는 늘 있다 — 계획의 `bars?`를 좁힘) */
+  bars: number | null
+  /** 박 단위(통계에는 늘 있다 — 계획의 `beatUnit?`을 좁힘) */
+  beatUnit: MetronomeBeatUnit
+  /** 마디 수 제한이 있는 계획의 박을 다 울렸다(늦게 받아 남은 박이 없을 때도) */
+  finished: boolean
   /** 시간축이 잡힘(방장이거나 기준 피어 시계 표본 있음). false면 클릭을 내지 않는다 */
   synced: boolean
   /** 기준 피어 시계 − 내 시계(ms). 방장이면 0 */
@@ -745,10 +765,10 @@ export interface ThreadPolicyStats {
   worker: ThreadPolicy
   /** 네트워크 없이 시작한 엔진은 null */
   netRecv: ThreadPolicy | null
-  /** 이 엔진이 고른 P 코어 정책(설정 또는 환경변수). 옛 엔진은 없다 */
-  pCoreMode?: PCoreMode
+  /** 이 엔진이 고른 P 코어 정책(설정 또는 환경변수) */
+  pCoreMode: PCoreMode
   /** 조건부 고정(`adaptive`)의 상태. 다른 정책은 null */
-  adaptive?: AdaptivePinStats | null
+  adaptive: AdaptivePinStats | null
 }
 
 /** 조건부 고정의 지금 상태와 누적 횟수(엔진 시작부터) */

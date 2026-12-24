@@ -11,6 +11,7 @@ import { installFakeTauri, tauriCallArgs, tauriCalls } from './mocks/tauri'
 import { negotiate, trackViewerCloses, viewerCloses } from './mocks/viewerRtc'
 import { openSiteMenu } from './screens'
 import { expect, test } from './test'
+import { engineStatsFixture } from '../src/native/testing/engineStats'
 
 const mini = (page: Page) => page.getByRole('region', { name: '미니 플레이어' })
 const miniButton = (page: Page, name: string) => mini(page).getByRole('button', { name, exact: true })
@@ -42,9 +43,9 @@ async function returnByClick(page: Page) {
   await mini(page).click({ position: { x: 6, y: 6 } })
 }
 
-const stats: EngineStats = {
+const stats: EngineStats = engineStatsFixture({
   running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [],
-}
+})
 
 /**
  * 데스크톱 앱 합주실에서 홈으로 나간다(세션 유지). 창 전체를 쓰는 화면이라 내비게이션이 없다 —
@@ -531,9 +532,9 @@ test.describe('미니 플레이어: 세션이 흔들릴 때', () => {
   test('방장이 방을 삭제하면 한 번만 떠나고 미니 플레이어가 없다', async ({ page, mock }) => {
     await mock.loginAs(ALICE)
     await enterRoom(page, mock)
-    page.on('dialog', d => void d.accept())
     await page.getByRole('button', { name: /정보/ }).first().click()
     await page.getByRole('dialog').getByRole('button', { name: /삭제/ }).click()
+    await page.getByRole('dialog', { name: '이 합주실을 삭제할까요?' }).getByRole('button', { name: '삭제' }).click()
     await expect(page).toHaveURL(/\/rooms$/)
     await expect(mini(page)).toHaveCount(0)
     await goHome(page)
@@ -665,8 +666,8 @@ test.describe('미니 플레이어: 방 이름', () => {
     await navLink(page, '합주실').click()
     await expect(mini(page).getByText(ROCK_ROOM.title, { exact: true })).toBeVisible()
     await expect.poll(() => mock.supabase.realtimeSubscriptions('rooms')).toBeGreaterThan(0)
-    // 첫 목록 읽기가 끝난 뒤에 센다: 아직 받는 중(값이 없음)이면 무효화가 새로 읽지 않고 그 요청에 합쳐진다(React Query) —
-    // 그 요청이 이미 세어졌으면 아래 양성 대조가 늘지 않아 실패했다(WebKit에서 가끔)
+    // 목록의 첫 조회가 끝난 뒤에 바꾼다 — 첫 조회 중에 온 변경은 그 조회에 묻혀 다시 읽지 않는다(react-query는 진행 중인 첫 조회를
+    // 다시 시작하지 않는다). 그러면 아래 양성 대조가 시점에 따라 실패한다(#353 재리뷰 N-3, webkit)
     await expect(roomCard(page, POP_ROOM.title)).toBeVisible()
     // 어느 방이 바뀌든(서버가 입·퇴장마다 고친다) 방 상세를 다시 읽지 않는다
     const reads: string[] = []

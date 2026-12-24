@@ -3,6 +3,7 @@ import {
   useId,
   useLayoutEffect,
   useRef,
+  useState,
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
@@ -39,7 +40,7 @@ export interface PopoverProps {
   trigger: (props: PopoverTriggerProps) => ReactNode
   /** 버튼의 어느 쪽 끝에 맞출지 */
   align?: 'start' | 'end'
-  /** 버튼 아래(기본)·위 어느 쪽에 띄울지. 화면 아래쪽에 있는 버튼은 top */
+  /** 버튼 아래(기본)·위 어느 쪽에 띄울지. 화면 아래쪽에 있는 버튼은 top. 그쪽에 자리가 없고 반대쪽에 있으면 반대로 연다 */
   side?: 'bottom' | 'top'
   children: ReactNode
   className?: string
@@ -52,7 +53,8 @@ const SIDE = { bottom: styles.below, top: styles.above } satisfies Record<NonNul
  * 버튼 아래(또는 위)에 뜨는 작은 대화상자(뒤 화면을 막지 않음).
  * 열리면 팝업으로 포커스가 가고, Esc·바깥 누르기·Tab으로 나가기·버튼 다시 누르기로 닫힌다.
  * 닫힐 때 포커스가 팝업 안에 있었거나 갈 곳을 잃었으면(안쪽 버튼이 꺼지거나 사라짐) 버튼으로 돌아간다.
- * 가로로 화면 끝을 넘으면 안쪽으로 민다. overflow를 자르는 조상 안에서는 잘리므로 그 밖에 둔다.
+ * 가로로 화면 끝을 넘으면 안쪽으로 민다. 세로로는 고른 쪽(side)에 자리가 없으면 반대쪽으로 연다 — 자리는 화면과
+ * overflow를 자르는 조상(스크롤 칸 등) 안에서 잰다. 가로로는 그런 조상 안에서 잘리므로 좁은 칸 안의 팝업은 내용 폭을 줄인다.
  */
 export function Popover({ open, onOpenChange, label, trigger, align = 'start', side = 'bottom', children, className }: PopoverProps) {
   const id = useId()
@@ -157,16 +159,21 @@ function PopoverPanel({ id, label, align, side, className, rootRef, triggerRef, 
     }
   }, [triggerRef, leavingRef])
 
-  // 가로로 화면 밖이면 안쪽으로 민다(열 때·창 크기·내용 크기가 바뀔 때)
+  // 실제로 띄운 쪽: 고른 쪽에 자리가 없고 반대쪽에 있으면 뒤집는다
+  const [placed, setPlaced] = useState(side)
+
+  // 가로로 화면 밖이면 안쪽으로 밀고, 세로로 자리가 없으면 뒤집는다(열 때·창 크기·내용 크기가 바뀔 때)
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
     const keepInView = () => {
       el.style.transform = ''
-      const { left, right } = el.getBoundingClientRect()
+      const { left, right, height } = el.getBoundingClientRect()
       const max = document.documentElement.clientWidth - EDGE_GAP
       const shift = Math.max(Math.min(0, max - right), EDGE_GAP - left)
       if (shift !== 0) el.style.transform = `translateX(${shift}px)`
+      const anchor = rootRef.current?.getBoundingClientRect()
+      if (anchor) setPlaced(fitSide(side, height, anchor, verticalBounds(rootRef.current!)))
     }
     keepInView()
     window.addEventListener('resize', keepInView)
@@ -176,7 +183,7 @@ function PopoverPanel({ id, label, align, side, className, rootRef, triggerRef, 
       window.removeEventListener('resize', keepInView)
       observer?.disconnect()
     }
-  }, [align])
+  }, [align, side, rootRef])
 
   useEffect(() => {
     const me = Symbol('popover')
@@ -209,9 +216,40 @@ function PopoverPanel({ id, label, align, side, className, rootRef, triggerRef, 
       role="dialog"
       aria-label={label}
       tabIndex={-1}
-      className={cx(base.text, styles.panel, ALIGN[align], SIDE[side], className)}
+      className={cx(base.text, styles.panel, ALIGN[align], SIDE[placed], className)}
+      data-side={placed}
     >
       {children}
     </div>
   )
+}
+
+/** 버튼과 팝업 사이 틈(Popover.module.css의 .below·.above와 같다) */
+const ANCHOR_GAP = 6
+
+/** 세로 자리: 화면과, overflow로 자르는 조상들(스크롤 칸 등)이 겹치는 범위 */
+function verticalBounds(from: HTMLElement): { top: number; bottom: number } {
+  let top = 0
+  let bottom = window.innerHeight
+  for (let node = from.parentElement; node && node !== document.body; node = node.parentElement) {
+    const s = getComputedStyle(node)
+    if (s.overflowY === 'visible' && s.overflow === 'visible') continue
+    const r = node.getBoundingClientRect()
+    top = Math.max(top, r.top)
+    bottom = Math.min(bottom, r.bottom)
+  }
+  return { top, bottom }
+}
+
+/** 고른 쪽에 들어가면 그쪽, 아니면 반대쪽에 들어갈 때만 반대쪽. 둘 다 안 들어가면 고른 쪽 그대로(내용은 칸이 스크롤한다) */
+function fitSide(
+  side: 'bottom' | 'top',
+  height: number,
+  anchor: { top: number; bottom: number },
+  bounds: { top: number; bottom: number },
+): 'bottom' | 'top' {
+  const room = { top: anchor.top - ANCHOR_GAP - bounds.top, bottom: bounds.bottom - anchor.bottom - ANCHOR_GAP }
+  const other = side === 'top' ? 'bottom' : 'top'
+  if (height <= room[side]) return side
+  return height <= room[other] ? other : side
 }

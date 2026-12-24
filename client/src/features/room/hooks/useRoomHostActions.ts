@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { isSupabaseConfigured } from '../../../shared/lib/supabaseClient'
 import { forgetRoomDetail, useDeleteRoomMutation, useSyncParticipantsMutation } from '../../rooms'
+import { showNotice, useAskConfirm } from '../../../shared/ui/notify'
 
 /** 방장 전용: 참여자 수 새로고침(서버 기준 값 다시 읽기), 합주실 삭제 */
 export function useRoomHostActions(opts: {
@@ -12,6 +13,8 @@ export function useRoomHostActions(opts: {
   leaveRoom: () => void
 }) {
   const { roomId, userId, isHost, peerCount, leaveRoom } = opts
+  // 합주실 화면이 내려가면(강퇴·세션 종료로 이동) 열린 삭제 확인은 취소로 닫힌다 — 내려간 화면의 삭제·이동이 나중에 실행되지 않는다
+  const askConfirm = useAskConfirm()
   const navigate = useNavigate()
   const qc = useQueryClient()
   const syncParticipants = useSyncParticipantsMutation()
@@ -24,10 +27,10 @@ export function useRoomHostActions(opts: {
     try {
       const count = await syncParticipants.mutateAsync({ roomId })
       console.log(`[SYNC] Participant count from server: ${count} (connected peers + me: ${peerCount + 1})`)
-      alert(`서버 기준 참여자 수: ${count}명`)
+      showNotice(`서버 기준 참여자 수: ${count}명`, 'info')
     } catch (err) {
       console.error('[SYNC] Failed to sync participants:', err)
-      alert('참여자 수를 불러오지 못했습니다.')
+      showNotice('참여자 수를 불러오지 못했습니다.', 'bad')
     }
   }
 
@@ -35,7 +38,7 @@ export function useRoomHostActions(opts: {
   const handleDeleteRoom = async () => {
     if (!isHost || !roomId || !isSupabaseConfigured()) return
 
-    const confirmed = window.confirm('정말로 이 합주실을 삭제하시겠습니까?\n삭제하면 되돌릴 수 없습니다.')
+    const confirmed = await askConfirm({ title: '이 합주실을 삭제할까요?', message: '삭제하면 되돌릴 수 없습니다.', confirmLabel: '삭제', danger: true })
     if (!confirmed) return
 
     try {
@@ -48,7 +51,7 @@ export function useRoomHostActions(opts: {
       forgetRoomDetail(qc, roomId)
     } catch (err) {
       console.error('Failed to delete room:', err)
-      alert('합주실 삭제에 실패했습니다.')
+      showNotice('합주실 삭제에 실패했습니다.', 'bad')
     }
   }
 

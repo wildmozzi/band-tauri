@@ -217,7 +217,7 @@ describe('스레드 정책 적용 결과 한 줄(#245 재리뷰 L2)', () => {
     expect(threadPolicyStatus('highQos', true, true, tp(['pending', 'off']), false)?.text).toContain('적용하는 중')
   })
   describe('P 코어 정책 방식(끔·고정·선호·조건부 고정, P1-21 3단계 ②)', () => {
-    const live = (pCores: [string, string], pCoreMode: string | undefined, adaptive: unknown = null) => ({
+    const live = (pCores: [string, string], pCoreMode: string, adaptive: unknown = null) => ({
       stats: {
         threadPolicy: {
           worker: { highQos: 'applied', pCores: pCores[0] },
@@ -230,9 +230,8 @@ describe('스레드 정책 적용 결과 한 줄(#245 재리뷰 L2)', () => {
     const st = (l: ReturnType<typeof live>, want: 'off' | 'pin' | 'prefer' | 'adaptive', started: 'off' | 'pin' | 'prefer' | 'adaptive' | null = want) =>
       threadPolicyStatus('preferPCores', want !== 'off', true, l, started === null ? null : started !== 'off', { want, started })
 
-    it('방식마다 적용 문구가 다르다. 옛 엔진(pCoreMode 없음)은 고정으로 읽는다', () => {
+    it('방식마다 적용 문구가 다르다', () => {
       expect(st(live(['applied', 'applied'], 'pin'), 'pin')).toEqual({ text: '적용됨 — 엔진 스레드가 고성능 코어 집합 안에서만 돕니다.', tone: 'ok' })
-      expect(st(live(['applied', 'applied'], undefined), 'pin')?.text).toContain('집합 안에서만')
       const prefer = st(live(['applied', 'applied'], 'prefer'), 'prefer')
       expect(prefer?.tone).toBe('ok')
       expect(prefer?.text).toContain('선호 코어로 알렸습니다')

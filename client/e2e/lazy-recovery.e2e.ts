@@ -69,10 +69,10 @@ const PARTS = [
 ]
 
 test.beforeEach(({ consoleErrors }) => {
-  // 막은 요청, 경계가 잡은 실패(preloadable), 도우미의 미리 받기 실패(WebKit은 fetch로 받아 보다 실패 — TypeError)만.
+  // 막은 요청, 경계가 잡은 실패(preloadable), 도우미의 미리 받기 실패(WebKit은 fetch로 받아 보다 실패 — TypeError, 경계에 닿으면 ModuleLoadError로 감싸 기록)만.
   // "preload"가 든 다른 오류는 통과시키지 않는다(#278 리뷰 L-4)
   consoleErrors.allow(
-    /Failed to load resource|Importing a module script failed|dynamically imported module|\[preloadable\] |The above error occurred|Unable to preload CSS for |Unable to preload https?:\/\/|^TypeError: (Load failed|Failed to fetch)( @ |$)/,
+    /Failed to load resource|Importing a module script failed|dynamically imported module|\[preloadable\] |The above error occurred|Unable to preload CSS for |Unable to preload https?:\/\/|^(TypeError|ModuleLoadError): (Load failed|Failed to fetch)( @ |$)/,
   )
 })
 
@@ -135,8 +135,11 @@ for (const part of PARTS) {
       const reload = alert(page).getByRole('button', { name: '새로고침' })
       await expect(reload).toBeVisible()
       net.on = false
-      page.once('dialog', (d) => void d.accept())
-      await Promise.all([page.waitForEvent('load'), reload.click()])
+      // 합주실 안(방 정보)이면 앱 안 확인 창이 먼저 뜬다. 방 밖(내 합주실)이면 바로 새로고침
+      const reloaded = page.waitForEvent('load')
+      await reload.click()
+      if (part.chunk === 'RoomInfoModal') await page.getByRole('dialog', { name: '새로고침할까요?' }).getByRole('button', { name: '새로고침' }).click()
+      await reloaded
       await expect(part.alive(page)).toBeVisible()
       if (part.chunk === 'MyRooms') await expect(page.getByRole('button', { name: '로그아웃' })).toBeVisible()
       await part.button(page).click()
@@ -154,16 +157,43 @@ test.describe('새로고침은 합주실에 있으면 먼저 묻는다', () => {
     const alert = page.getByRole('alert').filter({ hasText: part.message })
     await alert.getByRole('button', { name: '다시 시도' }).click()
     const joins = mock.signaling.messages('join').length
-    let asked = ''
-    page.once('dialog', (d) => {
-      asked = d.message()
-      void d.dismiss()
-    })
     await alert.getByRole('button', { name: '새로고침' }).click()
-    expect(asked).toContain('합주실')
+    const ask = page.getByRole('dialog', { name: '새로고침할까요?' })
+    await expect(ask).toContainText('합주실')
+    // 처음 포커스는 취소, Esc로 닫으면 새로고침하지 않는다
+    await expect(ask.getByRole('button', { name: '취소' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(ask).toHaveCount(0)
     await page.waitForTimeout(500)
     expect(mock.signaling.messages('join').length).toBe(joins)
     await expect(alert).toBeVisible()
+  })
+  // #353 리뷰 H-1: 조각을 못 받는 상황(배포 뒤 옛 묶음, 연결 끊김)이면 확인 창 묶음도 못 받는다 — 그래도 물을 수 있어야 회복된다
+  test('확인 창 묶음까지 계속 못 받아도 첫 화면 부품으로 묻고, 확인하면 새로고침한다', async ({ page, mock, consoleErrors }) => {
+    consoleErrors.allow(/Failed to load resource|Importing a module script failed|dynamically imported module|Unable to preload|^(TypeError|ModuleLoadError): (Load failed|Failed to fetch)( @ |$)/)
+    const part = PARTS[1]
+    await blockable(page, JS(part.chunk))
+    const dialogs = await blockable(page, JS('NoticeDialogs'))
+    await part.open(page, mock)
+    await part.button(page).click()
+    const alert = page.getByRole('alert').filter({ hasText: part.message })
+    await alert.getByRole('button', { name: '다시 시도' }).click()
+    await alert.getByRole('button', { name: '새로고침' }).click()
+    const ask = page.getByRole('alertdialog', { name: '새로고침할까요?' })
+    await expect(ask).toBeVisible()
+    expect(dialogs.blocked.length).toBeGreaterThan(0)
+    await expect(ask).toContainText('합주실')
+    await expect(ask.getByRole('button', { name: '취소' })).toBeFocused()
+    // 받기 실패 안내(1200)·업데이트 알림보다 위에 그려진다 — 가운데 점이 이 창이다
+    const box = (await ask.boundingBox())!
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[role="alertdialog"]') != null, [box.x + box.width / 2, box.y + box.height / 2])).toBe(true)
+    // 취소하면 그대로, 다시 눌러 확인하면 새로고침
+    await page.keyboard.press('Escape')
+    await expect(ask).toHaveCount(0)
+    await alert.getByRole('button', { name: '새로고침' }).click()
+    const reloaded = page.waitForEvent('load')
+    await ask.getByRole('button', { name: '새로고침' }).click()
+    await reloaded
   })
 })
 
@@ -268,5 +298,40 @@ test.describe('라우트 화면(커뮤니티)', () => {
     await nav('커뮤니티').click()
     await expect(page.getByRole('heading', { name: /커뮤니티/ }).first()).toBeVisible()
     await expect(alert).toHaveCount(0)
+  })
+})
+
+// #353 재리뷰 N-1: 미니 플레이어 본체(지연 묶음)를 못 받으면 그 자리에 안내가 뜬다 — 닫기는 합주실로 돌아가고, 풀린 뒤에는 미니 플레이어가 뜬다
+test.describe('미니 플레이어 본체', () => {
+  test('못 받으면 안내가 뜨고, 닫으면 방을 떠나지 않고 합주실로 돌아간다. 풀리면 다시 나갈 때 미니 플레이어가 뜬다', async ({ page, mock, consoleErrors }) => {
+    consoleErrors.allow(/Failed to load resource|Importing a module script failed|dynamically imported module|Unable to preload|^(TypeError|ModuleLoadError): (Load failed|Failed to fetch)( @ |$)/)
+    const net = await blockable(page, /\/assets\/FloatingMiniPlayer-[^/]+\.(js|css)$/)
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
+    await page.goto(`/rooms/${ROCK_ROOM.id}`)
+    const title = page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })
+    await expect(title).toBeVisible()
+    await expect(page.getByText(REMOTE_PERFORMER.nickname).first()).toBeVisible()
+    // 방에 들어가면 미리 받는다(여기서는 막혀 실패)
+    await expect.poll(() => net.blocked.length, { message: '미리 받기를 막았다' }).toBeGreaterThan(0)
+
+    await page.getByRole('navigation').getByRole('link', { name: '홈', exact: true }).click()
+    await expect(page).toHaveURL(/\/$/)
+    const alert = page.getByRole('alert').filter({ hasText: '미니 플레이어를 불러오지 못했습니다' })
+    await expect(alert).toBeVisible()
+    // 미리 받기와 그리기가 둘 다 실패했다 — 다시 시도로 안 될 수 있으니 새로고침도 준다
+    await expect(alert.getByRole('button', { name: '새로고침' })).toBeVisible()
+
+    await alert.getByRole('button', { name: '닫기' }).click()
+    await expect(page).toHaveURL(new RegExp(`/rooms/${ROCK_ROOM.id}$`))
+    await expect(title).toBeVisible()
+    await expect(alert).toHaveCount(0)
+    expect(mock.signaling.messages('join')).toHaveLength(1)
+    expect(mock.signaling.messages('leave')).toHaveLength(0)
+
+    net.on = false
+    await page.getByRole('navigation').getByRole('link', { name: '홈', exact: true }).click()
+    await expect(page.getByRole('region', { name: '미니 플레이어' })).toBeVisible()
+    await expect(alert).toHaveCount(0)
+    expect(mock.signaling.messages('leave')).toHaveLength(0)
   })
 })

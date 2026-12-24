@@ -9,14 +9,14 @@
  * 누구를 언제 등록·재시도할지(descriptor 보관, 정원, 실패 표시)는 순수 상태기계(`sessionLogic.NativeSignalMachine`)가 정하고
  * 세션이 갖는다. 여기는 엔진 호출·피어별 타이머·시도 수만 맡는다.
  */
-import type { LocalDescriptor } from './engineApi'
+import type { LocalDescriptor, PeerPa } from './engineApi'
 import { errorText } from './performErrorText'
 import type { PerformHost } from './performHost'
 
 /** 이 객체가 쓰는 엔진 커맨드(EngineBackend의 부분) */
 export interface PeerEngine {
-  /** `entryLeadMs`: 입장 → 이 호출(ms, 진단 전용 — `engineAddPeer`) */
-  addPeer(peerId: string, descriptor: LocalDescriptor, entryLeadMs?: number | null): Promise<unknown>
+  /** `entryLeadMs`: 입장 → 이 호출(ms, 진단 전용 — `engineAddPeer`). `pa`: 이 피어의 관객 PA 처음 값(P2-30) */
+  addPeer(peerId: string, descriptor: LocalDescriptor, entryLeadMs?: number | null, pa?: PeerPa | null): Promise<unknown>
 }
 
 /** 연주 세션이 넘겨 주는 통로와 조회. 세션의 필드는 직접 만지지 않는다 */
@@ -26,6 +26,11 @@ export interface PeerConnectorHost extends Pick<PerformHost, 'generation' | 'enq
    * 입장 → 이 호출(entryLeadMs)을 돌려준다(모르면 null)
    */
   beforeAdd(peerId: string): number | null
+  /**
+   * 이 피어의 관객 PA 값(P2-30) — 붙일 때 같이 넘겨, 붙은 직후 기본값(0 dB)으로 관객에게 나가는 순간을 없앤다. 받은 값이 없으면 null.
+   * 큐에서 부르는 순간에 묻는다(재시도·엔진 재시작 뒤 다시 붙일 때도 그때의 값)
+   */
+  peerPa(peerId: string): PeerPa | null
   /** engine_add_peer 성공 */
   onAdded(peerId: string): void
   /** engine_add_peer 실패(재시도 예약 전에 부른다) */
@@ -58,7 +63,7 @@ export class PeerConnector {
     this.host.enqueue(() => {
       // 엔진 firstAudioMs의 기준(engine_add_peer 호출 시각)을 큐에서 실제로 부르는 순간에 잰다
       const lead = current() ? this.host.beforeAdd(peerId) : null
-      return this.engine.addPeer(peerId, descriptor, lead)
+      return this.engine.addPeer(peerId, descriptor, lead, this.host.peerPa(peerId))
     })
       .then(() => {
         if (!current()) return

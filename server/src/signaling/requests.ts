@@ -290,6 +290,7 @@ export interface DemoteSvc extends RequestsSvc {
   nativeSession: { clearNative(c: Client): void; revokeRelay(c: Client): void }
   metronome: { onEngineDown(roomId: string, clientId: string): void }
   backing: { onPerformerStopped(roomId: string, clientId: string): void }
+  paMix: { onPerformersChanged(roomId: string): void }
 }
 
 /**
@@ -355,4 +356,6 @@ export async function handleDemotePerformer(ctx: Ctx<DemoteSvc>, msg: Msg) {
   }
   // 7 (P2-38) 음원 준비 표시를 지우고, 대상이 재생의 기준이었으면 일시정지를 남은 연주자에게 알린다
   ctx.svc.backing.onPerformerStopped(roomId, target.id)
+  // 8 (P2-30) 관객 PA: 대상이 구독자(방송 담당)였으면 구독을 풀고, 권한자·구독자에게 새 channels
+  ctx.svc.paMix.onPerformersChanged(roomId)
 }

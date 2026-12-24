@@ -118,6 +118,38 @@
   text-decoration: underline;
 }
 
+/*
+ * 팝업 안 출력 지연 보정 줄: 위 조작과 줄로 나누고 글을 접는다. 왼쪽 칸은 세로 스크롤 상자라 넘친 팝업이 잘린다 —
+ * 팝업(안쪽 120 + 여백 28 = 148px)이 화면 왼쪽 8px로 밀려도 가장 좁은 칸(900px 이하 168px) 안에 끝난다
+ */
+.latency {
+  align-self: stretch;
+  max-width: 120px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-line);
+}
+
+/* 값('드라이버 보고 8.4ms')은 한 덩어리로 — 들어가면 한 줄, 길면 그 안에서만 접는다 */
+.latencyValue {
+  display: inline-block;
+}
+
+/* 보정 없음: 클릭 소리 단추 귀퉁이에 점 — 팝업 안의 측정 안내를 찾게 한다 */
+.needsMeasure {
+  position: relative;
+}
+
+.needsMeasure::after {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ui-warn);
+  content: '';
+}
+
 @media (forced-colors: active) {
   .beat {
     box-sizing: border-box;
@@ -143,5 +175,9 @@
   .idle .downbeat,
   .idle .group {
     opacity: 1;
+  }
+
+  .needsMeasure::after {
+    background: CanvasText;
   }
 }

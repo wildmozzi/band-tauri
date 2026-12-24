@@ -37,14 +37,14 @@ impl OpusTrack {
         })?;
         let skip = usize::from(h.pre_skip);
         let gain = 10f32.powf(f32::from(h.gain_q8) / 256.0 / 20.0);
-        let dec = opus::Decoder::new(48_000, opus::Channels::Stereo).map_err(|e| format!("Opus 해독기 생성 실패: {e}"))?;
+        let dec = opus::Decoder::new(48_000, opus::Channels::Stereo).map_err(|e| Code::EngineInternal.err(format!("Opus 해독기 생성 실패: {e}")))?;
         Ok(Self { dec, gain, skip, pcm: vec![0.0; MAX_FRAMES * 2] })
     }
 
     /// 패킷 하나 → 인터리브 스테레오(pre-skip을 버린 뒤, 끝 자르기 전). `demuxer_trims` = 이 패킷에 디먹서의 앞 trim이 있다.
     /// 해독 실패는 `Err`(부른 쪽이 그 패킷을 건너뛴다).
     pub(crate) fn decode(&mut self, packet: &[u8], demuxer_trims: bool) -> Result<&[f32], String> {
-        let n = self.dec.decode_float(packet, &mut self.pcm, false).map_err(|e| format!("Opus 해독 실패: {e}"))?;
+        let n = self.dec.decode_float(packet, &mut self.pcm, false).map_err(|e| Code::BackingUnsupportedFormat.err(format!("Opus 해독 실패: {e}")))?;
         if demuxer_trims {
             self.skip = 0;
         }

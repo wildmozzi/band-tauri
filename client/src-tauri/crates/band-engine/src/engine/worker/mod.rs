@@ -299,12 +299,12 @@ impl Worker {
         let frame = cfg.frame_samples();
         let ich = cfg.channels as usize;
         if prods.len() != MAX_SOURCES {
-            return Err("소스 링 수가 맞지 않습니다".into());
+            return Err(crate::error::Code::EngineInternal.err("소스 링 수가 맞지 않습니다").into());
         }
         // 소스 링 생산자: 로컬 것(슬롯 0)은 `LocalPath`, 나머지(슬롯 1..)는 `PeerSources`.
         const _: () = assert!(LOCAL_SOURCE == 0);
         let peer_prods = prods.split_off(LOCAL_SOURCE + 1);
-        let local_prod = prods.pop().ok_or("소스 링 수가 맞지 않습니다")?;
+        let local_prod = prods.pop().ok_or_else(|| String::from(crate::error::Code::EngineInternal.err("소스 링 수가 맞지 않습니다")))?;
         // 실패 순서는 전과 같다: 입력 리샘플러 → 로컬 리샘플러 → 설정 코덱 인코더 → 프레임 크기 → 자동 전환 인코더 풀.
         let quality = cfg.resample_quality();
         let capture = Capture::new(in_cons, info.in_rate, ich, frame, quality)?;
@@ -321,7 +321,7 @@ impl Worker {
         };
         // 로컬 소스는 항상 켜져 있다(모니터 꺼짐 = 버스 게인 0, 탭에는 계속 나감).
         let local_slot = &bank.slots[LOCAL_SOURCE];
-        local_slot.set_gains((0.0, 0.0), (1.0, 1.0));
+        local_slot.set_gains((0.0, 0.0), (1.0, 1.0), controls.pa_local_lr_gains());
         local_slot.state.store(SLOT_ACTIVE, Ordering::Release);
         Ok(Self {
             capture,

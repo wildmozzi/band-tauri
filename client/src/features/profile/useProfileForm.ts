@@ -8,6 +8,7 @@ import {
   metadataNickname as nicknameFromMetadata,
   snsLinksFromMetadata,
 } from './profileForm'
+import { showNotice } from '../../shared/ui/notify'
 
 /**
  * 프로필 '내 정보' 탭의 입력 상태·사진 변경·저장/취소.
@@ -71,12 +72,12 @@ export function useProfileForm(user: User) {
     const problem = checkAvatar(file)
     if (problem) {
       reset()
-      alert(problem)
+      showNotice(problem, 'warn')
       return
     }
     if (!isSupabaseConfigured()) {
       reset()
-      alert('데이터베이스에 연결할 수 없습니다.')
+      showNotice('데이터베이스에 연결할 수 없습니다.', 'bad')
       return
     }
 
@@ -92,7 +93,7 @@ export function useProfileForm(user: User) {
       await profileApi.refreshSession().catch(err => console.warn('세션 갱신 실패:', err))
     } catch (err) {
       console.error('Failed to update profile photo:', err)
-      if (mountedRef.current) alert(err instanceof Error && err.message ? err.message : '프로필 사진 업데이트에 실패했습니다.')
+      if (mountedRef.current) showNotice(err instanceof Error && err.message ? err.message : '프로필 사진 업데이트에 실패했습니다.', 'bad')
     } finally {
       if (mountedRef.current) setIsUploadingPhoto(false)
       reset()
@@ -101,7 +102,7 @@ export function useProfileForm(user: User) {
 
   const handleSave = async () => {
     if (!isSupabaseConfigured() || !user?.id) {
-      alert('데이터베이스에 연결할 수 없습니다.')
+      showNotice('데이터베이스에 연결할 수 없습니다.', 'bad')
       return
     }
 
@@ -120,10 +121,10 @@ export function useProfileForm(user: User) {
 
       setOriginalNickname(nickname)
       setIsEditing(false)
-      alert('프로필이 업데이트되었습니다.')
+      showNotice('프로필이 업데이트되었습니다.', 'info')
     } catch (err) {
       console.error('Failed to update profile:', err)
-      alert('프로필 업데이트에 실패했습니다.')
+      showNotice('프로필 업데이트에 실패했습니다.', 'bad')
     }
   }
 

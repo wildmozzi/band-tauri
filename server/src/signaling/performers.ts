@@ -131,6 +131,8 @@ export interface PerformersSvc {
 /** start-performing이 쓰는 조각: 연주를 시작하면 내 대기 중 참여 요청을 지운다(free_join에서 승인 없이 시작한 경우). 구조 타입 이유는 아래와 같다 */
 export interface StartPerformingSvc extends PerformersSvc {
   requests: { dropPerformRequest(roomId: string, clientId: string, host: Client | null): void }
+  /** 관객 PA(P2-30): 연주자가 늘었다 → 권한자·구독자에게 새 channels, 방송 담당 다시 계산 */
+  paMix: { onPerformersChanged(roomId: string): void }
 }
 
 /**
@@ -143,6 +145,8 @@ export interface StopPerformingSvc extends PerformersSvc {
   nativeSession: { revokeRelay(c: Client): void }
   /** 음원(P2-38): 연주를 멈추면 준비 표시를 지우고, 재생의 기준이었으면 일시정지 */
   backing: { onPerformerStopped(roomId: string, clientId: string): void }
+  /** 관객 PA(P2-30): 연주자가 줄었다 → 구독자였으면 구독 해제(stop-performing은 native.active를 지우지 않는다), 새 channels */
+  paMix: { onPerformersChanged(roomId: string): void }
 }
 
 /** `start-performing` — S3: wsService handleMessage의 분기 본문을 그대로 옮겼다 (분기 조건 `&& roomId`는 첫 줄로) */
@@ -214,6 +218,7 @@ export async function handleStartPerforming(ctx: Ctx<StartPerformingSvc>, msg: M
   // 클라이언트 isHost는 무시 (서버 판정)
   console.log(`[START-PERFORMING] ${id.slice(0, 8)} (${client.member.nickname}) started performing: ${client.perform.instrument}, isHost: ${client.member.isHost}`)
   broadcastToRoom(roomId, id, { type: 'performer-updated', oderId: id, nickname: client.member.nickname, instrument: client.perform.instrument, isPerforming: true, isHost: client.member.isHost })
+  ctx.svc.paMix.onPerformersChanged(roomId)
   return
 }
 
@@ -236,5 +241,6 @@ export function handleStopPerforming(ctx: Ctx<StopPerformingSvc>, _msg: Msg) {
   console.log(`[STOP-PERFORMING] ${id.slice(0, 8)} (${client.member.nickname}) stopped performing`)
   broadcastToRoom(roomId, id, { type: 'performer-updated', oderId: id, nickname: client.member.nickname, instrument: undefined, isPerforming: false })
   ctx.svc.backing.onPerformerStopped(roomId, id)
+  ctx.svc.paMix.onPerformersChanged(roomId)
   return
 }

@@ -7,7 +7,8 @@
  * `@tauri-apps/api/core`는 import 시점에 Tauri 전역을 건드리지 않고,
  * 모든 커맨드는 `isNativeApp()` 가드 뒤에서만 invoke 한다.
  */
-import { Channel, invoke as tauriInvoke, isTauri } from '@tauri-apps/api/core'
+import { Channel, invoke as tauriInvoke } from '@tauri-apps/api/core'
+import { isNativeApp } from './engineEnv'
 import type {
   DeviceInfo,
   DriverKind,
@@ -20,6 +21,7 @@ import type {
   MetronomeConfig,
   MetronomePlan,
   RecordFolderPick,
+  PeerPa,
   RecordOptions,
   RecordStats,
   RecordSummary,
@@ -32,15 +34,8 @@ export type * from './engineTypes'
 // 환경 감지
 // ============================================================================
 
-/** Tauri 데스크톱 앱에서 실행 중인지 (연주는 앱에서만 가능) */
-export function isNativeApp(): boolean {
-  if (typeof window === 'undefined') return false
-  try {
-    return isTauri()
-  } catch {
-    return false
-  }
-}
+// isNativeApp·engineErrorMessage·상수는 웹 첫 화면 묶음용 engineEnv.ts에 있다(여기서 다시 내보낸다)
+export { engineErrorMessage, ENGINE_SAMPLE_RATE, isNativeApp, MAX_PAYLOAD_BYTES, MAX_PERFORMERS, MIX_CHUNK_MS } from './engineEnv'
 
 /** 커맨드 호출(이름은 글자 그대로 넘긴다 — `contract_tests.rs`가 소스에서 찾아 대조한다). native 안의 래퍼 모듈만 쓴다 */
 export async function invoke<T>(cmd: string, args?: Record<string, unknown> | Uint8Array, options?: { headers: Record<string, string> }): Promise<T> {
@@ -49,29 +44,6 @@ export async function invoke<T>(cmd: string, args?: Record<string, unknown> | Ui
   }
   // `Uint8Array`는 raw 본문으로 간다(음원 스템·PCM 조각 — raw가 막혔을 때의 대체는 backingEngine). 머리글은 raw 본문 커맨드만 쓴다
   return options ? tauriInvoke<T>(cmd, args, options) : tauriInvoke<T>(cmd, args)
-}
-
-/**
- * `"코드: "` 머리(설계 문서 4절 "오류 코드"). 엔진 코드는 이 첫 낱말 넷 중 하나로 시작하고, 엔진은 이 꼴의 글을 `Code`로만
- * 만든다(`contract_tests.rs`) — 이 머리가 있으면 코드다. 낱말이 코드 목록과 맞는지는 engineErrors.test가 본다.
- * 이 파일은 웹 첫 묶음에 실린다: 코드 목록·코드로 가르는 함수는 여기 두지 않고 데스크톱 지연 묶음의 engineErrors.ts에 둔다(묶음 예산)
- */
-const CODE_HEAD = /^(engine|measure|device|backing)-[a-z-]+: /
-
-/** invoke 에러(Rust `Result<T, String>`의 Err — 문자열·Error·그 밖의 값)의 글 그대로(코드 포함) */
-function errorText(err: unknown): string {
-  if (typeof err === 'string') return err
-  if (err instanceof Error) return err.message
-  try {
-    return JSON.stringify(err)
-  } catch {
-    return String(err)
-  }
-}
-
-/** invoke 에러를 사람이 읽을 글로: 코드가 있으면 뗀 설명만(안내·로그용), 없으면 글 그대로 */
-export function engineErrorMessage(err: unknown): string {
-  return errorText(err).replace(CODE_HEAD, '')
 }
 
 // ============================================================================
@@ -120,8 +92,8 @@ export function engineTestStop(): Promise<null> {
  * null(모름, 0과 다르다). 엔진은 진단 타임라인에만 남긴다(결과표 GOAL 3-3 "입장 후 3초 이내 소리" = entryLeadMs + firstAudioMs). 이 호출은 엔진
  * `blocking` 큐에 들어가기 전에 재므로, 큐 대기(보통 수 ms)는 합에 없다(#250 L5). 옛 엔진은 모르는 인자를 무시한다.
  */
-export function engineAddPeer(peerId: string, descriptor: LocalDescriptor, entryLeadMs?: number | null): Promise<null> {
-  return invoke<null>('engine_add_peer', { peerId, descriptor, entryLeadMs: entryLeadMs ?? null })
+export function engineAddPeer(peerId: string, descriptor: LocalDescriptor, entryLeadMs?: number | null, pa?: PeerPa | null): Promise<null> {
+  return invoke<null>('engine_add_peer', { peerId, descriptor, entryLeadMs: entryLeadMs ?? null, pa: pa ?? null })
 }
 
 /**
@@ -139,6 +111,36 @@ export function engineRemovePeer(peerId: string): Promise<null> {
 /** pan: -1(왼쪽)..1(오른쪽), equal-power. 생략하면 엔진 기본(0) */
 export function engineSetPeerGain(peerId: string, gain: number, muted: boolean, pan?: number): Promise<null> {
   return invoke<null>('engine_set_peer_gain', pan === undefined ? { peerId, gain, muted } : { peerId, gain, muted, pan })
+}
+
+// ── 관객 PA(관람 방송 전용 믹스, P2-30 — 설계 1.1절·4절). 개인 믹서(`engineSetPeerGain`·모니터)와 따로 둔 값이고,
+//    관람 방송(`engineSubscribeMix`)과 "관객 소리 듣기"에만 쓰인다. 녹음 믹스 트랙은 개인 믹스 그대로다. ──
+
+/**
+ * 연주자 한 명의 관객 PA 값. `peerId: null` = 내 입력(엔진이 꺼져 있어도 된다, 엔진 재시작 간 유지).
+ * 피어는 실행 중인 합주 엔진에서만 — 모르는 피어면 `engine-peer-unknown`(피어가 붙을 때 다시 적용한다).
+ * gain 0..4(1 = 0 dB), pan -1..1(생략하면 0).
+ */
+export function engineSetPaGain(peerId: string | null, gain: number, muted: boolean, pan?: number): Promise<null> {
+  return invoke<null>('engine_set_pa_gain', pan === undefined ? { peerId, gain, muted } : { peerId, gain, muted, pan })
+}
+
+/** 관객 PA 전체 음량(0..4, 기본 1). 엔진 재시작 간 유지 */
+export function engineSetPaMaster(gain: number): Promise<null> {
+  return invoke<null>('engine_set_pa_master', { gain })
+}
+
+/**
+ * "관객 소리 듣기": 켜면 내 장치 출력이 관객 PA 믹스가 된다(개인 믹스·메트로놈·음원은 그동안 장치로 나가지 않는다 — 위치는 계속 진행).
+ * 모니터링을 꺼 둔 사람에게도 자기 입력이 들린다(PA 믹스에 들어 있다). 전환은 짧은 크로스페이드. 관람 방송·녹음에는 영향 없음.
+ */
+export function engineSetPaMonitor(enabled: boolean): Promise<null> {
+  return invoke<null>('engine_set_pa_monitor', { enabled })
+}
+
+/** 관객 PA 값을 모두 기본값으로(전원 0 dB·가운데·음소거 해제, 전체 0 dB)하고 "관객 소리 듣기"를 끈다. 엔진이 꺼져 있어도 된다 */
+export function engineResetPa(): Promise<null> {
+  return invoke<null>('engine_reset_pa')
 }
 
 /** 내 입력을 송신/모니터/믹스 구독에서 무음 처리 (레벨 미터는 계속 표시) */
@@ -308,13 +310,3 @@ function toFloat32(data: unknown): Float32Array | null {
   }
   return null
 }
-
-// ============================================================================
-// 상수
-// ============================================================================
-
-export const ENGINE_SAMPLE_RATE = 48000
-export const MIX_CHUNK_MS = 20
-export const MAX_PERFORMERS = 6
-/** 패킷 오디오 페이로드 상한 (설계 1.3) */
-export const MAX_PAYLOAD_BYTES = 1200

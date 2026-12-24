@@ -179,10 +179,16 @@ describe('목록의 줄', () => {
     expect(row('금요일 밤 록 잼').queryByRole('img', { name: '비밀번호 필요' })).toBeNull()
   })
 
-  it('자리가 있는 악기만 이름과 자리 수로 적는다', () => {
+  it('자리가 있는 악기만 이름과 자리 수로 적는다 — 연주 중인 수를 모르면 정원만', () => {
     show()
-    expect(within(row('금요일 밤 록 잼').getByRole('list', { name: '악기 자리' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['기타 0/2'])
+    expect(within(row('금요일 밤 록 잼').getByRole('list', { name: '악기 자리' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['기타 2자리'])
     expect(row('정기 합주').queryByRole('list', { name: '악기 자리' })).toBeNull()
+  })
+
+  it('연주 중인 수를 알면 악기마다 찬 자리/정원으로 적는다(P2-36 ⑦ — 늘 0이던 표시)', () => {
+    const rock = { ...ROCK, instrumentSlots: [{ instrument: 'guitar', count: 2 }, { instrument: 'vocal', count: 1 }], instrumentFilled: { guitar: 1, bass: 1 } }
+    show({ list: { status: 'ready', rooms: [rock], total: 1 } })
+    expect(within(row('금요일 밤 록 잼').getByRole('list', { name: '악기 자리' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['기타 1/2', '보컬 0/1'])
   })
 
   it('줄마다 링크는 방 이름 하나이고 그 방으로 간다', () => {
@@ -196,6 +202,8 @@ describe('목록의 줄', () => {
     const { unmount } = show()
     fireEvent.click(row('정기 합주').getByRole('link'))
     expect(where()).toEqual({ pathname: '/auth', state: { from: '/rooms/room-locked' } })
+    // 새 탭으로 열어도(state 없음) 돌아올 곳이 주소에 있다(P2-36 ⑤)
+    expect(row('정기 합주').getByRole('link').getAttribute('href')).toBe('/auth?from=%2Frooms%2Froom-locked')
     unmount()
     show({ signedIn: true })
     fireEvent.click(row('정기 합주').getByRole('link'))

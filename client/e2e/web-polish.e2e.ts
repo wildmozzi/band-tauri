@@ -76,8 +76,8 @@ test.describe('커뮤니티 목록 링크 (⑤)', () => {
   test('글의 줄 빈 곳을 눌러도 상세로 가고, 좋아요는 이동하지 않는다', async ({ page }) => {
     await page.goto('/community')
     const like = page.getByTestId(`post-like-${GUITAR_POST.id}`)
-    page.once('dialog', d => void d.dismiss()) // 비로그인 좋아요 → 로그인 안내 alert
-    await like.click()
+    await like.click() // 비로그인 좋아요 → 로그인 안내(알림 줄)
+    await expect(page.getByTestId('app-notices')).toContainText('좋아요를 누르려면 로그인이 필요합니다.')
     await expect(page).toHaveURL(/\/community$/)
 
     const card = page.getByRole('region', { name: '세션별 게시판' }).getByRole('listitem').filter({ has: like })

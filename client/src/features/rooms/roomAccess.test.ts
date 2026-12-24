@@ -42,8 +42,8 @@ describe('roomEntryTarget (목록에서 방으로 들어가는 곳)', () => {
       for (const signedIn of [false, true]) expect(roomEntryTarget({ id: ID, status }, signedIn)).toEqual({ to: `/rooms/${ID}` })
     }
   })
-  it('잠긴 방은 로그인 전이면 로그인 화면으로 보내고 돌아올 방을 넘긴다', () => {
-    expect(roomEntryTarget({ id: ID, status: 'locked' }, false)).toEqual({ to: '/auth', state: { from: `/rooms/${ID}` } })
+  it('잠긴 방은 로그인 전이면 로그인 화면으로 보내고 돌아올 방을 넘긴다(새 탭용으로 주소에도)', () => {
+    expect(roomEntryTarget({ id: ID, status: 'locked' }, false)).toEqual({ to: `/auth?from=%2Frooms%2F${ID}`, state: { from: `/rooms/${ID}` } })
     expect(roomEntryTarget({ id: ID, status: 'locked' }, true)).toEqual({ to: `/rooms/${ID}` })
   })
 })

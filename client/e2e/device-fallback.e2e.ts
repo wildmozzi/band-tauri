@@ -8,15 +8,16 @@ import { DEFAULT_ENGINE_CONFIG } from '../src/native/engineConfig'
 import { BOB, ROCK_ROOM } from './fixtures'
 import { installFakeTauri, tauriCallArgs } from './mocks/tauri'
 import { expect, test } from './test'
+import { engineStatsFixture } from '../src/native/testing/engineStats'
 
 /** 장치 쪽 값(드라이버·장치·입력 채널·버퍼)은 이 PC에만 저장한다(P2-27 후속) */
 const STORAGE_KEY = 'band_device_settings_v1'
 const SAVED_IN = 'wasapi::Focusrite USB Input'
 const SAVED_OUT = 'wasapi::Focusrite USB Output'
 
-const stats: EngineStats = {
+const stats: EngineStats = engineStatsFixture({
   running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [],
-}
+})
 const devices: DeviceInfo[] = [
   { id: 'wasapi::내장 마이크', name: '내장 마이크', driver: 'wasapiShared', isInput: true, isDefault: true, channels: 2, sampleRates: [48000] },
   { id: 'wasapi::스피커', name: '스피커', driver: 'wasapiShared', isInput: false, isDefault: true, channels: 2, sampleRates: [48000] },

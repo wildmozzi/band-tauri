@@ -23,6 +23,15 @@ import { expect, test } from './test'
  *   첫 그리기 전에 받아 둔다, AudioSettingsGate). 상한은 그대로 185 — 첫 화면에 실리는 코드(RoomProvider 등)에 더할 때는 먼저 잰다
  * → 178.60 kB(develop, #335 뒤) → 178.98 kB(#308 L3: 서버 API 호출 공통 shared/lib/apiRequest — 첫 화면의 subscriptionApi·roomApi가 쓰므로
  *   따로 나온 공용 묶음 gzip 467 B가 첫 화면에 실린다. API 모듈 다섯이 한 모양을 쓰는 쪽을 골랐다(코디네이터 결정). 상한은 그대로 185)
+ * → 180.46 kB(develop, #349 뒤) → 181.00 kB(P2-30 C1: 관객 PA 연결 — 스토어 `pa` 슬라이스·리듀서 분기·RoomProvider가 PA 세션에 일을
+ *   알리는 자리·미러 훅. 규칙과 세션(paLogic·paSession)은 nativeRuntime 묶음에만 있다. 상한은 그대로 185)
+ * → 181.02 kB(develop, #350 뒤) → 181.12 kB(P2-30 C2: 관객 PA 화면 — 첫 화면에는 선택자 훅 useRoomPa와 안내 문구 하나(paView)만. 탭·믹서·안내는 DesktopRoom 묶음)
+ * → 182.94 kB(P2-42 ⑦: alert·confirm 대신 앱 전역 알림 줄 — shared/ui/notify의 store·NoticeHost. 확인·복사 창(kit Dialog)은 처음 물을 때 받는 지연 묶음)
+ * → 184.61 kB(#353 리뷰: 창 묶음을 못 받을 때의 대신 확인 창(첫 화면 부품만, useModalFocus 없이), 실패 알림 멈춤·포커스 되돌리기, 합주실 채팅 칸 자리)
+ * → 181.33 kB(#353 재리뷰: 첫 화면 코드의 엔진 이름을 engineEnv로 — engineApi 커맨드 래퍼·@tauri-apps/api/core가 지연 묶음으로(-1.98),
+ *   미니 플레이어 본체 지연(방에 들어가면 미리 받음, -0.82), 요금제 화면 문구 planFeatures를 payment/account 입구로(-0.48)).
+ * → 181.46 kB(#353 재리뷰 2: 대신 확인 창이 키를 먼저 받기·창 묶음이 멈추면 3초 뒤 대신 창·실패 알림을 밀어내지 않기)
+ *   알림 그리기는 지연 묶음으로 보내지 않는다 — 연결이 끊겼을 때가 알림이 가장 필요한 때다. 남은 여유 3.5 kB
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 
@@ -30,6 +39,9 @@ const FIRST_LOAD_JS_GZIP_KB = 185
 const PERFORMER_UI_MARKERS: [chunk: RegExp, marker: string][] = [
   [/^DesktopRoom-.*\.js$/, '메트로놈과 녹음'],
   [/^DesktopRoom-.*\.js$/, '내 귀에만 들리는 소리'],
+  // 관객 PA 탭(P2-30 C2): 탭·도구 줄·듣기 전 안내
+  [/^DesktopRoom-.*\.js$/, '관람자에게 들리는 소리'],
+  [/^DesktopRoom-.*\.js$/, '하울링이 날 수 있어요'],
   [/^performerUi-.*\.js$/, '공유 메트로놈'],
   [/^performerUi-.*\.js$/, '저장 폴더 확인 중'],
   [/^performerUi-.*\.js$/, '마이크 끄기'],
@@ -59,8 +71,24 @@ test('오디오 설정 Provider 본체와 엔진 설정 규칙은 첫 화면 JS�
   }
 })
 
+/** 엔진 오류 코드 목록과 화면 안내(native/engineErrors, #309 H1) — 데스크톱 지연 묶음에만 있어야 한다(웹 첫 묶음은 engineErrorMessage만) */
+const LAZY_ENGINE_ERROR_MARKERS = ['engine-worker-unresponsive', '진단을 내보내 알려 주세요']
+
+test('엔진 오류 코드 목록·안내는 첫 화면 JS에 없다', () => {
+  const firstLoad = firstLoadScripts().map(read).join('\n')
+  const all = readdirSync(dist + 'assets').filter(f => f.endsWith('.js')).map(f => read('assets/' + f)).join('\n')
+  for (const marker of LAZY_ENGINE_ERROR_MARKERS) {
+    expect(all.includes(marker), `양성 대조: ${marker}가 어느 묶음엔가 있어야 함`).toBe(true)
+    expect(firstLoad.includes(marker), `${marker}가 첫 화면 JS에 실림`).toBe(false)
+  }
+})
+
 /** 런타임 묶음 모듈의 고유 문자열(mixBridge 워클릿 이름, sessionLogic 액션, performSession 문구·신호) */
 const RUNTIME_MARKERS = [
+  // 관객 PA(P2-30 C1): 세션(paSession)과 규칙(paLogic) — 첫 화면에는 형식·빈 값(paView)과 리듀서 분기만 실린다
+  'pa-mix-subscribe',
+  'pa-unknown-channel',
+  '관객 PA 변경이 전달되지 않았습니다',
   'mix-ring-processor',
   'rejectPeer',
   'addPeerFailed',

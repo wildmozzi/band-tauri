@@ -148,7 +148,7 @@ export function keyBufferSize(config: Pick<EngineConfig, 'outputDriver' | 'buffe
   return config.outputDriver === 'asio' && deviceBuffer && deviceBuffer > 0 ? deviceBuffer : config.bufferSize
 }
 
-/** 지금 실행 중인 엔진의 장치 구성 키. 백엔드를 모르면(정지·옛 엔진) null */
+/** 지금 실행 중인 엔진의 장치 구성 키. 백엔드를 모르면(정지 — 빈 문자열) null */
 export async function currentDeviceKey(config: EngineConfig, deps: LoopbackOffsetDeps): Promise<string | null> {
   // 저장·재적용 모두 engine_stats 값으로 키를 만든다(같은 출처라 어긋나지 않게)
   const { backend, sampleRate, deviceBuffer } = await deps.stats()

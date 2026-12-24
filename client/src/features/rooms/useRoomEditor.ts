@@ -4,6 +4,7 @@ import { isSupabaseConfigured } from '../../shared/lib/supabaseClient'
 import { patchRoomDetailCache, useUpdateRoomMutation } from './queries'
 import { buildRoomUpdate, roomEditFieldsOf, validateRoomTitle, type MyRoom } from './roomModel'
 import { useRoomFields } from './useRoomFields'
+import { showNotice } from '../../shared/ui/notify'
 
 const SAVE_FAILED = '방 설정 저장에 실패했습니다.'
 
@@ -45,7 +46,7 @@ export function useRoomEditor(room: MyRoom, userId: string | undefined, onClose:
     } catch (err) {
       console.error('Failed to update room:', err)
       if (open.current) setSaveError(SAVE_FAILED)
-      else alert(SAVE_FAILED)
+      else showNotice(SAVE_FAILED, 'bad')
     } finally {
       setSaving(false)
     }

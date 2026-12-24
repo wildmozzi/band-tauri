@@ -4,8 +4,10 @@
  * 조각이 그대로면 그 훅을 쓰는 컴포넌트는 다시 그리지 않는다.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo } from 'react'
-import { isNativeApp, type EngineStats, type MetronomeBeatUnit, type MetronomeClickSound, type PeerStats } from '../../../native/engineApi'
+import { isNativeApp } from '../../../native/engineEnv'
+import type { EngineStats, MetronomeBeatUnit, MetronomeClickSound, PeerStats } from '../../../native/engineApi'
 import type { BackingCommands } from '../../../native/backingSession'
+import type { PaCommands } from '../../../native/paSession'
 import type { FirstAudioSummary } from '../../../native/firstAudio'
 import type { HostMetronomeTicket } from '../../../native/performSession'
 import type { RoomSessionStore, RoomSnapshot } from './roomSessionStore'
@@ -65,6 +67,8 @@ export interface RoomActions {
 
   /** 음원 함께 재생(P2-38) 명령. 데스크톱 앱이 아니면 null */
   backing: () => BackingCommands | null
+  /** 관객 PA 조작(P2-30 — 채널·전체 음량·초기화·관객 소리 듣기). 데스크톱 앱에만 있다(웹은 null). 값은 스토어의 `pa` 슬라이스 */
+  pa: () => PaCommands | null
 
   setMixVolume: (peerId: string, volume: number) => void
   setMixPan: (peerId: string, pan: number) => void
@@ -307,6 +311,14 @@ const selectBacking = (s: RoomSnapshot) => ({
 export function useRoomBacking() {
   const { store, actions } = useRoomRuntime()
   return { ...useRoomSelector(store, selectBacking), commands: actions.backing }
+}
+
+const selectPa = (s: RoomSnapshot) => s.pa
+
+/** 관객 PA(P2-30)의 값(`pa` 슬라이스)과 조작 — 데스크톱 앱 합주실의 관객 PA 탭. 웹은 조작이 null이고 권한(`canControl`)도 늘 false다 */
+export function useRoomPa() {
+  const { store, actions } = useRoomRuntime()
+  return { pa: useRoomSelector(store, selectPa), commands: actions.pa }
 }
 
 /**

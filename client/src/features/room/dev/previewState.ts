@@ -1,9 +1,11 @@
 // 합주실 미리보기(/dev/room)의 가짜 상태. 엔진·서버 없이 화면을 채우는 고정 값이다(시안의 예시 방을 따른다).
 import type { EngineStats, PeerStats } from '../../../native/engineApi'
+import { EMPTY_PA, type PaView } from '../../../native/paView'
 import type { DetailRoom } from '../roomDetailModel'
 import { initialRoomState, type RoomState } from '../state/roomSessionStore'
 import type { PeerInstrument } from '../state/roomState'
 import type { Recording } from '../state/roomHooks'
+import { engineStatsFixture, metronomeStatsFixture, peerStatsFixture } from '../../../native/testing/engineStats'
 
 /**
  * 데스크톱 앱: performer = 연주 중인 방장(참여 요청이 온 모습), member = 연주 중인 일반 연주자, viewer = 앱에서 관람 중.
@@ -45,7 +47,8 @@ const performer = (peerId: string, nickname: string, instrument: string, isHost 
 const HOST = performer('doyun', '도윤', 'guitar', true)
 const OTHERS: PeerInstrument[] = [performer('seoyeon', '서연', 'bass'), performer('minjae', '민재', 'drums'), performer('harin', '하린', 'keyboard'), performer('yuna', '유나', 'guitar')]
 
-const peerStats = (peerId: string, rttMs: number, level: number, over: Partial<PeerStats> = {}): PeerStats => ({
+const peerStats = (peerId: string, rttMs: number, level: number, over: Partial<PeerStats> = {}): PeerStats =>
+  peerStatsFixture({
   peerId,
   state: 'connected',
   path: 'public',
@@ -64,19 +67,23 @@ const peerStats = (peerId: string, rttMs: number, level: number, over: Partial<P
   remoteInputBufferMs: 2.7,
   remoteFrameMs: 2.5,
   ...over,
-})
+  })
 
-const ENGINE_STATS: EngineStats = {
+const ENGINE_STATS: EngineStats = engineStatsFixture({
   running: true,
   sampleRate: 48000,
   deviceBuffer: 128,
   inputLevel: 0.64,
   outputLevel: 0.6,
+  paLevel: 0.58,
+  paMonitor: false,
   xruns: 0,
   estLatencyMs: 2.1,
   txFrameMs: 2.5,
   devicePeriodMs: 2.7,
   backend: 'wasapi',
+  // 실제 엔진처럼 메트로놈 통계를 늘 보낸다(출력 지연 보정 출처 포함) — 미리보기가 실제 앱 배치와 같게
+  metronome: metronomeStatsFixture({ outputLatencyMs: 8.4, outputLatencySource: 'driver' }),
   peers: [
     peerStats('doyun', 18, 0.5),
     peerStats('seoyeon', 16, 0.48),
@@ -84,7 +91,7 @@ const ENGINE_STATS: EngineStats = {
     peerStats('harin', 84, 0.3, { lossPct: 1.4 }),
     peerStats('yuna', 20, 0.4),
   ],
-}
+})
 
 const CHAT = [
   ['seoyeon', '서연', '브릿지 한 번 더 갈까요?'],
@@ -171,3 +178,36 @@ export const PREVIEW_RECORDINGS: Recording[] = [
   { id: 'rec-1', blob: new Blob(), url: '', timestamp: new Date(2026, 0, 2, 21, 30).getTime(), duration: 185, mimeType: 'audio/webm' },
   { id: 'rec-2', blob: new Blob(), url: '', timestamp: new Date(2026, 0, 2, 21, 42).getTime(), duration: 64, mimeType: 'audio/mp4' },
 ]
+
+/**
+ * 관객 PA(P2-30) 미리보기: tab = 관객 PA 탭을 연 모습, listening = "관객 소리 듣기"를 켠 모습, empty = 연주자가 없는 방,
+ * undelivered = 조작이 전달되지 않아 되돌린 안내, closed = 갖고 있던 권한이 없어져 탭이 닫힌 모습(내 모니터 탭의 안내)
+ */
+export const PREVIEW_PA = ['tab', 'listening', 'empty', 'undelivered', 'closed'] as const
+export type PreviewPa = (typeof PREVIEW_PA)[number]
+
+const PA_VALUES = [
+  { gain: 1, pan: 0, muted: false },
+  { gain: 0.7, pan: -0.3, muted: false },
+  { gain: 0.5, pan: 0, muted: true },
+  { gain: 0.85, pan: 0.25, muted: false },
+  { gain: 0.6, pan: 0.4, muted: false },
+]
+
+/** 그 화면의 연주자들(나 포함)에게 PA 채널을 하나씩 준 `pa` 슬라이스. 방송 담당은 방장(연주 중인 방장 화면에서는 나) */
+export function previewPa(state: RoomState, pa: PreviewPa): PaView {
+  if (pa === 'closed') return { ...EMPTY_PA, notice: '관객 PA 조절 권한이 없어져 관객 PA 탭을 닫았습니다.' }
+  const performing = state.perform.phase === 'running'
+  const peerIds = pa === 'empty' ? [] : [...(performing ? [ME] : []), ...Object.keys(state.roster)]
+  return {
+    epoch: 'preview',
+    rev: 1,
+    canControl: true,
+    master: 0.9,
+    channels: Object.fromEntries(peerIds.map((peerId, i) => [peerId, PA_VALUES[i % PA_VALUES.length]])),
+    broadcaster: peerIds[0] ?? null,
+    listening: pa === 'listening',
+    lastOp: {},
+    notice: pa === 'undelivered' ? '관객 PA 변경이 전달되지 않았습니다.' : null,
+  }
+}

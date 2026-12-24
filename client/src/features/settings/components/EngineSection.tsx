@@ -1,4 +1,5 @@
-import { MAX_PAYLOAD_BYTES, type CodecKind, type FrameMs, type ResampleQuality } from '../../../native/engineApi'
+import { MAX_PAYLOAD_BYTES } from '../../../native/engineEnv'
+import type { CodecKind, FrameMs, ResampleQuality } from '../../../native/engineApi'
 import { BUFFER_OPTIONS, FRAME_OPTIONS, RESAMPLE_QUALITY_OPTIONS, bufferMs, estimatePayloadBytes, resolveResampleQuality } from '../../../native/engineConfig'
 import { FormField, FormGroup, Select, type SelectOption } from '../../../shared/ui/kit'
 import type { AudioSettingsContextType } from '../AudioSettingsContext'

@@ -13,6 +13,7 @@ import { CommunityView } from './CommunityView'
 import { DeletePostDialog } from './DeletePostDialog'
 import { PostDetailView } from './PostDetailView'
 import { PostFormView } from './PostFormView'
+import { noticeMessages, resetNotices } from '../../../shared/ui/notify/testing'
 
 afterEach(cleanup)
 
@@ -146,7 +147,7 @@ describe('PostFormView', () => {
   })
 
   it('이미지가 5개면 이미지 추가가 꺼진다', () => {
-    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    resetNotices()
     URL.createObjectURL = vi.fn((f: Blob) => `blob:${(f as File).name}`)
     renderIn(<Form onSubmit={vi.fn()} />)
     const add = screen.getByRole('button', { name: '이미지 추가' }) as HTMLButtonElement
@@ -155,7 +156,7 @@ describe('PostFormView', () => {
     expect(screen.getAllByRole('button', { name: '이미지 빼기' })).toHaveLength(5)
     expect(add.disabled).toBe(true)
     expect(screen.getByText('5/5')).toBeTruthy()
-    expect(alert).not.toHaveBeenCalled()
+    expect(noticeMessages()).toEqual([])
   })
 })
 

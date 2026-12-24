@@ -225,6 +225,10 @@ impl PeerMediaShared {
         self.mix.gain.store(old.mix.gain.load());
         self.mix.muted.store(old.mix.muted.load(Ordering::Relaxed), Ordering::Relaxed);
         self.mix.pan.store(old.mix.pan.load());
+        // 관객 PA 값(P2-30)도 같이 넘긴다: 피어가 다시 붙는 순간 방송 믹스가 기본값으로 튀지 않게.
+        self.mix.pa_gain.store(old.mix.pa_gain.load());
+        self.mix.pa_muted.store(old.mix.pa_muted.load(Ordering::Relaxed), Ordering::Relaxed);
+        self.mix.pa_pan.store(old.mix.pa_pan.load());
     }
 
     /// 워커가 마지막으로 발행한 통계(락 없음, 최대 워커 반복 1회 전의 값).

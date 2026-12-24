@@ -1,19 +1,8 @@
 /**
  * EngineConfig 기본값/프리셋/검증/구형 설정 마이그레이션 (순수 함수, 테스트 대상).
  */
-import {
-  ENGINE_SAMPLE_RATE,
-  MAX_PAYLOAD_BYTES,
-  type CodecKind,
-  type DeviceInfo,
-  type DriverKind,
-  type EngineConfig,
-  type FrameMs,
-  type PCoreMode,
-  type PeerStats,
-  type ResampleQuality,
-  type ThreadPolicyConfig,
-} from './engineApi'
+import { ENGINE_SAMPLE_RATE, MAX_PAYLOAD_BYTES } from './engineEnv'
+import type { CodecKind, DeviceInfo, DriverKind, EngineConfig, FrameMs, PCoreMode, PeerStats, ResampleQuality, ThreadPolicyConfig } from './engineApi'
 import { DEFAULT_ENGINE_CONFIG, DEFAULT_THREAD_POLICY, JITTER_PROFILE_DEFAULT } from './engineConfigDefaults'
 
 // 기본값은 첫 화면 묶음에도 실리는 작은 조각(engineConfigDefaults)에 있다 — 이 파일은 설정 화면·엔진 시작 때 받는 지연 묶음이다
@@ -72,12 +61,9 @@ export function jitterProfileLabel(p: number): string {
   return '균형'
 }
 
-/** 피어 한 명의 지터 버퍼 상태 한 줄: "버퍼 5.3ms / 목표 5.3ms · 은닉 0.1% · 보정 2%" (옛 엔진은 일부 필드가 없을 수 있음) */
-export function formatPeerJitter(ps: Pick<PeerStats, 'bufferMs'> & Partial<Pick<PeerStats, 'targetMs' | 'concealPct' | 'corrTimePct'>>): string {
-  const target = ps.targetMs !== undefined ? ` / 목표 ${ps.targetMs.toFixed(1)}ms` : ''
-  const conceal = ps.concealPct !== undefined ? ` · 은닉 ${ps.concealPct.toFixed(1)}%` : ''
-  const corr = ps.corrTimePct !== undefined ? ` · 보정 ${ps.corrTimePct.toFixed(0)}%` : ''
-  return `버퍼 ${ps.bufferMs.toFixed(1)}ms${target}${conceal}${corr}`
+/** 피어 한 명의 지터 버퍼 상태 한 줄: "버퍼 5.3ms / 목표 5.3ms · 은닉 0.1% · 보정 2%" */
+export function formatPeerJitter(ps: Pick<PeerStats, 'bufferMs' | 'targetMs' | 'concealPct' | 'corrTimePct'>): string {
+  return `버퍼 ${ps.bufferMs.toFixed(1)}ms / 목표 ${ps.targetMs.toFixed(1)}ms · 은닉 ${ps.concealPct.toFixed(1)}% · 보정 ${ps.corrTimePct.toFixed(0)}%`
 }
 
 export type EnginePresetId = 'ultraLow' | 'balanced' | 'stable'

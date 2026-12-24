@@ -9,6 +9,8 @@
  * **데스크톱 지연 묶음 전용**이다(nativeSplit.test의 RUNTIME_ONLY) — 웹 첫 묶음 코드가 값으로 import하면 목록이 첫 화면 JS에
  * 실린다(묶음 예산 e2e). 화면에 보일 글만 필요하면 engineApi의 `engineErrorMessage`를 쓴다.
  */
+import { engineErrorMessage } from './engineEnv'
+
 export const ENGINE_ERROR_CODES = [
   // 엔진 수명
   'engine-not-running',
@@ -16,24 +18,39 @@ export const ENGINE_ERROR_CODES = [
   'engine-start-cancelled',
   'engine-thread-failed',
   'engine-no-network',
+  'engine-worker-unresponsive',
+  'engine-internal',
+  'engine-jitter-invalid',
+  'engine-config-invalid',
   // 네트워크·피어·릴레이
   'engine-bind-failed',
   'engine-peer-unknown',
   'engine-peer-limit',
   'engine-peer-invalid',
   'engine-relay-invalid',
+  'engine-relay-unresolved',
   // 녹음·메트로놈
   'engine-record-busy',
   'engine-record-not-running',
   'engine-record-folder-failed',
   'engine-metronome-invalid',
+  // 믹스 탭·진단
+  'engine-mix-unavailable',
+  'engine-diag-busy',
+  'engine-diag-failed',
   // 장치
   'device-open-failed',
+  'device-list-failed',
   'device-rate-unsupported',
   // 측정
   'measure-busy',
   'measure-cancelled',
   'measure-in-session',
+  'measure-rate-mismatch',
+  'measure-device-stalled',
+  'measure-timeout',
+  'measure-peer-stopped',
+  'measure-not-requested',
 ] as const
 
 export type EngineErrorCode = (typeof ENGINE_ERROR_CODES)[number]
@@ -55,4 +72,40 @@ export function engineErrorCode(err: unknown): string | null {
 /** 그 코드의 오류인가 */
 export function isEngineError(err: unknown, code: EngineErrorCode): boolean {
   return engineErrorCode(err) === code
+}
+
+/** 화면 안내가 따로 있는 코드 — 사용자가 다음에 무엇을 하면 되는지 말한다. 없는 코드는 엔진 설명을 그대로 보인다 */
+const NOTICES: Partial<Record<EngineErrorCode, string | ((description: string) => string)>> = {
+  'engine-not-running': '오디오 엔진이 꺼져 있습니다. 엔진을 켠 뒤 다시 시도하세요.',
+  'engine-starting': '오디오 엔진을 시작하는 중입니다. 잠시 후 다시 시도하세요.',
+  'engine-worker-unresponsive': '오디오 엔진이 응답하지 않습니다. 엔진을 다시 시작해 보세요.',
+  'engine-internal': (d) => `오디오 엔진 내부 오류입니다. 진단을 내보내 알려 주세요. (${d})`,
+  'engine-record-busy': '이전 녹음을 정리하는 중입니다. 잠시 후 다시 시도하세요.',
+  'engine-record-folder-failed': (d) => `녹음 폴더를 쓸 수 없습니다. 다른 폴더를 골라 주세요. (${d})`,
+  'engine-config-invalid': (d) => `오디오 설정 값이 올바르지 않습니다. 오디오 설정을 확인하세요. (${d})`,
+  'engine-diag-busy': '이미 진단을 내보내는 중입니다. 열린 저장 창을 확인하세요.',
+  'device-open-failed': (d) => `오디오 장치를 열 수 없습니다. 장치가 연결돼 있는지, 다른 앱이 쓰고 있지 않은지 확인하세요. (${d})`,
+  'device-list-failed': (d) => `오디오 장치 목록을 읽지 못했습니다. 장치 연결을 확인한 뒤 다시 시도하세요. (${d})`,
+  'measure-in-session': '합주 중에는 루프백 측정을 할 수 없습니다. 합주실을 나간 뒤 측정하세요.',
+  'measure-device-stalled': (d) => `오디오 장치에서 소리가 오가지 않습니다. 입력·출력 장치를 확인하세요. (${d})`,
+  'measure-timeout': '상대가 제시간에 허용하지 않았습니다. 상대에게 허용을 눌러 달라고 한 뒤 다시 시도하세요.',
+  'measure-peer-stopped': '상대가 에코를 멈춰 측정이 중단되었습니다.',
+  'measure-not-requested': '상대의 측정 요청이 이미 끝났습니다.',
+}
+
+/** 사용자가 고른 중단이라 실패로 보이지 않는 코드 */
+const NOT_FAILURES: readonly string[] = ['engine-start-cancelled', 'measure-cancelled', 'backing-cancelled'] satisfies readonly (EngineErrorCode | 'backing-cancelled')[]
+
+/**
+ * 오류를 화면에 보일 글로(코드로 가른다 — 문장을 비교하지 않는다). 안내가 있는 코드면 그 안내, 아니면 `fallback(설명)`
+ * (기본은 설명 그대로 — 화면이 "녹음을 시작할 수 없습니다: …"처럼 앞말을 붙일 때 쓴다). 사용자가 취소한 것(측정 취소·
+ * 시작 취소)은 실패가 아니라 null이다.
+ */
+export function engineErrorText(err: unknown, fallback: (description: string) => string = (d) => d): string | null {
+  const code = engineErrorCode(err)
+  if (code && NOT_FAILURES.includes(code)) return null
+  const notice = code ? NOTICES[code as EngineErrorCode] : undefined
+  const d = engineErrorMessage(err)
+  if (notice === undefined) return fallback(d)
+  return typeof notice === 'string' ? notice : notice(d)
 }

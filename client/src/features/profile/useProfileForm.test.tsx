@@ -28,11 +28,12 @@ vi.mock('../auth', async importOriginal => ({
 vi.mock('../../shared/lib/supabaseClient', () => ({ isSupabaseConfigured: () => true }))
 
 import { useProfileForm } from './useProfileForm'
+import { noticeMessages, resetNotices } from '../../shared/ui/notify/testing'
 
 const makeUser = (meta: Record<string, unknown>) => ({ id: 'u1', email: 'a@b.c', user_metadata: meta }) as unknown as User
 
 beforeEach(() => {
-  vi.spyOn(window, 'alert').mockImplementation(() => {})
+  resetNotices()
 })
 afterEach(() => {
   vi.restoreAllMocks()
@@ -104,11 +105,11 @@ describe('useProfileForm', () => {
     const { result } = renderHook(() => useProfileForm(makeUser({ nickname: 'n' })))
     await act(() => result.current.handlePhotoChange(pick(new File(['GIF89a'], 'a.gif', { type: 'image/gif' }))))
     expect(avatar.upload).not.toHaveBeenCalled()
-    expect(window.alert).toHaveBeenCalledWith(expect.stringMatching(/jpg, png, webp/))
+    expect(noticeMessages()).toContainEqual(expect.stringMatching(/jpg, png, webp/))
 
     avatar.upload.mockRejectedValueOnce(new Error('저장소가 설정되지 않았습니다.'))
     await act(() => result.current.handlePhotoChange(pick(new File([new Uint8Array(8)], 'me.png', { type: 'image/png' }))))
-    expect(window.alert).toHaveBeenLastCalledWith('저장소가 설정되지 않았습니다.')
+    expect(noticeMessages().slice(-1)[0]).toEqual('저장소가 설정되지 않았습니다.')
     expect(result.current.profilePhoto).toBe('')
     expect(auth.refreshSession).not.toHaveBeenCalled()
   })
@@ -124,6 +125,6 @@ describe('useProfileForm', () => {
     finish('https://api.example/api/storage/avatars/u1/2-y.webp')
     await pending
     expect(auth.refreshSession).toHaveBeenCalledTimes(1)
-    expect(window.alert).not.toHaveBeenCalled()
+    expect(noticeMessages()).toEqual([])
   })
 })

@@ -886,11 +886,18 @@ test.describe('좁은 화면: 실제 누름 (#275 재리뷰 H-1)', () => {
 
   test('장르: 일부만 보이는 장르를 그 자리에서 누르면 그 장르가 골라진다', async ({ page, hasTouch, browserName }) => {
     for (const touch of inputs(hasTouch)) {
-      await page.setViewportSize(PHONES[0])
-      await page.goto('/rooms')
-      await expect(roomRows(page)).toHaveCount(3)
+      // 버튼은 줄지 않아(P2-40 ①) 어느 폭에서 끝에 걸치는지는 글꼴·엔진마다 다르다 — 걸치는 항목이 있는 휴대폰 폭을 고른다
       const row = page.getByRole('group', { name: '장르' })
-      const target = await partlyVisible(row, row.getByRole('button'))
+      let target: Awaited<ReturnType<typeof partlyVisible>> | null = null
+      for (const viewport of [...PHONES, { width: 375, height: 812 }, { width: 414, height: 896 }]) {
+        await page.setViewportSize(viewport)
+        await page.goto('/rooms')
+        await expect(roomRows(page)).toHaveCount(3)
+        await page.evaluate(() => document.fonts.ready)
+        target = await partlyVisible(row, row.getByRole('button')).catch(() => null)
+        if (target) break
+      }
+      if (!target) throw new Error('어느 휴대폰 폭에서도 일부만 보이는 장르가 없다')
       await press(page, target, touch)
       await expect(target.item, `${touch ? '터치' : '마우스'}: ${target.name}`).toHaveAttribute('aria-pressed', 'true')
       await expect(genreButton(page, '전체')).toHaveAttribute('aria-pressed', 'false')
@@ -914,7 +921,7 @@ test.describe('좁은 화면: 실제 누름 (#275 재리뷰 H-1)', () => {
 
 /**
  * 글꼴이 늦게 올 때의 옆으로 미는 줄. 예전에는 머리글의 주 메뉴로 봤다 — 주 메뉴가 메뉴 패널로 간 뒤(2026-12-02)에는
- * 같은 kit ScrollRow(useRowScroll)를 쓰는 프로필 탭 줄로 본다(장르 줄은 좁은 화면에서 버튼이 44px로 줄어 글꼴이 와도 자리가 바뀌지 않는다)
+ * 같은 kit ScrollRow(useRowScroll)를 쓰는 프로필 탭 줄로 본다(장르 줄로 봐도 되지만 기존 시험을 그대로 둔다)
  */
 test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (#277 리뷰 M-1)', () => {
   const NARROW_ROW = { width: 340, height: 780 }

@@ -112,10 +112,12 @@ impl LoopbackJob {
     /// `runs`회(1..=20) 측정. 블로킹(반복당 약 0.7초).
     pub fn run(&self, runs: u32, cancel: &AtomicBool) -> Result<LoopbackReport, String> {
         if self.info.in_rate != self.info.out_rate {
-            return Err(format!(
-                "입력({}Hz)과 출력({}Hz) 레이트가 달라 루프백을 잴 수 없습니다. 같은 장치(또는 같은 레이트)로 설정하세요",
-                self.info.in_rate, self.info.out_rate
-            ));
+            return Err(Code::MeasureRateMismatch
+                .err(format!(
+                    "입력({}Hz)과 출력({}Hz) 레이트가 달라 루프백을 잴 수 없습니다. 같은 장치(또는 같은 레이트)로 설정하세요",
+                    self.info.in_rate, self.info.out_rate
+                ))
+                .into());
         }
         let mut ends = self.ends.lock().take().ok_or_else(|| Code::MeasureBusy.err("이미 측정 중입니다"))?;
         self.sh.out_override.store(true, Ordering::SeqCst);
@@ -155,21 +157,21 @@ impl LoopbackJob {
             wait_until(&mut clock, ACK_TIMEOUT, cancel, &mut || self.sh.cap_ack.load(Ordering::Acquire) == req, &mut || {
                 drain(&mut ends.capture, &mut tmp, &mut cap)
             })
-            .map_err(|e| if is_cancelled(&e) { e } else { "입력 콜백이 돌지 않습니다(입력 장치 확인)".to_string() })?;
+            .map_err(|e| if is_cancelled(&e) { e } else { Code::MeasureDeviceStalled.err("입력 장치 콜백이 돌지 않습니다").into() })?;
             let cap_start = self.sh.cap_start.load(Ordering::Relaxed);
             // 콜백 크기는 기준 위치를 잡은 시점의 값을 쓴다(cpal WASAPI 공유처럼 가변이면 끝 값과 다를 수 있다, L7b).
             let b_in = self.counters.in_cb_frames.load(Ordering::Relaxed) as f64;
             spin(&mut clock, PREROLL, cancel, &mut || drain(&mut ends.capture, &mut tmp, &mut cap))?;
             // 자극
             if ends.stim.vacant_len() < stim.len() {
-                return Err("자극 링이 비어 있지 않습니다".into());
+                return Err(Code::EngineInternal.err("자극 링이 비어 있지 않습니다").into());
             }
             ends.stim.push_slice(&stim);
             let sreq = self.sh.stim_req.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
             wait_until(&mut clock, ACK_TIMEOUT, cancel, &mut || self.sh.stim_ack.load(Ordering::Acquire) == sreq, &mut || {
                 drain(&mut ends.capture, &mut tmp, &mut cap)
             })
-            .map_err(|e| if is_cancelled(&e) { e } else { "출력 콜백이 돌지 않습니다(출력 장치 확인)".to_string() })?;
+            .map_err(|e| if is_cancelled(&e) { e } else { Code::MeasureDeviceStalled.err("출력 장치 콜백이 돌지 않습니다").into() })?;
             let stim_start = self.sh.stim_start.load(Ordering::Relaxed);
             let b_out = self.counters.out_cb_frames.load(Ordering::Relaxed) as f64;
             let listen = Duration::from_secs_f64(STIM_SECONDS + MAX_LOOPBACK_MS / 1000.0);

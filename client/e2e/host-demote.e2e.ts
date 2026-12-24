@@ -6,13 +6,14 @@ import type { EngineStats } from '../src/native/engineApi'
 import { ALICE, BOB, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
 import { installFakeTauri, tauriCalls } from './mocks/tauri'
 import { expect, test } from './test'
+import { engineStatsFixture } from '../src/native/testing/engineStats'
 
 const remote = { ...REMOTE_PERFORMER, isHost: false }
 
 /** 엔진 통계 폴링이 받는 값 (없으면 null이라 화면이 통계를 읽다 실패한다) */
-const stats: EngineStats = {
+const stats: EngineStats = engineStatsFixture({
   running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [],
-}
+})
 
 test('방장은 연주자 행에서 확인을 거쳐 관람자로 내린다', async ({ page, mock }) => {
   mock.signaling.setRoom(ROCK_ROOM.id, { participants: [remote] })

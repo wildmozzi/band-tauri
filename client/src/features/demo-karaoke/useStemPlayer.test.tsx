@@ -38,11 +38,12 @@ vi.mock('./MultiTrackPlayer', () => ({
 }))
 
 import { useStemPlayer } from './useStemPlayer'
+import { noticeMessages, resetNotices } from '../../shared/ui/notify/testing'
 
 const change = (value: string) => ({ target: { value } }) as unknown as React.ChangeEvent<HTMLInputElement>
 
 beforeEach(() => {
-  vi.spyOn(window, 'alert').mockImplementation(() => {})
+  resetNotices()
 })
 afterEach(() => {
   vi.restoreAllMocks()
@@ -53,7 +54,7 @@ describe('useStemPlayer', () => {
   it('스템이 없으면 재생 대신 안내', async () => {
     const { result } = renderHook(() => useStemPlayer(false))
     await act(() => result.current.handlePlay())
-    expect(window.alert).toHaveBeenCalledWith('먼저 MP3 파일을 업로드하고 분리해주세요.')
+    expect(noticeMessages()).toContainEqual('먼저 MP3 파일을 업로드하고 분리해주세요.')
     expect(players[0].play).not.toHaveBeenCalled()
   })
 

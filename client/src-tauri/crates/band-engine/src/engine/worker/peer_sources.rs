@@ -187,8 +187,9 @@ impl PeerSources {
                 continue;
             };
             let sh = &bank.slots[f.slot];
+            // 개인 믹서 값은 장치 버스와 녹음 믹스 트랙에, 관객 PA 값은 PA 버스(믹스 탭)에만 간다(P2-30). 서로 건드리지 않는다.
             let g = media.mix.lr_gains();
-            sh.set_gains(g, g);
+            sh.set_gains(g, g, media.mix.pa_lr_gains());
             media.mix.level.store(sh.level.load());
             let Some(prod) = self.prods.get_mut(f.slot) else {
                 pm.publish();

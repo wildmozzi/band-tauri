@@ -13,10 +13,9 @@ export function txCodecReasonText(reason: PeerStats['txCodecReason']): string | 
 
 /**
  * 이 피어에게 보내는 내 소리의 코덱·프레임: "내 송신: Opus · 5ms", 자동 전환이면 "(자동 전환)" — 이유를 알면 "(자동 전환: 이유)"로
- * 한 줄에 합친다(#250 L3). 아직 안 보냈으면 "내 송신: 아직 없음", 옛 엔진(필드 없음)이면 null
+ * 한 줄에 합친다(#250 L3). 아직 안 보냈으면 "내 송신: 아직 없음"
  */
-export function formatTxCodec(ps: Pick<PeerStats, 'txCodec' | 'txCodecAuto' | 'txCodecReason'>, txFrameMs?: number | null): string | null {
-  if (ps.txCodec === undefined) return null
+export function formatTxCodec(ps: Pick<PeerStats, 'txCodec' | 'txCodecAuto' | 'txCodecReason'>, txFrameMs?: number | null): string {
   if (ps.txCodec === null) return '내 송신: 아직 없음'
   const codec = ps.txCodec === 'opus' ? 'Opus' : 'PCM16'
   const frame = txFrameMs ? ` · ${txFrameMs}ms` : ''
@@ -43,11 +42,11 @@ function marginAtLeast(m: number[], ms: number): number | null {
 /**
  * 손실 모양 진단 줄(P2-17h, 피어 통계 툴팁): 손실·마감 놓침 연속 길이 표, 도착 여유(늦음 / 1프레임·2프레임 이상 비율), 은닉 방식.
  * 도착 여유는 직접 잰 "은닉 마감 − 도착"이고, ≥ 1F 비율이 "1프레임 늦게 보낸 복사본/FEC가 마감 안에 드는 비율"이다. 프레임이
- * 버킷 경계(2.5·5·10ms)가 아니면(128샘플 2.67ms 등) 그 비율은 셀 수 없다고 적는다. 옛 엔진(필드 없음)이면 빈 배열
+ * 버킷 경계(2.5·5·10ms)가 아니면(128샘플 2.67ms 등) 그 비율은 셀 수 없다고 적는다. 통계가 없으면 빈 배열
  */
 export function lossShapeLines(sh: LossShapeStats | null | undefined): string[] {
   if (!sh) return []
-  const runs = (r: number[], longPkts?: number) =>
+  const runs = (r: number[], longPkts: number | null) =>
     LOSS_RUN_BUCKETS.map((b, i) => `${b}:${r[i] ?? 0}${i === LOSS_RUN_BUCKETS.length - 1 && longPkts ? `(${longPkts}패킷)` : ''}`).join(' ')
   const m = sh.arrivalMargin
   const total = m.reduce((a, b) => a + b, 0)
@@ -61,7 +60,7 @@ export function lossShapeLines(sh: LossShapeStats | null | undefined): string[] 
   }
   return [
     `손실 연속(패킷): ${runs(sh.lossRuns, sh.lossLongPkts)}`,
-    `마감 놓침 연속(패킷): ${runs(sh.lateRuns)}`,
+    `마감 놓침 연속(패킷): ${runs(sh.lateRuns, null)}`,
     `도착 여유(마감−도착, ${total}개): ${margin.join(' · ')}`,
     `은닉 방식: FEC ${sh.concealFec} · PLC ${sh.concealPlc} · PCM ${sh.concealPcm} (언더런 ${sh.concealUnderrun})`,
   ]

@@ -14,8 +14,10 @@ vi.mock('../../state/roomHooks', () => ({ useRoomMixer: () => mixer, useRoomLeve
 vi.mock('../../../settings', () => ({ EchoMeasureDialog: ({ peerName }: { peerName: string }) => <div role="dialog" aria-label={`에코 측정 ${peerName}`} /> }))
 
 import { PeerStrip } from './PeerStrip'
+import { peerStatsFixture } from '../../../../native/testing/engineStats'
 
-const peer = (over: Partial<PeerStats> = {}): PeerStats => ({
+const peer = (over: Partial<PeerStats> = {}): PeerStats =>
+  peerStatsFixture({
   peerId: 'bob',
   state: 'connected',
   path: 'lan',
@@ -31,7 +33,7 @@ const peer = (over: Partial<PeerStats> = {}): PeerStats => ({
   concealed: 0,
   level: 0,
   ...over,
-})
+  })
 
 function renderStrip(opts: { stats?: PeerStats; mixable?: boolean; onDemote?: () => void; engine?: Partial<EngineStats> | null } = {}) {
   const { stats, mixable = true, onDemote, engine = { devicePeriodMs: 2.7 } } = opts

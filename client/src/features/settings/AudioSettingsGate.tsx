@@ -10,7 +10,7 @@
  * 앱 실행 중 isNativeApp()은 바뀌지 않으므로 두 갈래가 도중에 바뀌어 하위 트리가 리마운트되지 않는다.
  */
 import type { ReactNode } from 'react'
-import { isNativeApp } from '../../native/engineApi'
+import { isNativeApp } from '../../native/engineEnv'
 import { reloadApp } from '../../native/reloadApp'
 import { preloadableModule, type PreloadErrorContext } from '../../shared/lib/preloadable'
 import { LoadFailedNotice } from '../../shared/ui/kit/core'
@@ -30,7 +30,8 @@ function loadFailed({ retry, repeated }: PreloadErrorContext) {
   )
 }
 
-const NativeAudioSettingsProvider = provider.component('AudioSettingsProvider', { renderError: loadFailed })
+// 앱 전체를 감싸는 Provider — 안쪽의 실행 오류를 "오디오 설정" 오류로 잡지 않고 위(앱 오류 경계)로 넘긴다
+const NativeAudioSettingsProvider = provider.component('AudioSettingsProvider', { renderError: loadFailed, runtimeErrors: 'propagate' })
 
 /** 데스크톱 앱은 첫 그리기 전에 부른다(main.tsx) */
 // eslint-disable-next-line react-refresh/only-export-components

@@ -9,7 +9,8 @@ import { preloadPerformerUi } from './performerUiLoader'
 
 const desktopRoom = preloadableModule(() => import('./DesktopRoom'))
 
-export const DesktopRoom = desktopRoom.component('DesktopRoom')
+// 합주실 화면 하나 크기 — 실행 오류는 화면 자리의 앱 오류 경계로("홈으로"). 안쪽 패널(performerUiLoader)은 그 자리에서 잡는다
+export const DesktopRoom = desktopRoom.component('DesktopRoom', { runtimeErrors: 'propagate' })
 
 export async function preloadDesktopRoom(): Promise<void> {
   await Promise.all([desktopRoom.preload(), preloadPerformerUi()])

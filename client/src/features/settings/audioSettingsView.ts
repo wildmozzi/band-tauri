@@ -177,8 +177,8 @@ export function threadPolicyStatus(
   const active = has('applied') || has('released')
   // 엔진이 이 항목을 걸려고 했는지(적용·실패·건너뜀·풀림). 시작 때 넘긴 값과 다르면 환경변수가 덮었다
   const attempted = !results.every((r) => r === 'off')
-  // 엔진이 실제로 건 P 코어 방식(옛 엔진은 모른다 → 고정)
-  const running: PCoreMode | null = key === 'preferPCores' && attempted ? (tp.pCoreMode ?? 'pin') : null
+  // 엔진이 실제로 건 P 코어 방식
+  const running: PCoreMode | null = key === 'preferPCores' && attempted ? tp.pCoreMode : null
   const modeLabel = (m: PCoreMode) => ({ off: '끔', pin: '고정', prefer: '선호', adaptive: '조건부 고정' })[m]
   const overriddenMode = running !== null && modes?.started != null && modes.started !== 'off' && running !== modes.started
   if ((startedWith !== null && attempted !== startedWith) || overriddenMode) {

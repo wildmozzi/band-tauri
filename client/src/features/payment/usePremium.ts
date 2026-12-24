@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import { MAX_PERFORMERS } from '../../native/engineApi'
+import { MAX_PERFORMERS } from '../../native/engineEnv'
 import { ROOM_CAPACITY_MAX } from '../rooms'
 import type { UserPlan } from './plans'
 import type { UserPlanState } from './useUserPlan'

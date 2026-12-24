@@ -32,6 +32,22 @@
           "peerIds": [],
           "isHost": true,
           "isPerforming": false
+        },
+        {
+          "type": "pa-mix-access",
+          "canControl": true
+        },
+        {
+          "type": "pa-mix-state",
+          "epoch": "<epoch>",
+          "rev": 1,
+          "canControl": true,
+          "ackOp": 0,
+          "master": {
+            "gain": 1
+          },
+          "channels": [],
+          "broadcaster": null
         }
       ]
     }
@@ -679,7 +695,27 @@
   {
     "step": "host: start-performing",
     "received": {
-      "host": [],
+      "host": [
+        {
+          "type": "pa-mix-state",
+          "epoch": "<epoch>",
+          "rev": 1,
+          "canControl": true,
+          "ackOp": 0,
+          "master": {
+            "gain": 1
+          },
+          "channels": [
+            {
+              "peerId": "c1",
+              "gain": 1,
+              "pan": 0,
+              "muted": false
+            }
+          ],
+          "broadcaster": null
+        }
+      ],
       "p1": [
         {
           "type": "performer-updated",
@@ -738,6 +774,31 @@
           "isPerforming": true,
           "isHost": false,
           "from": "c2"
+        },
+        {
+          "type": "pa-mix-state",
+          "epoch": "<epoch>",
+          "rev": 1,
+          "canControl": true,
+          "ackOp": 0,
+          "master": {
+            "gain": 1
+          },
+          "channels": [
+            {
+              "peerId": "c1",
+              "gain": 1,
+              "pan": 0,
+              "muted": false
+            },
+            {
+              "peerId": "c2",
+              "gain": 1,
+              "pan": 0,
+              "muted": false
+            }
+          ],
+          "broadcaster": null
         }
       ],
       "p1": [],
@@ -788,6 +849,37 @@
           "isPerforming": true,
           "isHost": false,
           "from": "c3"
+        },
+        {
+          "type": "pa-mix-state",
+          "epoch": "<epoch>",
+          "rev": 1,
+          "canControl": true,
+          "ackOp": 0,
+          "master": {
+            "gain": 1
+          },
+          "channels": [
+            {
+              "peerId": "c1",
+              "gain": 1,
+              "pan": 0,
+              "muted": false
+            },
+            {
+              "peerId": "c2",
+              "gain": 1,
+              "pan": 0,
+              "muted": false
+            },
+            {
+              "peerId": "c3",
+              "gain": 1,
+              "pan": 0,
+              "muted": false
+            }
+          ],
+          "broadcaster": null
         }
       ],
       "p1": [
@@ -1721,6 +1813,31 @@
         {
           "type": "participant-left",
           "oderId": "c3"
+        },
+        {
+          "type": "pa-mix-state",
+          "epoch": "<epoch>",
+          "rev": 1,
+          "canControl": true,
+          "ackOp": 0,
+          "master": {
+            "gain": 1
+          },
+          "channels": [
+            {
+              "peerId": "c1",
+              "gain": 1,
+              "pan": 0,
+              "muted": false
+            },
+            {
+              "peerId": "c2",
+              "gain": 1,
+              "pan": 0,
+              "muted": false
+            }
+          ],
+          "broadcaster": null
         }
       ],
       "viewer": [
@@ -1846,6 +1963,25 @@
         {
           "type": "native-leave",
           "from": "c2"
+        },
+        {
+          "type": "pa-mix-state",
+          "epoch": "<epoch>",
+          "rev": 1,
+          "canControl": true,
+          "ackOp": 0,
+          "master": {
+            "gain": 1
+          },
+          "channels": [
+            {
+              "peerId": "c1",
+              "gain": 1,
+              "pan": 0,
+              "muted": false
+            }
+          ],
+          "broadcaster": null
         }
       ],
       "viewer": [],

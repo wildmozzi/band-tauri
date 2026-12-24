@@ -50,3 +50,6 @@ export const roomRow = (page: Page, title: string): Locator => roomRows(page).fi
 export const roomLink = (page: Page, title: string): Locator => roomRow(page, title).getByRole('link')
 /** 장르 고르기 버튼 */
 export const genreButton = (page: Page, name: string): Locator => page.getByRole('group', { name: '장르' }).getByRole('button', { name, exact: true })
+
+/** 앱 전역 알림 줄(shared/ui/notify NoticeHost) — 실패는 bad(aria-live=assertive), 안내·주의는 calm(polite) 영역에 뜬다 */
+export const appNotices = (page: Page, group: 'bad' | 'calm') => page.getByTestId('app-notices').locator(`[data-tone-group="${group}"]`)

@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { Profiler } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { engineStatsFixture } from '../../../native/testing/engineStats'
 import type { EngineConfig } from '../../../native/engineApi'
 import { DEFAULT_ENGINE_CONFIG } from '../../../native/engineConfig'
 import type { AudioSettingsContextType } from '../AudioSettingsContext'
@@ -371,7 +372,7 @@ describe('지터 버퍼', () => {
   })
 
   it('합주 중인데 피어가 없으면 그렇게 알린다', () => {
-    setup({ engineInUse: true }, { liveStats: { peers: [] } })
+    setup({ engineInUse: true }, { liveStats: { peers: [], threadPolicy: null } })
     expect(screen.getByText('연결된 피어가 없습니다.')).toBeTruthy()
   })
 
@@ -486,12 +487,12 @@ describe('테스트 모니터', () => {
     const input = screen.getByRole('meter', { name: '입력 레벨' })
     const output = screen.getByRole('meter', { name: '출력 레벨' })
     const before = renders
-    act(() => store.set({ running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0.5, outputLevel: 0.95, xruns: 0, estLatencyMs: 10, peers: [] }))
+    act(() => store.set(engineStatsFixture({ inputLevel: 0.5, outputLevel: 0.95, xruns: 0, estLatencyMs: 10 })))
     expect(input.getAttribute('aria-valuenow')).toBe('50')
     expect(output.getAttribute('aria-valuenow')).toBe('95')
     expect(input.querySelector('[data-clip]')).toBeNull()
     expect(output.querySelector('[data-clip]')).not.toBeNull()
-    act(() => store.set({ running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0.7, outputLevel: 0.2, xruns: 0, estLatencyMs: 10, peers: [] }))
+    act(() => store.set(engineStatsFixture({ inputLevel: 0.7, outputLevel: 0.2, xruns: 0, estLatencyMs: 10 })))
     expect(input.getAttribute('aria-valuenow')).toBe('70')
     expect(output.querySelector('[data-clip]')).toBeNull()
     expect(renders).toBe(before)
@@ -552,10 +553,10 @@ describe('테스트 모니터', () => {
 
   it('테스트가 꺼져 있으면 저장소에 값이 남아 있어도 막대는 0이다', () => {
     const store = new TestStatsStore()
-    store.set({ running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0.5, outputLevel: 0.5, xruns: 0, estLatencyMs: 10, peers: [] })
+    store.set(engineStatsFixture({ inputLevel: 0.5, outputLevel: 0.5, xruns: 0, estLatencyMs: 10 }))
     setup({ isTesting: false, testStats: store })
     expect(screen.getByRole('meter', { name: '입력 레벨' }).getAttribute('aria-valuenow')).toBe('0')
-    act(() => store.set({ running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0.9, outputLevel: 0.9, xruns: 0, estLatencyMs: 10, peers: [] }))
+    act(() => store.set(engineStatsFixture({ inputLevel: 0.9, outputLevel: 0.9, xruns: 0, estLatencyMs: 10 })))
     expect(screen.getByRole('meter', { name: '출력 레벨' }).getAttribute('aria-valuenow')).toBe('0')
   })
 })

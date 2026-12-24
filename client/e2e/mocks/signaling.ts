@@ -57,7 +57,8 @@ export const RATE_LIMIT_RETRY_MS = DEFAULT_PASSWORD_ATTEMPT_LIMITS.windowMs
 /** 이 mock이 처리하는 클라이언트 → 서버 메시지 */
 // 연주(데스크톱 앱, e2e/mocks/tauri.ts로 흉내 낼 때만 온다): 기록만 — 서버의 중계·응답은 흉내 내지 않는다
 // 음원 함께 재생(P2-38, backing-control·backing-ready)도 기록만 — 서버가 돌려주는 backing-state는 시험이 pushToRoom으로 보낸다
-const HANDLED_TYPES = new Set(['auth', 'join', 'leave', 'chat', 'ping', 'start-performing', 'stop-performing', 'native-leave', 'native-descriptor', 'relay-token-request', 'metronome', 'demote-performer', 'approve-perform', 'reject-perform', 'backing-control', 'backing-ready', 'offer', 'answer', 'ice-candidate'])
+// 관객 PA(P2-30, pa-mix-*)도 기록만 — 방송 담당 앱이 방송을 시작하며 구독을 보낸다. 서버의 pa-mix-state는 흉내 내지 않아 앱은 기본 믹스로 간다
+const HANDLED_TYPES = new Set(['pa-mix-get', 'pa-mix-subscribe', 'pa-mix-unsubscribe', 'pa-mix-set', 'pa-mix-reset', 'auth', 'join', 'leave', 'chat', 'ping', 'start-performing', 'stop-performing', 'native-leave', 'native-descriptor', 'relay-token-request', 'metronome', 'demote-performer', 'approve-perform', 'reject-perform', 'backing-control', 'backing-ready', 'offer', 'answer', 'ice-candidate'])
 
 /** setDown이 연결을 끊을 때 쓰는 코드 (1012 Service Restart — 앱은 비정상 닫힘으로 보고 재연결한다) */
 const SERVER_RESTART_CLOSE_CODE = 1012
@@ -109,6 +110,22 @@ export class FakeSignaling {
   setRoom(roomId: string, config: FakeRoomConfig) {
     this.rooms.set(roomId, config)
     this.limiters.delete(roomId)
+  }
+
+  /**
+   * GET /api/rooms/occupancy(P2-36 ⑦)의 답: 시험이 setRoom으로 넣은 참가자 중 연주 중인 사람의 악기별 수(서버 registry.instrumentCounts와 같은 규칙).
+   * 사람이 없는 방은 빠진다
+   */
+  instrumentCounts(roomIds: readonly string[]): Record<string, Record<string, number>> {
+    const out: Record<string, Record<string, number>> = {}
+    for (const id of roomIds) {
+      for (const p of this.rooms.get(id)?.participants ?? []) {
+        if (!p.isPerforming || !p.instrument) continue
+        const counts = (out[id] ??= {})
+        counts[p.instrument] = (counts[p.instrument] ?? 0) + 1
+      }
+    }
+    return out
   }
 
   /** type이 같은 받은 메시지 */

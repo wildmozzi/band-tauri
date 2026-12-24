@@ -3,7 +3,7 @@
  * 첫 소리 추적)은 performSession.test.ts가 바깥 API로 본다("M1: add_peer 실패를 백오프로 재시도" 등).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { LocalDescriptor } from './engineApi'
+import type { LocalDescriptor, PeerPa } from './engineApi'
 import { PeerConnector, type PeerConnectorHost } from './peerConnector'
 
 const desc = (ssrc: number): LocalDescriptor => ({ ssrc, key: `key-${ssrc}`, candidates: [{ kind: 'lan', addr: '192.168.0.2:5000' }] })
@@ -15,10 +15,10 @@ const flush = async () => {
 }
 
 function setup(retryDelaysMs = [10, 20, 40]) {
-  const world = { gen: 1, failures: 0, lead: 123 as number | null }
+  const world = { gen: 1, failures: 0, lead: 123 as number | null, pa: null as PeerPa | null }
   /** 일어난 일을 순서대로 */
   const log: string[] = []
-  const calls: { peerId: string; descriptor: LocalDescriptor; lead: number | null | undefined }[] = []
+  const calls: { peerId: string; descriptor: LocalDescriptor; lead: number | null | undefined; pa?: PeerPa | null }[] = []
   let queue: Promise<unknown> = Promise.resolve()
   const host: PeerConnectorHost = {
     generation: () => world.gen,
@@ -31,14 +31,15 @@ function setup(retryDelaysMs = [10, 20, 40]) {
       log.push(`before:${peerId}`)
       return world.lead
     },
+    peerPa: () => world.pa,
     onAdded: (peerId) => log.push(`added:${peerId}`),
     onAddFailed: (peerId) => log.push(`failed:${peerId}`),
     onRetryDue: (peerId) => log.push(`retry:${peerId}`),
   }
   const engine = {
-    addPeer: async (peerId: string, descriptor: LocalDescriptor, lead?: number | null) => {
+    addPeer: async (peerId: string, descriptor: LocalDescriptor, lead?: number | null, pa?: PeerPa | null) => {
       log.push(`engine:${peerId}`)
-      calls.push({ peerId, descriptor, lead })
+      calls.push({ peerId, descriptor, lead, ...(pa ? { pa } : {}) })
       if (world.failures > 0) {
         world.failures--
         throw new Error('add 실패')
@@ -68,6 +69,20 @@ describe('PeerConnector 등록', () => {
     expect(log).toEqual(['before:B', 'engine:B', 'added:B'])
     expect(calls).toEqual([{ peerId: 'B', descriptor: desc(2), lead: 123 }])
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('관객 PA 값(P2-30)은 큐에서 부르는 순간의 값을 같이 넘긴다 — 재시도 때도 그때의 값', async () => {
+    const { connector, world, calls } = setup()
+    world.failures = 1
+    world.pa = { gain: 0.5, muted: true, pan: -1 }
+    connector.add('B', desc(2))
+    await flush()
+    expect(calls[0].pa).toEqual({ gain: 0.5, muted: true, pan: -1 })
+    // 실패 뒤 재시도 사이에 값이 바뀌었다
+    world.pa = { gain: 2, muted: false, pan: 0.5 }
+    connector.add('B', desc(2))
+    await flush()
+    expect(calls[1].pa).toEqual({ gain: 2, muted: false, pan: 0.5 })
   })
 
   it('세션이 입장 구간을 모르면 null을 넘긴다', async () => {

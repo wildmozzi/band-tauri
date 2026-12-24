@@ -3,6 +3,7 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { engineStatsFixture } from '../../native/testing/engineStats'
 import { argsOf, createSupabaseMock } from '../../shared/test/supabaseMock'
 import { createQueryWrapper } from '../../shared/test/queryWrapper'
 
@@ -389,7 +390,7 @@ describe('저장된 장치가 이 PC에 없을 때(P2-27): 이번 실행만 기�
   })
 
   /** 테스트 엔진이 돌려주는 통계 */
-  const POLL: EngineStats = { running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0.4, outputLevel: 0.3, xruns: 1, estLatencyMs: 9, peers: [] }
+  const POLL: EngineStats = engineStatsFixture({ inputLevel: 0.4, outputLevel: 0.3, xruns: 1, estLatencyMs: 9 })
 
   /** 기본 장치로 테스트 모니터를 켠 데스크톱 앱 */
   async function startedTest() {

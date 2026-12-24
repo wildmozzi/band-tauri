@@ -5,6 +5,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRoomRepository } from '../src/repositories/roomRepository'
+import { createPaMixRepository } from '../src/repositories/paMixRepository'
 import { createSupabaseSubscriptionRepository } from '../src/repositories/subscriptionRepository'
 import { createStemSeparationRepository } from '../src/repositories/stemSeparationRepository'
 import { ConflictError, RepositoryError, StoreUnavailableError, toRepositoryError } from '../src/repositories/errors'
@@ -45,6 +46,36 @@ const SUB_ROW = {
   start_date: '2026-11-01T00:00:00+00:00', end_date: '2026-12-01T00:00:00+00:00',
   payment_key: 'pk1', amount: 6900, created_at: '2026-11-01T00:00:00+00:00', updated_at: '2026-11-01T00:00:00+00:00',
 }
+
+describe('paMixRepository (P2-30)', () => {
+  const MIX = { v: 1 as const, master: { gain: 2 }, channels: { u1: { gain: 0.5, pan: -1, muted: true } } }
+  it('find reads the mix column of the room row; no row → null', async () => {
+    const m = mockSupabase(() => ok({ mix: MIX }))
+    assert.deepEqual(await createPaMixRepository(m.client).find('r1'), MIX)
+    assert.deepEqual(m.log[0], [['from', ['room_pa_mix']], ['select', ['mix']], ['eq', ['room_id', 'r1']], ['maybeSingle', []]])
+    assert.equal(await createPaMixRepository(mockSupabase(() => ok(null)).client).find('r1'), null)
+  })
+  it('upsert overwrites the room row and records who changed it', async () => {
+    const m = mockSupabase(() => ok(null))
+    await createPaMixRepository(m.client).upsert('r1', MIX, 'u9')
+    const [from, upsert] = m.log[0]
+    assert.deepEqual(from, ['from', ['room_pa_mix']])
+    const [row, options] = upsert[1] as [Record<string, unknown>, unknown]
+    assert.deepEqual({ ...row, updated_at: '' }, { room_id: 'r1', mix: MIX, updated_by: 'u9', updated_at: '' })
+    assert.ok(!Number.isNaN(Date.parse(row.updated_at as string)))
+    assert.deepEqual(options, { onConflict: 'room_id' })
+  })
+  it('before migration 017 (table missing) → StoreUnavailableError; other failures → RepositoryError, never "no row"', async () => {
+    for (const code of ['42P01', 'PGRST205']) {
+      const repo = createPaMixRepository(mockSupabase(() => err('no table', code)).client)
+      await assert.rejects(repo.find('r1'), StoreUnavailableError)
+      await assert.rejects(repo.upsert('r1', MIX, null), StoreUnavailableError)
+    }
+    const down = createPaMixRepository(mockSupabase(() => err('timeout', '57014')).client)
+    await assert.rejects(down.find('r1'), (e: unknown) => e instanceof RepositoryError && !(e instanceof StoreUnavailableError))
+    await assert.rejects(down.upsert('r1', MIX, null), (e: unknown) => e instanceof RepositoryError && !(e instanceof StoreUnavailableError))
+  })
+})
 
 describe('toRepositoryError', () => {
   it('maps missing table/function codes to StoreUnavailableError and 23505 to ConflictError', () => {

@@ -4,6 +4,7 @@ import type { Backing } from './backing'
 import type { Ctx } from './ctx'
 import { parseCandidates, parseEngineKey } from './descriptor'
 import type { Metronome } from './metronome'
+import type { PaMixStore } from './paMix'
 import type { Msg } from './protocol'
 import { isAuthenticated, isPerformer, send, type Registry } from './registry'
 import type { Client, Env } from './types'
@@ -128,6 +129,7 @@ export interface NativeSessionSvc {
   nativeSession: NativeSession
   metronome: Metronome
   backing: Backing
+  paMix: PaMixStore
 }
 
 /** `native-descriptor` — S3: wsService handleMessage의 분기 본문을 그대로 옮겼다 */
@@ -221,5 +223,7 @@ export function handleNativeLeave(ctx: Ctx<NativeSessionSvc>, _msg: Msg) {
   }
   // 이 엔진이 음원 재생의 기준이었으면 일시정지(P2-38, 설계 3.3절) — native-leave 중계 뒤에 알린다
   ctx.svc.backing.onEngineDown(roomId, id)
+  // 관객 PA(P2-30): 이 엔진이 방송 담당(구독자)이었으면 구독을 푼다
+  ctx.svc.paMix.onEngineDown(roomId, id)
   return
 }

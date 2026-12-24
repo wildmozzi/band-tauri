@@ -154,7 +154,7 @@ impl ConvertJob {
         if source_bytes > MAX_SOURCE_BYTES {
             return Err(Code::BackingFileTooLarge.err(format!("{source_bytes}바이트({MAX_SOURCE_BYTES}바이트까지)")).into());
         }
-        let spawn_err = |e: std::io::Error| format!("음원 변환기를 띄우지 못했습니다: {e}");
+        let spawn_err = |e: std::io::Error| String::from(Code::BackingConvertCrashed.err(format!("음원 변환기를 띄우지 못했습니다: {e}")));
         let cancel = Arc::new(AtomicBool::new(false));
         let Spawned { input, output, child, job } = match how {
             ConvertWorker::Process { exe, args } => {
@@ -182,7 +182,7 @@ impl ConvertJob {
                 };
                 let (Some(i), Some(o)) = (child.stdin.take(), child.stdout.take()) else {
                     let _ = child.kill();
-                    return Err("음원 변환기 입출력을 열지 못했습니다".into());
+                    return Err(Code::BackingConvertCrashed.err("음원 변환기 입출력을 열지 못했습니다").into());
                 };
                 Spawned { input: Box::new(i), output: Box::new(o), child: Some(child), job }
             }
@@ -313,7 +313,7 @@ fn read_worker(mut output: Box<dyn Read + Send>, shared: &Shared) {
     while let Ok(Some((kind, body))) = proto::read_frame(&mut output) {
         let mut g = shared.inner.lock();
         match kind {
-            proto::PROBE => g.probe = Some(serde_json::from_slice(&body).map_err(|e| format!("음원 변환기 응답을 읽지 못했습니다: {e}"))),
+            proto::PROBE => g.probe = Some(serde_json::from_slice(&body).map_err(|e| Code::BackingConvertCrashed.err(format!("음원 변환기 응답을 읽지 못했습니다: {e}")).into())),
             proto::PROGRESS => {
                 if let Some((p, f)) = proto::parse_progress(&body) {
                     if f > g.frames || p > g.progress {

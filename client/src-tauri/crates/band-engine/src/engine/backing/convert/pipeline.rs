@@ -136,7 +136,7 @@ pub(crate) fn run(src: &mut dyn AudioSource, ctl: &Control, serial: u32) -> Resu
     }
     sink.drain(target, false, ctl)?;
     if sink.enc.pushed() != target {
-        return Err(format!("음원 변환 길이가 어긋남({} ≠ {target})", sink.enc.pushed()));
+        return Err(Code::EngineInternal.err(format!("음원 변환 길이가 어긋남({} ≠ {target})", sink.enc.pushed())).into());
     }
     let ogg = sink.enc.finish()?;
     ctl.set_progress(1.0);

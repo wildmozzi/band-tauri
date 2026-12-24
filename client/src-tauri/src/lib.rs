@@ -31,6 +31,8 @@ pub fn run() {
                 let engine = webview.state::<commands::EngineState>().inner().clone();
                 // 세대는 지금 뜬다: 정지 스레드가 늦게 돌아도 그 사이 새 페이지가 띄운 엔진은 건드리지 않는다(#212)
                 let gen = engine.reload_generation();
+                // 관객 PA 설정(듣는 중 포함)은 새 페이지가 모르는 값이라 기본값으로 돌린다(P2-30, 원자값만 — 여기서 바로)
+                engine.reset_pa_on_reload();
                 std::thread::spawn(move || engine.stop_orphaned(gen));
             }
         })
@@ -45,6 +47,10 @@ pub fn run() {
             commands::engine_remove_peer,
             commands::engine_set_relay,
             commands::engine_set_peer_gain,
+            commands::engine_set_pa_gain,
+            commands::engine_set_pa_master,
+            commands::engine_set_pa_monitor,
+            commands::engine_reset_pa,
             commands::engine_set_input_muted,
             commands::engine_set_jitter_profile,
             commands::engine_safety_code,

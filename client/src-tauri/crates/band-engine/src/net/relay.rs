@@ -369,8 +369,9 @@ pub(crate) fn write_data_prefix(dest_ssrc: u32, out: &mut [u8]) {
 /// 릴레이 주소 문자열(`host:port`)을 IPv4 소켓 주소로 해석한다(DNS 조회 — 블로킹).
 pub(crate) fn resolve_relay_addr(addr: &str) -> Result<SocketAddr, String> {
     use std::net::ToSocketAddrs;
-    let addrs = addr.to_socket_addrs().map_err(|e| format!("릴레이 주소 해석 실패({addr}): {e}"))?;
-    addrs.into_iter().find(|a| a.is_ipv4()).ok_or_else(|| format!("릴레이 주소에 IPv4가 없습니다: {addr}"))
+    let unresolved = |why: String| -> String { crate::error::Code::EngineRelayUnresolved.err(why).into() };
+    let addrs = addr.to_socket_addrs().map_err(|e| unresolved(format!("릴레이 주소 해석 실패({addr}): {e}")))?;
+    addrs.into_iter().find(|a| a.is_ipv4()).ok_or_else(|| unresolved(format!("릴레이 주소에 IPv4가 없습니다: {addr}")))
 }
 
 #[cfg(test)]
@@ -401,6 +402,13 @@ mod tests {
         a[24..28].copy_from_slice(&[203, 0, 113, 7]);
         a[34..50].copy_from_slice(&cookie);
         a
+    }
+
+    #[test]
+    fn unresolvable_relay_addr_carries_code() {
+        // 포트 없는 주소는 DNS에 가지 않고 바로 실패한다(망 없이 결정적)
+        let e = resolve_relay_addr("no-port-here").unwrap_err();
+        assert_eq!(crate::error::Code::of(&e), Some(crate::error::Code::EngineRelayUnresolved), "{e}");
     }
 
     #[test]

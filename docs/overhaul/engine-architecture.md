@@ -40,10 +40,15 @@
                                                               └→ 로컬 FIFO → 로컬 소스 링(모니터·믹스 탭)
 수신  UDP ─(net 수신)→ 복호·검증 → 피어별 수신 SPSC 큐(헤더·도착 µs·페이로드, 넘치면 버리고 셈)
       ─(워커, 피어마다 service 직전)→ 큐 비우기 → JitterBuffer::insert → pop(디코드·은닉·보정) → 48k → 장치 레이트 → 피어 소스 SPSC 링
-출력  (RT 출력 콜백) 소스 링들 → 게인·팬(원자값) → 마스터·soft clip → 장치 ─┬→ 믹스 탭 링 → band-mix-tap → 관람자 브릿지
-                                                                     ├→ 녹음 링(소스별) → band-record → 파일
+출력  (RT 출력 콜백) 소스 링들 → 게인·팬(원자값) → 마스터·soft clip → 장치 ─┬→ 믹스 탭 링(관객 PA 버스) → band-mix-tap → 관람자 브릿지
+                                                                     ├→ 녹음 링(소스별 + 개인 믹스 버스) → band-record → 파일
                                                                      └→ 메트로놈 클릭(장치 출력에만)
                                                                         음원(P2-38): band-backing(디코드·섞기·리샘플) → 음원 링 → RT 출력(장치 출력에만, 탭·녹음 제외)
+```
+
+**버스 셋(관객 PA, P2-30)**: 출력 콜백은 소스마다 게인 세 벌(`SourceShared` `bus`·`mix`·`pa`)로 버스 셋을 만든다 — `bus`(개인 믹서 → 장치 출력, 항상), `pa_bus`(관객 PA 값 × PA 전체 음량 → soft clip → 믹스 탭 링·`paLevel`, 항상), `mix_bus`(개인 믹서 + 내 입력 1 → soft clip → 녹음 믹스 트랙, 믹스 트랙을 녹음하는 동안만). "관객 소리 듣기"(`MixControls.pa_monitor`)가 켜지면 장치 출력이 `bus`+클릭+음원 대신 `pa_bus`가 된다(256프레임 크로스페이드, 상태는 `OutputRt`의 f32 하나). 계약은 [native-engine-design.md](native-engine-design.md) 1.1절 "버스 셋", 배경은 [audience-pa-design.md](audience-pa-design.md) 4절.
+
+```text
 제어  커맨드 → manager → Engine → 원자값(게인·뮤트·모니터·루프백 보정) / 메트로놈 계획(Mutex + 세대, 워커는 `try_lock` 복사, ②b-6b) / 에코 프로브 큐(소유 이전, ②b-5) / net API
 통계  RT·워커·net 원자값 + 피어별 미디어 통계 스냅샷·메트로놈 상태(seqlock, 워커 발행) → Engine::stats()가 EngineStats로 조립 → 커맨드·band-diag
 ```
@@ -81,7 +86,7 @@
 |---|---|---|---|---|
 | 입력 샘플 | RT 입력 | 워커 | SPSC 링(사전할당) | RT는 push만, 넘치면 버리고 원자 카운터 |
 | 피어·로컬 PCM | 워커 | RT 출력 | 소스별 SPSC 링(`SourceBank`) | 슬롯 `FREE/ACTIVE/DRAIN`(Release/Acquire)로 소유 이전 |
-| 게인·팬·모니터·마스터 | 워커, 커맨드(`MixControls`) | RT 출력 | `AtomicF32` | RT는 읽기만 |
+| 게인·팬·모니터·마스터, 관객 PA 게인(소스별 `pa_l/r`)·PA 전체 음량·"듣는 중" | 워커(소스 슬롯), 커맨드(`MixControls`) | RT 출력 | `AtomicF32`·`AtomicBool` | RT는 읽기만 |
 | 레벨·xrun·재생 프레임·콜백 시작/끝·실행시간 | RT | 워커, 통계 | `AudioCounters` 원자값 | 워커는 콜백 시작=끝일 때만 링 점유량과 짝지음 |
 | 믹스 탭·녹음 샘플 | RT 출력 | `band-mix-tap`, `band-record` | SPSC 링 | 느리면 RT가 버리고 센다 |
 | 음원 블록(머리 `{epoch, start, frames}` + 샘플, `engine/backing/rt.rs`) | `band-backing` | RT 출력(`BackingRt::render`) | SPSC 링 2개(엔진 시작 때 할당·미리 들임) + 원자값(현재 epoch, `live_until`, 언더런·늦음 누적) | 쓰는 쪽은 샘플 먼저·머리 나중. 가득 차면 쓰는 쪽이 기다린다(버리지 않음). 콜백은 옛 epoch 블록을 한 번에 버린다 |
@@ -95,7 +100,7 @@
 | 피어 미디어 통계 스냅샷(`MediaStatsCell`)·손실 보고(`LossCell`) | 워커(피어마다 `service` 직후) | 통계(`Engine::stats`·`peer_jitter_stats`), net 제어(Ping 손실 보고), 에코 측정(버퍼 깊이) | seqlock(버전 + 필드별 원자값) / `AtomicU64` 하나 | 쓰는 쪽은 워커 하나, 읽는 쪽은 락 없음(③-a1) |
 | `NetShared.peers` | 커맨드(`add/remove_peer`) | 워커(복사본 `PeerTableCopy`로만 — 송신·자동 코덱 ③c, 메트로놈 기준 피어 ②b-6b), net 수신·제어, 통계 | `RwLock<Vec<Arc<Peer>>>` + 세대 | 쓰기는 피어 변경 때만. 워커는 세대가 바뀐 반복에 `try_read`만(기다리지 않는다) |
 | `Peer.conn`·`echo`·`clock`·`remote_loss` | net 수신·제어 | 워커(자동 코덱: `sends_audio_via_relay`·`remote_loss`, 메트로놈: `clock_estimate`·`clock_unsupported`), 통계(`net_stats` — `clock`은 보지 않는다) | 피어별 Mutex 4개 | ③-0부터 필드 private, 밖에서는 값 반환 메서드로만(가드 반환 접근자는 net 안). `clock`을 잡는 것은 워커와 `band-net-recv`뿐이다(둘 다 MMCSS) |
-| `PeerMediaShared.mix`(`PeerMixCtl`) | 커맨드(게인·팬, 엔진 등록부 경유) | 워커(→ 소스 슬롯), 통계 | 원자값 | 교체 때 엔진이 옛 값을 복사(③-b) |
+| `PeerMediaShared.mix`(`PeerMixCtl`) | 커맨드(개인 게인·팬과 관객 PA 게인·팬·음소거, 엔진 등록부 경유) | 워커(→ 소스 슬롯), 통계 | 원자값 | 교체 때 엔진이 옛 값을 복사(③-b, PA 값 포함) |
 | `MediaSettings`(지터 최소·최대·프로필) | 커맨드 | 커맨드(새 피어 생성) | 프로필 `AtomicF32` | 엔진 소유(③-b). net은 미디어 설정을 갖지 않는다 |
 | `relay` | 커맨드 | net(릴레이 송신) | Mutex | |
 | 메트로놈 계획 | 커맨드(`MetronomeCtl::set_plan`) | 워커(`MetronomeRt::refresh_plan`), 통계(`ref_peer_id`만) | `Mutex<(세대, 계획)>` + `plan_gen: AtomicU64` | 워커는 세대가 같으면 원자 읽기 하나, 바뀐 반복에만 `try_lock`으로 복사(바쁘면 옛 계획으로 돌고 다음 반복에 다시). 락은 제어 평면끼리만 기다린다(②b-6b, [engine-stage2b-design.md](engine-stage2b-design.md) 4절) |
@@ -154,6 +159,8 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 |---|---|---|---|
 | 피어 게인·팬·뮤트 | `PeerMediaShared.mix`(`PeerMixCtl`, 엔진 등록부) | 원자값 → 워커가 소스 슬롯 원자값에 복사 | 즉시 |
 | 모니터·마스터·입력 뮤트 | `MixControls` | 원자값 | 즉시 |
+| 관객 PA(P2-30): 피어별 음량·좌우·음소거 | `PeerMediaShared.mix`(`PeerMixCtl` `pa_*`, 엔진 등록부) | 원자값 → 워커가 소스 슬롯 `pa_l/r`에 복사 | 즉시(다음 워커 반복) |
+| 관객 PA: 내 입력 값·전체 음량·"관객 소리 듣기" | `MixControls`(`pa_local_*`·`pa_master`·`pa_monitor`, 엔진 재시작 간 유지) | 원자값(내 입력 값은 워커가 로컬 슬롯에 복사, 나머지는 RT가 읽음) | 즉시 |
 | 지터 프로필(0..1) | 엔진 `MediaSettings.profile`(원자값) | 워커가 반복마다 피어별 마지막 적용값과 비교해 `set_profile`(③-a2) | 다음 워커 반복. 추가와 겹쳐도 맞춰진다 |
 | 메트로놈 계획 | `MetronomeCtl.plan` | Mutex + 세대 원자값(`plan_gen`). 워커는 세대가 바뀐 반복에 `try_lock`으로 복사 | 다음 워커 반복(제어 스레드가 락을 쥔 채 선점돼 있으면 그만큼 늦게 — 새 계획의 박 0은 지금 + 300ms 뒤라 첫 박을 놓치지 않는다) |
 | 메트로놈 볼륨 | `ClickShared` | 원자값 | 즉시 |

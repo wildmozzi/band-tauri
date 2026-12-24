@@ -4,7 +4,7 @@
  * 웹은 엔진 없는 세션(idleSession)을 받는다.
  */
 import { useEffect, useRef, useState } from 'react'
-import { isNativeApp } from './engineApi'
+import { isNativeApp } from './engineEnv'
 import type { PerformSessionApi } from './idleSession'
 import type { SessionEnv } from './performSession'
 import { createPerformSession } from './runtimeLoader'
@@ -26,6 +26,7 @@ export function useNativeSession(env: SessionEnv): { session: PerformSessionApi 
       getSelfId: () => envRef.current.getSelfId(),
       getRoomId: () => envRef.current.getRoomId(),
       getOtherPerformers: () => envRef.current.getOtherPerformers(),
+      peerPa: (peerId) => envRef.current.peerPa?.(peerId) ?? null,
       backing: env.backing,
     })
   }

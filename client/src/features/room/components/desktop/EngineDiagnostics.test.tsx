@@ -60,7 +60,7 @@ describe('engineDiagLines — 엔진·송신 큐·릴레이', () => {
     const bad = engineDiagLines(
       stats({
         sendQueue: { p50Ms: 0.5, p99Ms: 1.4, maxMs: 3, packets: 400 },
-        relay: { state: 'unreachable', addr: '203.0.113.5:5000', rttMs: null, txKbps: 0, overBudget: false },
+        relay: { state: 'unreachable', addr: '203.0.113.5:5000', rttMs: null, txKbps: 0, overBudget: false, autoOpus: false },
       }),
       null,
     )

@@ -231,7 +231,7 @@ fn doc_fields(doc: &str, name: &str) -> Option<Vec<String>> {
 }
 
 /// 계약 타입 (Rust 구조체, TS interface) 짝. `MarkerTrack`은 TS에서 인라인 타입이라 따로 본다.
-const CONTRACT_PAIRS: [(&str, &str); 42] = [
+const CONTRACT_PAIRS: [(&str, &str); 43] = [
     ("EngineStats", "EngineStats"),
     ("LossShapeStats", "LossShapeStats"),
     ("ResamplerStats", "ResamplerStats"),
@@ -252,6 +252,7 @@ const CONTRACT_PAIRS: [(&str, &str); 42] = [
     ("Candidate", "Candidate"),
     ("LocalDescriptor", "LocalDescriptor"),
     ("RelayArgs", "RelayConfig"),
+    ("PeerPa", "PeerPa"),
     ("LoopbackRun", "LoopbackRun"),
     ("LoopbackReport", "LoopbackReport"),
     ("EchoReport", "EchoReport"),
@@ -332,6 +333,8 @@ struct Kind {
     nullable: bool,
     /// Rust: `#[serde(default)]`(필드 또는 구조체). TS·문서: `name?:`.
     optional: bool,
+    /// Rust: `#[serde(skip_serializing_if = …)]` — 엔진이 이 필드를 빼고 보낼 수 있다(출력 타입에서 TS `?`가 맞는 유일한 경우). TS·문서는 늘 false.
+    omitted: bool,
 }
 
 /// Rust 구조체 필드별 `Option` 여부와 serde 기본값(필드·구조체 `#[serde(default)]`). `#[serde(skip)]` 필드는 뺀다.
@@ -346,15 +349,16 @@ fn rust_kinds(srcs: &[String], name: &str) -> Vec<(String, Kind)> {
     let body = &src[at + head..];
     let body = &body[..body.find("\n}").expect("구조체 닫힘 없음")];
     let mut out = Vec::new();
-    let (mut skip, mut default) = (false, false);
+    let (mut skip, mut default, mut omitted) = (false, false, false);
     for l in body.lines() {
         let t = l.trim_start();
         if t.starts_with("#[serde(skip)]") || t.starts_with("#[serde(skip_serializing)]") {
             skip = true;
             continue;
         }
-        if t.starts_with("#[serde(") && t.contains("default") {
-            default = true;
+        if t.starts_with("#[serde(") && (t.contains("default") || t.contains("skip_serializing_if")) {
+            default |= t.contains("default");
+            omitted |= t.contains("skip_serializing_if");
             continue;
         }
         if l.starts_with("    ") && !l.starts_with("     ") && !t.starts_with("//") && !t.starts_with('#') {
@@ -362,10 +366,11 @@ fn rust_kinds(srcs: &[String], name: &str) -> Vec<(String, Kind)> {
             if let Some((ident, ty)) = t.split_once(':') {
                 if !ident.is_empty() && ident.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
                     if !skip {
-                        out.push((camel(ident), Kind { nullable: ty.trim_start().starts_with("Option<"), optional: default || struct_default }));
+                        out.push((camel(ident), Kind { nullable: ty.trim_start().starts_with("Option<"), optional: default || struct_default, omitted }));
                     }
                     skip = false;
                     default = false;
+                    omitted = false;
                 }
             }
         }
@@ -410,11 +415,16 @@ fn ts_kinds(ts: &str, name: &str) -> Vec<(String, Kind)> {
             let (n, ty) = l.trim_start().split_once(':')?;
             let optional = n.ends_with('?');
             let n = n.trim_end_matches('?');
-            (!n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric())).then(|| (n.to_string(), Kind { nullable: has_top_null(ty.split("//").next().unwrap_or(ty)), optional }))
+            (!n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric())).then(|| (n.to_string(), Kind { nullable: has_top_null(ty.split("//").next().unwrap_or(ty)), optional, omitted: false }))
         })
         .collect();
     if let Some(parent) = decl.trim().strip_prefix("extends ") {
-        out.extend(ts_kinds(ts, parent.trim()));
+        // 자식이 다시 적은 필드(예: 통계가 계획의 `bars?`를 `bars`로 좁힘)는 자식 것이 이긴다
+        for (n, k) in ts_kinds(ts, parent.trim()) {
+            if !out.iter().any(|(m, _)| *m == n) {
+                out.push((n, k));
+            }
+        }
     }
     out
 }
@@ -470,7 +480,7 @@ fn doc_kinds(doc: &str, name: &str) -> Option<Vec<(String, Kind)>> {
             let optional = n.trim().ends_with('?');
             let n = n.trim().trim_end_matches('?');
             if !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric()) {
-                out.push((n.to_string(), Kind { nullable: has_top_null(ty), optional }));
+                out.push((n.to_string(), Kind { nullable: has_top_null(ty), optional, omitted: false }));
             }
         }
     }
@@ -478,14 +488,15 @@ fn doc_kinds(doc: &str, name: &str) -> Option<Vec<(String, Kind)>> {
 }
 
 /// 계약 감사 2차: 필드의 null·선택 여부.
-/// - 엔진 → 프론트(출력) 타입: Rust `Option` ⇔ TS 타입에 `null`. `?`는 옛 엔진 호환으로 어느 쪽이든 허용한다.
-/// - 프론트 → 엔진(입력) 타입(`EngineConfig`·`RecordOptions`·`MetronomeConfig`·`RelayArgs`·`BackingStemInfo`·`BackingTransport`): `Option`이 아닌 필드는 TS에서
+/// - 엔진 → 프론트(출력) 타입: Rust `Option` ⇔ TS 타입에 `null`. TS `?` ⇔ Rust `skip_serializing_if`(엔진이 빼고 보낼 수 있는 필드만).
+///   엔진은 화면과 같은 앱에 묶여 배포되므로 "옛 엔진"이 보내지 않는 필드는 없다(#308 L7 — 전에는 옛 엔진 호환으로 41필드에 `?`를 허용).
+///   다른 연주자가 보고한 값(`remote…`)도 내 엔진이 늘 키를 보낸다(모르면 `null`).
+/// - 프론트 → 엔진(입력) 타입(`EngineConfig`·그 안의 `ThreadPolicyConfig`·`RecordOptions`·`MetronomeConfig`·`RelayArgs`·`BackingStemInfo`·`BackingTransport`): `Option`이 아닌 필드는 TS에서
 ///   `null`일 수 없고(serde가 거부), 기본값(`#[serde(default)]`)도 없으면 빠뜨릴 수 없다(`?` 금지).
-/// - 문서 `interface` 발췌: `| null`은 TS와 같아야 하고, `?`는 입력 타입이면 같아야 한다. 출력 타입은 문서가 엔진 계약(늘 보냄)을
-///   적고 TS가 옛 엔진 호환으로 `?`를 더 다는 것을 허용한다(EngineStats·PeerStats 등 41필드, 계약 감사 2차 보고).
+/// - 문서 `interface` 발췌: `| null`과 `?` 모두 TS와 같아야 한다.
 #[test]
 fn contract_field_nullability_matches() {
-    const INPUTS: [&str; 6] = ["EngineConfig", "RecordOptions", "MetronomeConfig", "RelayArgs", "BackingStemInfo", "BackingTransport"];
+    const INPUTS: [&str; 8] = ["EngineConfig", "ThreadPolicyConfig", "RecordOptions", "MetronomeConfig", "RelayArgs", "PeerPa", "BackingStemInfo", "BackingTransport"];
     let srcs = rust_sources();
     let ts = read("client/src/native/engineTypes.ts");
     let doc = read("docs/overhaul/native-engine-design.md");
@@ -507,22 +518,27 @@ fn contract_field_nullability_matches() {
                 if !rk.nullable && !rk.optional && tk.optional {
                     problems.push(format!("{tsn}.{f}: Rust에 기본값이 없는데 TS가 선택(?)(입력 — 빠뜨리면 엔진이 거부)"));
                 }
-            } else if rk.nullable != tk.nullable {
-                problems.push(format!(
-                    "{tsn}.{f}: Rust {} ↔ TS {}",
-                    if rk.nullable { "Option(null 가능)" } else { "null 아님" },
-                    if tk.nullable { "| null" } else { "null 없음" }
-                ));
+            } else {
+                if rk.nullable != tk.nullable {
+                    problems.push(format!(
+                        "{tsn}.{f}: Rust {} ↔ TS {}",
+                        if rk.nullable { "Option(null 가능)" } else { "null 아님" },
+                        if tk.nullable { "| null" } else { "null 없음" }
+                    ));
+                }
+                if rk.omitted != tk.optional {
+                    problems.push(format!(
+                        "{tsn}.{f}: {}",
+                        if tk.optional { "엔진은 늘 보내는데 TS가 선택(?)(출력 — 옛 엔진은 없다)" } else { "엔진이 skip_serializing_if로 뺄 수 있는데 TS가 필수(출력)" }
+                    ));
+                }
             }
         }
         if let Some(d) = doc_kinds(&doc, tsn) {
-            let input = INPUTS.contains(&rs);
             for (f, dk) in d {
                 if let Some(tk) = t.get(&f) {
-                    // null 여부는 늘 같아야 한다. `?`는 입력 타입이면 같아야 하고, 출력 타입이면 문서가 TS보다 엄격해도 된다
-                    // (엔진은 늘 보내는데 TS가 옛 엔진 호환으로 `?`를 단 필드 — 문서는 엔진 계약을 적는다). 문서만 `?`이면 어긋남.
-                    let optional_bad = if input { dk.optional != tk.optional } else { dk.optional && !tk.optional };
-                    if dk.nullable != tk.nullable || optional_bad {
+                    // null·선택 여부 모두 TS와 같아야 한다(출력 타입의 TS `?`도 이제 엔진 계약 그대로다, #308 L7)
+                    if dk.nullable != tk.nullable || dk.optional != tk.optional {
                         problems.push(format!("문서 interface {tsn}.{f}: 문서 {dk:?} ↔ TS {tk:?}"));
                     }
                 }

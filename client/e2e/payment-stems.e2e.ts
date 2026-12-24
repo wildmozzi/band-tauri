@@ -226,19 +226,16 @@ test.describe('음원 분리', () => {
         ? route.fulfill({ status: 204, headers: CORS })
         : route.fulfill({ status: 403, contentType: 'application/json', headers: CORS, body: JSON.stringify({ success: false, error: reason }) }),
     )
-    const dialogs: string[] = []
-    page.on('dialog', (dialog) => {
-      dialogs.push(`${dialog.type()}: ${dialog.message()}`)
-      void dialog.accept()
-    })
     await mock.loginAs(ALICE)
     await page.goto('/karaoke')
     const name = live.original_filename.replace('.mp3', ' (1).mp3')
     await page.getByLabel('MP3 파일', { exact: true }).setInputFiles({ name, mimeType: 'audio/mpeg', buffer: Buffer.from('ID3-e2e-mp3') })
     await press(page, page.getByRole('button', { name: '업로드 및 분리' }))
+    await press(page, page.getByRole('dialog', { name: '같은 이름의 분리 기록이 있습니다' }).getByRole('button', { name: '계속 분리' }))
 
-    await expect(page.getByRole('alert')).toHaveText(`오류: ${reason}`)
-    expect(dialogs).toEqual(['confirm: 같은 이름의 음원 분리 기록이 있습니다.\n계속 분리하시겠습니까?', `alert: 음원 분리 실패: ${reason}`])
+    await expect(page.getByRole('alert').filter({ hasText: /^오류:/ })).toHaveText(`오류: ${reason}`) // 화면 안 안내
+    // 화면 안 안내가 있으니 알림 줄로 한 번 더 읽지 않는다
+    await expect(page.getByTestId('app-notices')).toHaveText('')
     await expect(mixer(page)).toHaveCount(0)
     await expect(page.getByTestId('stem-upload-file')).toHaveText(name) // 고른 파일은 남는다
     await expect(page.getByRole('button', { name: '업로드 및 분리' })).toBeEnabled()

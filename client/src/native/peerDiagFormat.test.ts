@@ -3,17 +3,17 @@ import type { LossShapeStats } from './engineApi'
 import { formatTxCodec, lossShapeLines, txCodecReasonText } from './peerDiagFormat'
 
 describe('formatTxCodec', () => {
-  it('내 송신 코덱·프레임: 옛 엔진은 숨기고, 아직 안 보냈으면 그렇다고', () => {
-    expect(formatTxCodec({}, 5)).toBeNull()
-    expect(formatTxCodec({ txCodec: null }, 5)).toBe('내 송신: 아직 없음')
-    expect(formatTxCodec({ txCodec: 'pcm16', txCodecAuto: false }, 2.5)).toBe('내 송신: PCM16 · 2.5ms')
-    expect(formatTxCodec({ txCodec: 'opus', txCodecAuto: true }, 5)).toBe('내 송신: Opus · 5ms (자동 전환)')
-    expect(formatTxCodec({ txCodec: 'opus' })).toBe('내 송신: Opus')
-    expect(formatTxCodec({ txCodec: 'opus', txCodecAuto: true, txCodecReason: 'relayLoad' }, 2.5)).toBe('내 송신: Opus · 2.5ms (자동 전환: 서버 경유 대역 절약)')
+  it('내 송신 코덱·프레임: 아직 안 보냈으면 그렇다고', () => {
+    const tx = (over: Partial<Parameters<typeof formatTxCodec>[0]>) => ({ txCodec: null, txCodecAuto: false, txCodecReason: null, ...over })
+    expect(formatTxCodec(tx({}), 5)).toBe('내 송신: 아직 없음')
+    expect(formatTxCodec(tx({ txCodec: 'pcm16' }), 2.5)).toBe('내 송신: PCM16 · 2.5ms')
+    expect(formatTxCodec(tx({ txCodec: 'opus', txCodecAuto: true }), 5)).toBe('내 송신: Opus · 5ms (자동 전환)')
+    expect(formatTxCodec(tx({ txCodec: 'opus' }))).toBe('내 송신: Opus')
+    expect(formatTxCodec(tx({ txCodec: 'opus', txCodecAuto: true, txCodecReason: 'relayLoad' }), 2.5)).toBe('내 송신: Opus · 2.5ms (자동 전환: 서버 경유 대역 절약)')
   })
   it('자동 전환 이유 문구: 모르는 값·없음이면 null', () => {
     expect(txCodecReasonText('lossFeedback')).toBe('상대 회선 손실 — 끊김 보정')
-    expect(txCodecReasonText(undefined)).toBeNull()
+    expect(txCodecReasonText(null)).toBeNull()
   })
 })
 
@@ -45,8 +45,5 @@ describe('lossShapeLines (P2-17h)', () => {
   })
   it('프레임이 버킷 경계가 아니면(128샘플 2.67ms) 1F 비율 대신 그렇다고 적는다', () => {
     expect(lossShapeLines(sh({ frameMs: 128 / 48 }))[2]).toBe('도착 여유(마감−도착, 100개): 늦음 4.0% · ≥1F(2.67ms) 버킷 경계 아님')
-  })
-  it('옛 엔진(17+ 패킷 합 없음)은 괄호 없이', () => {
-    expect(lossShapeLines(sh({ lossLongPkts: undefined }))[0]).toBe('손실 연속(패킷): 1:3 2:1 3–4:0 5–8:0 9–16:0 17+:1')
   })
 })

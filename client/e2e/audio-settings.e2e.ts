@@ -10,6 +10,7 @@ import type { DeviceInfo, EngineStats, LoopbackReport } from '../src/native/engi
 import { installFakeTauri, tauriCallArgs, tauriCalls } from './mocks/tauri'
 import { relayout } from './relayout'
 import { expect, test } from './test'
+import { engineStatsFixture } from '../src/native/testing/engineStats'
 
 const APP_SIZES = { '800': { width: 800, height: 600 }, '960': { width: 960, height: 600 } } as const
 const PHONE = { width: 390, height: 780 }
@@ -258,7 +259,7 @@ test.describe('접근성', () => {
 })
 
 test.describe('실제 화면(가짜 Tauri): 누르면 엔진 커맨드로 이어진다', () => {
-  const STATS: EngineStats = { running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0.5, outputLevel: 0.95, xruns: 0, estLatencyMs: 10.3, resampler: null, peers: [] }
+  const STATS: EngineStats = engineStatsFixture({ running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0.5, outputLevel: 0.95, xruns: 0, estLatencyMs: 10.3, resampler: null, peers: [] })
   const DEVICES: DeviceInfo[] = (['wasapiShared', 'wasapiExclusive'] as const).flatMap((driver) =>
     [true, false].map((isInput) => ({ id: `${driver}:${isInput ? 'in' : 'out'}`, name: 'Scarlett Solo USB', driver, isInput, isDefault: true, channels: 2, sampleRates: [48000] })),
   )

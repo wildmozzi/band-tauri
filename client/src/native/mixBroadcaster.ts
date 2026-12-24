@@ -28,6 +28,13 @@ export interface MixBroadcasterOptions {
   relayPacedIntervalMs?: number
   /** offer를 실제로 보낸 뒤 이 시간이 지나도 answer가 없는 관람자만 알림 뒤 다시 offer(기본 3초 — answer가 늦게 와 새 PC에 옛 answer가 붙지 않게) */
   relayReofferDelayMs?: number
+  /**
+   * 실제 방송 시작(믹스 구독과 같이 돈다 — 끝난 뒤에 관람자에게 offer한다). 관객 PA(P2-30)가 구독을 보내고 값을 엔진에 넣는 자리다.
+   * 실패해도 방송은 시작한다
+   */
+  onStart?: () => Promise<unknown> | void
+  /** 실제 방송 정지(`onStart`를 부른 방송마다 한 번 — 이미 멈춰 있는 `stop()`에는 부르지 않는다) */
+  onStop?: () => void
 }
 
 interface ViewerPeer {
@@ -50,6 +57,8 @@ export class MixBroadcaster {
   private readonly relayBackoffMs: number
   private readonly relayPacedIntervalMs: number
   private readonly relayReofferDelayMs: number
+  private readonly onStart: MixBroadcasterOptions['onStart']
+  private readonly onStop: MixBroadcasterOptions['onStop']
   /** 이 시각(ms)까지 중계 메시지를 늦춰 보낸다(서버 rate-limited 뒤) */
   private pacedUntil = 0
   private relayQueue: Parameters<SendFn>[0][] = []
@@ -67,6 +76,8 @@ export class MixBroadcaster {
     this.relayBackoffMs = opts.relayBackoffMs ?? 10_000
     this.relayPacedIntervalMs = opts.relayPacedIntervalMs ?? 67
     this.relayReofferDelayMs = opts.relayReofferDelayMs ?? 3_000
+    this.onStart = opts.onStart
+    this.onStop = opts.onStop
   }
 
   get isActive(): boolean {
@@ -90,13 +101,19 @@ export class MixBroadcaster {
     }
     this.active = true
     const gen = ++this.gen
+    // 관객 PA(P2-30): 구독 → 값이 올 때까지(최대 300 ms) → 엔진 적용. 믹스 구독과 같이 돌려 offer를 늦추지 않는다
+    const started = (async () => this.onStart?.())().catch((err) => console.warn('[MixBridge] 방송 시작 알림 실패:', err))
     const lease = await this.source.acquire().catch((err) => {
-      if (gen === this.gen) this.active = false
+      if (gen === this.gen) {
+        this.active = false
+        this.onStop?.()
+      }
       // 열기가 취소됐다(엔진 정지로 invalidate 등): 오류가 아니다 — 엔진이 다시 뜨면 방송 효과가 다시 start한다
       if (err instanceof MixSourceReleasedError) return null
       throw err
     })
     if (!lease) return
+    await started
     if (gen !== this.gen || !this.active) {
       lease.release()
       return
@@ -118,6 +135,7 @@ export class MixBroadcaster {
     this.drainTimer = this.reofferTimer = null
     this.lease?.release()
     this.lease = null
+    this.onStop?.()
   }
 
   /** 관람자 목록 변경 또는 주기적 재시도 */

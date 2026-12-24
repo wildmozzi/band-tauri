@@ -19,7 +19,7 @@
 | 스레드 | 하는 일 | 금지 |
 |---|---|---|
 | 입력 콜백 (RT) | 장치 샘플 → 채널 라우팅 → `f32` SPSC 링(사전할당)에 push, 레벨 원자값 갱신. 시작·끝 시각(`Instant::now` = QPC)으로 실행시간을 원자 칸에 기록(P1-10) | 할당, 락, 시스템콜, println |
-| 출력 콜백 (RT) | **콜백 구동 믹스**: 소스 링(로컬 1개 + 피어별 1개, 사전할당 SPSC)에서 필요한 프레임만큼 꺼내 게인·팬(원자값)을 곱해 섞고, 마스터·soft clip 후 장치 포맷/채널 수로 기록. 메트로놈 클릭(1.4절)은 장치 출력에만 더한다. 믹스 탭 링에도 쓴다(클릭 없음). 녹음 중이면 소스별 샘플(게인 전)과 탭 버스를 녹음 링에도 쓴다(1.5절). 재생 중인 소스가 모자라면 0을 채우고 소스별 언더런 프레임과 xrun을 원자 증가. 실행시간을 원자 히스토그램에 기록(P1-10) | 동일 |
+| 출력 콜백 (RT) | **콜백 구동 믹스**: 소스 링(로컬 1개 + 피어별 1개, 사전할당 SPSC)에서 필요한 프레임만큼 꺼내 게인·팬(원자값)을 곱해 섞고, 마스터·soft clip 후 장치 포맷/채널 수로 기록. 메트로놈 클릭(1.4절)은 장치 출력에만 더한다. 믹스 탭 링에는 **관객 PA 버스**(개인 믹서와 따로 둔 PA 게인 × PA 전체 음량, soft clip, 클릭 없음 — 아래 "버스 셋")를 쓴다. 녹음 중이면 소스별 샘플(게인 전)을, 믹스 트랙을 녹음하는 동안에는 개인 믹스 버스도 녹음 링에 쓴다(1.5절). 재생 중인 소스가 모자라면 0을 채우고 소스별 언더런 프레임과 xrun을 원자 증가. 실행시간을 원자 히스토그램에 기록(P1-10) | 동일 |
 | engine 워커 (비RT, 1개) | 입력 링 → (리샘플) → 프레임 단위 인코드 → 피어별 암호화/송신(send_to 완료마다 송신 큐 지연을 원자 히스토그램에 기록, 3절 8). 피어마다 그 피어의 수신 큐를 비워 지터 버퍼(워커 단독 소유, 락 없음)에 삽입한 직후 디코드한 PCM을 (리샘플해) 그 피어의 소스 링에 공급하고, 로컬 FIFO에서 로컬 소스 링을 채운다. 피어별 지터 통계·손실 보고를 원자 스냅샷으로 발행한다(엔진 ③) | — |
 | net 수신 스레드 | recv → 복호화/검증 → 피어별 수신 큐(SPSC, 원소 = 헤더 + 도착 µs + 페이로드, 용량 128)에 넣기만 한다. 가득 차면 새 패킷을 버리고 센다(엔진 ③, `engine-stage3-design.md` 2절). 읽기 타임아웃 1초, 정지는 자기 주소로 보내는 빈 데이터그램으로 깨운다(P3-0d: Windows는 `SO_RCVTIMEO` 만료 순간 도착한 데이터그램을 잃는다 — 이전 20ms가 장치 버퍼 1024의 패킷 간격 21.3ms와 겹쳐 깨끗한 루프백에서 손실) | — |
 | net 제어 스레드 | 홀펀칭, keepalive(1초), ping/pong(500ms — 시계를 쓰는 피어와 막 연결한 피어는 약 125ms, 1.4절), 타임아웃(5초), DSCP 마킹 플로 동기화(qWAVE 시스템 호출), 송신 큐 지연 창 회전(2초) | — |
@@ -37,6 +37,19 @@
   - 워커 기다림 선택 `Nap::pick`(P2-17g, `engine/worker/clock.rs`): `PeerSources::service`는 링이 모자란 피어 중 가장 이른 은닉 마감(`PeerRound.deadline_us` = 다음 콜백 − 여유)을 돌려주고(이전: 마감이 `POLL` 안인지 `urgent`만), 조정자는 지금 시각에서 마감까지 남은 시간으로 고른다. 남은 시간 > `POLL` + `POLL_TAIL_US`(1ms)면 `POLL`, `FINE_POLL` 이상(또는 0 = 콜백 도중이라 판단 못 함)이면 `FINE_POLL`, 그 사이(0 < 남은 시간 < 150µs)면 자지 않고 마감까지 돈다(최대 150µs). 그래서 수면을 고른 반복은 overshoot가 `POLL` 2.5ms·`FINE_POLL` 1.5ms까지여도 다음 콜백 전에 깬다(실측 최대 2.0 / 1.47ms). 실측 모델 6피어 60분 xrun 9 → **0**(GOAL 전 항목 PASS), 기본 모델 60분도 xrun 0·PASS. 대가: 마감 뒤 첫 기상이 마감에 가까워져 늦은 패킷을 기다려 주던 우연한 여유가 줄어든다 — 5분 fixture 은닉은 피어별 −0.013~+0.009%p, 꼬리 긴 지터 회선 #1(1절 대상 밖, P1-6d)의 마지막 창 bufferMs는 늦은 패킷 예산이 목표를 조금 높게 두어 시드 1..10 평균 11.78 → 11.98ms(+0.2ms, 시드 흩어짐 ±0.3ms, 알려진 미달 기준값 12.17ms로 갱신), M2 시험 180실행 스윕의 언더런 콜백 밖 단발 은닉 0 → 4. 6피어 60분 반복 중 `FINE_POLL` 2.2~2.9%·돌기 0.5~0.6%(하네스). 실기 비중은 `EngineStats.cpu.workerFineNapPct`·`workerSpinPct`(창 비율)로 본다. 기본 모델·fixture는 U(0..300µs) 그대로다.
   - 로컬 소스(모니터·탭): 로컬 FIFO가 입·출력 클럭 차를 흡수하므로, 소스 링은 콜백이 소비한 만큼 `장치 버퍼 1개 + 청크 + 적응 여유`(로컬 슬롯 언더런 시 청크씩 증가 — 전역 xrun(피어 소스 부족·입력 오버런)에는 반응하지 않음, 최대 장치 버퍼 1개, 10초 무사고 시 감소)로 다시 채운다. 모니터 경로는 GOAL 지표 밖이다.
   - 게인·팬·뮤트·모니터 설정은 워커가 소스별 원자값으로 넣고, 소스 레벨은 콜백이 원자값으로 알린다. 피어가 빠지면 슬롯을 `DRAIN`으로 바꾸고, 콜백이 남은 샘플을 버린 뒤 비운다.
+  - **버스 셋(관객 PA, P2-30 — [audience-pa-design.md](audience-pa-design.md) 4절)**: 소스 슬롯마다 게인이 세 벌 있다(`SourceShared` `bus_l/r`·`mix_l/r`·`pa_l/r`, 워커가 반복마다 `set_gains(bus, mix, pa)`로 쓴다).
+
+    | 버스 | 게인 | 쓰는 곳 | 계산 |
+    |---|---|---|---|
+    | `bus` | 개인 믹서(피어 gain·pan·mute — `engine_set_peer_gain`, 내 입력은 모니터 설정) | 장치 출력 | 항상 |
+    | `pa_bus` | 관객 PA 값(피어·내 입력 모두 — `engine_set_pa_gain`) × PA 전체 음량(`engine_set_pa_master`) → soft clip | 믹스 탭 링(관람 방송 `engine_subscribe_mix`), "관객 소리 듣기", `paLevel` | 항상 |
+    | `mix_bus` | 개인 믹서(피어) + 내 입력 1 → soft clip | 녹음 믹스 트랙(1.5절) | 믹스 트랙을 녹음하는 동안만 |
+
+    - 개인 믹서 값과 PA 값은 서로 건드리지 않는다: 개인 볼륨·팬·뮤트·모니터·마스터를 바꿔도 믹스 탭(방송)은 그대로이고, PA 값을 바꿔도 장치 출력과 녹음 믹스 트랙은 그대로다(`engine::rt` 단위 시험이 비트 단위로 확인). PA 값의 기본은 전원 gain 1·가운데·음소거 해제, 전체 1이다.
+    - PA 값의 자리: 피어는 `PeerMixCtl`(`pa_gain`·`pa_muted`·`pa_pan` — 같은 peerId로 피어를 교체하면 개인 믹스 값과 함께 넘어간다), 내 입력·전체 음량·"듣는 중"은 `MixControls`(`pa_local_*`·`pa_master`·`pa_monitor` — 엔진 재시작 간 유지, 클릭 음량과 같은 자리).
+    - **"관객 소리 듣기"(`engine_set_pa_monitor`)**: 켜면 장치 출력 = `pa_bus`(soft clip 뒤) × 마스터 → soft clip. 개인 `bus`·클릭·음원은 그동안 장치로 나가지 않는다(관객이 듣는 그대로 — 다만 `pa_bus`는 이미 soft clip을 지난 값이라 0.8을 넘는 피크는 장치 쪽에서 한 번 더 눌린다: 합 1.2면 방송 0.993, 내 귀 0.949로 약 −0.4 dB. 무릎 아래에서는 마스터 1일 때 방송과 같다). 클릭·음원의 위치는 계속 진행한다(끄면 제자리에서 이어진다). 내 입력은 PA 믹스에 들어 있으므로 **모니터링을 꺼 둔 사람에게도 듣는 중에는 자기 입력이 장치로 나간다**(지연은 모니터 경로와 같다 — 스피커면 하울링 주의, 화면이 켜기 전에 알린다). 전환은 선형 크로스페이드 256프레임이다(48kHz에서 약 5.3ms, 장치 레이트와 무관하게 프레임 수 고정 — 96kHz 2.7ms, `out = 개인 × (1 − a) + pa × a`). 측정 자극이 출력을 대신하는 동안은 지금처럼 자극만 나간다. 관람 방송·녹음에는 영향이 없다(장치 출력만 바뀐다).
+    - 콜백에 더해진 것: 소스마다 원자값 읽기 2개(`pa_l/r`), `pa_master`·`pa_monitor` 읽기, 사전할당 버퍼 `mix_bus` 하나, 크로스페이드 상태 f32 하나. 할당·락·시스템콜·로그·panic 없음(`tests/rt_alloc.rs`가 PA 게인 변경·듣는 중 전환·믹스 트랙 녹음 중 콜백을 돈다). 믹스 트랙을 녹음하지 않는 동안 샘플당 연산은 전과 같다(버스 둘). 게인은 청크(256프레임) 단위로 읽는다 — 페이더를 빨리 움직일 때의 계단 소리 완화는 개인 믹서와 같이 범위 밖이다.
+    - 엔진에 "탭을 개인 믹스로 되돌리는" 실행 중 스위치는 없다(RT 경로에 분기를 더하지 않는다). 옛 동작(방송이 방송 담당의 개인 믹스를 따름)으로 가려면 엔진 판을 되돌린다.
   - **장치 레이트 범위(#309 M1)**: 8 kHz ~ 192 kHz(상한 `band_dsp::config::MAX_DEVICE_RATE`). 장치 레이트 기준 링·버퍼(입력·소스·탭·측정 링, 음원 링, WASAPI 변환 버퍼)는 모두 이 상한에서 크기를 계산한다. 192 kHz를 넘는 입력·출력 장치는 엔진 시작을 거절하고 "…장치 샘플레이트 …Hz는 지원하지 않습니다(최대 192kHz). 장치 설정(…)에서 192kHz 이하로 바꾼 뒤 다시 시작해 주세요"를 돌려준다(전에는 384 kHz까지 받았지만 그때 링이 절반 시간만 버텼다). 검사는 장치를 연 직후다(`engine/startup.rs` `open_audio` → `StreamInfo::check_rates`, #309 H2): 거절할 장치는 바로 닫고, 음원 스레드·네트워크(STUN)·워커는 시작하지 않는다(전에는 STUN까지 마친 뒤 워커를 만들 때 거절했다). 엔진 시작 순서 전체는 [engine-architecture.md](engine-architecture.md) 11절 "시작 순서".
   - 출력 레이트가 48kHz가 아니면 워커가 소스마다 48k → 장치 레이트로 리샘플해 넣는다. 믹스 탭은 장치 레이트로 나오고 탭 스레드가 48kHz로 되돌린다. 입력 청크는 16프레임이다(청크가 찰 때까지 묵는 양이 지연이 됨 — 48에서 16으로 줄여 44.1k 장치 종단 지연 약 −0.5ms, P2-17d).
   - **리샘플 품질(P2-17e)**: `EngineConfig.resampleQuality`. `lowLatency` = rubato `FastFixedIn` 7차 다항식, `highQuality` = rubato `SincFixedIn` 128탭(BlackmanHarris², 차단 0.92 × 낮은 쪽 나이퀴스트, 선형 보간표 256배). `auto`(기본, 필드 없는 옛 설정 포함)는 프레임 2.5ms(초저지연 프리셋)면 `lowLatency`, 아니면 `highQuality`다. 입력·로컬 모니터·피어 공급 리샘플러가 이 품질을 쓰고, 믹스 탭(48k로 되돌리는 쪽)은 지연과 상관없어 늘 sinc다. 필터 표·버퍼는 생성 때 모두 할당하고(피어 공급용은 제어 평면 `PeerMedia::new`), 워커의 `push`·`pop`은 할당이 없다. 디버그 빌드(dev:tauri·CI realtime 잡)에서도 rubato는 `[profile.dev.package.rubato] opt-level = 3`으로 최적화한다 — 최적화 없이는 sinc 한 단계가 128프레임당 평균 ~0.2ms·최악 ~1ms(1코어 ~8%)라 44.1k 2.5ms 프레임에서 워커가 마감을 놓쳤다(#229 realtime 실패: xrun 수십~수백, bufferMs ~20ms). 실제 품질과 단계별 필터 지연은 `EngineStats.resampler`(48k 장치면 null)로 보이고, 필터 지연은 `estLatencyMs`·`monitorLatencyMs`에 더한다. 측정(`band-dsp` `resample::tests::frequency_response_table`·`cpu_bench`, release, 스테레오, 1코어 실시간 대비):
@@ -125,7 +138,7 @@
 - 늦게 온 패킷(이미 재생 지난 seq)은 폐기하고 `late` 카운트. 단 **이미 받은 seq의 사본**(슬롯에 그 seq가 쓰인 적 있고 소비됨 — 재생·시작 건너뛰기·패킷 버림·재버퍼 뒤)은 아무것도 세지 않고 버린다: 오디오 패킷에는 net 재전송 창이 없어 망 중복·경로 전환 유예(두 경로 수신) 사본이 지터 버퍼까지 오고, 늦은 패킷으로 세면 늦은 패킷 예산·목표가 사본 지연만큼 오른다(중복 20%·+20ms에서 bufferMs 5.7 → 17ms, `tests/sim` `chaos_duplicates_do_not_inflate`). 판별은 슬롯 창(1024패킷) 안에서만 된다 — 그보다 오래된 사본은 여전히 `late`(#185).
 - 통계: `buffer_ms`, `target_ms`, `jitter_ms`, `loss_pct`(최근 5초), `conceal_pct`(최근 5초 은닉 프레임 비율), `late`, `concealed`.
 - **손실 모양 통계**(P2-17h, `jitter/shape.rs` `LossShapeStats` → 4절 `PeerStats.lossShape`, 진단 타임라인 피어 샘플): FEC/중복 전송(P2-17b)을 정하기 위한 실회선 측정. 고정 배열 카운터만(워커, 할당·로그 없음), 피어 항목 동안 누적(지터 재시작에도 유지). 기존 카운터 의미는 그대로다.
-  - `lossRuns`: 재생 쪽이 패킷 없이 넘긴 seq(손실 은닉·언더런 은닉의 손실 재해석) 중 그 뒤 256패킷(2.5ms 기준 0.64초) 안에 끝내 도착하지 않은 것의 연속 길이 히스토그램, 버킷 1·2·3–4·5–8·9–16·17+ 패킷. `lossLongPkts`는 17+ 연속들의 패킷 수 합이다(긴 버스트 손실 수를 대표 길이로 어림하지 않게). TS에서는 선택 필드다 — 첫 판 엔진·옛 기록에는 없고, 읽는 쪽은 17+ 연속 × 17로 어림한다. 256패킷 창을 벗어나거나 스트림이 리셋될 때 확정하므로 가장 최근 손실은 아직 없다(피어 제거·엔진 정지 때도 확정하지 않는다 — 수집은 내보내기 전 1초 이상 정상 연주한 뒤에). `frameMs`(현재 수신 프레임) × 패킷 수 ≈ ms.
+  - `lossRuns`: 재생 쪽이 패킷 없이 넘긴 seq(손실 은닉·언더런 은닉의 손실 재해석) 중 그 뒤 256패킷(2.5ms 기준 0.64초) 안에 끝내 도착하지 않은 것의 연속 길이 히스토그램, 버킷 1·2·3–4·5–8·9–16·17+ 패킷. `lossLongPkts`는 17+ 연속들의 패킷 수 합이다(긴 버스트 손실 수를 대표 길이로 어림하지 않게). 엔진은 늘 보낸다(TS 필수 필드, #308 L7). 256패킷 창을 벗어나거나 스트림이 리셋될 때 확정하므로 가장 최근 손실은 아직 없다(피어 제거·엔진 정지 때도 확정하지 않는다 — 수집은 내보내기 전 1초 이상 정상 연주한 뒤에). `frameMs`(현재 수신 프레임) × 패킷 수 ≈ ms.
   - `lateRuns`: 도착했지만 재생 마감을 놓친 seq의 연속 길이(같은 버킷) — 손실로 넘긴 뒤 늦게 온 것(`late`), 언더런 은닉 뒤 늦게 와 버린 것(`late_dropped`)·재생한 것. 셋 다 그 자리에서 은닉이 났다.
   - `arrivalMargin`: 패킷마다 **직접 잰** "은닉 마감 − 도착"(ms)의 히스토그램, 버킷 <0·0–0.5·0.5–1·1–2·2–2.5·2.5–3·3–5·5–7.5·7.5–10·≥10. 슬롯에 도착 시각을 적고, 재생 쪽이 그 seq를 꺼낼(재생·버림) 때 소비자(워커)가 `pop` 직전에 알린 은닉 마감 시계(`JitterBuffer::set_deadline_clock` — 다음 콜백 시각·주기·콜백당 양·링 점유·`need`·`guard`, 3절 콜백 구동 믹스의 은닉 기준과 같다)로 그 패킷 머리의 마감을 계산한다: 머리가 링의 `o`에 놓이면 링 점유 `o − j·burst`가 `need`보다 적어지는 첫 콜백 j의 `guard` 전. 워커가 마감보다 일찍 미리 꺼낸 패킷도 실제 마감까지의 여유로 세고, 제때 재생된 패킷은 0 이상(명목 마감과 워커의 실제 기상 사이에 온 것은 0)이다. 마감을 놓친 패킷(손실로 넘긴 뒤 늦게 온 것, 언더런 은닉 뒤 버리거나 재생한 것)은 그 seq를 넘기거나 처음 은닉한 시각 기준 음수다(모르면 크기 없이 <0). 시계가 없으면(재생 시작·언더런 뒤 건너뛰기·장치 클럭 추정 전) 세지 않는다. 시계는 통계에만 쓰고 재생 동작은 바꾸지 않는다. 같은 경로로 F 늦게 오는 복사본·다음 패킷의 FEC는 여유가 `margin − F`이므로 `margin ≥ F` 비율(F 2.5ms: 2.5 이상 버킷 합, 5ms: 5 이상)이 "1프레임 늦춘 복사본/FEC가 마감 안에 드는 비율"이다(`tests/sim` `loss_shape_margin_predicts_1f_late_misses`: 패킷 2%를 정확히 1F 늦춰 실제 놓침 비율과 비교). 이 비율로 낸 복사·FEC 효과 추정은 `LossShapeStats::estimate`(손실 대비·은닉 원인 대비)이고, 진단 내보내기 zip에는 `cargo run -p band-diag-report --example loss_shape_estimate -- <zip>`으로 낸다.
   - `concealFec`·`concealPlc`·`concealPcm`: 은닉 프레임마다 실제로 쓴 방식(Opus `decode_fec` — 다음 패킷이 있음 / Opus PLC / PCM 페이드·무음, 디코더 없음·실패 포함). 합 = `concealed`. `concealUnderrun`: 그중 언더런 은닉(seq 유지) 프레임 수(방식과 겹침). 저지연 Opus에는 in-band FEC가 없어 `concealFec`도 PLC와 같은 소리다(위 "손실").
@@ -155,7 +168,7 @@
   - 가중치 = 1/(1 + ((rtt − 근처 ±4초 최소 rtt)/0.5ms)²)이다. 큐잉이 섞인 표본의 영향을 줄인다.
   - 기준을 "근처 최소"로 잡는 이유: 경로가 바뀌어 RTT 수준이 달라져도 새 구간 표본이 무시되지 않게 하려는 것이다.
 - **어긋난 표본 거르기**(P2-38-CS): 점(버킷 최소 표본)이 8개 모인 뒤로는(8초치 — 그 전에는 추정이 표본 몇 개라 견줄 기준이 못 된다. 3점부터 거르면 나쁜 회선·500ms 간격의 처음 10초에 최악 오차가 5.1 → 9.5ms로 커졌다), 새 표본의 오프셋이 지금 추정과 `4ms + max(0, (그 표본 rtt − 앞 4초 점들의 최소 rtt)/2) + 3 × 중앙값(점 rtt − 그 점 근처 ±4초 최소 rtt)/2` 넘게 다르면 넣지 않는다. 마지막 항은 추정 쪽의 몫이다: 거친 회선에서는 버킷 최소 표본에도 큐잉이 섞여 추정이 4ms보다 크게 틀릴 수 있고, 그때 이 항이 없으면 가장 좋은 표본부터 걸러진다(PR #328 리뷰 M1). 고른 회선(큐잉 평균 1ms)에서는 어림으로 1ms 안팎이고 큐잉 평균 8ms부터는 수 ms라 거르기가 사실상 꺼진다. 회선 지연이 바뀌는 순간 날아가던 Ping은 가는 길과 오는 길의 지연이 달라 "왕복은 짧은데 오프셋은 지연 차의 절반만큼 틀린" 표본이 되고, 버킷 최소로 뽑히면 다음 표본이 올 때까지 추정을 끌고 간다. 큐잉으로 늦은 표본은 왕복이 그만큼 길어 걸리지 않는다(가중치가 줄인다).
-- **시계 뜀**(P2-38-CS): **같은 쪽으로**, 그리고 **서로 맞게**(그 가운데 가장 좋은 표본과 `4ms + 왕복 차/2` 안 — 뛴 것이면 어긋난 표본들이 새 오프셋 하나를 가리킨다) 어긋난 표본이 8개 이어지면(빠른 간격 1초, 500ms 간격 4초) 틀린 쪽을 추정으로 보고 창을 비워, 그 8개 가운데 왕복이 가장 짧은 표본에서 다시 시작한다. 표본 수는 8로 둔다(이미 8개를 받았다 — 음원의 "표본 4개" 문턱 아래로 내려가 소리가 끊기지 않게). 맞는 표본이 하나 끼거나 어긋난 쪽이 바뀌거나 서로 맞지 않으면 처음부터 다시 센다. 거친 회선이 고르게 이어질 때(큐잉 평균 30ms까지, 손실 30%, 125·500ms 간격 — `clock::tests::a_rough_steady_line_never_restarts_and_is_no_worse_than_before`)는 다시 시작하지 않고 최악 오차가 거르기를 넣기 전과 같다. 한쪽 시계가 뛰었거나 한 방향 지연이 8ms 넘게 바뀐 경우다. 전에는 옛 표본과 새 표본에 직선을 맞추며 16초에 걸쳐 따라갔다(±50ms 뜀 뒤 2ms 안까지 39~57초 → 0.9초, 음원 설계 2.5절 (8)).
+- **시계 뜀**(P2-38-CS): **같은 쪽으로**, 그리고 **서로 맞게**(그 가운데 가장 좋은 표본과 `4ms + 왕복 차/2` 안 — 뛴 것이면 어긋난 표본들이 새 오프셋 하나를 가리킨다) 어긋난 표본이 8개 이어지면(빠른 간격 1초, 500ms 간격 4초) 틀린 쪽을 추정으로 보고 창을 비워, 그 8개 가운데 왕복이 가장 짧은 표본에서 다시 시작한다. 표본 수는 8로 둔다(이미 8개를 받았다 — 음원의 "표본 4개" 문턱 아래로 내려가 소리가 끊기지 않게). 맞는 표본이 하나 끼거나 어긋난 쪽이 바뀌거나 서로 맞지 않으면 처음부터 다시 센다. 거친 회선이 고르게 이어질 때(큐잉 평균 30ms까지, 손실 30%, 125·500ms 간격 — `clock::tests::a_rough_steady_line_never_restarts_and_is_no_worse_than_before`)는 다시 시작하지 않고 최악 오차가 거르기를 넣기 전과 같다. 한쪽 시계가 뛰었거나 한 방향 지연이 8ms 넘게 바뀐 경우다. 전에는 옛 표본과 새 표본에 직선을 맞추며 16초에 걸쳐 따라갔다(±50ms 뜀 뒤 2ms 안까지 39~57초 → 0.9초, 음원 설계 2.5절 (8)). 다시 시작한 횟수는 추정에 실린다(`ClockEstimate::restarts` — 오래 끊긴 뒤의 새 시작은 세지 않는다): 음원 시간축 단계가 그 순간 추정이 움직인 양을 사상에 실어, 서보가 장치 공백처럼 빨리 따라간다(4ms 넘으면 다시 맞추기, 1~4ms면 ±1000ppm으로 길어야 5초 — 음원 설계 2.5절 (9)). 메트로놈은 이 값을 쓰지 않는다.
 - 비용(P2-38-CS, 릴리스 측정): 표본 하나 넣기 0.6µs(거르기가 직선을 한 번 맞춘다 — 전에는 0.01µs), 추정 읽기 0.46µs(전 0.23µs). 둘 다 `Peer.clock` 락 안이다: 수신 스레드가 초당 최대 8번 0.6µs씩 쥐고, 워커(반복마다 추정을 읽는다)가 기다릴 수 있는 가장 긴 시간이 그 0.6µs다. 할당 없음.
 - 대칭 RTT 변화는 오프셋을 바꾸지 않는다. **한 방향만** 바뀐 지연(경로 비대칭)은 원리상 관측할 수 없다. 오차는 비대칭/2이고, 시계 동기화의 알려진 한계다.
 - 오프셋은 직선의 무게중심(가중 평균 표본 시각, 16초 창에서 보통 약 8초 전)에서 지금까지 외삽한다. 기울기 오차 × 이 거리가 오프셋 오차가 되므로 거리를 `clockExtrapolationMs`로 알린다(PR #34 L6).
@@ -246,7 +259,7 @@
 
 **무엇을 녹음하나 — 내 출력 타임라인 그대로**
 - 출력 콜백이 소스 링에서 꺼낸 샘플(1.1절 콜백 구동 믹스)을 **게인·팬·뮤트 전**에 그대로 녹음한다. 피어 트랙에는 지터 버퍼 은닉(PLC)·링 부족 0 채움까지 내가 들은 그대로 들어간다. 내 입력 트랙은 로컬 소스(모니터·탭 경로, 입력 뮤트면 무음)다.
-- 믹스 트랙은 믹스 탭 버스(피어 게인·팬 + 내 입력, soft clip)와 같다. **메트로놈 클릭은 어느 트랙에도 없다**(클릭은 장치 출력에만, 1.4절). 측정 자극도 없다.
+- 믹스 트랙은 **개인 믹스**다: 내가 듣던 피어 게인·팬·뮤트(`engine_set_peer_gain`) + 내 입력(게인 1, 모니터 설정 무관), soft clip. 관객 PA(P2-30) 전에는 믹스 탭 버스를 그대로 썼고, 탭이 관객 PA 믹스가 된 뒤로는 같은 값을 따로 섞는다(`mix_bus`, 1.1절 "버스 셋" — 믹스 트랙을 녹음하는 동안만 계산). 파일 내용은 PA 전과 샘플 단위로 같고(`engine::record::tests`), **관객 PA 값은 어느 녹음 트랙에도 들어가지 않는다**(권한 없는 연주자의 파일에 PA 설정이 남지 않게 — audience-pa-design 4.5절 결정 1). **메트로놈 클릭은 어느 트랙에도 없다**(클릭은 장치 출력에만, 1.4절). 측정 자극도 없다.
 - 시간 정렬: 모든 트랙이 출력 타임라인(`out_played_frames`)을 공유한다. 청크 머리에 타임라인 위치가 있어 쓰기 스레드가 트랙 길이를 그 위치에 맞춰 무음으로 채운다. 그래서 늦게 들어온 피어는 앞이 무음이고, 나갔다 다시 들어온 같은 peerId는 같은 트랙에 이어 쓰며(사이는 무음), 정지하면 모든 트랙이 같은 길이다.
 - 내 입력은 모니터 경로 지연(`monitorLatencyMs`의 입력 버퍼 + 로컬 FIFO 몫)만큼, 피어는 입→귀 지연만큼 원 연주보다 늦게 기록된다. "내가 들은 합주"의 정렬이다.
 - 파일 레이트 = 출력 장치 레이트(48k가 아니어도 리샘플하지 않음), 2채널(모노 설정이면 L=R).
@@ -256,7 +269,7 @@
 - 콜백은 주기 시작에 핸드오프를 한 번 본다(`try_pop`). 청크마다 최악의 경우(모든 슬롯 + 믹스)만큼 자리가 있을 때만 그 청크를 쓰고, 없으면 청크를 통째로 버리고 `droppedFrames`만 올린다(머리가 없으니 쓰기 스레드가 무음으로 채움 → 타임라인 유지). 할당·락·시스템콜·로그 없음.
 - 슬롯 점유자는 `SourceShared.occupant`(피어 ssrc, 로컬 0)다. 워커가 슬롯을 `ACTIVE`로 바꾸기 전에 넣는다.
 - 정지: 제어 쪽이 `detach`를 켜면 콜백이 다음 주기 시작에 녹음 끝점을 반환 링으로 돌려준다(링 해제도 비RT). 1초 안에 안 돌아오면(장치 정지) 쓰기 스레드는 남은 것을 비우고 닫는다. 그 끝점이 돌아오기 전에는 새 녹음을 시작하지 않는다(에러).
-- 청크 머리는 청크마다 반드시 닫는다(`finish`, 믹스 탭 버스와 무관하게 — PR #47 L1). 믹스 길이가 청크와 다르면 믹스만 빼고 머리를 넣는다(쓰기 스레드가 그 자리를 무음으로 채움). 머리 없는 샘플이 링에 남아 이후 블록이 밀리는 일이 없다.
+- 청크 머리는 청크마다 반드시 닫는다(`finish`, 믹스 버스와 무관하게 — PR #47 L1. 믹스 트랙을 녹음하지 않으면 빈 믹스로 닫는다). 믹스 길이가 청크와 다르면 믹스만 빼고 머리를 넣는다(쓰기 스레드가 그 자리를 무음으로 채움). 머리 없는 샘플이 링에 남아 이후 블록이 밀리는 일이 없다.
 - 머리에는 슬롯별 `short`(이 청크 끝에서 링 부족으로 0을 채운 프레임, 재생 중일 때만)도 있다. 언더런 마커의 정확한 위치다(아래 "마커").
 
 **쓰기 스레드**(`band-record`, 20ms마다)
@@ -473,10 +486,10 @@ off len 필드
 
 ## 4. Tauri 커맨드 (`commands.rs`) — 프론트 계약
 
-모든 커맨드는 `Result<T, String>`. 필드명은 camelCase로 직렬화(`#[serde(rename_all = "camelCase")]`).
+모든 커맨드의 오류는 `commands.rs`의 `Ipc<T>`(= `Result<T, IpcError>`, IPC에는 문자열 하나로 직렬화)이고 **늘 오류 코드가 있다**(아래). 필드명은 camelCase로 직렬화(`#[serde(rename_all = "camelCase")]`).
 모든 커맨드는 `async`(UI 스레드 밖)로 실행된다. `engine_start`의 STUN·장치 열기는 엔진 락 밖에서 하므로, 시작 중에도 다른 커맨드가 막히지 않는다(시작 중 엔진 상태 커맨드는 `engine-starting` 에러, `engine_stats`는 `running: false`). 시작 중 `engine_stop`이나 새 `engine_start`가 오면 진행 중인 시작은 취소된다(장치 열기 뒤·STUN 중에 일찍 포기, 그 시작은 `engine-start-cancelled` 에러). 시작은 직렬화되어 새 시작은 이전 시작이 장치·포트를 놓은 뒤에 연다.
 
-**오류 코드**(#309 H1): 커맨드의 `Err` 문자열은 `"코드: 설명"` 꼴이다 — 코드는 소문자 kebab-case 고정 이름(화면·시험이 오류 종류를 가르는 계약), 설명은 사람이 읽는 한국어 문장(언제든 다듬을 수 있다 — **문장을 비교하지 않는다**). 아직 코드가 없는 오류는 설명만 온다(파일을 건드릴 때 차례로 옮긴다). 정의는 `crates/band-engine/src/error.rs`의 `Code` 하나이고, 프론트는 `client/src/native/engineErrors.ts`(코드 목록·`engineErrorCode`·`isEngineError` — 데스크톱 지연 묶음 전용), `engineApi.ts`의 `engineErrorMessage`(화면에는 코드를 뗀 설명만 보인다 — 웹 첫 묶음에 실리므로 코드의 첫 낱말 `engine`·`measure`·`device`·`backing`만 본다 — 새 코드도 이 네 낱말 중 하나로 시작한다: 피어·릴레이·녹음·메트로놈 코드가 `engine-…`인 까닭)와 음원 문구 `backingMessages.ts`가 읽는다. 아래 표·`Code`·프론트 목록이 같은지는 `src/contract_tests.rs`가 대조한다.
+**오류 코드**(#309 H1): 커맨드의 `Err` 문자열은 `"코드: 설명"` 꼴이다 — 코드는 소문자 kebab-case 고정 이름(화면·시험이 오류 종류를 가르는 계약), 설명은 사람이 읽는 한국어 문장(언제든 다듬을 수 있다 — **문장을 비교하지 않는다**). 엔진 안의 함수는 `Result<_, String>`이라 코드 없는 문장이 생길 수 있는데, 그런 오류가 커맨드 경계(`IpcError`)에 닿으면 `engine-internal`로 감싸 보내고 경고 로그를 남긴다(그 로그로 찾아 제 코드를 붙인다). 모든 커맨드가 `Ipc`를 돌려주는지는 `commands_return_coded_errors`가 소스에서 본다. 정의는 `crates/band-engine/src/error.rs`의 `Code` 하나이고, 프론트는 `client/src/native/engineErrors.ts`(코드 목록·`engineErrorCode`·`isEngineError` — 데스크톱 지연 묶음 전용), `engineApi.ts`의 `engineErrorMessage`(화면에는 코드를 뗀 설명만 보인다 — 웹 첫 묶음에 실리므로 코드의 첫 낱말 `engine`·`measure`·`device`·`backing`만 본다 — 새 코드도 이 네 낱말 중 하나로 시작한다: 피어·릴레이·녹음·메트로놈 코드가 `engine-…`인 까닭)와 음원 문구 `backingMessages.ts`가 읽는다. 아래 표·`Code`·프론트 목록이 같은지는 `src/contract_tests.rs`가 대조한다.
 
 | 코드 | 뜻 | 내는 곳 |
 |---|---|---|
@@ -485,20 +498,34 @@ off len 필드
 | `engine-start-cancelled` | 시작이 끝나기 전에 정지·새 시작이 와서 이 시작을 버렸다(실패가 아니다) | `engine_start`·`engine_test_start` |
 | `engine-thread-failed` | 엔진 스레드(오디오·워커·수신·제어·녹음·믹스 탭)를 만들지 못했다 | `engine_start`·`engine_test_start`·`engine_record_start`·`engine_subscribe_mix` |
 | `engine-no-network` | 네트워크 없이(측정 전용) 시작한 엔진이라 피어·릴레이 요청을 받을 수 없다 | 피어·릴레이 커맨드, `engine_set_metronome`(기준 피어 지정) |
-| `engine-bind-failed` | UDP 소켓을 열지 못했다(포트 사용 중·권한) | `engine_start` |
-| `engine-peer-unknown` | 이 엔진이 모르는 피어 id | `engine_set_peer_gain`·`engine_safety_code`·`engine_set_echo_mode`·`engine_measure_echo_peer` 등 |
+| `engine-worker-unresponsive` | 오디오 워커가 제때 응답하지 않는다(미디어 명령 큐 가득 참·에코 프로브 회수 실패). 엔진을 다시 시작하면 풀린다 | 믹서·음원·메트로놈 커맨드, `engine_measure_echo_peer` |
+| `engine-internal` | 엔진 내부 불변식이 깨졌다(버그 — 소스 링 수·자극 링·스레드 패닉·블로킹 작업 실패·워커 초기화(리샘플러·인코더) 실패), 또는 코드 없는 오류가 커맨드 경계에 닿았다. 설명은 진단용 | 모든 커맨드 |
+| `engine-jitter-invalid` | `jitterProfile`이 0..1 밖이다 | `engine_set_jitter_profile` |
+| `engine-config-invalid` | 시작 설정(버퍼·프레임·채널·비트레이트·지터 범위·프로필)이 범위 밖. 설명 = 어느 값인지 | `engine_start`·`engine_test_start` |
+| `engine-bind-failed` | UDP 소켓을 열거나 설정하지 못했다(포트 사용 중·권한) | `engine_start` |
+| `engine-peer-unknown` | 이 엔진이 모르는 피어 id | `engine_set_peer_gain`·`engine_set_pa_gain`·`engine_safety_code`·`engine_set_echo_mode`·`engine_measure_echo_peer` 등 |
 | `engine-peer-limit` | 피어 수 상한(본인 포함 6명)을 넘는다 | `engine_add_peer` |
 | `engine-peer-invalid` | 피어 id·descriptor(공개키·후보 주소)를 쓸 수 없다. 설명 = 검증 사유 | `engine_start`(내 peerId)·`engine_add_peer` |
 | `engine-relay-invalid` | 릴레이 주소·토큰·Bind 키를 쓸 수 없다. 설명 = 검증 사유 | `engine_set_relay` |
+| `engine-relay-unresolved` | 릴레이 주소(host:port)를 DNS로 풀지 못했거나 IPv4가 없다. 설명 = OS 사유 | `engine_set_relay` |
 | `engine-record-busy` | 이미 녹음 중이거나 이전 녹음이 아직 정리되지 않았다(잠깐 뒤 다시) | `engine_record_start` |
 | `engine-record-not-running` | 녹음 중이 아니다 | `engine_record_stop`·`engine_record_set_track_names` |
-| `engine-record-folder-failed` | 녹음 폴더를 만들지 못했다. 설명 = OS 사유 | `engine_record_start` |
+| `engine-record-folder-failed` | 녹음 폴더를 정하거나 만들지 못했다(기본 폴더 없음·고른 경로 오류·생성 실패). 설명 = OS 사유 | `engine_record_start`·`engine_record_folder`·`engine_record_pick_folder` |
 | `engine-metronome-invalid` | 메트로놈 설정(BPM·박자·박 단위·마디·startUs·보정값)이 범위 밖 | `engine_set_metronome`·`engine_set_loopback_offset` |
+| `engine-mix-unavailable` | 믹스 탭(관람 송출)을 쓸 수 없다 | `engine_subscribe_mix` |
+| `engine-diag-busy` | 진단 내보내기가 이미 진행 중(대화상자가 떠 있음) | `diag_export` |
+| `engine-diag-failed` | 진단 묶음을 만들거나 저장하지 못했다. 설명 = 사유 | `diag_export` |
 | `device-open-failed` | 오디오 장치를 열지 못했다(없는 장치·독점·드라이버 오류·응답 없음). 설명 = 백엔드가 준 사유 | `engine_start`·`engine_test_start` |
+| `device-list-failed` | 오디오 장치 목록을 읽지 못했다(오디오 서비스·드라이버 오류). 설명 = 백엔드 사유 | `engine_list_devices` |
 | `device-rate-unsupported` | 장치는 열렸지만 샘플레이트가 지원 범위(8~192 kHz) 밖 | `engine_start`·`engine_test_start` |
 | `measure-busy` | 다른 측정(루프백·에코)이 진행 중 — 이 연주자의 에코에 응답 중이거나 내가 측정 중이라 에코 요청·응답을 할 수 없을 때도 | `engine_measure_loopback`·`engine_measure_echo_peer`·`engine_set_echo_mode` |
 | `measure-cancelled` | 측정을 취소했다(`engine_cancel_measure`, 실패가 아니다) | 위와 같음 |
 | `measure-in-session` | 합주 중이라 루프백 측정을 할 수 없다(테스트 모드에서만) | `engine_measure_loopback` |
+| `measure-rate-mismatch` | 입력·출력 샘플레이트가 달라 루프백을 잴 수 없다 | `engine_measure_loopback` |
+| `measure-device-stalled` | 입력 또는 출력 콜백이 돌지 않는다(장치 확인) | `engine_measure_loopback` |
+| `measure-timeout` | 상대가 제시간에 에코 측정을 수락하지 않았다 | `engine_measure_echo_peer` |
+| `measure-peer-stopped` | 측정 도중 상대가 에코를 멈췄다 | `engine_measure_echo_peer` |
+| `measure-not-requested` | 상대가 요청하지 않았는데(끝났거나 취소됨) 에코를 켜려 했다 | `engine_set_echo_mode` |
 | `backing-invalid` | 음원 요청이 올바르지 않다(인자·순서·크기 불일치) | `engine_backing_*`·`engine_set_backing_*` |
 | `backing-too-large` | 스템·조각·합계가 크기 한도를 넘는다 | `engine_backing_begin`·`load_stem`·`commit`·`convert_push` |
 | `backing-too-long` | 10분 30초를 넘는 곡 | `engine_backing_begin`·`commit`·`convert_*` |
@@ -512,7 +539,7 @@ off len 필드
 | `backing-raw-required` | raw 본문이나 base64가 필요하다(IPC가 숫자 배열로 떨어짐) | raw 본문 커맨드(`load_stem`·`convert_push`) |
 | `backing-cancelled` | 변환을 취소했다 | `engine_backing_convert_*` |
 | `backing-convert-busy` | 아직 변환 중 | `engine_backing_convert_finish` |
-| `backing-convert-crashed` | 변환기가 죽었거나 멈췄다 | `engine_backing_convert_*` |
+| `backing-convert-crashed` | 변환기가 죽었거나 멈췄다(띄우지 못함·입출력을 열지 못함·응답을 읽지 못함 포함) | `engine_backing_convert_*` |
 
 ```ts
 type DriverKind = 'asio' | 'wasapiShared' | 'wasapiExclusive'
@@ -549,6 +576,7 @@ type ResampleQuality = 'auto' | 'lowLatency' | 'highQuality'
 interface LocalDescriptor { ssrc: number; key: string; candidates: { kind: 'lan' | 'public'; addr: string }[] }
 type PeerState = 'connecting' | 'connected' | 'reconnecting' | 'failed'
 interface PeerStats { peerId: string; state: PeerState; path: 'lan' | 'public' | 'relay' | null; rttMs: number | null; jitterMs: number; bufferMs: number; targetMs: number; concealPct: number; corrTimePct: number; maxCorrCents: number; lossPct: number; late: number; concealed: number; level: number; playoutMs: number; echoRequested: boolean; echoActive: boolean; peerEchoing: boolean; txCodec: 'opus' | 'pcm16' | null; txCodecAuto: boolean; txCodecReason: 'relayLoad' | 'lossFeedback' | null; remoteLossPct: number | null; remoteConcealPct: number | null; connectMs: number | null; firstAudioMs: number | null; remoteFrameMs: number | null; remoteInputBufferMs: number | null; rxDupDropped: number; rxStaleDropped: number; lossShape: LossShapeStats 
+interface PeerPa { gain: number; muted: boolean; pan?: number }  // engine_add_peer의 pa: 관객 PA 처음 값(gain 0..4, pan -1..1 생략 = 가운데)
 interface RelayConfig { addr: string; token: string; expiresInSec?: number; bindKey?: string }  // 서버 relay-token의 addr(host:port)·token(base64url)·expiresIn(남은 수명 초)·bindKey(Bind MAC 키, base64url 32B, relay-design 2.1.1)
 interface RelayStats { state: 'binding' | 'bound' | 'unreachable' | 'rejected' | 'expired'; addr: string; rttMs: number | null; txKbps: number; overBudget: boolean; autoOpus: boolean }
 type MeasureVerdict = 'ok' | 'noSignal' | 'clipped' | 'unstable'
@@ -559,9 +587,9 @@ type QosMarking = 'pending' | 'ef' | 'voice' | 'none'
 interface QosStats { marking: QosMarking; ipTos: boolean; qwave: boolean; flows: number; efFlows: number; failed: number; lastError: string | null }
 interface SendQueueStats { p50Ms: number; p99Ms: number; maxMs: number; packets: number }
 interface CpuStats { workerPct: number | null; backingPct: number | null; callbackLoadPct: number; callbackP50Us: number; callbackP99Us: number; callbackMaxUs: number; callbackP99PeriodPct: number; inputCallbackMaxUs: number; callbacks: number; windowMs: number; workerWakeP50Us: number; workerWakeP99Us: number; workerWakeMaxUs: number; deadlineGuardUs: number; workerFineNapPct: number; workerSpinPct: number }
-interface EngineStats { running: boolean; sampleRate: number; deviceBuffer: number; inputLevel: number; outputLevel: number; xruns: number; estLatencyMs: number; txFrameMs: number /* 진단 값 노출: 내 송신 프레임(ms) = 설정 frameMs, 모든 피어 공통(코덱은 PeerStats.txCodec). 정지면 0 */; monitorLatencyMs: number; streamErrors: number; deviceLost: boolean; deviceReset: boolean; streamFailed: boolean; streamRestarts: number; inputDiscontinuities: number; inputSilentPackets: number; devicePeriodMs: number; resampler: ResamplerStats | null; backend: string; threadPriority: ThreadPriorityStats; peers: PeerStats[]; relay: RelayStats | null; metronome: MetronomeStats; qos: QosStats | null; sendQueue: SendQueueStats | null; recording: RecordStats | null; backing: BackingStats | null; cpu: CpuStats; corePlacement: CorePlacementStats | null; threadPolicy: ThreadPolicyStats | null }
+interface EngineStats { running: boolean; sampleRate: number; deviceBuffer: number; inputLevel: number; outputLevel: number; paLevel: number /* 관객 PA 믹스 레벨(soft clip 뒤 pa_bus, 0..1 RMS), 정지면 0 */; paMonitor: boolean /* "관객 소리 듣기"가 켜져 있다(설정 값 — 엔진이 꺼져 있어도 나온다) */; xruns: number; estLatencyMs: number; txFrameMs: number /* 진단 값 노출: 내 송신 프레임(ms) = 설정 frameMs, 모든 피어 공통(코덱은 PeerStats.txCodec). 정지면 0 */; monitorLatencyMs: number; streamErrors: number; deviceLost: boolean; deviceReset: boolean; streamFailed: boolean; streamRestarts: number; inputDiscontinuities: number; inputSilentPackets: number; devicePeriodMs: number; resampler: ResamplerStats | null; backend: string; threadPriority: ThreadPriorityStats; peers: PeerStats[]; relay: RelayStats | null; metronome: MetronomeStats; qos: QosStats | null; sendQueue: SendQueueStats | null; recording: RecordStats | null; backing: BackingStats | null; cpu: CpuStats; corePlacement: CorePlacementStats | null; threadPolicy: ThreadPolicyStats | null }
 interface ResamplerStats { quality: 'lowLatency' | 'highQuality'; inDelayMs: number; outDelayMs: number }
-interface LossShapeStats { frameMs: number; lossRuns: number[]; lossLongPkts?: number /* P2-17h 첫 판 엔진·기록에는 없다 */; lateRuns: number[]; arrivalMargin: number[]; concealFec: number; concealPlc: number; concealPcm: number; concealUnderrun: number }  // 1.2절 "손실 모양 통계"(P2-17h). 버킷: 연속 1·2·3–4·5–8·9–16·17+ 패킷, 여유 <0·0–0.5·0.5–1·1–2·2–2.5·2.5–3·3–5·5–7.5·7.5–10·≥10ms
+interface LossShapeStats { frameMs: number; lossRuns: number[]; lossLongPkts: number; lateRuns: number[]; arrivalMargin: number[]; concealFec: number; concealPlc: number; concealPcm: number; concealUnderrun: number }  // 1.2절 "손실 모양 통계"(P2-17h). 버킷: 연속 1·2·3–4·5–8·9–16·17+ 패킷, 여유 <0·0–0.5·0.5–1·1–2·2–2.5·2.5–3·3–5·5–7.5·7.5–10·≥10ms
 interface CorePlacementStats { worker: ThreadPlacement; netRecv: ThreadPlacement | null }
 interface ThreadPlacement { samples: number; pPct: number; ePct: number; lpEPct: number }
 interface ThreadPolicyStats { worker: ThreadPolicy; netRecv: ThreadPolicy | null; pCoreMode: PCoreMode; adaptive: AdaptivePinStats | null }
@@ -576,11 +604,11 @@ interface RecordStats { folder: string; format: RecordFormat; sampleRate: number
 interface RecordTrack { kind: 'local' | 'peer' | 'mix'; name: string; file: string; peerId: string | null }  // peerId: 가명 id-xxxxxxxx(PR #62 L5, 1.5절 "개인정보")
 interface RecordSummary { folder: string; format: RecordFormat; sampleRate: number; channels: number; durationSec: number; bytes: number; droppedFrames: number; startedAtMs: number; tracks: RecordTrack[]; error: string | null; markers: number; markersFile: string | null }  // markers·markersFile: P2-4a(1.5절 "마커 사이드카")
 interface RecordMarker { kind: 'conceal' | 'drop' | 'underrun'; start: number; end: number; startSec: number; endSec: number; frames: number; events: number }  // markers.json 구간(녹음 시작 기준 프레임)
-interface RecordMarkersFile { sampleRate: number; mergeGapFrames: number; accuracyFrames: number; lostEvents: number; overflowEvents?: number; tracks: { file: string; name: string; kind: RecordTrack['kind']; peerId: string | null; markers: RecordMarker[] }[] }
+interface RecordMarkersFile { sampleRate: number; mergeGapFrames: number; accuracyFrames: number; lostEvents: number; overflowEvents: number; tracks: { file: string; name: string; kind: RecordTrack['kind']; peerId: string | null; markers: RecordMarker[] }[] }
 interface MetronomeConfig { running: boolean; bpm: number; beatsPerBar: number; startUs?: number | null; refPeerId?: string | null; bars?: number | null; beatUnit?: 4 | 8 | null }  // bpm 20..300, beatsPerBar 1..16, startUs = 기준 엔진 시계 µs, bars 1..999(P2-29, 없으면 계속 울림), beatUnit 박자표 분모(P2-31, 없으면 4 — BPM은 클릭 하나의 빠르기)
 interface MetronomePlan { running: boolean; bpm: number; beatsPerBar: number; startUs: number; refPeerId: string | null; bars?: number | null; beatUnit?: 4 | 8 }  // bars는 정한 마디만 울리는 계획에만 있다(커맨드 반환에는 없으면 빠지고, 통계에는 null). beatUnit은 커맨드 반환에는 8일 때만, 통계에는 늘 있다
 type MetronomeClickSound = 'beep' | 'wood' | 'rim'  // engine_set_metronome_sound(P2-31)
-interface MetronomeStats extends MetronomePlan { finished: boolean; synced: boolean; clockOffsetMs: number | null; clockRttMs: number | null; driftPpm: number | null; beat: number | null; clicks: number; lateClicks: number; skippedClicks: number; shiftedClicks: number; outputLatencyMs: number | null; outputLatencySource: 'driver' | 'loopback' | null; refClockUnsupported: boolean; clockExtrapolationMs: number | null }
+interface MetronomeStats extends MetronomePlan { bars: number | null; beatUnit: 4 | 8; finished: boolean; synced: boolean; clockOffsetMs: number | null; clockRttMs: number | null; driftPpm: number | null; beat: number | null; clicks: number; lateClicks: number; skippedClicks: number; shiftedClicks: number; outputLatencyMs: number | null; outputLatencySource: 'driver' | 'loopback' | null; refClockUnsupported: boolean; clockExtrapolationMs: number | null }
 ```
 
 | 커맨드 | 인자 | 반환 |
@@ -591,10 +619,14 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
 | `engine_stop` | — | `null` |
 | `engine_test_start` | `{ config: EngineConfig }` | `null` (네트워크 없이 모니터만) |
 | `engine_test_stop` | — | `null` |
-| `engine_add_peer` | `{ peerId: string, descriptor: LocalDescriptor, entryLeadMs?: number \| null }` | `null` — `entryLeadMs`(선택, 진단 값 노출): 내 입장(연주 시작) → 이 호출까지(ms, 클라이언트 `native/firstAudio.ts` `entryLeadMs`). 내가 시작할 때 이미 있던 연주자에만 보내고, 뒤에 들어온 연주자·다시 추가한 피어는 `null`이다(#250 M1). 엔진 동작에는 쓰지 않고 진단 타임라인 피어 샘플 `entryLeadMs`에만 남는다(결과표 GOAL 3-3). 음수·NaN이면 없음으로 본다. 옛 클라이언트는 보내지 않는다 |
+| `engine_add_peer` | `{ peerId: string, descriptor: LocalDescriptor, entryLeadMs?: number \| null, pa?: PeerPa \| null }` | `null` — `pa`(선택, P2-30): 이 피어의 관객 PA 처음 값(`engine_set_pa_gain`과 같은 뜻). 피어가 워커에 보이기 전에 적용되므로 방송 담당 앱이 붙일 때 같이 넘기면 PA에서 줄이거나 음소거한 연주자가 기본값(0 dB)으로 관객에게 나가는 순간이 없다(붙인 뒤 `engine_set_pa_gain`으로 넣으면 그 사이가 빈다). 없으면 같은 id의 옛 항목 값을 잇고(재연결), 그것도 없으면 기본값. `entryLeadMs`(선택, 진단 값 노출): 내 입장(연주 시작) → 이 호출까지(ms, 클라이언트 `native/firstAudio.ts` `entryLeadMs`). 내가 시작할 때 이미 있던 연주자에만 보내고, 뒤에 들어온 연주자·다시 추가한 피어는 `null`이다(#250 M1). 엔진 동작에는 쓰지 않고 진단 타임라인 피어 샘플 `entryLeadMs`에만 남는다(결과표 GOAL 3-3). 음수·NaN이면 없음으로 본다. 옛 클라이언트는 보내지 않는다 |
 | `engine_set_relay` | `{ relay: RelayConfig \| null }` | `null` — 릴레이 설정·토큰 갱신(같은 주소면 등록 유지), null이면 해제. 서버 `relay-token`을 받을 때마다 부른다. 토큰은 `engine_start`가 만든 ssrc에 묶이므로 `engine_start`/`engine_add_peer`의 인자가 아니다. 주소는 DNS 해석 후 IPv4만 쓰고, 같은 `addr` 문자열이면 처음 해석한 주소를 유지한다. 만료는 받은 시각 + `expiresInSec`로 판단한다(없으면 로컬 시계, 로컬 시계로는 거부하지 않음). 토큰 구조·ssrc 불일치, `bindKey`가 32바이트 base64url이 아니면 에러 |
 | `engine_remove_peer` | `{ peerId: string }` | `null` |
 | `engine_set_peer_gain` | `{ peerId: string, gain: number, muted: boolean, pan?: number }` | `null` — pan은 -1(왼쪽)..1(오른쪽), 기본 0, equal-power |
+| `engine_set_pa_gain` | `{ peerId: string \| null, gain: number, muted: boolean, pan?: number }` | `null` — 관객 PA(P2-30, 1.1절 "버스 셋")에서 그 연주자의 음량(0..4, 1 = 0 dB)·음소거·좌우(-1..1, 기본 0, equal-power). `peerId: null` = 내 입력(엔진이 꺼져 있어도 되고 엔진 재시작 간 유지). 피어는 실행 중인 합주 엔진에서만 — 모르는 피어면 `engine-peer-unknown`(아직 안 붙은 피어의 값은 `engine_add_peer`의 `pa`로 넘긴다), 테스트 모드면 `engine-no-network`. 개인 믹서(`engine_set_peer_gain`)·장치 출력·녹음 믹스 트랙은 바뀌지 않는다 |
+| `engine_set_pa_master` | `{ gain: number }` | `null` — 관객 PA 전체 음량(0..4, 기본 1). 엔진 재시작 간 유지 |
+| `engine_set_pa_monitor` | `{ enabled: boolean }` | `null` — "관객 소리 듣기": 켜면 내 장치 출력이 관객 PA 믹스가 된다(개인 믹스·클릭·음원 제외, 내 입력 포함 — 1.1절). 크로스페이드 256프레임. 엔진 재시작 간 유지(앱은 PA 탭을 떠날 때 끈다). 화면 없이 켜진 채 남지 않게 엔진 쪽에서도 끈다: **테스트 모드 시작**(`engine_test_start`)은 듣는 중만 끄고, **웹뷰 페이지를 다시 읽으면** 관객 PA 값 전체와 듣는 중을 기본값으로 돌린다(새 페이지는 그 값을 모른다). 지금 값은 `engine_stats.paMonitor` |
+| `engine_reset_pa` | — | `null` — 관객 PA 값을 모두 기본값으로(내 입력·붙어 있는 피어 전원 gain 1·가운데·음소거 해제, 전체 1), "관객 소리 듣기" 끔. 엔진이 꺼져 있어도 된다(연주 중단·방송 담당에서 내려올 때) |
 | `engine_set_jitter_profile` | `{ profile: number }` | `null` — 지터 버퍼 프로필(0..1)을 실행 중인 모든 피어와 이후 추가될 피어에 적용(1.2절). 다음 `engine_start`는 `EngineConfig.jitterProfile`을 쓴다. 범위 밖이면 에러 |
 | `engine_set_input_muted` | `{ muted: boolean }` | `null` — 내 입력을 송신/모니터/믹스 구독에서 무음 처리(레벨 미터는 계속 표시) |
 | `engine_safety_code` | `{ peerId: string }` | `string` — 그 피어와의 안전 번호("12345 67890 13579 24680"). 양쪽이 같으면 키 바꿔치기 없음(2절 신뢰 가정) |
@@ -625,7 +657,7 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
 | `engine_backing_convert_status` | `{ convertId: number }` | `BackingConvertStatus` — `state`: `receiving`·`ready`(`open` 뒤)·`running`·`finished`(성공이든 실패든), `progress` 0..1, `frames`(인코딩한 48 kHz 프레임). 앱은 약 150 ms마다 묻는다. 변환이 없으면 에러 |
 | `engine_backing_convert_finish` | `{ convertId: number }` | raw 응답(Ogg Opus 파일 바이트) — 끝난 변환의 결과. 해독 중 10분 30초를 넘었으면 `backing-too-long`, 소리가 없으면 `backing-unsupported-format`, 작업자가 죽었거나 멈췄으면 `backing-convert-crashed: …`, 아직 도는 중이면 `backing-convert-busy`(변환은 그대로). 결과를 주면 변환을 버린다 |
 | `engine_backing_convert_cancel` | `{ convertId: number }` | `null` — 그 변환을 버린다(작업자를 끝낸다). 번호가 지금 변환이 아니거나 변환이 없으면 아무것도 하지 않는다 |
-| `engine_subscribe_mix` | `{ onChunk: Channel<ArrayBuffer> }` | `null` — 20ms마다 48kHz stereo f32 인터리브 믹스(내 입력 포함) 전송. 관람자 브릿지용 |
+| `engine_subscribe_mix` | `{ onChunk: Channel<ArrayBuffer> }` | `null` — 20ms마다 48kHz stereo f32 인터리브 믹스(내 입력 포함) 전송. 관람자 브릿지용. 내용은 **관객 PA 믹스**다(P2-30: `engine_set_pa_gain`·`engine_set_pa_master` 값, 기본값 전원 0 dB·가운데 — 개인 믹서를 따르지 않는다) |
 | `engine_unsubscribe_mix` | — | `null` |
 | `engine_measure_loopback` | `{ runs?: number }` | `LoopbackReport` — 하드웨어 루프백 왕복(P1-1). 실행 중인 엔진(보통 테스트 모드)에서 `runs`회(기본 8, 1..=20, 반복당 약 0.7초). 측정 동안 장치 출력은 자극만 낸다(모니터·피어 소리 없음). 입·출력 레이트가 다르면 에러, 네트워크 세션 중(합주 중)이면 에러. 판정이 `ok`이고 `offsetMs`가 −50..200이면 그 장치 구성의 메트로놈 출력 지연 보정으로 기억한다(`engine_set_loopback_offset`, 1.4절) |
 | `engine_set_echo_mode` | `{ peerId: string, enabled: boolean }` | `null` — 에코하는 쪽의 동의/해제. 켜기는 그 피어가 지금 요청 중(`PeerStats.echoRequested`)일 때만 된다(아니면 에러). 상대 요청이 끝나면 엔진이 스스로 끈다 |
@@ -634,7 +666,7 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
 | `diag_export` | — | `string | null` — 진단 내보내기(P2-5). Rust 쪽 저장 대화상자(zip 필터)를 열고 고른 경로에 진단 zip을 쓴 뒤 그 경로를 돌려준다. 취소하면 `null`. 경로는 프론트가 넘기지 않는다(임의 경로 쓰기 방지). 대화상자는 호출한 창에 모달로 붙고, 진행 중에 다시 부르면 "이미 진단을 내보내는 중입니다" 에러 |
 
 - 음원 커맨드의 `{ base64 }` 본문 한도(`load_stem` 24 MB, `encode_push` 조각 상한)는 **디코드 전, IPC 수신 뒤**에 건다(#302 리뷰 Low-2): postMessage 경로에서는 Tauri가 JSON 본문 전체(크기의 약 4/3)를 먼저 `serde_json::Value`로 만든 뒤 커맨드가 길이를 본다. 그래서 한도가 막는 것은 디코드한 사본뿐이고, 한도를 넘는 본문도 거부되기 전에 그만큼 메모리를 잠깐 쓴다. 보내는 쪽이 앱 자신의 웹뷰라 DoS 위험은 낮다고 보고 받아들인다(raw 경로도 본문을 다 받은 뒤 검사하는 같은 구조).
-- 레벨 값(`inputLevel`, `outputLevel`, `PeerStats.level`)은 0..1 선형 RMS.
+- 레벨 값(`inputLevel`, `outputLevel`, `paLevel`, `PeerStats.level`)은 0..1 선형 RMS. `paLevel`은 관객 PA 버스(soft clip 뒤, 믹스 탭 링에 넣는 값)의 레벨이다. 채널별 PA 미터는 소스 레벨(`PeerStats.level`·`inputLevel`, 게인 전)에 화면이 PA 게인을 곱해 그린다.
 - `PeerStats.targetMs` = 지터 버퍼 목표 깊이(1.2절 최종 목표). `bufferMs`가 이 값을 따라간다. `concealPct` = 최근 5초 은닉 프레임 / 생산 프레임(%, 손실 + 늦은 패킷 + 언더런, GOAL 2절 지표). `corrTimePct` = 최근 5초 중 깊이 보정(샘플 버림·삽입) 모드였던 패킷 비율(%), `maxCorrCents` = 재생 시작 이후 보정의 최대 국소 피치 편차(센트, 상한 약 4.3).
 - `engine_subscribe_mix` 채널은 JSON 배열이 아닌 **raw 바이트**(`tauri::ipc::InvokeResponseBody::Raw`, f32 LE 인터리브)로 보낸다.
 
@@ -734,7 +766,7 @@ interface MetronomeStats extends MetronomePlan { finished: boolean; synced: bool
   - `callbackLoadPct`: 입력+출력 콜백 실행시간 합 / 창 길이.
   - `callbackP50Us`/`callbackP99Us`/`callbackMaxUs`: 출력 콜백(믹스) 1회 실행시간. `callbackP99PeriodPct` = p99 / 장치 출력 주기(`devicePeriodMs`) — 100에 가까우면 마감을 놓친다. `inputCallbackMaxUs`: 입력 콜백 최대. `callbacks`: 창 안 출력 콜백 수.
 - 창: `stats` 호출 시 직전 회전에서 2초 이상 지났으면 칸을 비워 새 값을 내고, 아니면 직전 값을 돌려준다. `windowMs`가 실제 창 길이다(통계를 오래 읽지 않으면 길어짐). 첫 창 전이면 `windowMs = 0`이고 값은 0/null.
-- 무할당 보증: `tests/rt_alloc.rs`가 테스트 전용 카운팅 글로벌 할당자로 `rt.rs`의 `InputRt`/`OutputRt::process` 경로(소스 8개·언더런·DRAIN·측정·클릭·탭 가득 참)에서 할당 0을 단언한다. 백엔드 쪽(cpal 데이터 콜백 클로저, 자체 WASAPI 루프의 `GetBuffer`↔`process` 사이 포맷 변환, 가짜 장치)은 범위 밖이다. 6인 풀메시 측정 도구: `tests/cpu_profile.rs`(`--ignored`, release, 프로세스 CPU는 `QueryProcessCycleTime`/TSC, xrun은 측정 창 안 증분).
+- 무할당 보증: `tests/rt_alloc.rs`가 테스트 전용 카운팅 글로벌 할당자로 `rt.rs`의 `InputRt`/`OutputRt::process` 경로(소스 8개·언더런·DRAIN·측정·클릭·탭 가득 참·관객 PA 게인 변경·"관객 소리 듣기" 전환(크로스페이드)·믹스 트랙 녹음 중)에서 할당 0을 단언한다. 백엔드 쪽(cpal 데이터 콜백 클로저, 자체 WASAPI 루프의 `GetBuffer`↔`process` 사이 포맷 변환, 가짜 장치)은 범위 밖이다. 6인 풀메시 측정 도구: `tests/cpu_profile.rs`(`--ignored`, release, 프로세스 CPU는 `QueryProcessCycleTime`/TSC, xrun은 측정 창 안 증분).
 
 **진단 내보내기(P2-5, `diag/`)**
 - 기록: `band-diag` 스레드가 1초마다 `EngineManager::snapshot()`(엔진 슬롯 락 안에서 `Engine::stats()`, UI의 `engine_stats`와 같은 경로)으로 샘플을 링 버퍼(3600개 = 60분)에 넣는다. 엔진이 없으면 기록하지 않고, 엔진이 사라진 순간 `running:false` 정지 표시 샘플을 한 번 넣는다. RT 콜백 경로에는 아무것도 추가하지 않는다.
@@ -864,6 +896,24 @@ interface BackingStats extends BackingPlan { trackId: string; state: 'ready' | '
   - 연주자가 `native-descriptor`를 보내면 현재 상태를 다시 보낸다(늦은 입장). 재생은 모두의 준비를 기다리지 않고, 늦은 사람은 준비되는 대로 지금 위치에 합류한다.
   - 기준 피어(마지막으로 재생·이동한 사람)의 엔진이 사라지면(퇴장·연주 중단·`native-leave`·새 ssrc) 서버가 어림한 위치로 **일시정지**한다(`by.action = 'ref-lost'`, `by.reason = 'left' | 'engine-restart'`). 어림에는 서버 시각만 쓰고 클라이언트가 준 `startUs`는 쓰지 않는다. WS만 끊긴 유예 중에는 유지한다.
   - 방이 비면 상태와 올린 음원을 지운다. 옛 앱은 이 메시지들을 무시한다(그 연주자만 음원이 안 들림).
+
+- **관객 PA — 관람 방송 전용 믹스**(P2-30, **서버(S1)·엔진(E1)·앱 연결(C1) 구현됨 — 화면(C2)은 미구현**, 상세 [audience-pa-design.md](audience-pa-design.md) 1~2절, 타입 `server/src/signaling/protocol.ts`의 `PaMixState`): 관람자가 듣는 소리의 연주자별 볼륨·팬·음소거와 전체 볼륨을 방 단위로 서버가 갖고, 방송 담당 앱 한 곳이 엔진에 적용한다. 모두 새 메시지이고 기존 메시지는 바뀌지 않는다.
+  - C→S `pa-mix-get {}` · `pa-mix-set { op, target: { peerId } | 'master', gain?, pan?, muted? }` · `pa-mix-reset { op }` — **권한자만**. `pa-mix-subscribe {}` · `pa-mix-unsubscribe {}` — 방송 담당 앱.
+    - `op`는 그 연결이 붙이는 1 이상의 정수(조작마다 +1). `gain`은 `0..4`(선형, 1 = 0 dB), `pan`은 `−1..1`, `muted`는 불리언. `master`에는 `gain`만. `gain`·`pan`·`muted` 가운데 하나는 있어야 한다. `peerId`는 **지금 그 방에서 연주 중인 연결**의 clientId다(연주하지 않는 방장·관람자·다른 방은 `pa-unknown-channel`).
+  - S→C `pa-mix-state { epoch, rev, canControl, ackOp, master: { gain }, channels: [{ peerId, gain, pan, muted }], broadcaster?, by? }`.
+    - `channels`는 지금 연주 중인 연결 전원(기본값 포함, 서버의 연주자 순서). 값은 서버가 `userId`별로 기억하므로 같은 계정이 다시 연주하면(새 clientId여도) 저장된 값이 돌아온다.
+    - `epoch`는 서버가 그 방의 PA 상태를 메모리에 올릴 때마다 새로 만드는 무작위 문자열, `rev`는 그 안에서 1부터 **값이 바뀔 때마다** +1. 앱은 **`epoch`가 다르면 무조건 적용, 같으면 `rev`가 같거나 크면 적용**한다(연주자 목록·방송 담당만 바뀐 상태와 `get`·다시 구독의 답은 `rev`가 같다). 서버 재시작·방이 비었다 다시 참 → 새 `epoch`, `rev` 1.
+    - `ackOp`는 **받는 그 연결**이 보낸 조작 가운데 서버가 처리한 마지막 `op`(없으면 0, 세션 재개에서는 이어짐). 같은 값을 다시 보내면 `rev`는 그대로이고 보낸 사람만 `ackOp`가 오른 상태를 받는다.
+    - `broadcaster`(지금 구독자의 clientId 또는 `null`)와 `by: { clientId, nickname }`(마지막으로 값을 바꾼 사람)는 `canControl: true`인 사람에게만 싣는다. 권한 없는 구독자가 받는 상태에는 두 열쇠가 없다.
+  - S→C `pa-mix-access { canControl }` — 서버가 그 연결의 권한이 바뀐 것을 알았을 때(입장·세션 재개에서 권한이 있으면 한 번, 그 뒤는 바뀔 때만). `true`이면 현재 `pa-mix-state`가 바로 뒤따른다. 권한 회수는 다음 조작에서 즉시, 가만히 있으면 하트비트(30초)에서 알려진다.
+  - **권한**: `pa-control` 권한은 서버가 DB로 판정한다(지금은 `rooms.host_id` = JWT `userId`, 조작마다 다시 확인 — 캐시 최대 2초, DB 조회 실패 때는 마지막으로 읽은 값). 메시지의 `isHost`·`userId`·`from`은 읽지 않는다. 권한이 없으면 `pa-not-allowed`이고 **값을 싣지 않는다**. 개발 모드(DB 없음)는 `member.isHost`를 쓴다.
+  - **구독**: 서버가 받아들이는 것은 (1) 로그인 (2) 그 방에서 연주 중 (3) 엔진 켬(`native-descriptor`를 보냄) (4) **서버가 보기에 방송 담당** — 연주 중인 방장이 있으면 그 연결, 없으면 연주 중인 연결 가운데 clientId 사전순 최소(앱 `selectBroadcaster`와 같은 규칙, 공용 예시 `fixtures/broadcaster-rule/cases.json`) — 인 연결 **하나**다. 아니면 `pa-subscribe-rejected` + `reason: 'not-performing' | 'engine-off' | 'not-broadcaster'`(값 없음). 앱은 descriptor를 보낸 **뒤에** 구독하고, 거부되면 연주자 목록이 바뀌었을 때 다시 구독한다. 구독은 여러 번 보내도 된다(현재 상태를 다시 받는다).
+    - 구독자가 방송 담당 자격을 잃으면(퇴장·연주 중단·내려짐·`native-leave`·유예 만료·중복 연결 대체·방 이동·더 앞선 연주자 등장) 서버가 구독을 풀고 권한자에게 `broadcaster: null`을 보낸다. 다음 방송 담당이 구독하면 같은 `epoch`·`rev`·값을 받는다. 구독자가 없는 동안(옛 앱이 방송 중) 권한자는 `broadcaster: null`을 본다.
+    - 세션 재개: 유예 동안 구독은 유지된다. 앱은 재개 뒤 다시 구독해 그 사이 값을 따라잡는다(권한자는 서버가 `pa-mix-access` + 상태를 다시 보낸다).
+  - 실패: `error { code: 'pa-not-allowed' | 'pa-subscribe-rejected' | 'pa-invalid' | 'pa-unknown-channel' | 'pa-rate-limited', reason? }`. 값을 바꾸지 않는다.
+  - 속도 제한: **권한이 확인된 연결**의 `pa-mix-set`은 연결당 **초당 40개(순간 60)** 전용 버킷을 쓴다(`pa-rate-limited`, 알림은 100 ms에 한 번 — 앱은 200 ms 뒤 마지막 값을 다시 보낸다). 이때 **일반 메시지 버킷(초당 20)은 거치지 않는다** — 페이더를 끄는 동안(채널당 초당 20개) 일반 제한에 걸리지 않게(설계 2.2절의 "일반 버킷에 더해"와 다른 점, S1에서 정함). 권한 없는 연결의 `pa-mix-set`(어차피 `pa-not-allowed`)과 나머지 `pa-mix-*`는 일반 버킷이다.
+  - 저장: 값이 바뀌면 마지막 조작 2초 뒤(조작이 이어져도 첫 변경 뒤 10초 안에) DB(`room_pa_mix`, 마이그레이션 017 — service_role만)에 쓰고, 방이 비거나 서버가 종료 신호를 받을 때도 쓴다. 쓰기가 실패하면 값을 메모리에 남기고 30초 뒤 다시 쓴다(빈 방은 5번까지 시도한 뒤 버린다). 테이블이 없으면 저장만 꺼지고 메모리로 동작한다. 저장 값을 읽지 못한 동안에는 쓰지 않는다(저장된 믹스를 기본값으로 덮지 않게).
+  - 옛 앱은 이 메시지들을 모르고(무시), 옛 서버는 `pa-mix-*`를 무시한다(답 없음).
 
 ## 6. 프론트 흐름
 

@@ -1,0 +1,76 @@
+/* 관객 PA 탭: 개인 믹서와 같은 틀에 강조색 한 줄을 더해 가른다(잘못 만지지 않게) */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--ui-line);
+  box-shadow: inset 3px 0 0 var(--ui-accent);
+  white-space: nowrap;
+}
+
+.receiver {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-text-sub);
+  text-overflow: ellipsis;
+}
+
+.receiverName {
+  overflow: hidden;
+  color: var(--ui-text);
+  font-weight: var(--ui-weight-bold);
+  text-overflow: ellipsis;
+}
+
+.warnIcon {
+  flex: none;
+  color: var(--ui-warn);
+}
+
+.listen {
+  flex: none;
+}
+
+.listenStatic {
+  flex: none;
+  color: var(--ui-text-sub);
+}
+
+/* 높이는 화면 배치(DesktopRoom)가 정한다 — 개인 믹서(Mixer.module.css .strips)와 같다 */
+.strips {
+  display: flex;
+  min-height: 0;
+  border-top: 2px solid var(--ui-accent);
+  border-bottom: 1px solid var(--ui-line);
+}
+
+.masterIcon {
+  margin-top: 2px;
+  color: var(--ui-text-sub);
+}
+
+/* 손잡이 잡기를 보는 감싸개 — 배치는 안의 슬라이더 그대로 */
+.held {
+  display: flex;
+  min-height: 0;
+}
+
+.heldPan {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  width: 100%;
+  height: 100%;
+}
+
+.dialogText {
+  margin: 0 0 12px;
+  line-height: 1.6;
+}

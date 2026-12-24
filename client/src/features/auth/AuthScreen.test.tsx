@@ -20,10 +20,10 @@ function Where() {
   )
 }
 
-const show = (auth: Partial<AuthContextType> = {}, from?: unknown) =>
+const show = (auth: Partial<AuthContextType> = {}, from?: unknown, search = '') =>
   render(
     <AuthContext.Provider value={{ user: null, loading: false, alert: null, setAlert, signIn, signUp, signOut: vi.fn(), isSupabaseReady: true, ...auth }}>
-      <MemoryRouter initialEntries={[{ pathname: '/auth', state: from === undefined ? null : { from } }]}>
+      <MemoryRouter initialEntries={[{ pathname: '/auth', search, state: from === undefined ? null : { from } }]}>
         <Routes>
           <Route path="/auth" element={<Auth />} />
           <Route path="*" element={null} />
@@ -87,6 +87,24 @@ describe('로그인', () => {
     fillSignIn()
     submit()
     await waitFor(() => expect(where()).toBe(expected))
+  })
+
+  it.each([
+    ['?from=%2Frooms%2Froom-locked', '/rooms/room-locked'],
+    ['?from=%2F%2Fevil.example', '/rooms'],
+    ['?from=https%3A%2F%2Fevil.example%2Frooms', '/rooms'],
+  ])('새 탭으로 연 로그인 화면(state 없음)은 주소의 from으로 돌아가되 밖으로 나가지는 않는다(P2-36 ⑤): %s → %s', async (search, expected) => {
+    show({}, undefined, search)
+    fillSignIn()
+    submit()
+    await waitFor(() => expect(where()).toBe(expected))
+  })
+
+  it('state.from이 있으면 주소의 from보다 앞선다', async () => {
+    show({}, '/payment?plan=pro', '?from=%2Frooms%2Fother')
+    fillSignIn()
+    submit()
+    await waitFor(() => expect(where()).toBe('/payment?plan=pro'))
   })
 
   it('실패하면 이 화면에 남고 쓴 값도 남는다(알림은 AuthContext가 켠다)', async () => {

@@ -42,9 +42,21 @@ export function StripPan({ name, pan, onPan, disabled }: { name: string; pan: nu
 }
 
 /** 채널 스트립의 켜고 끄는 버튼(음소거·모니터링). 좁은 스트립에서도 넘치지 않게 폭을 스트립에 맞춘다 */
-export function StripToggle({ pressed, onClick, title, children }: { pressed: boolean; onClick: () => void; title?: string; children: ReactNode }) {
+export function StripToggle({
+  pressed,
+  onClick,
+  title,
+  disabled,
+  children,
+}: {
+  pressed: boolean
+  onClick: () => void
+  title?: string
+  disabled?: boolean
+  children: ReactNode
+}) {
   return (
-    <UiButton size="xs" className={styles.toggle} pressed={pressed} onClick={onClick} title={title}>
+    <UiButton size="xs" className={styles.toggle} pressed={pressed} onClick={onClick} title={title} disabled={disabled}>
       {children}
     </UiButton>
   )

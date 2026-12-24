@@ -1,4 +1,5 @@
 import type { BackingCommands } from '../../../native/backingSession'
+import type { PaCommands } from '../../../native/paSession'
 import { backingHistoryKey } from '../backingHistoryApi'
 import { PREVIEW_BACKINGS, PREVIEW_BACKING_HISTORY, previewBacking, previewBackingCommands } from './previewBacking'
 import { lazy, Suspense, useEffect, useMemo } from 'react'
@@ -16,7 +17,7 @@ import { useRoomSettingsForm } from '../hooks/useRoomSettingsForm'
 import { DEFAULT_MIX, instrumentUsage } from '../roomDetailModel'
 import { RoomRuntimeContext, useRoomPerform, type RoomActions, type RoomRuntime } from '../state/roomHooks'
 import { RoomSessionStore } from '../state/roomSessionStore'
-import { PREVIEW_RECORDINGS, PREVIEW_ROOM, PREVIEW_VIEWS, isMiniView, isWebView, previewRoomState, type PreviewView } from './previewState'
+import { PREVIEW_PA, PREVIEW_RECORDINGS, PREVIEW_ROOM, PREVIEW_VIEWS, isMiniView, isWebView, previewPa, previewRoomState, type PreviewView } from './previewState'
 import styles from './RoomPreview.module.css'
 
 /**
@@ -26,7 +27,22 @@ import styles from './RoomPreview.module.css'
 function previewActions(store: RoomSessionStore, backing: BackingCommands | null): RoomActions {
   const mix = (peerId: string, fields: Partial<{ volume: number; pan: number; muted: boolean }>) =>
     store.patch('mixer', (m) => ({ mixSettingsMap: { ...m.mixSettingsMap, [peerId]: { ...(m.mixSettingsMap[peerId] ?? DEFAULT_MIX), ...fields } } }))
+  // 관객 PA: 조작하면 가짜 `pa` 슬라이스가 따라 바뀐다(서버·엔진 없음 — 권한이 없으면 실제처럼 거절한다)
+  const pa: PaCommands = {
+    set: (target, patch) => {
+      if (!store.getSnapshot().pa.canControl) return false
+      store.patch('pa', (v) => (target === 'master' ? { master: patch.gain ?? v.master } : { channels: { ...v.channels, [target]: { ...v.channels[target], ...patch } } }))
+      return true
+    },
+    reset: () => {
+      store.patch('pa', (v) => ({ master: 1, channels: Object.fromEntries(Object.keys(v.channels).map((id) => [id, { gain: 1, pan: 0, muted: false }])) }))
+      return true
+    },
+    setListening: (listening) => store.patch('pa', { listening }),
+    dismissNotice: () => store.patch('pa', { notice: null }),
+  }
   const wired: Partial<RoomActions> = {
+    pa: () => pa,
     backing: () => backing,
     setMixVolume: (peerId, volume) => mix(peerId, { volume }),
     setMixPan: (peerId, pan) => mix(peerId, { pan }),
@@ -54,7 +70,9 @@ const DIALOGS = ['info', 'settings', 'recordings', 'instrument', 'instrument-cha
 /** 이 미리보기가 읽는 주소 이름 전부 — 여기 없는 이름이 오면 콘솔 오류(usePreviewQuery) */
 /** ?recording=1 — 로그아웃 확인에서 녹음 중 */
 const RECORDING_FLAG = ['1'] as const
-const QUERY_KEYS = ['view', 'theme', 'dialog', 'ended', 'recording', 'backing'] as const
+/** ?latency=none — 지연 값이 없는 모습 */
+const LATENCY_FLAG = ['none'] as const
+const QUERY_KEYS = ['view', 'theme', 'dialog', 'ended', 'recording', 'backing', 'latency', 'pa'] as const
 type PreviewDialog = (typeof DIALOGS)[number]
 
 // 악기 대화상자는 앱에서는 합주실 화면 묶음에 들어 있다 — 여기서 정적으로 import하면 그 묶음이 갈라지므로 따로 받는다
@@ -111,6 +129,9 @@ function DialogPreview({ dialog, isHost }: { dialog: PreviewDialog; isHost: bool
  * 대화상자: ?dialog=info | settings | recordings | instrument | instrument-change | signout(로그아웃 전 확인, P2-34 ③ — &recording=1이면 녹음 중) — 고른 화면 위에 그 대화상자를 열어 둔다
  * 음원 함께 재생(P2-38, 연주 화면만): ?backing=empty | converting | confirm | loading | ready | playing | unsynced | error | undelivered | left | replacing — 없으면 음원 칸을 그리지 않는다
  * 로그인이 끝나 나옴 안내(P2-34 ⑤): ?ended=signed-out | switched — 빈 바탕 위에 그 안내만 그린다
+ * 관객 PA(P2-30, 앱 화면만): ?pa=tab(관객 PA 탭) | listening(관객 소리 듣기 켬) | empty(연주자 없음) | undelivered(전달 안 됨 안내) | closed(권한이 없어져 탭이 닫힘)
+ *   — 없으면 조절 권한이 없는 사람의 화면이다(탭 없음). view=performer는 연주 중인 권한자, view=viewer는 연주하지 않는 권한자("방송으로 듣는 중")
+ * 출력 지연 보정(P2-3c, 연주 화면만): ?latency=none이면 보정 없음(클릭 소리 단추 표시·팝업의 측정 안내) — 없으면 드라이버 보고
  * ?theme=dark(기본) | light — 테마는 이 화면의 바깥 컨테이너에만 건다(웹 화면 위아래의 사이트 머리글·바닥글은 실제 테마를 따른다).
  */
 export function RoomPreview() {
@@ -122,6 +143,8 @@ export function RoomPreview() {
   const ended = pickOptional(ENDED, 'ended')
   const recordingNow = pickOptional(RECORDING_FLAG, 'recording') !== null
   const backing = pickOptional(PREVIEW_BACKINGS, 'backing')
+  const latencyNone = pickOptional(LATENCY_FLAG, 'latency') !== null
+  const pa = pickOptional(PREVIEW_PA, 'pa')
   const qc = useQueryClient()
   const runtime = useMemo<RoomRuntime>(() => {
     // 미니 플레이어의 방 이름은 방 상세 캐시에서 온다
@@ -131,13 +154,23 @@ export function RoomPreview() {
     // 로그아웃 전 확인: 녹음 둘(하나는 이미 내려받음)
     if (dialog === 'signout') store.patch('recording', { recordings: [PREVIEW_RECORDINGS[0], { ...PREVIEW_RECORDINGS[1], downloaded: true }], isRecording: recordingNow })
     // 음원 함께 재생: 가짜 상태·엔진 통계와 내 음원분리 기록(고르기 대화상자)
-    if (backing && state.perform.stats) {
+    let stats = state.perform.stats
+    if (latencyNone && stats) {
+      stats = { ...stats, metronome: { ...stats.metronome, outputLatencyMs: null, outputLatencySource: null } }
+      store.patch('perform', { stats })
+    }
+    if (backing && stats) {
       const fake = previewBacking(backing)
-      store.patch('perform', { backing: fake.view, stats: { ...state.perform.stats, backing: fake.stats } })
+      store.patch('perform', { backing: fake.view, stats: { ...stats, backing: fake.stats } })
       qc.setQueryData(backingHistoryKey(undefined), PREVIEW_BACKING_HISTORY)
     }
+    if (pa) {
+      // 연주자 없음: 아무도 연주하지 않는 방을 앱에서 보고 있는 권한자
+      if (pa === 'empty') store.update({ roster: {}, viewer: { remoteAudioMap: {}, status: 'idle', error: null, networkStats: {} } })
+      store.update({ pa: previewPa(store.getSnapshot(), pa) })
+    }
     return { store, actions: previewActions(store, backing ? previewBackingCommands(store) : null) }
-  }, [view, ended, dialog, recordingNow, backing, qc])
+  }, [view, ended, dialog, recordingNow, backing, latencyNone, pa, qc])
 
   return (
     <div data-theme={theme} data-testid="room-preview">
@@ -153,7 +186,7 @@ export function RoomPreview() {
         ) : isWebView(view) ? (
           <SpectatorRoom room={PREVIEW_ROOM} hostNickname="도윤" isHost={isHost} onLeave={() => {}} />
         ) : (
-          <DesktopRoom room={PREVIEW_ROOM} hostNickname="도윤" isHost={isHost} onLeave={() => {}} />
+          <DesktopRoom room={PREVIEW_ROOM} hostNickname="도윤" isHost={isHost} onLeave={() => {}} initialMixerTab={pa && pa !== 'closed' ? 'pa' : undefined} />
         )}
         {dialog && (
           <Suspense fallback={null}>

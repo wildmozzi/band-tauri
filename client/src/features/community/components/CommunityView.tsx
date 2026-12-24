@@ -53,6 +53,7 @@ export function CommunityView({ feed }: { feed: CommunityFeedState }) {
                       touch
                       size="sm"
                       variant="ghost"
+                      className={styles.instrument}
                       pressed={feed.selectedInstrument === instrument.id}
                       onClick={() => feed.setSelectedInstrument(instrument.id)}
                     >

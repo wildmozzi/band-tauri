@@ -1,4 +1,4 @@
-import { useEffect, useRef, type FormEvent } from 'react'
+import { useEffect, useRef, type FormEvent, type Ref } from 'react'
 import { Link } from 'react-router-dom'
 import { IconButton, TextInput, uiFocusRing } from '../../../shared/ui/kit/core'
 import { cx } from '../../../shared/ui/cx'
@@ -16,12 +16,15 @@ export function RoomChat({
   onDraftChange,
   touch,
   className,
+  rootRef,
 }: {
   draft: string
   onDraftChange: (text: string) => void
   /** 좁은 화면에서 입력칸·보내기·로그인 링크를 44px로 키운다(웹) */
   touch?: boolean
   className?: string
+  /** 바깥 칸(aside) — 데스크톱 합주실이 알림 줄 자리로 준다 */
+  rootRef?: Ref<HTMLElement>
 }) {
   const { clientId, nickname } = useRoomConnection()
   const { chatMessages, chatLoginRequired, sendChatMessage } = useRoomChat()
@@ -43,7 +46,7 @@ export function RoomChat({
   }
 
   return (
-    <aside className={cx(styles.chat, className)} aria-label="채팅">
+    <aside ref={rootRef} className={cx(styles.chat, className)} aria-label="채팅">
       <div ref={logRef} className={cx(uiFocusRing, styles.log)} role="log" aria-label="채팅 내용" tabIndex={0}>
         {chatMessages.length === 0 ? (
           <p className={styles.empty}>{loginRequired ? '아직 채팅이 없어요' : '채팅을 시작해보세요!'}</p>

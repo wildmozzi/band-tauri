@@ -14,6 +14,7 @@ import type { UploadQuota } from './services/postImageService'
 import { createPostsRouter, type PostUserLimits } from './routes/posts'
 import { createPostService } from './services/postService'
 import { createOpsRouter } from './routes/ops'
+import { createRoomOccupancyRouter, type InstrumentCountsFn } from './routes/roomOccupancy'
 import { createBackingTracksRouter, type BackingTrackRouteOptions } from './routes/backingTracks'
 import type { BackingTrackService } from './services/backingTrackService'
 import type { ActivityCounts } from './signaling/registry'
@@ -34,6 +35,8 @@ export interface AppOptions extends Partial<AppServices> {
   postUserLimits?: Partial<PostUserLimits>
   /** 운영 집계(GET /api/ops/activity, P1-17①). 기본: 없음(503). index.ts가 WS 서버를 만든 뒤 값을 돌려준다 */
   activity?: () => ActivityCounts | null
+  /** 합주실 목록의 악기별 연주자 수(GET /api/rooms/occupancy, P2-36 ⑦). 기본: 없음(503). index.ts가 WS 서버를 만든 뒤 값을 돌려준다 */
+  instrumentCounts?: InstrumentCountsFn
   /** 합주실 음원(P2-38): 올리기·기록 고르기·서명 URL. 기본: 없음(503) — index.ts가 저장소·WS 입구를 묶어 넣는다 */
   backingTracks?: BackingTrackService | null
   /** 합주실 음원 경로 제한(테스트 주입) */
@@ -95,6 +98,8 @@ export function createApp(options: AppOptions) {
   ))
   app.use('/api/payment', limit ?? paymentLimiter, createPaymentRouter(services.subscriptionService, services.paymentOrderService, services.auth))
   // 합주실 음원은 방 API보다 먼저 건다(자기 제한·인증을 쓴다). 여기서 맞지 않는 경로는 아래 방 API로 넘어간다
+  // 로그인 없이 읽는 경로라 로그인이 필요한 방 경로들보다 먼저 건다
+  app.use('/api/rooms', createRoomOccupancyRouter(options.instrumentCounts ?? (() => null)))
   app.use('/api/rooms', createBackingTracksRouter(options.backingTracks ?? null, services.auth, { rateLimits: options.rateLimits, ...options.backingTrackLimits }))
   app.use('/api/rooms', createRoomsRouter(services.roomService, services.auth, { rateLimits: options.rateLimits }))
   app.use('/api/ops', createOpsRouter(options.activity ?? (() => null), options.opsEnv))

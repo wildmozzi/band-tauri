@@ -368,7 +368,8 @@ describe('instrument change request flows', async () => {
     clear(...all)
     perf.send({ type: 'leave' })
     await settleAll(perf, all)
-    assert.deepEqual(host.inbox, [
+    // 방장(관객 PA 권한자)은 연주자가 줄면 pa-mix-state도 받는다(P2-30) — 여기서 보는 것은 요청 취소·퇴장 알림이다
+    assert.deepEqual(host.inbox.filter(m => !String(m.type).startsWith('pa-mix-')), [
       { type: 'instrument-change-request-cancelled', oderId: perf.id },
       { type: 'participant-left', oderId: perf.id },
     ])

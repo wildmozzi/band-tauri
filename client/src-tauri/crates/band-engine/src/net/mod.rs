@@ -247,7 +247,7 @@ impl Net {
         }
         let socket = UdpSocket::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, opts.port)))
             .map_err(|e| Code::EngineBindFailed.err(format!("UDP 바인드 실패(포트 {}): {e}", opts.port)))?;
-        let port = socket.local_addr().map_err(|e| e.to_string())?.port();
+        let port = socket.local_addr().map_err(|e| Code::EngineBindFailed.err(format!("UDP 소켓 주소를 읽지 못함: {e}")))?.port();
 
         let mut candidates = Vec::new();
         if opts.gather_lan {
@@ -272,7 +272,7 @@ impl Net {
         candidates.truncate(peer::MAX_CANDIDATES);
         socket
             .set_read_timeout(Some(RECV_TIMEOUT))
-            .map_err(|e| format!("소켓 설정 실패: {e}"))?;
+            .map_err(|e| Code::EngineBindFailed.err(format!("소켓 설정 실패: {e}")))?;
 
         let keys = KeyPair::generate();
         let ssrc: u32 = rand::random();
@@ -649,7 +649,7 @@ impl NetShared {
             let mut e = p.echo();
             if enabled {
                 if !e.remote_requesting(now) {
-                    return Err("상대가 에코 측정을 요청하지 않았습니다".into());
+                    return Err(Code::MeasureNotRequested.err("상대가 에코 측정을 요청하지 않았습니다").into());
                 }
                 if e.requesting {
                     return Err(Code::MeasureBusy.err("내가 이 연주자를 측정하는 중이라 에코할 수 없습니다").into());
@@ -808,6 +808,8 @@ mod copy_tests {
             add(&n, &format!("p{i}"), 10 + i);
         }
         assert_eq!(code(n.add_peer("one-more".into(), &desc(99), media(99))), Some(Code::EnginePeerLimit));
+        // 상대가 요청하지 않았는데 에코 켜기
+        assert_eq!(Code::of(&n.shared().set_echo_mode("p0", true).unwrap_err()), Some(Code::MeasureNotRequested));
         let relay = |addr: &str, token: &str| {
             let addr: SocketAddr = addr.parse().unwrap();
             n.set_relay(Some(RelaySetting { host: "r:1", addr, token, expires_in: None, bind_key: None })).unwrap_err()

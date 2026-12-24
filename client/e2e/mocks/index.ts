@@ -9,7 +9,7 @@ import { MOCKED_HOSTS, SUPABASE_STORAGE_KEY, TOSS_SCRIPT_HOST } from '../env'
 import { E2E_BASE_URL } from '../server'
 import { seedTables, type FixtureUser } from '../fixtures'
 import { FakeApi } from './api'
-import type { Violations } from './http'
+import { fulfillJson, type Violations } from './http'
 import { FakeSignaling } from './signaling'
 import { FakeSupabase, sessionJson } from './supabase'
 
@@ -71,6 +71,10 @@ export async function installMocks(context: BrowserContext): Promise<MockBackend
   await api.install(context)
   const signaling = new FakeSignaling(supabase.db, violations)
   await signaling.install(context)
+  // 합주실 목록의 악기 자리(P2-36 ⑦): 서버는 시그널링 메모리에서 센다 — 가짜 시그널링의 방 설정에서 센다
+  api.on('GET /api/rooms/occupancy', (_call, route) =>
+    fulfillJson(route, 200, { rooms: signaling.instrumentCounts(new URL(route.request().url()).searchParams.get('ids')?.split(',') ?? []) }),
+  )
   await context.route(
     url => url.host === TOSS_SCRIPT_HOST,
     route => route.fulfill({ status: 200, contentType: 'application/javascript', body: TOSS_STUB }),

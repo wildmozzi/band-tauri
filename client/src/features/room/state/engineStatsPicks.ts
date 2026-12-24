@@ -4,12 +4,12 @@
  */
 import type { BackingStats, EngineStats, RecordStats } from '../../../native/engineApi'
 
-/** 메트로놈 패널: 동기 여부와 출력 지연 보정값. latencyFields=false면 지연 보정 필드가 없는 옛 엔진 */
+/** 메트로놈 패널: 동기 여부와 출력 지연 보정값. latencyFields=false면 아직 통계가 없다 */
 export const pickMetronomeSync = (stats: EngineStats | null) => {
   const m = stats?.metronome
   return {
     synced: m?.synced ?? false,
-    latencyFields: !!m && 'outputLatencySource' in m,
+    latencyFields: !!m,
     outputLatencyMs: m?.outputLatencyMs ?? null,
     outputLatencySource: m?.outputLatencySource ?? null,
   }

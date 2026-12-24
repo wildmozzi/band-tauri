@@ -4,7 +4,7 @@
  * 로그인한 사용자가 목록 화면에 있으면 미리 받아 둔다(preloadRoomScreens) — 누르면 바로 열리고, 그 뒤의 배포·끊김에도 열린다.
  */
 import { reloadApp } from '../../native/reloadApp'
-import { preloadableModule } from '../../shared/lib/preloadable'
+import { preloadableModule, preloadErrorText } from '../../shared/lib/preloadable'
 import { LoadFailedNotice, Notice, uiText } from '../../shared/ui/kit/core'
 import { cx } from '../../shared/ui/cx'
 import { importCreateRoom, importMyRooms } from './lazyImports'
@@ -25,6 +25,8 @@ export const CreateRoom = createRoom.component('CreateRoom', {
       방 만들기 화면을 불러오지 못했습니다.
     </LoadFailedNotice>
   ),
+  // 라우트 화면 — 실행 오류는 화면 자리의 앱 오류 경계로
+  runtimeErrors: 'propagate',
 })
 
 export const MyRooms = myRooms.component('MyRooms', {
@@ -33,9 +35,9 @@ export const MyRooms = myRooms.component('MyRooms', {
       내 합주실을 불러오는 중...
     </Notice>
   ),
-  renderError: ({ retry, repeated, props }) => (
+  renderError: ({ kind, retry, repeated, props }) => (
     <LoadFailedNotice className={styles.floating} onRetry={retry} onReload={repeated ? reloadApp : undefined} onClose={(props as MyRoomsProps).onClose}>
-      내 합주실을 불러오지 못했습니다.
+      {preloadErrorText(kind, '내 합주실을 불러오지 못했습니다.')}
     </LoadFailedNotice>
   ),
 })

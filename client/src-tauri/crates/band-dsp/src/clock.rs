@@ -75,6 +75,9 @@ pub struct ClockEstimate {
     pub extrapolation_us: f64,
     /// 지금까지 받은 표본 수(창이 다 빌 만큼 오래 끊겼으면 — 약 17초 — 끊긴 동안 0이고 새 표본부터 다시 센다). 몇 개 안 되면 큐잉이 적은 표본을 고를 여지가 없어 오프셋이 표본 하나의 왕복 비대칭만큼 틀릴 수 있다.
     pub samples: u64,
+    /// 시계가 뛴 것으로 보고 다시 시작한 횟수(`JUMP_SAMPLES`). 오르면 이 추정은 바로 앞 추정과 이어지지 않는다 — 음원 서보가 그 차를
+    /// 잡음이 아니라 진짜 움직임으로 보고 빨리 따라간다(P2-38-CS 서보 후속, 설계 2.5절 (9)). 오래 끊긴 뒤의 새 시작은 세지 않는다.
+    pub restarts: u32,
 }
 
 /// 피어 하나의 시계 오프셋 추정기.
@@ -91,6 +94,8 @@ pub struct ClockSync {
     rejected: u32,
     rejected_above: bool,
     rejected_best: Option<Sample>,
+    /// 뜀으로 다시 시작한 횟수(`ClockEstimate::restarts`).
+    restarts: u32,
 }
 
 impl ClockSync {
@@ -155,6 +160,7 @@ impl ClockSync {
                 self.cur = Some(best);
                 self.bucket_start_us = Some(best.mid_us);
                 self.samples = JUMP_SAMPLES as u64;
+                self.restarts = self.restarts.wrapping_add(1);
                 (self.rejected, self.rejected_best) = (0, None);
             }
             return;
@@ -244,6 +250,7 @@ impl ClockSync {
             drift_ppm: slope * 1e6,
             extrapolation_us: at_us - t_mean,
             samples: if stale { 0 } else { self.samples },
+            restarts: self.restarts,
         };
         excess[..n].sort_unstable_by(f64::total_cmp);
         Some((est, EST_QUEUE_GAIN * excess[n / 2] * 0.5))
@@ -383,7 +390,7 @@ mod tests {
             for round in 0..2 {
                 for k in 1..JUMP_SAMPLES {
                     let e = feed(&mut c, jump);
-                    assert!((e.offset_us - 5e6).abs() < 1.0 && e.samples > 100, "{round}·{k}번째: 아직 옛 추정 {e:?}");
+                    assert!((e.offset_us - 5e6).abs() < 1.0 && e.samples > 100 && e.restarts == 0, "{round}·{k}번째: 아직 옛 추정 {e:?}");
                 }
                 if round == 0 {
                     feed(&mut c, 0.0);
@@ -393,8 +400,10 @@ mod tests {
             // 다시 시작: 어긋난 표본 8개 가운데 가장 좋은 것이 새 추정이고, 그 8개를 받은 것으로 센다(소리가 끊기지 않는다)
             let e = feed(&mut c, jump);
             assert!((e.offset_us - 5e6 - jump).abs() < 1.0 && e.samples == JUMP_SAMPLES as u64, "{e:?}");
+            // 다시 시작한 횟수를 알린다(음원 서보가 이 움직임을 빨리 따라간다) — 그 뒤의 표본에는 오르지 않는다
+            assert_eq!(e.restarts, 1);
             let e = feed(&mut c, jump);
-            assert!((e.offset_us - 5e6 - jump).abs() < 1.0 && e.samples == JUMP_SAMPLES as u64 + 1, "{e:?}");
+            assert!((e.offset_us - 5e6 - jump).abs() < 1.0 && e.samples == JUMP_SAMPLES as u64 + 1 && e.restarts == 1, "{e:?}");
         }
     }
 

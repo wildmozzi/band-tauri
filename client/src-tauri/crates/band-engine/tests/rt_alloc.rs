@@ -135,7 +135,7 @@ fn rt_callbacks_do_not_allocate() {
     let rec_dir = std::env::temp_dir().join(format!("band-rt-alloc-rec-{}", std::process::id()));
     let mut stops = Vec::new();
     for (i, sh) in feed.bank.slots.iter().enumerate() {
-        sh.set_gains((0.5, 0.4), (0.3, 0.2));
+        sh.set_gains((0.5, 0.4), (0.3, 0.2), (0.6, 0.1));
         sh.playing.store(i != LOCAL_SOURCE, Ordering::Relaxed);
         sh.state.store(SLOT_ACTIVE, Ordering::Release);
     }
@@ -170,13 +170,23 @@ fn rt_callbacks_do_not_allocate() {
                 msh.cap_req.fetch_add(1, Ordering::Release);
             }
             // 녹음 켬/끔 두 번(시작·정지 직후 콜백이 표시 구간 안에 든다)
+            // 한 번은 믹스 트랙 없이, 한 번은 믹스 트랙과 함께(P2-30: 녹음 믹스 버스는 믹스 트랙을 녹음하는 동안만 섞는다)
             2 | 22 => {
-                recorder.start(Default::default(), &rec_dir, Box::new(|_| None), 0).unwrap();
+                let opts = band_engine::testing::engine::record::RecordOptions { include_mix: round == 22, ..Default::default() };
+                recorder.start(opts, &rec_dir, Box::new(|_| None), 0).unwrap();
             }
             15 | 35 => stops.push(recorder.begin_stop().unwrap()),
             30 => feed.bank.slots[MAX_SOURCES - 1].state.store(SLOT_DRAIN, Ordering::Release),
             _ => {}
         }
+        // 관객 PA(P2-30): 라운드마다 PA 게인·전체 음량을 바꾸고, "관객 소리 듣기"를 켰다 껐다 한다 — 크로스페이드(256프레임)가
+        // 콜백 안에서 시작해 끝나는 경우와 콜백 경계를 넘는 경우(i16 4채널 콜백은 128프레임), 측정 자극·녹음·음원과 겹치는 경우를 탄다.
+        for (i, sh) in feed.bank.slots.iter().enumerate() {
+            let g = ((round + i as u32) % 5) as f32 * 0.3;
+            sh.set_gains((0.5, 0.4), (0.3, 0.2), (g, 1.2 - g));
+        }
+        controls.pa_master.store(0.5 + (round % 4) as f32);
+        controls.pa_monitor.store(matches!(round % 10, 3..=5 | 8), Ordering::Relaxed);
         // 다음 콜백 범위 안의 클릭(강박)
         let played = counters.out_played_frames.load(Ordering::Relaxed);
         // 음원 블록(콜백 두 번이 728프레임을 낸다): 제때 이어지는 블록 / 이미 지난 블록(늦음) / 없음(언더런) / 새 epoch(램프로
@@ -222,6 +232,12 @@ fn rt_callbacks_do_not_allocate() {
     for r in &recs {
         assert!(r.duration_sec > 0.0 && !r.tracks.is_empty() && r.dropped_frames == 0, "녹음 경로: {r:?}");
     }
+    let has_mix: Vec<bool> = recs.iter().map(|r| r.tracks.iter().any(|t| t.file.starts_with("00-mix"))).collect();
+    assert_eq!(has_mix, [false, true], "믹스 트랙 없는 녹음과 있는 녹음을 모두 탔다: {recs:?}");
+    // 관객 PA 버스가 탭 링에 실렸다(탭은 비우지 않았으니 처음 콜백들의 샘플이 남아 있다)
+    let mut tap = vec![0f32; 4096];
+    let got = feed.tap.pop_slice(&mut tap);
+    assert!(got > 0 && tap[..got].iter().any(|&x| x != 0.0), "관객 PA 버스 경로");
     // 경로가 실제로 돌았는지(공회전 방지)
     assert!(counters.xruns.load(Ordering::Relaxed) > 0, "언더런 경로");
     assert!(click.clicks.load(Ordering::Relaxed) > 0, "클릭 경로");
@@ -404,4 +420,74 @@ fn backing_worker_stage_does_not_allocate() {
         assert!(p.backing().stats().unwrap().ref_peer_id.as_deref() == who);
         now += 30_000.0;
     }
+}
+
+/// 측정 도구(P2-30, PR #349 리뷰 L1): 출력 콜백 한 번의 실행시간 — 소스 6개(내 입력 + 피어 5), 128프레임 스테레오 —
+/// 을 ① 녹음 안 함 ② 녹음(믹스 트랙 없음) ③ 녹음(믹스 트랙 있음)으로 잰다. ③ − ②가 믹스 트랙을 녹음하는 동안만 치르는
+/// 녹음 믹스 버스(`mix_bus`) 값이다. 판정 임계 없음(수치는 PR 본문).
+/// 실행: `cargo test --release -p band-engine --test rt_alloc callback_cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "측정 도구: release로 직접 돌린다"]
+fn callback_cost_with_mix_track_recording() {
+    use std::time::Instant;
+    const SOURCES: usize = 6;
+    const FRAMES: usize = 128;
+    const CALLBACKS: usize = 16_000;
+    let counters = Arc::new(AudioCounters::default());
+    let controls = Arc::new(MixControls::default());
+    let (mut output, mut feed) = rt::output_path(counters, controls);
+    let (rec_rt, rec_ctl) = band_engine::testing::engine::record::record_port();
+    output.attach_record(rec_rt);
+    let mut recorder = band_engine::testing::engine::record::Recorder::new(rec_ctl, 48_000);
+    for sh in feed.bank.slots.iter().take(SOURCES) {
+        sh.set_gains((0.5, 0.4), (0.5, 0.4), (0.6, 0.3));
+        sh.playing.store(true, Ordering::Relaxed);
+        sh.state.store(SLOT_ACTIVE, Ordering::Release);
+    }
+    let src: Vec<f32> = (0..FRAMES * 2).map(|i| (i as f32 * 0.05).sin() * 0.2).collect();
+    let dir = std::env::temp_dir().join(format!("band-rt-cost-{}", std::process::id()));
+    macro_rules! run {
+        () => {{
+        let mut out = vec![0f32; FRAMES * 2];
+        let mut sink = vec![0f32; 8192];
+        let mut ns = Vec::with_capacity(CALLBACKS);
+        for k in 0..CALLBACKS {
+            for p in feed.prods.iter_mut().take(SOURCES) {
+                p.push_slice(&src);
+            }
+            let t = Instant::now();
+            output.process(&mut out, 2);
+            ns.push(t.elapsed().as_nanos() as u64);
+            while feed.tap.pop_slice(&mut sink) > 0 {}
+            // 녹음 쓰기 스레드가 링을 비울 틈: 실제 콜백 주기(2.7ms)보다 촘촘히 돌리므로 16번마다 쉰다(버림이 0이어야 한다)
+            if k % 16 == 15 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        ns.sort_unstable();
+        let at = |q: f64| ns[((ns.len() - 1) as f64 * q) as usize] as f64 / 1000.0;
+        (at(0.5), at(0.99), ns.iter().sum::<u64>() as f64 / ns.len() as f64 / 1000.0)
+        }};
+    }
+    println!("출력 콜백 실행시간(µs) — 소스 {SOURCES}개, {FRAMES}프레임, 콜백 {CALLBACKS}번씩, 3회 반복");
+    for rep in 0..3 {
+        let idle: (f64, f64, f64) = run!();
+        let mut with_rec = |mix: bool| {
+            let opts = band_engine::testing::engine::record::RecordOptions { include_mix: mix, ..Default::default() };
+            recorder.start(opts, &dir, Box::new(|ssrc| Some(format!("p{ssrc}"))), 0).unwrap();
+            let r: (f64, f64, f64) = run!();
+            let job = recorder.begin_stop().unwrap();
+            output.process(&mut [0f32; FRAMES * 2], 2);
+            let sum = job.finish().unwrap();
+            recorder.reclaim();
+            (r, sum.dropped_frames)
+        };
+        let (no_mix, d1) = with_rec(false);
+        let (mix, d2) = with_rec(true);
+        println!(
+            "  {rep}: 녹음 안 함 p50 {:.2} p99 {:.2} 평균 {:.2} | 녹음(믹스 없음) p50 {:.2} p99 {:.2} 평균 {:.2} (버림 {d1}) | 녹음(믹스 있음) p50 {:.2} p99 {:.2} 평균 {:.2} (버림 {d2})",
+            idle.0, idle.1, idle.2, no_mix.0, no_mix.1, no_mix.2, mix.0, mix.1, mix.2
+        );
+    }
+    std::fs::remove_dir_all(&dir).ok();
 }

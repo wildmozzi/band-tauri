@@ -1,0 +1,41 @@
+/* 화면이 실행 중 오류로 멈췄을 때 — 없는 경로(NotFound)와 같은 모양 */
+.page {
+  box-sizing: border-box;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 96px 20px;
+  color: var(--ui-text);
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* 앱 틀까지 멈췄을 때: 틀 없이 창 전체 */
+.full {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--ui-bg);
+}
+
+.title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+
+.text {
+  margin: 12px 0 0;
+  color: var(--ui-text-sub);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 24px;
+}
