@@ -13,6 +13,8 @@
     "withGlobalTauri": true,
     "windows": [
       {
+        "label": "main",
+        "create": false,
         "title": "Band - Real-time Music Collaboration",
         "width": 1280,
         "height": 800,
@@ -20,7 +22,8 @@
         "minHeight": 600,
         "resizable": true,
         "fullscreen": false,
-        "center": true
+        "center": true,
+        "backgroundColor": "#0e0f11"
       }
     ],
     "security": {

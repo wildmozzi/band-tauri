@@ -22,12 +22,14 @@ const UA = {
 const CHROMIUM = [UA.webview2, UA.chrome, UA.chromium, UA.headless]
 const OTHERS = [UA.safari, UA.iosChrome, UA.firefox]
 
-/** fetch의 응답(본문은 비어 있다) */
+/** fetch(HEAD)의 응답 — 본문은 읽지 않는다(P2-39 ①) */
 const response = (status: number, contentType: string) => ({
   ok: status >= 200 && status < 300,
   status,
   headers: { get: (h: string) => (h.toLowerCase() === 'content-type' ? contentType : null) },
-  arrayBuffer: async () => new ArrayBuffer(0),
+  arrayBuffer: async () => {
+    throw new Error('HEAD 응답의 본문을 읽었다')
+  },
 })
 
 /**
@@ -103,6 +105,18 @@ describe('patchPreloadHelper', () => {
       expect(base).toHaveBeenCalledTimes(1)
       // 못 받은 kit만 다시 받는다(받은 것은 기억)
       expect(fetch.mock.calls.map(([u]) => u)).toEqual(['https://band.test/assets/RoomInfoModal-a.js', 'https://band.test/assets/kit-b.js', 'https://band.test/assets/kit-b.js'])
+      // 본문은 받지 않는다(HEAD) — WebKit이 GET으로 받은 것을 모듈 받기에 다시 쓰지 않아 두 번 받았다(P2-39 ①)
+      for (const call of fetch.mock.calls) expect((call as unknown[])[1]).toMatchObject({ method: 'HEAD', credentials: 'same-origin' })
+    }
+  })
+
+  it('HEAD를 받지 않는 서버(405·501)면 물어보지 못한 채 import()한다', async () => {
+    for (const status of [405, 501]) {
+      const { preload, fetch } = runHelper(UA.safari, () => true)
+      fetch.mockImplementation(async () => response(status, 'text/plain'))
+      const base = vi.fn(async () => 'module')
+      await expect(preload(base, ['assets/Here-a.js'])).resolves.toBe('module')
+      expect(base).toHaveBeenCalledTimes(1)
     }
   })
 

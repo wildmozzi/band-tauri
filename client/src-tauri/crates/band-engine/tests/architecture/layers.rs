@@ -45,6 +45,8 @@ const ADAPTER_MAY_USE: &[&str] = &[
     // 벽시계(진단 내보내기 파일 이름 시각). 로직이 아닌 계층 0 함수(④-1에서 diag::now_ms를 옮김).
     "sys::time",
     "band_lib::commands",
+    // 창 바탕색 테마(P2-42 ⑥): 앱 안 모듈, 엔진과 무관
+    "band_lib::theme",
 ];
 
 #[test]

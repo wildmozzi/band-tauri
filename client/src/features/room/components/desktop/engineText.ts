@@ -11,14 +11,14 @@ export const PEER_STATE_LABEL: Record<PeerState, string> = {
   failed: '연결 실패',
 }
 
-export function formatMs(v: number | null | undefined, digits = 0): string {
-  if (v === null || v === undefined || !Number.isFinite(v)) return '--'
+export function formatMs(v: number | null, digits = 0): string {
+  if (v === null || !Number.isFinite(v)) return '--'
   return `${v.toFixed(digits)}ms`
 }
 
-/** 진단 한 줄: "CPU 워커 3.1% · 콜백 0.8% (p99 42µs)". 통계가 없거나 첫 창 전이면 null */
-export function formatCpu(cpu: CpuStats | null | undefined): string | null {
-  if (!cpu || !(cpu.windowMs > 0)) return null
+/** 진단 한 줄: "CPU 워커 3.1% · 콜백 0.8% (p99 42µs)". 첫 창 전이면 null */
+export function formatCpu(cpu: CpuStats): string | null {
+  if (!(cpu.windowMs > 0)) return null
   const worker = cpu.workerPct == null ? '--' : `${cpu.workerPct.toFixed(1)}%`
   const cb = cpu.callbacks > 0 ? ` (p99 ${Math.round(cpu.callbackP99Us)}µs)` : ''
   return `CPU 워커 ${worker} · 콜백 ${cpu.callbackLoadPct.toFixed(1)}%${cb}`

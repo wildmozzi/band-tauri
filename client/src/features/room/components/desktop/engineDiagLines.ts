@@ -46,7 +46,7 @@ export function engineDiagLines(stats: EngineStats, firstAudio: FirstAudioSummar
       '로컬 처리 지연 = 입력 버퍼 + 프레임 + 출력 버퍼 (네트워크 제외)',
       stats.xruns > 0,
     ),
-    stats.cpu ? lineOf(formatCpu(stats.cpu), cpuTitle(stats.cpu)) : null,
+    lineOf(formatCpu(stats.cpu), cpuTitle(stats.cpu)),
   ]
   return lines.filter((l): l is DiagLine => l !== null)
 }

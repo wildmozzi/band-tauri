@@ -7,7 +7,7 @@
  * - 곡이 바뀌면 내려받아 엔진에 싣고 준비를 알린다. 올린 사람은 자기가 만든 바이트를 그대로 싣는다.
  * - 엔진의 곡 저장소는 엔진 재시작 뒤에도 남으므로 다시 받지 않는다. 재시작 뒤에는 서버가 다시 보내는 상태를 적용한다.
  */
-import type { BackingAction, BackingConvertWarning, BackingStats, BackingStemName, EngineStats } from './engineApi'
+import type { BackingAction, BackingConvertWarning, BackingStemName, EngineStats } from './engineApi'
 import { convertFile, DECLINED, type ConvertOptions } from './backingConvert'
 import type { BackingEngine } from './backingEngine'
 import { BackingLoader } from './backingLoader'
@@ -154,7 +154,7 @@ export class BackingSession {
   /** 엔진 통계(500ms): 내 엔진이 곡 끝에 닿았으면 서버에 한 번 알린다 */
   onStats(stats: EngineStats): void {
     const server = this.view?.server
-    const backing: BackingStats | null = stats.backing ?? null
+    const backing = stats.backing
     if (!server?.transport.playing || !backing || backing.state !== 'ended' || this.endedSeq === server.seq) return
     // 새 계획을 넣기 전에 출발한 통계(옛 계획의 끝)를 거른다
     if (!followsServerPlan(backing, server, this.env.getSelfId())) return
