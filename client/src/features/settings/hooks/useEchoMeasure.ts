@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { engineCancelMeasure, engineErrorMessage, engineMeasureEchoPeer, engineSetEchoMode, type EchoReport } from '../../../native/engineApi'
+import { engineCancelMeasure, engineMeasureEchoPeer, engineSetEchoMode, type EchoReport } from '../../../native/engineApi'
+import { engineErrorText } from '../../../native/engineErrors'
 import { echoText } from '../../../native/measureFormat'
 import { measureFileName } from '../audioSettingsView'
 
@@ -36,7 +37,7 @@ export function useEchoMeasure(peerId: string, peerName: string): EchoMeasure {
       const report = await engineMeasureEchoPeer(peerId, ECHO_CLICKS, ECHO_WAIT_MS)
       setMeasured({ report, at: new Date().toISOString() })
     } catch (err) {
-      setError(engineErrorMessage(err))
+      setError(engineErrorText(err))
     } finally {
       setBusy(false)
     }
@@ -75,7 +76,7 @@ export function useEchoConsent(peerId: string, requested: boolean): EchoConsentC
     try {
       await engineSetEchoMode(peerId, true)
     } catch (err) {
-      setError(engineErrorMessage(err))
+      setError(engineErrorText(err))
     }
   }
 
@@ -83,7 +84,7 @@ export function useEchoConsent(peerId: string, requested: boolean): EchoConsentC
     try {
       await engineSetEchoMode(peerId, false)
     } catch (err) {
-      setError(engineErrorMessage(err))
+      setError(engineErrorText(err))
     }
   }
 

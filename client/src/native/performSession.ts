@@ -46,6 +46,7 @@ import {
   type StartFailure,
 } from './restartLogic'
 import { errorText } from './performErrorText'
+import { engineErrorText } from './engineErrors'
 import { isBackingSignal, performErrorFromCode, DESCRIPTOR_INVALID_MESSAGE } from './performSignals'
 import { KEY_CONFLICT_MESSAGE, KEY_CONFLICT_REPEAT_MESSAGE, DEVICE_RESET_RETRY_DELAYS_MS } from './performMessages'
 // 웹에서도 쓰는 신호 해석·문구는 첫 묶음의 가벼운 모듈(performSignals)에, 데스크톱 연주 중에만 나오는 문구는 이 묶음의
@@ -259,7 +260,7 @@ export class PerformSession {
         if (gen === this.gen) {
           // 장치 분실 재시작의 시도 실패는 오류로 보이지 않는다 — 다음 시도(기본 장치)를 하거나 전부 실패하면 안내한다 (#208 리뷰 L-4)
           if (this.deviceRecovery.active) this.deviceRecovery.startFailed(errorText(err))
-          this.handleStartFailure('engine-error', userInitiated, roomId, `오디오 엔진 시작 실패: ${errorText(err)}`)
+          this.handleStartFailure('engine-error', userInitiated, roomId, engineErrorText(err, (d) => `오디오 엔진 시작 실패: ${d}`) ?? `오디오 엔진 시작 실패: ${errorText(err)}`)
         }
         return false
       }

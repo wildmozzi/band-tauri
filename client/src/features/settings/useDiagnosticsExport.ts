@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { engineErrorMessage } from '../../native/engineApi'
+import { engineErrorText } from '../../native/engineErrors'
 import { diagStatusText, type DiagExportStatus } from '../../native/diagFormat'
 
 export const DIAG_EXPORT_TITLE = '끊김·지연 원인 분석용 자료(엔진 통계·설정·로그)를 zip으로 저장합니다'
@@ -21,7 +21,7 @@ export function useDiagnosticsExport(exportFn: () => Promise<string | null>): Di
       const path = await exportFn()
       setStatus(path ? { kind: 'saved', path } : { kind: 'cancelled' })
     } catch (err) {
-      setStatus({ kind: 'error', message: engineErrorMessage(err) })
+      setStatus({ kind: 'error', message: engineErrorText(err) ?? '' })
     }
   }
   return { kind: status.kind, busy: status.kind === 'busy', text: diagStatusText(status), run: () => void run() }

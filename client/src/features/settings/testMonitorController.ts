@@ -6,6 +6,7 @@
  */
 import { engineErrorMessage, engineStats, engineTestStart, engineTestStop, type EngineConfig } from '../../native/engineApi'
 import { TestMonitorControl } from '../../native/settingsSync'
+import { engineErrorText } from '../../native/engineErrors'
 import type { PreparedRun } from './audioSettingsHook'
 import { TestStatsStore } from './testStatsStore'
 
@@ -110,7 +111,7 @@ export class TestMonitorController {
         this.patch({ testNotice: run.notice })
       }
     } catch (err) {
-      this.patch({ testError: engineErrorMessage(err) })
+      this.patch({ testError: engineErrorText(err) })
     }
   }
 
