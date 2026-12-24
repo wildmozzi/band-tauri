@@ -300,3 +300,38 @@ test.describe('라우트 화면(커뮤니티)', () => {
     await expect(alert).toHaveCount(0)
   })
 })
+
+// #353 재리뷰 N-1: 미니 플레이어 본체(지연 묶음)를 못 받으면 그 자리에 안내가 뜬다 — 닫기는 합주실로 돌아가고, 풀린 뒤에는 미니 플레이어가 뜬다
+test.describe('미니 플레이어 본체', () => {
+  test('못 받으면 안내가 뜨고, 닫으면 방을 떠나지 않고 합주실로 돌아간다. 풀리면 다시 나갈 때 미니 플레이어가 뜬다', async ({ page, mock, consoleErrors }) => {
+    consoleErrors.allow(/Failed to load resource|Importing a module script failed|dynamically imported module|Unable to preload|^(TypeError|ModuleLoadError): (Load failed|Failed to fetch)( @ |$)/)
+    const net = await blockable(page, /\/assets\/FloatingMiniPlayer-[^/]+\.(js|css)$/)
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
+    await page.goto(`/rooms/${ROCK_ROOM.id}`)
+    const title = page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })
+    await expect(title).toBeVisible()
+    await expect(page.getByText(REMOTE_PERFORMER.nickname).first()).toBeVisible()
+    // 방에 들어가면 미리 받는다(여기서는 막혀 실패)
+    await expect.poll(() => net.blocked.length, { message: '미리 받기를 막았다' }).toBeGreaterThan(0)
+
+    await page.getByRole('navigation').getByRole('link', { name: '홈', exact: true }).click()
+    await expect(page).toHaveURL(/\/$/)
+    const alert = page.getByRole('alert').filter({ hasText: '미니 플레이어를 불러오지 못했습니다' })
+    await expect(alert).toBeVisible()
+    // 미리 받기와 그리기가 둘 다 실패했다 — 다시 시도로 안 될 수 있으니 새로고침도 준다
+    await expect(alert.getByRole('button', { name: '새로고침' })).toBeVisible()
+
+    await alert.getByRole('button', { name: '닫기' }).click()
+    await expect(page).toHaveURL(new RegExp(`/rooms/${ROCK_ROOM.id}$`))
+    await expect(title).toBeVisible()
+    await expect(alert).toHaveCount(0)
+    expect(mock.signaling.messages('join')).toHaveLength(1)
+    expect(mock.signaling.messages('leave')).toHaveLength(0)
+
+    net.on = false
+    await page.getByRole('navigation').getByRole('link', { name: '홈', exact: true }).click()
+    await expect(page.getByRole('region', { name: '미니 플레이어' })).toBeVisible()
+    await expect(alert).toHaveCount(0)
+    expect(mock.signaling.messages('leave')).toHaveLength(0)
+  })
+})

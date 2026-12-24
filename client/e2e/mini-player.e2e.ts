@@ -666,6 +666,9 @@ test.describe('미니 플레이어: 방 이름', () => {
     await navLink(page, '합주실').click()
     await expect(mini(page).getByText(ROCK_ROOM.title, { exact: true })).toBeVisible()
     await expect.poll(() => mock.supabase.realtimeSubscriptions('rooms')).toBeGreaterThan(0)
+    // 목록의 첫 조회가 끝난 뒤에 바꾼다 — 첫 조회 중에 온 변경은 그 조회에 묻혀 다시 읽지 않는다(react-query는 진행 중인 첫 조회를
+    // 다시 시작하지 않는다). 그러면 아래 양성 대조가 시점에 따라 실패한다(#353 재리뷰 N-3, webkit)
+    await expect(roomCard(page, POP_ROOM.title)).toBeVisible()
     // 어느 방이 바뀌든(서버가 입·퇴장마다 고친다) 방 상세를 다시 읽지 않는다
     const reads: string[] = []
     page.on('request', r => { if (r.url().includes('/rpc/get_room')) reads.push(r.url()) })

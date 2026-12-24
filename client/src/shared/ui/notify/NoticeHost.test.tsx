@@ -106,6 +106,22 @@ describe('알림 줄', () => {
     expect(noticeMessages()).toHaveLength(MAX_NOTICES)
   })
 
+  it('넘쳐도 실패 알림은 안내에 밀려나지 않는다 — 안내부터 내리고, 모두 실패면 오래된 실패부터 (#353 재리뷰 L-a)', () => {
+    render(<NoticeHost />)
+    act(() => {
+      showNotice('저장 실패', 'bad')
+      for (const m of ['b', 'c', 'd', 'e']) showNotice(m)
+    })
+    expect(noticeMessages()).toEqual(['저장 실패', 'd', 'e'])
+    act(() => {
+      showNotice('업로드 실패', 'bad')
+      showNotice('전송 실패', 'bad')
+    })
+    expect(noticeMessages()).toEqual(['저장 실패', '업로드 실패', '전송 실패'])
+    act(() => showNotice('f'))
+    expect(noticeMessages()).toEqual(['업로드 실패', '전송 실패', 'f'])
+  })
+
   it('그릴 곳이 없으면 쌓아 두지 않는다 — 나중에 붙은 자리에 지난 알림이 뜨지 않는다', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     showNotice('아무도 못 봄', 'bad')

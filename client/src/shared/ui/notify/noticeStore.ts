@@ -88,8 +88,13 @@ export function showNotice(message: string, tone: NoticeTone = 'info'): void {
     console.warn('[notice] 그릴 곳이 없어 알림을 버림:', message)
     return
   }
-  const rest = state.notices.filter(n => n.message !== message)
-  const notices = [...rest, { id: nextId++, message, tone }].slice(-MAX_NOTICES)
+  const notices = [...state.notices.filter(n => n.message !== message), { id: nextId++, message, tone }]
+  // 넘치면 오래된 것부터 내리되, 닫을 때까지 남아야 하는 실패 알림(bad)은 뒤로 미룬다 — 안내 몇 개에 밀려 읽기 전에 사라지지 않게(#353 재리뷰 L-a).
+  // 방금 띄운 것은 내리지 않는다. 남은 것이 모두 실패 알림이면 그중 오래된 것부터
+  while (notices.length > MAX_NOTICES) {
+    const calm = notices.findIndex((n, i) => n.tone !== 'bad' && i < notices.length - 1)
+    notices.splice(calm >= 0 ? calm : 0, 1)
+  }
   set({ ...state, notices })
 }
 

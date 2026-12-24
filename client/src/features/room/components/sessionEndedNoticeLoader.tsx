@@ -5,21 +5,22 @@
 import type { ReactNode } from 'react'
 import { preloadableModule, preloadErrorText, type PreloadErrorContext } from '../../../shared/lib/preloadable'
 import { LoadFailedNotice } from '../../../shared/ui/kit/core'
+import { reloadApp } from '../../../native/reloadApp'
 import { useSessionEndedNotice } from '../state/roomHooks'
 import styles from './floatingLoadFailed.module.css'
 
 const sessionEndedNotice = preloadableModule(() => import('./SessionEndedNotice'))
 
-function LoadFailed({ kind, retry }: { kind: PreloadErrorContext['kind']; retry: () => void }) {
+function LoadFailed({ kind, retry, repeated }: Pick<PreloadErrorContext, 'kind' | 'retry' | 'repeated'>) {
   const { dismiss } = useSessionEndedNotice()
   return (
-    <LoadFailedNotice className={styles.floating} onRetry={retry} onClose={dismiss}>
+    <LoadFailedNotice className={styles.floating} onRetry={retry} onReload={repeated ? reloadApp : undefined} onClose={dismiss}>
       {preloadErrorText(kind, '합주실에서 나온 이유를 알리는 안내를 불러오지 못했습니다.')}
     </LoadFailedNotice>
   )
 }
 
-const renderFailed = ({ kind, retry }: PreloadErrorContext): ReactNode => <LoadFailed kind={kind} retry={retry} />
+const renderFailed = ({ kind, retry, repeated }: PreloadErrorContext): ReactNode => <LoadFailed kind={kind} retry={retry} repeated={repeated} />
 
 const LazySessionEndedNotice = sessionEndedNotice.component('SessionEndedNotice', { renderError: renderFailed })
 

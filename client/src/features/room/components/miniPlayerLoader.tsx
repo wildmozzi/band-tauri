@@ -3,23 +3,33 @@
  * 본체는 지연 묶음에 둔다(e2e/bundle-budget). 방에 들어가면 미리 받아 두어 나가는 순간 바로 뜬다. 받지 못하면 그 자리에 안내(다시 시도)를 보인다
  */
 import { useEffect, type ReactNode } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { preloadableModule, preloadErrorText, type PreloadErrorContext } from '../../../shared/lib/preloadable'
 import { LoadFailedNotice } from '../../../shared/ui/kit/core'
+import { reloadApp } from '../../../native/reloadApp'
 import { useMiniPlayer, useRoomConnection } from '../state/roomHooks'
 import styles from './floatingLoadFailed.module.css'
 
 const miniPlayer = preloadableModule(() => import('./FloatingMiniPlayer'))
 
-function LoadFailed({ kind, retry }: { kind: PreloadErrorContext['kind']; retry: () => void }) {
+function LoadFailed({ kind, retry, repeated }: Pick<PreloadErrorContext, 'kind' | 'retry' | 'repeated'>) {
+  const navigate = useNavigate()
   const { returnToRoom } = useMiniPlayer()
+  // 닫기 = 합주실로 돌아가기(미니 플레이어의 돌아가기와 같다). returnToRoom은 방 id만 돌려주고, 숨기는 것은 합주실 화면이 뜰 때 한다
+  const close = () => {
+    const roomId = returnToRoom()
+    if (!roomId) return
+    const path = `/rooms/${roomId}`
+    if (window.location.pathname !== path) navigate(path)
+  }
   return (
-    <LoadFailedNotice className={styles.floating} onRetry={retry} onClose={returnToRoom}>
+    <LoadFailedNotice className={styles.floating} onRetry={retry} onReload={repeated ? reloadApp : undefined} onClose={close}>
       {preloadErrorText(kind, '미니 플레이어를 불러오지 못했습니다. 닫으면 합주실로 돌아갑니다.')}
     </LoadFailedNotice>
   )
 }
 
-const renderFailed = ({ kind, retry }: PreloadErrorContext): ReactNode => <LoadFailed kind={kind} retry={retry} />
+const renderFailed = ({ kind, retry, repeated }: PreloadErrorContext): ReactNode => <LoadFailed kind={kind} retry={retry} repeated={repeated} />
 
 const LazyMiniPlayer = miniPlayer.component('FloatingMiniPlayer', { renderError: renderFailed })
 

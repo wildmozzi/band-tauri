@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type FocusEvent, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type FocusEvent } from 'react'
 import { IconButton, Notice, UiButton } from '../kit/core'
 import { ANCHORED_MAX, answerConfirm, closeCopyText, dismissNotice, getNoticeState, NOTICE_MS, registerNoticeHost, showNotice, subscribeNotices, type ConfirmRequest, type NoticeItem, type NoticeState } from './noticeStore'
 import type { NoticeDialogsProps } from './NoticeDialogs'
@@ -8,6 +8,8 @@ import styles from './NoticeHost.module.css'
 const ANCHOR_INSET_PX = 8
 
 /** 확인·복사 창(kit Dialog)은 처음 필요할 때 받는다 — 첫 화면 JS에 Dialog를 싣지 않는다(e2e/bundle-budget). 성공한 받기만 기억한다 */
+/** 창 묶음이 이만큼 안에 오지 않으면 그 요청은 대신 창으로 묻는다 */
+const DIALOGS_SLOW_MS = 3000
 let dialogsModule: Promise<ComponentType<NoticeDialogsProps>> | null = null
 function loadDialogs(): Promise<ComponentType<NoticeDialogsProps>> {
   dialogsModule ??= import('./NoticeDialogs').then(
@@ -53,31 +55,34 @@ function FallbackConfirm({ request }: { request: ConfirmRequest }) {
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
     cancelRef.current?.focus({ preventScroll: true })
-    // Esc는 포커스가 어디 있든 취소(바깥을 눌러 포커스를 잃었어도)
-    const onEsc = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      answerConfirm(false)
+    // Esc·Tab은 이 창이 먼저(window capture) 받고 더 보내지 않는다 — 아래에 이미 열린 kit 대화상자(useModalFocus)가
+    // 키를 가져가 포커스를 데려가거나 Esc로 같이 닫히지 않게(#353 재리뷰 N-2). Esc는 포커스가 어디 있든 취소
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        answerConfirm(false)
+        return
+      }
+      if (e.key !== 'Tab' || !panelRef.current) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      const buttons = Array.from(panelRef.current.querySelectorAll('button'))
+      const at = buttons.indexOf(document.activeElement as HTMLButtonElement)
+      const next = at < 0 ? (e.shiftKey ? buttons.length - 1 : 0) : (at + (e.shiftKey ? buttons.length - 1 : 1)) % buttons.length
+      buttons[next]?.focus()
     }
-    document.addEventListener('keydown', onEsc)
+    window.addEventListener('keydown', onKey, true)
     return () => {
-      document.removeEventListener('keydown', onEsc)
+      window.removeEventListener('keydown', onKey, true)
       if (previous?.isConnected) previous.focus({ preventScroll: true })
     }
   }, [])
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Tab') {
-      const buttons = panelRef.current!.querySelectorAll('button')
-      const at = Array.prototype.indexOf.call(buttons, document.activeElement)
-      e.preventDefault()
-      buttons[(at + (e.shiftKey ? buttons.length - 1 : 1)) % buttons.length].focus()
-    }
-  }
 
   return (
     <div className={styles.fallback}>
       <div className={styles.backdrop} onClick={cancel} />
-      <div ref={panelRef} className={styles.fallbackPanel} role="alertdialog" aria-modal="true" aria-label={request.title} tabIndex={-1} onKeyDown={onKeyDown}>
+      <div ref={panelRef} className={styles.fallbackPanel} role="alertdialog" aria-modal="true" aria-label={request.title} tabIndex={-1}>
         <Notice
           tone={request.danger ? 'warn' : 'info'}
           className={styles.fallbackNotice}
@@ -144,6 +149,7 @@ export function NoticeHost() {
   /** 포커스가 알림 안에 있다(그리는 중 멈춤을 푸는 것과 따로 — 마지막 알림이 닫혀도 돌려보낼 수 있게) */
   const focusInside = useRef(false)
   const requestId = state.confirm?.id ?? state.copy?.id ?? null
+  const fallbackConfirm = state.confirm && failedFor === state.confirm.id ? state.confirm : null
   const anchorStyle = useAnchorStyle(state.anchor)
   const visible = state.anchor ? state.notices.slice(-ANCHORED_MAX) : state.notices
 
@@ -163,24 +169,32 @@ export function NoticeHost() {
   useEffect(() => {
     if (requestId == null || Dialogs) return
     let live = true
+    // 받기가 실패하거나 DIALOGS_SLOW_MS 안에 끝나지 않으면(멈춘 연결) 이 요청은 첫 화면 부품으로 대신한다 — 묻는 쪽이 끝없이 기다리지 않게(#353 재리뷰 L-b).
+    // 늦게라도 받으면 다음 요청부터 창을 쓴다(지금 요청은 대신 창 그대로 — 묻는 도중에 바뀌지 않게)
+    const fallBack = () => {
+      if (!live) return
+      live = false
+      clearTimeout(slow)
+      // 복사 창 대신: 글을 실패 알림으로 보여 준다(닫을 때까지 남고 고를 수 있다). 확인은 아래 대신 창으로 묻는다
+      const { copy } = getNoticeState()
+      if (copy && copy.id === requestId) {
+        closeCopyText()
+        showNotice(`${copy.label}를 직접 복사하세요: ${copy.text}`, 'bad')
+        return
+      }
+      setFailedFor(requestId)
+    }
+    const slow = setTimeout(fallBack, DIALOGS_SLOW_MS)
     loadDialogs().then(
       C => {
-        if (live) setDialogs(() => C)
+        clearTimeout(slow)
+        setDialogs(() => C)
       },
-      () => {
-        if (!live) return
-        // 복사 창 대신: 글을 실패 알림으로 보여 준다(닫을 때까지 남고 고를 수 있다). 확인은 아래 대신 창으로 묻는다
-        const { copy } = getNoticeState()
-        if (copy && copy.id === requestId) {
-          closeCopyText()
-          showNotice(`${copy.label}를 직접 복사하세요: ${copy.text}`, 'bad')
-          return
-        }
-        setFailedFor(requestId)
-      },
+      fallBack,
     )
     return () => {
       live = false
+      clearTimeout(slow)
     }
   }, [requestId, Dialogs])
 
@@ -244,11 +258,8 @@ export function NoticeHost() {
           ))}
         </div>
       </div>
-      {Dialogs ? (
-        <Dialogs confirm={state.confirm} copy={state.copy} />
-      ) : (
-        state.confirm && failedFor === state.confirm.id && <FallbackConfirm key={state.confirm.id} request={state.confirm} />
-      )}
+      {fallbackConfirm && <FallbackConfirm key={fallbackConfirm.id} request={fallbackConfirm} />}
+      {Dialogs && <Dialogs confirm={fallbackConfirm ? null : state.confirm} copy={state.copy} />}
     </>
   )
 }
