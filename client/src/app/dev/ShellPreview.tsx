@@ -42,6 +42,8 @@ const FAILS = ['info', 'none'] as const
 const CHANGES = ['none', 'upgrade', 'extend', 'downgrade', 'scheduled'] as const
 const PAYMENT_SCREENS = ['pricing', 'payment', 'payment-success', 'payment-fail'] as const
 const THEMES = ['dark', 'light'] as const
+/** ?app=desktop — 데스크톱 앱 안의 머리글 */
+const APPS = ['desktop'] as const
 /** 이 미리보기가 읽는 주소 이름 전부 — 여기 없는 이름이 오면 콘솔 오류(usePreviewQuery) */
 const QUERY_KEYS = ['screen', 'user', 'list', 'dialog', 'audio', 'update', 'echo', 'create', 'auth', 'tab', 'plan', 'busy', 'change', 'security', 'post', 'stems', 'history', 'score', 'rec', 'pay', 'result', 'fail', 'theme', 'app'] as const
 const ACCOUNT = { email: 'doyun@example.com', photoUrl: null }
@@ -115,7 +117,7 @@ export interface ShellPreviewProps {
  * 머리글의 로그아웃·오디오 설정은 아무 일도 하지 않고, 테마 고르기는 고른 표시만 바꾼다(처음은 시스템 설정). 창 폭을 900px 아래로 줄이면 좁은 머리글(메뉴 버튼)이 된다.
  */
 export function ShellPreview({ planBadge, home, homeMember, paymentPreview: PaymentPreview }: ShellPreviewProps) {
-  const { params, pick } = usePreviewQuery(QUERY_KEYS)
+  const { pick, pickOptional } = usePreviewQuery(QUERY_KEYS)
   const screen = pick(SCREENS, 'screen')
   const user = pick(USERS, 'user')
   const signedIn = user !== 'guest'
@@ -133,7 +135,7 @@ export function ShellPreview({ planBadge, home, homeMember, paymentPreview: Paym
       <AppFrame
         nested
         header={
-          <SiteHeader account={signedIn ? ACCOUNT : null} plan={planBadge} compact={compact} nativeApp={params.get('app') === 'desktop'} theme={{ preference: themeChoice, onChange: setThemeChoice }} onOpenAudioSettings={nothing} onSignOut={nothing} />
+          <SiteHeader account={signedIn ? ACCOUNT : null} plan={planBadge} compact={compact} nativeApp={pickOptional(APPS, 'app') !== null} theme={{ preference: themeChoice, onChange: setThemeChoice }} onOpenAudioSettings={nothing} onSignOut={nothing} />
         }
       >
         <Suspense fallback={null}>

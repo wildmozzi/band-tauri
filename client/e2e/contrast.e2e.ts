@@ -108,25 +108,21 @@ const KNOWN_FAILURES: { match: RegExp; why: string }[] = []
 /**
  * 페이지가 띄운 요청을 센다. networkidle은 "요청 없이 500 ms"를 기다려 화면 하나마다 0.5 s 넘게 버렸다(P2-42 ①) —
  * 대신 브라우저가 알려 주는 요청 시작·끝 사건으로 "남은 요청 0"을 본다.
- * 지금 문서의 요청만 센다: 앞 화면에서 시작해 이동으로 버려진 요청(미리 받기 modulepreload 등)은 chromium이 끝났다고 알리지 않는다
+ * 지금 문서의 요청만 센다: 앞 화면에서 시작해 이동으로 버려진 요청(미리 받기 modulepreload 등)은 chromium이 끝났다고 알리지 않는다.
+ * 문서는 주 프레임의 문서 요청이 시작될 때 바뀐 것으로 본다(framenavigated는 같은 문서 안 pushState에도 와서 쓰지 않는다)
  */
 function trackRequests(page: Page) {
-  const pending = new Map<Request, number>()
-  let documents = 0
-  const current = () => [...pending].filter(([, doc]) => doc === documents).map(([request]) => request.url())
+  const pending = new Set<Request>()
   const state = {
     started: 0,
     get inflight() {
-      return current().length
+      return pending.size
     },
-    pendingUrls: current,
+    pendingUrls: () => [...pending].map((request) => request.url()),
   }
-  page.on('framenavigated', (frame) => {
-    if (frame === page.mainFrame()) documents += 1
-  })
   page.on('request', (request) => {
-    // 문서 요청 자체는 이동이 확정되기 전에 시작한다 — 새 문서의 것으로 센다
-    pending.set(request, documents + (request.isNavigationRequest() && request.frame() === page.mainFrame() ? 1 : 0))
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) pending.clear() // 새 문서: 옛 문서의 요청은 버린다
+    pending.add(request)
     state.started += 1
   })
   const done = (request: Request) => void pending.delete(request)
@@ -136,10 +132,16 @@ function trackRequests(page: Page) {
 }
 type Requests = ReturnType<typeof trackRequests>
 
+/** 화면(DOM)이 이만큼 바뀌지 않으면 다 그렸다고 본다. 요청 없이 타이머로 조금 늦게 그리는 것(알림·처리 중 표시)을 기다린다 */
+const DOM_QUIET_MS = 100
+/** 그래도 계속 바뀌면 실패한다(끝없이 바뀌는 화면은 미리보기에서 멈춰 둔다) */
+const DOM_QUIET_LIMIT_MS = 3_000
+
 /**
- * 그릴 것이 다 왔을 때까지 기다린다: 남은 요청이 0이고, 글꼴이 다 읽혔고, 두 프레임을 그리는 동안 새 요청이 없다.
- * 지연 청크가 다음 지연 청크를 부르는 사슬(미리보기 → 화면 → 대화상자)은 앞 청크가 실행돼 그려질 때 다음 요청이 시작되므로
- * 새 요청이 보이면 처음부터 다시 본다. 시간을 정해 두고 기다리지 않는다
+ * 그릴 것이 다 왔을 때까지 기다린다: 남은 요청이 0, 글꼴이 다 읽힘, 그 뒤 DOM이 DOM_QUIET_MS 동안 바뀌지 않음, 그동안 새 요청 없음.
+ * - 지연 청크 사슬(미리보기 → 화면 → 대화상자)은 앞 청크가 실행돼 그려질 때 다음 요청이 시작되므로, 새 요청이 보이면 처음부터 다시 본다
+ * - 타이머로 늦게 그리는 상태(#344 리뷰 M1): DOM 변화가 멈출 때까지 기다리므로 DOM_QUIET_MS 안의 타이머는 잡힌다.
+ *   그보다 늦게(예: 몇 초 뒤) 바뀌는 상태는 기다리지 않는다 — 그런 상태는 미리보기 주소로 고정해 둔다
  */
 async function settle(page: Page, requests: Requests) {
   await page.mouse.move(0, 0)
@@ -148,10 +150,32 @@ async function settle(page: Page, requests: Requests) {
       throw new Error(`${error.message}\n끝나지 않은 요청: ${requests.pendingUrls().join(', ')}`)
     })
     const started = requests.started
-    await page.evaluate(async () => {
-      await document.fonts.ready
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    })
+    const quiet = await page.evaluate(
+      async ({ quietMs, limitMs }) => {
+        await document.fonts.ready
+        return new Promise<string | null>((resolve) => {
+          let last = ''
+          let timer = setTimeout(() => finish(null), quietMs)
+          const giveUp = setTimeout(() => finish(`${limitMs} ms 동안 계속 바뀜: ${last}`), limitMs)
+          const observer = new MutationObserver((records) => {
+            const target = records[records.length - 1].target
+            const el = target instanceof Element ? target : target.parentElement
+            last = el ? `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''} ${(el.textContent ?? '').trim().slice(0, 30)}` : '?'
+            clearTimeout(timer)
+            timer = setTimeout(() => finish(null), quietMs)
+          })
+          function finish(result: string | null) {
+            observer.disconnect()
+            clearTimeout(timer)
+            clearTimeout(giveUp)
+            resolve(result)
+          }
+          observer.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })
+        })
+      },
+      { quietMs: DOM_QUIET_MS, limitMs: DOM_QUIET_LIMIT_MS },
+    )
+    if (quiet) throw new Error(`화면이 멈추지 않음 — ${quiet}`)
     if (requests.started === started && requests.inflight === 0) break
   }
   // 열리는 움직임(대화상자·알림)이 끝난 뒤의 색을 잰다. 끝없이 도는 것(찾는 중 고리, 깜박이는 REC 점)은 멈추고 제 색으로 잰다
