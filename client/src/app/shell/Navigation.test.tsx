@@ -63,13 +63,21 @@ const show = (hidden = false) =>
   )
 const settingsDialog = () => screen.queryByRole('dialog', { name: '오디오 설정' })
 
+// jsdom에는 scrollIntoView가 없다. 지연 측정 열기는 창이 생긴 다음 프레임에 스크롤하므로, 시험마다 가짜를 둔다 —
+// 없으면 창이 보인 뒤 한 프레임이 더 돌았는지에 따라 "scrollIntoView is not a function"이 처리 안 된 오류로 떴다(흔들림)
+const scrollIntoView = vi.fn()
 beforeEach(() => {
+  scrollIntoView.mockReset()
+  Element.prototype.scrollIntoView = scrollIntoView
   room.undownloaded = 0
   auth.user = null
   auth.signOut.mockClear()
   auth.preload.mockClear()
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  delete (Element.prototype as Partial<Element>).scrollIntoView
+})
 
 describe('Navigation', () => {
   it('로그인 화면을 미리 받게 한다(로그인 전일 때만 받는 것은 그 훅이 정한다)', () => {
@@ -157,8 +165,6 @@ describe('Navigation', () => {
 describe('Navigation: 합주실이 보내는 이벤트', () => {
   it('지연 측정 열기는 창을 열고 지연 측정 절로 스크롤한다', async () => {
     expect(LATENCY_MEASURE_SECTION_ID).toBe('latency-measure')
-    const scrollIntoView = vi.fn()
-    Element.prototype.scrollIntoView = scrollIntoView
     show()
     act(() => void window.dispatchEvent(new Event(OPEN_LATENCY_MEASURE_EVENT)))
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' }))
@@ -166,12 +172,23 @@ describe('Navigation: 합주실이 보내는 이벤트', () => {
   })
 
   it('오디오 설정 열기는 창만 열고 스크롤하지 않는다', async () => {
-    const scrollIntoView = vi.fn()
-    Element.prototype.scrollIntoView = scrollIntoView
     show()
     act(() => void window.dispatchEvent(new Event(OPEN_AUDIO_SETTINGS_EVENT)))
     expect(await screen.findByRole('dialog', { name: '오디오 설정' })).toBeTruthy()
     await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it('창이 생기기 전에 화면에서 내려가면 기다리던 스크롤도 멈춘다', async () => {
+    const { unmount } = show()
+    act(() => void window.dispatchEvent(new Event(OPEN_LATENCY_MEASURE_EVENT)))
+    unmount()
+    // 내려간 뒤에 그 절이 생겨도(다른 화면의 같은 id) 스크롤하지 않는다
+    const section = document.createElement('section')
+    section.id = LATENCY_MEASURE_SECTION_ID
+    document.body.append(section)
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => requestAnimationFrame(resolve))
+    section.remove()
     expect(scrollIntoView).not.toHaveBeenCalled()
   })
 

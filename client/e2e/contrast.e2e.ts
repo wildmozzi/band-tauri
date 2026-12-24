@@ -4,7 +4,7 @@
  * 기준 이미지는 "지난번과 같은가"만 본다 — 바탕과 같은 색의 아이콘은 여기서 걸린다.
  * 눌러야 나오는 상태(hover·focus)는 보지 않는다. 토큰 값끼리의 대비는 shared/ui/tokens.test.ts.
  */
-import type { Page } from '@playwright/test'
+import type { Page, Request } from '@playwright/test'
 import { describeFindings, measureContrast } from './contrast'
 import { expect, test } from './test'
 
@@ -105,10 +105,79 @@ const UNKNOWN_ALLOWED: RegExp[] = []
 /** 알고도 남겨 둔 대비 미달 — 이유를 적는다. 여기 없는 미달은 실패 */
 const KNOWN_FAILURES: { match: RegExp; why: string }[] = []
 
-async function settle(page: Page) {
+/**
+ * 페이지가 띄운 요청을 센다. networkidle은 "요청 없이 500 ms"를 기다려 화면 하나마다 0.5 s 넘게 버렸다(P2-42 ①) —
+ * 대신 브라우저가 알려 주는 요청 시작·끝 사건으로 "남은 요청 0"을 본다.
+ * 지금 문서의 요청만 센다: 앞 화면에서 시작해 이동으로 버려진 요청(미리 받기 modulepreload 등)은 chromium이 끝났다고 알리지 않는다.
+ * 문서는 주 프레임의 문서 요청이 시작될 때 바뀐 것으로 본다(framenavigated는 같은 문서 안 pushState에도 와서 쓰지 않는다)
+ */
+function trackRequests(page: Page) {
+  const pending = new Set<Request>()
+  const state = {
+    started: 0,
+    get inflight() {
+      return pending.size
+    },
+    pendingUrls: () => [...pending].map((request) => request.url()),
+  }
+  page.on('request', (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) pending.clear() // 새 문서: 옛 문서의 요청은 버린다
+    pending.add(request)
+    state.started += 1
+  })
+  const done = (request: Request) => void pending.delete(request)
+  page.on('requestfinished', done)
+  page.on('requestfailed', done)
+  return state
+}
+type Requests = ReturnType<typeof trackRequests>
+
+/** 화면(DOM)이 이만큼 바뀌지 않으면 다 그렸다고 본다. 요청 없이 타이머로 조금 늦게 그리는 것(알림·처리 중 표시)을 기다린다 */
+const DOM_QUIET_MS = 100
+/** 그래도 계속 바뀌면 실패한다(끝없이 바뀌는 화면은 미리보기에서 멈춰 둔다) */
+const DOM_QUIET_LIMIT_MS = 3_000
+
+/**
+ * 그릴 것이 다 왔을 때까지 기다린다: 남은 요청이 0, 글꼴이 다 읽힘, 그 뒤 DOM이 DOM_QUIET_MS 동안 바뀌지 않음, 그동안 새 요청 없음.
+ * - 지연 청크 사슬(미리보기 → 화면 → 대화상자)은 앞 청크가 실행돼 그려질 때 다음 요청이 시작되므로, 새 요청이 보이면 처음부터 다시 본다
+ * - 타이머로 늦게 그리는 상태(#344 리뷰 M1): DOM 변화가 멈출 때까지 기다리므로 DOM_QUIET_MS 안의 타이머는 잡힌다.
+ *   그보다 늦게(예: 몇 초 뒤) 바뀌는 상태는 기다리지 않는다 — 그런 상태는 미리보기 주소로 고정해 둔다
+ */
+async function settle(page: Page, requests: Requests) {
   await page.mouse.move(0, 0)
-  await page.evaluate(() => document.fonts.ready)
-  await page.waitForLoadState('networkidle')
+  for (;;) {
+    await expect.poll(() => requests.inflight, { message: '끝나지 않은 요청', intervals: [5, 10, 20] }).toBe(0).catch((error: Error) => {
+      throw new Error(`${error.message}\n끝나지 않은 요청: ${requests.pendingUrls().join(', ')}`)
+    })
+    const started = requests.started
+    const quiet = await page.evaluate(
+      async ({ quietMs, limitMs }) => {
+        await document.fonts.ready
+        return new Promise<string | null>((resolve) => {
+          let last = ''
+          let timer = setTimeout(() => finish(null), quietMs)
+          const giveUp = setTimeout(() => finish(`${limitMs} ms 동안 계속 바뀜: ${last}`), limitMs)
+          const observer = new MutationObserver((records) => {
+            const target = records[records.length - 1].target
+            const el = target instanceof Element ? target : target.parentElement
+            last = el ? `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''} ${(el.textContent ?? '').trim().slice(0, 30)}` : '?'
+            clearTimeout(timer)
+            timer = setTimeout(() => finish(null), quietMs)
+          })
+          function finish(result: string | null) {
+            observer.disconnect()
+            clearTimeout(timer)
+            clearTimeout(giveUp)
+            resolve(result)
+          }
+          observer.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })
+        })
+      },
+      { quietMs: DOM_QUIET_MS, limitMs: DOM_QUIET_LIMIT_MS },
+    )
+    if (quiet) throw new Error(`화면이 멈추지 않음 — ${quiet}`)
+    if (requests.started === started && requests.inflight === 0) break
+  }
   // 열리는 움직임(대화상자·알림)이 끝난 뒤의 색을 잰다. 끝없이 도는 것(찾는 중 고리, 깜박이는 REC 점)은 멈추고 제 색으로 잰다
   await page.evaluate(async () => {
     const endless = (a: Animation) => a.effect?.getComputedTiming().iterations === Infinity
@@ -118,10 +187,10 @@ async function settle(page: Page) {
 }
 
 /** 화면 하나를 재고, 미달·알 수 없는 것을 "주소: 내용"으로 모은다 */
-async function audit(page: Page, url: string, scope: string, problems: string[], totals: { checked: number; disabled: number }) {
+async function audit(page: Page, requests: Requests, url: string, scope: string, problems: string[], totals: { checked: number; disabled: number }) {
   await page.goto(url)
   await expect(page.getByTestId(scope)).toBeVisible()
-  await settle(page)
+  await settle(page, requests)
   const report = await measureContrast(page.getByTestId(scope))
   totals.checked += report.checked.text + report.checked.icon + report.checked.fill
   totals.disabled += report.disabled
@@ -136,9 +205,10 @@ function auditAll(name: string, urls: (theme: Theme) => string[], scope: string,
     test(`${name} (${theme})`, async ({ page }, testInfo) => {
       test.slow()
       await page.setViewportSize(viewport)
+      const requests = trackRequests(page)
       const problems: string[] = []
       const totals = { checked: 0, disabled: 0 }
-      for (const url of urls(theme)) await audit(page, url, scope, problems, totals)
+      for (const url of urls(theme)) await audit(page, requests, url, scope, problems, totals)
       testInfo.annotations.push({ type: 'contrast', description: `${totals.checked}개를 쟀고 꺼진 것 ${totals.disabled}개는 뺐다` })
       expect(problems, '색 대비 미달(WCAG AA)').toEqual([])
     })
@@ -154,12 +224,13 @@ auditAll('합주실 /dev/room — 휴대폰', (theme) => ROOM.map((q) => `/dev/r
 
 for (const theme of THEMES) {
   test(`부품 /dev/ui (${theme})`, async ({ page }) => {
+    const requests = trackRequests(page)
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto('/dev/ui')
     await page.getByRole('tab', { name: theme === 'dark' ? '다크' : '라이트' }).click()
     await expect(page.getByTestId('ui-preview')).toHaveAttribute('data-theme', theme)
     await page.getByRole('button', { name: '참여 요청 1' }).click() // 팝업은 열린 모습으로
-    await settle(page)
+    await settle(page, requests)
     const report = await measureContrast(page.getByTestId('ui-preview'))
     expect(report.checked.text).toBeGreaterThan(50)
     expect(report.checked.icon).toBeGreaterThan(10)
@@ -167,6 +238,29 @@ for (const theme of THEMES) {
     expect([...describeFindings(report.failures), ...report.unknown.map((what) => `바탕을 알 수 없음 — ${what}`)], '색 대비 미달(WCAG AA)').toEqual([])
   })
 }
+
+/**
+ * 실제 화면의 라이트 모드(P2-42 ②): 나머지 e2e는 다크로 고정되고 미리보기는 안쪽 상자에만 테마를 입히므로,
+ * 시스템 설정을 라이트로 두고 실제 경로 몇 개를 그대로 잰다(사이트 머리글·바닥글 포함). 데이터는 가짜 백엔드(e2e/mocks)의 기본값
+ */
+const LIGHT_ROUTES = ['/', '/rooms', '/community', '/pricing', '/auth', '/settings/audio']
+
+test('실제 화면 라이트 모드: 홈·합주실 목록·커뮤니티·요금제·로그인·오디오 설정', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  const requests = trackRequests(page)
+  const problems: string[] = []
+  for (const path of LIGHT_ROUTES) {
+    await page.goto(path)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    await expect(page.getByTestId('app-header')).toBeVisible()
+    await expect(page.locator('main')).toBeVisible()
+    await settle(page, requests)
+    const report = await measureContrast(page.locator('body'))
+    expect(report.checked.text, `${path}: 잰 글자가 있어야 한다`).toBeGreaterThan(10)
+    problems.push(...describeFindings(report.failures).map((line) => `${path}: ${line}`), ...report.unknown.map((what) => `${path}: 바탕을 알 수 없음 — ${what}`))
+  }
+  expect(problems, '색 대비 미달(WCAG AA)').toEqual([])
+})
 
 const FIXTURE = [
   '<div style="background:#ffffff;color:#767676">통과 4.54</div>',

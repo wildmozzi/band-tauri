@@ -533,7 +533,7 @@ describe('좁은 머리글: 메뉴 버튼', () => {
   })
 })
 
-it('머리글 높이를 --ui-nav-height로 알리고, 높이가 바뀌면 다시 알린다', () => {
+it('머리글 높이를 --ui-nav-height로 알리고, 높이가 바뀌면 다음 프레임에 다시 알린다(관찰 콜백 안에서 화면을 바꾸지 않는다, P2-36 ①)', async () => {
   const observed: Array<{ el: Element; run: () => void }> = []
   vi.stubGlobal(
     'ResizeObserver',
@@ -550,6 +550,8 @@ it('머리글 높이를 --ui-nav-height로 알리고, 높이가 바뀌면 다시
   expect(document.documentElement.style.getPropertyValue('--ui-nav-height')).toBe('52px')
   height.mockReturnValue(60)
   observed.find((o) => o.el === screen.getByRole('banner'))!.run()
+  expect(document.documentElement.style.getPropertyValue('--ui-nav-height')).toBe('52px')
+  await new Promise((resolve) => requestAnimationFrame(resolve))
   expect(document.documentElement.style.getPropertyValue('--ui-nav-height')).toBe('60px')
   height.mockRestore()
   vi.unstubAllGlobals()

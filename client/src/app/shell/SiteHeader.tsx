@@ -37,9 +37,20 @@ function useReportHeight(ref: { readonly current: HTMLElement | null }) {
     const apply = () => document.documentElement.style.setProperty('--ui-nav-height', `${el.offsetHeight}px`)
     apply()
     if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(apply)
+    // 관찰 콜백 안에서는 적지 않고 다음 프레임에 적는다(useRowScroll과 같은 이유): 이 값이 웹 관람 화면의 높이를 바꾸면 문서의
+    // 세로 스크롤 막대가 생기거나 사라져 머리글 폭이 바뀌고, 좁은 폭에서는 버튼 줄바꿈이 달라져 머리글 높이가 같은 프레임에 다시 바뀐다.
+    // 관찰하는 것 중 가장 얕은 머리글이 콜백 뒤에 다시 바뀌면 WebKit이 "ResizeObserver loop completed with undelivered
+    // notifications" 오류를 낸다(mobile-layout 웹 방장 시험이 develop에서 50번 중 6번 실패, P2-36 ①)
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(apply)
+    })
     observer.observe(el)
-    return () => observer.disconnect()
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
   }, [ref])
 }
 
