@@ -176,13 +176,16 @@ export function createConnection(limits: WsLimits, verifyToken: WsDeps['verifyTo
     const allowMessage = (msg: Msg): boolean => {
       const client = ctx.client
       if (msg.type === 'leave') return allowLeave()
-      // 관객 PA 조작(P2-30)은 일반 버킷 대신 전용 버킷(초당 40, 순간 60 — 페이더를 끄는 동안 채널당 초당 20개가 온다).
-      // 넘으면 pa-rate-limited로 알리고 다른 버림과 같이 센다(maxDropped면 1008)
+      // 관객 PA 조작(P2-30)은 **권한이 확인된 연결만** 일반 버킷 대신 전용 버킷(초당 40, 순간 60 — 페이더를 끄는 동안 채널당 초당 20개가 온다).
+      // 넘으면 pa-rate-limited로 알리고 다른 버림과 같이 센다(maxDropped면 1008). 권한 없는 연결(null)은 아래 일반 버킷으로 간다
       if (msg.type === 'pa-mix-set') {
-        if (svc.paMix.takeSet(client)) return true
-        svc.paMix.noteRateLimited(ws, client)
-        countDropped()
-        return false
+        const took = svc.paMix.takeSet(client)
+        if (took === true) return true
+        if (took === false) {
+          svc.paMix.noteRateLimited(ws, client)
+          countDropped()
+          return false
+        }
       }
       // 관람 중계는 일반 버킷 대신 중계 버킷(방송 담당은 방 인원에 비례) — 쌍별·대상별 전달 한도는 viewerRelay에서 그대로
       let ok = RELAY_MESSAGE_TYPES.has(msg.type) ? takeRelayMessage(client, registry, limits) : client.conn.msgBucket.take()

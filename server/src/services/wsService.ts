@@ -62,15 +62,18 @@ export function wsBacking(wss: WebSocketServer): BackingGate | null {
   return backingByServer.get(wss) ?? null
 }
 
+/** 종료 쓰기 결과: 쓰려고 한 방 수, 그 가운데 저장되지 않은 방 수, 상한을 넘겼는가 */
+export type PaFlushResult = { rooms: number; failed: number; timedOut: boolean }
+
 /** 서버별 관객 PA 종료 쓰기 (P2-30). 상태 맵은 내보내지 않고 함수만 건다 */
-const paFlushByServer = new WeakMap<WebSocketServer, (timeoutMs: number) => Promise<{ rooms: number; timedOut: boolean }>>()
+const paFlushByServer = new WeakMap<WebSocketServer, (timeoutMs: number) => Promise<PaFlushResult>>()
 
 /**
  * 서버 정상 종료 때: 이 WS 서버에서 바뀐 관객 PA 믹스를 한 번 쓴다(기다리는 상한 timeoutMs). 모르는 서버면 쓴 것 없음.
  * 설계 audience-pa-design 1.2절 — index.ts의 종료 신호 처리가 부른다
  */
-export function wsFlushPaMix(wss: WebSocketServer, timeoutMs: number): Promise<{ rooms: number; timedOut: boolean }> {
-  return paFlushByServer.get(wss)?.(timeoutMs) ?? Promise.resolve({ rooms: 0, timedOut: false })
+export function wsFlushPaMix(wss: WebSocketServer, timeoutMs: number): Promise<PaFlushResult> {
+  return paFlushByServer.get(wss)?.(timeoutMs) ?? Promise.resolve({ rooms: 0, failed: 0, timedOut: false })
 }
 
 export function initializeWebSocket(

@@ -244,7 +244,7 @@ const handlers: Record<string, Handler> = {
 
 인스턴스가 1대여도 생기는 한계도 있다.
 
-- **종료 신호(SIGTERM·SIGINT)를 받으면 바뀐 관객 PA 믹스만 한 번 쓰고 끝낸다**(`lib/shutdown.ts`, 상한 2초 + 1초 뒤 강제 종료, P2-30). 그 밖의 상태는 아래대로 버린다. fly가 주는 종료 대기 시간(`kill_timeout`)은 `fly.toml`에 적지 않았고 실제 머신 값은 확인하지 않았다.
+- **종료 신호(SIGTERM·SIGINT)를 받으면 바뀐 관객 PA 믹스만 한 번 쓰고 끝낸다**(`lib/shutdown.ts`, 상한 2초 + 1초 뒤 강제 종료, P2-30). 이미 DB에 가 있는 쓰기도 기다리고, 로그는 저장된 방 수와 실패한 방 수를 따로 적는다(`saved N of M … K FAILED`). 그 밖의 상태는 아래대로 버린다. fly가 주는 종료 대기 시간(`kill_timeout`)은 `fly.toml`에 적지 않았고 실제 머신 값은 확인하지 않았다.
 - **서버 재시작·배포는 모든 세션을 버린다.** 상태가 전부 메모리라 `main` 배포(fly 자동 배포)마다 접속자 전원이 새 clientId로 다시 들어오고, 연주자는 엔진을 재시작한다. 재개 유예(30초)는 프로세스가 살아 있을 때만 유효하다. 운영 규칙 "합주 중 배포 금지"와 배포 전 확인 경로(`GET /api/ops/activity`, `npm run ops:active`)는 [RELEASE.md](RELEASE.md) 4절(P1-17①).
 - `fly.toml`은 `min_machines_running = 1`만 정하고 **최대 1대를 강제하지 않는다.** `fly scale count 2`를 하면 위 표가 그대로 일어난다. 운영 문서에 "시그널링은 1대 고정"을 적어야 한다(설정 변경이라 [확인]).
 - 256MB·공유 CPU 1개에 scrypt(16MiB × 동시 2)가 같이 돈다. 시그널링과 같은 이벤트 루프는 아니지만(libuv 스레드풀) 메모리는 나눠 쓴다.

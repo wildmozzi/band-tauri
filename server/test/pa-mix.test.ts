@@ -323,6 +323,26 @@ describe('pa-mix: operations', () => {
   })
 })
 
+describe('pa-mix: rate limit of connections without the capability', () => {
+  it('pa-mix-set from a non-capable connection spends the general bucket, not the dedicated one', async () => {
+    const url = await start({ limits: { paSetBurst: 1000, paSetPerSec: 1000, msgBurst: 30, msgPerSec: 0.001 } })
+    const host = await enter(url, 'tok:host')
+    const member = await enter(url, 'tok:ua')
+    clear(host, member)
+    for (let op = 1; op <= 60; op++) member.send({ type: 'pa-mix-set', op, target: 'master', gain: 0.5 })
+    assert.ok(await member.waitFor(m => m.type === 'error' && m.code === 'rate-limited'), 'the general limit applies')
+    await sleep(50)
+    const denied = errors(member, 'pa-not-allowed').length
+    assert.ok(denied > 0 && denied < 30, `only what the general bucket lets through is answered (${denied})`)
+    assert.deepEqual(errors(member, 'pa-rate-limited'), [])
+    assert.deepEqual(member.inbox.filter(isPa), [])
+    // 권한자는 그대로 전용 버킷을 쓴다(일반 버킷 30개보다 많이 보내도 통한다)
+    for (let op = 1; op <= 45; op++) host.send({ type: 'pa-mix-set', op, target: 'master', gain: op / 100 })
+    assert.ok(await host.waitFor(m => m.type === 'pa-mix-state' && m.ackOp === 45))
+    assert.deepEqual(host.inbox.filter(m => m.type === 'error'), [])
+  })
+})
+
 describe('pa-mix: subscribe — only the one the server sees as the broadcaster', () => {
   it('rejects viewers, engine-off performers and non-broadcaster performers with no values', async () => {
     const url = await start()
@@ -494,6 +514,36 @@ describe('pa-mix: subscribe — only the one the server sees as the broadcaster'
       }
     })
   }
+
+  it('a host who starts performing takes over: the non-host subscriber is dropped and its next subscribe is rejected', async () => {
+    const url = await start()
+    const host = await enter(url, 'tok:host')
+    const a = await performer(url, 'ua')
+    a.send({ type: 'pa-mix-subscribe' })
+    host.send({ type: 'pa-mix-set', op: 1, target: { peerId: a.id }, gain: 0.5 })
+    await settleAll(host, [a])
+    assert.equal(last(host).broadcaster, a.id)
+    const { epoch, rev } = last(host)
+    clear(host, a)
+
+    // 방장이 연주를 시작한다: 이제 방송 담당은 방장이다(앱 규칙과 같다) — 서버가 a의 구독을 푼다
+    await perform(host)
+    await settleAll(host, [a])
+    assert.equal(last(host).broadcaster, null)
+    assert.deepEqual(last(host).channels.map((c: any) => c.peerId).sort(), [a.id, host.id].sort())
+    assert.deepEqual(a.inbox.filter(isPa), [], 'the dropped subscriber is not sent the new state')
+    host.send({ type: 'pa-mix-set', op: 2, target: 'master', gain: 2 })
+    a.send({ type: 'pa-mix-subscribe' })
+    await settleAll(host, [a])
+    assert.deepEqual(a.inbox.filter(isPa), [], 'and receives no later value')
+    assert.deepEqual(errors(a).map(e => [e.code, e.reason]), [['pa-subscribe-rejected', 'not-broadcaster']])
+
+    host.send({ type: 'pa-mix-subscribe' })
+    await settle(host)
+    assert.equal(last(host).broadcaster, host.id)
+    assert.deepEqual([last(host).epoch, last(host).rev], [epoch, rev + 1])
+    assert.equal(channel(last(host), a.id).gain, 0.5)
+  })
 
   it('native-leave ends the subscription (the app subscribes again after its next descriptor)', async () => {
     const url = await start()
@@ -720,16 +770,16 @@ describe('pa-mix: persistence', () => {
   it('writes changed rooms once on shutdown, within the time limit', async () => {
     const store = fakeStore()
     const { url, wss } = await h.startWsServer({ rooms: rooms(), deps: store.deps, limits: { ...LIMITS, paSaveDebounceMs: 60_000 } })
-    assert.deepEqual(await wsFlushPaMix(wss, 2000), { rooms: 0, timedOut: false })
+    assert.deepEqual(await wsFlushPaMix(wss, 2000), { rooms: 0, failed: 0, timedOut: false })
     const host = await enter(url, 'tok:host')
     const other = await enter(url, 'tok:host2', 'other')
     host.send({ type: 'pa-mix-set', op: 1, target: 'master', gain: 3 })
     await settleAll(host, [other])
     assert.equal(store.writes, 0, 'still inside the debounce')
-    assert.deepEqual(await wsFlushPaMix(wss, 2000), { rooms: 1, timedOut: false }) // 바뀐 방만
+    assert.deepEqual(await wsFlushPaMix(wss, 2000), { rooms: 1, failed: 0, timedOut: false }) // 바뀐 방만
     assert.deepEqual(store.rows.get('jam')?.master, { gain: 3 })
     assert.equal(store.rows.has('other'), false)
-    assert.deepEqual(await wsFlushPaMix(wss, 2000), { rooms: 0, timedOut: false })
+    assert.deepEqual(await wsFlushPaMix(wss, 2000), { rooms: 0, failed: 0, timedOut: false })
 
     // 쓰기가 상한을 넘으면 기다리지 않는다
     host.send({ type: 'pa-mix-set', op: 2, target: 'master', gain: 1 })
@@ -737,9 +787,159 @@ describe('pa-mix: persistence', () => {
     let release!: () => void
     store.gate = new Promise<void>(r => { release = r })
     const t0 = Date.now()
-    assert.deepEqual(await wsFlushPaMix(wss, 40), { rooms: 1, timedOut: true })
+    assert.deepEqual(await wsFlushPaMix(wss, 40), { rooms: 1, failed: 0, timedOut: true })
     assert.ok(Date.now() - t0 < 1000)
     release()
+  })
+
+  it('shutdown waits for a write that is already in flight, and writes again if that one failed (review M1)', async () => {
+    const store = fakeStore()
+    const { url, wss } = await h.startWsServer({ rooms: rooms(), deps: store.deps, limits: { ...LIMITS, paSaveDebounceMs: 10, paSaveRetryMs: 60_000 } })
+    const host = await enter(url, 'tok:host')
+    let release!: () => void
+    store.gate = new Promise<void>(r => { release = r })
+    host.send({ type: 'pa-mix-set', op: 1, target: 'master', gain: 3 })
+    await settle(host)
+    assert.ok(await waitFor(() => store.writes === 1), 'the debounced write is at the DB')
+    let result: unknown
+    const flushing = wsFlushPaMix(wss, 2000).then(r => { result = r })
+    await sleep(40)
+    assert.equal(result, undefined, 'must not return while the write is in flight')
+    assert.equal(store.rows.has('jam'), false)
+    release()
+    store.gate = null
+    await flushing
+    assert.deepEqual(result, { rooms: 1, failed: 0, timedOut: false })
+    assert.deepEqual(store.rows.get('jam')?.master, { gain: 3 })
+    assert.equal(store.writes, 1, 'nothing left to write after it landed')
+
+    // 진행 중이던 쓰기가 실패하면 종료 쓰기가 한 번 더 쓴다
+    store.gate = new Promise<void>(r => { release = r })
+    store.failWrites = 1
+    host.send({ type: 'pa-mix-set', op: 2, target: 'master', gain: 1.5 })
+    await settle(host)
+    assert.ok(await waitFor(() => store.writes === 2))
+    const second = wsFlushPaMix(wss, 2000)
+    release()
+    store.gate = null
+    assert.deepEqual(await second, { rooms: 1, failed: 0, timedOut: false })
+    assert.equal(store.writes, 3)
+    assert.deepEqual(store.rows.get('jam')?.master, { gain: 1.5 })
+  })
+
+  it('shutdown reports a failed write as failed, not as saved (review L1)', async () => {
+    const store = fakeStore()
+    const { url, wss } = await h.startWsServer({ rooms: rooms(), deps: store.deps, limits: { ...LIMITS, paSaveDebounceMs: 60_000 } })
+    const host = await enter(url, 'tok:host')
+    const other = await enter(url, 'tok:host2', 'other')
+    host.send({ type: 'pa-mix-set', op: 1, target: 'master', gain: 3 })
+    other.send({ type: 'pa-mix-set', op: 1, target: 'master', gain: 2 })
+    await settleAll(host, [other])
+    store.failWrites = 1
+    assert.deepEqual(await wsFlushPaMix(wss, 2000), { rooms: 2, failed: 1, timedOut: false })
+    assert.equal(store.rows.size, 1)
+    // 실패한 방은 dirty로 남아 다음 쓰기에서 나간다
+    assert.deepEqual(await wsFlushPaMix(wss, 2000), { rooms: 1, failed: 0, timedOut: false })
+    assert.equal(store.rows.size, 2)
+  })
+
+  it('a failed room-empty write keeps the mix in memory and retries until it is saved (review M2)', async () => {
+    const store = fakeStore()
+    const url = await start({ deps: store.deps, limits: { paSaveDebounceMs: 60_000, paSaveRetryMs: 40 } })
+    const host = await enter(url, 'tok:host')
+    host.send({ type: 'pa-mix-set', op: 1, target: 'master', gain: 3 })
+    await settle(host)
+    const { epoch } = last(host)
+    store.failWrites = 2
+    host.send({ type: 'leave' })
+    await settle(host)
+    assert.ok(await waitFor(() => store.writes >= 1))
+    assert.equal(store.rows.has('jam'), false, 'the first write failed')
+    // 다시 쓰기 전에 돌아오면 메모리 값 그대로(같은 epoch)이고, 더 조작하지 않아도 다시 쓰기가 나간다
+    clear(host)
+    await authJoin(host, null, 'jam')
+    await settle(host)
+    assert.deepEqual([last(host).epoch, last(host).master], [epoch, { gain: 3 }])
+    assert.ok(await waitFor(() => store.rows.get('jam')?.master.gain === 3), 'retried without another operation')
+
+    // 빈 채로 남아도 다시 쓴 뒤에야 항목을 지운다: 다음 입장은 DB에서 같은 값을 읽는다(새 epoch)
+    host.send({ type: 'pa-mix-set', op: 2, target: 'master', gain: 0.25 })
+    await settle(host)
+    store.failWrites = 2
+    host.send({ type: 'leave' })
+    await settle(host)
+    assert.ok(await waitFor(() => store.rows.get('jam')?.master.gain === 0.25), 'saved by a retry while the room stayed empty')
+    await sleep(30)
+    clear(host)
+    await authJoin(host, null, 'jam')
+    await settle(host)
+    assert.notEqual(last(host).epoch, epoch)
+    assert.deepEqual(last(host).master, { gain: 0.25 })
+  })
+
+  it('an empty room whose write keeps failing is dropped after a bounded number of attempts (review M2)', async () => {
+    const store = fakeStore()
+    const warned: string[] = []
+    const realWarn = console.warn
+    console.warn = (...args: unknown[]) => { warned.push(args.map(String).join(' ')) }
+    try {
+      const url = await start({ deps: store.deps, limits: { paSaveDebounceMs: 60_000, paSaveRetryMs: 10 } })
+      const host = await enter(url, 'tok:host')
+      host.send({ type: 'pa-mix-set', op: 1, target: 'master', gain: 3 })
+      await settle(host)
+      const { epoch } = last(host)
+      store.failWrites = Infinity
+      host.send({ type: 'leave' })
+      await settle(host)
+      assert.ok(await waitFor(() => warned.some(l => l.includes('giving up'))))
+      assert.equal(store.writes, 5)
+      await sleep(60)
+      assert.equal(store.writes, 5, 'no more attempts after giving up')
+      store.failWrites = 0
+      clear(host)
+      await authJoin(host, null, 'jam')
+      await settle(host)
+      assert.notEqual(last(host).epoch, epoch, 'the entry was dropped')
+      assert.deepEqual(last(host).master, { gain: 1 })
+    } finally {
+      console.warn = realWarn
+    }
+  })
+
+  it('operations that never pause are still written within the maximum wait (review L2)', async () => {
+    const store = fakeStore()
+    const url = await start({ deps: store.deps, limits: { paSaveDebounceMs: 150, paSaveMaxWaitMs: 300 } })
+    const host = await enter(url, 'tok:host')
+    const t0 = Date.now()
+    let op = 0
+    while (Date.now() - t0 < 700 && store.writes === 0) {
+      host.send({ type: 'pa-mix-set', op: ++op, target: 'master', gain: (op % 40) / 10 + 0.01 })
+      await sleep(30) // 디바운스(150 ms)보다 촘촘하다: 디바운스만으로는 한 번도 쓰지 않는다
+    }
+    assert.ok(store.writes >= 1, 'written while the operations were still coming')
+    assert.ok(op >= 5)
+  })
+
+  it('a write answered with "table missing" stays unsaved and goes out once the table is back (review L5)', async () => {
+    const store = fakeStore()
+    const { url, wss } = await h.startWsServer({ rooms: rooms(), deps: store.deps, limits: { ...LIMITS, paSaveDebounceMs: 10, paTableRecheckMs: 30 } })
+    const realWarn = console.warn
+    console.warn = () => {}
+    try {
+      const host = await enter(url, 'tok:host') // 읽기는 성공(테이블 있음)
+      store.noTable = true // 실행 중에 테이블이 사라졌다
+      host.send({ type: 'pa-mix-set', op: 1, target: 'master', gain: 3 })
+      await settle(host)
+      assert.ok(await waitFor(() => store.writes === 1))
+      await sleep(20)
+      store.noTable = false
+      await sleep(40) // 다시 확인하는 간격
+      await enter(url, 'tok:host2', 'other') // 새 방을 올리며 테이블이 돌아온 것을 안다
+      assert.deepEqual(await wsFlushPaMix(wss, 2000), { rooms: 1, failed: 0, timedOut: false })
+      assert.deepEqual(store.rows.get('jam')?.master, { gain: 3 })
+    } finally {
+      console.warn = realWarn
+    }
   })
 
   it('a missing table (before migration 017) only turns saving off, with one log line; saving comes back once the table exists', async () => {
@@ -889,6 +1089,19 @@ describe('pa-mix: store adapter and stored values', () => {
     assert.equal(parseStoredPaMix({ master: { gain: 2 }, channels: many }).channels.size, 32)
   })
 
+  const fakeWs = (sent: any[]) => ({ readyState: 1, OPEN: 1, bufferedAmount: 0, send: (d: string) => sent.push(JSON.parse(d)) }) as unknown as WebSocket
+  const bucket = () => new TokenBucket(100, 100)
+  const makeClient = (ws: WebSocket, id: string, userId: string, isPerforming: boolean): Client => ({
+    id,
+    conn: { ws, ip: '127.0.0.1', chain: Promise.resolve(), pending: 0, pendingRelay: 0, pendingRelayBytes: 0, isAlive: true, msgBucket: bucket(), relayBucket: bucket(), chatBucket: bucket(), joinBucket: bucket(), authBucket: bucket(), leaveOwed: false, dropped: 0, lastRateLimitNotice: 0 },
+    auth: { state: 'authenticated', userId, tokenExp: null },
+    resume: {},
+    member: { roomId: 'r', nickname: id, isHost: userId === 'host' },
+    perform: { isPerforming },
+    native: { active: isPerforming },
+  })
+  const tick = () => new Promise<void>(r => setImmediate(r))
+
   it('keeps at most 32 channels: the oldest values of people who are not in the room go first', async () => {
     const registry = createRegistry()
     const deps: WsDeps = { hasBackend: true, verifyToken: async () => null, fetchRoomMeta: async () => ({ hostId: 'host', freeJoin: true }), updateParticipants: async () => {} }
@@ -899,32 +1112,66 @@ describe('pa-mix: store adapter and stored values', () => {
       savePaMix: async (_r, mix) => { saved.push(structuredClone(mix)); return 'ok' },
     }, { ...DEFAULT_LIMITS, paSaveDebounceMs: 60_000 }, false)
     const sent: any[] = []
-    const fakeWs = { readyState: 1, OPEN: 1, bufferedAmount: 0, send: (d: string) => sent.push(JSON.parse(d)) } as unknown as WebSocket
-    const bucket = () => new TokenBucket(100, 100)
-    const make = (id: string, userId: string, isPerforming: boolean): Client => ({
-      id,
-      conn: { ws: fakeWs, ip: '127.0.0.1', chain: Promise.resolve(), pending: 0, pendingRelay: 0, pendingRelayBytes: 0, isAlive: true, msgBucket: bucket(), relayBucket: bucket(), chatBucket: bucket(), joinBucket: bucket(), authBucket: bucket(), leaveOwed: false, dropped: 0, lastRateLimitNotice: 0 },
-      auth: { state: 'authenticated', userId, tokenExp: null },
-      resume: {},
-      member: { roomId: 'r', nickname: id, isHost: userId === 'host' },
-      perform: { isPerforming },
-      native: { active: isPerforming },
-    })
-    const host = make('h', 'host', false)
+    const ws = fakeWs(sent)
+    const host = makeClient(ws, 'h', 'host', false)
     // old0은 지금 방에 있는 사람이다: 가장 오래됐어도 버리지 않는다
-    const present = make('p0', 'old0', true)
-    const fresh = make('p1', 'new', true)
+    const present = makeClient(ws, 'p0', 'old0', true)
+    const fresh = makeClient(ws, 'p1', 'new', true)
     for (const c of [host, present, fresh]) {
       registry.addClient(c)
       registry.addToRoom('r', c.id)
     }
-    await paMix.set(fakeWs, host, 'r', { type: 'pa-mix-set', op: 1, target: { peerId: 'p1' }, gain: 2 })
-    assert.deepEqual(await paMix.flush(1000), { rooms: 1, timedOut: false })
+    await paMix.set(ws, host, 'r', { type: 'pa-mix-set', op: 1, target: { peerId: 'p1' }, gain: 2 })
+    assert.deepEqual(await paMix.flush(1000), { rooms: 1, failed: 0, timedOut: false })
     const keys = Object.keys(saved[0].channels)
     assert.equal(keys.length, 32)
     assert.ok(keys.includes('old0') && keys.includes('new'))
     assert.ok(!keys.includes('old1'), 'the oldest absent channel is dropped')
     assert.equal(sent.at(-1).type, 'pa-mix-state')
+    paMix.clearTimers()
+  })
+
+  it('heartbeat asks again for a connection whose capability check hit a DB error, even in a room with no PA state (review L6)', async () => {
+    const registry = createRegistry()
+    const answers = new Map<string, { allowed: boolean; stale: boolean }[]>()
+    const asked: string[] = []
+    const roomMeta = {
+      checkCapability: async (c: Client) => {
+        asked.push(c.id)
+        const queue = answers.get(c.id)!
+        return queue.length > 1 ? queue.shift()! : queue[0]
+      },
+    } as unknown as ReturnType<typeof createRoomMeta>
+    const paMix = createPaMix(registry, roomMeta, {}, DEFAULT_LIMITS, false)
+    const hostSent: any[] = []
+    const memberSent: any[] = []
+    const host = makeClient(fakeWs(hostSent), 'h', 'host', false)
+    const member = makeClient(fakeWs(memberSent), 'm', 'ua', false)
+    for (const c of [host, member]) {
+      registry.addClient(c)
+      registry.addToRoom('r', c.id)
+    }
+    // 입장 때: 방장의 확인은 DB 오류(읽은 값 없음 → 거부, stale), 관람자의 확인은 정상 거부
+    answers.set('h', [{ allowed: false, stale: true }, { allowed: true, stale: false }])
+    answers.set('m', [{ allowed: false, stale: false }])
+    paMix.onMemberJoined(host)
+    paMix.onMemberJoined(member)
+    await tick()
+    assert.deepEqual(hostSent, [], 'no tab yet')
+    assert.equal(paMix.size(), 0, 'no PA state was brought up')
+
+    // 반 주기가 지나기 전에는 다시 묻지 않는다
+    paMix.sweep(Date.now(), () => false)
+    await tick()
+    assert.deepEqual(asked, ['h', 'm'])
+    // 하트비트: DB 오류였던 방장만 다시 묻는다(정상으로 거부된 관람자는 묻지 않는다 — 방마다 조회하지 않는다)
+    paMix.sweep(Date.now() + DEFAULT_LIMITS.heartbeatMs, () => false)
+    await tick()
+    await tick()
+    assert.deepEqual(asked, ['h', 'm', 'h'])
+    assert.deepEqual(hostSent.map(m => m.type), ['pa-mix-access', 'pa-mix-state'])
+    assert.equal(hostSent[0].canControl, true)
+    assert.deepEqual(memberSent, [])
     paMix.clearTimers()
   })
 })

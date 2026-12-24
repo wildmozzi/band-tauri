@@ -16,7 +16,7 @@ export interface ShutdownProcess {
 
 export interface ShutdownOptions {
   /** 종료 전에 할 일. 실패해도 종료한다 */
-  flush: () => Promise<{ rooms: number; timedOut: boolean }>
+  flush: () => Promise<{ rooms: number; failed: number; timedOut: boolean }>
   /** flush가 돌아오지 않을 때의 상한(ms) */
   hardLimitMs: number
   signals?: readonly NodeJS.Signals[]
@@ -40,8 +40,10 @@ export function installShutdown({ flush, hardLimitMs, signals = ['SIGTERM', 'SIG
     }, hardLimitMs)
     hard.unref?.()
     flush().then(
-      ({ rooms, timedOut }) => {
-        if (timedOut) log(`[SHUTDOWN] saving ${rooms} audience PA mix(es) timed out - exiting (the last operations may be lost)`)
+      ({ rooms, failed, timedOut }) => {
+        // "saved"는 실제로 저장된 방 수만 적는다 — 배포 때 이 한 줄로 종료 쓰기를 확인한다
+        if (timedOut) log(`[SHUTDOWN] saving ${rooms} audience PA mix(es) timed out${failed > 0 ? ` (${failed} failed)` : ''} - exiting (the last operations may be lost)`)
+        else if (failed > 0) log(`[SHUTDOWN] saved ${rooms - failed} of ${rooms} audience PA mix(es), ${failed} FAILED - exiting (the last operations of those rooms are lost)`)
         else log(`[SHUTDOWN] saved ${rooms} audience PA mix(es) - exiting`)
       },
       (err) => log(`[SHUTDOWN] save failed: ${err instanceof Error ? err.message : err} - exiting`),

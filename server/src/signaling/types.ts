@@ -113,8 +113,9 @@ export interface WsLimits {
    */
   paSetBurst: number
   paSetPerSec: number
-  /** 관객 PA 저장: 마지막 조작 뒤 쓰기까지의 디바운스, 쓰기 실패 뒤 다시 쓰기까지 */
+  /** 관객 PA 저장: 마지막 조작 뒤 쓰기까지의 디바운스, 첫 변경 뒤 쓰기까지의 상한(조작이 쉬지 않고 이어질 때), 쓰기 실패 뒤 다시 쓰기까지 */
   paSaveDebounceMs: number
+  paSaveMaxWaitMs: number
   paSaveRetryMs: number
   /** 관객 PA 읽기 실패 뒤 다시 읽기 간격: 처음 값에서 두 배씩 최대값까지 */
   paLoadRetryMinMs: number
@@ -165,6 +166,7 @@ export const DEFAULT_LIMITS: WsLimits = {
   paSetBurst: 60,
   paSetPerSec: 40,
   paSaveDebounceMs: 2_000,
+  paSaveMaxWaitMs: 10_000,
   paSaveRetryMs: 30_000,
   paLoadRetryMinMs: 5_000,
   paLoadRetryMaxMs: 60_000,

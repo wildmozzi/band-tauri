@@ -20,7 +20,7 @@ function fakeProc() {
 describe('installShutdown', () => {
   it('listens for SIGTERM and SIGINT by default', () => {
     const p = fakeProc()
-    installShutdown({ flush: async () => ({ rooms: 0, timedOut: false }), hardLimitMs: 1000, proc: p.proc, log: () => {} })
+    installShutdown({ flush: async () => ({ rooms: 0, failed: 0, timedOut: false }), hardLimitMs: 1000, proc: p.proc, log: () => {} })
     assert.deepEqual(p.signals().sort(), ['SIGINT', 'SIGTERM'])
   })
 
@@ -29,7 +29,7 @@ describe('installShutdown', () => {
       const p = fakeProc()
       const lines: string[] = []
       let flushes = 0
-      let release!: (v: { rooms: number; timedOut: boolean }) => void
+      let release!: (v: { rooms: number; failed: number; timedOut: boolean }) => void
       installShutdown({
         flush: () => { flushes++; return new Promise(r => { release = r }) },
         hardLimitMs: 5000, proc: p.proc, log: l => lines.push(l),
@@ -38,7 +38,7 @@ describe('installShutdown', () => {
       await sleep(20)
       assert.equal(flushes, 1)
       assert.deepEqual(p.exits, [], 'must wait for the write')
-      release({ rooms: 2, timedOut: false })
+      release({ rooms: 2, failed: 0, timedOut: false })
       assert.ok(await waitFor(() => p.exits.length === 1))
       assert.deepEqual(p.exits, [0])
       assert.ok(lines.some(l => l.includes('saved 2')))
@@ -54,10 +54,19 @@ describe('installShutdown', () => {
     assert.ok(lines.some(l => l.includes('db down')))
 
     const slow = fakeProc()
-    installShutdown({ flush: async () => ({ rooms: 1, timedOut: true }), hardLimitMs: 5000, proc: slow.proc, log: l => lines.push(l) })
+    installShutdown({ flush: async () => ({ rooms: 1, failed: 0, timedOut: true }), hardLimitMs: 5000, proc: slow.proc, log: l => lines.push(l) })
     slow.signal('SIGTERM')
     assert.ok(await waitFor(() => slow.exits.length === 1))
     assert.ok(lines.some(l => l.includes('timed out')))
+
+    // 쓰기가 끝났지만 저장되지 않은 방은 "saved"로 적지 않는다(review L1)
+    const partial = fakeProc()
+    const partialLines: string[] = []
+    installShutdown({ flush: async () => ({ rooms: 3, failed: 1, timedOut: false }), hardLimitMs: 5000, proc: partial.proc, log: l => partialLines.push(l) })
+    partial.signal('SIGTERM')
+    assert.ok(await waitFor(() => partial.exits.length === 1))
+    assert.ok(partialLines.some(l => l.includes('saved 2 of 3') && l.includes('1 FAILED')), partialLines.join(' | '))
+    assert.ok(!partialLines.some(l => l.includes('saved 3 audience')))
 
     const stuck = fakeProc()
     const t0 = Date.now()

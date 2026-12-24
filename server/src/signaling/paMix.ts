@@ -74,6 +74,12 @@ interface RoomPa extends MixValues {
   /** 저장돼 있던 값을 읽는 데 성공했다 — 이런 방만 DB에 쓴다(읽지 못한 채 쓰면 저장돼 있던 믹스를 기본값으로 덮는다) */
   writable: boolean
   dirty: boolean
+  /** dirty가 된 때(쓰기 시작·성공 때 지운다): 조작이 쉬지 않고 이어져도 이때부터 paSaveMaxWaitMs 안에 한 번은 쓴다 */
+  dirtySince?: number
+  /** DB 쓰기가 진행 중이다(dirty는 이미 내려가 있다) — 종료 쓰기가 이것도 기다린다 */
+  saving: boolean
+  /** 방이 빈 뒤 쓰기를 시도한 횟수(실패하면 항목을 남기고 다시 쓴다, 상한 EMPTY_SAVE_ATTEMPTS) */
+  emptyAttempts: number
   updatedBy: string | null
   /** unloaded인 동안 만진 것: 다시 읽기에 성공하면 저장 값 위에 이것만 덮는다 */
   touched: Set<string>
@@ -93,12 +99,16 @@ interface RoomPa extends MixValues {
 
 const WRITE_FAIL_LOG_MS = 60_000
 const RATE_NOTICE_MS = 100
+/** 빈 방의 쓰기 시도 상한(처음 + 다시 쓰기). 다 실패하면 로그를 남기고 메모리 항목을 버린다 — 빈 방 항목이 끝없이 남지 않게 */
+const EMPTY_SAVE_ATTEMPTS = 5
 
 export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: Pick<WsDeps, 'fetchPaMix' | 'savePaMix'>, limits: WsLimits, insecureDevMode: boolean) {
   const paMixes = new Map<string, RoomPa>()
   /** `room_pa_mix`가 없다(마이그레이션 017 전): 이 프로세스의 저장을 끈다. paTableRecheckMs마다 새 방을 올릴 때 다시 확인한다 */
   let tableMissing = false
   let tableCheckedAt = 0
+  /** 권한 확인이 DB 오류로 끝난(마지막으로 읽은 값으로 판단한) 연결: PA 상태가 없는 방이어도 하트비트가 다시 묻는다 */
+  const recheck = new Set<string>()
 
   const loggedIn = (c: Client) => isLoggedIn(c, insecureDevMode)
   /** 채널 열쇠: userId. 개발 모드(userId 없음)는 clientId — 그때는 DB에 쓰지 않는다 */
@@ -245,25 +255,42 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
     return { v: 1, master: { gain: room.master }, channels }
   }
 
-  /** 쓰기(줄 안에서). 실패하면 dirty를 남기고 paSaveRetryMs 뒤(또는 다음 조작 때) 다시 쓴다. 합주를 막지 않는다 */
+  /**
+   * 쓰기(줄 안에서). 실패하면 dirty를 남기고 paSaveRetryMs 뒤(또는 다음 조작 때) 다시 쓴다. 합주를 막지 않는다.
+   * "테이블 없음"도 쓰지 못한 것이다: dirty를 남긴다(테이블이 돌아오면 다음 쓰기에서 나간다)
+   */
   async function save(roomId: string, room: RoomPa, retry = true): Promise<void> {
     if (!savable(room)) return
+    const since = room.dirtySince
     room.dirty = false
-    try {
-      if (await deps.savePaMix!(roomId, serialize(room), room.updatedBy) === 'no-table') noteNoTable()
-    } catch (err) {
+    room.dirtySince = undefined
+    room.saving = true
+    const unsaved = () => {
       room.dirty = true
+      room.dirtySince ??= since ?? Date.now()
+    }
+    try {
+      if (await deps.savePaMix!(roomId, serialize(room), room.updatedBy) === 'no-table') {
+        noteNoTable()
+        unsaved()
+      }
+    } catch (err) {
+      unsaved()
       logFailure(room, `failed to save the mix of room ${roomId.slice(0, 8)}`, err)
       if (retry && paMixes.get(roomId) === room && !room.saveTimer) scheduleSave(roomId, room, limits.paSaveRetryMs)
+    } finally {
+      room.saving = false
     }
   }
 
-  function scheduleSave(roomId: string, room: RoomPa, delayMs = limits.paSaveDebounceMs) {
+  /** 쓰기를 건다. delayMs를 주지 않으면 디바운스 — 단 dirty가 된 뒤 paSaveMaxWaitMs를 넘기지 않는다(조작이 쉬지 않고 이어져도 쓴다) */
+  function scheduleSave(roomId: string, room: RoomPa, delayMs?: number) {
     if (room.saveTimer) clearTimeout(room.saveTimer)
+    const delay = delayMs ?? Math.max(0, Math.min(limits.paSaveDebounceMs, (room.dirtySince ?? Date.now()) + limits.paSaveMaxWaitMs - Date.now()))
     room.saveTimer = setTimeout(() => {
       room.saveTimer = undefined
       void enqueue(room, () => save(roomId, room))
-    }, delayMs)
+    }, delay)
     room.saveTimer.unref?.()
   }
 
@@ -280,7 +307,7 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
     const idle = Promise.resolve()
     room = {
       epoch: randomBytes(9).toString('base64url'), rev: 1, master: 1, channels: new Map(),
-      phase: 'loading', ready: idle, io: idle, writable: false, dirty: false, updatedBy: null,
+      phase: 'loading', ready: idle, io: idle, writable: false, dirty: false, saving: false, emptyAttempts: 0, updatedBy: null,
       touched: new Set(), touchedMaster: false, resetWhileUnloaded: false, loadRetryMs: limits.paLoadRetryMinMs,
       subscriber: null, by: null, sig: '', lastFailLog: 0,
     }
@@ -314,6 +341,7 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
   function changed(room: RoomPa, roomId: string, client: Client) {
     room.rev++
     room.by = { clientId: client.id, nickname: client.member.nickname }
+    if (!room.dirty) room.dirtySince = Date.now()
     room.dirty = true
     room.updatedBy = client.auth.userId ?? null
     if (room.phase === 'loaded') scheduleSave(roomId, room)
@@ -330,8 +358,14 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
   async function refreshCaps(client: Client, announce = false): Promise<boolean> {
     const roomId = client.member.roomId
     if (!roomId || !loggedIn(client)) return false
-    const { allowed } = await roomMeta.checkCapability(client, 'pa-control', limits.metronomeHostCheckMs)
-    if (!still(client, roomId)) return false
+    const { allowed, stale } = await roomMeta.checkCapability(client, 'pa-control', limits.metronomeHostCheckMs)
+    if (!still(client, roomId)) {
+      recheck.delete(client.id)
+      return false
+    }
+    // DB를 읽지 못했다: 하트비트에서 다시 묻는다(입장 때 실패하면 방장인데도 탭이 없다). 개발 모드는 늘 stale이라 제외
+    if (stale && !insecureDevMode) recheck.add(client.id)
+    else recheck.delete(client.id)
     const before = client.member.caps?.paControl ?? false
     client.member.caps = { paControl: allowed, checkedAt: Date.now() }
     if (allowed !== before || (announce && allowed)) {
@@ -343,7 +377,11 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
 
   async function pushState(roomId: string, client: Client) {
     const room = await ready(roomId)
-    if (still(client, roomId) && canControl(client)) send(client.conn.ws, stateFor(room, roomId, client))
+    if (!still(client, roomId) || !canControl(client)) return
+    send(client.conn.ws, stateFor(room, roomId, client))
+    // 아직 아무에게도 보낸 적 없는 상태(방금 올렸다)면 지금 모양을 기억한다 — 바로 뒤의 sync가 같은 상태를 한 번 더 보내지 않게.
+    // 그때 다른 수신자는 없다: 권한자는 저마다 여기로 받고, 구독자는 broadcast 없이 생기지 않는다
+    if (!room.sig) room.sig = signature(room, roomId)
   }
 
   /** 입장·세션 재개 뒤(room-state 다음): 권한자면 `pa-mix-access` + `pa-mix-state` */
@@ -376,7 +414,8 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
         room.subscriber = null
       }
     }
-    if (signature(room, roomId) !== room.sig) broadcast(room, roomId)
+    // sig가 비어 있으면 아직 아무도 이 상태를 받지 않았다(수신자는 pushState·구독으로 처음 받는다): 여기서 먼저 보내면 같은 상태가 두 번 간다
+    if (room.sig && signature(room, roomId) !== room.sig) broadcast(room, roomId)
   }
 
   /** 퇴장 정리 6단계 (membership.handleLeave): 나간 사람은 이미 방 멤버가 아니다 */
@@ -405,12 +444,35 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
     room.sig = ''
     if (room.saveTimer) clearTimeout(room.saveTimer)
     room.saveTimer = undefined
-    void enqueue(room, async () => {
-      await save(roomId, room, false)
-      if (paMixes.get(roomId) !== room || registry.roomSize(roomId) > 0) return
-      clearRoomTimers(room)
-      paMixes.delete(roomId)
-    })
+    room.emptyAttempts = 0
+    void enqueue(room, () => saveThenDrop(roomId, room))
+  }
+
+  /**
+   * 빈 방의 쓰기 → 항목 삭제. **쓰기가 실패하면 항목(값·dirty)을 남기고** paSaveRetryMs 뒤 다시 쓴다(EMPTY_SAVE_ATTEMPTS번까지) —
+   * 그 사이 누가 들어오면 메모리 값을 그대로 쓴다. 방이 다시 찼는데 쓰지 못한 값이 남았으면 다시 쓰기 타이머를 건다.
+   */
+  async function saveThenDrop(roomId: string, room: RoomPa): Promise<void> {
+    await save(roomId, room, false)
+    if (paMixes.get(roomId) !== room) return
+    const again = () => {
+      if (room.saveTimer) return
+      room.saveTimer = setTimeout(() => {
+        room.saveTimer = undefined
+        void enqueue(room, () => saveThenDrop(roomId, room))
+      }, limits.paSaveRetryMs)
+      room.saveTimer.unref?.()
+    }
+    if (registry.roomSize(roomId) > 0) {
+      if (savable(room)) again()
+      return
+    }
+    if (savable(room)) {
+      if (++room.emptyAttempts < EMPTY_SAVE_ATTEMPTS) return again()
+      console.warn(`[PA] giving up saving the mix of empty room ${roomId.slice(0, 8)} after ${room.emptyAttempts} attempts - the last operations are lost`)
+    }
+    clearRoomTimers(room)
+    paMixes.delete(roomId)
   }
 
   // ---------- 핸들러 본체 ----------
@@ -557,8 +619,12 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
 
   // ---------- 연결·서버 단위 ----------
 
-  /** `pa-mix-set` 속도 제한(연결당, signaling/connection이 일반 버킷 대신 부른다) */
-  function takeSet(client: Client): boolean {
+  /**
+   * `pa-mix-set` 속도 제한(연결당, signaling/connection이 부른다). 전용 버킷은 **권한이 확인된 연결만** 쓴다(연결별 권한 캐시 — DB를 묻지 않는다).
+   * 그 밖의 연결(익명·관람자·방 밖·권한 없는 연주자)은 null → 일반 버킷으로 간다: 거부될 메시지에 한도를 더 주지 않는다
+   */
+  function takeSet(client: Client): boolean | null {
+    if (!client.member.roomId || !canControl(client)) return null
     return own(client).set.take()
   }
 
@@ -576,33 +642,45 @@ export function createPaMix(registry: Registry, roomMeta: RoomMetaStore, deps: P
    * 방장 여부가 조용히 바뀌어 방송 담당이 달라졌으면 구독을 맞춘다. 유예 중인 연결은 건너뛴다
    */
   function sweep(now: number, isSuspended: (clientId: string) => boolean) {
+    const due = (c: Client) => loggedIn(c) && !isSuspended(c.id) && now - (c.member.caps?.checkedAt ?? 0) >= limits.heartbeatMs / 2
+    const again = (c: Client, roomId: string) =>
+      refreshCaps(c).then(() => sync(roomId), err => console.error('[PA] capability check failed:', err))
     for (const roomId of paMixes.keys()) {
-      for (const c of registry.roomMembers(roomId)) {
-        if (!loggedIn(c) || isSuspended(c.id)) continue
-        if (now - (c.member.caps?.checkedAt ?? 0) < limits.heartbeatMs / 2) continue
-        refreshCaps(c).then(() => sync(roomId), err => console.error('[PA] capability check failed:', err))
-      }
+      for (const c of registry.roomMembers(roomId)) if (due(c)) again(c, roomId)
+    }
+    // PA 상태가 없는 방: 권한 확인이 DB 오류로 끝난 연결만 다시 묻는다(입장 때 실패한 방장이 탭을 얻도록). 방마다 조회하지 않는다
+    for (const id of recheck) {
+      const c = registry.getClient(id)
+      const roomId = c?.member.roomId
+      if (!c || !roomId) recheck.delete(id)
+      else if (!paMixes.has(roomId) && due(c)) again(c, roomId)
     }
   }
 
   /**
-   * 서버 정상 종료: 바뀐 방 전부를 한 번 쓴다. timeoutMs를 넘으면 기다리지 않고 돌아온다(호출부가 로그를 남기고 끝낸다).
-   * rooms = 쓰려고 한 방 수
+   * 서버 정상 종료: 바뀐 방 전부를 한 번 쓰고, **이미 진행 중인 쓰기**(디바운스·방 비움 쓰기가 DB에 가 있는 방 — dirty는 내려가 있다)도
+   * 끝날 때까지 기다린다. 진행 중이던 쓰기가 실패했으면 그 뒤에 세운 쓰기가 한 번 더 시도한다.
+   * timeoutMs를 넘으면 기다리지 않고 돌아온다(호출부가 로그를 남기고 끝낸다).
+   * rooms = 쓰려고 한 방 수, failed = 그 가운데 쓰기가 끝났지만 저장되지 않은 방 수(시간 초과로 끝을 보지 못한 방은 세지 않는다)
    */
-  async function flush(timeoutMs: number): Promise<{ rooms: number; timedOut: boolean }> {
+  async function flush(timeoutMs: number): Promise<{ rooms: number; failed: number; timedOut: boolean }> {
     const pending: Promise<void>[] = []
+    let failed = 0
     for (const [roomId, room] of paMixes) {
-      if (!savable(room)) continue
+      if (!savable(room) && !room.saving) continue
       if (room.saveTimer) clearTimeout(room.saveTimer)
       room.saveTimer = undefined
-      pending.push(enqueue(room, () => save(roomId, room, false)))
+      pending.push(enqueue(room, async () => {
+        await save(roomId, room, false)
+        if (room.dirty) failed++
+      }))
     }
-    if (pending.length === 0) return { rooms: 0, timedOut: false }
+    if (pending.length === 0) return { rooms: 0, failed: 0, timedOut: false }
     let timer: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), timeoutMs) })
     const timedOut = await Promise.race([Promise.all(pending).then(() => false), timeout])
     if (timer) clearTimeout(timer)
-    return { rooms: pending.length, timedOut }
+    return { rooms: pending.length, failed, timedOut }
   }
 
   /** 서버 종료: 타이머 정리 */

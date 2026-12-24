@@ -105,6 +105,6 @@ if (existsSync(certPath) && existsSync(keyPath)) {
 // 종료 신호(SIGTERM·SIGINT — fly 문서의 기본값은 SIGINT 뒤 5초 대기, fly.toml에 따로 적지 않았다): 바뀐 관객 PA 믹스를 한 번 쓰고 끝낸다(P2-30, 상한 2초).
 // 쓰기는 주 서버만 한다(WS 조립부가 정한다) — 주 서버가 아니면 쓸 것이 없어 바로 끝난다
 installShutdown({
-  flush: () => (wss ? wsFlushPaMix(wss, PA_SHUTDOWN_FLUSH_MS) : Promise.resolve({ rooms: 0, timedOut: false })),
+  flush: () => (wss ? wsFlushPaMix(wss, PA_SHUTDOWN_FLUSH_MS) : Promise.resolve({ rooms: 0, failed: 0, timedOut: false })),
   hardLimitMs: PA_SHUTDOWN_FLUSH_MS + 1000,
 })
