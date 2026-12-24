@@ -12,11 +12,15 @@
 import type { PeerPa } from './engineApi'
 import {
   EMPTY_PA_STATE,
+  PA_ACCESS_LOST_NOTICE,
   PA_ACK_TIMEOUT_MS,
   PA_MASTER,
+  PA_RATE_LIMITED_NOTICE,
   PA_RATE_RETRY_MS,
   PA_RESUBSCRIBE_MS,
+  PA_SEND_BURST,
   PA_SEND_INTERVAL_MS,
+  PA_SEND_RATE_PER_SEC,
   PA_START_WAIT_MS,
   PA_UNDELIVERED_NOTICE,
   applyPaAccess,
@@ -98,6 +102,9 @@ export class PaSession {
   private lastSentAt = new Map<string, number>()
   private ackTimers = new Map<string, Timer>()
   private rateTimer: Timer | null = null
+  /** 연결 전체의 전송 상한(토큰 버킷 — `PA_SEND_RATE_PER_SEC`·`PA_SEND_BURST`): 남은 토큰과 마지막으로 채운 때 */
+  private tokens = PA_SEND_BURST
+  private tokenAt: number | null = null
   private readonly now: () => number
 
   constructor(private readonly engine: PaEngine, private readonly host: PaHost, opts: PaSessionOptions = {}) {
@@ -247,6 +254,9 @@ export class PaSession {
       this.verifyAccess = false
       this.clearRetry()
       for (const key of [...this.ackTimers.keys()]) if (!(key in next.pending)) this.clearAck(key)
+      // 늦게 전달된다는 안내는 밀린 조작이 모두 확인되면 지운다
+      if (this.notice === PA_RATE_LIMITED_NOTICE && Object.keys(next.pending).length === 0) this.notice = null
+      if (this.notice === PA_ACCESS_LOST_NOTICE && next.canControl) this.notice = null
       this.syncEngine()
       this.releaseWaiters()
       this.emit()
@@ -290,6 +300,7 @@ export class PaSession {
         for (const [key, pending] of Object.entries(this.st.pending)) {
           this.unsent.set(key, key === PA_MASTER ? { gain: pending.value.gain } : pending.value)
         }
+        if (Object.keys(this.st.pending).length) this.notice = PA_RATE_LIMITED_NOTICE
         this.emit()
         this.rateTimer ??= setTimeout(() => {
           this.rateTimer = null
@@ -309,7 +320,7 @@ export class PaSession {
     const r = localPaSet(this.st, target, patch)
     if (!r) return false
     this.st = r.state
-    this.notice = null
+    if (this.notice !== PA_RATE_LIMITED_NOTICE) this.notice = null
     this.unsent.set(target, { ...this.unsent.get(target), ...patch })
     this.armAck(target)
     if (!this.sendTimers.has(target)) {
@@ -383,9 +394,11 @@ export class PaSession {
     const had = this.st
     this.st = applyPaAccess(this.st, canControl, this.broadcasting)
     if (this.st === had) return
+    if (canControl && this.notice === PA_ACCESS_LOST_NOTICE) this.notice = null
     if (!canControl) {
       this.clearOpTimers()
-      this.notice = null
+      // 갖고 있던 권한을 잃었을 때만 알린다(탭이 닫힌 이유 — 화면이 닫을 수 있다)
+      this.notice = had.canControl ? PA_ACCESS_LOST_NOTICE : null
       // 방송 중이면 구독자로 계속 받는다(값은 엔진에 두고 화면에서만 뺀다). 아니면 값을 버리고 엔진도 기본값으로.
       // "관객 소리 듣기"는 어느 쪽이든 끈다 — 탭이 사라져 화면에서는 끌 길이 없다
       if (this.broadcasting) {
@@ -450,14 +463,24 @@ export class PaSession {
     if (timer) clearTimeout(timer)
     this.sendTimers.delete(key)
     const patch = this.unsent.get(key)
-    this.unsent.delete(key)
     if (!patch) return
     // 그 사이 채널이 사라졌으면(연주자가 나갔다) 보내지 않고 기록을 버린다
     if (key !== PA_MASTER && !paChannelOf(this.st, key)) {
+      this.unsent.delete(key)
       this.clearAck(key)
       this.st = dropPaPending(this.st, key)
       return
     }
+    // 연결 전체 상한: 자리가 없으면 버리지 않고 자리가 날 때 다시 온다(그 사이의 조작은 `unsent`에 합쳐져 마지막 값만 나간다)
+    const wait = this.takeSendSlot()
+    if (wait > 0) {
+      this.sendTimers.set(key, setTimeout(() => {
+        this.flushSend(key)
+        this.emit()
+      }, wait))
+      return
+    }
+    this.unsent.delete(key)
     // 번호는 보내는 순간 붙인다(전송 순서 = 번호 순서 — paLogic 머리말)
     const sent = markPaSent(this.st, key)
     if (!sent) return
@@ -465,6 +488,18 @@ export class PaSession {
     this.lastSentAt.set(key, this.now())
     this.sendSet(key, sent.op, patch)
     this.armAck(key)
+  }
+
+  /** 전송 자리 하나를 쓴다. 자리가 있으면 0, 없으면 다음 자리까지 기다릴 시간(ms) */
+  private takeSendSlot(): number {
+    const t = this.now()
+    if (this.tokenAt !== null) this.tokens = Math.min(PA_SEND_BURST, this.tokens + ((t - this.tokenAt) * PA_SEND_RATE_PER_SEC) / 1000)
+    this.tokenAt = t
+    if (this.tokens >= 1) {
+      this.tokens -= 1
+      return 0
+    }
+    return Math.max(1, Math.ceil(((1 - this.tokens) * 1000) / PA_SEND_RATE_PER_SEC))
   }
 
   private sendSet(key: string, op: number, patch: Partial<PaChannel>) {

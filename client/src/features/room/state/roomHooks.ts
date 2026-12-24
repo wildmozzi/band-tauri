@@ -312,6 +312,14 @@ export function useRoomBacking() {
   return { ...useRoomSelector(store, selectBacking), commands: actions.backing }
 }
 
+const selectPa = (s: RoomSnapshot) => s.pa
+
+/** 관객 PA(P2-30)의 값(`pa` 슬라이스)과 조작 — 데스크톱 앱 합주실의 관객 PA 탭. 웹은 조작이 null이고 권한(`canControl`)도 늘 false다 */
+export function useRoomPa() {
+  const { store, actions } = useRoomRuntime()
+  return { pa: useRoomSelector(store, selectPa), commands: actions.pa }
+}
+
 /**
  * 주기적으로 바뀌는 측정값(엔진 통계 500ms, 레벨 미터 수십 ms, 회선 통계 2s).
  * 필요한 키만 넘기면 그 값이 바뀔 때만 다시 그린다. 키를 안 넘기면 전부.
