@@ -70,7 +70,7 @@ const rows = [row({}), row({ id: '00000000-0000-4000-8000-000000000002', user_id
 const inserted: StemSeparationRow[] = []
 /** 마지막 memoryService의 저장소 객체 — 실패 뒤 고아가 남지 않았는지 본다 */
 let lastObjects: Map<string, unknown> = new Map()
-function memoryService(opts: { failPut?: boolean; failFirstPut?: boolean; failSign?: boolean } = {}): StemSvc {
+function memoryService(opts: { failPut?: boolean; failFirstPut?: boolean; failSign?: boolean; failInsert?: boolean; failDeleteRow?: boolean } = {}): StemSvc {
   const mem = memoryStorage('audio-stems')
   lastObjects = mem.objects
   let storage = mem.adapter
@@ -84,10 +84,13 @@ function memoryService(opts: { failPut?: boolean; failFirstPut?: boolean; failSi
   const repos: StemRepos = {
     separations: {
       findActiveFilenamesByPrefix: async () => [],
-      insert: async r => { inserted.push(r as StemSeparationRow) },
+      insert: async r => {
+        if (opts.failInsert) throw new Error('db down postgres://secret')
+        inserted.push(r as StemSeparationRow)
+      },
       listCompletedByUser: async () => [],
       findById: async id => rows.find(r => r.id === id) ?? null,
-      deleteById: async () => {},
+      deleteById: async () => { if (opts.failDeleteRow) throw new Error('relation stem_separations: connection refused 10.0.0.5') },
       listExpired: async () => [],
       deleteByIds: async () => {},
     },
@@ -151,6 +154,21 @@ describe('POST /api/music/separate-stems with an injected separator', () => {
     assert.equal(lastObjects.size, 0)
   })
 
+  it('saving the record fails: 503 storage-unavailable, not 200 — uploaded stems removed, nothing half-saved', async () => {
+    const url = await start(memoryService({ failInsert: true }))
+    const records = inserted.length
+    const r = await upload(url, 'alice', 'db-fail.mp3')
+    assert.equal(r.status, 503)
+    const text = await r.text()
+    assert.deepEqual(JSON.parse(text), STORAGE_UNAVAILABLE)
+    assert.ok(!text.includes('secret'))
+    assert.equal(inserted.length, records, 'no record saved')
+    assert.equal(lastObjects.size, 0, 'stems uploaded before the DB write are removed')
+    assert.deepEqual(leftovers('db-fail.mp3'), [])
+    assert.deepEqual(leftovers('db-fail_vocals.wav'), [])
+    assert.deepEqual(leftovers('db-fail_drums.wav'), [])
+  })
+
   it('with storage: uploads stems, saves the record and answers signed URLs', async () => {
     const url = await start(memoryService())
     const r = await upload(url, 'alice')
@@ -181,6 +199,15 @@ describe('DELETE /api/music/stem-separation/:id (service errors via sendServiceE
     r = await del(rows[0].id, 'alice')
     assert.equal(r.status, 200)
     assert.deepEqual(await r.json(), { success: true, message: '분리 결과가 삭제되었습니다.' })
+  })
+
+  it('DB row delete fails: 500 with a fixed message, no internal DB text', async () => {
+    const url = await start(memoryService({ failDeleteRow: true }))
+    const r = await fetch(`${url}/api/music/stem-separation/${rows[0].id}`, { method: 'DELETE', headers: bearer('alice') })
+    assert.equal(r.status, 500)
+    const text = await r.text()
+    assert.deepEqual(JSON.parse(text), { success: false, error: '분리 기록 삭제에 실패했습니다.' })
+    assert.ok(!text.includes('10.0.0.5') && !text.includes('stem_separations'))
   })
 
   it('without storage: 503 before auth (unchanged order)', async () => {

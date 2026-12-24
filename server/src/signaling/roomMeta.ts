@@ -31,13 +31,19 @@ export function createRoomMeta(deps: WsDeps, insecureDevMode: boolean) {
     return p
   }
 
-  /** getRoomMeta, 조회 실패는 로그 후 "방 없음"으로(입장·연주 허용 등 fail-closed 경로 — 기존 동작) */
-  async function getRoomMetaOrNull(roomId: string, maxAgeMs = ROOM_META_TTL_MS): Promise<RoomMeta | null> {
+  /**
+   * getRoomMeta, 조회 실패는 로그 후 마지막으로 읽은 값(나이 무관)으로 — checkHost와 같은 규칙. 읽은 적이 없으면 null("방 없음", fail-closed).
+   * 연주 시작 권한(free_join)·악기 판단에 쓴다. 예전엔 실패를 곧바로 null로 봐서, 캐시가 지난 뒤 DB가 잠깐 끊기면 free_join 방에서
+   * 이미 연주 중인 사람의 재전송(엔진 재시작 #208·재개 #211)이 perform-not-approved를 받고 클라이언트가 연주를 되돌렸다(PR #357 리뷰).
+   * 사람이 있는 방은 입장 때 반드시 읽고(join은 maxAgeMs 0) 하트비트 정리도 지우지 않으므로 값이 늘 있다
+   */
+  async function getRoomMetaOrLastKnown(roomId: string, maxAgeMs = ROOM_META_TTL_MS): Promise<RoomMeta | null> {
     try {
       return await getRoomMeta(roomId, maxAgeMs)
     } catch (err) {
-      console.warn('[DB] room lookup failed:', err instanceof Error ? err.message : err)
-      return null
+      const last = roomMetaCache.get(roomId)
+      console.warn(`[DB] room lookup failed${last ? ' - using the last read value' : ''}:`, err instanceof Error ? err.message : err)
+      return last?.meta ?? null
     }
   }
 
@@ -98,7 +104,7 @@ export function createRoomMeta(deps: WsDeps, insecureDevMode: boolean) {
     return roomMetaCache.size
   }
 
-  return { getRoomMeta, getRoomMetaOrNull, checkHost, checkCapability, refreshHost, forget, sweep, cacheSize }
+  return { getRoomMeta, getRoomMetaOrLastKnown, checkHost, checkCapability, refreshHost, forget, sweep, cacheSize }
 }
 
 /** 방 안에서 따로 확인하는 권한의 이름. `pa-control` = 관객 PA(관람 방송 믹스) 조절 */

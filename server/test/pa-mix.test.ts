@@ -41,6 +41,9 @@ function fakeStore(initial: Record<string, StoredPaMix> = {}) {
     noTable: false,
     /** 걸려 있으면 쓰기가 이 Promise가 풀릴 때까지 끝나지 않는다 */
     gate: null as Promise<void> | null,
+    /** true면 쓰기가 실패하는 순간 gate를 건다: 다시 쓰기를 붙잡아 두고 release()로 푼다(시간 창 없이 순서를 정한다) */
+    holdRetry: false,
+    release: () => {},
     deps: {} as Pick<WsDeps, 'fetchPaMix' | 'savePaMix'>,
   }
   s.deps = {
@@ -59,6 +62,10 @@ function fakeStore(initial: Record<string, StoredPaMix> = {}) {
       if (s.noTable) return 'no-table'
       if (s.failWrites > 0) {
         s.failWrites--
+        if (s.holdRetry) {
+          s.holdRetry = false
+          s.gate = new Promise<void>(r => { s.release = () => { s.gate = null; r() } })
+        }
         throw new Error('write down')
       }
       s.rows.set(roomId, structuredClone(mix))
@@ -850,16 +857,20 @@ describe('pa-mix: persistence', () => {
     host.send({ type: 'pa-mix-set', op: 1, target: 'master', gain: 3 })
     await settle(host)
     const { epoch } = last(host)
-    store.failWrites = 2
+    store.failWrites = 1
+    store.holdRetry = true
     host.send({ type: 'leave' })
     await settle(host)
     assert.ok(await waitFor(() => store.writes >= 1))
     assert.equal(store.rows.has('jam'), false, 'the first write failed')
+    // 다시 쓰기는 첫 쓰기가 실패하는 순간 걸린 문(holdRetry)에서 기다린다: 재입장이 그보다 먼저인 것을 벽시계(예전 40 ms 창)에
+    // 맡기지 않는다(PR #357 리뷰)
     // 다시 쓰기 전에 돌아오면 메모리 값 그대로(같은 epoch)이고, 더 조작하지 않아도 다시 쓰기가 나간다
     clear(host)
     await authJoin(host, null, 'jam')
     await settle(host)
     assert.deepEqual([last(host).epoch, last(host).master], [epoch, { gain: 3 }])
+    store.release()
     assert.ok(await waitFor(() => store.rows.get('jam')?.master.gain === 3), 'retried without another operation')
 
     // 빈 채로 남아도 다시 쓴 뒤에야 항목을 지운다: 다음 입장은 DB에서 같은 값을 읽는다(새 epoch)
@@ -1032,7 +1043,10 @@ describe('pa-mix: persistence', () => {
     const realWarn = console.warn
     console.warn = (...args: unknown[]) => { warned.push(args.map(String).join(' ')) }
     try {
-      const url = await start({ deps: store.deps, limits: { paTableRecheckMs: 80 } })
+      // 재확인 간격은 주입한 시계로 잰다: 두 번째 방이 올라오는 데 걸린 벽시계 시간과 상관없이 간격 안이다(예전 80 ms 창은
+      // 전체 실행의 부하에서 넘쳐 읽기가 2번이 됐다 — PR #357 리뷰)
+      const clock = { t: 0 }
+      const url = await start({ deps: store.deps, limits: { paTableRecheckMs: 1000 }, paMixClock: () => clock.t })
       const host = await enter(url, 'tok:host')
       const host2 = await enter(url, 'tok:host2', 'other')
       for (let op = 1; op <= 5; op++) {
@@ -1041,6 +1055,7 @@ describe('pa-mix: persistence', () => {
       }
       await settleAll(host, [host2])
       assert.deepEqual(last(host).master, { gain: 0.5 }, 'works in memory')
+      clock.t = 999
       await sleep(60)
       assert.equal(store.writes, 0, 'never writes while the table is missing')
       assert.equal(store.reads, 1, 'the second room does not ask again within the recheck interval')
@@ -1048,7 +1063,7 @@ describe('pa-mix: persistence', () => {
 
       // 테이블이 생겼다: 다시 확인하는 간격 뒤 새로 올리는 방부터 저장한다. 읽지 못한 채 올린 방은 쓰지 않는다(저장 값을 덮지 않게)
       store.noTable = false
-      await sleep(100)
+      clock.t = 1000 // 다시 확인하는 간격이 지났다
       host2.send({ type: 'leave' })
       await settle(host2)
       await sleep(20)

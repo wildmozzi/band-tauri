@@ -17,6 +17,7 @@ import type { WebSocketServer } from 'ws'
 import { createApp, type AppOptions } from '../src/app'
 import { BACKING_MAX_UPLOAD_BYTES } from '../src/lib/backingOgg'
 import { newRoomTracksBootId, resolveRoomTracksEnv } from '../src/lib/roomTracksEnv'
+import { RepositoryError } from '../src/repositories/errors'
 import type { StemSeparationRow } from '../src/repositories/stemSeparationRepository'
 import { BACKING_ORPHAN_AGE_MS, backingTitle, createBackingTrackService, scheduleBackingSweeps } from '../src/services/backingTrackService'
 import { createStorageAdapter } from '../src/storage/config'
@@ -77,6 +78,8 @@ interface Rig {
   stems: ReturnType<typeof memoryStorage>
   legacy: ReturnType<typeof memoryStorage>
   rows: Map<string, StemSeparationRow>
+  /** true면 stem_separations 조회가 DB 오류로 던진다(연결 끊김·타임아웃) */
+  db: { down: boolean }
   service: ReturnType<typeof createBackingTrackService>
   clock: { now: number }
   /** 이 앱의 올리기 임시 폴더(rig마다 따로 — 테스트 파일이 병렬로 돌아도 섞이지 않는다) */
@@ -89,12 +92,13 @@ async function rig(opts: { storage?: null; app?: Partial<AppOptions>; bootId?: s
   const stems = memoryStorage('audio-stems')
   const legacy = memoryStorage('audio-stems', { driver: 'supabase', publicBase: 'https://proj.supabase.co/storage/v1/object/public' })
   const rows = new Map<string, StemSeparationRow>()
+  const db = { down: false }
   const clock = { now: Date.now() }
   let wss: WebSocketServer | null = null
   const service = createBackingTrackService({
     gate: () => (wss ? wsBacking(wss) : null),
     storage: opts.storage === null ? null : opts.tracksAdapter ?? tracks.adapter,
-    stems: { separations: { findById: async id => rows.get(id) ?? null }, storage: stems.adapter, legacy: legacy.adapter },
+    stems: { separations: { findById: async id => { if (db.down) throw new RepositoryError('stem_separations.findById: timeout'); return rows.get(id) ?? null } }, storage: stems.adapter, legacy: legacy.adapter },
     env: opts.env === undefined ? ENV : opts.env,
     bootId: opts.bootId ?? newRoomTracksBootId(),
     maxConcurrentUploads: opts.maxConcurrentUploads,
@@ -127,7 +131,7 @@ async function rig(opts: { storage?: null; app?: Partial<AppOptions>; bootId?: s
   put({ ...leg, vocals_url: LEGACY_URL(leg.storage_folder, 'vocals'), drums_url: LEGACY_URL(leg.storage_folder, 'drums') }, OK2, ['vocals', 'drums'], legacy)
   rows.set(SEP_MISSING, row(SEP_MISSING, 'alice'))
 
-  return { http: `http://127.0.0.1:${port}`, ws: `ws://127.0.0.1:${port}`, gate: wsBacking(wss)!, tracks, stems, legacy, rows, service, clock, tempDir }
+  return { http: `http://127.0.0.1:${port}`, ws: `ws://127.0.0.1:${port}`, gate: wsBacking(wss)!, tracks, stems, legacy, rows, db, service, clock, tempDir }
 }
 
 const desc = (seed: number) => ({ ssrc: seed, key: engineKey(seed), candidates: [] })
@@ -709,6 +713,30 @@ describe('backing track — signed URLs (GET …/:trackId/urls)', () => {
     }
     assert.ok(r.stems.objects.size > 0 && r.legacy.objects.size > 0, '기록 곡의 원본은 지우지 않는다')
     assert.ok(!r.stems.calls.some(c => c.op === 'delete') && !r.legacy.calls.some(c => c.op === 'delete'))
+  })
+  it('a DB error looking up the record is not "gone": 503 retryable, the room keeps its track (PR #357 M1)', async () => {
+    const r = await rig()
+    const alice = await performer(r, 'alice', 1)
+    const bob = await performer(r, 'bob', 2)
+    const res = await fromStems(r, 'alice', ROOM, { separationId: SEP_OWN })
+    const trackId = ((await res.json()) as { trackId: string }).trackId
+    assert.ok(await bob.waitFor(m => m.type === 'backing-state' && (m.track as { trackId?: string } | null)?.trackId === trackId))
+    const before = states(bob).length
+
+    r.db.down = true
+    const down = await urls(r, 'bob', ROOM, trackId)
+    assert.equal(down.status, 503)
+    assert.equal(await code(down), 'backing-unavailable')
+    // 고르기도 "기록 없음"(404)이 아니라 503
+    const pick = await fromStems(r, 'alice', ROOM, { separationId: SEP_OWN })
+    assert.equal(pick.status, 503)
+    assert.equal(r.gate.current(ROOM)?.track.trackId, trackId, 'the room keeps its track')
+
+    r.db.down = false
+    assert.equal((await urls(r, 'bob', ROOM, trackId)).status, 200, 'retry works once the DB is back')
+    await sleep(50)
+    for (const c of [alice, bob]) assert.ok(!states(c).some(s => s.track === null), 'nobody saw an unload')
+    assert.equal(states(bob).length, before, 'no backing-state change was broadcast')
   })
 })
 

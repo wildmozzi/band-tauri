@@ -143,14 +143,13 @@ export class StemSeparationService {
     }
   }
 
-  /** 분리 기록 저장. 실패는 로그만 (스템은 이미 업로드됨 — 기존 동작) */
+  /**
+   * 분리 기록 저장. DB 오류는 throw — 예전엔 로그만 남기고 성공으로 답해서, 사용자는 기록(히스토리·삭제)이 없는
+   * 스템을 받았고 저장소에는 주인 없는 스템이 남았다. 호출자(separate-stems)가 올린 스템을 지우고 503으로 답한다
+   */
   async saveRecord(row: NewStemSeparation): Promise<void> {
-    try {
-      await this.need().separations.insert(row)
-      console.log(`[DB] Separation record saved: ${row.id} as "${row.original_filename}"`)
-    } catch (dbError) {
-      console.error('[DB] Failed to save separation record:', dbError)
-    }
+    await this.need().separations.insert(row)
+    console.log(`[DB] Separation record saved: ${row.id} as "${row.original_filename}"`)
   }
 
   /** 사용자의 미만료 완료 기록 (최근순 50개), 스템 URL은 signStemRef 규칙. DB 오류는 throw */
@@ -216,15 +215,23 @@ export class StemSeparationService {
   }
 
   /**
-   * 저장을 끝내지 못한 분리(일부만 올라감·서명 실패)의 저장소 파일을 지운다. DB 기록이 없어 만료 정리가
-   * 찾지 못하는 고아가 되지 않게. 실패는 로그만 — 이미 503으로 답하는 중이다
+   * 저장을 끝내지 못한 분리(일부만 올라감·서명 실패·기록 저장 실패)의 저장소 파일을 지운다. DB 기록이 없어 만료 정리가
+   * 찾지 못하는 고아가 되지 않게. 한 번 더 시도하고(일시 오류), 그래도 실패하면 손으로 지울 수 있게 폴더를 error 로그로 남긴다
+   * — 이미 503으로 답하는 중이라 던지지 않는다(PR #357 리뷰 L4)
    */
-  async discardUploaded(folder: string): Promise<void> {
-    try {
-      await this.need().storage.delete(stemStoragePaths(folder))
-    } catch (e) {
-      console.warn(`[Storage] 저장 실패한 스템 정리 실패 (${folder}):`, (e as Error).message)
+  async discardUploaded(folder: string): Promise<boolean> {
+    const paths = stemStoragePaths(folder)
+    let last: unknown
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        await this.need().storage.delete(paths)
+        return true
+      } catch (e) {
+        last = e
+      }
     }
+    console.error(`[Storage] 저장 실패한 스템 정리 실패 — 고아 스템이 남았다, 손으로 지울 것: audio-stems/${folder}:`, (last as Error).message)
+    return false
   }
 
   /** 본인 기록만 삭제 (저장소 .ogg/.wav + DB 행) */
@@ -250,7 +257,9 @@ export class StemSeparationService {
     try {
       await separations.deleteById(id)
     } catch (deleteError) {
-      throw new ServiceError(500, { success: false, error: (deleteError as Error).message })
+      // 내부 DB 메시지는 로그에만 — 응답은 고정 문구(서버 보안 점검 규칙)
+      console.error(`[Delete] DB 기록 삭제 실패 (${id}):`, (deleteError as Error).message)
+      throw new ServiceError(500, { success: false, error: '분리 기록 삭제에 실패했습니다.' })
     }
     console.log(`[Delete] Separation deleted: ${id}`)
   }
