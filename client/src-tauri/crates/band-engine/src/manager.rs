@@ -220,6 +220,39 @@ impl EngineManager {
         self.controls.master_gain.store(clamp_gain(gain));
     }
 
+    // ── 관객 PA(관람 방송 전용 믹스, P2-30 — 설계 문서 1.1절 "버스 셋"·4절) ──
+
+    /// 관객 PA에서 연주자 한 명의 음량·음소거·좌우. `peer_id`가 None이면 내 입력(엔진이 꺼져 있어도 되고 엔진 재시작 간 유지),
+    /// Some이면 실행 중인 합주 엔진의 그 피어(모르면 `engine-peer-unknown` — 앱이 피어가 붙을 때 다시 적용한다).
+    pub fn set_pa_gain(&self, peer_id: Option<&str>, gain: f32, muted: bool, pan: Option<f32>) -> Result<(), String> {
+        match peer_id {
+            None => {
+                self.controls.set_pa_local(gain, muted, pan.unwrap_or(0.0));
+                Ok(())
+            }
+            Some(id) => self.with_engine(|e| e.set_pa_gain(id, gain, muted, pan)),
+        }
+    }
+
+    /// 관객 PA 전체 음량(믹서 범위로 자른다, 엔진 재시작 간 유지).
+    pub fn set_pa_master(&self, gain: f32) {
+        self.controls.pa_master.store(clamp_gain(gain));
+    }
+
+    /// "관객 소리 듣기": 켜면 장치 출력이 관객 PA 믹스다(엔진 재시작 간 유지).
+    pub fn set_pa_monitor(&self, enabled: bool) {
+        self.controls.pa_monitor.store(enabled, Ordering::Relaxed);
+    }
+
+    /// 관객 PA 값을 모두 기본값으로 하고 "관객 소리 듣기"를 끈다. 엔진이 없으면(또는 시작 중이면) 전역 값만 — 새 엔진의 피어는
+    /// 기본값으로 시작한다.
+    pub fn reset_pa(&self) {
+        self.controls.reset_pa();
+        if let Some(e) = self.slot.lock().phase.engine() {
+            e.reset_peer_pa();
+        }
+    }
+
     /// 메트로놈 클릭 볼륨·뮤트(로컬 전용, 엔진 재시작 간 유지). 게인은 믹서 범위로 자른다.
     pub fn set_metronome_gain(&self, gain: f32, muted: bool) {
         self.controls.click_gain.store(clamp_gain(gain));
@@ -448,7 +481,8 @@ impl EngineManager {
         match self.slot.lock().phase.engine() {
             Some(e) => e.stats(),
             // 엔진이 꺼져 있어도 적재된 곡은 보인다(저장소는 여기 있다)
-            None => EngineStats { backing: self.backing.stats(), ..EngineStats::stopped() },
+            // "관객 소리 듣기"는 설정 값이라 엔진이 없어도 그대로 보인다(엔진 재시작 간 유지)
+            None => EngineStats { backing: self.backing.stats(), pa_monitor: self.controls.pa_monitor.load(Ordering::Relaxed), ..EngineStats::stopped() },
         }
     }
 
@@ -617,6 +651,38 @@ mod tests {
         p = Phase::Running(Box::new(e));
         assert!(p.leave().is_some());
         assert!(matches!(p, Phase::Idle));
+    }
+
+    /// 관객 PA(P2-30): 내 입력 PA·전체 음량·듣는 중은 엔진 없이도 설정되고(엔진 재시작 간 유지) 개인 믹서 값을 건드리지 않는다.
+    /// 피어 PA는 합주 엔진이 있어야 한다(없으면 `engine-not-running`, 테스트 모드면 `engine-no-network`). 초기화는 엔진 없이도 된다.
+    #[test]
+    fn pa_settings_live_in_controls_and_peer_pa_needs_engine() {
+        let m = Arc::new(EngineManager::new(Arc::new(FakeBackend::silence(48_000)), net()));
+        let c = m.controls();
+        m.set_master_gain(0.5);
+        m.set_pa_gain(None, 2.0, false, Some(-1.0)).unwrap();
+        m.set_pa_master(9.0);
+        m.set_pa_monitor(true);
+        let (l, r) = c.pa_local_lr_gains();
+        assert!((l - 2.0 * 2f32.sqrt()).abs() < 1e-5 && r.abs() < 1e-6, "내 입력 PA: 왼쪽 끝 팬 {l} {r}");
+        assert_eq!(c.pa_master.load(), 4.0, "전체 음량은 믹서 범위로 자른다");
+        assert_eq!(c.master_gain.load(), 0.5, "개인 마스터는 그대로");
+        let s = m.stats();
+        assert!(!s.running && s.pa_monitor && s.pa_level == 0.0, "듣는 중은 설정 값이라 정지 상태에서도 보인다");
+        m.set_pa_gain(None, 1.0, true, None).unwrap();
+        assert_eq!(c.pa_local_lr_gains(), (0.0, 0.0), "내 입력 PA 음소거");
+        assert_eq!(Code::of(&m.set_pa_gain(Some("alice"), 1.0, false, None).unwrap_err()), Some(Code::EngineNotRunning));
+
+        m.start_monitor_only(cfg()).unwrap();
+        assert_eq!(Code::of(&m.set_pa_gain(Some("alice"), 1.0, false, None).unwrap_err()), Some(Code::EngineNoNetwork));
+        assert!(m.stats().pa_monitor);
+        m.reset_pa();
+        m.stop_monitor_only();
+        m.reset_pa();
+        assert_eq!(c.pa_local_lr_gains(), (1.0, 1.0));
+        assert_eq!(c.pa_master.load(), 1.0);
+        assert!(!m.stats().pa_monitor && !c.pa_monitor.load(Ordering::Relaxed));
+        assert_eq!(c.master_gain.load(), 0.5, "초기화는 개인 믹서를 건드리지 않는다");
     }
 
     #[test]

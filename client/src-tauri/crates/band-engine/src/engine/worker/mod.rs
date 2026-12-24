@@ -321,7 +321,7 @@ impl Worker {
         };
         // 로컬 소스는 항상 켜져 있다(모니터 꺼짐 = 버스 게인 0, 탭에는 계속 나감).
         let local_slot = &bank.slots[LOCAL_SOURCE];
-        local_slot.set_gains((0.0, 0.0), (1.0, 1.0));
+        local_slot.set_gains((0.0, 0.0), (1.0, 1.0), controls.pa_local_lr_gains());
         local_slot.state.store(SLOT_ACTIVE, Ordering::Release);
         Ok(Self {
             capture,

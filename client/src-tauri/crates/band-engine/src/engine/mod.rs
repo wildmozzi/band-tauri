@@ -356,6 +356,24 @@ impl Engine {
         Ok(())
     }
 
+    /// 관객 PA(관람 방송 전용 믹스, P2-30)에서 피어 하나의 음량·음소거·좌우(설계 4절 `engine_set_pa_gain`). 개인 믹서
+    /// (`set_peer_gain`)와 따로 둔 값이라 내 귀(장치 출력)와 녹음 믹스 트랙은 바뀌지 않는다. 내 입력의 PA 값은 엔진과 무관하게
+    /// `MixControls`에 있다(`EngineManager::set_pa_gain`).
+    pub fn set_pa_gain(&self, peer_id: &str, gain: f32, muted: bool, pan: Option<f32>) -> Result<(), String> {
+        self.started_net()?;
+        let reg = self.peers.list.lock();
+        let m = reg.iter().find(|m| m.peer_id == peer_id).ok_or_else(unknown_peer)?;
+        m.mix.set_pa(gain, muted, pan.unwrap_or(0.0));
+        Ok(())
+    }
+
+    /// 지금 붙어 있는 모든 피어의 관객 PA 값을 기본값(0 dB·가운데·음소거 해제)으로(설계 4절 `engine_reset_pa`의 피어 몫).
+    pub fn reset_peer_pa(&self) {
+        for m in self.peers.list.lock().iter() {
+            m.mix.set_pa(1.0, false, 0.0);
+        }
+    }
+
     /// 지터 버퍼 '저지연(0) ↔ 안정(1)' 프로필을 실행 중에 바꾼다(모든 피어 + 이후 추가될 피어, P1-5).
     pub fn set_jitter_profile(&self, profile: f32) -> Result<(), String> {
         if !profile.is_finite() || !(0.0..=1.0).contains(&profile) {

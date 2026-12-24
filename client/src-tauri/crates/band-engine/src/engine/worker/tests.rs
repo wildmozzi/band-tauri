@@ -468,7 +468,7 @@ fn run_feed_sim(p: FeedSim) -> FeedSimResult {
     let (mut rt, mut feed) = output_path(counters.clone(), controls);
     let slot = 1;
     let sh = &feed.bank.slots[slot];
-    sh.set_gains((1.0, 1.0), (1.0, 1.0));
+    sh.set_gains((1.0, 1.0), (1.0, 1.0), (1.0, 1.0));
     sh.state.store(SLOT_ACTIVE, Ordering::Release);
     let mut pf = PeerFeed::new(slot, band_dsp::resample::StreamResampler::new(INTERNAL_RATE, 48_000, 2, band_dsp::config::ResampleQuality::Auto).unwrap(), sh);
     let mut jb = JitterBuffer::new(JitterSettings { min_ms: 0.0, max_ms: 80.0, profile: 0.5 });

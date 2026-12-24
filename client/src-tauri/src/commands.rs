@@ -252,6 +252,45 @@ pub async fn engine_set_peer_gain(
     blocking(move || m.with_engine(|e| e.set_peer_gain(&peer_id, gain, muted, pan))).await
 }
 
+/// 관객 PA(관람 방송 전용 믹스, P2-30)에서 연주자 한 명의 음량·음소거·좌우(설계 4절). `peer_id`가 null이면 내 입력
+/// (엔진이 꺼져 있어도 된다). 개인 믹서(`engine_set_peer_gain`)와 따로 둔 값이다.
+#[tauri::command]
+pub async fn engine_set_pa_gain(
+    state: State<'_, EngineState>,
+    peer_id: Option<String>,
+    gain: f32,
+    muted: bool,
+    pan: Option<f32>,
+) -> Ipc<()> {
+    let m = state.0.clone();
+    blocking(move || m.set_pa_gain(peer_id.as_deref(), gain, muted, pan)).await
+}
+
+/// 관객 PA 전체 음량(0..4, 기본 1, 엔진 재시작 간 유지).
+#[tauri::command]
+pub async fn engine_set_pa_master(state: State<'_, EngineState>, gain: f32) -> Ipc<()> {
+    state.0.set_pa_master(gain);
+    Ok(())
+}
+
+/// "관객 소리 듣기": 켜면 내 장치 출력이 관객 PA 믹스가 된다(개인 믹스·클릭·음원 제외, 짧은 크로스페이드).
+#[tauri::command]
+pub async fn engine_set_pa_monitor(state: State<'_, EngineState>, enabled: bool) -> Ipc<()> {
+    state.0.set_pa_monitor(enabled);
+    Ok(())
+}
+
+/// 관객 PA 값을 모두 기본값으로 하고 "관객 소리 듣기"를 끈다(연주 중단·방송 담당에서 내려올 때). 엔진이 꺼져 있어도 된다.
+#[tauri::command]
+pub async fn engine_reset_pa(state: State<'_, EngineState>) -> Ipc<()> {
+    let m = state.0.clone();
+    blocking(move || {
+        m.reset_pa();
+        Ok(())
+    })
+    .await
+}
+
 /// 피어와의 안전 번호(5자리×4). 두 연주자가 같은 숫자를 보면 시그널링 서버가 키를 바꿔치기하지 않은 것이다.
 #[tauri::command]
 pub async fn engine_safety_code(state: State<'_, EngineState>, peer_id: String) -> Ipc<String> {

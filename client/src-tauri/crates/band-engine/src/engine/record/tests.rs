@@ -293,6 +293,85 @@ fn prefault_rt_write_cost() {
     }
 }
 
+/// 관객 PA 값(P2-30) 한 벌: (내 입력 PA, 피어 PA, 전체 음량, 듣는 중).
+type PaSet = ((f32, f32), (f32, f32), f32, bool);
+
+/// 실제 출력 콜백(`OutputRt::process`)으로 내 입력 + 피어 하나를 1000프레임(청크 256을 넘김) 녹음하고 `00-mix`(32비트 float WAV —
+/// 양자화 없이 샘플 그대로)의 샘플을 돌려준다. `peer_gain` = 피어의 개인 믹서 (L, R). 반환: (믹스 파일, 내 입력 신호, 피어 신호).
+fn record_mix_through_callback(tag: &str, peer_gain: (f32, f32), pa: PaSet) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    use crate::engine::rt::{output_path, SLOT_ACTIVE};
+    let controls = Arc::new(band_dsp::mixer::MixControls::default());
+    let (mut out, mut feed) = output_path(Arc::new(band_dsp::stats::AudioCounters::default()), controls.clone());
+    let (port_rt, ctl) = record_port();
+    out.attach_record(port_rt);
+    let mut rec = Recorder::new(ctl, 48_000);
+    let dir = tmp(tag);
+    let opts = RecordOptions { format: RecordFormat::WavF32, include_mix: true, ..Default::default() };
+    rec.start(opts, &dir, Box::new(|ssrc| (ssrc == 7).then(|| "peer-a".to_string())), 0).unwrap();
+    let frames = 1000usize;
+    // 둘을 더하면 soft clip 무릎(0.8)을 넘는 구간이 있는 큰 신호
+    let local: Vec<f32> = (0..frames * 2).map(|i| 0.9 * ((i / 2) as f32 * 0.05 + (i % 2) as f32 * 0.4).sin()).collect();
+    let peer: Vec<f32> = (0..frames * 2).map(|i| 0.85 * ((i / 2) as f32 * 0.13 + 2.0 + (i % 2) as f32 * 0.2).sin()).collect();
+    let (local_pa, peer_pa, pa_master, pa_monitor) = pa;
+    // 워커가 쓰는 값 그대로: 내 입력은 모니터 꺼짐(버스 0)·녹음 믹스 1, 피어는 개인 게인을 버스·녹음 믹스에. PA는 따로.
+    feed.bank.slots[LOCAL_SOURCE].set_gains((0.0, 0.0), (1.0, 1.0), local_pa);
+    feed.bank.slots[1].set_gains(peer_gain, peer_gain, peer_pa);
+    feed.bank.slots[1].occupant.store(7, Ordering::Relaxed);
+    for s in [LOCAL_SOURCE, 1] {
+        feed.bank.slots[s].playing.store(true, Ordering::Relaxed);
+        feed.bank.slots[s].state.store(SLOT_ACTIVE, Ordering::Release);
+    }
+    controls.pa_master.store(pa_master);
+    controls.pa_monitor.store(pa_monitor, Ordering::Relaxed);
+    feed.prods[LOCAL_SOURCE].push_slice(&local);
+    feed.prods[1].push_slice(&peer);
+    let mut dev = vec![0f32; frames * 2];
+    out.process(&mut dev, 2);
+    // 정지 요청 뒤 콜백 한 번이 끝점을 돌려준다(그 콜백은 녹음에 들어가지 않는다)
+    let job = rec.begin_stop().unwrap();
+    out.process(&mut [0f32; 32], 2);
+    let sum = job.finish().unwrap();
+    rec.reclaim();
+    assert!(sum.error.is_none() && sum.dropped_frames == 0, "{sum:?}");
+    let mix = sum.tracks.iter().find(|t| t.kind == TrackKind::Mix).expect("믹스 트랙");
+    let mut r = hound::WavReader::open(PathBuf::from(&sum.folder).join(&mix.file)).unwrap();
+    assert_eq!((r.spec().channels, r.spec().sample_format), (2, hound::SampleFormat::Float));
+    let samples: Vec<f32> = r.samples::<f32>().map(|v| v.unwrap()).collect();
+    drop(r);
+    std::fs::remove_dir_all(&dir).ok();
+    (samples, local, peer)
+}
+
+/// P2-30(관객 PA): 녹음 믹스 트랙은 개인 믹스 그대로다.
+/// - 변경 전 출력과 샘플 단위로 같다: 변경 전 믹스 트랙은 탭 버스 = 슬롯 순서대로 `내 입력 × 1 + 피어 × 개인 게인`을 더하고
+///   soft clip한 값이었다(큰 신호라 clip 구간을 지난다).
+/// - PA 값(피어·내 입력·전체 음량)과 "듣는 중"을 바꿔도 파일이 비트 단위로 같다 — PA 설정이 녹음에 들어가지 않는다.
+/// - 개인 믹서 값을 바꾸면 그만큼 달라진다(믹스 트랙이 개인 믹스를 따른다).
+#[test]
+fn mix_track_is_personal_mix_and_ignores_pa() {
+    let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
+    let before_pa = |local: &[f32], peer: &[f32], g: (f32, f32)| -> Vec<f32> {
+        local.iter().zip(peer).enumerate().map(|(i, (l, p))| band_dsp::mixer::soft_clip(0.0 + l * 1.0 + p * if i % 2 == 0 { g.0 } else { g.1 })).collect()
+    };
+    let default_pa: PaSet = ((1.0, 1.0), (1.0, 1.0), 1.0, false);
+    let g = (0.7, 1.3);
+    let (mix, local, peer) = record_mix_through_callback("pa-mix-default", g, default_pa);
+    assert_eq!(mix.len(), 2000);
+    let want = before_pa(&local, &peer, g);
+    assert!(local.iter().zip(&peer).filter(|(l, p)| (*l + *p * 0.7).abs() > 0.8).count() > 50, "soft clip 구간을 지나야 한다");
+    assert_eq!(bits(&mix), bits(&want), "믹스 트랙이 관객 PA 전과 샘플 단위로 같아야 한다");
+
+    for (i, pa) in [((0.0, 0.0), (3.0, 0.1), 0.2, false), ((2.0, 0.5), (0.0, 0.0), 4.0, true), ((1.0, 1.0), (1.0, 1.0), 0.0, true)].into_iter().enumerate() {
+        let (m, _, _) = record_mix_through_callback(&format!("pa-mix-{i}"), g, pa);
+        assert_eq!(bits(&m), bits(&want), "PA 값 {i}({pa:?})가 믹스 트랙을 바꿨다");
+    }
+
+    let g2 = (0.0, 0.25); // 왼쪽 음소거에 가까운 개인 믹스
+    let (m2, local2, peer2) = record_mix_through_callback("pa-mix-personal", g2, default_pa);
+    assert_eq!(bits(&m2), bits(&before_pa(&local2, &peer2, g2)));
+    assert_ne!(bits(&m2), bits(&want), "개인 믹서를 바꾸면 믹스 트랙이 달라진다");
+}
+
 /// P2-4a: FLAC 녹음 — 트랙 파일이 `.flac`이고 표준 디코더(claxon)로 열리며, 타임라인 정렬(늦은 피어 앞 무음)과
 /// 이름 바꾸기가 WAV와 같다.
 #[test]

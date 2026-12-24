@@ -23,7 +23,7 @@ pub(crate) struct RecBlock {
     pub(crate) frames: u32,
     /// 샘플 링에 이 청크 샘플이 들어간 슬롯(비트). 슬롯 순서대로 `frames × 2`씩 들어 있다.
     pub(crate) mask: u16,
-    /// 슬롯 샘플 뒤에 믹스(탭 버스) `frames × 2`가 있다.
+    /// 슬롯 샘플 뒤에 믹스(개인 믹스 버스) `frames × 2`가 있다.
     pub(crate) mix: bool,
     /// 슬롯 점유자(피어 ssrc, 로컬 슬롯은 0).
     pub(crate) occ: [u32; MAX_SOURCES],
@@ -51,6 +51,12 @@ pub(crate) struct RecordRt {
 }
 
 impl RecordRt {
+    /// RT: 이 녹음이 믹스 트랙을 쓰는가. 출력 콜백은 이때만 개인 믹스 버스(`mix_bus`)를 섞는다(P2-30).
+    #[inline]
+    pub(crate) fn wants_mix(&self) -> bool {
+        self.include_mix
+    }
+
     /// RT: 청크 시작. 최악의 경우만큼 자리가 없으면 이 청크를 버린다.
     #[inline]
     pub(crate) fn begin(&mut self, pos: u64, n: usize) {
@@ -78,7 +84,8 @@ impl RecordRt {
         }
     }
 
-    /// RT: 청크 끝. 믹스(클릭 없는 탭 버스)를 붙이고 머리를 넣는다. 콜백은 청크마다 반드시 부른다(PR #47 L1).
+    /// RT: 청크 끝. 믹스(클릭 없는 개인 믹스 버스 — 믹스 트랙을 쓰지 않으면 빈 슬라이스)를 붙이고 머리를 넣는다. 콜백은 청크마다
+    /// 반드시 부른다(PR #47 L1).
     /// 믹스 길이가 청크와 다르면 믹스만 빼고 머리를 넣는다(그 자리는 쓰기 스레드가 무음으로 채움 — 링이 어긋나지 않음).
     #[inline]
     pub(crate) fn finish(&mut self, mix: &[f32]) {

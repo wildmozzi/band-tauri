@@ -44,6 +44,8 @@ const ENGINE_STATS: EngineStats = engineStatsFixture({
   deviceBuffer: 128,
   inputLevel: 0.62,
   outputLevel: 0.95,
+  paLevel: 0,
+  paMonitor: false,
   xruns: 0,
   estLatencyMs: 10.3,
   resampler: null,

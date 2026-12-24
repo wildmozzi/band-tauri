@@ -132,6 +132,10 @@ pub struct EngineStats {
     pub device_buffer: u32,
     pub input_level: f32,
     pub output_level: f32,
+    /// 관객 PA 믹스(관람 방송으로 나가는 소리 — soft clip 뒤 PA 버스) 레벨(0..1 RMS, P2-30). 정지 상태면 0.
+    pub pa_level: f32,
+    /// "관객 소리 듣기"가 켜져 있다(`engine_set_pa_monitor` — 장치 출력이 관객 PA 믹스). 설정 값이라 정지 상태에서도 나온다.
+    pub pa_monitor: bool,
     pub xruns: u64,
     pub est_latency_ms: f32,
     /// 내 소리의 송신 프레임(ms, 설정 `frameMs` — 2.5 | 5 | 10). 모든 피어에게 같은 프레임으로 보낸다(코덱은 피어별 `txCodec`).
@@ -194,6 +198,8 @@ impl EngineStats {
             device_buffer: 0,
             input_level: 0.0,
             output_level: 0.0,
+            pa_level: 0.0,
+            pa_monitor: false,
             xruns: 0,
             est_latency_ms: 0.0,
             tx_frame_ms: 0.0,
@@ -417,6 +423,8 @@ impl Engine {
             device_buffer: out_buf,
             input_level: c.input_level.load(),
             output_level: c.output_level.load(),
+            pa_level: c.pa_level.load(),
+            pa_monitor: self.controls.pa_monitor.load(Ordering::Relaxed),
             xruns: c.xruns.load(Ordering::Relaxed),
             est_latency_ms: est,
             tx_frame_ms: frame_ms,

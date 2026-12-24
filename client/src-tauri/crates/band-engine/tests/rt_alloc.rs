@@ -135,7 +135,7 @@ fn rt_callbacks_do_not_allocate() {
     let rec_dir = std::env::temp_dir().join(format!("band-rt-alloc-rec-{}", std::process::id()));
     let mut stops = Vec::new();
     for (i, sh) in feed.bank.slots.iter().enumerate() {
-        sh.set_gains((0.5, 0.4), (0.3, 0.2));
+        sh.set_gains((0.5, 0.4), (0.3, 0.2), (0.6, 0.1));
         sh.playing.store(i != LOCAL_SOURCE, Ordering::Relaxed);
         sh.state.store(SLOT_ACTIVE, Ordering::Release);
     }
@@ -170,13 +170,23 @@ fn rt_callbacks_do_not_allocate() {
                 msh.cap_req.fetch_add(1, Ordering::Release);
             }
             // 녹음 켬/끔 두 번(시작·정지 직후 콜백이 표시 구간 안에 든다)
+            // 한 번은 믹스 트랙 없이, 한 번은 믹스 트랙과 함께(P2-30: 녹음 믹스 버스는 믹스 트랙을 녹음하는 동안만 섞는다)
             2 | 22 => {
-                recorder.start(Default::default(), &rec_dir, Box::new(|_| None), 0).unwrap();
+                let opts = band_engine::testing::engine::record::RecordOptions { include_mix: round == 22, ..Default::default() };
+                recorder.start(opts, &rec_dir, Box::new(|_| None), 0).unwrap();
             }
             15 | 35 => stops.push(recorder.begin_stop().unwrap()),
             30 => feed.bank.slots[MAX_SOURCES - 1].state.store(SLOT_DRAIN, Ordering::Release),
             _ => {}
         }
+        // 관객 PA(P2-30): 라운드마다 PA 게인·전체 음량을 바꾸고, "관객 소리 듣기"를 켰다 껐다 한다 — 크로스페이드(256프레임)가
+        // 콜백 안에서 시작해 끝나는 경우와 콜백 경계를 넘는 경우(i16 4채널 콜백은 128프레임), 측정 자극·녹음·음원과 겹치는 경우를 탄다.
+        for (i, sh) in feed.bank.slots.iter().enumerate() {
+            let g = ((round + i as u32) % 5) as f32 * 0.3;
+            sh.set_gains((0.5, 0.4), (0.3, 0.2), (g, 1.2 - g));
+        }
+        controls.pa_master.store(0.5 + (round % 4) as f32);
+        controls.pa_monitor.store(matches!(round % 10, 3..=5 | 8), Ordering::Relaxed);
         // 다음 콜백 범위 안의 클릭(강박)
         let played = counters.out_played_frames.load(Ordering::Relaxed);
         // 음원 블록(콜백 두 번이 728프레임을 낸다): 제때 이어지는 블록 / 이미 지난 블록(늦음) / 없음(언더런) / 새 epoch(램프로
@@ -222,6 +232,12 @@ fn rt_callbacks_do_not_allocate() {
     for r in &recs {
         assert!(r.duration_sec > 0.0 && !r.tracks.is_empty() && r.dropped_frames == 0, "녹음 경로: {r:?}");
     }
+    let has_mix: Vec<bool> = recs.iter().map(|r| r.tracks.iter().any(|t| t.file.starts_with("00-mix"))).collect();
+    assert_eq!(has_mix, [false, true], "믹스 트랙 없는 녹음과 있는 녹음을 모두 탔다: {recs:?}");
+    // 관객 PA 버스가 탭 링에 실렸다(탭은 비우지 않았으니 처음 콜백들의 샘플이 남아 있다)
+    let mut tap = vec![0f32; 4096];
+    let got = feed.tap.pop_slice(&mut tap);
+    assert!(got > 0 && tap[..got].iter().any(|&x| x != 0.0), "관객 PA 버스 경로");
     // 경로가 실제로 돌았는지(공회전 방지)
     assert!(counters.xruns.load(Ordering::Relaxed) > 0, "언더런 경로");
     assert!(click.clicks.load(Ordering::Relaxed) > 0, "클릭 경로");

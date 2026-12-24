@@ -305,12 +305,14 @@ engine/mod.rs	method	record_start
 engine/mod.rs	method	recorder
 engine/mod.rs	method	relay_addr_for_host
 engine/mod.rs	method	remove_peer
+engine/mod.rs	method	reset_peer_pa
 engine/mod.rs	method	safety_code
 engine/mod.rs	method	set_backing_transport
 engine/mod.rs	method	set_echo_mode
 engine/mod.rs	method	set_jitter_profile
 engine/mod.rs	method	set_loopback_offset
 engine/mod.rs	method	set_metronome
+engine/mod.rs	method	set_pa_gain
 engine/mod.rs	method	set_peer_gain
 engine/mod.rs	method	set_relay
 engine/mod.rs	method	start
@@ -398,6 +400,8 @@ engine/report.rs	field	nat
 engine/report.rs	field	network
 engine/report.rs	field	out_delay_ms
 engine/report.rs	field	output_level
+engine/report.rs	field	pa_level
+engine/report.rs	field	pa_monitor
 engine/report.rs	field	path
 engine/report.rs	field	peer_clock
 engine/report.rs	field	peer_echoing
@@ -621,6 +625,7 @@ manager.rs	method	measure_loopback
 manager.rs	method	new
 manager.rs	method	plan_backing_transport
 manager.rs	method	record_stop
+manager.rs	method	reset_pa
 manager.rs	method	set_backing_gain
 manager.rs	method	set_backing_stems
 manager.rs	method	set_backing_transport
@@ -631,6 +636,9 @@ manager.rs	method	set_master_gain
 manager.rs	method	set_metronome_gain
 manager.rs	method	set_metronome_sound
 manager.rs	method	set_monitor
+manager.rs	method	set_pa_gain
+manager.rs	method	set_pa_master
+manager.rs	method	set_pa_monitor
 manager.rs	method	set_relay
 manager.rs	method	snapshot
 manager.rs	method	start

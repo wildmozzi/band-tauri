@@ -1309,6 +1309,83 @@ fn peer_pan_and_levels() {
     drop(a);
 }
 
+/// 관객 PA(P2-30) 끝에서 끝: 방송 믹스(믹스 탭)는 개인 믹서와 따로 움직인다.
+/// A(사인) → B(무음 입력). B에서 ① 개인 믹서로 A를 음소거해도 탭은 그대로 ② PA 게인·전체 음량은 탭만 바꾸고 내 귀는 그대로
+/// ③ "관객 소리 듣기"를 켜면 개인 음소거와 무관하게 장치 출력이 PA 믹스 ④ 초기화하면 기본값. 임계는 모두 비율(진행량으로 기다림).
+#[test]
+fn audience_pa_mix_is_independent_of_personal_mix() {
+    let _g = RT_LOCK.lock();
+    let controls_b = Arc::new(MixControls::default());
+    let backend_b = FakeBackend::silence(48_000);
+    let sink_b = backend_b.sink.clone();
+    let a = Engine::start(config(128, 5.0), Arc::new(sine_backend()), Arc::new(MixControls::default()), Some(("alice".into(), test_net()))).unwrap();
+    let mut b = Engine::start(config(128, 5.0), Arc::new(backend_b), controls_b.clone(), Some(("bob".into(), test_net()))).unwrap();
+    let (addr_a, addr_b) = (local_addr(&a), local_addr(&b));
+    a.add_peer("bob".into(), &with_candidate(b.descriptor().unwrap(), addr_b)).unwrap();
+    b.add_peer("alice".into(), &with_candidate(a.descriptor().unwrap(), addr_a)).unwrap();
+    assert!(wait_connected(&a, HANG) && wait_connected(&b, HANG), "연결 실패");
+    let tap: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::new()));
+    let t = tap.clone();
+    b.subscribe_mix(Box::new(move |bytes| {
+        t.lock().extend(bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)));
+    }))
+    .unwrap();
+    // 지금부터 쌓인 50ms 창의 (탭 L rms, 장치 L rms)이 조건을 만족할 때까지 기다린다.
+    let settle = |what: &str, cond: &dyn Fn(f32, f32) -> bool| -> (f32, f32) {
+        let (from_tap, from_dev) = (tap.lock().len(), sink_b.lock().len());
+        let mut got = (0f32, 0f32);
+        let ok = wait_until(HANG, || {
+            let (Some((t, _)), Some((d, _))) = (tail_rms_after(&tap, from_tap, 2400), tail_rms_after(&sink_b, from_dev, 2400)) else {
+                return false;
+            };
+            got = (t, d);
+            cond(t, d)
+        });
+        assert!(ok, "{what}: 탭 rms {:.4}, 장치 rms {:.4}", got.0, got.1);
+        println!("관객 PA — {what}: 탭 rms {:.4}, 장치 rms {:.4}", got.0, got.1);
+        got
+    };
+    let near = |x: f32, want: f32| (x / want - 1.0).abs() < 0.15;
+
+    // 기본값: 방송 = 내 귀 = A의 사인(0 dB)
+    let (tap0, dev0) = settle("기본값", &|t, d| t > 0.25 && d > 0.25);
+    assert!(near(tap0, dev0), "기본값에서는 방송과 개인 믹스가 같다: {tap0} vs {dev0}");
+    assert!(!b.stats().pa_monitor);
+
+    // ① 개인 믹서로 A를 음소거: 내 귀는 무음, 방송은 그대로
+    b.set_peer_gain("alice", 1.0, true, None).unwrap();
+    let (t, _) = settle("개인 음소거", &|_, d| d < 1e-3);
+    assert!(near(t, tap0), "개인 음소거가 방송을 바꿨다: {t} vs {tap0}");
+    let pa_level = b.stats().pa_level;
+    assert!(near(pa_level, tap0), "paLevel {pa_level} = 방송 믹스 레벨 {tap0}");
+    assert!(b.stats().output_level < 1e-3);
+
+    // ② PA 게인 0.5 → 방송 절반, 전체 음량 0.5 → 다시 절반. 내 귀는 계속 무음(개인 음소거 그대로)
+    b.set_pa_gain("alice", 0.5, false, None).unwrap();
+    settle("PA 게인 0.5", &|t, d| near(t, tap0 * 0.5) && d < 1e-3);
+    controls_b.pa_master.store(0.5);
+    settle("PA 전체 음량 0.5", &|t, d| near(t, tap0 * 0.25) && d < 1e-3);
+
+    // ③ 관객 소리 듣기: 개인 음소거와 무관하게 장치 출력 = 방송 믹스
+    controls_b.pa_monitor.store(true, Ordering::Relaxed);
+    settle("듣는 중", &|t, d| near(t, tap0 * 0.25) && near(d, tap0 * 0.25));
+    assert!(b.stats().pa_monitor);
+    // PA에서 음소거하면 방송도, 듣는 중인 내 귀도 무음
+    b.set_pa_gain("alice", 1.0, true, None).unwrap();
+    settle("PA 음소거(듣는 중)", &|t, d| t < 1e-3 && d < 1e-3);
+    assert!(b.set_pa_gain("nobody", 1.0, false, None).is_err(), "모르는 피어");
+
+    // ④ 초기화: PA 기본값 + 듣는 중 끔 → 방송은 처음과 같고 내 귀는 개인 음소거 그대로 무음
+    controls_b.reset_pa();
+    b.reset_peer_pa();
+    settle("초기화", &|t, d| near(t, tap0) && d < 1e-3);
+    assert!(!b.stats().pa_monitor);
+    // 개인 음소거를 풀면 내 귀도 돌아온다
+    b.set_peer_gain("alice", 1.0, false, None).unwrap();
+    settle("개인 음소거 해제", &|t, d| near(t, tap0) && near(d, dev0));
+    drop(a);
+}
+
 // ============================================================================
 // 입장 → 연결·첫 소리(P1-20, GOAL 3-6)
 // ============================================================================
