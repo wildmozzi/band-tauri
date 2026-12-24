@@ -1,11 +1,11 @@
 import { lazy, Suspense, useState, type ComponentType, type ReactNode } from 'react'
-import { useSearchParams } from 'react-router-dom'
 import { loadAuthPreview } from '../../features/auth'
 // 타입만 — 결제 기능(첫 묶음)을 이 묶음에서 import하지 않는다(이유는 ShellPreviewProps)
 import type { PaymentPreviewProps } from '../../features/payment'
 import { loadRoomsPreview } from '../../features/rooms'
 import { loadSettingsPreview } from '../../features/settings'
 import { useHideAppChrome } from '../../shared/lib/appChrome'
+import { usePreviewQuery } from '../../shared/lib/usePreviewQuery'
 import type { ThemePreference } from '../../shared/lib/theme'
 import { NotFound } from '../NotFound'
 import { AppFrame } from '../shell/AppFrame'
@@ -42,6 +42,8 @@ const FAILS = ['info', 'none'] as const
 const CHANGES = ['none', 'upgrade', 'extend', 'downgrade', 'scheduled'] as const
 const PAYMENT_SCREENS = ['pricing', 'payment', 'payment-success', 'payment-fail'] as const
 const THEMES = ['dark', 'light'] as const
+/** 이 미리보기가 읽는 주소 이름 전부 — 여기 없는 이름이 오면 콘솔 오류(usePreviewQuery) */
+const QUERY_KEYS = ['screen', 'user', 'list', 'dialog', 'audio', 'update', 'echo', 'create', 'auth', 'tab', 'plan', 'busy', 'change', 'security', 'post', 'stems', 'history', 'score', 'rec', 'pay', 'result', 'fail', 'theme', 'app'] as const
 const ACCOUNT = { email: 'doyun@example.com', photoUrl: null }
 const nothing = () => {}
 
@@ -113,8 +115,7 @@ export interface ShellPreviewProps {
  * 머리글의 로그아웃·오디오 설정은 아무 일도 하지 않고, 테마 고르기는 고른 표시만 바꾼다(처음은 시스템 설정). 창 폭을 900px 아래로 줄이면 좁은 머리글(메뉴 버튼)이 된다.
  */
 export function ShellPreview({ planBadge, home, homeMember, paymentPreview: PaymentPreview }: ShellPreviewProps) {
-  const [params] = useSearchParams()
-  const pick = <T extends string>(options: readonly T[], key: string): T => options.find((o) => o === params.get(key)) ?? options[0]
+  const { params, pick } = usePreviewQuery(QUERY_KEYS)
   const screen = pick(SCREENS, 'screen')
   const user = pick(USERS, 'user')
   const signedIn = user !== 'guest'

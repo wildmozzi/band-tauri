@@ -3,7 +3,7 @@ import { backingHistoryKey } from '../backingHistoryApi'
 import { PREVIEW_BACKINGS, PREVIEW_BACKING_HISTORY, previewBacking, previewBackingCommands } from './previewBacking'
 import { lazy, Suspense, useEffect, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { useSearchParams } from 'react-router-dom'
+import { usePreviewQuery } from '../../../shared/lib/usePreviewQuery'
 import { roomKeys } from '../../rooms'
 // 화면은 앱과 같은 지연 묶음에서 받는다 — 여기서 정적으로 import하면 화면 코드가 웹 첫 화면과 함께 쓰는 묶음으로 올라간다(e2e/bundle-budget)
 import { DesktopRoom } from '../components/desktop/desktopRoomLoader'
@@ -51,6 +51,8 @@ function previewActions(store: RoomSessionStore, backing: BackingCommands | null
 const THEMES = ['dark', 'light'] as const
 const ENDED = ['signed-out', 'switched'] as const
 const DIALOGS = ['info', 'settings', 'recordings', 'instrument', 'instrument-change', 'signout'] as const
+/** 이 미리보기가 읽는 주소 이름 전부 — 여기 없는 이름이 오면 콘솔 오류(usePreviewQuery) */
+const QUERY_KEYS = ['view', 'theme', 'dialog', 'ended', 'recording', 'backing'] as const
 type PreviewDialog = (typeof DIALOGS)[number]
 
 // 악기 대화상자는 앱에서는 합주실 화면 묶음에 들어 있다 — 여기서 정적으로 import하면 그 묶음이 갈라지므로 따로 받는다
@@ -110,14 +112,14 @@ function DialogPreview({ dialog, isHost }: { dialog: PreviewDialog; isHost: bool
  * ?theme=dark(기본) | light — 테마는 이 화면의 바깥 컨테이너에만 건다(웹 화면 위아래의 사이트 머리글·바닥글은 실제 테마를 따른다).
  */
 export function RoomPreview() {
-  const [params] = useSearchParams()
-  const view = PREVIEW_VIEWS.find((v) => v === params.get('view')) ?? ('performer' satisfies PreviewView)
-  const theme = THEMES.find((t) => t === params.get('theme')) ?? 'dark'
-  const dialog = DIALOGS.find((x) => x === params.get('dialog'))
+  const { params, pick, pickOptional } = usePreviewQuery(QUERY_KEYS)
+  const view = pickOptional(PREVIEW_VIEWS, 'view') ?? ('performer' satisfies PreviewView)
+  const theme = pick(THEMES, 'theme')
+  const dialog = pickOptional(DIALOGS, 'dialog') ?? undefined
   const isHost = view === 'performer' || view === 'web-host'
-  const ended = ENDED.find((x) => x === params.get('ended')) ?? null
+  const ended = pickOptional(ENDED, 'ended')
   const recordingNow = params.get('recording') === '1'
-  const backing = PREVIEW_BACKINGS.find((x) => x === params.get('backing')) ?? null
+  const backing = pickOptional(PREVIEW_BACKINGS, 'backing')
   const qc = useQueryClient()
   const runtime = useMemo<RoomRuntime>(() => {
     // 미니 플레이어의 방 이름은 방 상세 캐시에서 온다
