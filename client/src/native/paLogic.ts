@@ -24,12 +24,23 @@ export const PA_START_WAIT_MS = 300
 export const PA_ACK_TIMEOUT_MS = 2000
 /** 채널별 전송 간격 — 마지막 값만 보낸다(설계 2.2절) */
 export const PA_SEND_INTERVAL_MS = 50
+/**
+ * 연결 전체의 `pa-mix-set` 전송 상한(토큰 버킷) — 서버의 전용 버킷(초당 40, 순간 60) 아래로 둔다(리뷰 #350 재리뷰 N1).
+ * 채널별 50 ms만으로는 채널 셋을 같이 움직이면 초당 60개가 되어 서버가 버리고, 서버는 `pa-rate-limited`를 100 ms에 한 번만 알려 조용히 잃는다.
+ * 넘치는 조작은 버리지 않고 자리가 날 때까지 미룬다(채널마다 마지막 값만 남으므로 잃는 값이 없다).
+ */
+export const PA_SEND_RATE_PER_SEC = 32
+export const PA_SEND_BURST = 8
 /** `pa-rate-limited` 뒤 마지막 값을 다시 보내기까지 */
 export const PA_RATE_RETRY_MS = 200
 /** `pa-subscribe-rejected`(`not-broadcaster`) 뒤 한 번 다시 구독하기까지(또 거부되면 타이머로는 다시 하지 않는다) */
 export const PA_RESUBSCRIBE_MS = 5000
 
 export const PA_UNDELIVERED_NOTICE = '관객 PA 변경이 전달되지 않았습니다.'
+/** `pa-rate-limited`: 되돌리지 않고 다시 보내는 중이다 — 확인되면 지운다 */
+export const PA_RATE_LIMITED_NOTICE = '조작이 너무 잦아 관객 PA 변경이 조금 늦게 전달됩니다.'
+/** 갖고 있던 조절 권한이 없어졌다(`pa-not-allowed`·`pa-mix-access { canControl: false }`) — 탭이 닫힌 이유 */
+export const PA_ACCESS_LOST_NOTICE = '관객 PA 조절 권한이 없어져 관객 PA 탭을 닫았습니다.'
 
 /** S→C `pa-mix-state`(server/src/signaling/protocol.ts `PaMixState`) */
 export interface PaStateMsg {
@@ -173,7 +184,7 @@ export function dropPaPending(st: PaState, key?: string, op?: number): PaState {
 /** 화면에 내보내는 값. 권한이 없으면 값을 싣지 않는다(방송 담당이 받은 값은 화면에 없다 — 설계 2.1절) */
 export function paViewOf(st: PaState, listening: boolean, notice: string | null): PaView {
   const s = st.server
-  if (!st.canControl || !s) return { epoch: null, rev: 0, canControl: st.canControl, master: 1, channels: {}, broadcaster: null, listening, lastOp: {}, notice: null }
+  if (!st.canControl || !s) return { epoch: null, rev: 0, canControl: st.canControl, master: 1, channels: {}, broadcaster: null, listening, lastOp: {}, notice }
   const channels: Record<string, PaChannel> = {}
   for (const peerId of Object.keys(s.channels)) channels[peerId] = st.pending[peerId]?.value ?? s.channels[peerId]
   const lastOp: Record<string, number> = {}

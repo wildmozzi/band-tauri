@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MixBroadcaster, MixSource, type MixSourceDeps, type PeerConnectionLike } from './mixBridge'
-import { PA_ACK_TIMEOUT_MS, PA_MASTER, PA_RATE_RETRY_MS, PA_RESUBSCRIBE_MS, PA_START_WAIT_MS, PA_UNDELIVERED_NOTICE } from './paLogic'
+import { PA_ACCESS_LOST_NOTICE, PA_ACK_TIMEOUT_MS, PA_MASTER, PA_RATE_LIMITED_NOTICE, PA_RATE_RETRY_MS, PA_RESUBSCRIBE_MS, PA_SEND_BURST, PA_START_WAIT_MS, PA_UNDELIVERED_NOTICE } from './paLogic'
 import { PaSession } from './paSession'
 import type { PaChannel } from './paView'
 
@@ -551,6 +551,54 @@ describe('조작(권한자)', () => {
     expect(pa.getView()).toMatchObject({ master: 1, lastOp: {} })
   })
 
+  it('채널 넷과 전체 음량을 4초 동안 같이 움직여도 서버 버킷(초당 40, 순간 60)을 넘지 않고, 마지막 값이 모두 나간다(재리뷰 N1)', async () => {
+    const s = setup()
+    s.performing()
+    const ids = ['A', 'B', 'C', 'D']
+    const channels = Object.fromEntries(ids.map((id) => [id, ch()]))
+    s.pa.handleSignal(state({ canControl: true, channels }))
+    const { pa, sent, world } = s
+    // 서버의 전용 버킷을 그대로 흉내 낸다: 넘치면 버린다(그리고 100 ms에 한 번만 알린다 — 여기서는 버린 수만 센다)
+    let tokens = 60
+    let dropped = 0
+    let seen = 0
+    const serve = (ms: number) => {
+      tokens = Math.min(60, tokens + (ms * 40) / 1000)
+      for (; seen < sent.length; seen++) {
+        if (tokens >= 1) tokens -= 1
+        else dropped++
+      }
+    }
+    const targets = [...ids, PA_MASTER]
+    const step = 10
+    for (let t = 0; t < 4000; t += step) {
+      // 확인이 오지 않으면 2초 뒤 되돌린다 — 서버가 받은 만큼 확인해 준다
+      if (t % 500 === 0) pa.handleSignal(state({ canControl: true, rev: 2 + t, ackOp: sent.length, channels }))
+      for (const key of targets) pa.set(key, { gain: 1 - t / 4000 })
+      world.clock += step
+      await advance(step)
+      serve(step)
+    }
+    // 손을 뗀 뒤: 미뤄 둔 마지막 값이 모두 나간다
+    for (let i = 0; i < 50; i++) {
+      world.clock += step
+      await advance(step)
+      serve(step)
+    }
+    expect(dropped).toBe(0)
+    // 처음의 여유분(PA_SEND_BURST)을 빼면 초당 32개 — 4.5초 동안 서버 한도(초당 40)보다 적다
+    expect(sent.length).toBeLessThanOrEqual(PA_SEND_BURST + Math.ceil(4.5 * 32))
+    expect(sent.length).toBeGreaterThan(100)
+    const finalGain = 1 - 3990 / 4000
+    for (const key of targets) {
+      const mine = sent.filter((m) => (key === PA_MASTER ? m.target === PA_MASTER : (m.target as { peerId?: string }).peerId === key))
+      expect(last(mine)!.gain).toBe(finalGain)
+    }
+    // 번호는 보낸 순서 그대로다
+    expect(sent.map((m) => m.op)).toEqual(sent.map((_, i) => i + 1))
+    expect(pa.getView().notice).toBeNull()
+  })
+
   it('pa-rate-limited: 되돌리지 않고 마지막 값을 200 ms 뒤 한 번 더 보낸다', async () => {
     const { pa, sent } = controller()
     pa.set('B', { gain: 0.5 })
@@ -560,6 +608,34 @@ describe('조작(권한자)', () => {
     await advance(PA_RATE_RETRY_MS)
     expect(sent).toHaveLength(2)
     expect(sent[1]).toEqual({ type: 'pa-mix-set', op: 2, target: { peerId: 'B' }, gain: 0.5, pan: 0, muted: false })
+  })
+
+  it('pa-rate-limited: 늦게 전달된다고 알리고, 밀린 조작이 모두 확인되면 안내를 지운다', async () => {
+    const { pa } = controller()
+    pa.set('B', { gain: 0.5 })
+    pa.handleSignal({ type: 'error', code: 'pa-rate-limited', message: 'x' })
+    expect(pa.getView().notice).toBe(PA_RATE_LIMITED_NOTICE)
+    // 끄는 동안에는 안내가 깜박이지 않는다
+    pa.set('B', { gain: 0.4 })
+    expect(pa.getView().notice).toBe(PA_RATE_LIMITED_NOTICE)
+    await advance(PA_RATE_RETRY_MS)
+    pa.handleSignal(state({ canControl: true, rev: 2, ackOp: 2, channels: { me: ch(), B: ch({ gain: 0.4 }) } }))
+    expect(pa.getView()).toMatchObject({ notice: null, lastOp: {} })
+  })
+
+  it('갖고 있던 권한을 잃으면 탭이 닫힌 이유를 알리고(닫을 수 있다), 권한이 돌아오면 지운다 — 권한이 없던 사람에게는 알리지 않는다', () => {
+    const { pa } = controller()
+    pa.handleSignal({ type: 'error', code: 'pa-not-allowed', message: 'x' })
+    expect(pa.getView()).toMatchObject({ canControl: false, channels: {}, notice: PA_ACCESS_LOST_NOTICE })
+    pa.handleSignal({ type: 'pa-mix-access', canControl: true })
+    expect(pa.getView().notice).toBeNull()
+    pa.handleSignal({ type: 'pa-mix-access', canControl: false })
+    pa.dismissNotice()
+    expect(pa.getView().notice).toBeNull()
+    const other = setup()
+    other.performing()
+    other.pa.handleSignal({ type: 'error', code: 'pa-not-allowed', message: 'x' })
+    expect(other.pa.getView().notice).toBeNull()
   })
 
   it('pa-rate-limited: 서버가 버린 조작보다 높은 번호가 확인돼도 그 채널의 값을 다시 보낸다(리뷰 #350 M1)', async () => {
@@ -628,9 +704,9 @@ describe('조작(권한자)', () => {
       await flush()
       expect(pa.getView()).toMatchObject({ canControl: false, epoch: null, channels: {}, lastOp: {} })
       expect(last(engineCalls)).toBe('reset')
-      // 되돌리기 타이머도 남지 않는다
+      // 되돌리기 타이머도 남지 않는다 — 안내는 탭이 닫힌 이유뿐이다
       await advance(PA_ACK_TIMEOUT_MS)
-      expect(pa.getView().notice).toBeNull()
+      expect(pa.getView().notice).toBe(PA_ACCESS_LOST_NOTICE)
     }
   })
 
