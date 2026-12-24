@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import type { EngineStats, MetronomeStats, PeerStats } from '../../../../native/engineApi'
+import { cpuStatsFixture } from '../../../../native/testing/engineStats'
 
 const room = vi.hoisted(() => ({
   engineStats: null as Partial<EngineStats> | null,
@@ -22,7 +23,7 @@ import { EngineDiagnostics } from './EngineDiagnostics'
 import { engineDiagLines } from './engineDiagLines'
 
 const stats = (over: Partial<EngineStats> = {}): EngineStats =>
-  ({ running: true, sampleRate: 48_000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, peers: [], ...over }) as EngineStats
+  ({ running: true, sampleRate: 48_000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, peers: [], cpu: cpuStatsFixture(), ...over }) as EngineStats
 
 afterEach(() => {
   cleanup()

@@ -27,19 +27,19 @@ export const pickIsRecording = (stats: EngineStats | null): boolean => stats?.re
  */
 export const pickMetronomeDiag = (stats: EngineStats | null) => {
   const m = stats?.metronome
-  const round = (v: number | null | undefined, step: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v / step) * step : null)
+  const round = (v: number | null, step: number) => (v !== null && Number.isFinite(v) ? Math.round(v / step) * step : null)
   if (!m?.running) return { running: false as const }
   return {
     running: true as const,
     synced: m.synced,
     refPeer: m.refPeerId != null,
-    refClockUnsupported: m.refClockUnsupported ?? false,
+    refClockUnsupported: m.refClockUnsupported,
     clockRttMs: round(m.clockRttMs, 0.1),
     clockOffsetMs: round(m.clockOffsetMs, 0.01),
     driftPpm: round(m.driftPpm, 0.1),
-    lateClicks: m.lateClicks ?? null,
-    skippedClicks: m.skippedClicks ?? null,
-    shiftedClicks: m.shiftedClicks ?? null,
+    lateClicks: m.lateClicks,
+    skippedClicks: m.skippedClicks,
+    shiftedClicks: m.shiftedClicks,
   }
 }
 

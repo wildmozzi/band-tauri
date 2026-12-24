@@ -17,12 +17,11 @@ export interface MetronomeSyncView {
 const ms = (v: number | null, digits: number, signed = false) =>
   v == null ? '—' : `${signed && v > 0 ? '+' : ''}${v.toFixed(digits)}ms`
 const ppm = (v: number | null) => (v == null ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(1)}ppm`)
-const count = (v: number | null) => (v == null ? '—' : String(v))
 
 /** isHost: 패널이 아는 방장 여부(엔진의 refPeerId 유무로 추론하지 않는다, #253 리뷰 L-1) */
 export function metronomeSyncView(d: MetronomeDiag, isHost: boolean): MetronomeSyncView | null {
   if (!d.running) return null
-  const clicks = `늦은 클릭 ${count(d.lateClicks)} · 뺀 박 ${count(d.skippedClicks)} · 옮긴 클릭 ${count(d.shiftedClicks)}`
+  const clicks = `늦은 클릭 ${d.lateClicks} · 뺀 박 ${d.skippedClicks} · 옮긴 클릭 ${d.shiftedClicks}`
   let clock: string
   let clockFail = false
   if (isHost) {
@@ -43,11 +42,11 @@ export function metronomeSyncView(d: MetronomeDiag, isHost: boolean): MetronomeS
     follower && `시계 기울기(driftPpm): ${ppm(d.driftPpm)}`,
     follower &&
       `엔진 시작 시각 차(clockOffsetMs = 방장 시계 − 내 시계): ${ms(d.clockOffsetMs, 2, true)} — 두 PC가 엔진을 켠 시각 차이라 수 초~수 분이 정상(동기 오차 아님)`,
-    `늦은 클릭(lateClicks): ${count(d.lateClicks)}`,
-    `뺀 박(skippedClicks): ${count(d.skippedClicks)} — 자리가 20ms 넘게 지났거나 이중 클릭 방지(BPM 변경 때도 생김)`,
-    `옮긴 클릭(shiftedClicks): ${count(d.shiftedClicks)} — 1ms 넘게 어긋나게 울린 클릭`,
+    `늦은 클릭(lateClicks): ${d.lateClicks}`,
+    `뺀 박(skippedClicks): ${d.skippedClicks} — 자리가 20ms 넘게 지났거나 이중 클릭 방지(BPM 변경 때도 생김)`,
+    `옮긴 클릭(shiftedClicks): ${d.shiftedClicks} — 1ms 넘게 어긋나게 울린 클릭`,
   ]
     .filter(Boolean)
     .join('\n')
-  return { text: `${clock} · ${clicks}`, title, warn: (d.lateClicks ?? 0) > 0 || clockFail }
+  return { text: `${clock} · ${clicks}`, title, warn: d.lateClicks > 0 || clockFail }
 }

@@ -18,7 +18,6 @@ describe('engineText', () => {
       callbacks: 750,
       windowMs: 2000,
     })
-    expect(formatCpu(undefined)).toBeNull()
     expect(formatCpu({ ...cpu, windowMs: 0 })).toBeNull()
     expect(formatCpu(cpu)).toBe('CPU 워커 3.1% · 콜백 0.8% (p99 42µs)')
     expect(formatCpu({ ...cpu, workerPct: null, callbacks: 0 })).toBe('CPU 워커 -- · 콜백 0.8%')
@@ -38,7 +37,6 @@ describe('engineText', () => {
     expect(formatMs(12.44)).toBe('12ms')
     expect(formatMs(1.26, 1)).toBe('1.3ms')
     expect(formatMs(null)).toBe('--')
-    expect(formatMs(undefined)).toBe('--')
     expect(formatMs(Infinity)).toBe('--')
   })
 
