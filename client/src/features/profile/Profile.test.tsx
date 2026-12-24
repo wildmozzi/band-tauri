@@ -38,6 +38,7 @@ vi.mock('../../shared/lib/supabaseClient', () => ({ isSupabaseConfigured: () => 
 import { ALL_PLAN_FEATURES } from '../payment'
 import { getThemeController, THEME_STORAGE_KEY } from '../../shared/lib/theme'
 import { Profile } from './Profile'
+import { noticeMessages, resetNotices } from '../../shared/ui/notify/testing'
 
 function Where() {
   return <span data-testid="where">{useLocation().pathname}</span>
@@ -71,9 +72,10 @@ beforeEach(() => {
   h.save.mockReset().mockResolvedValue()
   h.upload.mockReset().mockResolvedValue('https://api.example/me.webp')
   h.signOutOthers.mockReset().mockResolvedValue()
-  vi.spyOn(window, 'alert').mockImplementation(() => {})
+  resetNotices()
 })
 afterEach(() => {
+  resetNotices()
   cleanup()
   vi.restoreAllMocks()
 })
@@ -231,7 +233,7 @@ describe('내 정보', () => {
     expect(h.save.mock.calls).toEqual([
       [{ userId: 'u1', form: { nickname: '새 값 0', bio: '새 값 1', instagram: '새 값 2', youtube: '새 값 3', twitter: '새 값 4' } }],
     ])
-    expect(window.alert).toHaveBeenCalledWith('프로필이 업데이트되었습니다.')
+    expect(noticeMessages()).toContainEqual('프로필이 업데이트되었습니다.')
     expect(button('수정하기')).toBeTruthy()
     expect(shown('닉네임')).toBe('새 값 0')
   })
@@ -244,7 +246,7 @@ describe('내 정보', () => {
     type('닉네임', '새닉')
     fireEvent.click(button('저장'))
     await act(async () => {})
-    expect(window.alert).toHaveBeenCalledWith('프로필 업데이트에 실패했습니다.')
+    expect(noticeMessages()).toContainEqual('프로필 업데이트에 실패했습니다.')
     expect(box('닉네임').value).toBe('새닉')
     expect(button('저장')).toBeTruthy()
   })
@@ -347,7 +349,7 @@ describe('사진', () => {
     Object.defineProperty(fileInput(), 'files', { value: [new File(['GIF89a'], 'a.gif', { type: 'image/gif' })] })
     fireEvent.change(fileInput())
     expect(h.upload).not.toHaveBeenCalled()
-    expect(window.alert).toHaveBeenCalledWith(expect.stringContaining('jpg, png, webp'))
+    expect(noticeMessages()).toContainEqual(expect.stringContaining('jpg, png, webp'))
   })
 })
 

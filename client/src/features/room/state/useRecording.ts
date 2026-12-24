@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { RoomSessionStore } from './roomSessionStore'
+import { showNotice } from '../../../shared/ui/notify'
 
 export interface Recording {
   id: string
@@ -65,7 +66,7 @@ export function useRecording(resolveSource: () => Promise<RecordingSource | null
     }
     if (!source || source.stream.getAudioTracks().length === 0) {
       source?.release?.()
-      alert('녹음할 오디오가 없습니다. 연주가 들리는 상태에서 녹음해주세요.')
+      showNotice('녹음할 오디오가 없습니다. 연주가 들리는 상태에서 녹음해주세요.', 'warn')
       return
     }
     try {
@@ -88,7 +89,7 @@ export function useRecording(resolveSource: () => Promise<RecordingSource | null
         if (epoch !== epochRef.current) return
         const chunks = chunksRef.current
         if (chunks.length === 0) {
-          alert('녹음된 데이터가 없습니다.')
+          showNotice('녹음된 데이터가 없습니다.', 'warn')
           return
         }
         const type = recorder.mimeType || 'audio/webm'
@@ -110,7 +111,7 @@ export function useRecording(resolveSource: () => Promise<RecordingSource | null
     } catch (err) {
       source.release?.()
       recorderRef.current = null
-      alert('녹음을 시작할 수 없습니다: ' + (err instanceof Error ? err.message : '알 수 없는 오류'))
+      showNotice('녹음을 시작할 수 없습니다: ' + (err instanceof Error ? err.message : '알 수 없는 오류'), 'bad')
     }
   }, [setIsRecording, setRecordings, setRecordingDuration])
 

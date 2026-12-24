@@ -135,8 +135,11 @@ for (const part of PARTS) {
       const reload = alert(page).getByRole('button', { name: '새로고침' })
       await expect(reload).toBeVisible()
       net.on = false
-      page.once('dialog', (d) => void d.accept())
-      await Promise.all([page.waitForEvent('load'), reload.click()])
+      // 합주실 안(방 정보)이면 앱 안 확인 창이 먼저 뜬다. 방 밖(내 합주실)이면 바로 새로고침
+      const reloaded = page.waitForEvent('load')
+      await reload.click()
+      if (part.chunk === 'RoomInfoModal') await page.getByRole('dialog', { name: '새로고침할까요?' }).getByRole('button', { name: '새로고침' }).click()
+      await reloaded
       await expect(part.alive(page)).toBeVisible()
       if (part.chunk === 'MyRooms') await expect(page.getByRole('button', { name: '로그아웃' })).toBeVisible()
       await part.button(page).click()
@@ -154,13 +157,13 @@ test.describe('새로고침은 합주실에 있으면 먼저 묻는다', () => {
     const alert = page.getByRole('alert').filter({ hasText: part.message })
     await alert.getByRole('button', { name: '다시 시도' }).click()
     const joins = mock.signaling.messages('join').length
-    let asked = ''
-    page.once('dialog', (d) => {
-      asked = d.message()
-      void d.dismiss()
-    })
     await alert.getByRole('button', { name: '새로고침' }).click()
-    expect(asked).toContain('합주실')
+    const ask = page.getByRole('dialog', { name: '새로고침할까요?' })
+    await expect(ask).toContainText('합주실')
+    // 처음 포커스는 취소, Esc로 닫으면 새로고침하지 않는다
+    await expect(ask.getByRole('button', { name: '취소' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(ask).toHaveCount(0)
     await page.waitForTimeout(500)
     expect(mock.signaling.messages('join').length).toBe(joins)
     await expect(alert).toBeVisible()

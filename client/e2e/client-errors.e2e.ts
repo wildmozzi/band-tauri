@@ -55,11 +55,8 @@ test('게시글 이미지 업로드를 서버가 거절하면 서버가 준 이�
   await page.getByPlaceholder('게시물 내용을 입력하세요').fill('내용')
   await page.locator('input[type="file"]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: PNG_1X1 })
 
-  const dialog = page.waitForEvent('dialog')
   await page.getByRole('button', { name: '게시하기' }).click()
-  const d = await dialog
-  expect(d.message()).toBe(reason)
-  await d.dismiss()
+  await expect(page.getByTestId('app-notices').getByRole('alert')).toHaveText(reason)
   expect(mock.api.calls.some(c => c.method === 'POST' && c.path === '/api/posts')).toBe(false)
 })
 

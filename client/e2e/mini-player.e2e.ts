@@ -532,9 +532,9 @@ test.describe('미니 플레이어: 세션이 흔들릴 때', () => {
   test('방장이 방을 삭제하면 한 번만 떠나고 미니 플레이어가 없다', async ({ page, mock }) => {
     await mock.loginAs(ALICE)
     await enterRoom(page, mock)
-    page.on('dialog', d => void d.accept())
     await page.getByRole('button', { name: /정보/ }).first().click()
     await page.getByRole('dialog').getByRole('button', { name: /삭제/ }).click()
+    await page.getByRole('dialog', { name: '이 합주실을 삭제할까요?' }).getByRole('button', { name: '삭제' }).click()
     await expect(page).toHaveURL(/\/rooms$/)
     await expect(mini(page)).toHaveCount(0)
     await goHome(page)

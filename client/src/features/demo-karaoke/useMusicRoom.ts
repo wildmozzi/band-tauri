@@ -20,6 +20,7 @@ import { stemFileExtension, fetchStemForDownload, saveBlob } from './stemAudio'
 import { allStemsEnabled, dataUrlToBlob, hasDuplicateSeparation, nonEmptyStems, stemFileNameFromPath } from './musicRoomLogic'
 import type { KaraokeStatus } from './karaokeStatus'
 import { useStemPlayer } from './useStemPlayer'
+import { askConfirm, showNotice } from '../../shared/ui/notify'
 
 /** kit Slider는 숫자를 준다 — useStemPlayer는 range 입력의 change 이벤트를 받는다(훅은 그대로 둔다) */
 const rangeEvent = (value: number) => ({ target: { value: String(value) } }) as ChangeEvent<HTMLInputElement>
@@ -78,7 +79,7 @@ export function useMusicRoom() {
   // 파일 업로드 및 음원 분리
   const handleUploadAndSeparate = async () => {
     if (!selectedFile) {
-      alert('MP3 파일을 선택해주세요.')
+      showNotice('MP3 파일을 선택해주세요.', 'warn')
       return
     }
 
@@ -87,7 +88,7 @@ export function useMusicRoom() {
     const history = await fetchFreshStemHistory(queryClient, userId)
     const hasDuplicate = hasDuplicateSeparation(history, selectedFile.name, new Date())
     if (hasDuplicate) {
-      const confirmed = window.confirm(`같은 이름의 음원 분리 기록이 있습니다.\n계속 분리하시겠습니까?`)
+      const confirmed = await askConfirm({ title: '같은 이름의 분리 기록이 있습니다', message: '같은 파일을 다시 분리할까요?', confirmLabel: '계속 분리' })
       if (!confirmed) return
     }
 
@@ -130,7 +131,7 @@ export function useMusicRoom() {
       console.error('[MusicRoom] Upload error:', error)
       const reason = error instanceof Error ? error.message : 'Unknown error'
       setStatus({ kind: 'error', text: `오류: ${reason}` })
-      alert(`음원 분리 실패: ${reason}`)
+      showNotice(`음원을 분리하지 못했습니다: ${reason}`, 'bad')
     } finally {
       setIsSeparating(false)
     }
@@ -228,7 +229,7 @@ export function useMusicRoom() {
       setStatus({ kind: 'done', text: `"${separation.original_filename}" 불러오기 완료` })
     } catch (error) {
       console.error('Failed to load from history:', error)
-      alert('불러오기 실패')
+      showNotice('분리 결과를 불러오지 못했습니다.', 'bad')
       setStatus(null)
     } finally {
       setLoadingStemsFromHistory(false)
@@ -237,18 +238,19 @@ export function useMusicRoom() {
 
   // 히스토리에서 삭제
   const handleDeleteFromHistory = async (separationId: string) => {
-    if (!confirm('이 분리 결과를 삭제하시겠습니까?')) return
+    const ok = await askConfirm({ title: '이 분리 결과를 삭제할까요?', message: '삭제한 분리 결과는 되돌릴 수 없습니다.', confirmLabel: '삭제', danger: true })
+    if (!ok) return
 
     try {
       const success = await deleteSeparation.mutateAsync(separationId)
       if (success) {
         if (currentSeparationId === separationId) setCurrentSeparationId(null)
       } else {
-        alert('삭제 실패')
+        showNotice('분리 결과를 삭제하지 못했습니다.', 'bad')
       }
     } catch (error) {
       console.error('Failed to delete:', error)
-      alert('삭제 실패')
+      showNotice('분리 결과를 삭제하지 못했습니다.', 'bad')
     }
   }
 

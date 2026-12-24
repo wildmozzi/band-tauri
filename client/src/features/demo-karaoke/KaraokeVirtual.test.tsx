@@ -54,6 +54,7 @@ vi.mock('./ScoreDisplay', () => ({
 
 import { KaraokeVirtual } from './KaraokeVirtual'
 import { getMusicFileUrl } from './musicApi'
+import { noticeMessages, resetNotices } from '../../shared/ui/notify/testing'
 
 const player = () => players[players.length - 1]
 const file = (name: string, size = 3) => new File([new Uint8Array(size)], name)
@@ -76,7 +77,7 @@ async function uploaded(result: object, name = 'song.musicxml') {
 beforeEach(() => {
   convert.convertMusicXmlToMidi.mockResolvedValue(MIDI)
   convert.midiToUrl.mockReturnValue('blob:converted')
-  vi.spyOn(window, 'alert').mockImplementation(() => {})
+  resetNotices()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
@@ -138,7 +139,7 @@ describe('파일 업로드', () => {
     pickFile(file('song.txt'))
     fireEvent.click(uploadButton())
     expect((await screen.findByRole('alert')).textContent).toBe('오류: 지원하지 않는 파일 형식입니다.')
-    expect(window.alert).toHaveBeenCalledWith('업로드 오류: 지원하지 않는 파일 형식입니다.')
+    expect(noticeMessages()).toContainEqual('파일을 올리지 못했습니다: 지원하지 않는 파일 형식입니다.')
     expect(uploadButton()).toHaveProperty('disabled', false)
     expect(screen.queryByText('현재 파일:')).toBeNull()
   })
@@ -172,7 +173,7 @@ describe('올린 파일 → 악보와 플레이어', () => {
   it('MusicXML 변환이 실패하면 알림창 — 악보는 보이고 재생은 꺼진 채다', async () => {
     convert.convertMusicXmlToMidi.mockRejectedValue(new Error('parse'))
     await uploaded({ fileType: 'xml', fileName: 'stored.musicxml', originalName: 'song.musicxml' })
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('MusicXML 변환 실패: parse'))
+    await waitFor(() => expect(noticeMessages()).toContainEqual('MusicXML을 변환하지 못했습니다: parse'))
     expect(screen.getByTestId('score')).toBeTruthy()
     expect(disabledOf('재생')).toEqual([true])
   })
@@ -191,7 +192,7 @@ describe('올린 파일 → 악보와 플레이어', () => {
     act(() => player().progressCb!(0.1, 1)) // 다시 그린다
     expect(new Set(scoreErrors).size).toBe(1)
     scoreErrors[0](new Error('bad xml'))
-    expect(window.alert).toHaveBeenCalledWith('악보 표시 오류: bad xml')
+    expect(noticeMessages()).toContainEqual('악보를 표시하지 못했습니다: bad xml')
   })
 })
 
@@ -219,7 +220,7 @@ describe('플레이어 (재생·악기·템포)', () => {
     await uploaded({ fileType: 'midi', fileName: 'stored.mid', originalName: 'song.mid' }, 'song.mid')
     player().play.mockRejectedValueOnce(new Error('audio blocked'))
     fireEvent.click(button('재생'))
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('재생 실패: audio blocked'))
+    await waitFor(() => expect(noticeMessages()).toContainEqual('재생하지 못했습니다: audio blocked'))
     expect(disabledOf('일시정지')).toEqual([true])
   })
 

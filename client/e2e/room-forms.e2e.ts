@@ -367,14 +367,18 @@ test.describe('내 합주실 (실제 화면)', () => {
     await expect(roomRow(page, '일요일 록 잼')).toBeVisible()
   })
 
-  test('삭제: 취소하면 남고, 확인하면 사라진다', async ({ page, mock }) => {
+  test('삭제: 취소하면 남고, 확인하면 사라진다', async ({ page, mock, browserName }) => {
     await press(page, page.getByRole('button', { name: '내 합주실' }))
     const remove = mine(page, PRIVATE_ROOM.title).getByRole('button', { name: '삭제' })
-    page.once('dialog', (d) => void d.dismiss())
+    const ask = page.getByRole('dialog', { name: '이 합주실을 삭제할까요?' })
     await press(page, remove)
+    await press(page, ask.getByRole('button', { name: '취소' }))
+    await expect(ask).toHaveCount(0)
     await expect(remove).toBeVisible()
-    page.once('dialog', (d) => void d.accept())
+    // 확인 창을 닫으면 연 자리로(WebKit은 Safari처럼 눌러도 버튼에 포커스를 주지 않아 돌아갈 자리가 없다)
+    if (browserName !== 'webkit') await expect(remove).toBeFocused()
     await press(page, remove)
+    await press(page, ask.getByRole('button', { name: '삭제' }))
     await expect(myRooms(page).getByRole('heading', { level: 3 })).toHaveText([ROCK_ROOM.title])
     expect(mock.supabase.db.table('rooms').some((r) => r.id === PRIVATE_ROOM.id)).toBe(false)
   })

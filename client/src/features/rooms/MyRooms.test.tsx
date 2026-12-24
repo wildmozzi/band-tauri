@@ -17,6 +17,7 @@ vi.mock('../../shared/lib/supabaseClient', () => ({
 
 import { MyRooms } from './MyRooms'
 import { roomKeys, roomsApi } from './queries'
+import { noticeMessages, resetNotices, stubConfirm } from '../../shared/ui/notify/testing'
 
 const room = (fields: Partial<DbRoom> & Pick<DbRoom, 'id' | 'title'>): DbRoom => ({
   description: null, host_id: 'u1', max_participants: 8, current_participants: 2, status: 'open', genre: '록', tags: [],
@@ -68,6 +69,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn()
 })
 afterEach(() => {
+  resetNotices()
   cleanup()
   vi.clearAllMocks()
   vi.restoreAllMocks()
@@ -153,13 +155,13 @@ describe('목록', () => {
 
 describe('삭제', () => {
   it('확인하면 그 방만 방장 조건으로 지우고 목록에서 빼며, 공개 목록을 무효화한다', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const confirm = stubConfirm(true)
     query.client.setQueryData(roomKeys.list(), [JAM])
     show()
     await screen.findByText('비밀 연습실')
     fireEvent.click(rowButton('비밀 연습실', '삭제'))
     await waitFor(() => expect(titles()).toEqual(['금요일 잼']))
-    expect(confirm).toHaveBeenCalledWith('정말로 이 합주실을 삭제하시겠습니까?')
+    expect(confirm.requests).toMatchObject([{ title: '이 합주실을 삭제할까요?', confirmLabel: '삭제', danger: true }])
     expect(callsOf('delete')).toHaveLength(1)
     expect(argsOf(callsOf('delete')[0], 'eq')).toEqual([['id', 'r2'], ['host_id', 'u1']])
     expect(query.client.getQueryState(roomKeys.list())?.isInvalidated).toBe(true)
@@ -167,23 +169,25 @@ describe('삭제', () => {
   })
 
   it('확인하지 않으면 지우지 않는다', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const confirm = stubConfirm(false)
     show()
     await screen.findByText('비밀 연습실')
     fireEvent.click(rowButton('비밀 연습실', '삭제'))
+    await waitFor(() => expect(confirm.requests).toHaveLength(1))
+    await act(async () => {})
     expect(callsOf('delete')).toHaveLength(0)
     expect(titles()).toEqual(['금요일 잼', '비밀 연습실'])
   })
 
   it('실패하면 알리고 목록을 그대로 둔다', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
-    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    resetNotices()
+    stubConfirm(true)
     write = () => ({ error: { message: 'denied' } })
     show()
     await screen.findByText('비밀 연습실')
     fireEvent.click(rowButton('비밀 연습실', '삭제'))
-    await waitFor(() => expect(alert).toHaveBeenCalledWith('삭제에 실패했습니다.'))
+    await waitFor(() => expect(noticeMessages()).toContainEqual('삭제에 실패했습니다.'))
     expect(titles()).toEqual(['금요일 잼', '비밀 연습실'])
   })
 })
@@ -262,7 +266,7 @@ describe('방 설정', () => {
 
   it('저장에 실패하면 대화상자를 연 채 알리고 캐시를 바꾸지 않는다 — 다시 저장할 수 있다', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    resetNotices()
     const detail = { id: 'r1', title: '금요일 잼' } as DetailRoom
     query.client.setQueryData(roomKeys.detail('r1'), detail)
     write = () => ({ error: { message: 'denied' } })
@@ -271,7 +275,7 @@ describe('방 설정', () => {
     fireEvent.change(form.getByRole('textbox', { name: '방 제목 (필수)' }), { target: { value: '새 이름' } })
     fireEvent.click(form.getByRole('button', { name: '저장' }))
     expect((await form.findByRole('alert')).textContent).toBe('방 설정 저장에 실패했습니다.')
-    expect(alert).not.toHaveBeenCalled()
+    expect(noticeMessages()).toEqual([])
     expect((form.getByRole('textbox', { name: '방 제목 (필수)' }) as HTMLInputElement).value).toBe('새 이름')
     expect(query.client.getQueryData(roomKeys.detail('r1'))).toEqual(detail)
     expect(query.client.getQueryData(roomKeys.mine('u1'))).toEqual([JAM, SECRET])
@@ -293,7 +297,7 @@ describe('방 설정', () => {
 
   it('저장하는 동안 닫고 다른 방의 설정을 열어도, 끝난 저장이 새 대화상자를 닫지 않는다. 실패는 알림창으로 알린다', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    resetNotices()
     const save = vi.spyOn(roomsApi, 'updateRoom')
     show()
     for (const fails of [false, true]) {
@@ -312,7 +316,7 @@ describe('방 설정', () => {
       expect(other.queryByRole('alert')).toBeNull()
       fireEvent.click(other.getByRole('button', { name: '취소' }))
     }
-    expect(alert.mock.calls).toEqual([['방 설정 저장에 실패했습니다.']])
+    expect(noticeMessages()).toEqual(['방 설정 저장에 실패했습니다.'])
   })
 
   it('저장하는 동안에는 그 방의 설정을 다시 열 수 없고(다른 방은 열린다), 끝나면 저장한 값으로 열린다', async () => {

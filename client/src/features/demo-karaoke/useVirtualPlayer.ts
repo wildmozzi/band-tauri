@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { MusicPlayer, type InstrumentType } from './MusicPlayer'
 import { getMusicFileUrl, type UploadResponse } from './musicApi'
 import { convertMusicXmlToMidi, midiToUrl } from './MusicXmlToMidi'
+import { showNotice } from '../../shared/ui/notify'
 
 /**
  * 가상음악(데모)의 동작: 올린 MusicXML·PDF는 악보로 보이고 MIDI로 바꿔 재생하고, MIDI는 바로 재생한다.
@@ -70,7 +71,7 @@ export function useVirtualPlayer() {
         }
       } catch (error) {
         console.error('[KaraokeVirtual] Failed to convert MusicXML:', error)
-        alert('MusicXML 변환 실패: ' + (error instanceof Error ? error.message : 'Unknown error'))
+        showNotice('MusicXML을 변환하지 못했습니다: ' + (error instanceof Error ? error.message : '알 수 없는 오류'), 'bad')
       }
     } else if (result.fileType === 'midi') {
       // MIDI: 재생 준비
@@ -84,18 +85,18 @@ export function useVirtualPlayer() {
           await playerRef.current.loadMidi(midiFileUrl)
         } catch (error) {
           console.error('[KaraokeVirtual] Failed to load MIDI:', error)
-          alert('MIDI 파일 로드 실패: ' + (error instanceof Error ? error.message : 'Unknown error'))
+          showNotice('MIDI 파일을 불러오지 못했습니다: ' + (error instanceof Error ? error.message : '알 수 없는 오류'), 'bad')
         }
       }
     }
   }
 
-  const handleUploadError = (error: string) => alert(`업로드 오류: ${error}`)
+  const handleUploadError = (error: string) => showNotice(`파일을 올리지 못했습니다: ${error}`, 'bad')
 
   // 재생 컨트롤
   const handlePlay = async () => {
     if (!playerRef.current || !midiUrl) {
-      alert('먼저 MIDI 파일을 업로드해주세요.')
+      showNotice('먼저 MIDI 파일을 업로드해주세요.', 'warn')
       return
     }
 
@@ -105,7 +106,7 @@ export function useVirtualPlayer() {
       setIsPaused(false)
     } catch (error) {
       console.error('[KaraokeVirtual] Play error:', error)
-      alert('재생 실패: ' + (error instanceof Error ? error.message : 'Unknown error'))
+      showNotice('재생하지 못했습니다: ' + (error instanceof Error ? error.message : '알 수 없는 오류'), 'bad')
     }
   }
 
@@ -153,7 +154,7 @@ export function useVirtualPlayer() {
   // 악보가 다시 그려지지 않게 같은 함수를 넘긴다(ScoreDisplay는 onError가 바뀌면 불러오던 악보를 버린다)
   const handleScoreError = useCallback((error: Error) => {
     console.error('[KaraokeVirtual] Score display error:', error)
-    alert('악보 표시 오류: ' + error.message)
+    showNotice('악보를 표시하지 못했습니다: ' + error.message, 'bad')
   }, [])
 
   return {

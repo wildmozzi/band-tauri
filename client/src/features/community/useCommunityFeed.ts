@@ -3,6 +3,7 @@ import { useAuth } from '../auth'
 import { usePostsQuery, useToggleLikeMutation, useTrendingTagsQuery } from './queries'
 import type { Post } from './communityApi'
 import { popularPosts, toggleTagFilter } from './communityFeed'
+import { showNotice } from '../../shared/ui/notify'
 
 /** 커뮤니티 목록: 악기·태그 필터, 글 목록·인기 글·트렌딩 태그 조회, 좋아요 토글 */
 export function useCommunityFeed() {
@@ -38,7 +39,7 @@ export function useCommunityFeed() {
     e?.stopPropagation()
 
     if (!user) {
-      alert('좋아요를 누르려면 로그인이 필요합니다.')
+      showNotice('좋아요를 누르려면 로그인이 필요합니다.', 'info')
       return
     }
 

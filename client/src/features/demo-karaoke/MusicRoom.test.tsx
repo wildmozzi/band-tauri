@@ -64,6 +64,7 @@ const auth = vi.hoisted(() => ({ user: null as { id: string } | null }))
 vi.mock('../auth', () => ({ useAuth: () => ({ user: auth.user }) }))
 
 import { MusicRoom } from './MusicRoom'
+import { noticeMessages, resetNotices, stubConfirm } from '../../shared/ui/notify/testing'
 
 const STORAGE = 'https://storage.test/stems'
 const STEMS = { vocals: `${STORAGE}/vocals.ogg`, drums: `${STORAGE}/drums.ogg`, bass: `${STORAGE}/bass.ogg` }
@@ -104,10 +105,11 @@ async function separated() {
 beforeEach(() => {
   auth.user = null
   api.fetchStemHistory.mockResolvedValue([])
-  vi.spyOn(window, 'alert').mockImplementation(() => {})
+  resetNotices()
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 afterEach(() => {
+  resetNotices()
   cleanup()
   vi.useRealTimers()
   vi.resetAllMocks()
@@ -165,7 +167,7 @@ describe('업로드와 분리', () => {
     pickFile(mp3())
     fireEvent.click(separateButton())
     expect((await screen.findByRole('alert')).textContent).toBe('오류: 이번 달 음원 분리 횟수를 모두 사용했습니다.')
-    expect(window.alert).toHaveBeenCalledWith('음원 분리 실패: 이번 달 음원 분리 횟수를 모두 사용했습니다.')
+    expect(noticeMessages()).toContainEqual('음원을 분리하지 못했습니다: 이번 달 음원 분리 횟수를 모두 사용했습니다.')
     expect(screen.queryByRole('region', { name: '세션 선택' })).toBeNull()
     expect(screen.getByTestId('stem-upload-file').textContent).toBe('봄날.mp3')
     expect(separateButton()).toHaveProperty('disabled', false)
@@ -182,14 +184,14 @@ describe('업로드와 분리', () => {
   it('만료되지 않은 같은 이름(브라우저가 붙인 번호는 무시)의 기록이 있으면 묻고, 취소하면 분리하지 않는다', async () => {
     auth.user = { id: 'u1' }
     api.fetchStemHistory.mockResolvedValue([separation()])
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const confirm = stubConfirm(false)
     renderRoom()
     pickFile(mp3('봄날 (1).mp3'))
     fireEvent.click(separateButton())
-    await waitFor(() => expect(confirm).toHaveBeenCalledWith('같은 이름의 음원 분리 기록이 있습니다.\n계속 분리하시겠습니까?'))
+    await waitFor(() => expect(confirm.requests.map(r => r.title)).toEqual(['같은 이름의 분리 기록이 있습니다']))
     expect(api.separateAudioStems).not.toHaveBeenCalled()
 
-    confirm.mockReturnValue(true)
+    confirm.answer = true
     api.separateAudioStems.mockResolvedValue({ success: true, stems: STEMS })
     fireEvent.click(separateButton())
     await waitFor(() => expect(api.separateAudioStems).toHaveBeenCalledTimes(1))
@@ -198,13 +200,13 @@ describe('업로드와 분리', () => {
   it('만료된 기록뿐이면 묻지 않는다', async () => {
     auth.user = { id: 'u1' }
     api.fetchStemHistory.mockResolvedValue([separation({ expires_at: '2020-01-01T00:00:00.000Z' })])
-    const confirm = vi.spyOn(window, 'confirm')
+    const confirm = stubConfirm(false)
     api.separateAudioStems.mockResolvedValue({ success: true, stems: STEMS })
     renderRoom()
     pickFile(mp3())
     fireEvent.click(separateButton())
     await waitFor(() => expect(api.separateAudioStems).toHaveBeenCalledTimes(1))
-    expect(confirm).not.toHaveBeenCalled()
+    expect(confirm.requests).toEqual([])
   })
 })
 
@@ -286,7 +288,7 @@ describe('플레이어 (재생·위치·템포·음정·볼륨)', () => {
     await separated()
     player().play.mockRejectedValueOnce(new Error('audio'))
     fireEvent.click(button('재생'))
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('재생 실패'))
+    await waitFor(() => expect(noticeMessages()).toContainEqual('재생하지 못했습니다.'))
     expect(button('일시정지')).toHaveProperty('disabled', true)
   })
 
@@ -476,7 +478,7 @@ describe('분리 기록', () => {
     expect(screen.getByRole('button', { name: '파일 선택' })).toHaveProperty('disabled', true)
 
     await act(async () => fail(new Error('decode')))
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('불러오기 실패'))
+    await waitFor(() => expect(noticeMessages()).toContainEqual('분리 결과를 불러오지 못했습니다.'))
     expect(screen.queryByRole('status')).toBeNull()
     expect(screen.queryByRole('region', { name: '세션 선택' })).toBeNull()
     expect(toggle().textContent).toBe('이전 분리 결과 보기')
@@ -486,19 +488,20 @@ describe('분리 기록', () => {
   it('삭제 → 묻고(취소하면 그대로), 확인하면 그 기록 id로 삭제하고 목록에서 뺀다. 실패하면 알림창', async () => {
     auth.user = { id: 'u1' }
     api.fetchStemHistory.mockResolvedValue([separation(), separation({ id: 's2', original_filename: '다른곡.mp3' })])
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const confirm = stubConfirm(false)
     renderRoom()
     fireEvent.click(toggle())
     const remove = async (index: number) => fireEvent.click(within((await rows())[index]).getByRole('button', { name: '삭제' }))
 
     await remove(0)
-    expect(confirm).toHaveBeenCalledWith('이 분리 결과를 삭제하시겠습니까?')
+    await waitFor(() => expect(confirm.requests.map(r => r.title)).toEqual(['이 분리 결과를 삭제할까요?']))
+    expect(confirm.requests[0].danger).toBe(true)
     expect(api.deleteStemSeparation).not.toHaveBeenCalled()
 
-    confirm.mockReturnValue(true)
+    confirm.answer = true
     api.deleteStemSeparation.mockResolvedValueOnce(false)
     await remove(0)
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('삭제 실패'))
+    await waitFor(() => expect(noticeMessages()).toContainEqual('분리 결과를 삭제하지 못했습니다.'))
     expect(await rows()).toHaveLength(2)
 
     api.deleteStemSeparation.mockResolvedValueOnce(true)

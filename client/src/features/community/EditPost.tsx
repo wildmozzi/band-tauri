@@ -6,6 +6,7 @@ import type { Post } from './communityApi'
 import { PageState } from './components/PageState'
 import { PostFormView } from './components/PostFormView'
 import { usePostForm } from './usePostForm'
+import { showNotice } from '../../shared/ui/notify'
 
 export function EditPost() {
   const { postId } = useParams<{ postId: string }>()
@@ -33,7 +34,7 @@ export function EditPost() {
     if (isError) {
       loadedKeyRef.current = loadKey
       console.error('Failed to fetch post:', fetchError)
-      alert('게시물을 불러오는데 실패했습니다.')
+      showNotice('게시물을 불러오는데 실패했습니다.', 'bad')
       navigate('/community')
       return
     }
@@ -42,14 +43,14 @@ export function EditPost() {
     loadedKeyRef.current = loadKey
     const data = fetchedPost
     if (!data) {
-      alert('게시물을 찾을 수 없습니다.')
+      showNotice('게시물을 찾을 수 없습니다.', 'bad')
       navigate('/community')
       return
     }
 
     // Check if current user is the author
     if (data.author_id !== userId) {
-      alert('수정 권한이 없습니다.')
+      showNotice('수정 권한이 없습니다.', 'bad')
       navigate(`/community/${postId}`)
       return
     }

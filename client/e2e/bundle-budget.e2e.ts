@@ -26,6 +26,7 @@ import { expect, test } from './test'
  * → 180.46 kB(develop, #349 뒤) → 181.00 kB(P2-30 C1: 관객 PA 연결 — 스토어 `pa` 슬라이스·리듀서 분기·RoomProvider가 PA 세션에 일을
  *   알리는 자리·미러 훅. 규칙과 세션(paLogic·paSession)은 nativeRuntime 묶음에만 있다. 상한은 그대로 185)
  * → 181.02 kB(develop, #350 뒤) → 181.12 kB(P2-30 C2: 관객 PA 화면 — 첫 화면에는 선택자 훅 useRoomPa와 안내 문구 하나(paView)만. 탭·믹서·안내는 DesktopRoom 묶음)
+ * → 182.94 kB(P2-42 ⑦: alert·confirm 대신 앱 전역 알림 줄 — shared/ui/notify의 store·NoticeHost. 확인·복사 창(kit Dialog)은 처음 물을 때 받는 지연 묶음)
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 

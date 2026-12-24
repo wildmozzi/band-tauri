@@ -12,6 +12,7 @@ import { APP_ROUTES } from './routes'
 import { pageTitleFor } from './pageTitle'
 import { useAppChromeHidden } from '../shared/lib/appChrome'
 import { AppErrorBoundary } from './AppErrorBoundary'
+import { NoticeHost } from '../shared/ui/notify'
 
 /** 라우트가 바뀔 때마다 탭 제목을 'IndigoMuse — <화면>'으로 맞춘다 (P3-12 ①) */
 function DocumentTitle() {
@@ -87,6 +88,8 @@ function App() {
           </AuthProvider>
         </BrowserRouter>
       </QueryClientProvider>
+      {/* 앱 전역 알림 줄·확인 창(alert·confirm 대신) — 앱 틀이 멈춰도 남게 Provider 밖에 둔다 */}
+      <NoticeHost />
     </AppErrorBoundary>
   )
 }

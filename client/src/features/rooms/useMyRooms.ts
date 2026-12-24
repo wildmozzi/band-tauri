@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { isSupabaseConfigured } from '../../shared/lib/supabaseClient'
 import { useDeleteRoomMutation, useMyRoomsQuery } from './queries'
 import type { MyRoom } from './roomModel'
+import { askConfirm, showNotice } from '../../shared/ui/notify'
 
 /** 내 합주실 대화상자가 그릴 것: 불러오는 중 · 실패(받은 목록 없음) · 받은 목록 */
 export type MyRoomsState = { status: 'loading' } | { status: 'error' } | { status: 'ready'; rooms: MyRoom[] }
@@ -17,14 +18,14 @@ export function useMyRooms(userId: string | undefined) {
 
   const deleteMyRoom = async (roomId: string) => {
     if (!isSupabaseConfigured() || !userId) return
-    if (!window.confirm('정말로 이 합주실을 삭제하시겠습니까?')) return
+    if (!(await askConfirm({ title: '이 합주실을 삭제할까요?', message: '삭제하면 되돌릴 수 없습니다.', confirmLabel: '삭제', danger: true }))) return
 
     try {
       // 성공하면 캐시에서 제거된다
       await deleteRoom.mutateAsync({ roomId, userId })
     } catch (err) {
       console.error('Failed to delete room:', err)
-      alert('삭제에 실패했습니다.')
+      showNotice('삭제에 실패했습니다.', 'bad')
     }
   }
 

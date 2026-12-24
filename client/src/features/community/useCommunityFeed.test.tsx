@@ -20,6 +20,7 @@ vi.mock('./queries', () => ({
 }))
 
 import { useCommunityFeed } from './useCommunityFeed'
+import { noticeMessages, resetNotices } from '../../shared/ui/notify/testing'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -55,9 +56,9 @@ describe('useCommunityFeed', () => {
 
     state.user = null
     rerender()
-    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    resetNotices()
     await act(() => result.current.handleLike('p1'))
-    expect(alert).toHaveBeenCalledWith('좋아요를 누르려면 로그인이 필요합니다.')
+    expect(noticeMessages()).toContainEqual('좋아요를 누르려면 로그인이 필요합니다.')
     expect(state.toggleLike).toHaveBeenCalledTimes(1)
   })
 })

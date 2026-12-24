@@ -1,0 +1,10 @@
+/* 확인·복사 창의 본문 */
+.message {
+  margin: 0;
+  color: var(--ui-text-sub);
+  white-space: pre-line;
+}
+
+.copyInput {
+  width: 100%;
+}

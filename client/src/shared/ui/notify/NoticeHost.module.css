@@ -1,0 +1,25 @@
+/* 알림 줄(1050)은 모달(1000) 위 — 대화상자 안에서 일어난 실패도 보인다. 업데이트 알림(1100)보다 아래 */
+.stack {
+  position: fixed;
+  z-index: 1050;
+  bottom: 16px;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(480px, calc(100% - 24px));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.toast {
+  border-radius: var(--ui-radius-md);
+  box-shadow: var(--ui-shadow);
+  pointer-events: auto;
+}
+
+@media (max-width: 768px) {
+  .stack {
+    bottom: 12px;
+  }
+}

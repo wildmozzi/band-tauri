@@ -42,6 +42,7 @@ import { useRoomDetailData } from './useRoomDetailData'
 import { useRoomHostActions } from './useRoomHostActions'
 import { useRoomSettingsForm } from './useRoomSettingsForm'
 import { AuthProvider } from '../../auth'
+import { noticeMessages, resetNotices, stubConfirm } from '../../../shared/ui/notify/testing'
 
 const dbRow = (over: Record<string, unknown> = {}) => ({
   id: 'r1', title: '방', description: null, host_id: 'h1', max_participants: 8, current_participants: 1,
@@ -55,12 +56,13 @@ const detail = (over: Partial<DetailRoom> = {}): DetailRoom => ({
 })
 
 beforeEach(() => {
-  vi.spyOn(window, 'alert').mockImplementation(() => {})
+  resetNotices()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(console, 'log').mockImplementation(() => {})
 })
 
 afterEach(() => {
+  resetNotices()
   cleanup()
   sb.mock!.reset()
   vi.clearAllMocks()
@@ -337,7 +339,7 @@ describe('useRoomSettingsForm', () => {
     act(() => result.current.fields.set({ title: '   ' }))
     await act(() => result.current.handleSaveRoomSettings())
 
-    expect(window.alert).toHaveBeenCalledWith('방 제목을 입력하세요.')
+    expect(noticeMessages()).toContainEqual('방 제목을 입력하세요.')
     expect(sb.mock!.client.from).not.toHaveBeenCalled()
     expect(result.current.showRoomSettings).toBe(true)
   })
@@ -384,7 +386,7 @@ describe('useRoomSettingsForm', () => {
     })
     await act(() => result.current.handleSaveRoomSettings())
 
-    expect(window.alert).toHaveBeenCalled()
+    expect(noticeMessages().length).toBeGreaterThan(0)
     expect(sb.mock!.client.from).not.toHaveBeenCalled()
     expect(result.current.showRoomSettings).toBe(true)
   })
@@ -400,7 +402,7 @@ describe('useRoomSettingsForm', () => {
     act(() => result.current.fields.set({ title: '바뀐 제목' }))
     await act(() => result.current.handleSaveRoomSettings())
 
-    expect(window.alert).toHaveBeenCalledWith('설정 저장에 실패했습니다: denied')
+    expect(noticeMessages()).toContainEqual('설정 저장에 실패했습니다: denied')
     expect(client.getQueryData<DetailRoom>(roomKeys.detail('r1'))?.title).toBe('방')
     expect(result.current.showRoomSettings).toBe(true)
   })
@@ -416,7 +418,7 @@ describe('useRoomSettingsForm', () => {
 
 describe('useRoomHostActions', () => {
   it('삭제: 확인 후 방장 조건으로 지우고, 퇴장·이동한 뒤 상세 캐시를 지운다', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const confirm = stubConfirm(true)
     sb.mock!.setResult('rooms', { data: null })
     const { wrapper, client } = createQueryWrapper()
     client.setQueryData(roomKeys.detail('r1'), detail())
@@ -433,10 +435,11 @@ describe('useRoomHostActions', () => {
     expect(leaveRoom).toHaveBeenCalled()
     expect(navigate).toHaveBeenCalledWith('/rooms')
     expect(client.getQueryData(roomKeys.detail('r1'))).toBeUndefined()
+    expect(confirm.requests).toMatchObject([{ title: '이 합주실을 삭제할까요?', message: '삭제하면 되돌릴 수 없습니다.', danger: true }])
   })
 
   it('삭제 취소면 아무것도 하지 않는다', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    stubConfirm(false)
     const { wrapper } = createQueryWrapper()
     const leaveRoom = vi.fn()
     const { result } = renderHook(
@@ -457,6 +460,6 @@ describe('useRoomHostActions', () => {
     )
     await act(() => result.current.handleSyncParticipants())
     expect(sb.mock!.client.from).not.toHaveBeenCalled()
-    expect(window.alert).toHaveBeenCalledWith('서버 기준 참여자 수: 4명')
+    expect(noticeMessages()).toContainEqual('서버 기준 참여자 수: 4명')
   })
 })
