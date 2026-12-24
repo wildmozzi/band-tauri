@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // 미리 받아 둘 수 있는 지연 모듈 컴포넌트(웹 첫 묶음 축소: 연주자 전용 UI)
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { startTransition, Suspense, useEffect, useState } from 'react'
+import { Component, startTransition, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PRELOAD_FAILED_MESSAGE, preloadableModule } from './preloadable'
+import { ModuleLoadError, PRELOAD_FAILED_MESSAGE, preloadableModule } from './preloadable'
 
 const Hello = ({ name }: { name: string }) => <p>안녕 {name}</p>
 
@@ -286,3 +286,62 @@ describe('preloadableModule — 바깥 Suspense를 쓰는 라우트 화면(suspe
   })
 })
 
+
+describe('preloadableModule — 받은 조각의 실행 오류 (P2-39 ②)', () => {
+  afterEach(() => cleanup())
+
+  /** 바깥 경계: 받은 오류를 글로 보인다 */
+  class Outer extends Component<{ children: ReactNode }, { error: unknown }> {
+    state = { error: null as unknown }
+    static getDerivedStateFromError(error: unknown) {
+      return { error }
+    }
+    render() {
+      return this.state.error ? <p>바깥 경계: {String((this.state.error as Error).message)}</p> : this.props.children
+    }
+  }
+
+  const Broken = (): ReactNode => {
+    throw new Error('그리기 오류')
+  }
+
+  it.each([
+    ['받아 둔 조각', true],
+    ['지연으로 받은 조각', false],
+  ])('%s이 그리다가 낸 오류는 "불러오지 못했습니다"가 아니라 바깥 경계로 간다', async (_, preloaded) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const m = preloadableModule(async () => ({ Broken }))
+    if (preloaded) await m.preload()
+    const Comp = m.component('Broken', { renderError: () => <p role="alert">받기 실패 안내</p> })
+    render(
+      <Outer>
+        <Suspense fallback={null}>
+          <Comp />
+        </Suspense>
+      </Outer>,
+    )
+    expect(await screen.findByText('바깥 경계: 그리기 오류')).toBeTruthy()
+    expect(screen.queryByText('받기 실패 안내')).toBeNull()
+    expect(screen.queryByText(PRELOAD_FAILED_MESSAGE)).toBeNull()
+    // 받기 실패 기록([preloadable])으로 남기지 않는다
+    expect(error.mock.calls.some((args) => String(args[0]).startsWith('[preloadable]'))).toBe(false)
+    error.mockRestore()
+  })
+
+  it('받기 실패는 ModuleLoadError로 그 자리에서 잡고 바깥 경계로 올리지 않는다', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const m = preloadableModule<{ Broken: typeof Broken }>(() => Promise.reject(new Error('청크 없음')))
+    const Comp = m.component('Broken')
+    render(
+      <Outer>
+        <Comp />
+      </Outer>,
+    )
+    expect(await screen.findByText(PRELOAD_FAILED_MESSAGE)).toBeTruthy()
+    expect(screen.queryByText(/바깥 경계/)).toBeNull()
+    const logged = error.mock.calls.find((args) => String(args[0]).startsWith('[preloadable]'))
+    expect(logged?.[1]).toBeInstanceOf(ModuleLoadError)
+    expect((logged?.[1] as Error).message).toBe('청크 없음')
+    error.mockRestore()
+  })
+})

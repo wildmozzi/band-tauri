@@ -15,6 +15,8 @@
  * 받는 동안의 자리(fallback)와 실패 안내의 모양은 쓰는 쪽이 바꿀 수 있다(renderError — 자리가 좁거나 새 디자인 화면일 때). 경계와 다시 시도 방식은 같다.
  * 다시 시도 뒤 포커스는 body로 빠지지 않는다(#278 리뷰 L-2): 누르는 순간 이 조각을 연 요소(처음 그릴 때 포커스가 있던 곳)로 돌려
  * 열린 대화상자가 닫힐 때 그리로 돌아가게 하고, 또 실패하면 새 안내의 첫 버튼으로, 열렸는데 포커스를 잃었으면 조각의 첫 버튼으로 옮긴다.
+ * 이 경계는 받기 실패만 잡는다(P2-39 ②): 받은 조각이 그리다가 낸 오류(실행 오류)는 "불러오지 못했습니다"가 아니다 — 위로 그대로 올려
+ * 앱의 오류 경계(app/AppErrorBoundary — 화면 자리, 그 밖은 앱 전체)가 "문제가 생겼습니다"로 안내한다. 받기 실패는 ModuleLoadError로 감싸 구분한다.
  */
 import { Component, lazy, Suspense, useRef, useState, type ComponentType, type ErrorInfo, type ReactElement, type ReactNode } from 'react'
 import { LoadFailedNotice } from '../ui/kit/core'
@@ -31,6 +33,17 @@ export interface PreloadErrorContext {
   props: object
 }
 
+/** 지연 조각을 받지 못했다(JS·안쪽 묶음·CSS) — 이 경계가 잡는 오류. 그 밖의 오류(조각의 실행 오류)는 위의 경계로 올라간다 */
+export class ModuleLoadError extends Error {
+  /** 받기가 거절된 원래 오류 */
+  readonly cause: unknown
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause))
+    this.name = 'ModuleLoadError'
+    this.cause = cause
+  }
+}
+
 const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 /** 포커스가 가 있는 요소(없거나 body면 null) */
@@ -42,12 +55,13 @@ function focusedElement(): HTMLElement | null {
 /** 지연 조각 하나의 받기 실패를 그 자리에서 잡는 경계 */
 class LoadBoundary extends Component<
   { name: string; onRetry: () => void; onFailed?: () => void; fallback?: () => ReactNode; children: ReactNode },
-  { failed: boolean }
+  { failed: boolean; runtimeError: { error: unknown } | null }
 > {
-  state = { failed: false }
+  state: { failed: boolean; runtimeError: { error: unknown } | null } = { failed: false, runtimeError: null }
 
-  static getDerivedStateFromError(): { failed: boolean } {
-    return { failed: true }
+  // 받기 실패만 여기서 안내한다. 실행 오류는 다음 그리기에서 다시 던져 바깥 경계로 넘긴다(P2-39 ②)
+  static getDerivedStateFromError(error: unknown) {
+    return error instanceof ModuleLoadError ? { failed: true, runtimeError: null } : { failed: false, runtimeError: { error } }
   }
 
   // 바깥 Suspense를 쓰는 화면(라우트)은 경계가 이미 실패한 채로 붙는다 — 그때는 componentDidUpdate가 돌지 않는다(#278 재리뷰 N-1)
@@ -60,10 +74,12 @@ class LoadBoundary extends Component<
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo): void {
+    if (!(error instanceof ModuleLoadError)) return // 바깥 경계가 기록한다
     console.error(`[preloadable] ${this.props.name} 불러오기 실패:`, error, info.componentStack)
   }
 
   render(): ReactNode {
+    if (this.state.runtimeError) throw this.state.runtimeError.error
     if (!this.state.failed) return this.props.children
     if (this.props.fallback) return this.props.fallback()
     return <LoadFailedNotice onRetry={this.props.onRetry}>{PRELOAD_FAILED_MESSAGE}</LoadFailedNotice>
@@ -99,7 +115,15 @@ export function preloadableModule<M extends Record<string, unknown>>(load: () =>
       suspense?: boolean
     },
   ): M[K] {
-    const makeLazy = () => lazy(() => preload().then((m) => ({ default: m[name] as AnyComponent })))
+    const makeLazy = () =>
+      lazy(() =>
+        preload().then(
+          (m) => ({ default: m[name] as AnyComponent }),
+          (err: unknown) => {
+            throw new ModuleLoadError(err)
+          },
+        ),
+      )
     /**
      * 처음 시도의 lazy는 이 컴포넌트의 인스턴스들이 같이 쓴다. 아직 한 번도 붙지 않은 인스턴스(바깥 Suspense를 쓰는 라우트 화면이
      * transition 중일 때)는 다시 그릴 때마다 상태가 새로 만들어지므로, 인스턴스마다 만들면 받기를 끝없이 새로 시작한다.

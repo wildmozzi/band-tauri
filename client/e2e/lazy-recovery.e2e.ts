@@ -69,10 +69,10 @@ const PARTS = [
 ]
 
 test.beforeEach(({ consoleErrors }) => {
-  // 막은 요청, 경계가 잡은 실패(preloadable), 도우미의 미리 받기 실패(WebKit은 fetch로 받아 보다 실패 — TypeError)만.
+  // 막은 요청, 경계가 잡은 실패(preloadable), 도우미의 미리 받기 실패(WebKit은 fetch로 받아 보다 실패 — TypeError, 경계에 닿으면 ModuleLoadError로 감싸 기록)만.
   // "preload"가 든 다른 오류는 통과시키지 않는다(#278 리뷰 L-4)
   consoleErrors.allow(
-    /Failed to load resource|Importing a module script failed|dynamically imported module|\[preloadable\] |The above error occurred|Unable to preload CSS for |Unable to preload https?:\/\/|^TypeError: (Load failed|Failed to fetch)( @ |$)/,
+    /Failed to load resource|Importing a module script failed|dynamically imported module|\[preloadable\] |The above error occurred|Unable to preload CSS for |Unable to preload https?:\/\/|^(TypeError|ModuleLoadError): (Load failed|Failed to fetch)( @ |$)/,
   )
 })
 

@@ -1,4 +1,4 @@
-import { Suspense, useEffect } from 'react'
+import { Suspense, useEffect, type ReactNode } from 'react'
 import { BrowserRouter, useLocation, useRoutes } from 'react-router-dom'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { queryClient } from './queryClient'
@@ -11,6 +11,7 @@ import { Navigation } from './shell/Navigation'
 import { APP_ROUTES } from './routes'
 import { pageTitleFor } from './pageTitle'
 import { useAppChromeHidden } from '../shared/lib/appChrome'
+import { AppErrorBoundary } from './AppErrorBoundary'
 
 /** 라우트가 바뀔 때마다 탭 제목을 'IndigoMuse — <화면>'으로 맞춘다 (P3-12 ①) */
 function DocumentTitle() {
@@ -19,6 +20,16 @@ function DocumentTitle() {
     document.title = pageTitleFor(pathname)
   }, [pathname])
   return null
+}
+
+/** 화면 자리의 실행 오류 경계(P2-39 ②) — 경로가 바뀌면 새로 그린다 */
+function ScreenBoundary({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation()
+  return (
+    <AppErrorBoundary variant="screen" resetKey={pathname}>
+      {children}
+    </AppErrorBoundary>
+  )
 }
 
 function AppContent() {
@@ -33,7 +44,9 @@ function AppContent() {
       <DocumentTitle />
       <AppFrame header={<Navigation hidden={chromeHidden} />} footer={!chromeHidden}>
         {/* 지연 로딩 화면(routes.tsx)을 처음 내려받는 동안은 비워 둔다. 라우터 이동은 transition이라 이전 화면을 유지한다 */}
-        <Suspense fallback={null}>{routes}</Suspense>
+        <ScreenBoundary>
+          <Suspense fallback={null}>{routes}</Suspense>
+        </ScreenBoundary>
       </AppFrame>
 
       {/* 미니 플레이어 - 합주실에서 다른 페이지로 이동했을 때 표시 */}
@@ -56,19 +69,22 @@ function AppContent() {
 
 function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <AuthProvider>
-          <PremiumProvider>
-            <AudioSettingsProvider>
-              <RoomProvider>
-                <AppContent />
-              </RoomProvider>
-            </AudioSettingsProvider>
-          </PremiumProvider>
-        </AuthProvider>
-      </BrowserRouter>
-    </QueryClientProvider>
+    // 앱 틀·전역 Provider까지 멈췄을 때의 마지막 경계(화면 하나의 오류는 ScreenBoundary가 틀 안에서 잡는다)
+    <AppErrorBoundary variant="app">
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <AuthProvider>
+            <PremiumProvider>
+              <AudioSettingsProvider>
+                <RoomProvider>
+                  <AppContent />
+                </RoomProvider>
+              </AudioSettingsProvider>
+            </PremiumProvider>
+          </AuthProvider>
+        </BrowserRouter>
+      </QueryClientProvider>
+    </AppErrorBoundary>
   )
 }
 
