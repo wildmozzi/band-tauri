@@ -68,8 +68,19 @@ const STORAGE_UNAVAILABLE = { success: false, code: 'storage-unavailable', error
 
 const rows = [row({}), row({ id: '00000000-0000-4000-8000-000000000002', user_id: 'bob', storage_folder: 'bob/x' })]
 const inserted: StemSeparationRow[] = []
-function memoryService(opts: { failPut?: boolean } = {}): StemSvc {
-  const storage = memoryStorage('audio-stems').adapter
+/** 마지막 memoryService의 저장소 객체 — 실패 뒤 고아가 남지 않았는지 본다 */
+let lastObjects: Map<string, unknown> = new Map()
+function memoryService(opts: { failPut?: boolean; failFirstPut?: boolean; failSign?: boolean } = {}): StemSvc {
+  const mem = memoryStorage('audio-stems')
+  lastObjects = mem.objects
+  let storage = mem.adapter
+  if (opts.failPut) storage = { ...storage, put: async () => { throw new Error('s3 down C:/secret') } }
+  if (opts.failFirstPut) {
+    let n = 0
+    const put = storage.put.bind(storage)
+    storage = { ...storage, put: async (...a: Parameters<typeof put>) => { if (n++ === 0) throw new Error('first put fails'); return put(...a) } }
+  }
+  if (opts.failSign) storage = { ...storage, signedGetUrl: async () => { throw new Error('sign down') } }
   const repos: StemRepos = {
     separations: {
       findActiveFilenamesByPrefix: async () => [],
@@ -80,7 +91,7 @@ function memoryService(opts: { failPut?: boolean } = {}): StemSvc {
       listExpired: async () => [],
       deleteByIds: async () => {},
     },
-    storage: opts.failPut ? { ...storage, put: async () => { throw new Error('s3 down C:/secret') } } : storage,
+    storage,
     legacy: null,
   }
   return new StemSeparationService(repos, () => new Date(), 3600)
@@ -116,6 +127,28 @@ describe('POST /api/music/separate-stems with an injected separator', () => {
     assert.deepEqual(leftovers('put-fail.mp3'), [])
     assert.deepEqual(leftovers('put-fail_vocals.wav'), [])
     assert.deepEqual(leftovers('put-fail_drums.wav'), [])
+  })
+
+  it('one stem fails to upload: 503, no success with missing stems, no record, uploaded stems removed', async () => {
+    const url = await start(memoryService({ failFirstPut: true }))
+    const records = inserted.length
+    const r = await upload(url, 'alice', 'partial.mp3')
+    assert.equal(r.status, 503)
+    assert.deepEqual(await r.json(), STORAGE_UNAVAILABLE)
+    assert.equal(inserted.length, records, 'no record saved')
+    assert.equal(lastObjects.size, 0, 'the stem that did upload is removed')
+    assert.deepEqual(leftovers('partial_vocals.wav'), [])
+    assert.deepEqual(leftovers('partial_drums.wav'), [])
+  })
+
+  it('signing the stem URLs fails: 503, not 200 with empty stems, no record, uploads removed', async () => {
+    const url = await start(memoryService({ failSign: true }))
+    const records = inserted.length
+    const r = await upload(url, 'alice', 'sign-fail.mp3')
+    assert.equal(r.status, 503)
+    assert.deepEqual(await r.json(), STORAGE_UNAVAILABLE)
+    assert.equal(inserted.length, records, 'no record saved')
+    assert.equal(lastObjects.size, 0)
   })
 
   it('with storage: uploads stems, saves the record and answers signed URLs', async () => {

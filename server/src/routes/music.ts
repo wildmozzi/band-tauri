@@ -285,16 +285,26 @@ export function createMusicRouter(
 
       // 저장소에 올리고 DB에 저장. 실패하면 503 — 예전의 "로컬 파일명으로 답하기" 폴백은 없앴다(#307 6번 결정 2026-12-24):
       // 그 이름은 소유자 기록이 없어 받을 수 없었고, 재시작·재배포 때 사라지며, 다른 서버 기계와 공유되지 않는다.
+      // 스템이 하나라도 빠지면(올리기·서명 실패) 성공으로 답하지 않는다 — 사용자는 빠진 스템을 알 수 없고
+      // 로컬 파일은 이미 지워져 다시 올릴 수 없다. 올라간 것은 지우고 503 (PR #354 리뷰 M1·L1)
+      const storageFolder = `${userId}/${separationId}`
+      let uploaded = false
       try {
         // DB에는 저장소 참조, 응답에는 서명 GET URL (P3-10)
-        const storageFolder = `${userId}/${separationId}`
+        const produced = Object.entries(separationResult.stems as Record<string, string>)
+          .filter(([, p]) => p && fs.existsSync(p)).length
+        if (produced === 0) throw new Error('no stem produced')
+        uploaded = true
         const stemRefs = await stems.uploadStems(
           separationResult.stems as Record<string, string>,
           userId,
           separationId
         )
-        if (Object.keys(stemRefs).length === 0) throw new Error('no stem uploaded')
+        const uploadedCount = Object.keys(stemRefs).length
+        if (uploadedCount < produced) throw new Error(`stems uploaded ${uploadedCount}/${produced}`)
         const stemUrls = await stems.signStems(stemRefs, storageFolder)
+        const signedCount = Object.keys(stemUrls).length
+        if (signedCount < uploadedCount) throw new Error(`stems signed ${signedCount}/${uploadedCount}`)
 
         const recordFilename = await stems.resolveRecordFilename(userId, originalFilename)
 
@@ -323,6 +333,7 @@ export function createMusicRouter(
         })
       } catch (storageError) {
         console.error('[Storage] Error during upload:', storageError)
+        if (uploaded) await stems.discardUploaded(storageFolder)
         return res.status(503).json(STORAGE_UNAVAILABLE)
       } finally {
         // uploadStems가 올린 스템은 지운다. 그 전에 실패했으면 남은 스템을 여기서 지운다
