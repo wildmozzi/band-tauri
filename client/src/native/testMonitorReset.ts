@@ -1,6 +1,6 @@
 /**
  * 설정 화면 테스트 모니터의 드라이버 리셋(엔진 `deviceReset`) 처리 보조 — 문구·대기·반복 상한 (React 비의존, 테스트 대상).
- * 데스크톱 앱에서 리셋 요청을 볼 때만 필요하므로 AudioSettingsContext가 동적 import한다 — 웹 첫 화면 묶음에 싣지 않는다
+ * 데스크톱 앱에서 리셋 요청을 볼 때만 필요하므로 features/settings/testMonitorController가 동적 import한다 — 웹 첫 화면 묶음에 싣지 않는다
  * (#263 리뷰 M-1, e2e bundle-budget · nativeSplit.test). 다시 여는 순서 자체는 settingsSync의 TestMonitorControl.restart.
  */
 /** 테스트 모니터가 드라이버 리셋 요청을 받았을 때(#261 재리뷰 L4) — 합주와 같은 규칙으로 같은 장치만 다시 연다 */

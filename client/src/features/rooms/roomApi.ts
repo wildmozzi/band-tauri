@@ -1,7 +1,6 @@
 // 방 생성/비밀번호 API (P2-6). 비밀번호는 서버가 해시해서 저장하므로 방 생성은 서버를 거친다.
 // 방 조회는 Supabase: 비공개 방도 id를 알면 get_room(id)로 조회한다(목록에는 RLS로 숨김).
-import { getApiUrl } from '../../shared/lib/apiUrl'
-import { authHeaders } from '../../shared/lib/authHeaders'
+import { apiRequest } from '../../shared/lib/apiRequest'
 import { supabase } from '../../shared/lib/supabaseClient'
 
 export interface CreateRoomInput {
@@ -20,26 +19,10 @@ export interface CreateRoomInput {
 export type RoomRecord = Record<string, unknown> & { id: string }
 
 async function call<T>(method: string, path: string, body: unknown): Promise<T> {
-  let res: Response
-  try {
-    res = await fetch(`${getApiUrl()}${path}`, {
-      method,
-      headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
-      body: JSON.stringify(body),
-    })
-  } catch {
-    throw new Error('서버에 연결할 수 없습니다. 잠시 후 다시 시도해주세요.')
-  }
-  let data: { success?: boolean; error?: string } & Record<string, unknown> = {}
-  try {
-    data = await res.json()
-  } catch {
-    // 본문 없음
-  }
-  if (!res.ok || data.success === false) {
-    throw new Error(typeof data.error === 'string' ? data.error : `요청 실패 (${res.status})`)
-  }
-  return data as T
+  const reply = await apiRequest(path, { method, json: body })
+  if (!reply.reached) throw new Error('서버에 연결할 수 없습니다. 잠시 후 다시 시도해주세요.')
+  if (!reply.ok) throw new Error(reply.error ?? `요청 실패 (${reply.status})`)
+  return reply.data as T
 }
 
 export async function createRoom(input: CreateRoomInput): Promise<RoomRecord> {
