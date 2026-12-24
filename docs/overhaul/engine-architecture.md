@@ -191,7 +191,7 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 | 3 | `net`, `net::{peer, relay, stun, qos}`, `net::peer::descriptor`(⑥-7), `net::txlat`(⑩-0에서 1 → 3: `Mutex`·`Instant::now`) |
 | 4 | `engine::{worker, measure}`, `engine::measure::{loopback, echo}`(⑥-4) |
 | 5 | `engine`(`Engine`), `engine::{cpuprof, report}`, `engine::media_port`(⑩-0, 미디어 명령 큐의 제어 평면 쪽 끝 — ⑩-0~⑩-3에는 하네스가 써서 4, 하네스가 `tests/sim`으로 나간 뒤 ⑨b-2에서 5), `manager`, `settings`, `diag`, `diag::{timeline, export}`, `band-engine` 뿌리 `lib.rs`(모듈 선언뿐, ⑩-2) |
-| 6 | 앱 크레이트 `band`(⑩-2, 노드 표 `APP_NODES`): `band_lib::commands`, `band_lib`(`lib.rs`), `band_lib::main`(`main.rs`) — 엔진·dsp 크레이트에는 계층 6이 없다 |
+| 6 | 앱 크레이트 `band`(⑩-2, 노드 표 `APP_NODES`): `band_lib::commands`, `band_lib::theme`(창 바탕색, P2-42 ⑥), `band_lib`(`lib.rs`), `band_lib::main`(`main.rs`) — 엔진·dsp 크레이트에는 계층 6이 없다 |
 | 7 | 테스트 표면 `testing`(`cfg(any(test, feature = "test-support"))`, ⑨a-1) — 모든 계층의 항목을 **항목 단위로**(⑨b-2) 다시 내보낸다. 맨 위라 제품 노드는 쓸 수 없다(7절) |
 
 `net::peer → engine::jitter`(3 → 1)처럼 **아래로 가는 간선은 의존 규칙상 허용**이다. 그 간선의 문제는 의존이 아니라 공유 상태(4.1절: 여러 계층이 `Peer`의 락을 직접 잡음)이고, ③이 그것을 다룬다.

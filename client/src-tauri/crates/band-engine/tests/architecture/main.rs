@@ -160,9 +160,9 @@ const DSP_NODES: &[(&str, u8)] = &[
 ];
 
 /// 앱 `band`(워크스페이스 루트 `src`, lib 이름 `band_lib`)의 노드(⑩-2). 전부 계층 6 어댑터 — Tauri 진입점(`lib.rs`의 `run`),
-/// 커맨드(`commands`), 실행 파일(`main.rs`). `ADAPTER_MAY_USE`만 쓸 수 있다. 엔진·dsp는 앱에 의존하지 않으므로(컴파일러가
+/// 커맨드(`commands`), 창 바탕색 테마(`theme`, P2-42 ⑥), 실행 파일(`main.rs`). `ADAPTER_MAY_USE`만 쓸 수 있다. 엔진·dsp는 앱에 의존하지 않으므로(컴파일러가
 /// 막는다) 이 노드로 오는 간선은 앱 안에서만 생긴다.
-const APP_NODES: &[(&str, u8)] = &[("band_lib", 6), ("band_lib::commands", 6), ("band_lib::main", 6)];
+const APP_NODES: &[(&str, u8)] = &[("band_lib", 6), ("band_lib::commands", 6), ("band_lib::theme", 6), ("band_lib::main", 6)];
 
 /// 이 크레이트(`band-engine`) 소스.
 fn src_dir() -> PathBuf {
