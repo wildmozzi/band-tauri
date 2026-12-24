@@ -665,6 +665,9 @@ test.describe('미니 플레이어: 방 이름', () => {
     await navLink(page, '합주실').click()
     await expect(mini(page).getByText(ROCK_ROOM.title, { exact: true })).toBeVisible()
     await expect.poll(() => mock.supabase.realtimeSubscriptions('rooms')).toBeGreaterThan(0)
+    // 첫 목록 읽기가 끝난 뒤에 센다: 아직 받는 중(값이 없음)이면 무효화가 새로 읽지 않고 그 요청에 합쳐진다(React Query) —
+    // 그 요청이 이미 세어졌으면 아래 양성 대조가 늘지 않아 실패했다(WebKit에서 가끔)
+    await expect(roomCard(page, POP_ROOM.title)).toBeVisible()
     // 어느 방이 바뀌든(서버가 입·퇴장마다 고친다) 방 상세를 다시 읽지 않는다
     const reads: string[] = []
     page.on('request', r => { if (r.url().includes('/rpc/get_room')) reads.push(r.url()) })

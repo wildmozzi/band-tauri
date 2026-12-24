@@ -51,7 +51,9 @@ describe('resolveE2EPort', () => {
   })
 })
 
-describe('findFreePortSync', () => {
+// 고르기는 별도 node 프로세스다(port.ts — Playwright 설정이 동기라서). 시험 하나가 node를 4~5번 차례로 띄우므로, 바쁜 PC(전체 시험 병렬·
+// 다른 빌드)에서는 vitest 기본 5초를 넘겨 "시간 초과"로 흔들렸다(7.1초 관찰). 하는 일에 맞춰 시간을 준다 — 동시 고르기 시험과 같은 30초
+describe('findFreePortSync', { timeout: 30_000 }, () => {
   const dirs: string[] = []
   afterEach(() => {
     for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
@@ -152,5 +154,5 @@ describe('findFreePortSync', () => {
     expect(results.every(r => r.ok), JSON.stringify(results)).toBe(true)
     expect(new Set(results.map(r => r.port)).size, JSON.stringify(results)).toBe(results.length)
     for (const r of results) expect(r.port >= min && r.port < max).toBe(true)
-  }, 30_000)
+  })
 })
