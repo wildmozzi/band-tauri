@@ -1,7 +1,7 @@
 import type { Gain, GrainPlayer, ToneAudioBuffer } from 'tone'
 import { getMusicFileUrl } from './musicApi'
 import { fetchAndDecodeStem, type DecodeContext } from './stemAudio'
-import { loadTone, type ToneModule } from './toneAudio'
+import { loadTone, PlayerDisposedError, startAudioInGesture, type ToneModule } from './toneAudio'
 
 export interface StemTrack {
   name: string
@@ -55,7 +55,7 @@ export class MultiTrackPlayer {
    */
   private async ensureAudio(): Promise<ToneModule> {
     const Tone = this.tone ?? (await loadTone())
-    if (this.disposed) throw new Error('Player disposed')
+    if (this.disposed) throw new PlayerDisposedError()
     this.tone = Tone
     if (!this.masterGain) {
       this.masterGain = new Tone.Gain(this.masterVolume).toDestination()
@@ -69,6 +69,9 @@ export class MultiTrackPlayer {
    * @param stems - 스템 파일명 맵 { vocals: 'file1.mp3', drums: 'file2.mp3', ... }
    */
   async loadStems(stems: Record<string, string>): Promise<void> {
+    // 누르기 안에서 불린다(기록에서 불러오기) — 무엇이든 기다리기 전에 오디오 컨텍스트를 깨운다(Safari, toneAudio.startAudioInGesture).
+    // 여기서 Tone.start()를 기다리지 않는다: 누르기 밖이면 Safari에서 끝나지 않는다. 재생 버튼의 누르기(play)가 다시 깨운다
+    startAudioInGesture()
     const Tone = await this.ensureAudio()
     const masterGain = this.masterGain!
 
@@ -76,9 +79,6 @@ export class MultiTrackPlayer {
 
     // 기존 트랙 정리
     this.clearTracks()
-
-    // Tone.js 시작 (브라우저 정책)
-    await Tone.start()
 
     // 모든 스템 로드 (병렬)
     const loadPromises = Object.entries(stems).map(async ([stemName, stemUrl]) => {
@@ -127,6 +127,8 @@ export class MultiTrackPlayer {
     })
 
     await Promise.all(loadPromises)
+    // 디코딩하는 동안 정리됐다 — 올린 것이 없다
+    if (this.disposed) throw new PlayerDisposedError()
 
     console.log(`[MultiTrackPlayer] All stems loaded. Duration: ${this.duration.toFixed(2)}s`)
   }

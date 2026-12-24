@@ -1,6 +1,6 @@
 import type { Part, PolySynth } from 'tone'
 import { Midi } from '@tonejs/midi'
-import { loadTone, type ToneModule } from './toneAudio'
+import { loadTone, PlayerDisposedError, type ToneModule } from './toneAudio'
 
 export type InstrumentType = 'piano' | 'guitar' | 'drum'
 
@@ -45,7 +45,7 @@ export class MusicPlayer {
   private async ensureAudio(): Promise<ToneModule> {
     if (!this.tone) {
       const [Tone, drum] = await Promise.all([loadTone(), import('./SynthDrum')])
-      if (this.disposed) throw new Error('Player disposed')
+      if (this.disposed) throw new PlayerDisposedError()
       this.tone = Tone
       this.drum = drum
     }
@@ -247,13 +247,13 @@ export class MusicPlayer {
   }
 
   /**
-   * 재생 시작
+   * 재생 시작. 아직 올린 것이 없으면(받는 중 포함) 시작하지 않고 false — 소리 없이 "재생 중"으로 보이면 안 된다
    */
-  async play() {
+  async play(): Promise<boolean> {
     const Tone = this.tone
     if (!Tone || this.parts.length === 0) {
       console.warn('[MusicPlayer] No MIDI loaded')
-      return
+      return false
     }
 
     // Tone.js 컨텍스트 시작 (사용자 제스처 필요)
@@ -273,6 +273,7 @@ export class MusicPlayer {
     this.startProgressTracking()
 
     console.log('[MusicPlayer] Playback started')
+    return true
   }
 
   /**

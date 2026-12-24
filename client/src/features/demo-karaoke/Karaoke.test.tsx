@@ -112,9 +112,20 @@ describe('Karaoke', () => {
     fireEvent.click(tab('음악재생 방'))
     expect(screen.getByRole('alert').textContent).toContain(TAB_ERROR_MESSAGE)
     broken.stems = false
+    // 또 실패하면 누른 버튼이 새 안내로 바뀐다 — 포커스는 새 안내의 다시 시도로(body로 빠지지 않는다, #358 리뷰 L4)
+    broken.stems = true
+    screen.getByRole('button', { name: '다시 시도' }).focus()
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(screen.getByRole('alert').textContent).toContain(TAB_ERROR_MESSAGE)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '다시 시도' }))
+
+    broken.stems = false
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.getByRole('region', { name: 'MP3 파일 업로드' })).toBeTruthy()
+    const upload = screen.getByRole('region', { name: 'MP3 파일 업로드' })
+    // 다시 뜬 탭 화면의 첫 조작으로 포커스가 간다
+    expect(document.activeElement).not.toBe(document.body)
+    expect(upload.contains(document.activeElement)).toBe(true)
   })
 
   it('화면을 떠나면 살아 있던 플레이어를 정리한다', () => {

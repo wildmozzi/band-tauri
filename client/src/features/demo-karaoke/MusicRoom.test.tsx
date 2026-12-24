@@ -60,11 +60,16 @@ vi.mock('./musicApi', async (original) => ({ ...(await original<typeof import('.
 const download = vi.hoisted(() => ({ fetchStemForDownload: vi.fn(), saveBlob: vi.fn() }))
 vi.mock('./stemAudio', async (original) => ({ ...(await original<typeof import('./stemAudio')>()), ...download }))
 
+// 오디오 컨텍스트를 깨우는 호출과 미리 받기만 지켜본다(나머지는 진짜)
+const audio = vi.hoisted(() => ({ startInGesture: vi.fn(() => true), preload: vi.fn() }))
+vi.mock('./toneAudio', async (original) => ({ ...(await original<typeof import('./toneAudio')>()), startAudioInGesture: audio.startInGesture, preloadTone: audio.preload }))
+
 const auth = vi.hoisted(() => ({ user: null as { id: string } | null }))
 vi.mock('../auth', () => ({ useAuth: () => ({ user: auth.user }) }))
 
 import { MusicRoom } from './MusicRoom'
 import { noticeMessages, resetNotices, stubConfirm } from '../../shared/ui/notify/testing'
+import { PlayerDisposedError } from './toneAudio'
 
 const STORAGE = 'https://storage.test/stems'
 const STEMS = { vocals: `${STORAGE}/vocals.ogg`, drums: `${STORAGE}/drums.ogg`, bass: `${STORAGE}/bass.ogg` }
@@ -107,6 +112,8 @@ beforeEach(() => {
   api.fetchStemHistory.mockResolvedValue([])
   resetNotices()
   vi.spyOn(console, 'error').mockImplementation(() => {})
+  // 소리를 낼 수 있는 브라우저(jsdom에는 Web Audio가 없다) — 없는 경우는 그 시험이 지운다
+  vi.stubGlobal('AudioContext', class {})
 })
 afterEach(() => {
   resetNotices()
@@ -114,6 +121,7 @@ afterEach(() => {
   vi.useRealTimers()
   vi.resetAllMocks()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   players.length = 0
   loading.next = null
 })
@@ -195,6 +203,36 @@ describe('업로드와 분리', () => {
     api.separateAudioStems.mockResolvedValue({ success: true, stems: STEMS })
     fireEvent.click(separateButton())
     await waitFor(() => expect(api.separateAudioStems).toHaveBeenCalledTimes(1))
+  })
+
+  it('Web Audio가 없는 브라우저면 분리하기 전에 "내려받기만 된다"고 묻는다 — 취소하면 분리하지 않고(이용 횟수를 쓰지 않는다), 받아들이면 분리한다 (#358 리뷰 L5)', async () => {
+    vi.unstubAllGlobals()
+    const confirm = stubConfirm(false)
+    renderRoom()
+    pickFile(mp3())
+    fireEvent.click(separateButton())
+    await waitFor(() => expect(confirm.requests.map((r) => r.title)).toEqual(['이 브라우저에서는 재생할 수 없습니다']))
+    expect(api.separateAudioStems).not.toHaveBeenCalled()
+    expect(api.fetchStemHistory).not.toHaveBeenCalled()
+
+    confirm.answer = true
+    api.separateAudioStems.mockResolvedValue({ success: true, stems: STEMS })
+    fireEvent.click(separateButton())
+    await waitFor(() => expect(api.separateAudioStems).toHaveBeenCalledTimes(1))
+  })
+
+  it('파일을 고르면 소리 엔진을 미리 받고, 분리를 누른 그 순간(무엇도 기다리기 전)에 오디오 컨텍스트를 깨운다 (#358 리뷰 M1)', async () => {
+    api.separateAudioStems.mockResolvedValue({ success: true, stems: STEMS })
+    renderRoom()
+    expect(audio.preload).not.toHaveBeenCalled()
+    pickFile(mp3())
+    expect(audio.preload).toHaveBeenCalledTimes(1)
+    expect(audio.startInGesture).not.toHaveBeenCalled()
+    fireEvent.click(separateButton())
+    // 누르기가 끝난 바로 그 자리 — 기록 조회·분리 요청보다 먼저다
+    expect(audio.startInGesture).toHaveBeenCalledTimes(1)
+    expect(api.separateAudioStems).not.toHaveBeenCalled()
+    await screen.findByRole('region', { name: '세션 선택' })
   })
 
   it('만료된 기록뿐이면 묻지 않는다', async () => {
@@ -461,6 +499,41 @@ describe('분리 기록', () => {
     fireEvent.click(within((await rows())[0]).getByRole('button', { name: '불러오기' }))
     await waitFor(() => expect(players).toHaveLength(3))
     await waitFor(() => expect(player().loadStems).toHaveBeenCalledTimes(1)) // 버튼 + 줄로 두 번 불러오지 않는다
+  })
+
+  it('불러오기를 누른 그 순간(무엇도 기다리기 전)에 오디오 컨텍스트를 깨우고 스템 올리기를 시작한다 — Safari는 누르기 밖의 재개를 끝내지 않는다 (#358 리뷰 M1)', async () => {
+    auth.user = { id: 'u1' }
+    api.fetchStemHistory.mockResolvedValue([separation()])
+    loading.next = () => new Promise(() => {})
+    renderRoom()
+    fireEvent.click(toggle())
+    // 기록을 열면 소리 엔진을 미리 받는다
+    expect(audio.preload).toHaveBeenCalledTimes(1)
+    const load = within((await rows())[0]).getByRole('button', { name: '불러오기' })
+    expect(audio.startInGesture).not.toHaveBeenCalled()
+
+    fireEvent.click(load)
+    // await 없이 본다: 둘 다 누르기 안에서 불렸고, 깨우기가 먼저다
+    expect(audio.startInGesture).toHaveBeenCalledTimes(1)
+    expect(player().loadStems).toHaveBeenCalledTimes(1)
+    expect(audio.startInGesture.mock.invocationCallOrder[0]).toBeLessThan(player().loadStems.mock.invocationCallOrder[0])
+    await screen.findByRole('status')
+  })
+
+  it('받는 동안 플레이어가 정리되면(화면·탭을 떠남) 실패로 알리지 않고 조용히 끝낸다 (#358 리뷰 L1)', async () => {
+    auth.user = { id: 'u1' }
+    api.fetchStemHistory.mockResolvedValue([separation()])
+    let leave!: (reason: Error) => void
+    loading.next = () => new Promise((_, reject) => (leave = reject))
+    renderRoom()
+    fireEvent.click(toggle())
+    fireEvent.click(within((await rows())[0]).getByRole('button', { name: '불러오기' }))
+    await screen.findByRole('status')
+
+    await act(async () => leave(new PlayerDisposedError()))
+    await waitFor(() => expect(toggle()).toHaveProperty('disabled', false))
+    expect(noticeMessages()).toEqual([])
+    expect(screen.queryByRole('region', { name: '세션 선택' })).toBeNull()
   })
 
   it('불러오는 동안 기록 버튼·파일 고르기가 꺼지고, 실패하면 알림창을 띄우고 진행 안내를 지운다', async () => {

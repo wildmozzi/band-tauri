@@ -6,6 +6,8 @@
  * - 소리를 쓰지 않는 미리보기도 열자마자 오디오 컨텍스트를 열었다(Linux WebKit에서 페이지가 닫히던 시험이 여는 화면).
  * 여기서는 ① 화면을 여는 것만으로는 오디오 컨텍스트·Worker를 만들지 않는지 ② Web Audio가 없어도 화면이 뜨고 이유를 알리는지
  * ③ Web Audio가 있으면 기록에서 불러와 재생까지 되는지(WebKit 포함)를 본다. 실제 Safari·iPhone의 소리는 [사람] 확인이다.
+ * 기록을 열거나 파일을 고르면 소리 엔진을 미리 받는다 — 그 뒤의 누르기가 누르는 순간에 오디오 컨텍스트를 깨울 수 있게(Safari, #358 리뷰 M1).
+ * Playwright의 브라우저는 자동재생 제한을 걸지 않아 그 규칙 자체는 여기서 보지 못한다(단위 시험 players.lazy가 순서를 본다).
  */
 import { fileURLToPath } from 'node:url'
 import type { Page } from '@playwright/test'
@@ -96,6 +98,21 @@ test('Web Audio가 없는 브라우저: 화면은 뜨고 소리를 낼 수 없�
   // 화면은 살아 있다: 제목·올리기·기록 버튼이 그대로이고 다른 탭으로 옮겨진다
   await expect(page.getByRole('region', { name: 'MP3 파일 업로드' })).toBeVisible()
   await expect(page.getByRole('button', { name: '이전 분리 결과 보기' })).toBeEnabled()
+
+  // 분리는 이용 횟수를 쓰는데 재생이 안 된다 — 먼저 묻고, 취소하면 서버에 보내지 않는다(#358 리뷰 L5)
+  let separations = 0
+  await page.route('**/api/music/separate-stems', (route) => {
+    separations += 1
+    return route.abort()
+  })
+  await page.getByLabel('MP3 파일', { exact: true }).setInputFiles({ name: 'new-song.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('ID3-e2e-mp3') })
+  await page.getByRole('button', { name: '업로드 및 분리' }).click()
+  const ask = page.getByRole('dialog', { name: '이 브라우저에서는 재생할 수 없습니다' })
+  await expect(ask).toContainText('내려받을 수만 있고')
+  await ask.getByRole('button', { name: '취소' }).click()
+  await expect(ask).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '업로드 및 분리' })).toBeEnabled()
+  expect(separations).toBe(0)
   await page.getByRole('tab', { name: '가상음악' }).click()
   await expect(page.getByRole('region', { name: '악보 및 플레이어' })).toBeVisible()
 })
@@ -110,9 +127,11 @@ test('Web Audio가 있는 브라우저: 기록에서 불러올 때 소리 엔진
   await expect(page.getByRole('button', { name: '이전 분리 결과 보기' })).toBeVisible()
   expect(await made()).toEqual([])
 
-  await loadFirstFromHistory(page)
+  // 기록을 열면 소리 엔진을 미리 받는다(불러오기를 누르기 전에 컨텍스트가 생긴다)
+  await page.getByRole('button', { name: '이전 분리 결과 보기' }).click()
+  await expect.poll(made).toContain('AudioContext')
+  await history(page).getByRole('listitem').first().getByRole('button', { name: '불러오기' }).click()
   await expect(page.getByRole('status')).toHaveText(`"${STEM_HISTORY[0].original_filename}" 불러오기 완료`)
-  expect(await made()).toContain('AudioContext')
   await expect(page.getByRole('region', { name: '세션 선택' }).getByRole('switch')).toHaveCount(4)
 
   const play = player(page).getByRole('button', { name: '재생', exact: true })

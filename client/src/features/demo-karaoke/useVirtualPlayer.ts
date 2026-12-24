@@ -3,6 +3,7 @@ import { MusicPlayer, type InstrumentType } from './MusicPlayer'
 import { getMusicFileUrl, type UploadResponse } from './musicApi'
 import { convertMusicXmlToMidi, midiToUrl } from './MusicXmlToMidi'
 import { showNotice } from '../../shared/ui/notify'
+import { PlayerDisposedError } from './toneAudio'
 
 /**
  * 가상음악(데모)의 동작: 올린 MusicXML·PDF는 악보로 보이고 MIDI로 바꿔 재생하고, MIDI는 바로 재생한다.
@@ -70,6 +71,8 @@ export function useVirtualPlayer() {
           await playerRef.current.loadMidiFromObject(midi)
         }
       } catch (error) {
+        // 받는 동안 탭·화면을 떠났다 — 실패가 아니다
+        if (error instanceof PlayerDisposedError) return
         console.error('[KaraokeVirtual] Failed to convert MusicXML:', error)
         showNotice('MusicXML을 변환하지 못했습니다: ' + (error instanceof Error ? error.message : '알 수 없는 오류'), 'bad')
       }
@@ -84,6 +87,7 @@ export function useVirtualPlayer() {
         try {
           await playerRef.current.loadMidi(midiFileUrl)
         } catch (error) {
+          if (error instanceof PlayerDisposedError) return
           console.error('[KaraokeVirtual] Failed to load MIDI:', error)
           showNotice('MIDI 파일을 불러오지 못했습니다: ' + (error instanceof Error ? error.message : '알 수 없는 오류'), 'bad')
         }
@@ -101,7 +105,11 @@ export function useVirtualPlayer() {
     }
 
     try {
-      await playerRef.current.play()
+      // 아직 플레이어에 올라오지 않았으면(소리 엔진·파일을 받는 중) 재생 중으로 바꾸지 않는다 — 소리 없이 "재생 중"이 되면 안 된다
+      if ((await playerRef.current.play()) === false) {
+        showNotice('아직 재생을 준비하고 있습니다. 잠시 뒤 다시 눌러 주세요.', 'info')
+        return
+      }
       setIsPlaying(true)
       setIsPaused(false)
     } catch (error) {

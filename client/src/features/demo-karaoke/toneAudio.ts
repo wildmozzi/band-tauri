@@ -20,10 +20,54 @@ export class AudioUnsupportedError extends Error {
 /** Tone.js가 진짜 컨텍스트를 만들 수 있는가(Tone의 판단과 같다: AudioContext 또는 webkitAudioContext) */
 export const hasWebAudio = (): boolean => typeof window !== 'undefined' && ('AudioContext' in window || 'webkitAudioContext' in window)
 
+/** 받는 동안 플레이어가 정리됐다(화면·탭을 떠남, 다른 곡을 고름) — 실패가 아니다. 훅은 알리지 않고 조용히 끝낸다 */
+export class PlayerDisposedError extends Error {
+  constructor() {
+    super('Player disposed')
+    this.name = 'PlayerDisposedError'
+  }
+}
+
 export type ToneModule = typeof import('tone')
 
-/** Tone.js를 받는다. Web Audio가 없으면 받지 않고 AudioUnsupportedError */
-export async function loadTone(): Promise<ToneModule> {
-  if (!hasWebAudio()) throw new AudioUnsupportedError()
-  return import('tone')
+let loaded: ToneModule | null = null
+let loading: Promise<ToneModule> | null = null
+
+/** Tone.js를 받는다(한 번 — 실패하면 다음 호출이 다시 받는다). Web Audio가 없으면 받지 않고 AudioUnsupportedError */
+export function loadTone(): Promise<ToneModule> {
+  if (!hasWebAudio()) return Promise.reject(new AudioUnsupportedError())
+  loading ??= import('tone').then(
+    (tone) => (loaded = tone),
+    (error) => {
+      loading = null
+      throw error
+    },
+  )
+  return loading
+}
+
+/**
+ * 곧 소리를 쓸 것 같을 때(파일을 고름, 분리 기록을 엶) Tone.js를 미리 받아 둔다 — 그 뒤의 누르기(불러오기·분리)가
+ * 누르는 그 순간에 오디오 컨텍스트를 깨울 수 있게(startAudioInGesture). 실패는 조용히 넘긴다(쓸 때 다시 받는다).
+ */
+export function preloadTone(): void {
+  if (hasWebAudio()) void loadTone().catch(() => {})
+}
+
+/**
+ * 사용자의 누르기 안에서 **기다림 없이** 부른다: Tone.js를 받아 두었으면 오디오 컨텍스트 재개를 시작한다(끝나기를 기다리지 않는다).
+ * Safari는 사용자 동작 밖에서 부른 resume()을 끝내지 않는다 — 누른 뒤 무엇이든 await한 다음에 Tone.start()를 기다리면
+ * 불러오기가 "불러오는 중"에서 멈출 수 있다(#358 리뷰 M1). 아직 받지 못했으면 false — 그때는 재생 버튼의 누르기가 깨운다
+ * (play()는 누르기 안에서 start()를 부른다).
+ */
+export function startAudioInGesture(): boolean {
+  if (!loaded) return false
+  void loaded.start().catch(() => {})
+  return true
+}
+
+/** 시험용: 받아 둔 Tone.js를 잊는다 */
+export function resetToneForTest(): void {
+  loaded = null
+  loading = null
 }

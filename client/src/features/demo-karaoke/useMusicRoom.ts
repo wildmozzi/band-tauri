@@ -20,7 +20,7 @@ import { stemFileExtension, fetchStemForDownload, saveBlob } from './stemAudio'
 import { allStemsEnabled, dataUrlToBlob, hasDuplicateSeparation, nonEmptyStems, stemFileNameFromPath } from './musicRoomLogic'
 import type { KaraokeStatus } from './karaokeStatus'
 import { useStemPlayer } from './useStemPlayer'
-import { AudioUnsupportedError } from './toneAudio'
+import { AudioUnsupportedError, hasWebAudio, preloadTone, startAudioInGesture } from './toneAudio'
 import { showNotice, useAskConfirm } from '../../shared/ui/notify'
 
 /** kit Slider는 숫자를 준다 — useStemPlayer는 range 입력의 change 이벤트를 받는다(훅은 그대로 둔다) */
@@ -76,6 +76,8 @@ export function useMusicRoom() {
     if (file) {
       setSelectedFile(file)
       setStatus(null)
+      // 곧 분리해 올린다 — 소리 엔진을 미리 받아, 분리 버튼을 누르는 순간 오디오 컨텍스트를 깨울 수 있게 한다
+      preloadTone()
     }
   }
 
@@ -84,6 +86,19 @@ export function useMusicRoom() {
     if (!selectedFile) {
       showNotice('MP3 파일을 선택해주세요.', 'warn')
       return
+    }
+
+    // 누른 순간에(무엇이든 기다리기 전에) 오디오 컨텍스트를 깨운다 — 분리가 끝난 뒤는 누르기 밖이다(Safari, #358 리뷰 M1)
+    startAudioInGesture()
+
+    // 소리를 낼 수 없는 브라우저: 분리는 이용 횟수를 쓰는데 재생이 안 된다 — 내려받기만 된다고 먼저 묻는다(#358 리뷰 L5)
+    if (!hasWebAudio()) {
+      const proceed = await askConfirm({
+        title: '이 브라우저에서는 재생할 수 없습니다',
+        message: '분리한 세션을 내려받을 수만 있고, 여기서 들을 수는 없습니다. 그래도 분리할까요?',
+        confirmLabel: '분리만 하기',
+      })
+      if (!proceed) return
     }
 
     // 만료되지 않은 같은 이름의 기록이 있으면 확인 요청
@@ -120,8 +135,8 @@ export function useMusicRoom() {
       // 초기 스템 상태 설정 (모두 활성화)
       setStemStates(allStemsEnabled(Object.keys(result.stems)))
 
-      // 플레이어에 스템 로드
-      await loadStems(result.stems as Record<string, string>)
+      // 플레이어에 스템 로드 (받는 동안 화면을 떠났으면 여기서 끝낸다)
+      if (!(await loadStems(result.stems as Record<string, string>))) return
 
       setStatus({ kind: 'done', text: '음원 분리 완료!' })
 
@@ -201,6 +216,8 @@ export function useMusicRoom() {
   const handleToggleHistory = () => {
     const newShowHistory = !showHistory
     setShowHistory(newShowHistory)
+    // 곧 기록을 불러온다 — 소리 엔진을 미리 받아, 불러오기를 누르는 순간 오디오 컨텍스트를 깨울 수 있게 한다
+    if (newShowHistory) preloadTone()
     // 처음 열 때는 쿼리가 켜지면서 조회한다. 이미 읽었는데 비어 있으면 다시 읽는다(기존 동작)
     if (newShowHistory && historyQuery.isFetched && separationHistory.length === 0) {
       loadHistory()
@@ -209,6 +226,8 @@ export function useMusicRoom() {
 
   // 히스토리에서 불러오기
   const handleLoadFromHistory = async (separation: StemSeparation) => {
+    // 누른 순간에(무엇이든 기다리기 전에) 오디오 컨텍스트를 깨운다(Safari, #358 리뷰 M1). 아래 loadStems까지도 기다림 없이 이어진다
+    startAudioInGesture()
     try {
       setLoadingStemsFromHistory(true)
       setShowHistory(false)
@@ -221,7 +240,8 @@ export function useMusicRoom() {
       const availStems = getAvailableStemsFromSeparation(separation)
 
       setStatus({ kind: 'busy', text: `"${separation.original_filename}" 불러오는 중...` })
-      await loadStems(nonEmptyStems(stems))
+      // 받는 동안 화면을 떠났으면 여기서 끝낸다
+      if (!(await loadStems(nonEmptyStems(stems)))) return
 
       setSeparatedStems(stems)
       setAvailableStems(availStems)
