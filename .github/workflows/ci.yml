@@ -734,7 +734,8 @@ jobs:
       - name: Typecheck e2e
         timeout-minutes: 3
         run: npm run e2e:typecheck
-      # 색 대비 검사(e2e/contrast, 미리보기 화면 전부 × 다크·라이트)가 들어와 길어졌다 — 2026-12-02 기준 약 15분
+      # 색 대비 검사(e2e/contrast, 미리보기 화면 전부 × 다크·라이트)가 들어와 길어졌다 — 2026-12-23 develop 15.9분(한도 20분).
+      # 대비 검사가 networkidle 대신 요청 사건으로 기다리게 바꿔(P2-42 ①) 그 시험들이 약 273초 → 152초, 잡 전체 약 14분(PR #344)
       - name: E2E
         timeout-minutes: 20
         run: npm run e2e
