@@ -108,10 +108,25 @@
   overflow-wrap: anywhere;
 }
 
+/* 채팅 칸 자리: 폭·테두리는 자리가 갖고 채팅이 그 안을 채운다 — 채팅이 멈춰 안내로 바뀌어도 칸은 그대로다 */
 .chat {
+  display: flex;
   flex: none;
+  flex-direction: column;
   width: 240px;
+  min-height: 0;
   border-left: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+}
+
+.chatBody {
+  flex: 1;
+}
+
+/* 조각이 그리다가 멈췄을 때 그 자리에 놓는 안내(PieceBoundary) — 줄·칸을 가득 채우지 않고 위에 붙는다 */
+.pieceError {
+  align-self: start;
+  margin: 8px 12px;
 }
 
 .toast {

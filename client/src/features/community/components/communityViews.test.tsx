@@ -146,6 +146,77 @@ describe('PostFormView', () => {
     expect(screen.queryByRole('list', { name: '넣은 태그' })).toBeNull()
   })
 
+  /** 제출하면 CreatePost·EditPost처럼 먼저 입력을 검사한다 */
+  function CheckedForm({ onSave }: { onSave: () => void }) {
+    const form = usePostForm()
+    const submit = (e: React.FormEvent) => {
+      e.preventDefault()
+      if (form.validate()) onSave()
+    }
+    return <PostFormView form={form} heading="새 게시물 작성" back={{ to: '/community', label: '목록으로' }} onCancel={vi.fn()} onSubmit={submit} submitLabel="게시하기" submittingLabel="게시 중..." />
+  }
+
+  it('제목·내용이 공백뿐이면 저장하지 않고 그 칸 아래에 이유를 보인다(알림 줄이 아니다) — 첫 잘못된 칸으로 포커스, 채우면 사라진다', () => {
+    resetNotices()
+    Element.prototype.scrollIntoView = vi.fn()
+    const onSave = vi.fn()
+    renderIn(<CheckedForm onSave={onSave} />)
+    const title = screen.getByRole('textbox', { name: '제목 (필수)' })
+    const content = screen.getByRole('textbox', { name: '내용 (필수)' })
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.change(title, { target: { value: '   ' } })
+    fireEvent.change(content, { target: { value: '본문' } })
+    fireEvent.submit(title.closest('form')!)
+    expect(onSave).not.toHaveBeenCalled()
+    expect(screen.getAllByRole('alert').map((a) => a.textContent)).toEqual(['제목을 입력해주세요.'])
+    expect(title.getAttribute('aria-invalid')).toBe('true')
+    expect(title.getAttribute('aria-describedby')).toBe(screen.getByRole('alert').id)
+    expect(content.getAttribute('aria-invalid')).toBeNull()
+    expect(document.activeElement).toBe(title)
+    expect(noticeMessages()).toEqual([])
+
+    fireEvent.change(content, { target: { value: ' ' } })
+    expect(screen.getAllByRole('alert').map((a) => a.textContent)).toEqual(['제목을 입력해주세요.', '내용을 입력해주세요.'])
+    fireEvent.change(title, { target: { value: '제목' } })
+    fireEvent.change(content, { target: { value: '본문' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.submit(title.closest('form')!)
+    expect(onSave).toHaveBeenCalledTimes(1)
+  })
+
+  it('받아들이지 않은 이미지의 이유는 이미지 추가 버튼 아래에 보인다 — 맞는 파일을 고르거나 이미지를 빼면 사라진다', () => {
+    resetNotices()
+    URL.createObjectURL = vi.fn((f: Blob) => `blob:${(f as File).name}`)
+    URL.revokeObjectURL = vi.fn()
+    renderIn(<Form onSubmit={vi.fn()} />)
+    const input = screen.getByLabelText('이미지 파일')
+    const png = (name: string) => new File(['x'], name, { type: 'image/png' })
+
+    // 형식이 맞지 않는 파일 하나 + 맞는 파일 하나: 맞는 것은 들어가고 이유가 보인다
+    fireEvent.change(input, { target: { files: [new File(['x'], 'a.txt', { type: 'text/plain' }), png('ok.png')] } })
+    expect(screen.getAllByRole('button', { name: '이미지 빼기' })).toHaveLength(1)
+    expect(screen.getByRole('alert').textContent).toContain('a.txt')
+    // 이유는 이미지 추가 버튼의 설명으로 이어진다
+    expect(screen.getByRole('button', { name: '이미지 추가' }).getAttribute('aria-describedby')).toBe(screen.getByRole('alert').id)
+    // 같은 이유로 또 거절되면 오류 글을 새로 붙인다(다시 읽힌다)
+    const firstAlert = screen.getByRole('alert')
+    fireEvent.change(input, { target: { files: [new File(['x'], 'a.txt', { type: 'text/plain' })] } })
+    expect(screen.getByRole('alert').textContent).toBe(firstAlert.textContent)
+    expect(screen.getByRole('alert')).not.toBe(firstAlert)
+    // 맞는 파일만 고르면 지운다
+    fireEvent.change(input, { target: { files: [png('b.png')] } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('button', { name: '이미지 추가' }).getAttribute('aria-describedby')).toBeNull()
+
+    // 5개를 넘기면 하나도 넣지 않고 이유를 보인다
+    fireEvent.change(input, { target: { files: [png('1.png'), png('2.png'), png('3.png'), png('4.png')] } })
+    expect(screen.getAllByRole('button', { name: '이미지 빼기' })).toHaveLength(2)
+    expect(screen.getByRole('alert').textContent).toBe('이미지는 최대 5개까지 첨부할 수 있습니다.')
+    fireEvent.click(screen.getAllByRole('button', { name: '이미지 빼기' })[0])
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(noticeMessages()).toEqual([])
+  })
+
   it('이미지가 5개면 이미지 추가가 꺼진다', () => {
     resetNotices()
     URL.createObjectURL = vi.fn((f: Blob) => `blob:${(f as File).name}`)

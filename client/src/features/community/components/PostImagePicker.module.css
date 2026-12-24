@@ -9,6 +9,14 @@
   font-size: var(--ui-fs-sm);
 }
 
+/* 고른 파일을 받아들이지 않은 이유 — 입력 칸의 오류 글(kit FormField)과 같은 모양 */
+.error {
+  margin: 0;
+  color: var(--ui-bad);
+  font-size: var(--ui-fs-sm);
+  overflow-wrap: anywhere;
+}
+
 .group {
   display: flex;
   flex-direction: column;

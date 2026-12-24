@@ -12,7 +12,10 @@ export function settingsSaveErrorMessage(err: unknown): string {
   return err instanceof Error && err.message ? `설정 저장에 실패했습니다: ${err.message}` : '설정 저장에 실패했습니다.'
 }
 
-/** 방장의 "합주실 설정" 모달 입력 상태와 저장 (rooms 수정 + 서버 비밀번호 API) */
+/**
+ * 방장의 "합주실 설정" 모달 입력 상태와 저장 (rooms 수정 + 서버 비밀번호 API).
+ * 입력 검사에 걸린 이유(제목·새 비밀번호)는 그 칸 아래에 보인다 — 저장 실패는 알림 줄.
+ */
 export function useRoomSettingsForm(room: DetailRoom | null, roomId: string | undefined, userId: string | undefined, isHost: boolean) {
   const qc = useQueryClient()
   const updateRoom = useUpdateRoomMutation()
@@ -23,6 +26,8 @@ export function useRoomSettingsForm(room: DetailRoom | null, roomId: string | un
   const [editPasswordMode, setEditPasswordMode] = useState<PasswordMode>('keep')
   const [editPassword, setEditPassword] = useState('')
   const [settingsSaving, setSettingsSaving] = useState(false)
+  /** 입력 검사에 걸린 저장 횟수(열 때마다 0으로) — 걸린 뒤에는 고칠 때까지 그 칸에 이유가 보인다 */
+  const [invalidAttempts, setInvalidAttempts] = useState(0)
   /** 연 횟수 — 저장하는 동안 닫고 다시 열었으면 끝난 저장이 새로 연 대화상자를 닫지 않는다 */
   const openings = useRef(0)
 
@@ -30,6 +35,7 @@ export function useRoomSettingsForm(room: DetailRoom | null, roomId: string | un
   const openRoomSettings = () => {
     if (!room) return
     openings.current += 1
+    setInvalidAttempts(0)
     // 저장하는 동안 다시 열면 저장하고 있는 값 그대로 이어서 연다 — 저장 전 값으로 채우면 다음 저장이 방금 저장을 되돌린다
     if (!settingsSaving) {
       fields.reset(roomEditFieldsOf(room))
@@ -42,21 +48,16 @@ export function useRoomSettingsForm(room: DetailRoom | null, roomId: string | un
 
   const closeRoomSettings = () => setShowRoomSettings(false)
 
+  const titleProblem = validateRoomTitle(fields.values.title)
+  const passwordProblem = editPasswordMode === 'set' ? validateRoomPasswordInput(editPassword) : null
+
   // 방 설정 저장
   const handleSaveRoomSettings = async () => {
     if (!isHost || !roomId || !isSupabaseConfigured()) return
 
-    const titleProblem = validateRoomTitle(fields.values.title)
-    if (titleProblem) {
-      showNotice(titleProblem, 'warn')
+    if (titleProblem || passwordProblem) {
+      setInvalidAttempts((n) => n + 1)
       return
-    }
-    if (editPasswordMode === 'set') {
-      const problem = validateRoomPasswordInput(editPassword)
-      if (problem) {
-        showNotice(problem, 'warn')
-        return
-      }
     }
 
     setSettingsSaving(true)
@@ -96,6 +97,10 @@ export function useRoomSettingsForm(room: DetailRoom | null, roomId: string | un
     editPasswordMode, setEditPasswordMode,
     editPassword, setEditPassword,
     settingsSaving,
+    invalidAttempts,
+    /** 저장하려 했는데 걸린 칸의 문구(고치면 사라진다). 저장하기 전에는 없다 */
+    titleError: invalidAttempts > 0 ? titleProblem : null,
+    passwordError: invalidAttempts > 0 ? passwordProblem : null,
     handleSaveRoomSettings,
   }
 }

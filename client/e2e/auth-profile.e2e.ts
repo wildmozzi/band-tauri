@@ -463,11 +463,12 @@ test.describe('프로필 (실제 화면)', () => {
     await expect(page.getByRole('button', { name: '수정하기' })).toBeFocused()
   })
 
-  test('사진 변경을 누르면 파일을 고르는 창이 열리고, 맞지 않는 형식은 알린다', async ({ page }) => {
+  test('사진 변경을 누르면 파일을 고르는 창이 열리고, 맞지 않는 형식은 사진 옆에 알린다(알림 줄이 아니다)', async ({ page }) => {
     const chooser = page.waitForEvent('filechooser')
     await press(page, page.getByRole('button', { name: '사진 변경' }))
     await (await chooser).setFiles({ name: 'a.gif', mimeType: 'image/gif', buffer: Buffer.from('GIF89a') })
-    await expect(appNotices(page, 'calm')).toContainText('jpg, png, webp')
+    await expect(page.getByRole('main').getByRole('alert')).toContainText('jpg, png, webp')
+    await expect(page.getByTestId('app-notices').getByText('jpg, png, webp')).toHaveCount(0)
   })
 
   test('요금제 탭의 링크는 요금제 화면으로 간다, 쓰던 값은 탭을 옮겨도 남는다', async ({ page }) => {

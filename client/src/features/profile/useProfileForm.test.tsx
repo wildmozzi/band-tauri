@@ -101,14 +101,16 @@ describe('useProfileForm', () => {
     expect(result.current.isUploadingPhoto).toBe(false)
   })
 
-  it('형식이 맞지 않으면 올리지 않고 알린다, 업로드 실패도 알린다', async () => {
+  it('형식이 맞지 않으면 올리지 않고 사진 옆에 이유를 보인다(알림 줄이 아니다) — 맞는 파일을 고르면 지운다. 업로드 실패는 알린다', async () => {
     const { result } = renderHook(() => useProfileForm(makeUser({ nickname: 'n' })))
     await act(() => result.current.handlePhotoChange(pick(new File(['GIF89a'], 'a.gif', { type: 'image/gif' }))))
     expect(avatar.upload).not.toHaveBeenCalled()
-    expect(noticeMessages()).toContainEqual(expect.stringMatching(/jpg, png, webp/))
+    expect(result.current.photoError).toMatch(/jpg, png, webp/)
+    expect(noticeMessages()).toEqual([])
 
     avatar.upload.mockRejectedValueOnce(new Error('저장소가 설정되지 않았습니다.'))
     await act(() => result.current.handlePhotoChange(pick(new File([new Uint8Array(8)], 'me.png', { type: 'image/png' }))))
+    expect(result.current.photoError).toBeNull()
     expect(noticeMessages().slice(-1)[0]).toEqual('저장소가 설정되지 않았습니다.')
     expect(result.current.profilePhoto).toBe('')
     expect(auth.refreshSession).not.toHaveBeenCalled()

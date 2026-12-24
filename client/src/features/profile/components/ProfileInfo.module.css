@@ -27,6 +27,14 @@
   color: var(--ui-text-sub);
 }
 
+/* 고른 사진 파일이 맞지 않는 이유 — 입력 칸의 오류 글(kit FormField)과 같은 모양 */
+.photoError {
+  margin: 6px 0 0;
+  color: var(--ui-bad);
+  font-size: var(--ui-fs-sm);
+  overflow-wrap: anywhere;
+}
+
 .section {
   display: flex;
   flex-direction: column;

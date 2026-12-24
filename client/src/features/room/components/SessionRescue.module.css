@@ -1,0 +1,21 @@
+/* 앱 틀 오류 안내 아래: 합주실 세션 조작(음소거·마이크·나가기) */
+.rescue {
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid var(--ui-line);
+}
+
+.text {
+  margin: 0;
+  color: var(--ui-text-sub);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 16px;
+}

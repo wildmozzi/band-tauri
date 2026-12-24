@@ -2,6 +2,7 @@
 export { RoomDetail } from './RoomDetail'
 export { FloatingMiniPlayer } from './components/miniPlayerLoader'
 export { SessionEndedNotice } from './components/sessionEndedNoticeLoader'
+export { SessionRescue } from './components/SessionRescue'
 export { RoomProvider } from './state/RoomProvider'
 export { useUndownloadedRecordingCount } from './state/roomHooks'
 export { SignOutConfirm } from './components/signOut/signOutConfirmLoader'

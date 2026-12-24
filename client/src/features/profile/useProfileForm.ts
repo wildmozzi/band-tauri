@@ -28,6 +28,10 @@ export function useProfileForm(user: User) {
   const [snsLinks, setSnsLinks] = useState(snsLinksFromMetadata(user?.user_metadata))
   const [profilePhoto, setProfilePhoto] = useState(profilePhotoOf(user))
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false)
+  /** 고른 사진 파일이 맞지 않는 이유(형식·크기) — 사진 옆에 보인다. 다시 고르면 지운다 */
+  const [photoError, setPhotoError] = useState<string | null>(null)
+  /** 사진이 거절된 횟수 — 같은 이유로 또 거절돼도 오류 글을 새로 붙여 다시 읽히게 한다(key) */
+  const [photoErrorSeq, setPhotoErrorSeq] = useState(0)
   // 업로드 도중 화면을 떠나면 상태 갱신·알림을 하지 않는다 (리뷰 L4). 세션 갱신은 계속 — 내비게이션 사진이 바뀌어야 한다
   const mountedRef = useRef(true)
   useEffect(() => {
@@ -70,9 +74,10 @@ export function useProfileForm(user: User) {
     const reset = () => { input.value = '' }
 
     const problem = checkAvatar(file)
+    setPhotoError(problem)
     if (problem) {
+      setPhotoErrorSeq((n) => n + 1)
       reset()
-      showNotice(problem, 'warn')
       return
     }
     if (!isSupabaseConfigured()) {
@@ -138,6 +143,8 @@ export function useProfileForm(user: User) {
   return {
     fileInputRef,
     isEditing, setIsEditing,
+    photoError,
+    photoErrorSeq,
     isSaving,
     nickname, setNickname,
     bio, setBio,

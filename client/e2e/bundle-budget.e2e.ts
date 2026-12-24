@@ -32,6 +32,8 @@ import { expect, test } from './test'
  *   미니 플레이어 본체 지연(방에 들어가면 미리 받음, -0.82), 요금제 화면 문구 planFeatures를 payment/account 입구로(-0.48)).
  * → 181.46 kB(#353 재리뷰 2: 대신 확인 창이 키를 먼저 받기·창 묶음이 멈추면 3초 뒤 대신 창·실패 알림을 밀어내지 않기)
  *   알림 그리기는 지연 묶음으로 보내지 않는다 — 연결이 끊겼을 때가 알림이 가장 필요한 때다. 남은 여유 3.5 kB
+ * → 181.52 kB(develop, #344 뒤) → 182.25 kB(UI 후속 묶음: 조각 오류 경계 shared/lib/PieceBoundary와 앱 틀 오류 안내의 세션 조작 SessionRescue —
+ *   둘 다 화면이 멈췄을 때 쓰는 것이라 지연 묶음으로 보내지 않는다). 남은 여유 2.7 kB
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 

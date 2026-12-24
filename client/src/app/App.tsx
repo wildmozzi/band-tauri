@@ -3,7 +3,7 @@ import { BrowserRouter, useLocation, useRoutes } from 'react-router-dom'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { queryClient } from './queryClient'
 import { AuthProvider } from '../features/auth'
-import { RoomProvider, FloatingMiniPlayer, SessionEndedNotice } from '../features/room'
+import { RoomProvider, FloatingMiniPlayer, SessionEndedNotice, SessionRescue } from '../features/room'
 import { AudioSettingsProvider, UpdateNotice } from '../features/settings'
 import { PremiumProvider, PremiumModal, usePremium } from '../features/payment'
 import { AppFrame } from './shell/AppFrame'
@@ -79,7 +79,8 @@ function App() {
               <AudioSettingsProvider>
                 <RoomProvider>
                   {/* 라우트 밖 겹(머리글의 창·미니 플레이어·안내)이 멈춰도 RoomProvider는 남는다 — 합주 세션·녹음 유지(#343 리뷰 H-1) */}
-                  <AppErrorBoundary variant="frame">
+                  {/* 안내가 거듭 떠도 소리를 끄거나 방에서 나갈 수 있게 세션 조작을 같이 둔다(재리뷰 L-c) */}
+                  <AppErrorBoundary variant="frame" extra={<SessionRescue />}>
                     <AppContent />
                   </AppErrorBoundary>
                 </RoomProvider>

@@ -37,3 +37,6 @@ export function snsLinksFromMetadata(meta: ProfileMetadata): SnsLinks {
 export function metadataNickname(meta: ProfileMetadata): string | undefined {
   return text(meta, 'nickname') || undefined
 }
+
+/** 사진 파일이 맞지 않는 이유를 적는 글(ProfileInfo)의 id — 사진 변경 버튼(ProfilePhoto)의 설명으로 잇는다 */
+export const PHOTO_ERROR_ID = 'profile-photo-error'

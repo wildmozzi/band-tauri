@@ -7,7 +7,7 @@ import { RoomRuntimeContext, type RoomActions } from '../../state/roomHooks'
 import { RoomSessionStore, initialRoomState } from '../../state/roomSessionStore'
 import type { DetailRoom } from '../../roomDetailModel'
 
-const hooks = vi.hoisted(() => ({ openRoomSettings: vi.fn() }))
+const hooks = vi.hoisted(() => ({ openRoomSettings: vi.fn(), chatThrows: false, headerThrows: false, infoThrows: false }))
 
 vi.mock('../../../auth', () => ({ useAuth: () => ({ user: { id: 'user-1' }, loading: false }) }))
 vi.mock('../../hooks/useRoomSettingsForm', () => ({ useRoomSettingsForm: () => ({ showRoomSettings: false, openRoomSettings: hooks.openRoomSettings }) }))
@@ -40,11 +40,30 @@ vi.mock('./PaMixer', () => ({
 }))
 vi.mock('../RequestsPopover', () => ({ RequestsPopover: () => <button>요청 팝업</button> }))
 vi.mock('./AudioStatusBar', () => ({ AudioStatusBar: () => null }))
-vi.mock('../RoomChat', () => ({ RoomChat: () => null }))
+vi.mock('../RoomChat', () => ({
+  RoomChat: () => {
+    if (hooks.chatThrows) throw new Error('채팅 오류')
+    return <aside aria-label="채팅" />
+  },
+}))
+vi.mock('./RoomHeader', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./RoomHeader')>()
+  return {
+    RoomHeader: (props: Parameters<typeof real.RoomHeader>[0]) => {
+      if (hooks.headerThrows) throw new Error('머리글 오류')
+      return <real.RoomHeader {...props} />
+    },
+  }
+})
 vi.mock('../ReconnectBanner', () => ({ ReconnectBanner: () => null }))
 vi.mock('../DeviceNoticeBanner', () => ({ DeviceNoticeBanner: () => null }))
 vi.mock('../AudioFallbackBanner', () => ({ AudioFallbackBanner: () => null }))
-vi.mock('../RoomInfoModal', () => ({ RoomInfoModal: () => null }))
+vi.mock('../RoomInfoModal', () => ({
+  RoomInfoModal: () => {
+    if (hooks.infoThrows) throw new Error('방 정보 오류')
+    return <div role="dialog" aria-label="방 정보" />
+  },
+}))
 vi.mock('../RoomSettingsModal', () => ({ RoomSettingsModal: () => null }))
 vi.mock('../RecordingsModal', () => ({ RecordingsModal: () => null }))
 vi.mock('../InstrumentModals', () => ({
@@ -93,6 +112,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  Object.assign(hooks, { chatThrows: false, headerThrows: false, infoThrows: false })
 })
 
 describe('DesktopRoom 배선', () => {
@@ -164,5 +184,58 @@ describe('DesktopRoom 배선', () => {
     expect(spies.resumeAllAudioContexts).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('heading', { level: 1, name: '금요일 잼' }))
     expect(spies.resumeAllAudioContexts).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('조각의 실행 오류는 그 자리에서 끝난다 (#343 재리뷰 L-a)', () => {
+  let error: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+  afterEach(() => error.mockRestore())
+
+  it('채팅이 던지면 채팅 칸에만 안내가 뜬다 — 머리글(나가기)·믹서·메트로놈은 그대로, 다시 시도로 돌아온다', () => {
+    hooks.chatThrows = true
+    renderRoom(false)
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: '나가기' })).toBeTruthy()
+    expect(screen.getByTestId('strips')).toBeTruthy()
+    expect(screen.getByTestId('metronome')).toBeTruthy()
+    hooks.chatThrows = false
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(screen.getByRole('complementary', { name: '채팅' })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('머리글이 던지면 그 자리에 다시 시도와 나가기가 남는다 — 믹서는 그대로', () => {
+    hooks.headerThrows = true
+    const onLeave = vi.fn()
+    render(
+      <MemoryRouter>
+        <RoomRuntimeContext.Provider value={{ store, actions }}>
+          <DesktopRoom room={ROOM} hostNickname="방장" isHost={false} onLeave={onLeave} />
+        </RoomRuntimeContext.Provider>
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('alert').textContent).toContain('머리글을 그리다가 문제가 생겼습니다')
+    expect(screen.getByTestId('strips')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '나가기' }))
+    expect(onLeave).toHaveBeenCalledTimes(1)
+    hooks.headerThrows = false
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(screen.getByRole('heading', { name: '금요일 잼' })).toBeTruthy()
+  })
+
+  it('방 정보 창이 던지면 안내(다시 시도·닫기)만 뜨고 화면은 그대로 — 닫으면 안내도 사라진다', () => {
+    hooks.infoThrows = true
+    renderRoom(false)
+    fireEvent.click(screen.getByRole('button', { name: '방 정보' }))
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByTestId('strips')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    hooks.infoThrows = false
+    fireEvent.click(screen.getByRole('button', { name: '방 정보' }))
+    expect(screen.getByRole('dialog', { name: '방 정보' })).toBeTruthy()
   })
 })

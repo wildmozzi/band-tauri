@@ -331,7 +331,7 @@ describe('useRoomSettingsForm', () => {
     expect(setRoomPassword).not.toHaveBeenCalled()
   })
 
-  it('제목이 비면 저장하지 않고 알린다', async () => {
+  it('제목이 비면 저장하지 않고 제목 칸에 이유를 보인다(알림 줄이 아니다) — 고치면 사라지고, 다시 열면 없다', async () => {
     const { wrapper } = createQueryWrapper()
     const { result } = renderHook(() => useRoomSettingsForm(detail(), 'r1', 'h1', true), { wrapper })
 
@@ -339,9 +339,19 @@ describe('useRoomSettingsForm', () => {
     act(() => result.current.fields.set({ title: '   ' }))
     await act(() => result.current.handleSaveRoomSettings())
 
-    expect(noticeMessages()).toContainEqual('방 제목을 입력하세요.')
+    expect(result.current.titleError).toBe('방 제목을 입력하세요.')
+    expect(result.current.invalidAttempts).toBe(1)
+    expect(noticeMessages()).toEqual([])
     expect(sb.mock!.client.from).not.toHaveBeenCalled()
     expect(result.current.showRoomSettings).toBe(true)
+
+    act(() => result.current.fields.set({ title: '새 제목' }))
+    expect(result.current.titleError).toBeNull()
+    act(() => result.current.fields.set({ title: '' }))
+    expect(result.current.titleError).toBe('방 제목을 입력하세요.')
+    act(() => result.current.closeRoomSettings())
+    act(() => result.current.openRoomSettings())
+    expect(result.current.titleError).toBeNull()
   })
 
   it('저장하는 동안 닫고 다시 열면, 끝난 저장이 새로 연 대화상자를 닫지 않는다', async () => {
@@ -386,7 +396,9 @@ describe('useRoomSettingsForm', () => {
     })
     await act(() => result.current.handleSaveRoomSettings())
 
-    expect(noticeMessages().length).toBeGreaterThan(0)
+    expect(result.current.passwordError).toBeTruthy()
+    expect(result.current.titleError).toBeNull()
+    expect(noticeMessages()).toEqual([])
     expect(sb.mock!.client.from).not.toHaveBeenCalled()
     expect(result.current.showRoomSettings).toBe(true)
   })

@@ -25,6 +25,7 @@ vi.mock('../features/room', async () => {
       return createElement('div', { role: 'region', 'aria-label': '미니 플레이어' })
     },
     SessionEndedNotice: () => null,
+    SessionRescue: () => createElement('div', { role: 'region', 'aria-label': '합주실 연결' }),
   }
 })
 vi.mock('../features/settings', () => ({
@@ -111,6 +112,7 @@ describe('오류 경계 자리 (P2-39 ②, #343 리뷰 H-1)', () => {
     expect(within(screen.getByRole('main')).getByRole('heading', { name: SCREEN_ERROR_TITLE })).toBeTruthy()
     expect(screen.getByText('머리글')).toBeTruthy()
     expect(screen.getByRole('region', { name: '미니 플레이어' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: '합주실 연결' })).toBeNull()
     expect(h.roomProviderUnmounts).toBe(0)
   })
 
@@ -129,6 +131,8 @@ describe('오류 경계 자리 (P2-39 ②, #343 리뷰 H-1)', () => {
     expect(screen.getByRole('heading', { level: 1, name: SCREEN_ERROR_TITLE })).toBeTruthy()
     expect(screen.queryByRole('main')).toBeNull()
     expect(h.roomProviderUnmounts).toBe(0)
+    // 안내 아래에 세션 조작(음소거·나가기)이 같이 놓인다(재리뷰 L-c) — 화면 자리의 안내에는 없다
+    expect(screen.getByRole('region', { name: '합주실 연결' })).toBeTruthy()
     h.miniPlayerThrows = false
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
     expect(screen.getByRole('main').textContent).toBe('홈 화면')
