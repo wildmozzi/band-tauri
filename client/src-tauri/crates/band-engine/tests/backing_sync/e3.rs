@@ -321,6 +321,45 @@ fn route_step_scan() {
     }
 }
 
+/// P2-38-CS 서보 후속 2의 세 경우(설계 2.5절 (10)): 연결 직후(시계 추정이 점 8개를 모으기 전)의 시계 뜀, 작은 뜀(±1~3 ms), 한 방향
+/// 지연이 줄어든 때. 잰 구간은 사건부터 끝까지다.
+#[test]
+#[ignore = "측정: 연결 직후의 시계 뜀 · 작은 시계 뜀 · 한 방향 지연 감소"]
+fn jump_followup_scan() {
+    let secs = 70.0;
+    let scan = |name: String, kind: f64, at: f64, setup: &(dyn Fn(&mut Scenario) + Sync)| {
+        let js = jobs(&DRIFTS, 8);
+        let r = par_map(&js, |&(dev, d, s)| {
+            let mut sc = room(dev, d, kind, secs, s);
+            setup(&mut sc);
+            step_result(&run(&sc), at, secs * 1e6)
+        });
+        print_steps(&name, &r);
+    };
+    // 연결은 0.3초, 첫 소리는 2초
+    for at in [2.5e6, 4.5e6, 6.5e6] {
+        for who in [1usize, 0] {
+            for ms in [10.0, -10.0] {
+                let name = format!("연결 직후 시계 뜀 {:.1}초 {} {ms:+} ms", at / 1e6, ["기준", "따르는 쪽"][who]);
+                scan(name, 300.0 + at / 1e6 + ms + who as f64 * 0.25, at, &|sc| sc.events.push(Event::ClockJump { who, at, us: ms * 1e3 }));
+            }
+        }
+    }
+    let at = 30e6;
+    for who in [1usize, 0] {
+        for ms in [1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 10.0, -10.0] {
+            let name = format!("작은 시계 뜀 {} {ms:+} ms", ["기준", "따르는 쪽"][who]);
+            scan(name, 350.0 + ms + who as f64 * 0.25, at, &|sc| sc.events.push(Event::ClockJump { who, at, us: ms * 1e3 }));
+        }
+    }
+    for (name, out, back) in [("내 → 기준 −10 ms", 10.0, 0.0), ("기준 → 나 −10 ms", 0.0, 10.0), ("내 → 기준 −20 ms", 20.0, 0.0), ("내 → 기준 −5 ms", 5.0, 0.0)] {
+        // 처음부터 한 방향이 길었다가 `at`에 줄어든다
+        scan(format!("한 방향 지연 감소 {name}"), 400.0 + out * 3.0 + back, at, &|sc| {
+            sc.detours = vec![Detour { from: 0.0, to: at, out_us: out * 1e3, back_us: back * 1e3, cut: false }]
+        });
+    }
+}
+
 // ───────────────────────── 기준 이탈·넘김 ─────────────────────────
 
 /// 서버의 어림(설계 3.3절): 반영한 때부터 지난 시간에서 시작 여유 1초를 뺀 위치(트랙 프레임). 조작·이탈 모두 `signal_us / 2` 뒤에 서버에 닿는다.
@@ -498,7 +537,8 @@ fn repeated_joins_land_within_two_ms_every_time() {
 }
 
 /// 작은 공백이 이어져도 쌓이지 않는다: 2 ms 공백 8번(0.5초마다) 뒤 2초 안에 2 ms 안. 따로 보던 때는 10번 뒤 약 34초가 걸렸다(`gap_burst_scan`).
-/// 따르는 쪽과 기준 쪽(`who` 0) 둘 다 본다.
+/// 따르는 쪽과 기준 쪽(`who` 0) 둘 다 본다. 다시 맞춤(이어 붙이기, 무음 없음)은 공백마다 한 번까지다 — 문턱이 4 ms이던 때는 합이 넘을
+/// 때만이라 1~4회였다.
 #[test]
 fn a_burst_of_small_gaps_does_not_pile_up() {
     let (at, n) = (6e6, 8);
@@ -511,7 +551,8 @@ fn a_burst_of_small_gaps_does_not_pile_up() {
         assert!(back <= 2.0, "{who}: 마지막 공백 뒤 {back:.2}초");
         let peak = worst(o.within(at, f64::INFINITY));
         let (other, hit) = (&o.stats[1 - who], &o.stats[who]);
-        assert!(peak < 8.0 && other.resyncs == 0 && (1..=4).contains(&hit.resyncs), "{who}: 최대 {peak:.2} ms, {hit:?}");
+        assert!(peak < 8.0 && other.resyncs == 0 && (1..=n as u64).contains(&hit.resyncs), "{who}: 최대 {peak:.2} ms, {hit:?}");
+        assert_eq!(o.silence(who, at, f64::INFINITY), 0.0, "{who}: 무음");
     }
 }
 
@@ -539,6 +580,36 @@ fn clock_and_route_steps_stay_bounded() {
     let o = run(&sc);
     let peak = worst(o.within(at, f64::INFINITY));
     assert!((1.5..4.0).contains(&peak) && o.stats[1].resyncs == 0, "최대 {peak:.2} ms, {:?}", o.stats[1]);
+}
+
+/// P2-38-CS 서보 후속 2(설계 2.5절 (10))의 세 경우가 무음 없이 2~3초 안에 돌아온다. 긴 판은 `jump_followup_scan`.
+/// - 연결 직후(시계 추정이 점 8개를 모으기 전)의 10 ms 시계 뜀: 전에는 뜀으로 세지 않아 20~30초였다.
+/// - ±2 ms 시계 뜀: 전에는 0.5 ms 안까지 15~17초였다.
+/// - 한 방향 지연이 10 · 5 ms 줄어든 때: 전에는 4~13초이거나 무음 97 ms 한 번이었다.
+#[test]
+fn early_jumps_small_jumps_and_delay_drops_recover_without_silence() {
+    let check = |name: &str, kind: f64, at: f64, within: [f64; 2], setup: &dyn Fn(&mut Scenario)| {
+        for seed in 1..=2 {
+            let mut sc = room(DEVICES[0], DRIFTS[1], kind, at / 1e6 + 12.0, seed);
+            setup(&mut sc);
+            let o = run(&sc);
+            let r = step_result(&o, at, f64::INFINITY);
+            assert!(r[0] <= within[0] && r[1] <= within[1], "{name} 씨앗 {seed}: 2 ms 안까지 {:.2}초, 0.5 ms 안까지 {:.2}초, {:?}", r[0], r[1], o.stats);
+            assert!(r[5] == 0.0 && o.stats.iter().all(|s| s.underrun_frames == 0), "{name} 씨앗 {seed}: 무음 {:.0} ms, {:?}", r[5], o.stats);
+        }
+    };
+    // 잰 값(씨앗 1·2): 2 ms 안까지 0.8~2.1초, 0.5 ms 안까지 0.8~2.1초(연결 직후 한 회만 4.6초)
+    for (who, ms) in [(1, 10.0), (0, -10.0), (0, 10.0)] {
+        check(&format!("연결 직후 {who} {ms:+} ms"), 301.0, 4.5e6, [2.5, 5.5], &|sc| sc.events.push(Event::ClockJump { who, at: 4.5e6, us: ms * 1e3 }));
+    }
+    for (who, ms) in [(0, 2.0), (1, -2.0)] {
+        check(&format!("작은 뜀 {who} {ms:+} ms"), 351.0, 12e6, [2.0, 2.5], &|sc| sc.events.push(Event::ClockJump { who, at: 12e6, us: ms * 1e3 }));
+    }
+    for (out, back) in [(10.0, 0.0), (0.0, 10.0), (5.0, 0.0)] {
+        check(&format!("한 방향 지연 감소 {out} · {back} ms"), 401.0, 12e6, [2.5, 2.5], &|sc| {
+            sc.detours = vec![Detour { from: 0.0, to: 12e6, out_us: out * 1e3, back_us: back * 1e3, cut: false }]
+        });
+    }
 }
 
 /// 기준이 나가면(설계 3.3절) 서버의 일시정지가 올 때까지 하던 속도로 무음 없이 잇고, 남은 사람이 다시 누르면 그 사람이 기준이 되며, 새

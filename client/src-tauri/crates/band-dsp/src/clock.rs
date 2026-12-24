@@ -11,7 +11,8 @@
 //!   가중치는 그 창의 최소 RTT보다 RTT가 클수록 작다(큐잉이 섞인 표본의 영향 축소).
 //! - RTT가 대칭으로 바뀌면 오프셋은 그대로다. 한 방향만 바뀌는(비대칭) 변화는 원리상 관측할 수 없다.
 //! - 지금 추정과 크게 어긋난 표본은 넣지 않고(`GATE_MARGIN_US`), 그런 표본이 이어지면 시계가 뛴 것으로 보고 다시 시작한다
-//!   (`JUMP_SAMPLES`).
+//!   (`JUMP_SAMPLES`). 뜀을 세는 법은 회선에 따라 셋이다(`Mode`): 점이 모자란 처음 몇 초, 고른 회선(작은 뜀도 센다), 거친 회선.
+//!   다시 시작한 뒤에는 앞 창의 기울기를 잠깐 이어 쓴다(`CARRY_SPAN_US`).
 
 /// 버킷 길이(µs). P2-38-CS에서 2초 → 1초(창은 그대로 16초): Ping이 약 125 ms 간격이 되어 1초에도 고를 표본이 8개 있고, 점이
 /// 두 배라 버킷이 바뀔 때의 계단이 작고 기울기 없이 버티는 처음 몇 초의 뒤처짐이 준다(2피어 시뮬레이션 정렬 오차 p95 0.33 → 0.23 ms).
@@ -51,6 +52,32 @@ const EST_QUEUE_GAIN: f64 = 3.0;
 /// 그 표본들 가운데 왕복이 가장 짧은 것에서 다시 시작한다. 약 125 ms 간격이면 1초, 500 ms 간격이면 4초. 그 전에는 옛 표본과 새
 /// 표본에 직선을 맞추며 16초에 걸쳐 따라갔다.
 const JUMP_SAMPLES: u32 = 8;
+/// 회선의 거칠기 = 표본의 왕복이 창의 최소 왕복을 넘는 양의 이동 평균(µs, 방향마다 큐잉 평균 q이면 약 2q). 계수와, 이 값을 믿기
+/// 시작하는 표본 수(그 전에는 뜀을 세지 않는다 — 첫 표본 몇 개로는 회선이 고른지 모른다).
+const ROUGH_ALPHA: f64 = 1.0 / 16.0;
+const ROUGH_MIN_SAMPLES: u32 = 8;
+/// 고른 회선: 거칠기가 이 아래(방향마다 큐잉 평균 약 1.5 ms 아래). 여기서는 작은 뜀도 센다(P2-38-CS 서보 후속 2, 설계 2.5절 (10)).
+/// 5 ms로 올리면 큐잉 평균 4 ms · 500 ms 간격에서 뛰지 않았는데 다시 시작했다(300씨앗 × 120초에 2회, 7 ms면 9회).
+const CLEAN_ROUGH_US: f64 = 3_000.0;
+/// 고른 회선에서 뜀으로 세는 문턱(µs, 그 표본과 추정의 큐잉 몫에 더한다)과 다시 시작하는 데 드는 표본 수. 거친 회선의 문턱은
+/// `GATE_MARGIN_US`·`JUMP_SAMPLES` 그대로다. 큐잉 평균 1 ms 회선에서 2 ms 뜀을 가리키는 표본은 둘에 하나쯤이라(나머지는 왕복이 길어
+/// 옛 값과도 새 값과도 맞는다) 이어진 수가 아니라 모인 수를 세고, 새 값과 **맞지 않는** 표본이 오면 버린다. 표본 6개면 2 ms 뜀을
+/// 평균 1.2초에 잡고(8개면 1.6초, 5개면 1.0초), 고르게 이어지는 회선(큐잉 0.1~3 ms, 300씨앗 × 120초)에서는 셋 다 다시 시작이 0회였다.
+const JUMP_MARGIN_US: f64 = 500.0;
+const CLEAN_SAMPLES: u32 = 6;
+/// 고른 회선에서 후보끼리 맞는지 볼 때 표본의 오프셋 구간에 더하는 여유(µs).
+const AGREE_MARGIN_US: f64 = 500.0;
+/// 후보 하나는 이만큼의 표본 안에 다 모여야 한다(고른 회선 — 약 125 ms 간격이면 4초).
+const RUN_MAX_SAMPLES: u32 = 4 * JUMP_SAMPLES;
+/// 점이 `GATE_MIN_POINTS`개가 되기 전에는 추정의 큐잉 몫(점들의 중앙값)을 믿을 수 없어 대신 이 값 × 거칠기를 쓴다. 처음 10초의 최악
+/// 오차가 큐잉 평균의 0.9배쯤(= 거칠기의 0.45배)이라 그 두 배다.
+const EARLY_GAIN: f64 = 1.0;
+/// 다시 시작한 뒤 새 창의 폭이 이만큼 될 때까지는 앞 창의 기울기를 쓴다. 뜀은 오프셋만 옮기고 두 시계의 속도 차는 그대로인데,
+/// 새 창은 3초 동안 기울기가 없고(±200ppm이면 초당 0.2 ms 뒤처진다) 그 뒤 몇 초의 기울기는 점 서넛짜리라 거칠다.
+const CARRY_SPAN_US: f64 = 8_000_000.0;
+/// 넘기는 기울기는 창의 점들이 직선에서 벗어난 양(가중 rms, µs)이 이 아래일 때만이다. 고른 회선(큐잉 평균 1 ms)의 점들은 0.1 ms쯤
+/// 벗어나고, 창 안에서 한 방향 지연이 2 ms 바뀌었으면(오프셋 1 ms 계단) 0.4 ms쯤 벗어난다.
+const KEEP_RESID_US: f64 = 300.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Sample {
@@ -80,6 +107,57 @@ pub struct ClockEstimate {
     pub restarts: u32,
 }
 
+/// 뜀을 세는 법. 후보가 시작될 때 정하고 그 후보가 끝날 때까지 쓴다.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Mode {
+    /// 점이 `GATE_MIN_POINTS`개가 되기 전(연결 뒤 약 8초): 표본을 거르지 않으므로 후보의 표본도 창에 들어가 추정을 끌고 간다 —
+    /// 후보가 시작될 때의 추정을 붙들어 두고 견준다. 문턱은 `GATE_MARGIN_US` + `EARLY_GAIN` × 거칠기, 표본 수는 `JUMP_SAMPLES`.
+    /// 회선이 고르면(`CLEAN_ROUGH_US`) 고른 회선처럼 모인 수를 세고, 아니면 이어져야 한다.
+    Early,
+    /// 고른 회선(`CLEAN_ROUGH_US`): 문턱 `JUMP_MARGIN_US`. 거르기 문턱 아래의 표본은 창에 들어가므로 여기서도 추정을 붙들어 둔다.
+    Clean,
+    /// 거친 회선: P2-38-CS 그대로 — 거른 표본(`GATE_MARGIN_US`)이 이어져야 하고 지금 추정과 견준다.
+    Rough,
+}
+
+/// 견줄 추정: `mid_us`에서의 오프셋·기울기(µs/µs)와 추정의 큐잉 몫, 그리고 다시 시작할 때 새 창에 넘길 기울기(`Fit::keep`).
+#[derive(Debug, Clone, Copy)]
+struct Line {
+    mid_us: f64,
+    offset_us: f64,
+    slope: f64,
+    queue_us: f64,
+    keep: Option<f64>,
+}
+
+/// 뜀 후보: 추정과 어긋나고 서로 맞는 표본들.
+#[derive(Debug, Clone, Copy)]
+struct Run {
+    mode: Mode,
+    line: Line,
+    /// 뜀을 가리킨 표본들의 오프셋 구간이 겹치는 곳(고른 회선)과 어긋난 쪽(추정보다 위인가).
+    lo: f64,
+    hi: f64,
+    above: bool,
+    /// 뜀을 가리킨 표본 수와 후보가 시작된 뒤 본 표본 수.
+    hits: u32,
+    seen: u32,
+    /// 뜀을 가리킨 표본 가운데 왕복이 가장 짧은 것.
+    best: Sample,
+}
+
+/// 직선 맞춤의 결과.
+struct Fit {
+    est: ClockEstimate,
+    /// 맞춘 점들에 섞인 큐잉으로 추정이 틀릴 수 있는 양(µs, `EST_QUEUE_GAIN`).
+    queue_us: f64,
+    /// 쓴 기울기(µs/µs). 아직 없으면 None.
+    slope: Option<f64>,
+    /// 다시 시작할 때 새 창에 넘길 만한 기울기: 이 창이 스스로 맞춘 것이고 창이 넉넉하다. 넘겨받은 기울기는 다시 넘기지 않는다 —
+    /// 틀린 기울기가 다시 시작을 부르고 그 다시 시작이 같은 기울기를 넘기는 고리를 끊는다.
+    keep: Option<f64>,
+}
+
 /// 피어 하나의 시계 오프셋 추정기.
 #[derive(Debug, Default, Clone)]
 pub struct ClockSync {
@@ -90,10 +168,13 @@ pub struct ClockSync {
     samples: u64,
     /// 시계가 없는 Pong(옛 엔진) 수.
     plain_pongs: u64,
-    /// 추정과 같은 쪽으로 어긋나 넣지 않은 표본이 이어진 수(`GATE_MARGIN_US`), 그 쪽(추정보다 위인가), 그 가운데 왕복이 가장 짧은 것.
-    rejected: u32,
-    rejected_above: bool,
-    rejected_best: Option<Sample>,
+    /// 지금 세고 있는 뜀 후보.
+    run: Option<Run>,
+    /// 앞 창에서 넘겨받은 기울기(µs/µs, `CARRY_SPAN_US`).
+    carry: Option<f64>,
+    /// 회선의 거칠기(µs, `ROUGH_ALPHA`)와 거기 넣은 표본 수.
+    rough_us: f64,
+    rough_n: u32,
     /// 뜀으로 다시 시작한 횟수(`ClockEstimate::restarts`).
     restarts: u32,
 }
@@ -122,7 +203,7 @@ impl ClockSync {
 
     /// Ping/Pong 표본 하나. `t0_us`/`t3_us` = 내 시계의 Ping 송신·Pong 수신, `remote_us` = 상대 시계.
     ///
-    /// 비용: 거르기가 표본마다 직선을 한 번 맞춘다(점 17개, 가중치 17 × 17). 릴리스 측정으로 표본 하나 0.6 µs(거르기 전 0.01 µs),
+    /// 비용: 거르기·뜀 세기가 표본마다 직선을 한 번 맞춘다(점 17개, 가중치 17 × 17). 릴리스 측정으로 표본 하나 0.6 µs(거르기 전 0.01 µs),
     /// `estimate` 0.46 µs(전 0.23 µs — 점이 두 배). 엔진은 이 둘을 `Peer.clock` 락 안에서 부른다: 수신 스레드가 초당 최대 8번
     /// 0.6 µs씩 쥐고, 워커가 기다릴 수 있는 가장 긴 시간이 그 0.6 µs다(PR #328 리뷰 L3). 할당은 없다.
     pub fn on_sample(&mut self, t0_us: f64, t3_us: f64, remote_us: f64) {
@@ -144,60 +225,112 @@ impl ClockSync {
                 // 오래 표본이 없었다: 새 기준에서 다시 시작
                 self.bucket_start_us = Some(mid);
                 self.samples = 0;
+                (self.run, self.carry) = (None, None);
             }
         }
-        if let Some(above) = self.inconsistent(&s) {
-            // 뛴 것이면 어긋난 표본들이 **서로** 맞는다(새 오프셋 하나를 가리킨다). 어긋난 쪽이 바뀌거나 앞의 가장 좋은 표본과 맞지
-            // 않으면 흩어진 것이다: 처음부터 다시 센다. 서로 맞는지는 거르기와 같은 잣대(여유 + 왕복 차의 절반)로 본다.
-            let agrees = |b: &Sample| (s.offset_us - b.offset_us).abs() <= GATE_MARGIN_US + (s.rtt_us - b.rtt_us).abs() * 0.5;
-            let run = self.rejected_best.filter(|b| self.rejected_above == above && agrees(b));
-            self.rejected = if run.is_some() { self.rejected + 1 } else { 1 };
-            let best = run.filter(|b| b.rtt_us < s.rtt_us).unwrap_or(s);
-            (self.rejected_above, self.rejected_best) = (above, Some(best));
-            if self.rejected >= JUMP_SAMPLES {
-                // 시계가 뛰었다: 옛 표본을 버리고 어긋난 표본들 가운데 가장 좋은 것에서 다시 시작한다
-                self.prev = [None; BUCKETS];
-                self.cur = Some(best);
-                self.bucket_start_us = Some(best.mid_us);
-                self.samples = JUMP_SAMPLES as u64;
-                self.restarts = self.restarts.wrapping_add(1);
-                (self.rejected, self.rejected_best) = (0, None);
-            }
+        if self.judge(&s) {
             return;
         }
-        (self.rejected, self.rejected_best) = (0, None);
         if self.cur.is_none_or(|c| s.rtt_us <= c.rtt_us) {
             self.cur = Some(s);
         }
         self.samples += 1;
     }
 
-    /// 새 표본이 지금 추정과 맞지 않는가(맞지 않으면 `Some(추정보다 위인가)`): 오프셋 차가 큐잉으로 설명되는 양 + `GATE_MARGIN_US`를
-    /// 넘는다. 큐잉으로 설명되는 양은 둘이다.
-    /// - 표본 자신: 오프셋 오차는 (그 왕복 − 최소 왕복)/2 안이므로 근처(앞 `LOCAL_US`) 점들의 최소 왕복보다 긴 만큼의 절반.
-    ///   왕복이 근처 최소보다 **짧은데** 오프셋이 다르면 이 몫은 없다.
-    /// - 추정: 직선을 맞춘 점(버킷 최소 표본)들에도 큐잉이 섞여 있다(`EST_QUEUE_GAIN`, `fit`의 둘째 값). 고른 회선에서는 0에
-    ///   가깝고 거친 회선에서는 수 ms라, 추정이 틀린 만큼을 표본 탓으로 돌리지 않는다.
-    fn inconsistent(&self, s: &Sample) -> Option<bool> {
+    /// 새 표본을 추정과 견준다. 돌려주는 값 = 이 표본을 넣지 않는다(걸렀거나, 이 표본으로 다시 시작했다).
+    ///
+    /// 표본의 오프셋 오차는 (그 왕복 − 최소 왕복)/2 안이다. 그래서 표본이 추정과 다른 양이 큐잉으로 설명되는 양 + 문턱을 넘으면
+    /// 틀린 쪽은 추정이다. 큐잉으로 설명되는 양은 둘이다.
+    /// - 표본 자신(`own`): 근처(앞 `LOCAL_US`) 점들의 최소 왕복보다 긴 만큼의 절반. 왕복이 근처 최소보다 **짧은데** 오프셋이
+    ///   다르면 이 몫은 없다.
+    /// - 추정: 직선을 맞춘 점(버킷 최소 표본)들에도 큐잉이 섞여 있다(`Fit::queue_us`). 고른 회선에서는 0에 가깝고 거친 회선에서는
+    ///   수 ms라, 추정이 틀린 만큼을 표본 탓으로 돌리지 않는다.
+    ///
+    /// 거르기(문턱 `GATE_MARGIN_US`, 점 `GATE_MIN_POINTS`개부터)와 뜀 세기(`Mode`)는 따로다.
+    fn judge(&mut self, s: &Sample) -> bool {
         let pts = || self.cur.iter().chain(self.prev.iter().flatten());
-        if pts().count() < GATE_MIN_POINTS {
-            return None;
-        }
-        let (est, est_queue) = self.fit(s.mid_us)?;
+        let n = pts().count();
+        let Some(f) = self.fit(s.mid_us) else { return false };
         // 근처에 점이 없으면(어긋난 표본만 4초 넘게 이어졌다) 창 전체의 최소 왕복과 견준다
         let local = pts().filter(|o| s.mid_us - o.mid_us <= LOCAL_US).map(|o| o.rtt_us).fold(f64::INFINITY, f64::min);
-        let local = if local.is_finite() { local } else { est.rtt_us };
-        let off = s.offset_us - est.offset_us;
-        (off.abs() > ((s.rtt_us - local) * 0.5).max(0.0) + est_queue + GATE_MARGIN_US).then_some(off > 0.0)
+        let local = if local.is_finite() { local } else { f.est.rtt_us };
+        let own = ((s.rtt_us - local) * 0.5).max(0.0);
+        self.rough_n = self.rough_n.saturating_add(1);
+        self.rough_us += ROUGH_ALPHA.max(1.0 / self.rough_n as f64) * ((s.rtt_us - f.est.rtt_us).max(0.0) - self.rough_us);
+        let gated = n >= GATE_MIN_POINTS && (s.offset_us - f.est.offset_us).abs() > own + f.queue_us + GATE_MARGIN_US;
+
+        let mode = match &self.run {
+            Some(r) => r.mode,
+            None if n < GATE_MIN_POINTS => Mode::Early,
+            None if self.rough_us <= CLEAN_ROUGH_US => Mode::Clean,
+            None => Mode::Rough,
+        };
+        let now = |slope: f64, queue_us: f64, keep: Option<f64>| Line { mid_us: s.mid_us, offset_us: f.est.offset_us, slope, queue_us, keep };
+        let line = match (&self.run, mode) {
+            (_, Mode::Rough) => now(0.0, f.queue_us, f.keep),
+            (Some(r), _) => r.line,
+            // 점 몇 개의 기울기는 믿을 수 없다: 넘겨받은 것이 있으면 그것, 없으면 0(±200ppm이면 1초에 0.2 ms)
+            (None, Mode::Early) => now(self.carry.unwrap_or(0.0), EARLY_GAIN * self.rough_us, None),
+            (None, Mode::Clean) => now(f.slope.unwrap_or(0.0), f.queue_us, f.keep),
+        };
+        let clean = mode == Mode::Clean;
+        let off = s.offset_us - (line.offset_us + line.slope * (s.mid_us - line.mid_us));
+        let margin = if clean { JUMP_MARGIN_US } else { GATE_MARGIN_US };
+        let hit = self.rough_n >= ROUGH_MIN_SAMPLES && off.abs() > own + line.queue_us + margin;
+        // 뛴 것이면 어긋난 표본들이 **서로** 맞는다(새 오프셋 하나를 가리킨다).
+        // - 고른 회선(처음 몇 초의 고른 회선 포함): 표본마다 참 오프셋이 있을 구간(오프셋 ± 큐잉 몫)이 겹쳐야 한다. 뜀을 가리키지 않는 표본도 그 구간이 후보와
+        //   겹치면(왕복이 길어 옛 값과도 새 값과도 맞는다) 후보를 깨지 않고, 겹치지 않으면(옛 값만 맞다) 후보를 버린다.
+        // - 그 밖: 거르기와 같은 잣대(여유 + 왕복 차의 절반)로 앞의 가장 좋은 표본과 견주고, 어긋나지 않은 표본이 하나라도 끼면 버린다.
+        let half = own + line.queue_us + AGREE_MARGIN_US;
+        let (lo, hi) = (s.offset_us - half, s.offset_us + half);
+        // 처음 몇 초라도 회선이 고르면 고른 회선처럼 맞춰 본다: 이어져야 한다는 잣대로는 왕복이 긴 표본 하나가 후보를 깨고, 그 사이
+        // 창이 섞여 10 ms 뜀을 16초 끄는 회가 남았다(큐잉 1 ms에서 300씨앗에 몇 회)
+        let tolerant = clean || (mode == Mode::Early && self.rough_us <= CLEAN_ROUGH_US);
+        let agrees = |r: &Run| match tolerant {
+            true => lo <= r.hi && hi >= r.lo,
+            false => hit && (off > 0.0) == r.above && (s.offset_us - r.best.offset_us).abs() <= GATE_MARGIN_US + (s.rtt_us - r.best.rtt_us).abs() * 0.5,
+        };
+        let fresh = |seen: u32| Run { mode, line, lo, hi, above: off > 0.0, hits: 1, seen, best: *s };
+        self.run = match self.run.take() {
+            Some(mut r) if agrees(&r) => {
+                if hit {
+                    (r.lo, r.hi, r.hits, r.line.keep) = (r.lo.max(lo), r.hi.min(hi), r.hits + 1, line.keep);
+                    if s.rtt_us < r.best.rtt_us {
+                        r.best = *s;
+                    }
+                }
+                r.seen += 1;
+                Some(r)
+            }
+            // 어긋났지만 앞 후보와 맞지 않는다(흩어졌거나 쪽이 바뀌었다): 이 표본부터 다시 센다. 붙들어 둔 추정은 그대로 쓴다
+            Some(r) if hit => Some(fresh(r.seen + 1)),
+            None if hit => Some(fresh(1)),
+            _ => None,
+        }
+        .filter(|r| r.seen <= RUN_MAX_SAMPLES);
+        let Some(r) = self.run.filter(|r| r.hits >= if clean { CLEAN_SAMPLES } else { JUMP_SAMPLES }) else {
+            // 뜀을 가리킨 표본은 창에 넣지 않는다: 넣으면 후보가 차기 전에 추정이 새 값 쪽으로 끌려가(고른 회선·처음 몇 초는 거르지
+            // 않는다) 다시 시작할 때 움직이는 양이 줄고 — 서보가 그만큼을 느린 길로 따라간다 — 후보가 깨지면 다음 후보는 이미 섞인
+            // 추정과 견준다
+            return gated || hit;
+        };
+        // 시계가 뛰었다: 옛 표본을 버리고 어긋난 표본들 가운데 가장 좋은 것에서 다시 시작한다. 기울기는 넘겨준다
+        self.prev = [None; BUCKETS];
+        self.cur = Some(r.best);
+        self.bucket_start_us = Some(r.best.mid_us);
+        self.samples = JUMP_SAMPLES as u64;
+        self.restarts = self.restarts.wrapping_add(1);
+        (self.run, self.carry) = (None, r.line.keep);
+        true
     }
 
     /// `at_us`(내 시계)에서의 오프셋 추정. 표본이 없으면 None.
     pub fn estimate(&self, at_us: f64) -> Option<ClockEstimate> {
-        self.fit(at_us).map(|f| f.0)
+        self.fit(at_us).map(|f| f.est)
     }
 
-    /// 직선 맞춤: 추정과, 맞춘 점들에 섞인 큐잉으로 추정이 틀릴 수 있는 양(µs, `EST_QUEUE_GAIN` — `inconsistent`가 쓴다).
-    fn fit(&self, at_us: f64) -> Option<(ClockEstimate, f64)> {
+    /// 직선 맞춤.
+    fn fit(&self, at_us: f64) -> Option<Fit> {
         let pts = || self.cur.iter().chain(self.prev.iter().flatten());
         // 다음 표본이 오면 창을 비울 만큼 끊겨 있다(`on_sample`의 `steps > BUCKETS`와 같은 때): 남은 것은 옛 표본뿐이다
         let stale = self.bucket_start_us.is_some_and(|b| at_us - b >= (BUCKETS + 1) as f64 * BUCKET_US);
@@ -232,8 +365,10 @@ impl ClockSync {
         }
         let t_mean = st / sw;
         let o_mean = so / sw;
-        let mut slope = 0.0;
-        if n >= SLOPE_MIN_POINTS && tmax - tmin >= SLOPE_MIN_SPAN_US {
+        // 다시 시작한 직후의 창은 앞 창의 기울기를 쓴다
+        let carried = self.carry.filter(|_| tmax - tmin < CARRY_SPAN_US);
+        let mut slope = carried;
+        if slope.is_none() && n >= SLOPE_MIN_POINTS && tmax - tmin >= SLOPE_MIN_SPAN_US {
             let (mut num, mut den) = (0.0, 0.0);
             for (s, &w) in pts().zip(&weights) {
                 let dt = s.mid_us - t_mean;
@@ -241,19 +376,27 @@ impl ClockSync {
                 den += w * dt * dt;
             }
             if den > 0.0 {
-                slope = (num / den).clamp(-MAX_DRIFT_PPM * 1e-6, MAX_DRIFT_PPM * 1e-6);
+                slope = Some((num / den).clamp(-MAX_DRIFT_PPM * 1e-6, MAX_DRIFT_PPM * 1e-6));
             }
         }
+        let k = slope.unwrap_or(0.0);
         let est = ClockEstimate {
-            offset_us: o_mean + slope * (at_us - t_mean),
+            offset_us: o_mean + k * (at_us - t_mean),
             rtt_us: rtt_min,
-            drift_ppm: slope * 1e6,
+            drift_ppm: k * 1e6,
             extrapolation_us: at_us - t_mean,
             samples: if stale { 0 } else { self.samples },
             restarts: self.restarts,
         };
         excess[..n].sort_unstable_by(f64::total_cmp);
-        Some((est, EST_QUEUE_GAIN * excess[n / 2] * 0.5))
+        // 넘길 만한 기울기인가: 점들이 직선에 붙어 있어야 한다. 한 방향 지연이 바뀐 창은 앞뒤 점이 계단을 이뤄 기울기가 가짜다
+        // (15초 사이 5 ms면 약 300ppm)
+        let resid = || {
+            let sq = pts().zip(&weights).map(|(s, &w)| w * (s.offset_us - o_mean - k * (s.mid_us - t_mean)).powi(2)).sum::<f64>();
+            (sq / sw).sqrt()
+        };
+        let keep = slope.filter(|_| carried.is_none() && n >= GATE_MIN_POINTS && tmax - tmin >= CARRY_SPAN_US && resid() <= KEEP_RESID_US);
+        Some(Fit { est, queue_us: EST_QUEUE_GAIN * excess[n / 2] * 0.5, slope, keep })
     }
 }
 
@@ -363,8 +506,8 @@ mod tests {
         assert!((c.estimate(t + 36_000.0).unwrap().offset_us - 5e6).abs() < 50.0);
     }
 
-    /// P2-38-CS: 시계가 10 ms 뛰면 어긋난 표본 `JUMP_SAMPLES`개(약 125 ms 간격이면 1초) 뒤 새 값으로 다시 시작한다. 전에는 16초 창의
-    /// 옛 표본과 새 표본에 직선을 맞추며 창이 빌 때까지 따라갔다.
+    /// P2-38-CS: 시계가 10 ms 뛰면 어긋난 표본 `CLEAN_SAMPLES`개(고른 회선 — 약 125 ms 간격이면 0.75초. 거친 회선은 `JUMP_SAMPLES`개)
+    /// 뒤 새 값으로 다시 시작한다. 전에는 16초 창의 옛 표본과 새 표본에 직선을 맞추며 창이 빌 때까지 따라갔다.
     #[test]
     fn a_clock_jump_restarts_after_a_run_of_inconsistent_samples() {
         for jump in [10_000.0, -10_000.0] {
@@ -388,7 +531,7 @@ mod tests {
             feed(&mut c, 0.0);
             let before = c.samples();
             for round in 0..2 {
-                for k in 1..JUMP_SAMPLES {
+                for k in 1..CLEAN_SAMPLES {
                     let e = feed(&mut c, jump);
                     assert!((e.offset_us - 5e6).abs() < 1.0 && e.samples > 100 && e.restarts == 0, "{round}·{k}번째: 아직 옛 추정 {e:?}");
                 }
@@ -397,7 +540,7 @@ mod tests {
                 }
             }
             assert_eq!(c.samples(), before + 1, "어긋난 표본은 세지 않는다");
-            // 다시 시작: 어긋난 표본 8개 가운데 가장 좋은 것이 새 추정이고, 그 8개를 받은 것으로 센다(소리가 끊기지 않는다)
+            // 다시 시작: 어긋난 표본들 가운데 가장 좋은 것이 새 추정이고, 표본 8개를 받은 것으로 센다(소리가 끊기지 않는다)
             let e = feed(&mut c, jump);
             assert!((e.offset_us - 5e6 - jump).abs() < 1.0 && e.samples == JUMP_SAMPLES as u64, "{e:?}");
             // 다시 시작한 횟수를 알린다(음원 서보가 이 움직임을 빨리 따라간다) — 그 뒤의 표본에는 오르지 않는다
@@ -483,6 +626,115 @@ mod tests {
                 assert!(restarts == 1 && (60e6..60e6 + within).contains(&at), "간격 {every} 씨앗 {seed}: 다시 시작 {restarts}회, {:.1}초", at / 1e6);
             }
         }
+    }
+
+    /// `at` 뒤 처음 다시 시작한 때(초, `at`부터)와 다시 시작한 횟수, `at + settle` 뒤의 최악 오차(µs).
+    fn after_jump(v: Vec<(f64, f64, f64)>, truth: impl Fn(f64) -> f64, at: f64, settle: f64) -> (Option<f64>, u32, f64) {
+        let mut c = ClockSync::new();
+        let (mut first, mut before, mut worst) = (None, 0, 0.0f64);
+        for (t0, t3, r) in v {
+            c.on_sample(t0, t3, r);
+            let e = c.estimate(t3).unwrap();
+            if t3 < at {
+                before = e.restarts;
+            } else if e.restarts > before && first.is_none() {
+                first = Some((t3 - at) / 1e6);
+            }
+            if t3 >= at + settle {
+                worst = worst.max((e.offset_us - truth(t3)).abs());
+            }
+        }
+        (first, c.restarts - before, worst)
+    }
+
+    /// P2-38-CS 서보 후속 2: 고른 회선(큐잉 평균 0.3·1 ms)에서는 ±2 ms 뜀도 뜀으로 센다 — 한 번 다시 시작하고 5초 뒤에는 0.7 ms 안이다.
+    /// 전에는 거르기 문턱(4 ms) 아래라 세지 않았고 16초 창이 빌 때까지 옛 값과 새 값 사이였다(0.5 ms 안까지 13~15초).
+    #[test]
+    fn a_small_jump_is_caught_on_a_clean_line() {
+        // (큐잉 평균 µs, 다시 시작까지 최대 초, 평균 초)
+        for (queue, within, mean) in [(300.0, 1.5, 1.0), (1_000.0, 6.0, 1.6)] {
+            for jump in [2_000.0, -2_000.0] {
+                let mut sum = 0.0;
+                for seed in 1..=40 {
+                    let (v, truth) = arrivals(seed, queue, 125_000.0, 0.0, Some((60e6, jump)), 80.0);
+                    let (first, n, worst) = after_jump(v, truth, 60e6, 5e6);
+                    let first = first.unwrap_or(f64::INFINITY);
+                    assert!(n == 1 && first <= within && worst < 700.0, "큐잉 {queue} 뜀 {jump} 씨앗 {seed}: 다시 시작 {n}회, {first:.2}초, 최악 {worst:.0}µs");
+                    sum += first;
+                }
+                assert!(sum / 40.0 < mean, "큐잉 {queue} 뜀 {jump}: 평균 {:.2}초", sum / 40.0);
+            }
+        }
+    }
+
+    /// 작은 뜀을 세는 것은 고른 회선뿐이고, 고르게 이어지는 회선에서는(큐잉 평균 0.1~3 ms, 손실·500 ms 간격 포함) 다시 시작하지 않는다.
+    #[test]
+    fn a_steady_clean_line_never_restarts() {
+        for (queue, every, loss) in [(100.0, 125_000.0, 0.0), (300.0, 125_000.0, 0.0), (1_000.0, 125_000.0, 0.0), (1_000.0, 125_000.0, 0.3), (1_500.0, 125_000.0, 0.0), (3_000.0, 125_000.0, 0.0), (300.0, 500_000.0, 0.0), (1_000.0, 500_000.0, 0.0)] {
+            for seed in 1..=40 {
+                let (v, _) = arrivals(seed, queue, every, loss, None, 120.0);
+                let mut c = ClockSync::new();
+                for (t0, t3, r) in v {
+                    c.on_sample(t0, t3, r);
+                }
+                assert_eq!(c.restarts, 0, "큐잉 {queue} 간격 {every} 손실 {loss} 씨앗 {seed}");
+            }
+        }
+    }
+
+    /// P2-38-CS 서보 후속 2: 연결 직후(점 8개가 모이기 전 — 거르기 전)의 ±10 ms 뜀도 다시 시작으로 잡는다. 전에는 세지 않아 옛 표본과
+    /// 새 표본에 직선을 맞추며 16초를 끌었다. 연결 뒤 첫 1초(거칠기를 모르는 동안)는 세지 않는다.
+    #[test]
+    fn a_jump_soon_after_connecting_is_caught() {
+        for at in [2.2e6, 4.2e6, 6.2e6] {
+            for jump in [10_000.0, -10_000.0] {
+                // 큐잉 0.3 ms: 모두 1.5초 안. 큐잉 1 ms: 모두 2.5초 안
+                for (queue, within, need) in [(300.0, 1.5, 40), (1_000.0, 2.5, 40)] {
+                    let hit = (1..=40).filter(|&seed| {
+                        let (v, truth) = arrivals(seed, queue, 125_000.0, 0.0, Some((at, jump)), 30.0);
+                        after_jump(v, truth, at, 0.0).0.is_some_and(|first| first <= within)
+                    });
+                    let hit = hit.count();
+                    assert!(hit >= need, "{:.1}초 뜀 {jump} 큐잉 {queue}: {within}초 안에 잡은 회 {hit}/40", at / 1e6);
+                }
+            }
+        }
+    }
+
+    /// 다시 시작한 창은 앞 창의 기울기를 이어 쓴다: 뜀은 오프셋만 옮긴다. 없으면 새 창이 기울기를 얻는 3초 동안 ±200ppm 시계는 초당
+    /// 0.2 ms씩 뒤처진다. 넘겨받은 기울기는 다시 넘기지 않는다(틀린 기울기가 다시 시작을 되풀이해 부르지 않게).
+    #[test]
+    fn the_slope_carries_over_a_restart_once() {
+        let mut c = ClockSync::new();
+        let truth = |t: f64, jumped: f64| t * 200e-6 + 5e6 + jumped;
+        let mut t = 1e6;
+        let mut feed = |c: &mut ClockSync, jumped: f64| {
+            c.on_sample(t, t + 16_000.0, t + 8_000.0 + truth(t + 8_000.0, jumped));
+            t += 125_000.0;
+            let e = c.estimate(t).unwrap();
+            (e, (e.offset_us - truth(t, jumped)).abs())
+        };
+        for _ in 0..240 {
+            feed(&mut c, 0.0);
+        }
+        for k in 0..CLEAN_SAMPLES + 48 {
+            let (e, err) = feed(&mut c, 10_000.0);
+            if k + 1 >= CLEAN_SAMPLES {
+                assert!(e.restarts == 1 && (e.drift_ppm - 200.0).abs() < 1.0 && err < 5.0, "{k}: {e:?}, 오차 {err:.1}µs");
+            }
+        }
+        // 6초 뒤 또 뛴다: 이 창의 기울기는 넘겨받은 것이라 새 창은 기울기 없이 시작한다
+        for _ in 0..JUMP_SAMPLES {
+            feed(&mut c, 20_000.0);
+        }
+        let (e, _) = feed(&mut c, 20_000.0);
+        assert!(e.restarts == 2 && e.drift_ppm == 0.0, "{e:?}");
+        // 창이 넉넉해지면 스스로 맞춘 기울기로 돌아온다
+        for _ in 0..100 {
+            feed(&mut c, 20_000.0);
+        }
+        let (e, err) = feed(&mut c, 20_000.0);
+        assert!(e.restarts == 2 && (e.drift_ppm - 200.0).abs() < 1.0 && err < 5.0, "{e:?}, 오차 {err:.1}µs");
     }
 
     #[test]

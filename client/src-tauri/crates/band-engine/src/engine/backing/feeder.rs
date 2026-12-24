@@ -5,8 +5,11 @@
 //! 정하고(`try_start` — 시작 전이면 그 프레임, 지났으면 지금 위치에 합류), 블록마다 서보가 비율을 정한다(`produce`, 2.5절 (3)).
 //! - 사상이 없거나 아직 못 쓰면(`MapReport::ready` — 기준 시계 표본이 모자람 포함) 시작하지 않고 기다린다. 이미 내던 중이면 마지막 비율로 잇는다(서보·적분을 멈춘다 —
 //!   기준 피어가 나가면 서버가 방을 일시정지한다).
-//! - 서보가 다시 맞추라고 하거나(오차 20 ms, 장치 공백이면 4 ms) 스레드가 500 ms 넘게 밀렸으면 새 epoch로 지금 위치에 다시 놓는다(다시 맞추기, `resyncs` — 앞서
-//!   채운 양만큼 무음). 시간축의 세대가 오른 것만으로는 다시 맞추지 않는다.
+//! - 서보가 다시 맞추라고 하면(오차 20 ms, 장치 공백·시계 추정의 다시 시작이면 1.5 ms) 흐름을 끊지 않고 **이어 붙인다**(`splice`): 이미 채운
+//!   블록은 그대로 내고, 다음 블록에서 옛 위치의 소리를 새 위치의 소리로 한 블록(약 5 ms)에 걸쳐 넘긴다 — 무음이 없다(P2-38-CS 서보
+//!   후속 2, 설계 2.5절 (10)). 전에는 채운 것을 버리고 다시 놓아 앞서 채운 양(약 97 ms)만큼 조용했다.
+//! - 이어 붙일 수 없으면(사상이 없다, 새 위치가 곡 밖이다) 또는 스레드가 500 ms 넘게 밀렸으면 새 epoch로 지금 위치에 다시 놓는다(앞서
+//!   채운 양만큼 무음). 둘 다 `resyncs`로 센다. 시간축의 세대가 오른 것만으로는 다시 맞추지 않는다.
 //!
 //! 시계를 읽지 않는다: 시간은 워커의 사상과 콜백의 재생 프레임으로만 안다(2피어 시뮬레이션이 같은 코드를 가상 시간으로 돈다).
 
@@ -98,6 +101,8 @@ pub(crate) struct Run {
     mix: Vec<f32>,
     stem_buf: Vec<f32>,
     out: Vec<f32>,
+    /// 이어 붙일 때 옛 위치에서 이어 만든 블록(`splice`).
+    tail: Vec<f32>,
 }
 
 /// 실행 중인 스레드의 손잡이(엔진이 든다).
@@ -178,6 +183,7 @@ impl Run {
             mix: vec![0.0; MIX_CHUNK * 2],
             stem_buf: vec![0.0; MIX_CHUNK * 2],
             out: vec![0.0; BLOCK_FRAMES * 2],
+            tail: vec![0.0; BLOCK_FRAMES * 2],
         })
     }
 
@@ -307,6 +313,35 @@ impl Run {
         }
     }
 
+    /// 이어 붙이기: 장치 프레임 `frame`에서 시작하는 블록부터 사상이 말하는 위치로 옮긴다. 이미 채운 블록은 그대로 나가고(앞서 채운
+    /// 양만큼은 옛 자리의 소리다), 이 블록은 옛 위치에서 이어 만든 소리에서 새 위치의 소리로 올림 코사인으로 넘어간다 — 같은 곡의
+    /// 수 ms~수십 ms 떨어진 두 자리라 넘어가는 동안(256프레임, 48 kHz에서 5.3 ms) 소리가 끊기지 않는다. 디코더는 새 자리로
+    /// 옮긴다(스템마다 pre-roll 240 ms — 다시 놓을 때와 같은 비용). false = 못 한다(부르는 쪽이 다시 놓는다).
+    fn splice(&mut self, map: Option<&MapReport>, frame: u64) -> bool {
+        let (Some(m), Some(plan), Some(dur)) = (map, self.plan, self.track.as_ref().map(|t| t.frames)) else { return false };
+        // 새 위치가 계획의 시작 앞이거나 곡 끝 뒤면 이어 붙일 소리가 없다
+        let Placement::Start { x, joined: true, .. } = plan.place(&m.map, frame, dur) else { return false };
+        self.render_block();
+        self.tail.copy_from_slice(&self.out);
+        self.vs.reset(x);
+        self.servo.reset();
+        for d in &mut self.decs {
+            d.parked = true;
+        }
+        // 새 자리의 첫 블록: 오차 0에서 시작하므로 피드포워드 비율이다
+        self.steer(map, frame);
+        self.render_block();
+        let n = BLOCK_FRAMES as f32;
+        for (i, (o, t)) in self.out.as_chunks_mut::<2>().0.iter_mut().zip(self.tail.as_chunks::<2>().0).enumerate() {
+            let w = 0.5 - 0.5 * (std::f32::consts::PI * (i as f32 + 0.5) / n).cos();
+            o[0] = t[0] + (o[0] - t[0]) * w;
+            o[1] = t[1] + (o[1] - t[1]) * w;
+        }
+        self.push_out(dur);
+        self.ctl.resyncs.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+
     /// 다시 맞추기: 채운 것을 버리고 지금 위치에 다시 놓는다. 사상이 없으면 동기가 돌아올 때까지 조용하다.
     fn resync(&mut self, map: Option<&MapReport>) {
         self.halt();
@@ -365,8 +400,11 @@ impl Run {
                 break;
             }
             if !self.steer(map, next) {
-                // 같은 사상으로 다시 놓으면 오차가 0이라 되풀이되지 않는다
-                return self.resync(map);
+                // 같은 사상으로 옮기면 오차가 0이라 되풀이되지 않는다
+                if !self.splice(map, next) {
+                    return self.resync(map);
+                }
+                continue;
             }
             self.produce();
         }
@@ -391,6 +429,12 @@ impl Run {
     /// 블록 하나(장치 256프레임)를 만들어 링에 넣는다.
     fn produce(&mut self) {
         let Some(dur) = self.track.as_ref().map(|t| t.frames) else { return };
+        self.render_block();
+        self.push_out(dur);
+    }
+
+    /// 리샘플러의 지금 위치에서 블록 하나를 `self.out`에 만든다.
+    fn render_block(&mut self) {
         let mut need = self.vs.input_needed(BLOCK_FRAMES);
         while need > 0 {
             let n = need.min(MIX_CHUNK).min(self.vs.input_space());
@@ -404,6 +448,10 @@ impl Run {
         }
         self.out.fill(0.0);
         self.vs.render(&mut self.out);
+    }
+
+    /// `self.out`을 흐름의 다음 블록으로 링에 넣는다.
+    fn push_out(&mut self, dur: u64) {
         // 다음 블록의 첫 위치가 곡 끝 이상이면 이 블록이 마지막이다(끝 뒤의 입력은 0이라 블록 뒤쪽은 무음)
         let last = self.vs.position().floor() >= dur as i64;
         let Some(p) = &mut self.play else { return };
