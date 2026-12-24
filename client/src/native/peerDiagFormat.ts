@@ -16,7 +16,6 @@ export function txCodecReasonText(reason: PeerStats['txCodecReason']): string | 
  * 한 줄에 합친다(#250 L3). 아직 안 보냈으면 "내 송신: 아직 없음", 옛 엔진(필드 없음)이면 null
  */
 export function formatTxCodec(ps: Pick<PeerStats, 'txCodec' | 'txCodecAuto' | 'txCodecReason'>, txFrameMs?: number | null): string | null {
-  if (ps.txCodec === undefined) return null
   if (ps.txCodec === null) return '내 송신: 아직 없음'
   const codec = ps.txCodec === 'opus' ? 'Opus' : 'PCM16'
   const frame = txFrameMs ? ` · ${txFrameMs}ms` : ''
@@ -43,7 +42,7 @@ function marginAtLeast(m: number[], ms: number): number | null {
 /**
  * 손실 모양 진단 줄(P2-17h, 피어 통계 툴팁): 손실·마감 놓침 연속 길이 표, 도착 여유(늦음 / 1프레임·2프레임 이상 비율), 은닉 방식.
  * 도착 여유는 직접 잰 "은닉 마감 − 도착"이고, ≥ 1F 비율이 "1프레임 늦게 보낸 복사본/FEC가 마감 안에 드는 비율"이다. 프레임이
- * 버킷 경계(2.5·5·10ms)가 아니면(128샘플 2.67ms 등) 그 비율은 셀 수 없다고 적는다. 옛 엔진(필드 없음)이면 빈 배열
+ * 버킷 경계(2.5·5·10ms)가 아니면(128샘플 2.67ms 등) 그 비율은 셀 수 없다고 적는다. 통계가 없으면 빈 배열
  */
 export function lossShapeLines(sh: LossShapeStats | null | undefined): string[] {
   if (!sh) return []

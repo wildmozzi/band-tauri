@@ -254,9 +254,7 @@ describe('P1-5: 지터 프로필(저지연 ↔ 안정)', () => {
     expect(jitterProfileLabel(0)).toBe('저지연')
     expect(jitterProfileLabel(0.5)).toBe('균형')
     expect(jitterProfileLabel(1)).toBe('안정')
-    expect(formatPeerJitter({ bufferMs: 5.31, targetMs: 5.25, concealPct: 0.12 })).toBe('버퍼 5.3ms / 목표 5.3ms · 은닉 0.1%')
     expect(formatPeerJitter({ bufferMs: 5.31, targetMs: 5.25, concealPct: 0.12, corrTimePct: 8.4 })).toBe('버퍼 5.3ms / 목표 5.3ms · 은닉 0.1% · 보정 8%')
-    expect(formatPeerJitter({ bufferMs: 5 })).toBe('버퍼 5.0ms')
   })
 })
 

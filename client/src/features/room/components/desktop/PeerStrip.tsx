@@ -55,7 +55,7 @@ export function PeerStrip({
   // 'failed'(릴레이까지 실패) 안내 또는 릴레이 경로 지연 안내
   const pathHint = peerPathHint(state, stats?.path, engine?.relay, relayError)
   // 상대 입력 → 내 귀 추정(P2-8). 엔진 통계만으로 계산한다
-  const ear = stats ? estimateEarLatencyMs(stats, engine) : null
+  const ear = stats ? estimateEarLatencyMs(stats) : null
   const details = stats && ear ? [...earLatencyTitleLines(ear), peerStatsTitle(stats, engine?.txFrameMs)].join('\n') : null
 
   return (

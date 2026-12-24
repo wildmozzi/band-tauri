@@ -3,6 +3,7 @@
  * welcome과의 순서)은 performSession.test.ts가 바깥 API로 본다("장치 분실(deviceLost): …" 등).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { engineStatsFixture } from './testing/engineStats'
 import type { EngineConfig, EngineStats } from './engineApi'
 import { DEFAULT_ENGINE_CONFIG } from './engineConfig'
 import { DeviceRecovery, deviceResetFailedMessage, withDefaultDevices, type DeviceRecoveryHost, type DeviceRecoveryOptions } from './deviceRecovery'
@@ -24,9 +25,7 @@ interface Start {
 
 const CHOSEN: EngineConfig = { ...DEFAULT_ENGINE_CONFIG, inputDevice: 'in-1', outputDevice: 'out-1' }
 
-const stats = (patch: Partial<EngineStats> = {}): EngineStats => ({
-  running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 10, peers: [], ...patch,
-})
+const stats = (patch: Partial<EngineStats> = {}): EngineStats => engineStatsFixture({ estLatencyMs: 10, ...patch })
 const LOST = stats({ running: false, deviceLost: true })
 const RESET = stats({ running: false, deviceLost: true, deviceReset: true })
 

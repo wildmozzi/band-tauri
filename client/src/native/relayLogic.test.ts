@@ -70,7 +70,7 @@ describe('relayRefreshDelayMs', () => {
 })
 
 describe('경로 표시', () => {
-  const bound: RelayStats = { state: 'bound', addr: '1.2.3.4:3478', rttMs: 20, txKbps: 160, overBudget: false }
+  const bound: RelayStats = { state: 'bound', addr: '1.2.3.4:3478', rttMs: 20, txKbps: 160, overBudget: false, autoOpus: false }
 
   it('pathLabel', () => {
     expect(pathLabel('lan')).toBe('LAN')

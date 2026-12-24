@@ -3,17 +3,17 @@ import type { LossShapeStats } from './engineApi'
 import { formatTxCodec, lossShapeLines, txCodecReasonText } from './peerDiagFormat'
 
 describe('formatTxCodec', () => {
-  it('내 송신 코덱·프레임: 옛 엔진은 숨기고, 아직 안 보냈으면 그렇다고', () => {
-    expect(formatTxCodec({}, 5)).toBeNull()
-    expect(formatTxCodec({ txCodec: null }, 5)).toBe('내 송신: 아직 없음')
-    expect(formatTxCodec({ txCodec: 'pcm16', txCodecAuto: false }, 2.5)).toBe('내 송신: PCM16 · 2.5ms')
-    expect(formatTxCodec({ txCodec: 'opus', txCodecAuto: true }, 5)).toBe('내 송신: Opus · 5ms (자동 전환)')
-    expect(formatTxCodec({ txCodec: 'opus' })).toBe('내 송신: Opus')
-    expect(formatTxCodec({ txCodec: 'opus', txCodecAuto: true, txCodecReason: 'relayLoad' }, 2.5)).toBe('내 송신: Opus · 2.5ms (자동 전환: 서버 경유 대역 절약)')
+  it('내 송신 코덱·프레임: 아직 안 보냈으면 그렇다고', () => {
+    const tx = (over: Partial<Parameters<typeof formatTxCodec>[0]>) => ({ txCodec: null, txCodecAuto: false, txCodecReason: null, ...over })
+    expect(formatTxCodec(tx({}), 5)).toBe('내 송신: 아직 없음')
+    expect(formatTxCodec(tx({ txCodec: 'pcm16' }), 2.5)).toBe('내 송신: PCM16 · 2.5ms')
+    expect(formatTxCodec(tx({ txCodec: 'opus', txCodecAuto: true }), 5)).toBe('내 송신: Opus · 5ms (자동 전환)')
+    expect(formatTxCodec(tx({ txCodec: 'opus' }))).toBe('내 송신: Opus')
+    expect(formatTxCodec(tx({ txCodec: 'opus', txCodecAuto: true, txCodecReason: 'relayLoad' }), 2.5)).toBe('내 송신: Opus · 2.5ms (자동 전환: 서버 경유 대역 절약)')
   })
   it('자동 전환 이유 문구: 모르는 값·없음이면 null', () => {
     expect(txCodecReasonText('lossFeedback')).toBe('상대 회선 손실 — 끊김 보정')
-    expect(txCodecReasonText(undefined)).toBeNull()
+    expect(txCodecReasonText(null)).toBeNull()
   })
 })
 

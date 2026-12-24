@@ -153,7 +153,7 @@ export function useMetronomeControls() {
     setSound: (v: typeof metronomeSound) => setMetronomeSound(v, metronomeAccent),
     accent: metronomeAccent,
     setAccent: (on: boolean) => setMetronomeSound(metronomeSound, on),
-    /** 출력 지연 보정 상태(P2-3c): 드라이버 보고 / 루프백 측정 / 없음. 옛 엔진(필드 없음)이면 null */
+    /** 출력 지연 보정 상태(P2-3c): 드라이버 보고 / 루프백 측정 / 없음. 아직 통계가 없으면 null */
     latency: latencyFields ? outputLatencyView({ outputLatencyMs, outputLatencySource }) : null,
   }
 }

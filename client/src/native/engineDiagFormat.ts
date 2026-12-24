@@ -16,7 +16,7 @@ export const THREAD_PRIORITY_LABEL: Record<ThreadPriority, string> = {
 
 const label = (p: ThreadPriority) => THREAD_PRIORITY_LABEL[p] ?? p
 
-/** "우선순위 워커 MMCSS · 수신 MMCSS · 오디오 MMCSS". 옛 엔진(필드 없음)이면 null */
+/** "우선순위 워커 MMCSS · 수신 MMCSS · 오디오 MMCSS". 통계가 없으면 null */
 export function formatThreadPriority(tp: ThreadPriorityStats | null | undefined): string | null {
   if (!tp) return null
   return `우선순위 워커 ${label(tp.worker)} · 수신 ${label(tp.netRecv)} · 오디오 ${label(tp.audio)}`
