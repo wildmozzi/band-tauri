@@ -5,11 +5,14 @@
  * 조각을 받지 못해도(배포 직후 옛 묶음이 없어졌거나 회선이 잠깐 끊겼을 때) 방 화면은 그대로 돈다(#272 리뷰 H-1):
  * shared/lib/preloadable의 경계가 그 조각 자리에서 실패를 잡고, 여기서 정한 안내(다시 시도)를 보인다.
  * 대화상자는 방에 들어온 뒤 한가할 때 미리 받아 둔다(preloadDialogs) — 누르면 바로 열리고, 그 뒤의 배포·끊김에도 열린다.
+ * 미리 받기 전(입장 뒤 2초 안)이나 느린 회선에서 누르면 받는 동안 같은 자리에 "…불러오는 중"을 보인다(P2-35 ⑤) — 눌렀는데 아무 일도
+ * 없는 것처럼 보이지 않게. 금방 받으면 보이지 않는다(깜박임 방지, lazyParts.module.css의 delayed).
  */
 import type { ReactNode } from 'react'
 import { reloadApp } from '../../../../native/reloadApp'
 import { preloadableModule, preloadErrorText, type PreloadErrorContext } from '../../../../shared/lib/preloadable'
-import { IconButton, LoadFailedNotice } from '../../../../shared/ui/kit/core'
+import { IconButton, LoadFailedNotice, Notice } from '../../../../shared/ui/kit/core'
+import { cx } from '../../../../shared/ui/cx'
 import { importPerformerMenu, importRecordingsModal, importRequestsPopover, importRoomInfoModal, importRoomSettingsModal } from './lazyImports'
 import styles from './lazyParts.module.css'
 
@@ -31,13 +34,23 @@ function dialogFailed<P>(message: string, close: (props: P) => () => void) {
 }
 type Closable = { onClose: () => void }
 
+/** 대화상자를 받는 동안: 실패 안내와 같은 자리(화면 아래)에 뜬다 */
+const dialogLoading = (what: string) => (
+  <Notice role="status" className={cx(styles.floating, styles.delayed)}>
+    {what} 불러오는 중...
+  </Notice>
+)
+
 export const RoomInfoModal = roomInfo.component('RoomInfoModal', {
+  fallback: dialogLoading('방 정보를'),
   renderError: dialogFailed<Closable>('방 정보를 불러오지 못했습니다.', (p) => p.onClose),
 })
 export const RoomSettingsModal = roomSettings.component('RoomSettingsModal', {
+  fallback: dialogLoading('방 설정을'),
   renderError: dialogFailed<{ form: { closeRoomSettings: () => void } }>('방 설정을 불러오지 못했습니다.', (p) => p.form.closeRoomSettings),
 })
 export const RecordingsModal = recordings.component('RecordingsModal', {
+  fallback: dialogLoading('녹음 목록을'),
   renderError: dialogFailed<Closable>('녹음 목록을 불러오지 못했습니다.', (p) => p.onClose),
 })
 

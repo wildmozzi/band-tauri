@@ -23,3 +23,18 @@
     margin: 0 auto;
   }
 }
+
+/*
+ * 대화상자를 받는 동안의 안내. 금방 받으면 보이지 않는다(깜박임 방지). 처음 값이 숨김이라 애니메이션이 시작되기 전의 프레임에도 보이지 않는다.
+ * 애니메이션이 꺼지면 영영 보이지 않는다 — 움직임 줄이기 같은 전역 규칙으로 애니메이션을 끌 때는 이 클래스를 빼야 한다(rooms/lazyScreens와 같다)
+ */
+.delayed {
+  visibility: hidden;
+  animation: dialog-loading-delay 1ms linear 0.3s forwards;
+}
+
+@keyframes dialog-loading-delay {
+  to {
+    visibility: visible;
+  }
+}

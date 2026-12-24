@@ -65,7 +65,8 @@
 }
 
 /* 좁은 화면에서는 손가락으로 누른다 — 줄 전체가 누르는 자리다 */
-@media (max-width: 768px) {
+/* 휴대폰·태블릿 세로와 가로로 든 휴대폰(높이 540px 이하 — 데스크톱 앱 창은 600px 아래로 줄지 않는다, P2-36 ⑥) */
+@media (max-width: 768px), (max-height: 540px) {
   .touch {
     min-height: var(--ui-control-touch);
     font-size: 15px;

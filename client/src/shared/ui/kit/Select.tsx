@@ -21,7 +21,7 @@ export interface SelectProps<Value extends string> extends Omit<SelectHTMLAttrib
   onChange: (value: Value) => void
   options: readonly SelectOption<Value>[]
   size?: 'sm' | 'md'
-  /** 좁은 화면(폭 768px 이하)에서 높이를 44px로 키운다 */
+  /** 좁은 화면(폭 768px 이하, 가로로 든 휴대폰은 높이 540px 이하)에서 높이를 44px로 키운다 */
   touch?: boolean
 }
 

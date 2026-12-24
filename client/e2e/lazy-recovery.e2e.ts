@@ -257,6 +257,24 @@ test.describe('받는 동안의 안내', () => {
     await expect(PARTS[0].dialog(page)).toBeVisible()
     await expect(status).toHaveCount(0)
   })
+
+  // 웹 관람 화면의 대화상자는 입장 2초 뒤에 미리 받는다 — 그 전에(또는 느린 회선에서) 누르면 받는 동안 안내가 뜬다(P2-35 ⑤)
+  test('방 정보: 미리 받기 전에 누르면 받는 동안 안내가 뜨고, 받으면 안내가 사라지며 대화상자가 열린다', async ({ page, mock }) => {
+    let release = () => {}
+    const held = new Promise<void>((r) => (release = r))
+    await page.route(JS('RoomInfoModal'), async (route) => {
+      await held
+      await route.continue()
+    })
+    await PARTS[1].open(page, mock)
+    await PARTS[1].button(page).click()
+    const status = page.getByRole('status').filter({ hasText: '방 정보를 불러오는 중...' })
+    await expect(status).toBeVisible()
+    await expect(PARTS[1].alive(page), '방 화면은 그대로').toBeVisible()
+    release()
+    await expectStyled(PARTS[1].dialog(page))
+    await expect(status).toHaveCount(0)
+  })
 })
 
 // 라우트에 들어갈 때 받는 화면(커뮤니티·프로필·결제·데모·오디오 설정 — app/routeScreen). 예전에는 React.lazy를 경계 없이 써서

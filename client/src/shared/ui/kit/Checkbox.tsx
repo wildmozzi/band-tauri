@@ -10,7 +10,7 @@ export interface CheckboxProps {
   /** 보이는 이름 */
   children: ReactNode
   disabled?: boolean
-  /** 좁은 화면(폭 768px 이하)에서 누르는 줄 높이를 44px로 키운다 */
+  /** 좁은 화면(폭 768px 이하, 가로로 든 휴대폰은 높이 540px 이하)에서 누르는 줄 높이를 44px로 키운다 */
   touch?: boolean
   className?: string
 }

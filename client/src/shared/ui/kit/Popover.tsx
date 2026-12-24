@@ -75,6 +75,11 @@ export function Popover({ open, onOpenChange, label, trigger, align = 'start', s
     if (open && to && !rootRef.current?.contains(to)) {
       leavingRef.current = to
       onOpenChange(false)
+      // 쓰는 쪽이 닫기를 거절하면(열린 채로 둠) 팝업이 닫히지 않아 이 표시를 읽을 곳이 없다 — 남겨 두면 나중에 Esc 등으로 닫을 때
+      // Tab으로 나간 것으로 보고 포커스를 버튼으로 돌려주지 않는다(P2-40 ③). 닫혔다면 패널 정리가 이미 읽었다(같은 이벤트의 커밋)
+      setTimeout(() => {
+        if (leavingRef.current === to) leavingRef.current = null
+      })
     }
   }
 
@@ -179,20 +184,23 @@ function PopoverPanel({ id, label, align, side, className, rootRef, triggerRef, 
     }
     keepInView()
     window.addEventListener('resize', keepInView)
-    // 스크롤은 프레임마다 한 번만 다시 잰다. scroll은 위로 퍼지지 않으므로 capture로 조상 스크롤 칸의 것까지 듣는다
+    // 스크롤과 내용 크기 변화는 프레임마다 한 번만, 다음 프레임에 다시 잰다. scroll은 위로 퍼지지 않으므로 capture로 조상 스크롤 칸의 것까지 듣는다.
+    // 관찰 콜백 안에서 바로 밀거나 뒤집지 않는다(P2-36 ①): transform이 바뀌면 문서의 넘침이 달라져 스크롤 막대가 생기거나 사라지고, 그러면
+    // 더 얕은 곳에서 관찰하는 머리글(app/shell/SiteHeader)의 폭이 같은 프레임에 바뀌어 WebKit이 "ResizeObserver loop completed with
+    // undelivered notifications" 오류를 낸다(mobile-layout 웹 방장 시험이 WebKit에서 40번 중 6번 실패). 처음 열 때의 자리는 위에서 바로 정한다
     let frame = 0
-    const onScroll = () => {
+    const later = () => {
       frame ||= requestAnimationFrame(() => {
         frame = 0
         keepInView()
       })
     }
-    window.addEventListener('scroll', onScroll, { capture: true, passive: true })
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(keepInView)
+    window.addEventListener('scroll', later, { capture: true, passive: true })
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(later)
     observer?.observe(el)
     return () => {
       window.removeEventListener('resize', keepInView)
-      window.removeEventListener('scroll', onScroll, { capture: true })
+      window.removeEventListener('scroll', later, { capture: true })
       cancelAnimationFrame(frame)
       observer?.disconnect()
     }

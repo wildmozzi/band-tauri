@@ -26,6 +26,11 @@ const PHONES = [
   { width: 360, height: 800 },
 ]
 const NARROW = [...PHONES, { width: 768, height: 1024 }]
+/** 가로로 든 휴대폰(폭이 768px보다 넓다 — kit의 손가락 크기는 높이 540px 이하로도 켜진다, P2-36 ⑥) */
+const LANDSCAPE = [
+  { width: 844, height: 390 },
+  { width: 568, height: 320 },
+]
 const ALL = [...NARROW, { width: 1024, height: 768 }]
 
 async function horizontalOverflow(page: Page): Promise<number> {
@@ -217,6 +222,35 @@ test.describe('좁은 화면: 관람 화면', () => {
     })
   }
 
+  // 방장은 머리글 버튼이 두 줄이 되고, 방 소개가 길면 내용이 더 늘어난다 — 그래도 첫 화면에 채팅 입력란이 있다(P2-36 ⑧).
+  // 휴대폰에서는 앱 안내와 방 소개를 채팅 아래에 둔다(읽을거리라 스크롤해서 본다)
+  test('휴대폰 첫 화면: 방장 + 긴 방 소개여도 채팅 입력란이 스크롤 없이 화면 안에 있고, 소개는 채팅 아래에서 다 읽힌다', async ({ page, mock }) => {
+    const longIntro = '매주 금요일 밤에 모여 하드록 커버를 합니다. 처음 오신 분도 환영해요. '.repeat(8).trim()
+    mock.supabase.db.table('rooms').find(r => r.id === ROCK_ROOM.id)!.description = longIntro
+    await mock.loginAs(ALICE) // ROCK_ROOM의 방장
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
+    await page.setViewportSize({ width: 390, height: 780 })
+    await page.goto(`/rooms/${ROCK_ROOM.id}`)
+    await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
+    await expect(headerButtons(page)).toHaveCount(3)
+    const chat = page.getByRole('complementary', { name: '채팅' })
+    const entry = chat.getByRole('textbox', { name: '메시지' })
+    const intro = page.getByText(longIntro)
+    await eachViewport(page, [{ width: 390, height: 780 }, { width: 360, height: 780 }, { width: 390, height: 844 }], async vp => {
+      await expect.poll(async () => (await entry.boundingBox())!.y + (await entry.boundingBox())!.height, { message: '입력란의 아래 끝' }).toBeLessThanOrEqual(vp.height - 4)
+      expect(await page.evaluate(() => window.scrollY), '스크롤하지 않았다').toBe(0)
+      await expectTouchTargets(entry, '채팅 입력')
+      expect((await intro.boundingBox())!.y, '소개는 채팅 아래').toBeGreaterThan((await chat.boundingBox())!.y + (await chat.boundingBox())!.height)
+    })
+    await intro.scrollIntoViewIfNeeded()
+    await expect(intro).toBeInViewport()
+    await expect(page.getByRole('link', { name: '앱 받아서 연주하기' })).toBeInViewport()
+    expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
+    // 두 칸 배치(PC)는 그대로 왼쪽 칸에 있다
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await expect.poll(async () => (await intro.boundingBox())!.x + (await intro.boundingBox())!.width, { message: '소개 오른쪽 끝' }).toBeLessThan((await chat.boundingBox())!.x)
+  })
+
   test('태블릿 가로(1024px)에서도 채팅이 보인다', async ({ page, mock }) => {
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
     await page.setViewportSize({ width: 1024, height: 768 })
@@ -225,6 +259,45 @@ test.describe('좁은 화면: 관람 화면', () => {
     await expect(page.getByRole('complementary', { name: '채팅' })).toBeVisible()
     await expect(page.getByRole('complementary', { name: '채팅' }).getByRole('link', { name: '로그인' })).toBeInViewport()
     expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
+  })
+})
+
+test.describe('가로로 든 휴대폰: 터치 대상 44px (P2-36 ⑥)', () => {
+  test('합주실 목록: 방 코드 입장·내 합주실·새 합주실·장르 필터', async ({ page, mock }) => {
+    await mock.loginAs(ALICE)
+    await page.setViewportSize(LANDSCAPE[0])
+    await page.goto('/rooms')
+    await expect(roomRow(page, ROCK_ROOM.title)).toBeVisible()
+    await eachViewport(page, LANDSCAPE, async () => {
+      await expectTouchTargets(page.getByRole('textbox', { name: '방 코드 또는 초대 링크' }), '방 코드 입력칸')
+      await expectTouchTargets(page.getByRole('button', { name: '입장', exact: true }), '방 코드 입장')
+      await expectTouchTargets(page.getByRole('button', { name: /^(내 합주실|새 합주실 만들기)$/ }), '내 합주실·새 합주실')
+      await expectTouchTargets(page.getByRole('group', { name: '장르' }).getByRole('button'), '장르 필터')
+      expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
+    })
+  })
+
+  test('관람 화면(방장): 방 머리글·채팅 입력·전송·방송 카드·음량, 방 정보 창의 닫기', async ({ page, mock }) => {
+    await mock.loginAs(ALICE)
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [REMOTE_PERFORMER] })
+    await page.setViewportSize(LANDSCAPE[0])
+    await page.goto(`/rooms/${ROCK_ROOM.id}`)
+    await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
+    const chat = page.getByRole('complementary', { name: '채팅' })
+    await eachViewport(page, LANDSCAPE, async () => {
+      await expectTouchTargets(headerButtons(page), '방 머리글')
+      await expectTouchTargets(chat.getByRole('textbox', { name: '메시지' }), '채팅 입력')
+      await expectTouchTargets(chat.getByRole('button', { name: '전송' }), '채팅 전송')
+      await expectTouchTargets(page.getByRole('region', { name: '합주 방송' }).getByRole('button'), '방송 카드(음소거·녹음)')
+      expect((await page.getByRole('slider', { name: '음량' }).boundingBox())!.height, '음량 슬라이더 높이').toBeGreaterThanOrEqual(44)
+      expect(await horizontalOverflow(page), '가로 넘침(px)').toBeLessThanOrEqual(0)
+    })
+    await page.getByRole('button', { name: '방 정보' }).click()
+    const dialog = page.getByRole('dialog', { name: '방 정보' })
+    await expect(dialog).toBeVisible()
+    await eachViewport(page, LANDSCAPE, async () => {
+      await expectTouchTargets(dialog.getByRole('button', { name: '닫기' }), '방 정보 닫기')
+    })
   })
 })
 
@@ -737,6 +810,30 @@ test.describe('좁은 화면: 옆으로 미는 장르 줄과 메뉴 패널 (#275
     // 넓은 화면은 여러 줄로 감싸므로 가려진 것이 없다
     await page.setViewportSize({ width: 1024, height: 768 })
     await expect.poll(() => edges(row)).toEqual([false, false])
+  })
+
+  test('장르 고르기: 화면을 돌려도(세로 → 가로 → 세로) 고른 장르가 줄의 보이는 곳에 다시 온다 (P2-40 ④)', async ({ page }) => {
+    const portrait = { width: 390, height: 844 }
+    const landscape = { width: 844, height: 390 }
+    await page.setViewportSize(portrait)
+    await page.goto('/rooms')
+    await expect(roomRows(page).first()).toBeVisible()
+    const row = page.getByRole('group', { name: '장르' })
+    // 줄 끝의 장르와 가운데쯤의 장르 — 가로에서는 줄이 넓어지거나 감싸여 스크롤 자리가 달라진다
+    for (const name of ['기타', '힙합']) {
+      await genreButton(page, name).click()
+      await expect(genreButton(page, name)).toHaveAttribute('aria-pressed', 'true')
+      await expectInside(genreButton(page, name), row, `${name} 세로`)
+      for (const [vp, what] of [[landscape, '가로'], [portrait, '다시 세로']] as const) {
+        await page.setViewportSize(vp)
+        // 줄 다시 맞추기는 크기가 바뀐 다음 프레임에 한다(useRowScroll) — 자리가 잡힐 때까지 기다린다
+        await expect.poll(async () => {
+          const [i, r] = [(await genreButton(page, name).boundingBox())!, (await row.boundingBox())!]
+          return i.x >= r.x - 0.5 && i.x + i.width <= r.x + r.width + 0.5
+        }, { message: `${name}: ${what}로 돌린 뒤 고른 장르가 줄 안에 있다` }).toBe(true)
+        expect(await horizontalOverflow(page), `${what} 가로 넘침(px)`).toBeLessThanOrEqual(0)
+      }
+    }
   })
 
   test('메뉴 패널: 계정 항목의 링크로 다른 화면에 갔다가 뒤로 돌아와도 닫혀 있다', async ({ page, mock }) => {

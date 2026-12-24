@@ -25,7 +25,7 @@ const SIZE = { sm: styles.sm, md: styles.md, lg: styles.lg } satisfies Record<No
 /**
  * 모달 대화상자. 화면을 가리고 가운데에 뜬다 — 머리글(제목·닫기), 스크롤되는 본문, 버튼 줄.
  * 열면 포커스가 안으로 들어가고 Tab은 안에서 돌며, Esc·닫기·바깥 누르기로 닫히고, 닫으면 열기 전 자리로 포커스가 돌아간다(useModalFocus).
- * 좁은 화면(폭 768px 이하)에서는 닫기 버튼이 44px이다 — 안쪽 버튼·입력칸에는 쓰는 쪽이 touch를 준다.
+ * 좁은 화면(폭 768px 이하, 가로로 든 휴대폰은 높이 540px 이하)에서는 닫기 버튼이 44px이다 — 안쪽 버튼·입력칸에는 쓰는 쪽이 touch를 준다.
  */
 export function Dialog({ title, onClose, children, description, footer, size = 'md', className }: DialogProps) {
   const titleId = useId()
