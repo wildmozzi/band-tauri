@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 import { Notice, TabPanel, Tabs, uiText, type TabItem } from '../../../shared/ui/kit'
 import { cx } from '../../../shared/ui/cx'
-import { PieceBoundary } from '../../../shared/lib/PieceBoundary'
 import styles from './KaraokeView.module.css'
+import { TabErrorBoundary } from './TabErrorBoundary'
 
 export type KaraokeTab = 'music-room' | 'virtual'
 
@@ -38,9 +38,7 @@ export function KaraokeView({ tab, onTabChange, warning, children }: KaraokeView
       <Tabs touch idBase={TAB_IDS} label="노래방 화면" items={TABS} value={tab} onChange={onTabChange} />
       <TabPanel idBase={TAB_IDS} tab={tab}>
         {/* 탭 화면이 그리다가(또는 플레이어를 만들다가) 오류를 내도 제목·탭은 남긴다 — 탭마다 새로 붙여 다른 탭은 그대로 뜬다 (P2-41 ①) */}
-        <PieceBoundary key={tab} name={`karaoke ${tab}`}>
-          {children}
-        </PieceBoundary>
+        <TabErrorBoundary key={tab}>{children}</TabErrorBoundary>
       </TabPanel>
     </div>
   )

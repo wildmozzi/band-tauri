@@ -34,6 +34,9 @@ import { expect, test } from './test'
  *   알림 그리기는 지연 묶음으로 보내지 않는다 — 연결이 끊겼을 때가 알림이 가장 필요한 때다. 남은 여유 3.5 kB
  * → 181.52 kB(develop, #344 뒤) → 182.25 kB(UI 후속 묶음: 조각 오류 경계 shared/lib/PieceBoundary와 앱 틀 오류 안내의 세션 조작 SessionRescue —
  *   둘 다 화면이 멈췄을 때 쓰는 것이라 지연 묶음으로 보내지 않는다). 남은 여유 2.7 kB
+ * → 182.50 kB(P2-41 ①: 노래방의 Tone.js를 따로 받는 묶음으로 — 첫 화면 코드는 그대로지만, Tone과 supabase가 같이 쓰는 tslib 도우미가
+ *   제 묶음(gzip 0.56 kB)으로 나와 첫 화면이 0.25 kB 늘었다. 지연 묶음이 shared/lib/preloadable을 import하면 그것도 쪼개져 0.45 kB 더 는다 —
+ *   노래방 탭 경계는 그래서 제 것을 쓴다). 남은 여유 2.5 kB
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 

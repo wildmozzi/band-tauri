@@ -39,7 +39,7 @@ vi.mock('./MusicPlayer', () => ({
 vi.mock('./ScoreDisplay', () => ({ ScoreDisplay: () => null }))
 vi.mock('../auth', () => ({ useAuth: () => ({ user: null }) }))
 
-import { PIECE_ERROR_MESSAGE } from '../../shared/lib/preloadable'
+import { TAB_ERROR_MESSAGE } from './components/TabErrorBoundary'
 import { Karaoke } from './Karaoke'
 import { AUDIO_UNSUPPORTED_MESSAGE } from './toneAudio'
 
@@ -100,7 +100,7 @@ describe('Karaoke', () => {
     broken.stems = true
     render(<Karaoke />, { wrapper: createQueryWrapper().wrapper })
     expect(screen.getByRole('heading', { level: 1, name: '노래방 (데모)' })).toBeTruthy()
-    expect(screen.getByRole('alert').textContent).toContain(PIECE_ERROR_MESSAGE)
+    expect(screen.getByRole('alert').textContent).toContain(TAB_ERROR_MESSAGE)
     expect(screen.queryByRole('region', { name: 'MP3 파일 업로드' })).toBeNull()
 
     // 다른 탭은 그대로 뜬다
@@ -110,7 +110,7 @@ describe('Karaoke', () => {
 
     // 돌아오면 또 실패하고, 원인이 풀린 뒤 다시 시도하면 화면이 뜬다
     fireEvent.click(tab('음악재생 방'))
-    expect(screen.getByRole('alert').textContent).toContain(PIECE_ERROR_MESSAGE)
+    expect(screen.getByRole('alert').textContent).toContain(TAB_ERROR_MESSAGE)
     broken.stems = false
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
     expect(screen.queryByRole('alert')).toBeNull()
