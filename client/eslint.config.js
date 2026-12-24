@@ -161,7 +161,7 @@ export default defineConfig([
     },
   },
   {
-    // 엔진 커맨드는 native/* 래퍼로만 부른다(#302 리뷰 Low-3). `contract_tests.rs`가 native 소스에서 커맨드 이름을 찾아
+    // 엔진 커맨드는 native/* 래퍼로만 부른다(#302 리뷰 Low-3). `contract_tests.rs`가 프런트 소스(client/src)에서 커맨드 이름을 찾아
     // Rust 쪽과 대조하고, 지연 묶음 경계도 native 래퍼 단위다 — 기능 쪽에서 `invoke`를 직접 부르면 둘 다 빠져나간다.
     files: ['src/**/*.ts', 'src/**/*.tsx'],
     ignores: ['src/native/**'],
