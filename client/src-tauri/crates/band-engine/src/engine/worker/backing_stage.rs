@@ -15,6 +15,7 @@ use crate::net::txlat::LockWait;
 use crate::net::PeerTableCopy;
 use band_dsp::backing::plan::{EarMap, RefClock};
 use band_dsp::backing::timeline::{DeviceTimeline, MAX_SLOPE_PPM};
+use band_dsp::clock::ClockEstimate;
 use band_dsp::stats::AudioCounters;
 
 /// 발행 간격(µs). 읽는 쪽(`band-backing`)은 10 ms마다 깬다. 사상은 직선이라 조금 오래돼도 값이 틀리지 않는다.
@@ -34,11 +35,15 @@ pub(super) struct BackingStage {
     published_us: f64,
     /// 기준이 바뀌었는데 아직 새 기준으로 내지 못했다.
     pending: bool,
+    /// 마지막으로 낸 기준 시계 추정(기준 번호와 함께)과, 그 추정이 뜀으로 다시 시작한 횟수·움직인 양의 합(`RefClock::restarts`·`jump_us`).
+    ref_seen: Option<(u64, ClockEstimate, f64)>,
+    ref_restarts: u32,
+    ref_jump_us: f64,
 }
 
 impl BackingStage {
     pub(super) fn new(rt: BackingSyncRt, out_rate: u32) -> Self {
-        Self { rt, timeline: DeviceTimeline::new(out_rate), seen_cb: 0, published_us: f64::NEG_INFINITY, pending: false }
+        Self { rt, timeline: DeviceTimeline::new(out_rate), seen_cb: 0, published_us: f64::NEG_INFINITY, pending: false, ref_seen: None, ref_restarts: 0, ref_jump_us: 0.0 }
     }
 
     /// 반복마다, 메트로놈 단계 뒤. `now_us` = 벽시계(엔진 epoch µs) 읽기 — 카운터를 읽은 **뒤에** 부른다.
@@ -87,7 +92,8 @@ impl BackingStage {
                 let est = peer.and_then(|p| p.clock_estimate(at as u64, !self.rt.ended(), lock_wait, site));
                 ref_unsupported = est.is_none() && peer.is_some_and(|p| p.clock_unsupported(lock_wait, site));
                 settled = est.is_some_and(|e| e.samples >= MIN_REF_SAMPLES);
-                est.map(|e| RefClock { offset_us: e.offset_us, drift_ppm: e.drift_ppm, at_us: at.floor() })
+                self.note_restart(tag, est.as_ref(), at);
+                est.map(|e| RefClock { offset_us: e.offset_us, drift_ppm: e.drift_ppm, at_us: at.floor(), restarts: self.ref_restarts, jump_us: self.ref_jump_us })
             }
         };
         // 기준 시계 추정도 ±1000ppm에서 잘린다(`clock.rs`의 `MAX_DRIFT_PPM`)
@@ -96,6 +102,21 @@ impl BackingStage {
         self.rt.publish(&MapReport { tag, map, limited, ref_unsupported, settled });
         self.published_us = wall_us;
         self.pending = false;
+    }
+
+    /// 기준 시계 추정이 뜀으로 다시 시작했으면(`ClockEstimate::restarts`가 올랐다) 그 움직인 양 — 새 추정 − 바로 앞 추정을 지금까지 이은
+    /// 값 — 을 더해 둔다. 서보는 이것을 장치 공백과 같이 다룬다(4 ms 넘으면 다시 맞추고, 1~4 ms면 잠깐 빠른 한도 — 설계 2.5절 (9)).
+    /// 기준이 바뀌었거나 추정이 없던 뒤의 첫 추정은 견줄 앞 값이 없어 세지 않는다(피어 객체가 새것이면 횟수도 0부터다).
+    fn note_restart(&mut self, tag: u64, est: Option<&ClockEstimate>, at_us: f64) {
+        let prev = self.ref_seen.take().filter(|p| p.0 == tag);
+        let Some(e) = est else { return };
+        if let Some((_, p, p_at)) = prev.filter(|p| e.restarts > p.1.restarts) {
+            // 횟수가 둘 넘게 올랐어도 하나로 센다: 세대는 "이어지지 않는다"는 표시일 뿐이고 움직인 양은 아래에서 통째로 잰다
+            // (다시 시작 하나에 표본 8개 = 1초가 들어 이 틱 간격에는 두 번 생기지 않는다).
+            self.ref_restarts = self.ref_restarts.wrapping_add(1);
+            self.ref_jump_us += e.offset_us - (p.offset_us + p.drift_ppm * 1e-6 * (at_us - p_at));
+        }
+        self.ref_seen = Some((tag, *e, at_us));
     }
 }
 
@@ -201,6 +222,35 @@ impl BackingSyncProbe {
 mod tests {
     use super::*;
     use crate::engine::backing::sync::RefPlan;
+
+    /// P2-38-CS 서보 후속: 기준 시계 추정이 뜀으로 다시 시작하면 그 움직인 양(앞 추정을 지금까지 이은 값과의 차)을 사상의 세대·움직임에
+    /// 싣는다. 기준이 바뀌었거나, 추정이 없던 뒤거나, 피어 객체가 새것이라 횟수가 줄어든 때는 세지 않는다.
+    #[test]
+    fn a_clock_restart_is_reported_as_a_map_jump() {
+        let (rt, _cell) = BackingSyncRt::new(std::sync::Arc::new(RefPlan::default()));
+        let mut st = BackingStage::new(rt, 48_000);
+        let est = |offset_us: f64, drift_ppm: f64, restarts: u32| ClockEstimate { offset_us, rtt_us: 16_000.0, drift_ppm, extrapolation_us: 0.0, samples: 100, restarts };
+        let seen = |st: &BackingStage| (st.ref_restarts, st.ref_jump_us);
+        st.note_restart(1, Some(&est(5e6, 200.0, 0)), 10e6);
+        st.note_restart(1, Some(&est(5e6 + 300.0, 200.0, 0)), 10.005e6);
+        assert_eq!(seen(&st), (0, 0.0), "다시 시작이 아닌 움직임(추정의 잡음)은 세지 않는다");
+        // 5 ms 뒤 다시 시작: 앞 추정은 200ppm × 5 ms = 1 µs 나아가 있다
+        st.note_restart(1, Some(&est(5e6 + 300.0 + 1.0 - 10_000.0, 0.0, 1)), 10.010e6);
+        assert_eq!(st.ref_restarts, 1);
+        assert!((st.ref_jump_us + 10_000.0).abs() < 1e-6, "{}", st.ref_jump_us);
+        st.note_restart(1, Some(&est(5e6 - 9_000.0, 0.0, 1)), 10.015e6);
+        assert_eq!(st.ref_restarts, 1);
+        // 기준이 바뀜 · 추정이 없던 뒤 · 새 피어 객체(횟수 0부터)
+        st.note_restart(2, Some(&est(9e6, 0.0, 2)), 10.020e6);
+        st.note_restart(2, None, 10.025e6);
+        st.note_restart(2, Some(&est(7e6, 0.0, 3)), 10.030e6);
+        st.note_restart(2, Some(&est(3e6, 0.0, 0)), 10.035e6);
+        assert_eq!(st.ref_restarts, 1);
+        // 합은 이어진다(서보는 앞뒤의 차를 본다)
+        st.note_restart(2, Some(&est(3e6 + 6_000.0, 0.0, 1)), 10.040e6);
+        assert_eq!(st.ref_restarts, 2);
+        assert!((st.ref_jump_us + 4_000.0).abs() < 1e-6, "{}", st.ref_jump_us);
+    }
 
     /// 읽는 순서: 벽시계는 카운터를 **읽은 뒤** 읽는다(#301 리뷰 L3). 벽시계를 읽는 사이 콜백이 하나 더 끝나도 관측은 그 전에 읽은
     /// 재생 프레임의 것이다 — 순서를 뒤집으면 새 프레임 수에 이른 시각이 붙어 사상의 기준 프레임이 달라진다.
