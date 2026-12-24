@@ -231,7 +231,7 @@ fn doc_fields(doc: &str, name: &str) -> Option<Vec<String>> {
 }
 
 /// 계약 타입 (Rust 구조체, TS interface) 짝. `MarkerTrack`은 TS에서 인라인 타입이라 따로 본다.
-const CONTRACT_PAIRS: [(&str, &str); 42] = [
+const CONTRACT_PAIRS: [(&str, &str); 43] = [
     ("EngineStats", "EngineStats"),
     ("LossShapeStats", "LossShapeStats"),
     ("ResamplerStats", "ResamplerStats"),
@@ -252,6 +252,7 @@ const CONTRACT_PAIRS: [(&str, &str); 42] = [
     ("Candidate", "Candidate"),
     ("LocalDescriptor", "LocalDescriptor"),
     ("RelayArgs", "RelayConfig"),
+    ("PeerPa", "PeerPa"),
     ("LoopbackRun", "LoopbackRun"),
     ("LoopbackReport", "LoopbackReport"),
     ("EchoReport", "EchoReport"),
@@ -495,7 +496,7 @@ fn doc_kinds(doc: &str, name: &str) -> Option<Vec<(String, Kind)>> {
 /// - 문서 `interface` 발췌: `| null`과 `?` 모두 TS와 같아야 한다.
 #[test]
 fn contract_field_nullability_matches() {
-    const INPUTS: [&str; 7] = ["EngineConfig", "ThreadPolicyConfig", "RecordOptions", "MetronomeConfig", "RelayArgs", "BackingStemInfo", "BackingTransport"];
+    const INPUTS: [&str; 8] = ["EngineConfig", "ThreadPolicyConfig", "RecordOptions", "MetronomeConfig", "RelayArgs", "PeerPa", "BackingStemInfo", "BackingTransport"];
     let srcs = rust_sources();
     let ts = read("client/src/native/engineTypes.ts");
     let doc = read("docs/overhaul/native-engine-design.md");

@@ -275,12 +275,16 @@ impl Engine {
 
     /// 피어 추가(같은 peerId면 교체). 미디어 상태(지터 버퍼 할당)는 여기, 커맨드 스레드에서 만든다(설계 1.4절).
     pub fn add_peer(&self, peer_id: String, desc: &LocalDescriptor) -> Result<(), String> {
-        self.add_peer_with_entry(peer_id, desc, None)
+        self.add_peer_with_pa(peer_id, desc, None, None)
     }
 
     /// `add_peer` + 입장 → 이 호출까지(ms, 클라이언트가 아는 값 — 설계 4절 `engine_add_peer`의 `entryLeadMs`). 진단 타임라인에만
     /// 남아 결과표가 GOAL 3-3 "입장 후 첫 소리"를 `entryLeadMs + firstAudioMs`로 가른다. 엔진 동작에는 쓰지 않는다.
-    pub fn add_peer_with_entry(&self, peer_id: String, desc: &LocalDescriptor, entry_lead_ms: Option<f32>) -> Result<(), String> {
+    ///
+    /// `pa`: 이 피어의 관객 PA 처음 값 `(gain, muted, pan)`(P2-30). 방송 담당 앱은 피어를 붙일 때 그 연주자의 PA 값을
+    /// 같이 넘긴다 — 피어가 워커에 보이기 전에 적용되므로 PA에서 음소거한 연주자가 기본값(0 dB)으로 관객에게 새는 순간이 없다
+    /// (붙인 뒤 `set_pa_gain`으로 넣으면 그 사이가 빈다). 없으면(None) 같은 id의 옛 항목 값을 잇고, 그것도 없으면 기본값.
+    pub fn add_peer_with_pa(&self, peer_id: String, desc: &LocalDescriptor, entry_lead_ms: Option<f32>, pa: Option<(f32, bool, f32)>) -> Result<(), String> {
         let net = self.started_net()?;
         self.peers.port.reclaim();
         let key = PeerKey::from_raw(self.peers.next_key.fetch_add(1, Ordering::Relaxed));
@@ -301,6 +305,10 @@ impl Engine {
         let mut reg = self.peers.list.lock();
         if let Some(old) = reg.iter().find(|m| m.peer_id == peer_id) {
             media.inherit_mix(old);
+        }
+        // 넘겨받은 PA 처음 값이 이어받은 값보다 앞선다(앱이 지금 아는 값). 이것도 net에 넣기 전이다.
+        if let Some((gain, muted, pan)) = pa {
+            media.mix.set_pa(gain, muted, pan);
         }
         // 명령 두 칸(추가 + 교체면 옛 것 제거)을 net에 넣기 전에 확보한다: 넣은 뒤 실패해 되돌릴 일이 없게(설계 4절).
         // 확보 못 하면 워커가 멈춘 것이다(용량 16, 워커가 반복마다 비운다). 기다리는 동안(최대 100ms) 명령 락은 놓지만
@@ -354,6 +362,24 @@ impl Engine {
         m.mix.muted.store(muted, Ordering::Relaxed);
         m.mix.pan.store(band_dsp::mixer::clamp_pan(pan.unwrap_or(0.0)));
         Ok(())
+    }
+
+    /// 관객 PA(관람 방송 전용 믹스, P2-30)에서 피어 하나의 음량·음소거·좌우(설계 4절 `engine_set_pa_gain`). 개인 믹서
+    /// (`set_peer_gain`)와 따로 둔 값이라 내 귀(장치 출력)와 녹음 믹스 트랙은 바뀌지 않는다. 내 입력의 PA 값은 엔진과 무관하게
+    /// `MixControls`에 있다(`EngineManager::set_pa_gain`).
+    pub fn set_pa_gain(&self, peer_id: &str, gain: f32, muted: bool, pan: Option<f32>) -> Result<(), String> {
+        self.started_net()?;
+        let reg = self.peers.list.lock();
+        let m = reg.iter().find(|m| m.peer_id == peer_id).ok_or_else(unknown_peer)?;
+        m.mix.set_pa(gain, muted, pan.unwrap_or(0.0));
+        Ok(())
+    }
+
+    /// 지금 붙어 있는 모든 피어의 관객 PA 값을 기본값(0 dB·가운데·음소거 해제)으로(설계 4절 `engine_reset_pa`의 피어 몫).
+    pub fn reset_peer_pa(&self) {
+        for m in self.peers.list.lock().iter() {
+            m.mix.set_pa(1.0, false, 0.0);
+        }
     }
 
     /// 지터 버퍼 '저지연(0) ↔ 안정(1)' 프로필을 실행 중에 바꾼다(모든 피어 + 이후 추가될 피어, P1-5).

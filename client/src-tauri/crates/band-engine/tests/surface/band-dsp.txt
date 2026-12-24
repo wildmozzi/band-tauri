@@ -302,11 +302,18 @@ mixer.rs	field	master_gain
 mixer.rs	field	monitor_enabled
 mixer.rs	field	monitor_gain
 mixer.rs	field	muted
+mixer.rs	field	pa_master
+mixer.rs	field	pa_monitor
 mixer.rs	field	pan
 mixer.rs	fn	clamp_gain
 mixer.rs	fn	clamp_pan
 mixer.rs	fn	soft_clip
 mixer.rs	method	lr_gains
+mixer.rs	method	pa_local_lr_gains
+mixer.rs	method	pa_lr_gains
+mixer.rs	method	reset_pa
+mixer.rs	method	set_pa
+mixer.rs	method	set_pa_local
 mixer.rs	struct	MixControls
 mixer.rs	struct	PeerMixCtl
 packet.rs	const	FLAG_OPUS
@@ -420,6 +427,7 @@ stats.rs	field	out_cb_end
 stats.rs	field	out_cb_frames
 stats.rs	field	out_played_frames
 stats.rs	field	output_level
+stats.rs	field	pa_level
 stats.rs	field	rt_timing
 stats.rs	field	stream_errors
 stats.rs	field	stream_failed

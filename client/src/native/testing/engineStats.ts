@@ -120,6 +120,8 @@ export function engineStatsFixture(over: Partial<EngineStats> = {}): EngineStats
     deviceBuffer: 128,
     inputLevel: 0,
     outputLevel: 0,
+    paLevel: 0,
+    paMonitor: false,
     xruns: 0,
     estLatencyMs: 0,
     txFrameMs: 2.5,

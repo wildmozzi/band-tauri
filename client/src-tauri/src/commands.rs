@@ -80,6 +80,13 @@ impl EngineState {
         stopped
     }
 
+    /// 웹뷰 페이지를 새로 읽기 시작했다: 관객 PA 값과 "관객 소리 듣기"를 기본값으로 돌린다(P2-30). 엔진 재시작 사이에 남는 설정인데
+    /// 새 페이지는 그 값을 모른다 — 듣는 중이 켜진 채 남으면 화면은 꺼짐인데 개인 믹스·메트로놈이 안 들린다. 원자값만 쓰므로(락 없음)
+    /// 메인 스레드에서 바로 부른다: 새 페이지가 값을 넣기 전에 끝난다. 피어별 PA 값은 `stop_orphaned`가 정지하는 엔진과 함께 사라진다.
+    pub fn reset_pa_on_reload(&self) {
+        self.0.controls().reset_pa();
+    }
+
     /// 지금 세대(`stop_orphaned`에 넘긴다). 슬롯 락만 잠깐 잡는다 — 메인 스레드에서 불러도 된다.
     pub fn reload_generation(&self) -> u64 {
         self.0.start_generation()
@@ -193,16 +200,29 @@ pub async fn engine_test_stop(state: State<'_, EngineState>) -> Ipc<()> {
 }
 
 /// 피어 추가(설계 4절). `entry_lead_ms`(선택): 내 입장(연주 시작) → 이 호출까지(ms) — 내가 시작할 때 이미 있던 연주자에만 온다(그 밖은 None). 진단
-/// 타임라인에만 남는다(GOAL 3-3 판정 근거). 옛 클라이언트는 보내지 않는다.
+/// 타임라인에만 남는다(GOAL 3-3 판정 근거). 옛 클라이언트는 보내지 않는다. `pa`(선택): 이 피어의 관객 PA 처음 값(P2-30) — 방송 담당이
+/// 피어를 붙일 때 같이 넘겨, 붙은 직후 기본값(0 dB)으로 관객에게 나가는 순간을 없앤다.
 #[tauri::command]
 pub async fn engine_add_peer(
     state: State<'_, EngineState>,
     peer_id: String,
     descriptor: LocalDescriptor,
     entry_lead_ms: Option<f32>,
+    pa: Option<PeerPa>,
 ) -> Ipc<()> {
     let m = state.0.clone();
-    blocking(move || m.with_engine(|e| e.add_peer_with_entry(peer_id, &descriptor, entry_lead_ms))).await
+    let pa = pa.map(|p| (p.gain, p.muted, p.pan.unwrap_or(0.0)));
+    blocking(move || m.with_engine(|e| e.add_peer_with_pa(peer_id, &descriptor, entry_lead_ms, pa))).await
+}
+
+/// `engine_add_peer`의 `pa`: 이 피어의 관객 PA 처음 값(P2-30, 설계 4절). `engine_set_pa_gain`과 같은 뜻·범위.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerPa {
+    pub gain: f32,
+    pub muted: bool,
+    #[serde(default)]
+    pub pan: Option<f32>,
 }
 
 /// 릴레이 설정(설계 4절). 서버의 `relay-token { token, addr }`을 받을 때마다(최초·갱신) 부른다. `null`이면 해제.
@@ -250,6 +270,45 @@ pub async fn engine_set_peer_gain(
 ) -> Ipc<()> {
     let m = state.0.clone();
     blocking(move || m.with_engine(|e| e.set_peer_gain(&peer_id, gain, muted, pan))).await
+}
+
+/// 관객 PA(관람 방송 전용 믹스, P2-30)에서 연주자 한 명의 음량·음소거·좌우(설계 4절). `peer_id`가 null이면 내 입력
+/// (엔진이 꺼져 있어도 된다). 개인 믹서(`engine_set_peer_gain`)와 따로 둔 값이다.
+#[tauri::command]
+pub async fn engine_set_pa_gain(
+    state: State<'_, EngineState>,
+    peer_id: Option<String>,
+    gain: f32,
+    muted: bool,
+    pan: Option<f32>,
+) -> Ipc<()> {
+    let m = state.0.clone();
+    blocking(move || m.set_pa_gain(peer_id.as_deref(), gain, muted, pan)).await
+}
+
+/// 관객 PA 전체 음량(0..4, 기본 1, 엔진 재시작 간 유지).
+#[tauri::command]
+pub async fn engine_set_pa_master(state: State<'_, EngineState>, gain: f32) -> Ipc<()> {
+    state.0.set_pa_master(gain);
+    Ok(())
+}
+
+/// "관객 소리 듣기": 켜면 내 장치 출력이 관객 PA 믹스가 된다(개인 믹스·클릭·음원 제외, 짧은 크로스페이드).
+#[tauri::command]
+pub async fn engine_set_pa_monitor(state: State<'_, EngineState>, enabled: bool) -> Ipc<()> {
+    state.0.set_pa_monitor(enabled);
+    Ok(())
+}
+
+/// 관객 PA 값을 모두 기본값으로 하고 "관객 소리 듣기"를 끈다(연주 중단·방송 담당에서 내려올 때). 엔진이 꺼져 있어도 된다.
+#[tauri::command]
+pub async fn engine_reset_pa(state: State<'_, EngineState>) -> Ipc<()> {
+    let m = state.0.clone();
+    blocking(move || {
+        m.reset_pa();
+        Ok(())
+    })
+    .await
 }
 
 /// 피어와의 안전 번호(5자리×4). 두 연주자가 같은 숫자를 보면 시그널링 서버가 키를 바꿔치기하지 않은 것이다.
@@ -708,6 +767,17 @@ mod tests {
         let state = EngineState(Arc::new(EngineManager::new(Arc::new(FakeBackend::new(48_000, src)), NetOptions::default())));
         let m = state.manager();
         assert!(!state.stop_orphaned(state.reload_generation()), "엔진이 없으면 아무것도 하지 않는다");
+        // 관객 PA(P2-30): 앞 페이지가 남긴 듣는 중·PA 값은 다시 읽을 때 기본값으로(엔진이 없어도). 개인 믹서는 그대로.
+        m.set_pa_monitor(true);
+        m.set_pa_master(2.0);
+        m.set_pa_gain(None, 0.5, true, None).unwrap();
+        m.set_master_gain(0.5);
+        assert!(m.stats().pa_monitor);
+        state.reset_pa_on_reload();
+        let c = m.controls();
+        assert!(!m.stats().pa_monitor && c.pa_master.load() == 1.0 && c.pa_local_lr_gains() == (1.0, 1.0), "PA 설정이 남았다");
+        assert_eq!(c.master_gain.load(), 0.5);
+        m.set_master_gain(1.0);
         m.set_monitor(false, 1.0);
         m.start_monitor_only(EngineConfig { buffer_size: 128, ..Default::default() }).unwrap();
         assert!(m.controls().monitor_enabled.load(Ordering::Relaxed), "테스트 모드는 모니터를 켠다");

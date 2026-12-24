@@ -96,11 +96,12 @@ impl LocalPath {
         (self.prod.occupied_len() / 2 + self.local_rs.available()) as u64
     }
 
-    /// 로컬(모니터 + 탭) 소스 공급. 모니터 게인을 로컬 슬롯에 쓰고(반복마다, 맨 앞), 소스 링을 목표 수위까지 채운다.
+    /// 로컬(모니터 + 탭) 소스 공급. 모니터 게인과 내 입력의 관객 PA 게인을 로컬 슬롯에 쓰고(반복마다, 맨 앞), 소스 링을 목표 수위까지 채운다.
     /// `sh` = 로컬 소스 슬롯(`bank.slots[LOCAL_SOURCE]`) — 뱅크 전체가 아니라 그 하나만 받는다(피어 슬롯을 모른다).
     pub(super) fn service(&mut self, info: &StreamInfo, counters: &AudioCounters, controls: &MixControls, sh: &SourceShared, stats: &WorkerStats, epoch: Instant) {
         let mon = if controls.monitor_enabled.load(Ordering::Relaxed) { controls.monitor_gain.load() } else { 0.0 };
-        sh.set_gains((mon, mon), (1.0, 1.0));
+        // 녹음 믹스 트랙에는 모니터 설정과 무관하게 1, 관객 PA(믹스 탭)에는 내 입력의 PA 값(P2-30).
+        sh.set_gains((mon, mon), (1.0, 1.0), controls.pa_local_lr_gains());
         let chunk_dev = chunk_dev(info);
         // 여유 판단과 목표 수위는 같은 출력 버스트 값을 쓴다(한 번 읽음). 아래 상한(`max_chunks`)은 전처럼 따로 읽는다.
         let out_burst = out_burst_dev(info, counters);

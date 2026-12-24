@@ -40,6 +40,8 @@ impl AtomicF32 {
 pub struct AudioCounters {
     pub input_level: AtomicF32,
     pub output_level: AtomicF32,
+    /// 관객 PA 버스(soft clip 뒤 — 믹스 탭 링에 넣는 값) 콜백 1회분 RMS(0..1, P2-30).
+    pub pa_level: AtomicF32,
     /// 출력 언더런 + 입력 오버런 횟수.
     pub xruns: AtomicU64,
     /// 마지막 입력 콜백 프레임 수(장치 버퍼 크기 추정).

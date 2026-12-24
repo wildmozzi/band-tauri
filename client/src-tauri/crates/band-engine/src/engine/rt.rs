@@ -261,6 +261,10 @@ pub use band_dsp::config::LOCAL_SOURCE;
 pub(crate) const SOURCE_RING_CAPACITY: usize = MAX_RATE / 10 * 2;
 /// 믹스 탭 링 용량(장치 레이트 스테레오 샘플): 상한 레이트에서 0.5초.
 pub(crate) const TAP_RING_CAPACITY: usize = MAX_RATE / 2 * 2;
+/// "관객 소리 듣기" 전환 크로스페이드 길이(장치 프레임). 48kHz에서 약 5.3ms — 장치 레이트와 무관하게 프레임 수 고정이다
+/// (콜백은 레이트를 모른다. 192kHz에서도 1.3ms라 뚝 끊기는 소리는 나지 않는다).
+pub(crate) const PA_FADE_FRAMES: usize = 256;
+const PA_FADE_STEP: f32 = 1.0 / PA_FADE_FRAMES as f32;
 
 /// 슬롯 상태: 비어 있음(콜백이 읽지 않음).
 pub const SLOT_FREE: u8 = 0;
@@ -276,9 +280,12 @@ pub struct SourceShared {
     /// 출력 버스 게인(L, R). 로컬은 모니터 게인, 피어는 gain·pan·mute.
     pub(crate) bus_l: AtomicF32,
     pub(crate) bus_r: AtomicF32,
-    /// 믹스 탭 게인(L, R). 로컬은 1(모니터 설정 무관), 피어는 버스와 같음.
-    pub(crate) tap_l: AtomicF32,
-    pub(crate) tap_r: AtomicF32,
+    /// 녹음 믹스 트랙 게인(L, R) = 개인 믹스. 로컬은 1(모니터 설정 무관), 피어는 버스와 같음. 믹스 트랙을 녹음하는 동안만 읽는다.
+    pub(crate) mix_l: AtomicF32,
+    pub(crate) mix_r: AtomicF32,
+    /// 관객 PA 게인(L, R, P2-30): 믹스 탭(관람 방송)과 "관객 소리 듣기"에 쓰는 버스. 개인 믹서와 따로 둔 값이다.
+    pub(crate) pa_l: AtomicF32,
+    pub(crate) pa_r: AtomicF32,
     /// true일 때만 링 부족을 언더런(xrun)으로 센다. 워커가 재생 중인 소스에만 켠다.
     pub playing: AtomicBool,
     /// 재생 중 링이 모자라 0으로 채운 누적 장치 프레임. 워커는 같은 양을 스트림에서 건너뛰어
@@ -291,11 +298,14 @@ pub struct SourceShared {
 }
 
 impl SourceShared {
-    pub fn set_gains(&self, bus: (f32, f32), tap: (f32, f32)) {
+    /// `bus` = 장치 출력(개인 믹서), `mix` = 녹음 믹스 트랙(개인 믹스), `pa` = 관객 PA(믹스 탭·듣는 중).
+    pub fn set_gains(&self, bus: (f32, f32), mix: (f32, f32), pa: (f32, f32)) {
         self.bus_l.store(bus.0);
         self.bus_r.store(bus.1);
-        self.tap_l.store(tap.0);
-        self.tap_r.store(tap.1);
+        self.mix_l.store(mix.0);
+        self.mix_r.store(mix.1);
+        self.pa_l.store(pa.0);
+        self.pa_r.store(pa.1);
     }
 }
 
@@ -331,8 +341,14 @@ pub struct OutputRt {
     tap: HeapProd<TapSample>,
     counters: Arc<AudioCounters>,
     scratch: Box<[f32]>,
+    /// 개인 믹스(장치 출력) 버스.
     bus: Box<[f32]>,
-    tap_bus: Box<[f32]>,
+    /// 관객 PA 버스(P2-30): PA 게인으로 섞고 PA 전체 음량·soft clip 뒤 믹스 탭 링으로 간다. "듣는 중"이면 장치 출력으로도 간다.
+    pa_bus: Box<[f32]>,
+    /// 녹음 믹스 트랙 버스(개인 믹스 + 내 입력 1, soft clip). 믹스 트랙을 녹음하는 동안만 섞는다.
+    mix_bus: Box<[f32]>,
+    /// "관객 소리 듣기" 크로스페이드 위치: 0 = 개인 믹스, 1 = PA 버스. 샘플마다 `PA_FADE_STEP`씩 목표로 간다.
+    pa_fade: f32,
     level_acc: [f32; MAX_SOURCES],
     measure: Option<MeasureOut>,
     /// 공유 메트로놈 클릭(P2-3). 장치 출력에만 섞고 믹스 탭에는 넣지 않는다.
@@ -369,7 +385,9 @@ pub fn output_path(counters: Arc<AudioCounters>, controls: Arc<MixControls>) -> 
         counters,
         scratch: vec![0.0f32; RT_CHUNK_FRAMES * 2].into_boxed_slice(),
         bus: vec![0.0f32; RT_CHUNK_FRAMES * 2].into_boxed_slice(),
-        tap_bus: vec![0.0f32; RT_CHUNK_FRAMES * 2].into_boxed_slice(),
+        pa_bus: vec![0.0f32; RT_CHUNK_FRAMES * 2].into_boxed_slice(),
+        mix_bus: vec![0.0f32; RT_CHUNK_FRAMES * 2].into_boxed_slice(),
+        pa_fade: 0.0,
         level_acc: [0.0; MAX_SOURCES],
         measure: None,
         click: None,
@@ -515,10 +533,10 @@ impl InputRt {
 }
 
 impl OutputRt {
-    /// RT: 소스 하나를 `n`프레임 꺼내 버스/탭에 더한다. 링이 모자라면 꼬리를 페이드아웃하고 0으로 채운다.
-    /// 반환: 재생 중인 소스가 모자랐는지.
+    /// RT: 소스 하나를 `n`프레임 꺼내 개인 버스와 관객 PA 버스에 더한다(`rec_mix`면 녹음 믹스 버스에도). 링이 모자라면 꼬리를
+    /// 페이드아웃하고 0으로 채운다. 반환: 재생 중인 소스가 모자랐는지.
     #[inline]
-    fn mix_source(&mut self, s: usize, n: usize) -> bool {
+    fn mix_source(&mut self, s: usize, n: usize, rec_mix: bool) -> bool {
         let want = n * 2;
         let Some(sh) = self.bank.slots.get(s) else {
             return false;
@@ -566,20 +584,28 @@ impl OutputRt {
         if let Some(r) = self.rec.as_mut().and_then(|p| p.active()) {
             r.source(s, sh.occupant.load(Ordering::Relaxed), scratch, short_frames);
         }
-        let (bl, br, tl, tr) = (sh.bus_l.load(), sh.bus_r.load(), sh.tap_l.load(), sh.tap_r.load());
+        let (bl, br, pl, pr) = (sh.bus_l.load(), sh.bus_r.load(), sh.pa_l.load(), sh.pa_r.load());
         let mut sq = 0.0f32;
-        for ((x, b), t) in scratch
+        for ((x, b), p) in scratch
             .as_chunks::<2>()
             .0
             .iter()
             .zip(self.bus.as_chunks_mut::<2>().0.iter_mut())
-            .zip(self.tap_bus.as_chunks_mut::<2>().0.iter_mut())
+            .zip(self.pa_bus.as_chunks_mut::<2>().0.iter_mut())
         {
             sq += x[0] * x[0] + x[1] * x[1];
             b[0] += x[0] * bl;
             b[1] += x[1] * br;
-            t[0] += x[0] * tl;
-            t[1] += x[1] * tr;
+            p[0] += x[0] * pl;
+            p[1] += x[1] * pr;
+        }
+        // 녹음 믹스 트랙(개인 믹스): 믹스 트랙을 녹음하는 동안만 치른다(P2-30). 평소 샘플당 연산은 버스 둘 그대로다.
+        if rec_mix {
+            let (ml, mr) = (sh.mix_l.load(), sh.mix_r.load());
+            for (x, m) in scratch.as_chunks::<2>().0.iter().zip(self.mix_bus.as_chunks_mut::<2>().0.iter_mut()) {
+                m[0] += x[0] * ml;
+                m[1] += x[1] * mr;
+            }
         }
         if let Some(a) = self.level_acc.get_mut(s) {
             *a += sq;
@@ -614,6 +640,12 @@ impl OutputRt {
         if let Some(p) = self.rec.as_mut() {
             p.poll();
         }
+        // 믹스 트랙을 녹음하는 중인가(콜백 동안 바뀌지 않는다 — 녹음 끝점은 `poll`에서만 바뀐다).
+        let rec_mix = self.rec.as_mut().and_then(|p| p.active()).is_some_and(|r| r.wants_mix());
+        // 관객 PA(P2-30): 전체 음량과 "듣는 중"(크로스페이드 목표 — 0 = 개인 믹스, 1 = PA 버스).
+        let pa_master = self.controls.pa_master.load();
+        let pa_target = if self.controls.pa_monitor.load(Ordering::Relaxed) { 1.0f32 } else { 0.0 };
+        let mut pa_sq = 0.0f32;
         let backing_gain = if self.controls.backing_muted.load(Ordering::Relaxed) { 0.0 } else { self.controls.backing_gain.load() };
         self.level_acc = [0.0; MAX_SOURCES];
         let mut sum_sq = 0.0f32;
@@ -625,14 +657,32 @@ impl OutputRt {
             if let Some(b) = self.bus.get_mut(..want) {
                 b.fill(0.0);
             }
-            if let Some(t) = self.tap_bus.get_mut(..want) {
-                t.fill(0.0);
+            if let Some(p) = self.pa_bus.get_mut(..want) {
+                p.fill(0.0);
+            }
+            if rec_mix {
+                if let Some(m) = self.mix_bus.get_mut(..want) {
+                    m.fill(0.0);
+                }
             }
             if let Some(r) = self.rec.as_mut().and_then(|p| p.active()) {
                 r.begin(before + done as u64, n);
             }
             for s in 0..MAX_SOURCES {
-                underrun |= self.mix_source(s, n);
+                underrun |= self.mix_source(s, n, rec_mix);
+            }
+            // 관객 PA 버스 마무리: 전체 음량 → soft clip. 이 값이 믹스 탭(관람 방송)으로 가고, "듣는 중"이면 아래에서 장치로도 간다.
+            // 믹스 탭: 구독자가 없으면 링이 가득 차 그냥 버려진다. 프레임 단위로만 기록.
+            if let Some(p) = self.pa_bus.get_mut(..want) {
+                for x in p.iter_mut() {
+                    *x = soft_clip(*x * pa_master);
+                    pa_sq += *x * *x;
+                }
+                let room = self.tap.vacant_len() & !1;
+                let k = want.min(room);
+                if let Some(p) = p.get(..k) {
+                    self.tap.push_slice(p);
+                }
             }
             // 음원(P2-38): 이 청크의 장치 프레임에 맞는 블록을 꺼낸다. 측정 자극이 출력을 대신하는 동안은 소비만 한다.
             let mut has_backing = false;
@@ -651,6 +701,8 @@ impl OutputRt {
                         sum_sq += v * v * 2.0;
                     }
                 }
+                // 자극만 나가는 동안에는 섞을 것이 없다: "듣는 중" 전환은 그 자리에서 끝낸다.
+                self.pa_fade = pa_target;
             }
             for i in 0..n {
                 if override_out {
@@ -670,8 +722,26 @@ impl OutputRt {
                     (true, Some(&bl), Some(&br)) => (bl * backing_gain, br * backing_gain),
                     _ => (0.0, 0.0),
                 };
-                let l = soft_clip((l + bl + click) * master);
-                let r = soft_clip((r + br + click) * master);
+                let (mut l, mut r) = (l + bl + click, r + br + click);
+                // "관객 소리 듣기"(P2-30): 장치 출력 = PA 버스(soft clip 뒤). 개인 버스·음원·클릭은 그동안 나가지 않지만 위에서
+                // 위치는 그대로 진행했다(끄면 제자리에서 이어진다). 전환은 `PA_FADE_FRAMES` 선형 크로스페이드. 꺼져 있고 전환도
+                // 끝났으면(평소) 이 분기를 타지 않아 장치 출력이 전과 비트 단위로 같다.
+                if self.pa_fade > 0.0 || pa_target > 0.0 {
+                    let a = if self.pa_fade < pa_target { (self.pa_fade + PA_FADE_STEP).min(pa_target) } else { (self.pa_fade - PA_FADE_STEP).max(pa_target) };
+                    self.pa_fade = a;
+                    let (pl, pr) = match (self.pa_bus.get(i * 2), self.pa_bus.get(i * 2 + 1)) {
+                        (Some(&pl), Some(&pr)) => (pl, pr),
+                        _ => (0.0, 0.0),
+                    };
+                    if a >= 1.0 {
+                        (l, r) = (pl, pr);
+                    } else {
+                        l = l * (1.0 - a) + pl * a;
+                        r = r * (1.0 - a) + pr * a;
+                    }
+                }
+                let l = soft_clip(l * master);
+                let r = soft_clip(r * master);
                 sum_sq += l * l + r * r;
                 let base = (done + i) * device_channels;
                 let Some(frame) = data.get_mut(base..base + device_channels) else {
@@ -689,20 +759,17 @@ impl OutputRt {
                     [] => {}
                 }
             }
-            // 믹스 탭(관람자 브릿지): 구독자가 없으면 링이 가득 차 그냥 버려진다. 프레임 단위로만 기록.
-            if let Some(t) = self.tap_bus.get_mut(..want) {
-                for x in t.iter_mut() {
+            // 녹음 믹스 트랙 = 개인 믹스(soft clip — 관객 PA 전에 믹스 트랙이 받던 탭 버스와 샘플 단위로 같다, P2-30).
+            let mix_len = if rec_mix { want } else { 0 };
+            if let Some(m) = self.mix_bus.get_mut(..mix_len) {
+                for x in m.iter_mut() {
                     *x = soft_clip(*x);
                 }
-                let room = self.tap.vacant_len() & !1;
-                let k = want.min(room);
-                if let Some(t) = t.get(..k) {
-                    self.tap.push_slice(t);
-                }
             }
-            // 녹음 청크 머리는 탭 버스와 상관없이 늘 닫는다(PR #47 L1: 안 닫으면 머리 없는 샘플이 링에 남아 이후 블록이 모두 밀림).
+            // 녹음 청크 머리는 믹스 버스와 상관없이 늘 닫는다(PR #47 L1: 안 닫으면 머리 없는 샘플이 링에 남아 이후 블록이 모두 밀림).
+            // 믹스 트랙을 쓰지 않는 녹음이면 빈 믹스로 닫는다.
             if let Some(r) = self.rec.as_mut().and_then(|p| p.active()) {
-                r.finish(self.tap_bus.get(..want).unwrap_or(&[]));
+                r.finish(self.mix_bus.get(..mix_len).unwrap_or(&[]));
             }
             done += n;
         }
@@ -718,6 +785,7 @@ impl OutputRt {
         }
         self.counters.out_played_frames.fetch_add(frames as u64, Ordering::Relaxed);
         self.counters.output_level.store(rms_of(sum_sq, frames * 2));
+        self.counters.pa_level.store(rms_of(pa_sq, frames * 2));
         self.counters.out_cb_end.fetch_add(1, Ordering::SeqCst);
         self.counters.rt_timing.record_out(t0.elapsed());
     }
@@ -792,7 +860,7 @@ mod tests {
 
     fn activate(feed: &OutputFeed, s: usize, playing: bool) {
         let sh = &feed.bank.slots[s];
-        sh.set_gains((1.0, 1.0), (1.0, 1.0));
+        sh.set_gains((1.0, 1.0), (1.0, 1.0), (1.0, 1.0));
         sh.playing.store(playing, Ordering::Relaxed);
         sh.state.store(SLOT_ACTIVE, Ordering::Release);
     }
@@ -850,9 +918,9 @@ mod tests {
         let (mut rt, mut feed, _, controls) = out_rt();
         activate(&feed, LOCAL_SOURCE, true);
         activate(&feed, 3, true);
-        // 로컬: 모니터 꺼짐(버스 0), 탭 1. 피어: 버스/탭 (0.5, 0.25)
-        feed.bank.slots[LOCAL_SOURCE].set_gains((0.0, 0.0), (1.0, 1.0));
-        feed.bank.slots[3].set_gains((0.5, 0.25), (0.5, 0.25));
+        // 로컬: 모니터 꺼짐(버스 0), 탭(관객 PA) 1. 피어: 버스 (0.5, 0.25), 탭(관객 PA)도 (0.5, 0.25)
+        feed.bank.slots[LOCAL_SOURCE].set_gains((0.0, 0.0), (1.0, 1.0), (1.0, 1.0));
+        feed.bank.slots[3].set_gains((0.5, 0.25), (0.5, 0.25), (0.5, 0.25));
         controls.master_gain.store(2.0);
         feed.prods[LOCAL_SOURCE].push_slice(&[0.1f32; 8]);
         feed.prods[3].push_slice(&[0.4f32; 8]);
@@ -867,6 +935,248 @@ mod tests {
         // 탭 = 로컬 0.1 + 피어(0.2, 0.1), 마스터 무관
         assert!((tap[0] - 0.3).abs() < 1e-6 && (tap[1] - 0.2).abs() < 1e-6, "{tap:?}");
         assert!((feed.bank.slots[3].level.load() - 0.4).abs() < 1e-6);
+    }
+
+    // ── 관객 PA(P2-30): 개인 믹스 ↔ 방송 믹스 분리, 전체 음량, "관객 소리 듣기" ──
+
+    /// 한 번의 콜백에 넣을 믹스 설정. 기본값 = 개인 믹서도 PA도 손대지 않은 상태(모니터 꺼짐).
+    #[derive(Clone, Copy)]
+    struct Mix {
+        peer_bus: (f32, f32),
+        monitor: f32,
+        master: f32,
+        peer_pa: (f32, f32),
+        local_pa: (f32, f32),
+        pa_master: f32,
+    }
+
+    const PLAIN: Mix = Mix { peer_bus: (1.0, 1.0), monitor: 0.0, master: 1.0, peer_pa: (1.0, 1.0), local_pa: (1.0, 1.0), pa_master: 1.0 };
+    const PEER: usize = 3;
+
+    /// 내 입력(슬롯 0)과 피어(슬롯 3) 시험 신호. 둘을 더하면 soft clip 무릎(0.8)을 넘는 구간이 있다.
+    fn signals(frames: usize) -> (Vec<f32>, Vec<f32>) {
+        let local = (0..frames * 2).map(|i| 0.9 * ((i / 2) as f32 * 0.07 + (i % 2) as f32 * 0.5).sin()).collect();
+        let peer = (0..frames * 2).map(|i| 0.8 * ((i / 2) as f32 * 0.11 + 1.0 + (i % 2) as f32 * 0.3).sin()).collect();
+        (local, peer)
+    }
+
+    fn apply(feed: &OutputFeed, controls: &MixControls, m: &Mix) {
+        // 워커가 하는 일 그대로: 개인 믹서 값은 버스·녹음 믹스에, PA 값은 PA에
+        feed.bank.slots[LOCAL_SOURCE].set_gains((m.monitor, m.monitor), (1.0, 1.0), m.local_pa);
+        feed.bank.slots[PEER].set_gains(m.peer_bus, m.peer_bus, m.peer_pa);
+        controls.master_gain.store(m.master);
+        controls.pa_master.store(m.pa_master);
+    }
+
+    /// 콜백 한 번(`frames`프레임): 시험 신호를 넣고 (장치 출력, 탭 링 샘플)을 돌려준다.
+    fn pump(rt: &mut OutputRt, feed: &mut OutputFeed, frames: usize) -> (Vec<f32>, Vec<f32>) {
+        let (local, peer) = signals(frames);
+        feed.prods[LOCAL_SOURCE].push_slice(&local);
+        feed.prods[PEER].push_slice(&peer);
+        let mut dev = vec![0f32; frames * 2];
+        rt.process(&mut dev, 2);
+        let mut tap = vec![0f32; frames * 2];
+        assert_eq!(feed.tap.pop_slice(&mut tap), frames * 2);
+        (dev, tap)
+    }
+
+    /// 새 출력 경로에서 `m`으로 600프레임(청크 256을 넘김)을 돌린 (장치 출력, 탭, paLevel).
+    fn render(m: &Mix) -> (Vec<f32>, Vec<f32>, f32) {
+        let (mut rt, mut feed, counters, controls) = out_rt();
+        activate(&feed, LOCAL_SOURCE, true);
+        activate(&feed, PEER, true);
+        apply(&feed, &controls, m);
+        let (dev, tap) = pump(&mut rt, &mut feed, 600);
+        (dev, tap, counters.pa_level.load())
+    }
+
+    fn bits(v: &[f32]) -> Vec<u32> {
+        v.iter().map(|x| x.to_bits()).collect()
+    }
+
+    /// 완료 조건 "개인 볼륨·뮤트를 바꿔도 방송 믹스 불변": 피어 개인 게인·팬·뮤트, 모니터, 마스터를 바꿔도 탭 링 샘플이 비트 단위로
+    /// 같다. 반대로 PA 값(피어·내 입력·전체 음량)을 바꾸면 탭만 바뀌고 장치 출력은 비트 단위로 같다.
+    #[test]
+    fn personal_mix_and_pa_mix_do_not_touch_each_other() {
+        let (dev0, tap0, pa_level0) = render(&PLAIN);
+        // 기본값의 탭 = 관객 PA 전(탭 = 개인 믹스)의 기본 상태와 같은 식: 슬롯 순서대로 더하고 soft clip
+        let (local, peer) = signals(600);
+        let want: Vec<f32> = local.iter().zip(&peer).map(|(l, p)| soft_clip(0.0 + l * 1.0 + p * 1.0)).collect();
+        assert_eq!(bits(&tap0), bits(&want));
+        // 기본 상태의 장치 출력도 PA 전과 같은 식: (개인 버스 + 음원 0 + 클릭 0) × 마스터 → soft clip. 모니터가 꺼져 있어 피어뿐이다.
+        let want_dev: Vec<f32> = peer.iter().map(|p| soft_clip((0.0 + p * 1.0 + 0.0 + 0.0) * 1.0)).collect();
+        assert_eq!(bits(&dev0), bits(&want_dev), "듣는 중이 꺼져 있으면 장치 출력은 관객 PA 전과 비트 단위로 같다");
+        assert!(local.iter().zip(&peer).any(|(l, p)| (l + p).abs() > 0.9), "시험 신호가 soft clip 구간을 지나야 한다");
+        let rms = (want.iter().map(|x| x * x).sum::<f32>() / want.len() as f32).sqrt();
+        assert!((pa_level0 - rms).abs() < 1e-3, "paLevel {pa_level0} = soft clip 뒤 PA 버스 RMS {rms}");
+
+        let personal = [
+            Mix { peer_bus: (0.3, 0.9), ..PLAIN },
+            Mix { peer_bus: (0.0, 0.0), ..PLAIN }, // 음소거
+            Mix { peer_bus: (2f32.sqrt(), 0.0), ..PLAIN }, // 왼쪽 끝 팬
+            Mix { monitor: 1.0, ..PLAIN },
+            Mix { monitor: 2.5, peer_bus: (4.0, 4.0), ..PLAIN },
+            Mix { master: 0.25, ..PLAIN },
+            Mix { master: 0.0, ..PLAIN },
+        ];
+        for (i, m) in personal.iter().enumerate() {
+            let (dev, tap, pa_level) = render(m);
+            assert_eq!(bits(&tap), bits(&tap0), "개인 믹서 변경 {i}: 방송(탭)이 바뀌었다");
+            assert_eq!(pa_level.to_bits(), pa_level0.to_bits(), "개인 믹서 변경 {i}: paLevel이 바뀌었다");
+            assert_ne!(bits(&dev), bits(&dev0), "개인 믹서 변경 {i}: 장치 출력은 바뀌어야 한다(시험이 공회전)");
+        }
+        let pa = [
+            Mix { peer_pa: (0.5, 0.2), ..PLAIN },
+            Mix { peer_pa: (0.0, 0.0), ..PLAIN }, // PA 음소거
+            Mix { local_pa: (0.0, 0.0), ..PLAIN },
+            Mix { local_pa: (2.0, 0.5), peer_pa: (0.0, 2f32.sqrt()), ..PLAIN },
+            Mix { pa_master: 0.5, ..PLAIN },
+            Mix { pa_master: 3.0, ..PLAIN },
+        ];
+        for (i, m) in pa.iter().enumerate() {
+            let (dev, tap, _) = render(m);
+            assert_eq!(bits(&dev), bits(&dev0), "PA 변경 {i}: 내 귀(장치 출력)가 바뀌었다");
+            assert_ne!(bits(&tap), bits(&tap0), "PA 변경 {i}: 방송(탭)은 바뀌어야 한다(시험이 공회전)");
+        }
+    }
+
+    /// PA 게인·전체 음량이 탭에 실리는 값: (내 입력 × 내 PA + 피어 × 피어 PA) × 전체 음량 → soft clip. 개인 믹서 값은 식에 없다.
+    #[test]
+    fn tap_carries_pa_gains_times_pa_master_then_soft_clip() {
+        let m = Mix { peer_bus: (0.1, 0.1), monitor: 1.0, master: 0.5, peer_pa: (0.5, 1.5), local_pa: (2.0, 0.25), pa_master: 1.5 };
+        let (_, tap, pa_level) = render(&m);
+        let (local, peer) = signals(600);
+        let mut clipped = 0;
+        for (i, t) in tap.iter().enumerate() {
+            let (gl, gp) = if i % 2 == 0 { (2.0, 0.5) } else { (0.25, 1.5) };
+            let sum = (local[i] * gl + peer[i] * gp) * 1.5;
+            clipped += (sum.abs() > 0.8) as usize;
+            assert!((t - soft_clip(sum)).abs() < 1e-6, "샘플 {i}: {t} vs {}", soft_clip(sum));
+            assert!(t.abs() <= 1.0);
+        }
+        assert!(clipped > 100, "전체 음량을 올린 PA 믹스는 soft clip을 지난다({clipped})");
+        assert!(pa_level > 0.3 && pa_level <= 1.0, "paLevel {pa_level}");
+    }
+
+    /// 믹스 트랙을 녹음하지 않는 동안에는 녹음 믹스 버스를 섞지 않는다(값은 녹음 중에만 치른다). 파일 내용 시험은 `record::tests`.
+    #[test]
+    fn record_mix_bus_is_untouched_when_not_recording() {
+        let (mut rt, mut feed, _, controls) = out_rt();
+        activate(&feed, LOCAL_SOURCE, true);
+        activate(&feed, PEER, true);
+        apply(&feed, &controls, &PLAIN);
+        pump(&mut rt, &mut feed, 600);
+        assert!(rt.mix_bus.iter().all(|&x| x == 0.0));
+        assert!(rt.pa_bus.iter().any(|&x| x != 0.0) && rt.bus.iter().any(|&x| x != 0.0));
+    }
+
+    /// "관객 소리 듣기": 켜면 `PA_FADE_FRAMES`에 걸쳐 장치 출력이 개인 믹스에서 PA 버스(soft clip 뒤) × 마스터로 넘어가고, 끄면
+    /// 같은 길이로 돌아온다. 모니터를 꺼 둔 내 입력도 들린다(결정 11). 탭(방송)은 스위치와 무관하다.
+    #[test]
+    fn pa_monitor_crossfades_device_output_to_pa_bus() {
+        let m = Mix { peer_bus: (0.5, 0.5), monitor: 0.0, master: 0.5, peer_pa: (0.25, 1.0), local_pa: (1.0, 0.5), pa_master: 1.0 };
+        let (mut rt, mut feed, _, controls) = out_rt();
+        activate(&feed, LOCAL_SOURCE, true);
+        activate(&feed, PEER, true);
+        apply(&feed, &controls, &m);
+        // 상수 신호로 바꿔 넣는다(전환 곡선을 값으로 확인): 내 입력 0.2, 피어 0.4
+        let step = |rt: &mut OutputRt, feed: &mut OutputFeed, frames: usize| {
+            feed.prods[LOCAL_SOURCE].push_slice(&vec![0.2f32; frames * 2]);
+            feed.prods[PEER].push_slice(&vec![0.4f32; frames * 2]);
+            let mut dev = vec![0f32; frames * 2];
+            rt.process(&mut dev, 2);
+            let mut tap = vec![0f32; frames * 2];
+            assert_eq!(feed.tap.pop_slice(&mut tap), frames * 2);
+            (dev, tap)
+        };
+        // 개인: 피어 0.4 × 0.5 = 0.2(모니터 꺼짐) → × 마스터 0.5 = 0.1. PA: (0.2 + 0.1, 0.1 + 0.4) = (0.3, 0.5) → × 마스터 = (0.15, 0.25)
+        let personal = (0.1f32, 0.1f32);
+        let pa = (0.15f32, 0.25f32);
+        let (dev, tap_off) = step(&mut rt, &mut feed, 300);
+        assert!(dev.as_chunks::<2>().0.iter().all(|f| (f[0] - personal.0).abs() < 1e-6 && (f[1] - personal.1).abs() < 1e-6));
+
+        controls.pa_monitor.store(true, Ordering::Relaxed);
+        // 전환이 콜백·청크 경계를 넘는다: 100프레임 + 300프레임
+        let (a, tap_a) = step(&mut rt, &mut feed, 100);
+        let (b, tap_b) = step(&mut rt, &mut feed, 300);
+        let dev: Vec<f32> = a.into_iter().chain(b).collect();
+        for (i, f) in dev.as_chunks::<2>().0.iter().enumerate() {
+            let t = ((i + 1) as f32 / PA_FADE_FRAMES as f32).min(1.0);
+            let want = (personal.0 + (pa.0 - personal.0) * t, personal.1 + (pa.1 - personal.1) * t);
+            assert!((f[0] - want.0).abs() < 1e-6 && (f[1] - want.1).abs() < 1e-6, "켜는 중 프레임 {i}: {f:?} vs {want:?}");
+        }
+        // 한 프레임에 전체 차이의 1/256만 움직인다(뚝 끊기지 않는다)
+        let max_step = dev.as_chunks::<2>().0.windows(2).map(|w| (w[1][1] - w[0][1]).abs()).fold(0.0f32, f32::max);
+        assert!(max_step <= (pa.1 - personal.1) / PA_FADE_FRAMES as f32 + 1e-6, "최대 계단 {max_step}");
+        assert_eq!(rt.pa_fade, 1.0);
+        // 다 켜진 뒤: PA 버스 그대로(개인 버스 몫 0)
+        let (dev, tap_on) = step(&mut rt, &mut feed, 64);
+        assert!(dev.as_chunks::<2>().0.iter().all(|f| f[0] == pa.0 && f[1] == pa.1), "{:?}", &dev[..4]);
+
+        controls.pa_monitor.store(false, Ordering::Relaxed);
+        let (dev, _) = step(&mut rt, &mut feed, 300);
+        for (i, f) in dev.as_chunks::<2>().0.iter().enumerate() {
+            let t = 1.0 - ((i + 1) as f32 / PA_FADE_FRAMES as f32).min(1.0);
+            let want = personal.1 + (pa.1 - personal.1) * t;
+            assert!((f[1] - want).abs() < 1e-6, "끄는 중 프레임 {i}: {} vs {want}", f[1]);
+        }
+        assert_eq!(rt.pa_fade, 0.0);
+        let (dev, _) = step(&mut rt, &mut feed, 64);
+        assert!(dev.as_chunks::<2>().0.iter().all(|f| f[0] == personal.0 && f[1] == personal.1), "끈 뒤에는 전과 같은 개인 믹스");
+        // 방송(탭)은 듣는 중 스위치와 무관하다
+        for t in [&tap_off, &tap_a, &tap_b, &tap_on] {
+            assert!(t.as_chunks::<2>().0.iter().all(|f| (f[0] - 0.3).abs() < 1e-6 && (f[1] - 0.5).abs() < 1e-6));
+        }
+    }
+
+    /// 듣는 중에는 메트로놈 클릭과 음원이 장치로 나가지 않는다(결정 2) — 관객에게 안 들리는 소리다. 클릭은 그동안에도 소비되고
+    /// (`clicks` 증가), 끄면 다시 들린다. 측정 자극이 출력을 대신하는 동안은 듣는 중이어도 자극만 나간다.
+    #[test]
+    fn pa_monitor_excludes_click_and_backing_and_yields_to_measure_override() {
+        use crate::engine::metronome::click::{ClickRt, ClickShared};
+        let (mut rt, mut feed, counters, controls) = out_rt();
+        let click = Arc::new(ClickShared::default());
+        click.step.store(1.0);
+        rt.attach_click(ClickRt::new(click.clone()));
+        let (bk_rt, mut bk) = crate::engine::backing::rt::backing_ring();
+        rt.attach_backing(bk_rt);
+        let epoch = bk.next_epoch();
+        bk.set_live_until(u64::MAX);
+        let (msh, _m_in, m_out, _ends) = measure_path();
+        rt.attach_measure(m_out);
+        activate(&feed, LOCAL_SOURCE, true);
+        // 내 입력만(0.2), 모니터 꺼짐: 개인 버스는 무음이라 장치 출력 = 클릭 + 음원
+        feed.bank.slots[LOCAL_SOURCE].set_gains((0.0, 0.0), (1.0, 1.0), (1.0, 1.0));
+        let mut step = |rt: &mut OutputRt, bk: &mut crate::engine::backing::rt::BackingProd| {
+            let played = counters.out_played_frames.load(Ordering::Relaxed);
+            feed.prods[LOCAL_SOURCE].push_slice(&[0.2f32; 512]);
+            bk.push_block(epoch, played, &[0.3f32; 512]);
+            click.next.store((played + 10) << 1, Ordering::Release);
+            let mut dev = vec![0f32; 512];
+            rt.process(&mut dev, 2);
+            dev
+        };
+        let dev = step(&mut rt, &mut bk);
+        assert!(dev.iter().any(|&x| (x - 0.3).abs() > 0.01), "평소: 클릭이 들린다");
+        assert!(dev.iter().all(|&x| x != 0.2), "평소: 모니터를 끈 내 입력은 안 들린다");
+        let clicks0 = click.clicks.load(Ordering::Relaxed);
+        assert!(clicks0 >= 1);
+
+        controls.pa_monitor.store(true, Ordering::Relaxed);
+        step(&mut rt, &mut bk); // 전환(256프레임)
+        let dev = step(&mut rt, &mut bk);
+        assert!(dev.iter().all(|&x| x == 0.2), "듣는 중: 내 입력(PA)만 — 클릭·음원 없음: {:?}", &dev[..6]);
+        assert!(click.clicks.load(Ordering::Relaxed) >= clicks0 + 2, "듣는 중에도 클릭은 소비된다(위치가 진행)");
+        // 측정 자극이 출력을 대신하는 동안: 자극(없으면 무음)만
+        msh.out_override.store(true, Ordering::Relaxed);
+        let dev = step(&mut rt, &mut bk);
+        assert!(dev.iter().all(|&x| x == 0.0), "측정 중에는 자극만");
+        msh.out_override.store(false, Ordering::Relaxed);
+
+        controls.pa_monitor.store(false, Ordering::Relaxed);
+        step(&mut rt, &mut bk);
+        let dev = step(&mut rt, &mut bk);
+        assert!(dev.iter().any(|&x| (x - 0.3).abs() > 0.01) && dev.iter().all(|&x| x != 0.2), "끄면 클릭·음원이 돌아온다");
     }
 
     #[test]

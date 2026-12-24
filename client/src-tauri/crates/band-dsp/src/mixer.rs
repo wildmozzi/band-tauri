@@ -14,6 +14,11 @@ pub struct PeerMixCtl {
     pub pan: AtomicF32,
     /// 워커가 갱신하는 피어 레벨(0..1 선형 RMS).
     pub level: AtomicF32,
+    /// 관객 PA(관람 방송 전용 믹스, P2-30)에서 이 피어의 음량·음소거·좌우. 위 개인 믹서 값과 따로다 — 서로 건드리지 않는다.
+    /// 기본 1·false·0(전원 0 dB·가운데).
+    pub(crate) pa_gain: AtomicF32,
+    pub(crate) pa_muted: AtomicBool,
+    pub(crate) pa_pan: AtomicF32,
 }
 
 impl Default for PeerMixCtl {
@@ -23,8 +28,23 @@ impl Default for PeerMixCtl {
             muted: AtomicBool::new(false),
             pan: AtomicF32::new(0.0),
             level: AtomicF32::new(0.0),
+            pa_gain: AtomicF32::new(1.0),
+            pa_muted: AtomicBool::new(false),
+            pa_pan: AtomicF32::new(0.0),
         }
     }
+}
+
+/// 관객 PA의 gain·mute·pan → (L, R) 게인. 팬 법칙은 개인 믹서와 같다(`pan_gains`). 가운데(0)는 정확히 (g, g)다:
+/// `pan_gains(0)`은 f32에서 1에서 1ulp쯤 벗어나는데, 기본값(전원 0 dB·가운데)의 방송 믹스가 소스를 그대로 더한 값이 되게 한다
+/// (내 입력의 탭 게인은 PA 전에도 정확히 1이었다).
+fn lr_from(gain: f32, muted: bool, pan: f32) -> (f32, f32) {
+    let g = if muted { 0.0 } else { gain };
+    if pan == 0.0 {
+        return (g, g);
+    }
+    let (l, r) = pan_gains(pan);
+    (g * l, g * r)
 }
 
 impl PeerMixCtl {
@@ -41,6 +61,18 @@ impl PeerMixCtl {
         let g = self.effective_gain();
         let (l, r) = pan_gains(self.pan.load());
         (g * l, g * r)
+    }
+
+    /// 관객 PA의 gain·mute·pan을 반영한 (L, R) 게인(P2-30).
+    pub fn pa_lr_gains(&self) -> (f32, f32) {
+        lr_from(self.pa_gain.load(), self.pa_muted.load(Ordering::Relaxed), self.pa_pan.load())
+    }
+
+    /// 관객 PA 값을 쓴다(범위는 개인 믹서와 같다: gain 0..4, pan -1..1).
+    pub fn set_pa(&self, gain: f32, muted: bool, pan: f32) {
+        self.pa_gain.store(clamp_gain(gain));
+        self.pa_muted.store(muted, Ordering::Relaxed);
+        self.pa_pan.store(clamp_pan(pan));
     }
 }
 
@@ -92,6 +124,14 @@ pub struct MixControls {
     /// 음원 함께 재생(P2-38)의 전체 음량·뮤트(로컬 전용 — 내 장치 출력에만). 출력 콜백이 읽는다.
     pub backing_gain: AtomicF32,
     pub backing_muted: AtomicBool,
+    /// 관객 PA(P2-30)에서 내 입력의 음량·음소거·좌우. 워커가 로컬 소스 슬롯의 PA 게인으로 옮긴다. 기본 1·false·0.
+    pub(crate) pa_local_gain: AtomicF32,
+    pub(crate) pa_local_muted: AtomicBool,
+    pub(crate) pa_local_pan: AtomicF32,
+    /// 관객 PA 전체 음량(0..4, 기본 1). 출력 콜백이 PA 버스에 곱한다(soft clip 앞).
+    pub pa_master: AtomicF32,
+    /// "관객 소리 듣기": 켜면 장치 출력이 개인 믹스·클릭·음원 대신 PA 버스다. 출력 콜백이 읽는다.
+    pub pa_monitor: AtomicBool,
 }
 
 impl Default for MixControls {
@@ -107,7 +147,33 @@ impl Default for MixControls {
             click_accent: AtomicBool::new(true),
             backing_gain: AtomicF32::new(1.0),
             backing_muted: AtomicBool::new(false),
+            pa_local_gain: AtomicF32::new(1.0),
+            pa_local_muted: AtomicBool::new(false),
+            pa_local_pan: AtomicF32::new(0.0),
+            pa_master: AtomicF32::new(1.0),
+            pa_monitor: AtomicBool::new(false),
         }
+    }
+}
+
+impl MixControls {
+    /// 관객 PA에서 내 입력의 (L, R) 게인(P2-30).
+    pub fn pa_local_lr_gains(&self) -> (f32, f32) {
+        lr_from(self.pa_local_gain.load(), self.pa_local_muted.load(Ordering::Relaxed), self.pa_local_pan.load())
+    }
+
+    /// 관객 PA에서 내 입력 값을 쓴다(gain 0..4, pan -1..1).
+    pub fn set_pa_local(&self, gain: f32, muted: bool, pan: f32) {
+        self.pa_local_gain.store(clamp_gain(gain));
+        self.pa_local_muted.store(muted, Ordering::Relaxed);
+        self.pa_local_pan.store(clamp_pan(pan));
+    }
+
+    /// 관객 PA의 엔진 전역 값(내 입력·전체 음량·듣는 중)을 기본값으로 되돌린다. 피어별 값은 `PeerMixCtl::set_pa`.
+    pub fn reset_pa(&self) {
+        self.set_pa_local(1.0, false, 0.0);
+        self.pa_master.store(1.0);
+        self.pa_monitor.store(false, Ordering::Relaxed);
     }
 }
 
@@ -251,5 +317,38 @@ mod tests {
         assert!(bus[0].abs() < 1e-6 && (bus[1] - 0.5 * 2f32.sqrt()).abs() < 1e-6);
         ctl.muted.store(true, Ordering::Relaxed);
         assert_eq!(ctl.lr_gains(), (0.0, 0.0));
+    }
+
+    /// 관객 PA 값(P2-30)은 개인 믹서 값과 따로다: 한쪽을 바꿔도 다른 쪽 (L, R)이 그대로이고, 기본은 (1, 1)이다.
+    #[test]
+    fn pa_gains_are_independent_of_personal_mix() {
+        let ctl = PeerMixCtl::default();
+        assert_eq!(ctl.pa_lr_gains(), (1.0, 1.0));
+        ctl.gain.store(0.25);
+        ctl.pan.store(-1.0);
+        ctl.muted.store(true, Ordering::Relaxed);
+        assert_eq!(ctl.pa_lr_gains(), (1.0, 1.0), "개인 음량·팬·뮤트는 PA에 닿지 않는다");
+        let personal = ctl.lr_gains();
+        ctl.set_pa(0.5, false, 1.0);
+        let (l, r) = ctl.pa_lr_gains();
+        assert!(l.abs() < 1e-6 && (r - 0.5 * 2f32.sqrt()).abs() < 1e-6, "{l} {r}");
+        assert_eq!(ctl.lr_gains(), personal, "PA 값은 개인 믹스에 닿지 않는다");
+        ctl.set_pa(9.0, true, f32::NAN);
+        assert_eq!((ctl.pa_gain.load(), ctl.pa_pan.load()), (4.0, 0.0), "범위로 자른다");
+        assert_eq!(ctl.pa_lr_gains(), (0.0, 0.0), "PA 음소거");
+
+        let c = MixControls::default();
+        assert_eq!(c.pa_local_lr_gains(), (1.0, 1.0));
+        assert_eq!(c.pa_master.load(), 1.0);
+        assert!(!c.pa_monitor.load(Ordering::Relaxed));
+        c.set_pa_local(2.0, false, -1.0);
+        c.pa_master.store(0.5);
+        c.pa_monitor.store(true, Ordering::Relaxed);
+        let (l, r) = c.pa_local_lr_gains();
+        assert!((l - 2.0 * 2f32.sqrt()).abs() < 1e-5 && r.abs() < 1e-5, "{l} {r}");
+        c.reset_pa();
+        assert_eq!((c.pa_local_lr_gains(), c.pa_master.load(), c.pa_monitor.load(Ordering::Relaxed)), ((1.0, 1.0), 1.0, false));
+        // 개인 쪽 설정은 reset_pa가 건드리지 않는다
+        assert_eq!(c.master_gain.load(), 1.0);
     }
 }

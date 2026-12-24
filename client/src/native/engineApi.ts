@@ -20,6 +20,7 @@ import type {
   MetronomeConfig,
   MetronomePlan,
   RecordFolderPick,
+  PeerPa,
   RecordOptions,
   RecordStats,
   RecordSummary,
@@ -120,8 +121,8 @@ export function engineTestStop(): Promise<null> {
  * null(모름, 0과 다르다). 엔진은 진단 타임라인에만 남긴다(결과표 GOAL 3-3 "입장 후 3초 이내 소리" = entryLeadMs + firstAudioMs). 이 호출은 엔진
  * `blocking` 큐에 들어가기 전에 재므로, 큐 대기(보통 수 ms)는 합에 없다(#250 L5). 옛 엔진은 모르는 인자를 무시한다.
  */
-export function engineAddPeer(peerId: string, descriptor: LocalDescriptor, entryLeadMs?: number | null): Promise<null> {
-  return invoke<null>('engine_add_peer', { peerId, descriptor, entryLeadMs: entryLeadMs ?? null })
+export function engineAddPeer(peerId: string, descriptor: LocalDescriptor, entryLeadMs?: number | null, pa?: PeerPa | null): Promise<null> {
+  return invoke<null>('engine_add_peer', { peerId, descriptor, entryLeadMs: entryLeadMs ?? null, pa: pa ?? null })
 }
 
 /**
@@ -139,6 +140,36 @@ export function engineRemovePeer(peerId: string): Promise<null> {
 /** pan: -1(왼쪽)..1(오른쪽), equal-power. 생략하면 엔진 기본(0) */
 export function engineSetPeerGain(peerId: string, gain: number, muted: boolean, pan?: number): Promise<null> {
   return invoke<null>('engine_set_peer_gain', pan === undefined ? { peerId, gain, muted } : { peerId, gain, muted, pan })
+}
+
+// ── 관객 PA(관람 방송 전용 믹스, P2-30 — 설계 1.1절·4절). 개인 믹서(`engineSetPeerGain`·모니터)와 따로 둔 값이고,
+//    관람 방송(`engineSubscribeMix`)과 "관객 소리 듣기"에만 쓰인다. 녹음 믹스 트랙은 개인 믹스 그대로다. ──
+
+/**
+ * 연주자 한 명의 관객 PA 값. `peerId: null` = 내 입력(엔진이 꺼져 있어도 된다, 엔진 재시작 간 유지).
+ * 피어는 실행 중인 합주 엔진에서만 — 모르는 피어면 `engine-peer-unknown`(피어가 붙을 때 다시 적용한다).
+ * gain 0..4(1 = 0 dB), pan -1..1(생략하면 0).
+ */
+export function engineSetPaGain(peerId: string | null, gain: number, muted: boolean, pan?: number): Promise<null> {
+  return invoke<null>('engine_set_pa_gain', pan === undefined ? { peerId, gain, muted } : { peerId, gain, muted, pan })
+}
+
+/** 관객 PA 전체 음량(0..4, 기본 1). 엔진 재시작 간 유지 */
+export function engineSetPaMaster(gain: number): Promise<null> {
+  return invoke<null>('engine_set_pa_master', { gain })
+}
+
+/**
+ * "관객 소리 듣기": 켜면 내 장치 출력이 관객 PA 믹스가 된다(개인 믹스·메트로놈·음원은 그동안 장치로 나가지 않는다 — 위치는 계속 진행).
+ * 모니터링을 꺼 둔 사람에게도 자기 입력이 들린다(PA 믹스에 들어 있다). 전환은 짧은 크로스페이드. 관람 방송·녹음에는 영향 없음.
+ */
+export function engineSetPaMonitor(enabled: boolean): Promise<null> {
+  return invoke<null>('engine_set_pa_monitor', { enabled })
+}
+
+/** 관객 PA 값을 모두 기본값으로(전원 0 dB·가운데·음소거 해제, 전체 0 dB)하고 "관객 소리 듣기"를 끈다. 엔진이 꺼져 있어도 된다 */
+export function engineResetPa(): Promise<null> {
+  return invoke<null>('engine_reset_pa')
 }
 
 /** 내 입력을 송신/모니터/믹스 구독에서 무음 처리 (레벨 미터는 계속 표시) */

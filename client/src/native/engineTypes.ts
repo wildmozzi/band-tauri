@@ -189,6 +189,18 @@ export interface CpuStats {
   workerSpinPct: number
 }
 
+/**
+ * engine_add_peer의 `pa`: 이 피어의 관객 PA(관람 방송 전용 믹스) 처음 값(P2-30). engine_set_pa_gain과 같은 뜻.
+ * 방송 담당이 피어를 붙일 때 같이 넘기면 붙은 직후 기본값(0 dB)으로 관객에게 나가는 순간이 없다.
+ */
+export interface PeerPa {
+  /** 0..4 (1 = 0 dB) */
+  gain: number
+  muted: boolean
+  /** -1(왼쪽)..1(오른쪽), 생략하면 가운데 */
+  pan?: number
+}
+
 /** engine_set_relay 인자: 서버 relay-token 메시지의 addr/token/expiresIn */
 export interface RelayConfig {
   /** 릴레이 host:port */
@@ -382,6 +394,10 @@ export interface EngineStats {
   deviceBuffer: number
   inputLevel: number
   outputLevel: number
+  /** 관객 PA 믹스(관람 방송으로 나가는 소리) 레벨, 0..1 선형 RMS(P2-30). 정지 상태면 0 */
+  paLevel: number
+  /** "관객 소리 듣기"(`engine_set_pa_monitor`)가 켜져 있다 — 장치 출력이 관객 PA 믹스다(P2-30). 엔진 재시작 간 유지 */
+  paMonitor: boolean
   xruns: number
   /** 로컬 처리 지연(GOAL 1절 정의: 입력 버퍼+프레임+출력 링+출력 버퍼). 콜백 구동 믹스라 출력 링은 0 */
   estLatencyMs: number
