@@ -755,3 +755,18 @@ describe('리뷰 #350 Low', () => {
     expect(engineCalls).toEqual(['master:1', 'gain:null:0.5:false:0'])
   })
 })
+
+describe('화면이 뜰 때 듣기 표시 맞춤', () => {
+  it('엔진이 통계를 주지 않아도(null·옛 엔진) 오류 없이 그대로 둔다', async () => {
+    const pa = new PaSession({
+      setPaGain: async () => {},
+      setPaMaster: async () => {},
+      setPaMonitor: async () => {},
+      resetPa: async () => {},
+      stats: async () => null as unknown as { paMonitor: boolean },
+    }, { send: () => {}, isOpen: () => true })
+    pa.syncListening()
+    await flush()
+    expect(pa.getView().listening).toBe(false)
+  })
+})

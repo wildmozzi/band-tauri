@@ -351,10 +351,11 @@ export class PaSession {
   /** 화면이 뜰 때 한 번: 엔진이 듣는 중이면(화면만 다시 그려진 경우) 표시를 맞춘다 */
   syncListening(): void {
     this.engine.stats().then((s) => {
-      if (s.paMonitor === this.listening) return
+      // 옛 엔진·통계를 주지 않는 환경이면 값이 없다 — 그대로 둔다
+      if (typeof s?.paMonitor !== 'boolean' || s.paMonitor === this.listening) return
       this.listening = s.paMonitor
       this.emit()
-    }, () => {})
+    }).catch(() => {})
   }
 
   dismissNotice(): void {
