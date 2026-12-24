@@ -61,7 +61,7 @@ export function peerStatsTitle(ps: PeerStats, txFrameMs?: number | null): string
   return [
     `상태: ${PEER_STATE_LABEL[ps.state] ?? ps.state}`,
     `경로: ${pathLabel(ps.path) ?? '-'}${ps.path === 'relay' ? ` (${RELAY_PATH_HINT})` : ''}`,
-    ...(tx ? [tx] : []),
+    tx,
     `RTT: ${formatMs(ps.rttMs)}`,
     `지터: ${formatMs(ps.jitterMs, 1)}`,
     `버퍼: ${formatMs(ps.bufferMs)}`,

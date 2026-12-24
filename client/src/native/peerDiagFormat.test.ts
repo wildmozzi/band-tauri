@@ -46,7 +46,4 @@ describe('lossShapeLines (P2-17h)', () => {
   it('프레임이 버킷 경계가 아니면(128샘플 2.67ms) 1F 비율 대신 그렇다고 적는다', () => {
     expect(lossShapeLines(sh({ frameMs: 128 / 48 }))[2]).toBe('도착 여유(마감−도착, 100개): 늦음 4.0% · ≥1F(2.67ms) 버킷 경계 아님')
   })
-  it('옛 엔진(17+ 패킷 합 없음)은 괄호 없이', () => {
-    expect(lossShapeLines(sh({ lossLongPkts: undefined }))[0]).toBe('손실 연속(패킷): 1:3 2:1 3–4:0 5–8:0 9–16:0 17+:1')
-  })
 })

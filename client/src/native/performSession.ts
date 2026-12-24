@@ -260,7 +260,8 @@ export class PerformSession {
         if (gen === this.gen) {
           // 장치 분실 재시작의 시도 실패는 오류로 보이지 않는다 — 다음 시도(기본 장치)를 하거나 전부 실패하면 안내한다 (#208 리뷰 L-4)
           if (this.deviceRecovery.active) this.deviceRecovery.startFailed(errorText(err))
-          this.handleStartFailure('engine-error', userInitiated, roomId, engineErrorText(err, (d) => `오디오 엔진 시작 실패: ${d}`) ?? `오디오 엔진 시작 실패: ${errorText(err)}`)
+          // 시작 취소(engine-start-cancelled — 세션 밖의 정지·새 시작이 이 시작을 버림)는 실패가 아니다: 상태만 내리고 오류 문구는 없다 (#346 리뷰 L1)
+          this.handleStartFailure('engine-error', userInitiated, roomId, engineErrorText(err, (d) => `오디오 엔진 시작 실패: ${d}`))
         }
         return false
       }

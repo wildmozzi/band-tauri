@@ -796,6 +796,15 @@ describe('PerformSession 피어/엔진 상태', () => {
     expect(types().slice(-2)).toEqual(['native-leave', 'stop-performing'])
   })
 
+  it('엔진 시작이 취소되면(engine-start-cancelled) 내려가기만 하고 실패 문구는 없다 (#346 리뷰 L1)', async () => {
+    const { session, start, engine } = setup()
+    await start()
+    engine.startFail = 'engine-start-cancelled: 엔진 시작이 취소되었습니다'
+    session.handleSignal({ type: 'error', code: 'ssrc-conflict' })
+    await vi.waitFor(() => expect(session.getState().phase).toBe('idle'))
+    expect(session.getState().error).toBeNull()
+  })
+
   it('새 clientId 재시작이 성공하면 연주 중단을 알리지 않는다', async () => {
     const { session, start, engine, types, env } = setup()
     await start()

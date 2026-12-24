@@ -36,6 +36,12 @@ describe('진단 내보내기', () => {
     expect(screen.getByRole('status').textContent).toBe('내보내기 실패: 진단 파일 저장 실패: 권한')
   })
 
+  it('취소 코드로 끝난 내보내기는 빈 실패 줄이 아니라 취소로 보인다 (#346 리뷰 L2)', async () => {
+    render(<DiagnosticsExportButton exportFn={() => Promise.reject('measure-cancelled: 측정을 취소했습니다')} />)
+    fireEvent.click(screen.getByRole('button', { name: '진단 내보내기' }))
+    expect((await screen.findByRole('status')).textContent).toBe('저장을 취소했습니다.')
+  })
+
   it('진행 중·대기 상태에는 문구가 없다', () => {
     expect(diagStatusText({ kind: 'idle' })).toBeNull()
     expect(diagStatusText({ kind: 'busy' })).toBeNull()
