@@ -52,6 +52,10 @@ fn worker_dying_while_converting_reports_failure() {
     assert!(b.convert_finish(id).unwrap_err().starts_with(CRASHED));
 }
 
+/// 취소·상태가 "막히지 않았다"를 가르는 상한. 막히면 기다리는 것(열기 상한 30초, 변환 끝 수십 초)보다 한참 짧고, 다른 빌드가
+/// CPU를 다 쓰는 기계에서도 넘지 않을 만큼 길다.
+const CANCEL_BOUND: Duration = Duration::from_secs(10);
+
 #[test]
 fn cancel_kills_the_child_and_a_new_conversion_follows() {
     let b = worker(&[]);
@@ -63,9 +67,11 @@ fn cancel_kills_the_child_and_a_new_conversion_follows() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(b.convert_status(id).unwrap().state, BackingConvertState::Running);
+    // 상한은 "자식을 죽이지 않고 변환이 끝나기를 기다림"과 가르면 된다: 240초 곡 변환은 부하 없는 디버그 빌드에서도 수십 초
+    // (600초 곡이 부하 중 131초)라 10초면 충분히 떨어져 있다. 2초였을 때 다른 빌드와 같이 돌면 넘었다(#346 리뷰 L6).
     let t1 = Instant::now();
     b.convert_cancel(id);
-    assert!(t1.elapsed() < Duration::from_secs(2), "취소가 늦다 {:?}", t1.elapsed());
+    assert!(t1.elapsed() < CANCEL_BOUND, "취소가 늦다 {:?}", t1.elapsed());
     assert!(b.convert_status(id).is_err());
     convert(&b, &fixture("tone.ogg")).unwrap();
 }
@@ -108,10 +114,11 @@ fn waiting_for_open_does_not_block_other_commands() {
     let t = Instant::now();
     assert_eq!(b.convert_status(id).unwrap().state, BackingConvertState::Receiving);
     b.convert_cancel(id);
-    assert!(t.elapsed() < Duration::from_secs(1), "상태·취소가 열기에 막혔다 {:?}", t.elapsed());
+    // 막혔다면 열기 상한(30초)까지 기다린다 — 그보다 한참 짧은 상한이면 부하에 흔들리지 않고 막힘을 잡는다(#346 리뷰 L6: 1초는 1.15초로 넘었다)
+    assert!(t.elapsed() < CANCEL_BOUND, "상태·취소가 열기에 막혔다 {:?}", t.elapsed());
     let (r, waited) = opener.join().unwrap();
     assert!(r.unwrap_err().starts_with("backing-cancelled"));
-    assert!(waited < Duration::from_secs(5), "취소 뒤에도 열기가 기다렸다 {waited:?}");
+    assert!(waited < Duration::from_millis(300) + CANCEL_BOUND, "취소 뒤에도 열기가 기다렸다 {waited:?}");
 }
 
 /// 작업자는 메모리 상한이 있는 Job Object 안에서 돈다: 2 GiB를 잡으려는 작업자는 그 변환만 실패한다.
@@ -122,3 +129,4 @@ fn worker_memory_is_capped_by_the_job_object() {
     let e = receive_and_open(&b, &fixture("tone.flac")).unwrap_err();
     assert!(e.starts_with(CRASHED), "{e}");
 }
+
