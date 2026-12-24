@@ -92,9 +92,22 @@ fn documented_commands() -> BTreeSet<String> {
         .lines()
         .filter_map(|l| l.strip_prefix("| `"))
         .filter_map(|l| l.split('`').next())
-        .filter(|n| n.starts_with("engine_") || n.starts_with("diag_"))
+        .filter(|n| n.starts_with("engine_") || n.starts_with("diag_") || n.starts_with("app_"))
         .map(str::to_string)
         .collect()
+}
+
+/// 창 바탕색(`theme.rs`, 웹뷰가 그리기 전) = 프론트 테마 바탕(`shared/lib/theme.ts` `THEME_COLOR`) = 설정 파일의 기본 창 색(다크)
+#[test]
+fn window_colors_match_frontend_theme() {
+    let src = read("client/src/shared/lib/theme.ts");
+    let line = src.lines().find(|l| l.contains("export const THEME_COLOR")).expect("THEME_COLOR 없음");
+    let hex = |c: tauri::window::Color| format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2);
+    assert!(line.contains(&format!("dark: '{}'", hex(crate::theme::DARK_BG))), "다크 바탕색이 다르다: {line}");
+    assert!(line.contains(&format!("light: '{}'", hex(crate::theme::LIGHT_BG))), "라이트 바탕색이 다르다: {line}");
+    let conf = read("client/src-tauri/tauri.conf.json");
+    assert!(conf.contains(&format!("\"backgroundColor\": \"{}\"", hex(crate::theme::DARK_BG))), "tauri.conf.json 창 기본 바탕색");
+    assert!(conf.contains("\"create\": false"), "창은 setup(theme::create_main_window)에서 만든다");
 }
 
 #[test]

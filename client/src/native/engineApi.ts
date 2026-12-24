@@ -8,6 +8,7 @@
  * 모든 커맨드는 `isNativeApp()` 가드 뒤에서만 invoke 한다.
  */
 import { Channel, invoke as tauriInvoke } from '@tauri-apps/api/core'
+import type { ThemePreference } from '../shared/lib/theme'
 import { isNativeApp } from './engineEnv'
 import type {
   DeviceInfo,
@@ -264,6 +265,11 @@ export function engineUnsubscribeMix(): Promise<null> {
  */
 export function diagExport(): Promise<string | null> {
   return invoke<string | null>('diag_export')
+}
+
+/** 테마 고르기를 앱에 알린다(P2-42 ⑥, 설계 4절 `app_set_theme`): 창 바탕색을 바꾸고 다음 시작 때 창을 그 색으로 만든다 */
+export function appSetTheme(preference: ThemePreference): Promise<null> {
+  return invoke<null>('app_set_theme', { preference })
 }
 
 /** 현재 녹음 저장 폴더(고르지 않았으면 기본: 음악 폴더/Band Recordings) */

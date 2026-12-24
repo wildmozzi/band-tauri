@@ -2,6 +2,8 @@
 //! `band_dsp`(`docs/overhaul/engine-stage5-10-scope.md` 7.2절).
 
 pub mod commands;
+// 창 바탕색을 저장된 테마로(웹뷰가 그리기 전, P2-42 ⑥)
+pub mod theme;
 // 프론트 계약 대조(커맨드 목록·계약 타입 필드 vs engineApi.ts·설계 문서) — 시험 전용
 #[cfg(test)]
 mod contract_tests;
@@ -88,8 +90,11 @@ pub fn run() {
             commands::engine_backing_convert_cancel,
             commands::engine_record_set_track_names,
             commands::diag_export,
+            commands::app_set_theme,
         ])
         .setup(|_app| {
+            // 창은 설정(`create: false`)이 아니라 여기서 만든다 — 첫 그리기 전 바탕색을 저장된 테마로(라이트 사용자가 검은 창을, 다크가 흰 창을 한 번 보지 않게)
+            theme::create_main_window(_app)?;
             // 녹음 폴더 설정(P2-4): 설정 파일 경로는 앱 설정 폴더 — AppHandle이 있어야 찾는다
             _app.manage(commands::RecordDirState::new(_app.handle()));
             // 엔진 통계 타임라인 기록(P2-5): 1초 간격, 최근 60분
