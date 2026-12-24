@@ -70,11 +70,17 @@ test.describe('모양 (미리보기)', () => {
     { name: 'desktop-room-light', query: 'view=performer&theme=light', width: 960, height: 600 },
     { name: 'desktop-room-dark-800x450', query: 'view=performer&theme=dark', width: 800, height: 450 },
     { name: 'desktop-room-viewer-light', query: 'view=viewer&theme=light', width: 960, height: 600 },
+    // 클릭 소리 팝업(출력 지연 보정 줄): 가장 낮은 창에서 보정 없음(가장 긴 내용), 큰 창에서 드라이버 보고
+    ...(['dark', 'light'] as const).flatMap((theme) => [
+      { name: `desktop-room-click-popup-none-${theme}-800x450`, query: `view=performer&theme=${theme}&latency=none`, width: 800, height: 450, popup: true },
+      { name: `desktop-room-click-popup-driver-${theme}-1280x800`, query: `view=performer&theme=${theme}`, width: 1280, height: 800, popup: true },
+    ]),
   ]
   for (const shot of SHOTS) {
     test(`${shot.name} (${shot.width}×${shot.height})`, async ({ page }) => {
       await page.setViewportSize({ width: shot.width, height: shot.height })
       await openPreview(page, shot.query)
+      if ('popup' in shot) await page.getByRole('button', { name: '클릭 소리 (나만)' }).click()
       await expect(page).toHaveScreenshot(`${shot.name}.png`, SHOT)
     })
   }
