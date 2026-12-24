@@ -35,6 +35,8 @@ describe('MetronomeSection 출력 지연 보정 표시 (P2-3c)', () => {
     // 왼쪽 칸에는 줄을 두지 않는다(낮은 창에서 녹음 단추를 밀어내지 않게)
     expect(screen.queryByTestId('metronome-latency')).toBeNull()
     expect(soundButton().title).toBe('클릭 소리 (나만) — 출력 지연 보정 없음')
+    // 화면 낭독기에는 설명으로(title은 마우스로만 보인다)
+    expect(document.getElementById(soundButton().getAttribute('aria-describedby')!)?.textContent).toBe('출력 지연 보정 없음')
     fireEvent.click(soundButton())
     const line = screen.getByTestId('metronome-latency')
     expect(line.dataset.source).toBe('none')
@@ -52,6 +54,7 @@ describe('MetronomeSection 출력 지연 보정 표시 (P2-3c)', () => {
     room.engineStats = { metronome: metro({ outputLatencyMs: 4.2, outputLatencySource: 'loopback' }) }
     render(<MetronomeSection isHost={false} />)
     expect(soundButton().title).toBe('클릭 소리 (나만)')
+    expect(soundButton().hasAttribute('aria-describedby')).toBe(false)
     fireEvent.click(soundButton())
     expect(screen.getByTestId('metronome-latency').textContent).toBe('출력 지연 보정: 루프백 측정 4.2ms')
     expect(screen.queryByRole('button', { name: '지연 측정 열기' })).toBeNull()

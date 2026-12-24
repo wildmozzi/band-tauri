@@ -129,6 +129,11 @@
   border-top: 1px solid var(--ui-line);
 }
 
+/* 값('드라이버 보고 8.4ms')은 한 덩어리로 — 들어가면 한 줄, 길면 그 안에서만 접는다 */
+.latencyValue {
+  display: inline-block;
+}
+
 /* 보정 없음: 클릭 소리 단추 귀퉁이에 점 — 팝업 안의 측정 안내를 찾게 한다 */
 .needsMeasure {
   position: relative;

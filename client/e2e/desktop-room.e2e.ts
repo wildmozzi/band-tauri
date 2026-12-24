@@ -74,6 +74,8 @@ test.describe('모양 (미리보기)', () => {
     ...(['dark', 'light'] as const).flatMap((theme) => [
       { name: `desktop-room-click-popup-none-${theme}-800x450`, query: `view=performer&theme=${theme}&latency=none`, width: 800, height: 450, popup: true },
       { name: `desktop-room-click-popup-driver-${theme}-1280x800`, query: `view=performer&theme=${theme}`, width: 1280, height: 800, popup: true },
+      // 방장이 아닌 연주자: ⚙ 단추가 칸 위쪽이라 아래로 연다
+      { name: `desktop-room-click-popup-member-none-${theme}-800x450`, query: `view=member&theme=${theme}&latency=none`, width: 800, height: 450, popup: true },
     ]),
   ]
   for (const shot of SHOTS) {
@@ -190,13 +192,15 @@ test.describe('배치 (미리보기)', () => {
     await expect(diag.getByRole('button', { name: '진단 내보내기' })).toBeInViewport({ ratio: 1 })
   })
 
+  // 방장(performer)은 ⚙ 단추가 칸 아래쪽이라 위로 열고, 방장이 아닌 연주자(member)는 단추가 칸 위쪽이라 위에 자리가 없어 아래로 연다
+  for (const view of ['performer', 'member'] as const)
   for (const [query, text] of [
     ['', /^출력 지연 보정: 드라이버 보고 8\.4ms$/],
     ['&latency=none', /^출력 지연 보정: 없음지연 측정 열기$/],
   ] as const) {
-    test(`출력 지연 보정은 왼쪽 칸이 아니라 클릭 소리 팝업에 있고, 800×450에서도 화면 안에 보인다${query && ' — 보정 없음'}`, async ({ page }) => {
+    test(`출력 지연 보정은 왼쪽 칸이 아니라 클릭 소리 팝업에 있고, 800×450에서도 화면 안에 보인다 — ${view}${query && ', 보정 없음'}`, async ({ page }) => {
       await page.setViewportSize({ width: 800, height: 450 })
-      await openPreview(page, `view=performer${query}`)
+      await openPreview(page, `view=${view}${query}`)
       // 미리보기는 실제 엔진처럼 메트로놈 통계를 보낸다 — 왼쪽 칸에는 줄이 없고 녹음 단추가 보인다
       await expect(page.getByTestId('metronome-latency')).toHaveCount(0)
       await expect(page.getByRole('button', { name: '멀티트랙 녹음' })).toBeInViewport({ ratio: 1 })
@@ -210,6 +214,10 @@ test.describe('배치 (미리보기)', () => {
       expect(box.x).toBeGreaterThanOrEqual(side.x)
       expect(box.x + box.width).toBeLessThanOrEqual(side.x + side.width)
       expect(box.y).toBeGreaterThanOrEqual(side.y)
+      expect(box.y + box.height).toBeLessThanOrEqual(side.y + side.height)
+      await expect(popup).toHaveAttribute('data-side', view === 'performer' ? 'top' : 'bottom')
+      // 팝업에서 고를 소리 칸이 보인다
+      await expect(popup.getByRole('combobox', { name: '클릭 소리' })).toBeInViewport({ ratio: 1 })
       expect(await pageOverflow(page)).toEqual({ x: 0, y: 0 })
     })
   }
