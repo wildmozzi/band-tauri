@@ -213,13 +213,13 @@ export function DesktopRoom({
       {dialog === 'info' && (
         <PieceBoundary name="방 정보" className={floating.floating} onClose={closeDialog}>
           <RoomInfoModal
-          room={room}
-          hostNickname={hostNickname}
-          participantCount={peers.length + 1}
-          isHost={isHost}
-          getInstrumentUsage={getInstrumentUsage}
-          onCopy={copyText}
-          onSyncParticipants={handleSyncParticipants}
+            room={room}
+            hostNickname={hostNickname}
+            participantCount={peers.length + 1}
+            isHost={isHost}
+            getInstrumentUsage={getInstrumentUsage}
+            onCopy={copyText}
+            onSyncParticipants={handleSyncParticipants}
             onDeleteRoom={handleDeleteRoom}
             onClose={closeDialog}
           />

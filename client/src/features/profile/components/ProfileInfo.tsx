@@ -1,5 +1,5 @@
 import { FormField, Panel, TextArea, TextInput, UiButton } from '../../../shared/ui/kit'
-import type { SnsLinks } from '../profileForm'
+import { PHOTO_ERROR_ID, type SnsLinks } from '../profileForm'
 import type { ProfileFormState } from '../useProfileForm'
 import { ProfilePhoto } from './ProfilePhoto'
 import { ProfileValues } from './ProfileValues'
@@ -31,9 +31,9 @@ export function ProfileInfo({ email, form }: { email: string | undefined; form: 
             {name}
           </h2>
           <p className={styles.email}>{email}</p>
-          {/* 고른 사진 파일이 맞지 않는 이유 — 사진 옆에(알림 줄이 아니라) */}
+          {/* 고른 사진 파일이 맞지 않는 이유 — 사진 옆에(알림 줄이 아니라). 같은 이유로 또 거절되면 새로 붙여 다시 읽힌다(key) */}
           {form.photoError && (
-            <p className={styles.photoError} role="alert">
+            <p key={form.photoErrorSeq} id={PHOTO_ERROR_ID} className={styles.photoError} role="alert">
               {form.photoError}
             </p>
           )}

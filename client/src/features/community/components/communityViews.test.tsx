@@ -196,9 +196,17 @@ describe('PostFormView', () => {
     fireEvent.change(input, { target: { files: [new File(['x'], 'a.txt', { type: 'text/plain' }), png('ok.png')] } })
     expect(screen.getAllByRole('button', { name: '이미지 빼기' })).toHaveLength(1)
     expect(screen.getByRole('alert').textContent).toContain('a.txt')
+    // 이유는 이미지 추가 버튼의 설명으로 이어진다
+    expect(screen.getByRole('button', { name: '이미지 추가' }).getAttribute('aria-describedby')).toBe(screen.getByRole('alert').id)
+    // 같은 이유로 또 거절되면 오류 글을 새로 붙인다(다시 읽힌다)
+    const firstAlert = screen.getByRole('alert')
+    fireEvent.change(input, { target: { files: [new File(['x'], 'a.txt', { type: 'text/plain' })] } })
+    expect(screen.getByRole('alert').textContent).toBe(firstAlert.textContent)
+    expect(screen.getByRole('alert')).not.toBe(firstAlert)
     // 맞는 파일만 고르면 지운다
     fireEvent.change(input, { target: { files: [png('b.png')] } })
     expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('button', { name: '이미지 추가' }).getAttribute('aria-describedby')).toBeNull()
 
     // 5개를 넘기면 하나도 넣지 않고 이유를 보인다
     fireEvent.change(input, { target: { files: [png('1.png'), png('2.png'), png('3.png'), png('4.png')] } })

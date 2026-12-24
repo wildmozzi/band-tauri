@@ -42,7 +42,7 @@ export function useModalFocus(contentRef: RefObject<HTMLElement | null>, onClose
       const items = focusablesIn(el)
       const back = tabbing === 'back'
       tabbing = null
-      ;((back ? items[items.length - 1] : items[0]) ?? el).focus()
+      ;((back ? items[items.length - 1] : items[0]) ?? el).focus({ preventScroll: true })
     }
 
     const onKeyDown = (e: KeyboardEvent) => {

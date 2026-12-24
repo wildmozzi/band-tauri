@@ -39,7 +39,13 @@ export function usePostForm() {
   /** 입력 검사에 걸린 제출 횟수 — 한 번이라도 걸린 뒤에는 빈 칸의 문구가 고칠 때까지 보인다 */
   const [invalidAttempts, setInvalidAttempts] = useState(0)
   /** 마지막으로 고른 이미지가 받아들여지지 않은 이유(다음에 고르거나 이미지를 빼면 지운다) */
-  const [imageError, setImageError] = useState<string | null>(null)
+  const [imageError, setImageErrorText] = useState<string | null>(null)
+  /** 이미지가 거절된 횟수 — 같은 이유로 또 거절돼도 오류 글을 새로 붙여 다시 읽히게 한다(key) */
+  const [imageErrorSeq, setImageErrorSeq] = useState(0)
+  const setImageError = (message: string | null) => {
+    setImageErrorText(message)
+    if (message) setImageErrorSeq((n) => n + 1)
+  }
 
   const totalImages = existingImages.length + selectedFiles.length
 
@@ -149,6 +155,7 @@ export function usePostForm() {
     titleError: invalidAttempts > 0 ? titleProblem : null,
     contentError: invalidAttempts > 0 ? contentProblem : null,
     imageError,
+    imageErrorSeq,
     loadPost,
     handleFileSelect,
     handleRemoveExistingImage,

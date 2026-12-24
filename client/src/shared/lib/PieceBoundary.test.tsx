@@ -35,6 +35,8 @@ describe('PieceBoundary', () => {
     expect(alert.className).toContain('spot')
     expect(screen.getByText('옆 조각')).toBeTruthy()
     expect(screen.queryByRole('button', { name: '닫기' })).toBeNull()
+    // 화면 안 조각의 안내는 포커스를 가져가지 않는다
+    expect(document.activeElement).toBe(document.body)
     expect(error).toHaveBeenCalledWith('[PieceBoundary] 시험 조각 실행 오류:', expect.anything(), expect.anything())
 
     h.throws = false
@@ -43,13 +45,19 @@ describe('PieceBoundary', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('onClose를 주면 닫기 버튼이 생긴다(대화상자)', () => {
+  it('onClose를 주면 닫기 버튼이 생긴다(대화상자) — 뒤늦게 던져 안내가 뜨면 첫 버튼으로 포커스가 간다', () => {
     const onClose = vi.fn()
-    render(
-      <PieceBoundary name="창" onClose={onClose}>
+    h.throws = false
+    const tree = () => (
+      <PieceBoundary name="창" className="floating" onClose={onClose}>
         <Piece />
-      </PieceBoundary>,
+      </PieceBoundary>
     )
+    const view = render(tree())
+    h.throws = true
+    view.rerender(tree())
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '다시 시도' }))
+    expect(screen.getByRole('alert').className).toContain('floating')
     fireEvent.click(screen.getByRole('button', { name: '닫기' }))
     expect(onClose).toHaveBeenCalledTimes(1)
   })
