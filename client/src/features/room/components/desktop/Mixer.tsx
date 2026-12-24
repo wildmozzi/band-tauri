@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Tabs, Tag, type TabItem } from '../../../../shared/ui/kit'
-import { MAX_PERFORMERS } from '../../../../native/engineApi'
+import { MAX_PERFORMERS } from '../../../../native/engineEnv'
 import { EchoConsent } from '../../../settings'
 import { useRoomConnection, useRoomMixer, useRoomPerform, useRoomRequests, useRoomTelemetry } from '../../state/roomHooks'
 import { performerName } from '../../roomDetailModel'

@@ -29,13 +29,14 @@ vi.mock('../payment', async () => ({
   usePremium: () => ({ userPlan: h.plan, planStatus: 'ready' }),
 }))
 vi.mock('../payment/account', async () => ({
+  ...(await vi.importActual<typeof import('../payment/planFeatures')>('../payment/planFeatures')),
   formatDate: (await vi.importActual<typeof import('../payment/planChange')>('../payment/planChange')).formatDate,
   usePlanChange: () => h.change(),
   ScheduledPass: () => (h.change().status === 'ready' ? <p data-testid="scheduled-slot">예약 구역</p> : null),
 }))
 vi.mock('../../shared/lib/supabaseClient', () => ({ isSupabaseConfigured: () => true }))
 
-import { ALL_PLAN_FEATURES } from '../payment'
+import { ALL_PLAN_FEATURES } from '../payment/account'
 import { getThemeController, THEME_STORAGE_KEY } from '../../shared/lib/theme'
 import { Profile } from './Profile'
 import { noticeMessages, resetNotices } from '../../shared/ui/notify/testing'

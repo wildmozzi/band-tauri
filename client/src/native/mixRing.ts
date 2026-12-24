@@ -2,7 +2,7 @@
  * 관람자 브릿지의 링버퍼와 워크릿 소스(설계 6절, 모아 보기: mixBridge.ts).
  * createMixRing은 순수 로직이다. 워크릿 안에 그대로 넣어 쓰고, 테스트에서도 같은 코드를 쓴다.
  */
-import { ENGINE_SAMPLE_RATE } from './engineApi'
+import { ENGINE_SAMPLE_RATE } from './engineEnv'
 
 // ============================================================================
 // 링버퍼 (워크릿에 문자열로 들어간다: 외부 참조 금지, ES2015 문법만)

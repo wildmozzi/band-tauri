@@ -11,8 +11,8 @@ import { Navigation } from './Navigation'
 import { COMPACT_HEADER_QUERY } from './useCompactHeader'
 
 const native = vi.hoisted(() => ({ app: false }))
-vi.mock('../../native/engineApi', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../native/engineApi')>()),
+vi.mock('../../native/engineEnv', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../native/engineEnv')>()),
   isNativeApp: () => native.app,
 }))
 vi.mock('../../shared/ui/kit/loadUiFonts', () => ({ loadUiFonts: vi.fn(async () => {}) }))

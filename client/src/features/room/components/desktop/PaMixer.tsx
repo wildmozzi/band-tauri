@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Avatar, Checkbox, Dialog, Icon, Meter, Notice, Slider, Switch, Tag, UiButton, type MeterHandle } from '../../../../shared/ui/kit'
-import { MAX_PERFORMERS, type EngineStats } from '../../../../native/engineApi'
+import { MAX_PERFORMERS } from '../../../../native/engineEnv'
+import type { EngineStats } from '../../../../native/engineApi'
 import type { PaChannel } from '../../../../native/paView'
 import { useRoomConnection, useRoomEngineStats, useRoomLevel, useRoomMixer, useRoomPa, useRoomPerform } from '../../state/roomHooks'
 import { instrumentInfo, performerName } from '../../roomDetailModel'

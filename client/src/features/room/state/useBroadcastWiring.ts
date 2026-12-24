@@ -3,7 +3,7 @@
  * 내가 방송 담당이 되면 엔진 믹스를 관람자에게 보내기 시작하고, 관람자 목록을 맞추고, 실패한 연결을 주기적으로 다시 시도한다.
  */
 import { useEffect, useRef } from 'react'
-import { engineErrorMessage } from '../../../native/engineApi'
+import { engineErrorMessage } from '../../../native/engineEnv'
 import type { MixBroadcasterApi } from '../../../native/idleSession'
 import type { JoinLifecycle } from './joinLifecycle'
 import type { RoomSessionStore, RoomSnapshot } from './roomSessionStore'

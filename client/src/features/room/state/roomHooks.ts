@@ -4,7 +4,8 @@
  * 조각이 그대로면 그 훅을 쓰는 컴포넌트는 다시 그리지 않는다.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo } from 'react'
-import { isNativeApp, type EngineStats, type MetronomeBeatUnit, type MetronomeClickSound, type PeerStats } from '../../../native/engineApi'
+import { isNativeApp } from '../../../native/engineEnv'
+import type { EngineStats, MetronomeBeatUnit, MetronomeClickSound, PeerStats } from '../../../native/engineApi'
 import type { BackingCommands } from '../../../native/backingSession'
 import type { PaCommands } from '../../../native/paSession'
 import type { FirstAudioSummary } from '../../../native/firstAudio'

@@ -12,11 +12,11 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@tauri-apps/plugin-updater', () => ({ check: async () => h.update }))
 vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: async () => {} }))
-vi.mock('./engineApi', () => ({
+vi.mock('./engineEnv', () => ({
   isNativeApp: () => true,
   engineErrorMessage: (e: unknown) => String(e),
-  engineStats: async () => ({ running: false }),
 }))
+vi.mock('./engineApi', () => ({ engineStats: async () => ({ running: false }) }))
 
 beforeEach(() => {
   vi.resetModules()

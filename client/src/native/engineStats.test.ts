@@ -14,7 +14,9 @@ const core = vi.hoisted(() => {
     ),
   }
 })
-vi.mock('@tauri-apps/api/core', () => ({ invoke: core.invoke, isTauri: () => true, Channel: class {} }))
+vi.mock('@tauri-apps/api/core', () => ({ invoke: core.invoke, Channel: class {} }))
+// 데스크톱 앱 표시(isNativeApp은 engineEnv가 전역 isTauri로 본다)
+vi.stubGlobal('isTauri', true)
 
 import { engineStats } from './engineApi'
 

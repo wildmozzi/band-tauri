@@ -7,7 +7,7 @@
  * 데스크톱 앱에서 불러오기에 실패했으면(로컬 묶음이라 드물다) 엔진 없는 세션으로 시작하되, 연주 시작 때 다시 불러와
  * 성공하면 그때부터 진짜 세션·방송으로 넘어간다(DeferredPerformSession·deferredMixBridge). 다시 실패하면 앱 재시작 안내.
  */
-import { isNativeApp } from './engineApi'
+import { isNativeApp } from './engineEnv'
 import {
   IdleMixBroadcaster,
   IdleMixSource,

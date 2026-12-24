@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({ native: false, implLoads: 0 }))
-vi.mock('../../native/engineApi', async (importOriginal) => ({
+vi.mock('../../native/engineEnv', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   isNativeApp: () => h.native,
 }))

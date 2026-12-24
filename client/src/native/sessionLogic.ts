@@ -12,7 +12,8 @@
  * - 정원(6명) 초과로 거부한 피어는 대기열에 두었다가 자리가 나면 등록한다 (M2).
  * - engine_add_peer 실패 피어는 같은 descriptor로 재시도할 수 있게 보관한다 (M1).
  */
-import { MAX_PERFORMERS, type LocalDescriptor } from './engineApi'
+import { MAX_PERFORMERS } from './engineEnv'
+import type { LocalDescriptor } from './engineApi'
 
 export type SessionAction =
   | { kind: 'broadcast'; descriptor: LocalDescriptor }

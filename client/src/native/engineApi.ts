@@ -7,7 +7,8 @@
  * `@tauri-apps/api/core`는 import 시점에 Tauri 전역을 건드리지 않고,
  * 모든 커맨드는 `isNativeApp()` 가드 뒤에서만 invoke 한다.
  */
-import { Channel, invoke as tauriInvoke, isTauri } from '@tauri-apps/api/core'
+import { Channel, invoke as tauriInvoke } from '@tauri-apps/api/core'
+import { isNativeApp } from './engineEnv'
 import type {
   DeviceInfo,
   DriverKind,
@@ -33,15 +34,8 @@ export type * from './engineTypes'
 // 환경 감지
 // ============================================================================
 
-/** Tauri 데스크톱 앱에서 실행 중인지 (연주는 앱에서만 가능) */
-export function isNativeApp(): boolean {
-  if (typeof window === 'undefined') return false
-  try {
-    return isTauri()
-  } catch {
-    return false
-  }
-}
+// isNativeApp·engineErrorMessage·상수는 웹 첫 화면 묶음용 engineEnv.ts에 있다(여기서 다시 내보낸다)
+export { engineErrorMessage, ENGINE_SAMPLE_RATE, isNativeApp, MAX_PAYLOAD_BYTES, MAX_PERFORMERS, MIX_CHUNK_MS } from './engineEnv'
 
 /** 커맨드 호출(이름은 글자 그대로 넘긴다 — `contract_tests.rs`가 소스에서 찾아 대조한다). native 안의 래퍼 모듈만 쓴다 */
 export async function invoke<T>(cmd: string, args?: Record<string, unknown> | Uint8Array, options?: { headers: Record<string, string> }): Promise<T> {
@@ -50,29 +44,6 @@ export async function invoke<T>(cmd: string, args?: Record<string, unknown> | Ui
   }
   // `Uint8Array`는 raw 본문으로 간다(음원 스템·PCM 조각 — raw가 막혔을 때의 대체는 backingEngine). 머리글은 raw 본문 커맨드만 쓴다
   return options ? tauriInvoke<T>(cmd, args, options) : tauriInvoke<T>(cmd, args)
-}
-
-/**
- * `"코드: "` 머리(설계 문서 4절 "오류 코드"). 엔진 코드는 이 첫 낱말 넷 중 하나로 시작하고, 엔진은 이 꼴의 글을 `Code`로만
- * 만든다(`contract_tests.rs`) — 이 머리가 있으면 코드다. 낱말이 코드 목록과 맞는지는 engineErrors.test가 본다.
- * 이 파일은 웹 첫 묶음에 실린다: 코드 목록·코드로 가르는 함수는 여기 두지 않고 데스크톱 지연 묶음의 engineErrors.ts에 둔다(묶음 예산)
- */
-const CODE_HEAD = /^(engine|measure|device|backing)-[a-z-]+: /
-
-/** invoke 에러(Rust `Result<T, String>`의 Err — 문자열·Error·그 밖의 값)의 글 그대로(코드 포함) */
-function errorText(err: unknown): string {
-  if (typeof err === 'string') return err
-  if (err instanceof Error) return err.message
-  try {
-    return JSON.stringify(err)
-  } catch {
-    return String(err)
-  }
-}
-
-/** invoke 에러를 사람이 읽을 글로: 코드가 있으면 뗀 설명만(안내·로그용), 없으면 글 그대로 */
-export function engineErrorMessage(err: unknown): string {
-  return errorText(err).replace(CODE_HEAD, '')
 }
 
 // ============================================================================
@@ -339,13 +310,3 @@ function toFloat32(data: unknown): Float32Array | null {
   }
   return null
 }
-
-// ============================================================================
-// 상수
-// ============================================================================
-
-export const ENGINE_SAMPLE_RATE = 48000
-export const MIX_CHUNK_MS = 20
-export const MAX_PERFORMERS = 6
-/** 패킷 오디오 페이로드 상한 (설계 1.3) */
-export const MAX_PAYLOAD_BYTES = 1200
