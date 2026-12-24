@@ -176,6 +176,14 @@ export function createConnection(limits: WsLimits, verifyToken: WsDeps['verifyTo
     const allowMessage = (msg: Msg): boolean => {
       const client = ctx.client
       if (msg.type === 'leave') return allowLeave()
+      // 관객 PA 조작(P2-30)은 일반 버킷 대신 전용 버킷(초당 40, 순간 60 — 페이더를 끄는 동안 채널당 초당 20개가 온다).
+      // 넘으면 pa-rate-limited로 알리고 다른 버림과 같이 센다(maxDropped면 1008)
+      if (msg.type === 'pa-mix-set') {
+        if (svc.paMix.takeSet(client)) return true
+        svc.paMix.noteRateLimited(ws, client)
+        countDropped()
+        return false
+      }
       // 관람 중계는 일반 버킷 대신 중계 버킷(방송 담당은 방 인원에 비례) — 쌍별·대상별 전달 한도는 viewerRelay에서 그대로
       let ok = RELAY_MESSAGE_TYPES.has(msg.type) ? takeRelayMessage(client, registry, limits) : client.conn.msgBucket.take()
       if (ok && msg.type === 'chat') ok = client.conn.chatBucket.take()
@@ -203,15 +211,20 @@ export function createConnection(limits: WsLimits, verifyToken: WsDeps['verifyTo
       return false
     }
 
+    /** 버린 메시지 하나를 센다. maxDropped에 닿아 연결을 닫았으면 true */
+    const countDropped = (): boolean => {
+      const client = ctx.client
+      client.conn.dropped++
+      if (client.conn.dropped < limits.maxDropped) return false
+      console.warn(`[WS] ${ctx.id.slice(0, 8)} exceeded rate limit repeatedly - closing`)
+      ws.close(1008, 'Rate limit exceeded')
+      return true
+    }
+
     /** 속도 제한으로 버린 메시지 하나: dropped를 세고(maxDropped면 1008), 1초에 한 번 rate-limited로 알린다 */
     const noteDropped = (type: string): void => {
       const client = ctx.client
-      client.conn.dropped++
-      if (client.conn.dropped >= limits.maxDropped) {
-        console.warn(`[WS] ${ctx.id.slice(0, 8)} exceeded rate limit repeatedly - closing`)
-        ws.close(1008, 'Rate limit exceeded')
-        return
-      }
+      if (countDropped()) return
       const now = Date.now()
       if (now - client.conn.lastRateLimitNotice > 1000) {
         client.conn.lastRateLimitNotice = now

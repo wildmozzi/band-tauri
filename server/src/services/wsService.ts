@@ -9,6 +9,7 @@ import { MAX_MESSAGE_BYTES } from '../signaling/protocol'
 import { DEFAULT_LIMITS, type WsDeps, type WsLimits, type WsOptions } from '../signaling/types'
 import { createMetronome } from '../signaling/metronome'
 import { createBacking, type BackingGate } from '../signaling/backing'
+import { createPaMix } from '../signaling/paMix'
 import { createConnection } from '../signaling/connection'
 import { supabaseDeps } from '../signaling/supabaseDeps'
 import { createRegistry, type ActivityCounts } from '../signaling/registry'
@@ -61,6 +62,17 @@ export function wsBacking(wss: WebSocketServer): BackingGate | null {
   return backingByServer.get(wss) ?? null
 }
 
+/** 서버별 관객 PA 종료 쓰기 (P2-30). 상태 맵은 내보내지 않고 함수만 건다 */
+const paFlushByServer = new WeakMap<WebSocketServer, (timeoutMs: number) => Promise<{ rooms: number; timedOut: boolean }>>()
+
+/**
+ * 서버 정상 종료 때: 이 WS 서버에서 바뀐 관객 PA 믹스를 한 번 쓴다(기다리는 상한 timeoutMs). 모르는 서버면 쓴 것 없음.
+ * 설계 audience-pa-design 1.2절 — index.ts의 종료 신호 처리가 부른다
+ */
+export function wsFlushPaMix(wss: WebSocketServer, timeoutMs: number): Promise<{ rooms: number; timedOut: boolean }> {
+  return paFlushByServer.get(wss)?.(timeoutMs) ?? Promise.resolve({ rooms: 0, timedOut: false })
+}
+
 export function initializeWebSocket(
   server: HttpServer | HttpsServer,
   supabase: SupabaseClient | null,
@@ -85,6 +97,7 @@ export function initializeWebSocket(
   const performers = createPerformers(roomMeta, insecureDevMode)
   const metronome = createMetronome(registry, roomMeta, deps, limits)
   const backing = createBacking(registry, deps)
+  const paMix = createPaMix(registry, roomMeta, deps, limits, insecureDevMode)
   const nativeSession = createNativeSession(registry, env, options.relaySender)
   const participantTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const resume = createResume(registry)
@@ -95,7 +108,7 @@ export function initializeWebSocket(
    */
   const svc: SignalingServices = {
     env, deps, limits, insecureDevMode,
-    registry, roomMeta, requests, capacity, password, performers, metronome, backing, nativeSession, resume,
+    registry, roomMeta, requests, capacity, password, performers, metronome, backing, paMix, nativeSession, resume,
     participantTimers, verifyAuth: connection.verifyAuth,
   }
 
@@ -103,6 +116,7 @@ export function initializeWebSocket(
   const wss = new WebSocketServer({ server, maxPayload: MAX_MESSAGE_BYTES })
   activityByServer.set(wss, () => registry.activityCounts(resume.isSuspended))
   backingByServer.set(wss, backing)
+  paFlushByServer.set(wss, paMix.flush)
   instrumentCountsByServer.set(wss, registry.instrumentCounts)
 
   if (insecureDevMode) {
@@ -119,6 +133,7 @@ export function initializeWebSocket(
     performers.sweep(now)
     connection.sweep()
     roomMeta.sweep(now, hasRoom)
+    paMix.sweep(now, resume.isSuspended)
     for (const c of allClients()) {
       if (resume.isSuspended(c.id)) continue // 이미 끊긴 연결 (재개 대기)
       if (!c.conn.isAlive) {
@@ -156,6 +171,7 @@ export function initializeWebSocket(
     clearInterval(bufferWatch)
     for (const t of participantTimers.values()) clearTimeout(t)
     resume.clearTimers()
+    paMix.clearTimers()
   })
 
   wss.on('error', (err) => {

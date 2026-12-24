@@ -1,0 +1,14 @@
+[
+  { "name": "no performers", "performers": [], "expected": null },
+  { "name": "a single performer", "performers": [{ "id": "m", "isHost": false }], "expected": "m" },
+  { "name": "a single performing host", "performers": [{ "id": "h", "isHost": true }], "expected": "h" },
+  { "name": "the performing host wins over a smaller id", "performers": [{ "id": "a", "isHost": false }, { "id": "z", "isHost": true }], "expected": "z" },
+  { "name": "no host among the performers: smallest id", "performers": [{ "id": "m", "isHost": false }, { "id": "b", "isHost": false }, { "id": "x", "isHost": false }], "expected": "b" },
+  { "name": "order of the list does not matter", "performers": [{ "id": "x", "isHost": false }, { "id": "b", "isHost": false }, { "id": "m", "isHost": false }], "expected": "b" },
+  { "name": "two hosts (should not happen): smallest host id", "performers": [{ "id": "k", "isHost": true }, { "id": "c", "isHost": true }, { "id": "a", "isHost": false }], "expected": "c" },
+  { "name": "ids compare by UTF-16 code unit: digits before upper case before lower case", "performers": [{ "id": "b1", "isHost": false }, { "id": "B2", "isHost": false }, { "id": "9z", "isHost": false }], "expected": "9z" },
+  { "name": "ids compare as strings, not numbers", "performers": [{ "id": "10", "isHost": false }, { "id": "9", "isHost": false }], "expected": "10" },
+  { "name": "a prefix sorts before the longer id", "performers": [{ "id": "abc", "isHost": false }, { "id": "ab", "isHost": false }], "expected": "ab" },
+  { "name": "uuid client ids", "performers": [{ "id": "8ee0cd3a-4505-4e97-a489-0a03005963ea", "isHost": false }, { "id": "1f0c2b7e-9d3a-4c55-8a10-6b2f0e4d9c11", "isHost": false }, { "id": "c4a1e2d3-0b5f-4a6e-9c7d-2e8f1a3b4c5d", "isHost": false }], "expected": "1f0c2b7e-9d3a-4c55-8a10-6b2f0e4d9c11" },
+  { "name": "the host stopped performing (not in the list): smallest remaining id", "performers": [{ "id": "q", "isHost": false }, { "id": "p", "isHost": false }], "expected": "p" }
+]

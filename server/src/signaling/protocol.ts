@@ -167,6 +167,43 @@ export interface BackingState {
   ready: Record<string, BackingReadyStatus>
 }
 
+// ---------- 관객 PA — 관람 방송 전용 믹스 (P2-30, 계약: native-engine-design.md 5절, 상세: audience-pa-design.md 1·2절) ----------
+
+/** 값 범위: gain은 엔진 `clamp_gain`과 같은 0..4(선형, 1 = 0 dB), pan은 −1..1 */
+export const PA_GAIN_MAX = 4
+/** 방 하나가 기억하는 채널 수 상한. 넘으면 방에 없는 사람의 가장 오래된 값부터 버린다 */
+export const PA_MAX_CHANNELS = 32
+/** 서버 정상 종료 때 바뀐 방을 쓰며 기다리는 상한 */
+export const PA_SHUTDOWN_FLUSH_MS = 2000
+
+/** 채널 하나의 PA 값 */
+export interface PaChannel {
+  gain: number
+  pan: number
+  muted: boolean
+}
+
+export type PaSubscribeRejectReason = 'not-performing' | 'engine-off' | 'not-broadcaster'
+
+/**
+ * S→C `pa-mix-state`의 본문. 받는 사람: PA 조절 권한이 있는 로그인 연결과, 구독이 받아들여진 방송 담당 한 명뿐이다.
+ * - `epoch`: 그 방의 PA 상태를 서버 메모리에 올릴 때마다 새로 만드는 무작위 문자열. `rev`: 그 안에서 믹스 값이 바뀔 때마다 +1(1부터).
+ *   앱은 `epoch`가 다르면 무조건, 같으면 `rev`가 같거나 크면 적용한다
+ * - `channels`: 지금 연주 중인 사람 전원(기본값 포함). `peerId` = 그 연결의 clientId(= 엔진 peerId) — userId는 나가지 않는다
+ * - `ackOp`: **받는 그 연결**이 보낸 조작 가운데 이 상태에 반영된 마지막 `op`(없으면 0)
+ * - `broadcaster`(지금 구독자의 peerId 또는 null)·`by`(마지막으로 바꾼 사람)는 `canControl`인 사람에게만 싣는다
+ */
+export interface PaMixState {
+  epoch: string
+  rev: number
+  canControl: boolean
+  ackOp: number
+  master: { gain: number }
+  channels: ({ peerId: string } & PaChannel)[]
+  broadcaster?: string | null
+  by?: { clientId: string; nickname: string }
+}
+
 // ---------- 송신 메시지(서버 → 클라이언트) ----------
 // 모양의 기준은 서버 코드와 test/fixtures/ws-transcript.json이다. 서버 send는 아직 이 타입으로 검사하지 않는다
 // (S3은 위치만 옮겨 아직 하지 않음 — S4 이후). 지금은 e2e mock(client/e2e/mocks/signaling.ts)이 이 타입으로 맞춰 mock이 서버와 어긋나면 e2e tsc가 실패한다.
@@ -194,6 +231,9 @@ export type ServerError =
   | ErrorOf<'login-required' | 'chat-login-required' | 'perform-not-approved' | 'room-full-performers' | 'descriptor-invalid' | 'key-conflict' | 'ssrc-conflict' | 'metronome-invalid' | 'metronome-host-only' | 'demote-not-performer'>
   /** 음원 조작 거부(P2-38). 연주자에게는 곧이어 현재 `backing-state`를 보낸다(곡이 한 번도 없던 방이면 없음) */
   | ErrorOf<'backing-not-performer' | 'backing-stale-track' | 'backing-invalid' | 'backing-rate-limited'>
+  /** 관객 PA 거부(P2-30). 값은 싣지 않는다. `pa-subscribe-rejected`는 권한 거부가 아니다(앱은 탭을 닫지 않고 다시 구독한다) */
+  | ErrorOf<'pa-not-allowed' | 'pa-invalid' | 'pa-unknown-channel' | 'pa-rate-limited'>
+  | ErrorOf<'pa-subscribe-rejected', { reason: PaSubscribeRejectReason }>
 
 /** 방 안 브로드캐스트(broadcastToRoom)가 붙이는 보낸 사람 표시. 둘 다 보낸 사람의 clientId */
 type FromSender = { oderId: string; from: string }
@@ -241,3 +281,7 @@ export type ServerMessage =
   | ({ type: 'backing-state' } & BackingState)
   /** 준비 상태만 바뀜 (P2-38). seq를 올리지 않는다 */
   | { type: 'backing-ready-state'; trackId: string; ready: Record<string, BackingReadyStatus> }
+  /** 관객 PA 상태 전체 (P2-30). 권한자와 구독이 받아들여진 방송 담당에게만 */
+  | ({ type: 'pa-mix-state' } & PaMixState)
+  /** 관객 PA 조절 권한이 바뀌었다 (P2-30). true면 곧이어 `pa-mix-state`가 온다. 권한을 가진 적 없는 사람에게는 보내지 않는다 */
+  | { type: 'pa-mix-access'; canControl: boolean }

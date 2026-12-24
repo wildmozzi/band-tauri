@@ -4,6 +4,7 @@ import { handleChat } from './chat'
 import type { Ctx } from './ctx'
 import { handleJoin, handleLeaveMessage } from './membership'
 import { handleMetronome, type MetronomeSvc } from './metronome'
+import { handlePaMixGet, handlePaMixReset, handlePaMixSet, handlePaMixSubscribe, handlePaMixUnsubscribe, type PaMixSvc } from './paMix'
 import { handleNativeDescriptor, handleNativeLeave, handleRelayTokenRequest, type NativeSessionSvc } from './nativeSession'
 import { handleStartPerforming, handleStopPerforming, type PerformersSvc, type StartPerformingSvc, type StopPerformingSvc } from './performers'
 import type { Msg } from './protocol'
@@ -24,7 +25,7 @@ import { handleViewerSignal } from './viewerRelay'
  * 서버 인스턴스 하나의 공용 서비스. 조립부(wsService)가 한 번 만들고, 모든 연결의 ctx.svc가 **이 객체 하나**를 가리킨다.
  * 각 핸들러 모듈은 자기가 쓰는 조각(…Svc)만 타입으로 적는다. 이 타입은 그 조각들을 모두 만족해야 한다(아래 handlers 표가 검사).
  */
-export interface SignalingServices extends AuthSvc, PerformersSvc, NativeSessionSvc, MetronomeSvc, RequestsSvc, BackingSvc {
+export interface SignalingServices extends AuthSvc, PerformersSvc, NativeSessionSvc, MetronomeSvc, RequestsSvc, BackingSvc, PaMixSvc {
   env: Env
 }
 
@@ -68,6 +69,11 @@ const handlers: Record<string, Handler> = Object.assign(Object.create(null) as R
   'demote-performer': handleDemotePerformer,
   'backing-control': handleBackingControl,
   'backing-ready': handleBackingReady,
+  'pa-mix-get': handlePaMixGet,
+  'pa-mix-set': handlePaMixSet,
+  'pa-mix-reset': handlePaMixReset,
+  'pa-mix-subscribe': handlePaMixSubscribe,
+  'pa-mix-unsubscribe': handlePaMixUnsubscribe,
   'leave': handleLeaveMessage,
 } satisfies Record<string, Handler>)
 

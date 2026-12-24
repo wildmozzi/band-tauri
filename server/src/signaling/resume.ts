@@ -252,7 +252,11 @@ export function announceResumed(ctx: Ctx<ResumeSvc>) {
   send(ws, anonymous
     ? { type: 'auth-result', authenticated: false, userId: null, resumed: true, resumeToken: ctx.svc.resume.issueAnonToken(client) }
     : { type: 'auth-result', authenticated: true, userId: client.auth.userId ?? null, resumed: true })
-  if (client.member.roomId && hasRoom(client.member.roomId)) sendRoomState(ctx, client.member.roomId)
+  if (client.member.roomId && hasRoom(client.member.roomId)) {
+    sendRoomState(ctx, client.member.roomId)
+    // 관객 PA(P2-30): 권한을 다시 묻고 권한자면 현재 상태를 다시 보낸다(유예 동안 죽은 소켓으로 간 변경을 따라잡는다)
+    ctx.svc.paMix.onMemberJoined(client)
+  }
   // 유예 중에 이양으로 메트로놈이 꺼졌다: 그때 못 받은 알림을 지금 보내 내 기준 클릭도 끄게 한다(PR #53 L2)
   if (client.resume.pendingMetronomeStop) {
     client.resume.pendingMetronomeStop = false
