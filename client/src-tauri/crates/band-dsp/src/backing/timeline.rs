@@ -56,6 +56,13 @@ const GAP_FIT_US: f64 = 400.0;
 /// 견준다: 낮은 관측이 오면 뜀이 아닌 것이고, 이만큼 모여도 떠 있으면 공백이다. `GAP_US`(3 ms)를 넘는 뜀은 지터로 생기지 않으므로
 /// 기다리지 않는다. 콜백 3.7 ms(48k 180프레임) 아래 장치는 150 ms에 이미 이만큼 있어 달라지지 않는다.
 const UP_CONFIRM: u16 = 40;
+/// 더 모으는 시간의 한도(µs). 콜백이 아주 긴 장치(44.1k/2048 = 46 ms)는 40개를 모으는 데 절편 창(2초)만큼 걸려, 그 사이 절편이 스스로
+/// 새 수준으로 넘어가면 다시 시작이 "움직인 양 0"으로 보고된다(#345 리뷰 L3).
+const HOLD_MAX_US: f64 = 1_000_000.0;
+/// 더 모으는 중에 그 창의 최솟값보다 `GAP_US` 넘게 뜬 관측이 이만큼 이어지면 큰 공백이다 — 더 모으기를 끝내고 창을 새로 열어, 다음 창이
+/// 평소처럼 잡게 한다(#345 리뷰 M1). 더 모으는 창은 최솟값(큰 공백 **전**의 관측)만 봐서, 작은 공백 직후의 큰 공백을 40개가 찰 때까지 못 봤다
+/// (441프레임 0.44초, 1024프레임 0.90초 — 그동안 소리가 공백만큼 어긋난 채 나간다). 늦은 관측 하나와 가르려고 이어진 수를 본다.
+const HIGH_CONFIRM: u8 = 2;
 /// 아래로 뛴 것으로 보려면 이어서 봐야 하는 관측 수. 하나뿐이면 이른 관측(읽는 순서 사이의 선점)으로 보고 버린다.
 const LOW_CONFIRM: u8 = 2;
 
@@ -129,6 +136,8 @@ pub struct DeviceTimeline {
     /// 절편보다 문턱 넘게 아래인 관측이 이어지는 동안의 최솟값 점과 그 수.
     low: Point,
     low_n: u8,
+    /// 더 모으는 중에 그 창의 최솟값보다 `GAP_US` 넘게 뜬 관측이 이어진 수(`HIGH_CONFIRM`).
+    high_n: u8,
     generation: u32,
     jump_us: f64,
     last_played: u64,
@@ -156,6 +165,7 @@ impl DeviceTimeline {
             short_prev: [EMPTY; 2],
             low: EMPTY,
             low_n: 0,
+            high_n: 0,
             generation: 0,
             jump_us: 0.0,
             last_played: 0,
@@ -246,6 +256,7 @@ impl DeviceTimeline {
         self.short_prev = [p; 2];
         self.short_base = [p; 2];
         self.low_n = 0;
+        self.high_n = 0;
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -325,6 +336,23 @@ impl DeviceTimeline {
             self.restart_short(wall_us);
         } else {
             self.low_n = 0;
+            // 더 모으는 창의 최솟값(큰 공백 전의 수준)보다 `GAP_US` 넘게 떴는가. 절편과 견주면 안 된다: 3 ms 언저리의 공백 하나가 "작은 뜀 +
+            // 지터"로 여기 걸려 창을 거듭 새로 열고, 40개가 차지 않아 몇 초를 못 잡는다(2피어 시뮬레이션: 3 ms 공백 1.56 → 4.67초).
+            let high = (0..2).any(|i| self.short_held[i] && d - self.detrended(self.short[i]) > GAP_US);
+            if high {
+                self.high_n += 1;
+                if self.high_n >= HIGH_CONFIRM {
+                    // 더 모으기를 끝내고 두 창을 지금 새로 연다. 앞 차례(`short_prev`)는 옛 수준 그대로라, 큰 공백 뒤의 관측만 든 다음
+                    // 창이 닫히며 평소 길로 한 번에 다시 시작한다. 여기서 바로 다시 시작하지 않는 까닭: 관측 두 개의 최솟값은
+                    // 0.3~0.5 ms 떠 있고, 서보가 그 자리로 다시 맞춘 뒤 ±300ppm으로 1초 동안 되돌린다(2피어 시뮬레이션에서 봤다).
+                    self.restart_short(wall_us);
+                    // 첫 창은 75 ms 뒤에 닫는다 — 평소에도 공백 뒤 75 ms치 관측이면 닫는다(창 둘이 엇갈린 까닭).
+                    self.short_start_us = [wall_us - SHORT_US / 2.0, wall_us];
+                    self.high_n = 0;
+                }
+            } else {
+                self.high_n = 0;
+            }
             for i in 0..2 {
                 let age = wall_us - self.short_start_us[i];
                 if age < SHORT_US {
@@ -339,11 +367,12 @@ impl DeviceTimeline {
                 let s = self.short[i];
                 let prev = self.short_prev[i];
                 let mut jump = self.detrended(s) - self.detrended(prev);
+                let more = self.short_n[i] < UP_CONFIRM && age < HOLD_MAX_US;
                 // 관측 몇 개만으로 조금 떠 보이는 창은 닫지 않고 더 모은다(`UP_CONFIRM`): 다음 관측에서 다시 본다.
-                self.short_held[i] |= jump.is_finite() && jump > gap && jump <= GAP_US && self.short_n[i] < UP_CONFIRM;
+                self.short_held[i] |= jump.is_finite() && jump > gap && jump <= GAP_US && more;
                 if self.short_held[i] && jump <= GAP_US {
                     jump = self.detrended(s) - self.detrended(prev).min(self.detrended(self.short_base[i]));
-                    if jump > gap && self.short_n[i] < UP_CONFIRM {
+                    if jump > gap && more {
                         continue;
                     }
                 }
@@ -593,6 +622,40 @@ mod tests {
             // 편향은 창(2초)의 최솟값이 0에서 떨어진 만큼이다 — 관측이 적을수록 크다(콜백 21 ms면 2초에 94개)
             // 콜백 21 ms(창에 관측 7개, 절편 창에 94개)는 드물게 남는다: 30분에 1회, 움직임 0.16 ms(고치기 전 수백 회·0.7 ms)
             assert!(restarts <= if burst > 500 { 2 } else { 0 } && moved < 250.0 && worst < 350.0, "{rate}/{burst}: 다시 시작 {restarts}회, 움직임 {moved}, 편향 {worst}");
+        }
+    }
+
+    /// 작은 공백(1.5 ms) 바로 뒤의 큰 공백(5·50 ms): 콜백이 긴 장치는 작은 공백을 더 모으는 중이다(`UP_CONFIRM`) — 그래도 큰 공백은
+    /// 관측 `HIGH_CONFIRM`개 + 75 ms 만에 잡는다 — develop(0.14~0.21초)과 같다(#345 리뷰 M1). 고치기 전에는 40개가 찰 때까지 최솟값(큰 공백 전의 관측)만 봐서 441프레임은
+    /// 0.44~0.48초, 1024프레임은 0.90~0.94초 동안 큰 공백만큼 어긋나 있었다(develop은 0.14~0.21초).
+    #[test]
+    fn a_big_gap_while_collecting_more_is_caught_at_once() {
+        for (rate, burst) in [(44_100u32, 441u64), (48_000, 480), (48_000, 1024), (48_000, 128)] {
+            for after_ms in [80.0, 160.0, 300.0] {
+                for big_ms in [5.0, 50.0] {
+                    let (mut worst, mut sum) = (0f64, 0.0);
+                    for seed in 1..=24u64 {
+                        let mut sim = Sim::new(rate, burst, 150.0, seed * 7919);
+                        sim.run(30.0);
+                        let before = sim.tl.map().unwrap();
+                        sim.base_us += 1_500.0;
+                        sim.run(after_ms / 1000.0);
+                        sim.base_us += big_ms * 1000.0;
+                        let t_gap = sim.truth(sim.played as f64);
+                        let out = sim.run(6.0);
+                        // 편향이 0.35 ms 안에 들어 그 뒤로 머무는 때
+                        let settled = out.iter().rev().take_while(|(t, m)| (m.wall_us - t).abs() <= 350.0).last().map_or(f64::INFINITY, |(t, _)| t - t_gap);
+                        worst = worst.max(settled);
+                        sum += settled;
+                        let m = sim.tl.map().unwrap();
+                        let jump = m.jump_us - before.jump_us;
+                        assert!((jump - 1_500.0 - big_ms * 1e3).abs() <= 400.0, "{rate}/{burst} {after_ms}+{big_ms}: 움직인 양 {jump:.0}µs");
+                        assert!((1..=3).contains(&(m.generation - before.generation)), "{rate}/{burst} {after_ms}+{big_ms}: 세대 {}", m.generation);
+                    }
+                    println!("{rate}/{burst} 1.5 ms 뒤 {after_ms} ms에 {big_ms} ms: 0.35 ms 안까지 평균 {:.0} 최대 {:.0} ms", sum / 24.0 / 1e3, worst / 1e3);
+                    assert!(worst <= 250_000.0, "{rate}/{burst} {after_ms}+{big_ms}: {worst:.0}µs");
+                }
+            }
         }
     }
 

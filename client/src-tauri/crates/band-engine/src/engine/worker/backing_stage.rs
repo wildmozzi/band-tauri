@@ -111,6 +111,8 @@ impl BackingStage {
         let prev = self.ref_seen.take().filter(|p| p.0 == tag);
         let Some(e) = est else { return };
         if let Some((_, p, p_at)) = prev.filter(|p| e.restarts > p.1.restarts) {
+            // 횟수가 둘 넘게 올랐어도 하나로 센다: 세대는 "이어지지 않는다"는 표시일 뿐이고 움직인 양은 아래에서 통째로 잰다
+            // (다시 시작 하나에 표본 8개 = 1초가 들어 이 틱 간격에는 두 번 생기지 않는다).
             self.ref_restarts = self.ref_restarts.wrapping_add(1);
             self.ref_jump_us += e.offset_us - (p.offset_us + p.drift_ppm * 1e-6 * (at_us - p_at));
         }
