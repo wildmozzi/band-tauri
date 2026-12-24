@@ -897,7 +897,7 @@ interface BackingStats extends BackingPlan { trackId: string; state: 'ready' | '
   - 기준 피어(마지막으로 재생·이동한 사람)의 엔진이 사라지면(퇴장·연주 중단·`native-leave`·새 ssrc) 서버가 어림한 위치로 **일시정지**한다(`by.action = 'ref-lost'`, `by.reason = 'left' | 'engine-restart'`). 어림에는 서버 시각만 쓰고 클라이언트가 준 `startUs`는 쓰지 않는다. WS만 끊긴 유예 중에는 유지한다.
   - 방이 비면 상태와 올린 음원을 지운다. 옛 앱은 이 메시지들을 무시한다(그 연주자만 음원이 안 들림).
 
-- **관객 PA — 관람 방송 전용 믹스**(P2-30, **서버(S1)만 구현됨 — 엔진(E1)·앱 연결(C1)·화면(C2)은 미구현**, 상세 [audience-pa-design.md](audience-pa-design.md) 1~2절, 타입 `server/src/signaling/protocol.ts`의 `PaMixState`): 관람자가 듣는 소리의 연주자별 볼륨·팬·음소거와 전체 볼륨을 방 단위로 서버가 갖고, 방송 담당 앱 한 곳이 엔진에 적용한다. 모두 새 메시지이고 기존 메시지는 바뀌지 않는다.
+- **관객 PA — 관람 방송 전용 믹스**(P2-30, **서버(S1)·엔진(E1)·앱 연결(C1) 구현됨 — 화면(C2)은 미구현**, 상세 [audience-pa-design.md](audience-pa-design.md) 1~2절, 타입 `server/src/signaling/protocol.ts`의 `PaMixState`): 관람자가 듣는 소리의 연주자별 볼륨·팬·음소거와 전체 볼륨을 방 단위로 서버가 갖고, 방송 담당 앱 한 곳이 엔진에 적용한다. 모두 새 메시지이고 기존 메시지는 바뀌지 않는다.
   - C→S `pa-mix-get {}` · `pa-mix-set { op, target: { peerId } | 'master', gain?, pan?, muted? }` · `pa-mix-reset { op }` — **권한자만**. `pa-mix-subscribe {}` · `pa-mix-unsubscribe {}` — 방송 담당 앱.
     - `op`는 그 연결이 붙이는 1 이상의 정수(조작마다 +1). `gain`은 `0..4`(선형, 1 = 0 dB), `pan`은 `−1..1`, `muted`는 불리언. `master`에는 `gain`만. `gain`·`pan`·`muted` 가운데 하나는 있어야 한다. `peerId`는 **지금 그 방에서 연주 중인 연결**의 clientId다(연주하지 않는 방장·관람자·다른 방은 `pa-unknown-channel`).
   - S→C `pa-mix-state { epoch, rev, canControl, ackOp, master: { gain }, channels: [{ peerId, gain, pan, muted }], broadcaster?, by? }`.

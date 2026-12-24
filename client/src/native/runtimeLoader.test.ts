@@ -28,6 +28,8 @@ describe('runtimeLoader', () => {
     const bridge = loader.createMixBridge(() => {}, () => {})
     expect(bridge.mixSource).toBeInstanceOf(IdleMixSource)
     expect(bridge.broadcaster).toBeInstanceOf(IdleMixBroadcaster)
+    // 관객 PA 세션(P2-30)은 웹에 없다
+    expect(loader.createPaSession({ send: () => {}, isOpen: () => true })()).toBeNull()
   })
 
   it('데스크톱 앱: preload 뒤에는 진짜 세션(PerformSession)과 방송(MixBroadcaster)을 만든다. preload는 한 번만 받는다', async () => {
@@ -43,6 +45,11 @@ describe('runtimeLoader', () => {
     const bridge = loader.createMixBridge(() => {}, () => {})
     expect(bridge.mixSource).toBeInstanceOf(MixSource)
     expect(bridge.broadcaster).toBeInstanceOf(MixBroadcaster)
+    // 관객 PA 세션(P2-30)은 한 번 만들어 같은 것을 준다
+    const { PaSession } = await import('./paSession')
+    const pa = loader.createPaSession({ send: () => {}, isOpen: () => true })
+    expect(pa()).toBeInstanceOf(PaSession)
+    expect(pa()).toBe(pa())
   })
 
   it('데스크톱 앱에서 불러오기에 실패하면 엔진 없는 세션으로 시작하고, 연주 시작이 다시 불러와 성공하면 진짜 세션으로 넘어간다', async () => {
@@ -58,6 +65,9 @@ describe('runtimeLoader', () => {
     const session = loader.createPerformSession(env)
     expect(session).toBeInstanceOf(loader.DeferredPerformSession)
     const bridge = loader.createMixBridge(() => {}, () => {})
+    // 관객 PA 세션은 런타임을 불러온 뒤 처음 쓸 때 생긴다
+    const pa = loader.createPaSession({ send: () => {}, isOpen: () => true })
+    expect(pa()).toBeNull()
     const seen: string[] = []
     session.subscribe((st) => seen.push(`${st.phase}:${st.error ?? ''}`))
     const opts = { instrument: 'guitar', config: {} as never, nickname: 'n', isHost: false }
@@ -74,6 +84,7 @@ describe('runtimeLoader', () => {
     vi.doMock('./nativeRuntime', () => ({
       createPerformSession: () => ({ getState: () => realState, subscribe: () => () => {}, start: realStart, handleSignal: () => true }),
       createMixBridge: () => ({ mixSource: { acquire: realAcquire }, broadcaster: {} }),
+      createPaSession: () => ({ real: true }),
     }))
     await expect(session.start(opts)).resolves.toBe(true)
     expect(realStart).toHaveBeenCalledWith(opts)
@@ -82,6 +93,7 @@ describe('runtimeLoader', () => {
     expect(session.handleSignal({ type: 'native-descriptor' })).toBe(true)
     await expect(bridge.mixSource.acquire()).resolves.toMatchObject({ stream: 'mix' })
     expect(realAcquire).toHaveBeenCalledOnce()
+    expect(pa()).toEqual({ real: true })
     error.mockRestore()
   })
 

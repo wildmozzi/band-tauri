@@ -208,7 +208,7 @@ describe('reduceRoomSignal — 참가자·WebRTC', () => {
     }, ctx())
     expect(r.patch?.connection).toMatchObject({ peers: ['a', 'b'], isRoomHost: true, roomJoined: true, joinError: null, joinFeedback: '룸 입장 완료 · 동시 연결 3명' })
     expect(Object.keys(r.patch!.roster!)).toEqual(['a'])
-    expect(r.effects).toEqual([{ type: 'set-rejoining', value: false }, { type: 'clear-busy-retry' }, { type: 'keep-viewers', peerIds: ['a'] }, { type: 'remember-password', roomId: 'r1' }])
+    expect(r.effects).toEqual([{ type: 'set-rejoining', value: false }, { type: 'clear-busy-retry' }, { type: 'keep-viewers', peerIds: ['a'] }, { type: 'remember-password', roomId: 'r1' }, { type: 'pa-room-state' }])
   })
 
   it('room-state: 관람 수신은 지금 연주 중인 발신자 것만 남긴다(재개로 유지한 연결의 연주자가 그새 내려간 경우)', () => {
@@ -294,5 +294,29 @@ describe('reduceRoomSignal — 재개 뒤 내 연주 상태 맞추기 (P2-9, #18
     void _omit
     const r = reduceRoomSignal(running(), old, ctx({ verifySelfPerforming: true }))
     expect(r.effects.some((e) => e.type === 'demoted')).toBe(false)
+  })
+})
+
+describe('reduceRoomSignal — 관객 PA (P2-30)', () => {
+  it('pa-mix-state·pa-mix-access는 방 상태를 바꾸지 않고 관객 PA 세션에 넘긴다', () => {
+    for (const p of [{ type: 'pa-mix-state', epoch: 'e1', rev: 1, canControl: true }, { type: 'pa-mix-access', canControl: false }]) {
+      expect(reduceRoomSignal(inRoom(), p, ctx())).toEqual({ handled: true, patch: null, effects: [{ type: 'pa-signal', payload: p }] })
+    }
+  })
+
+  it('pa-* 에러도 관객 PA 세션에 넘긴다 — 구독 거부(pa-subscribe-rejected)를 포함해 방 화면·PA 상태를 바꾸지 않는다', () => {
+    const s = inRoom({ pa: { ...initialRoomState().pa, canControl: true, epoch: 'e1', rev: 4 } })
+    for (const code of ['pa-not-allowed', 'pa-subscribe-rejected', 'pa-invalid', 'pa-unknown-channel', 'pa-rate-limited']) {
+      const p = { type: 'error', code, message: 'x', ...(code === 'pa-subscribe-rejected' ? { reason: 'not-broadcaster' } : {}) }
+      expect(reduceRoomSignal(s, p, ctx())).toEqual({ handled: true, patch: null, effects: [{ type: 'pa-signal', payload: p }] })
+    }
+    // 다른 에러는 그대로다
+    expect(reduceRoomSignal(s, { type: 'error', code: 'rate-limited', message: 'x' }, ctx()).effects).toEqual([{ type: 'server-error', code: 'rate-limited', message: 'x' }])
+  })
+
+  it('room-state를 받으면 관객 PA를 다시 구독하게 알린다 — 이미 나온 방의 늦은 room-state는 알리지 않는다', () => {
+    const roomState = { type: 'room-state', peerIds: [], participants: [], isHost: true }
+    expect(reduceRoomSignal(inRoom(), roomState, ctx()).effects).toContainEqual({ type: 'pa-room-state' })
+    expect(reduceRoomSignal(initialRoomState(), roomState, ctx()).effects).toEqual([])
   })
 })

@@ -146,6 +146,7 @@ export class PerformSession {
     this.peerConnector = new PeerConnector(engine, {
       ...host,
       beforeAdd: (peerId) => this.noteAddPeer(peerId),
+      peerPa: (peerId) => env.peerPa?.(peerId) ?? null,
       onAdded: (peerId) => this.machine.addPeerSucceeded(peerId),
       onAddFailed: (peerId) => this.machine.addPeerFailed(peerId),
       onRetryDue: (peerId) => this.runActions(this.machine.retryAddPeer(peerId)),

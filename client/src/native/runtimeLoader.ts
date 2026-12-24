@@ -18,6 +18,7 @@ import {
   type PerformSessionApi,
 } from './idleSession'
 import type { HostMetronomeTicket, PerformState, SessionEnv, SignalOut, StartOptions } from './performSession'
+import type { PaHost, PaSessionApi } from './paSession'
 
 type NativeRuntime = typeof import('./nativeRuntime')
 
@@ -127,12 +128,23 @@ export class DeferredPerformSession implements PerformSessionApi {
 }
 
 type MixBridge = { mixSource: MixSourceApi; broadcaster: MixBroadcasterApi }
+/** 실제 방송 시작·정지에 걸 일(관객 PA 구독·해제) */
+type BroadcastHooks = { onStart?: () => Promise<unknown> | void; onStop?: () => void }
 
 /** 관람 방송(연주 중인 방송 담당 → 관람자). 엔진 런타임이 없으면 열리지 않는 빈 방송 */
-export function createMixBridge(send: (payload: SignalOut) => void, onViewerCountChange: (connected: number) => void): MixBridge {
-  if (runtime) return runtime.createMixBridge(send, onViewerCountChange)
+export function createMixBridge(send: (payload: SignalOut) => void, onViewerCountChange: (connected: number) => void, hooks?: BroadcastHooks): MixBridge {
+  if (runtime) return runtime.createMixBridge(send, onViewerCountChange, hooks)
   if (!isNativeApp()) return { mixSource: new IdleMixSource(), broadcaster: new IdleMixBroadcaster() }
-  return deferredMixBridge(() => runtime?.createMixBridge(send, onViewerCountChange) ?? null)
+  return deferredMixBridge(() => runtime?.createMixBridge(send, onViewerCountChange, hooks) ?? null)
+}
+
+/**
+ * 관객 PA 세션(P2-30)을 주는 함수. 엔진 런타임이 있을 때만 만든다(한 번) — 웹은 늘 null(웹에는 PA 화면도 방송도 없다),
+ * 데스크톱 앱이 런타임을 아직 못 불러왔으면 불러온 뒤 처음 쓸 때 만든다(그 전에 온 PA 메시지는 버려진다 — 방송을 시작하면 구독으로 다시 받는다)
+ */
+export function createPaSession(host: PaHost): () => PaSessionApi | null {
+  let pa: PaSessionApi | null = null
+  return () => (pa ??= runtime?.createPaSession(host) ?? null)
 }
 
 /**

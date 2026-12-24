@@ -26,6 +26,7 @@ export function useNativeSession(env: SessionEnv): { session: PerformSessionApi 
       getSelfId: () => envRef.current.getSelfId(),
       getRoomId: () => envRef.current.getRoomId(),
       getOtherPerformers: () => envRef.current.getOtherPerformers(),
+      peerPa: (peerId) => envRef.current.peerPa?.(peerId) ?? null,
       backing: env.backing,
     })
   }

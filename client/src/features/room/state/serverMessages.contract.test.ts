@@ -49,12 +49,12 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 /**
- * 서버가 먼저 나간 것(앱 수신 처리는 뒤 단계). 관객 PA(P2-30)는 서버(S1)가 먼저이고 앱 연결은 C1이다
- * (docs/overhaul/audience-pa-design.md 9절) — 그 사이 서버는 이 메시지들을 옛 앱에게도 보내고(방장에게 `pa-mix-*`),
- * 앱은 모르는 type을 무시한다. **C1이 수신 처리를 넣으면 아래 목록에서 지운다**: 다루기 시작했는데 목록에 남아 있으면 시험이 실패한다.
+ * 서버가 먼저 나간 것(앱 수신 처리는 뒤 단계) — 지금은 없다. 서버가 앱보다 먼저 나가는 메시지가 생기면 여기 적고, 앱이 수신 처리를
+ * 넣으면 지운다: 다루기 시작했는데 목록에 남아 있으면 시험이 실패한다. (관객 PA P2-30은 C1에서 비웠다 — `pa-mix-*`는 signalReducer가
+ * 관객 PA 세션으로 넘기고, `pa-*` 에러 코드는 native/paSession이 다룬다.)
  */
-const PENDING_TYPES = ['pa-mix-state', 'pa-mix-access']
-const PENDING_ERROR_CODES = ['pa-not-allowed', 'pa-subscribe-rejected', 'pa-invalid', 'pa-unknown-channel', 'pa-rate-limited']
+const PENDING_TYPES: string[] = []
+const PENDING_ERROR_CODES: string[] = []
 
 const clientSources = () => walk(join(ROOT, 'client', 'src')).map((p) => readFileSync(p, 'utf8'))
 

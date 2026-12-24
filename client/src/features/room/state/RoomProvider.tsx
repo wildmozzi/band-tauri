@@ -9,7 +9,10 @@
  * - 메시지: 내 메아리 무시 → 방 사라짐 확인의 답(JoinLifecycle) → 엔진 세션 → reduceRoomSignal(순수) → store.update + effects 실행
  * - 명령(입장·퇴장·연주·요청·믹서…)을 한 번 만들어 컨텍스트로 내보낸다(참조가 바뀌지 않아 리렌더를 퍼뜨리지 않는다)
  * - 기능별 배선은 Provider 전용 훅으로 뗐다(#308 M2, 옮기기만): 연주 세션 미러·요청 상태 정리(usePerformWiring),
- *   방송 시작·정지(useBroadcastWiring), 믹서 값(피어 게인·모니터·마스터 볼륨)을 세션에 알림·클릭 저장값 복원(useMixerWiring)
+ *   방송 시작·정지(useBroadcastWiring), 믹서 값(피어 게인·모니터·마스터 볼륨)을 세션에 알림·클릭 저장값 복원(useMixerWiring),
+ *   관객 PA 세션 → 스토어 미러·엔진 피어 알림(usePaWiring)
+ * - 관객 PA(P2-30, native/paSession — 데스크톱 앱에만 있다): 이 컴포넌트는 일어난 일만 알린다 — 연결(ready), 연주 세션이 보낸
+ *   descriptor, room-state, 연주자 변경, PA 메시지, 실제 방송 시작·정지(관람 방송의 onStart·onStop), 퇴장
  *
  * 결정사항(docs/overhaul/native-engine-design.md): 연주자는 앱 전용, 웹은 관람만. 앱 연주자끼리는 WebRTC를 쓰지 않는다.
  */
@@ -20,7 +23,7 @@ import { forgetAllRoomPasswords, forgetRoomPassword } from '../../rooms'
 import { useNativeSession } from '../../../native/useNativeSession'
 import { metronomeErrorFromCode } from '../../../native/metronomeLogic'
 import type { MixBroadcasterApi, PerformSessionApi } from '../../../native/idleSession'
-import { createMixBridge } from '../../../native/runtimeLoader'
+import { createMixBridge, createPaSession } from '../../../native/runtimeLoader'
 import { isBackingSignal, isEngineDescriptorErrorCode } from '../../../native/performSignals'
 import { MAX_PERFORMERS, isNativeApp } from '../../../native/engineApi'
 import { setUpdaterInRoom } from '../../../native/updaterGate'
@@ -35,6 +38,7 @@ import { useRoomSelector } from './useRoomSelector'
 import { useSignaling, type Signaling, type SignalPayload } from './useSignaling'
 import { useBroadcastWiring } from './useBroadcastWiring'
 import { loadMetronomePrefs, useMixerWiring } from './useMixerWiring'
+import { usePaWiring } from './usePaWiring'
 import { usePerformWiring } from './usePerformWiring'
 import { useViewerAudio } from './useViewerAudio'
 import { useWebAudioMixer } from './useWebAudioMixer'
@@ -97,6 +101,12 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   const depsRef = useRef<ProviderDeps | null>(null)
   const deps = () => depsRef.current!
 
+  // 관객 PA 세션(P2-30)을 주는 함수 — 데스크톱 앱에서만 세션이 있다(웹은 null). 방 밖에서는 서버에 보내지 않는다
+  const [pa] = useState(() => createPaSession({
+    send: (p) => deps().send(p),
+    isOpen: () => deps().isOpen() && store.getSnapshot().connection.currentRoomId !== null,
+  }))
+
   // 입장·재입장·재연결 (state/joinLifecycle, #308 H3). host는 부를 때의 최신 의존성을 읽는다
   const [lifecycle] = useState(() => createJoinLifecycle(store, {
     send: (p) => deps().send(p),
@@ -112,6 +122,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     resetRoomMedia: () => {
       deps().mixer.reset()
       deps().recording.stopRecording()
+      pa()?.leftRoom()
     },
   }))
 
@@ -119,7 +130,11 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   const onMessageRef = useRef<(p: SignalPayload) => void>(() => {})
 
   const { send, clientIdRef, isOpen, restart: restartSignaling, hasAnonResume } = useSignaling({
-    onReady: (id, resumed) => lifecycle.ready(id, resumed),
+    onReady: (id, resumed) => {
+      // 새 연결이면 PA 조작 기록을 비우고, 엔진이 descriptor를 다시 보낼 때까지 구독하지 않는다(재개면 그대로)
+      pa()?.connected(id, resumed)
+      lifecycle.ready(id, resumed)
+    },
     onMessage: (p) => onMessageRef.current(p),
     onClosed: () => lifecycle.closed(),
     onGaveUp: () => lifecycle.gaveUp(),
@@ -140,7 +155,13 @@ export function RoomProvider({ children }: { children: ReactNode }) {
 
   // --- 연주 세션 (엔진) ---
   const { session } = useNativeSession({
-    send,
+    send: (p) => {
+      send(p)
+      // 관객 PA 구독은 그 연결에서 descriptor를 보낸 뒤에만 한다(서버가 연주자·엔진을 알아야 받아 준다)
+      pa()?.sessionSent(p.type, p.to)
+    },
+    // 방송 중 피어를 붙일 때(엔진 재시작 뒤 다시 붙일 때 포함) 그 연주자의 PA 값을 같이 넘긴다
+    peerPa: (peerId) => pa()?.peerPa(peerId) ?? null,
     getSelfId: () => clientIdRef.current,
     getRoomId: () => store.getSnapshot().connection.currentRoomId,
     getOtherPerformers: () => Object.keys(store.getSnapshot().roster).filter((id) => id !== clientIdRef.current),
@@ -174,7 +195,11 @@ export function RoomProvider({ children }: { children: ReactNode }) {
 
   // 엔진 믹스 소스·관람 방송: 데스크톱 앱만 진짜(지연 로드된 엔진 런타임), 웹은 열리지 않는 빈 것 (native/runtimeLoader)
   const [{ mixSource, broadcaster }] = useState(() =>
-    createMixBridge(send, (n) => store.patch('local', { broadcastViewerCount: n })),
+    // 관객 PA의 구독·해제는 isBroadcaster 값이 아니라 실제 방송의 시작·정지에 건다(끊겨 방송을 유지하는 동안 PA를 건드리지 않는다)
+    createMixBridge(send, (n) => store.patch('local', { broadcastViewerCount: n }), {
+      onStart: () => pa()?.broadcastStarted(),
+      onStop: () => pa()?.broadcastStopped(),
+    }),
   )
 
   const resolveRecordingSource = async (): Promise<RecordingSource | null> => {
@@ -310,6 +335,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       },
 
       backing: () => d().session.backing,
+      pa,
 
       setMixVolume: (peerId, volume) => d().mixer.setMixVolume(peerId, volume),
       setMixPan: (peerId, pan) => d().mixer.setMixPan(peerId, pan),
@@ -405,8 +431,16 @@ export function RoomProvider({ children }: { children: ReactNode }) {
       case 'stop-broadcast': broadcaster.stop(); return
       case 'stop-session': void session.stop({ notify: false }); return
       case 'forget-password': forgetRoomPassword(e.roomId); return
-      case 'performer-appeared': session.performerAppeared(e.peerId); return
-      case 'peer-gone': session.peerGone(e.peerId); return
+      case 'performer-appeared':
+        session.performerAppeared(e.peerId)
+        pa()?.performersChanged()
+        return
+      case 'peer-gone':
+        session.peerGone(e.peerId)
+        pa()?.performersChanged()
+        return
+      case 'pa-signal': pa()?.handleSignal(e.payload); return
+      case 'pa-room-state': pa()?.roomState(); return
       case 'close-viewer': viewer.closeFrom(e.peerId); return
       case 'keep-viewers': viewer.closeExcept(e.peerIds); return
       case 'viewer-offer': void viewer.handleOffer(e.from, e.offer); return
@@ -465,6 +499,9 @@ export function RoomProvider({ children }: { children: ReactNode }) {
 
   // --- 엔진 믹서 적용·클릭 저장값 복원 (state/useMixerWiring) ---
   useMixerWiring(store, session, user?.id, { ...view, running })
+
+  // --- 관객 PA 세션 미러·엔진 피어 알림 (state/usePaWiring) ---
+  usePaWiring(store, pa, running, view.enginePeerIds)
 
   const runtime = useMemo<RoomRuntime>(() => ({ store, actions }), [store, actions])
   return <RoomRuntimeContext.Provider value={runtime}>{children}</RoomRuntimeContext.Provider>
