@@ -740,6 +740,15 @@ CPU(`cpu_bench`, 스테레오 10초, 256프레임 블록, 릴리스 프로필 = 
 6. 이어 붙이는 순간이 들리는지(지속음에서 위상이 다른 두 소리가 5 ms 겹친다), 실제 회선에서 몇 번 나는지는 재지 않았다([사람] — `HUMAN-CHECKS` C).
 7. RTT 계단에서 따르는 쪽 서보 오차 최대 1.07 ms, 한 방향 지연 변화의 절반, ±1200ppm 장치, 1 ms 아래 공백 묶음은 그대로다((7)~(9)).
 
+*루프백 회귀*(릴리스, (7)~(9)와 같은 시험: 8쌍 × 10초 ABBA, 기상 지터 1 ms. 한 회, 무작위 씨앗. 같은 PC에서 다른 작업자의 빌드가 돌 수 있었다)
+
+| 조건 | 끔: 버퍼 지연 중앙값 / 은닉 / xrun(생긴 창) | 켬 |
+|---|---|---|
+| buf 128 / 2.5 ms | 6.23 ms / 1 (0.003%) / 4 (2/8) | 6.25 ms / 0 (0.000%) / 7 (1/8) |
+| buf 256 / 5 ms | 9.33 ms / 0 (0.000%) / 4 (2/8) | 8.53 ms / 0 (0.000%) / 3 (1/8) |
+
+- 판정 통과. 음원 쪽 언더런 0 · 늦음 0 · 다시 맞춤 0, 창 끝의 서보 오차 16개 모두 ±0.20 ms 안, 스레드 CPU 3.2~11.4%. 켬 쪽 xrun 7 · 3개는 모두 마지막 창 하나에 있다((7)의 하네스 주기 사건과 같은 자리). 이 시험에서는 다시 맞춤이 0회라 이어 붙이기 자체의 비용은 여기 들지 않는다 — 한 번에 블록 하나를 더 만들고 디코더를 옮기는 것으로, 전의 다시 놓기보다 블록 하나만큼 많다.
+
 *시험*: `clock::tests::{a_small_jump_is_caught_on_a_clean_line, a_steady_clean_line_never_restarts, a_jump_soon_after_connecting_is_caught, the_slope_carries_over_a_restart_once}`, `backing::servo::tests`(문턱 1.5 ms로 바꿈), `backing_sync`의 `e3::early_jumps_small_jumps_and_delay_drops_recover_without_silence`(새로 — 세 경우 모두 2.5초 안 · 무음 0), `device_gaps_recover_quickly`·`e3::a_burst_of_small_gaps_does_not_pile_up`(무음 0으로 바꿈). 측정 `e3::jump_followup_scan`을 더했다. 시뮬레이션의 "소리가 돌아온 때"(`resumed_after`)는 가장 긴 무음의 끝이 아니라 공백 뒤 0.5초 안에서 마지막으로 2 ms를 넘은 소리의 다음으로 바꿨다.
 
 ### 2.6 출력 콜백 (RT)
