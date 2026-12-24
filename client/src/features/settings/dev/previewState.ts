@@ -10,6 +10,7 @@ import type { EchoMeasure } from '../hooks/useEchoMeasure'
 import type { LoopbackMeasure } from '../hooks/useLoopbackMeasure'
 import { TestStatsStore } from '../testStatsStore'
 import type { DiagnosticsExportControl } from '../useDiagnosticsExport'
+import { engineStatsFixture } from '../../../native/testing/engineStats'
 
 export const AUDIO_STATES = ['ready', 'web', 'loading', 'error', 'device-missing', 'testing', 'measuring', 'measured', 'unstable', 'in-room'] as const
 export type AudioPreviewState = (typeof AUDIO_STATES)[number]
@@ -37,7 +38,7 @@ const device = (id: string, name: string, isInput: boolean, isDefault: boolean, 
 const INPUTS = [device('in-scarlett', 'Scarlett Solo USB', true, true), device('in-mic', '마이크 배열 (Realtek Audio)', true, false)]
 const OUTPUTS = [device('out-scarlett', 'Scarlett Solo USB', false, true), device('out-speaker', '스피커 (Realtek Audio)', false, false)]
 
-const ENGINE_STATS: EngineStats = {
+const ENGINE_STATS: EngineStats = engineStatsFixture({
   running: true,
   sampleRate: 48000,
   deviceBuffer: 128,
@@ -46,9 +47,9 @@ const ENGINE_STATS: EngineStats = {
   xruns: 0,
   estLatencyMs: 10.3,
   resampler: null,
-  threadPolicy: { worker: { highQos: 'applied', pCores: 'off' }, netRecv: null },
+  threadPolicy: { worker: { highQos: 'applied', pCores: 'off' }, netRecv: null, pCoreMode: 'off', adaptive: null },
   peers: [],
-}
+})
 
 const LIVE_PEERS = [
   { peerId: 'a1b2c3d4-peer-one', bufferMs: 12.4, targetMs: 10, concealPct: 0.3, corrTimePct: 2 },

@@ -4,6 +4,7 @@ import type { DetailRoom } from '../roomDetailModel'
 import { initialRoomState, type RoomState } from '../state/roomSessionStore'
 import type { PeerInstrument } from '../state/roomState'
 import type { Recording } from '../state/roomHooks'
+import { engineStatsFixture, peerStatsFixture } from '../../../native/testing/engineStats'
 
 /**
  * 데스크톱 앱: performer = 연주 중인 방장(참여 요청이 온 모습), member = 연주 중인 일반 연주자, viewer = 앱에서 관람 중.
@@ -45,7 +46,8 @@ const performer = (peerId: string, nickname: string, instrument: string, isHost 
 const HOST = performer('doyun', '도윤', 'guitar', true)
 const OTHERS: PeerInstrument[] = [performer('seoyeon', '서연', 'bass'), performer('minjae', '민재', 'drums'), performer('harin', '하린', 'keyboard'), performer('yuna', '유나', 'guitar')]
 
-const peerStats = (peerId: string, rttMs: number, level: number, over: Partial<PeerStats> = {}): PeerStats => ({
+const peerStats = (peerId: string, rttMs: number, level: number, over: Partial<PeerStats> = {}): PeerStats =>
+  peerStatsFixture({
   peerId,
   state: 'connected',
   path: 'public',
@@ -64,9 +66,9 @@ const peerStats = (peerId: string, rttMs: number, level: number, over: Partial<P
   remoteInputBufferMs: 2.7,
   remoteFrameMs: 2.5,
   ...over,
-})
+  })
 
-const ENGINE_STATS: EngineStats = {
+const ENGINE_STATS: EngineStats = engineStatsFixture({
   running: true,
   sampleRate: 48000,
   deviceBuffer: 128,
@@ -77,6 +79,9 @@ const ENGINE_STATS: EngineStats = {
   txFrameMs: 2.5,
   devicePeriodMs: 2.7,
   backend: 'wasapi',
+  // 미리보기만: 메트로놈 통계를 아직 받지 않은 모습(왼쪽 칸 '출력 지연 보정' 줄 없음 — 기준 이미지 유지). 실제 엔진은 늘 보내고,
+  // 그 줄이 있으면 960×450·800×450에서 왼쪽 칸 '멀티트랙 녹음'이 잘린다 — 별도 UI 수정 항목(#308 L7 PR 본문).
+  metronome: null as unknown as EngineStats['metronome'],
   peers: [
     peerStats('doyun', 18, 0.5),
     peerStats('seoyeon', 16, 0.48),
@@ -84,7 +89,7 @@ const ENGINE_STATS: EngineStats = {
     peerStats('harin', 84, 0.3, { lossPct: 1.4 }),
     peerStats('yuna', 20, 0.4),
   ],
-}
+})
 
 const CHAT = [
   ['seoyeon', '서연', '브릿지 한 번 더 갈까요?'],

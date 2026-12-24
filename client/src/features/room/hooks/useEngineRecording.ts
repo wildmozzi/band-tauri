@@ -7,9 +7,9 @@ import {
   engineRecordSetTrackNames,
   engineRecordStart,
   engineRecordStop,
-  engineErrorMessage,
 } from '../../../native/engineApi'
 import type { RecordFormat, RecordStats } from '../../../native/engineApi'
+import { engineErrorText } from '../../../native/engineErrors'
 import {
   buildRecordOptions,
   isRecordFormat,
@@ -226,7 +226,7 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
       setStoppedFolder(null)
       sentNamesRef.current = namesKey // 시작 옵션에 이미 넣었다
     } catch (e) {
-      setError(`녹음을 시작할 수 없습니다: ${engineErrorMessage(e)}`)
+      setError(engineErrorText(e, (d) => `녹음을 시작할 수 없습니다: ${d}`))
       stopOwnMetronome()
     } finally {
       setBusy(false)
@@ -250,7 +250,7 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
       setNotice(`${recordSummaryLine(s)} · ${s.folder}`)
       if (s.error) setError(`일부 저장 실패: ${s.error}`)
     } catch (e) {
-      setError(`녹음 정지 실패: ${engineErrorMessage(e)}`)
+      setError(engineErrorText(e, (d) => `녹음 정지 실패: ${d}`))
       // 이미 끝났거나(엔진 정지 경합) 실패: 이 세션 폴더의 늦은 폴링은 무시한다
       setStoppedFolder(folderAtStop)
       setStarted(null)
@@ -282,7 +282,7 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
       // 경고 줄로 보이고, 직전 녹음 안내("저장됨 · 세션 폴더")는 지우지 않는다(#212 리뷰 L4 — 방금 녹음한 위치를 잃지 않게).
       if (p.saveError) setFolderWarning(`이 폴더를 설정에 저장하지 못했습니다(이번 실행 동안만 사용): ${p.saveError}`)
     } catch (e) {
-      setFolderWarning(`폴더를 고를 수 없습니다: ${engineErrorMessage(e)}`)
+      setFolderWarning(engineErrorText(e, (d) => `폴더를 고를 수 없습니다: ${d}`))
     }
   }
 

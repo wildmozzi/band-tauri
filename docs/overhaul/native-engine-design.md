@@ -125,7 +125,7 @@
 - 늦게 온 패킷(이미 재생 지난 seq)은 폐기하고 `late` 카운트. 단 **이미 받은 seq의 사본**(슬롯에 그 seq가 쓰인 적 있고 소비됨 — 재생·시작 건너뛰기·패킷 버림·재버퍼 뒤)은 아무것도 세지 않고 버린다: 오디오 패킷에는 net 재전송 창이 없어 망 중복·경로 전환 유예(두 경로 수신) 사본이 지터 버퍼까지 오고, 늦은 패킷으로 세면 늦은 패킷 예산·목표가 사본 지연만큼 오른다(중복 20%·+20ms에서 bufferMs 5.7 → 17ms, `tests/sim` `chaos_duplicates_do_not_inflate`). 판별은 슬롯 창(1024패킷) 안에서만 된다 — 그보다 오래된 사본은 여전히 `late`(#185).
 - 통계: `buffer_ms`, `target_ms`, `jitter_ms`, `loss_pct`(최근 5초), `conceal_pct`(최근 5초 은닉 프레임 비율), `late`, `concealed`.
 - **손실 모양 통계**(P2-17h, `jitter/shape.rs` `LossShapeStats` → 4절 `PeerStats.lossShape`, 진단 타임라인 피어 샘플): FEC/중복 전송(P2-17b)을 정하기 위한 실회선 측정. 고정 배열 카운터만(워커, 할당·로그 없음), 피어 항목 동안 누적(지터 재시작에도 유지). 기존 카운터 의미는 그대로다.
-  - `lossRuns`: 재생 쪽이 패킷 없이 넘긴 seq(손실 은닉·언더런 은닉의 손실 재해석) 중 그 뒤 256패킷(2.5ms 기준 0.64초) 안에 끝내 도착하지 않은 것의 연속 길이 히스토그램, 버킷 1·2·3–4·5–8·9–16·17+ 패킷. `lossLongPkts`는 17+ 연속들의 패킷 수 합이다(긴 버스트 손실 수를 대표 길이로 어림하지 않게). TS에서는 선택 필드다 — 첫 판 엔진·옛 기록에는 없고, 읽는 쪽은 17+ 연속 × 17로 어림한다. 256패킷 창을 벗어나거나 스트림이 리셋될 때 확정하므로 가장 최근 손실은 아직 없다(피어 제거·엔진 정지 때도 확정하지 않는다 — 수집은 내보내기 전 1초 이상 정상 연주한 뒤에). `frameMs`(현재 수신 프레임) × 패킷 수 ≈ ms.
+  - `lossRuns`: 재생 쪽이 패킷 없이 넘긴 seq(손실 은닉·언더런 은닉의 손실 재해석) 중 그 뒤 256패킷(2.5ms 기준 0.64초) 안에 끝내 도착하지 않은 것의 연속 길이 히스토그램, 버킷 1·2·3–4·5–8·9–16·17+ 패킷. `lossLongPkts`는 17+ 연속들의 패킷 수 합이다(긴 버스트 손실 수를 대표 길이로 어림하지 않게). 엔진은 늘 보낸다(TS 필수 필드, #308 L7). 256패킷 창을 벗어나거나 스트림이 리셋될 때 확정하므로 가장 최근 손실은 아직 없다(피어 제거·엔진 정지 때도 확정하지 않는다 — 수집은 내보내기 전 1초 이상 정상 연주한 뒤에). `frameMs`(현재 수신 프레임) × 패킷 수 ≈ ms.
   - `lateRuns`: 도착했지만 재생 마감을 놓친 seq의 연속 길이(같은 버킷) — 손실로 넘긴 뒤 늦게 온 것(`late`), 언더런 은닉 뒤 늦게 와 버린 것(`late_dropped`)·재생한 것. 셋 다 그 자리에서 은닉이 났다.
   - `arrivalMargin`: 패킷마다 **직접 잰** "은닉 마감 − 도착"(ms)의 히스토그램, 버킷 <0·0–0.5·0.5–1·1–2·2–2.5·2.5–3·3–5·5–7.5·7.5–10·≥10. 슬롯에 도착 시각을 적고, 재생 쪽이 그 seq를 꺼낼(재생·버림) 때 소비자(워커)가 `pop` 직전에 알린 은닉 마감 시계(`JitterBuffer::set_deadline_clock` — 다음 콜백 시각·주기·콜백당 양·링 점유·`need`·`guard`, 3절 콜백 구동 믹스의 은닉 기준과 같다)로 그 패킷 머리의 마감을 계산한다: 머리가 링의 `o`에 놓이면 링 점유 `o − j·burst`가 `need`보다 적어지는 첫 콜백 j의 `guard` 전. 워커가 마감보다 일찍 미리 꺼낸 패킷도 실제 마감까지의 여유로 세고, 제때 재생된 패킷은 0 이상(명목 마감과 워커의 실제 기상 사이에 온 것은 0)이다. 마감을 놓친 패킷(손실로 넘긴 뒤 늦게 온 것, 언더런 은닉 뒤 버리거나 재생한 것)은 그 seq를 넘기거나 처음 은닉한 시각 기준 음수다(모르면 크기 없이 <0). 시계가 없으면(재생 시작·언더런 뒤 건너뛰기·장치 클럭 추정 전) 세지 않는다. 시계는 통계에만 쓰고 재생 동작은 바꾸지 않는다. 같은 경로로 F 늦게 오는 복사본·다음 패킷의 FEC는 여유가 `margin − F`이므로 `margin ≥ F` 비율(F 2.5ms: 2.5 이상 버킷 합, 5ms: 5 이상)이 "1프레임 늦춘 복사본/FEC가 마감 안에 드는 비율"이다(`tests/sim` `loss_shape_margin_predicts_1f_late_misses`: 패킷 2%를 정확히 1F 늦춰 실제 놓침 비율과 비교). 이 비율로 낸 복사·FEC 효과 추정은 `LossShapeStats::estimate`(손실 대비·은닉 원인 대비)이고, 진단 내보내기 zip에는 `cargo run -p band-diag-report --example loss_shape_estimate -- <zip>`으로 낸다.
   - `concealFec`·`concealPlc`·`concealPcm`: 은닉 프레임마다 실제로 쓴 방식(Opus `decode_fec` — 다음 패킷이 있음 / Opus PLC / PCM 페이드·무음, 디코더 없음·실패 포함). 합 = `concealed`. `concealUnderrun`: 그중 언더런 은닉(seq 유지) 프레임 수(방식과 겹침). 저지연 Opus에는 in-band FEC가 없어 `concealFec`도 PLC와 같은 소리다(위 "손실").
@@ -473,10 +473,10 @@ off len 필드
 
 ## 4. Tauri 커맨드 (`commands.rs`) — 프론트 계약
 
-모든 커맨드는 `Result<T, String>`. 필드명은 camelCase로 직렬화(`#[serde(rename_all = "camelCase")]`).
+모든 커맨드의 오류는 `commands.rs`의 `Ipc<T>`(= `Result<T, IpcError>`, IPC에는 문자열 하나로 직렬화)이고 **늘 오류 코드가 있다**(아래). 필드명은 camelCase로 직렬화(`#[serde(rename_all = "camelCase")]`).
 모든 커맨드는 `async`(UI 스레드 밖)로 실행된다. `engine_start`의 STUN·장치 열기는 엔진 락 밖에서 하므로, 시작 중에도 다른 커맨드가 막히지 않는다(시작 중 엔진 상태 커맨드는 `engine-starting` 에러, `engine_stats`는 `running: false`). 시작 중 `engine_stop`이나 새 `engine_start`가 오면 진행 중인 시작은 취소된다(장치 열기 뒤·STUN 중에 일찍 포기, 그 시작은 `engine-start-cancelled` 에러). 시작은 직렬화되어 새 시작은 이전 시작이 장치·포트를 놓은 뒤에 연다.
 
-**오류 코드**(#309 H1): 커맨드의 `Err` 문자열은 `"코드: 설명"` 꼴이다 — 코드는 소문자 kebab-case 고정 이름(화면·시험이 오류 종류를 가르는 계약), 설명은 사람이 읽는 한국어 문장(언제든 다듬을 수 있다 — **문장을 비교하지 않는다**). 아직 코드가 없는 오류는 설명만 온다(파일을 건드릴 때 차례로 옮긴다). 정의는 `crates/band-engine/src/error.rs`의 `Code` 하나이고, 프론트는 `client/src/native/engineErrors.ts`(코드 목록·`engineErrorCode`·`isEngineError` — 데스크톱 지연 묶음 전용), `engineApi.ts`의 `engineErrorMessage`(화면에는 코드를 뗀 설명만 보인다 — 웹 첫 묶음에 실리므로 코드의 첫 낱말 `engine`·`measure`·`device`·`backing`만 본다 — 새 코드도 이 네 낱말 중 하나로 시작한다: 피어·릴레이·녹음·메트로놈 코드가 `engine-…`인 까닭)와 음원 문구 `backingMessages.ts`가 읽는다. 아래 표·`Code`·프론트 목록이 같은지는 `src/contract_tests.rs`가 대조한다.
+**오류 코드**(#309 H1): 커맨드의 `Err` 문자열은 `"코드: 설명"` 꼴이다 — 코드는 소문자 kebab-case 고정 이름(화면·시험이 오류 종류를 가르는 계약), 설명은 사람이 읽는 한국어 문장(언제든 다듬을 수 있다 — **문장을 비교하지 않는다**). 엔진 안의 함수는 `Result<_, String>`이라 코드 없는 문장이 생길 수 있는데, 그런 오류가 커맨드 경계(`IpcError`)에 닿으면 `engine-internal`로 감싸 보내고 경고 로그를 남긴다(그 로그로 찾아 제 코드를 붙인다). 모든 커맨드가 `Ipc`를 돌려주는지는 `commands_return_coded_errors`가 소스에서 본다. 정의는 `crates/band-engine/src/error.rs`의 `Code` 하나이고, 프론트는 `client/src/native/engineErrors.ts`(코드 목록·`engineErrorCode`·`isEngineError` — 데스크톱 지연 묶음 전용), `engineApi.ts`의 `engineErrorMessage`(화면에는 코드를 뗀 설명만 보인다 — 웹 첫 묶음에 실리므로 코드의 첫 낱말 `engine`·`measure`·`device`·`backing`만 본다 — 새 코드도 이 네 낱말 중 하나로 시작한다: 피어·릴레이·녹음·메트로놈 코드가 `engine-…`인 까닭)와 음원 문구 `backingMessages.ts`가 읽는다. 아래 표·`Code`·프론트 목록이 같은지는 `src/contract_tests.rs`가 대조한다.
 
 | 코드 | 뜻 | 내는 곳 |
 |---|---|---|
@@ -485,20 +485,34 @@ off len 필드
 | `engine-start-cancelled` | 시작이 끝나기 전에 정지·새 시작이 와서 이 시작을 버렸다(실패가 아니다) | `engine_start`·`engine_test_start` |
 | `engine-thread-failed` | 엔진 스레드(오디오·워커·수신·제어·녹음·믹스 탭)를 만들지 못했다 | `engine_start`·`engine_test_start`·`engine_record_start`·`engine_subscribe_mix` |
 | `engine-no-network` | 네트워크 없이(측정 전용) 시작한 엔진이라 피어·릴레이 요청을 받을 수 없다 | 피어·릴레이 커맨드, `engine_set_metronome`(기준 피어 지정) |
-| `engine-bind-failed` | UDP 소켓을 열지 못했다(포트 사용 중·권한) | `engine_start` |
+| `engine-worker-unresponsive` | 오디오 워커가 제때 응답하지 않는다(미디어 명령 큐 가득 참·에코 프로브 회수 실패). 엔진을 다시 시작하면 풀린다 | 믹서·음원·메트로놈 커맨드, `engine_measure_echo_peer` |
+| `engine-internal` | 엔진 내부 불변식이 깨졌다(버그 — 소스 링 수·자극 링·스레드 패닉·블로킹 작업 실패·워커 초기화(리샘플러·인코더) 실패), 또는 코드 없는 오류가 커맨드 경계에 닿았다. 설명은 진단용 | 모든 커맨드 |
+| `engine-jitter-invalid` | `jitterProfile`이 0..1 밖이다 | `engine_set_jitter_profile` |
+| `engine-config-invalid` | 시작 설정(버퍼·프레임·채널·비트레이트·지터 범위·프로필)이 범위 밖. 설명 = 어느 값인지 | `engine_start`·`engine_test_start` |
+| `engine-bind-failed` | UDP 소켓을 열거나 설정하지 못했다(포트 사용 중·권한) | `engine_start` |
 | `engine-peer-unknown` | 이 엔진이 모르는 피어 id | `engine_set_peer_gain`·`engine_safety_code`·`engine_set_echo_mode`·`engine_measure_echo_peer` 등 |
 | `engine-peer-limit` | 피어 수 상한(본인 포함 6명)을 넘는다 | `engine_add_peer` |
 | `engine-peer-invalid` | 피어 id·descriptor(공개키·후보 주소)를 쓸 수 없다. 설명 = 검증 사유 | `engine_start`(내 peerId)·`engine_add_peer` |
 | `engine-relay-invalid` | 릴레이 주소·토큰·Bind 키를 쓸 수 없다. 설명 = 검증 사유 | `engine_set_relay` |
+| `engine-relay-unresolved` | 릴레이 주소(host:port)를 DNS로 풀지 못했거나 IPv4가 없다. 설명 = OS 사유 | `engine_set_relay` |
 | `engine-record-busy` | 이미 녹음 중이거나 이전 녹음이 아직 정리되지 않았다(잠깐 뒤 다시) | `engine_record_start` |
 | `engine-record-not-running` | 녹음 중이 아니다 | `engine_record_stop`·`engine_record_set_track_names` |
-| `engine-record-folder-failed` | 녹음 폴더를 만들지 못했다. 설명 = OS 사유 | `engine_record_start` |
+| `engine-record-folder-failed` | 녹음 폴더를 정하거나 만들지 못했다(기본 폴더 없음·고른 경로 오류·생성 실패). 설명 = OS 사유 | `engine_record_start`·`engine_record_folder`·`engine_record_pick_folder` |
 | `engine-metronome-invalid` | 메트로놈 설정(BPM·박자·박 단위·마디·startUs·보정값)이 범위 밖 | `engine_set_metronome`·`engine_set_loopback_offset` |
+| `engine-mix-unavailable` | 믹스 탭(관람 송출)을 쓸 수 없다 | `engine_subscribe_mix` |
+| `engine-diag-busy` | 진단 내보내기가 이미 진행 중(대화상자가 떠 있음) | `diag_export` |
+| `engine-diag-failed` | 진단 묶음을 만들거나 저장하지 못했다. 설명 = 사유 | `diag_export` |
 | `device-open-failed` | 오디오 장치를 열지 못했다(없는 장치·독점·드라이버 오류·응답 없음). 설명 = 백엔드가 준 사유 | `engine_start`·`engine_test_start` |
+| `device-list-failed` | 오디오 장치 목록을 읽지 못했다(오디오 서비스·드라이버 오류). 설명 = 백엔드 사유 | `engine_list_devices` |
 | `device-rate-unsupported` | 장치는 열렸지만 샘플레이트가 지원 범위(8~192 kHz) 밖 | `engine_start`·`engine_test_start` |
 | `measure-busy` | 다른 측정(루프백·에코)이 진행 중 — 이 연주자의 에코에 응답 중이거나 내가 측정 중이라 에코 요청·응답을 할 수 없을 때도 | `engine_measure_loopback`·`engine_measure_echo_peer`·`engine_set_echo_mode` |
 | `measure-cancelled` | 측정을 취소했다(`engine_cancel_measure`, 실패가 아니다) | 위와 같음 |
 | `measure-in-session` | 합주 중이라 루프백 측정을 할 수 없다(테스트 모드에서만) | `engine_measure_loopback` |
+| `measure-rate-mismatch` | 입력·출력 샘플레이트가 달라 루프백을 잴 수 없다 | `engine_measure_loopback` |
+| `measure-device-stalled` | 입력 또는 출력 콜백이 돌지 않는다(장치 확인) | `engine_measure_loopback` |
+| `measure-timeout` | 상대가 제시간에 에코 측정을 수락하지 않았다 | `engine_measure_echo_peer` |
+| `measure-peer-stopped` | 측정 도중 상대가 에코를 멈췄다 | `engine_measure_echo_peer` |
+| `measure-not-requested` | 상대가 요청하지 않았는데(끝났거나 취소됨) 에코를 켜려 했다 | `engine_set_echo_mode` |
 | `backing-invalid` | 음원 요청이 올바르지 않다(인자·순서·크기 불일치) | `engine_backing_*`·`engine_set_backing_*` |
 | `backing-too-large` | 스템·조각·합계가 크기 한도를 넘는다 | `engine_backing_begin`·`load_stem`·`commit`·`convert_push` |
 | `backing-too-long` | 10분 30초를 넘는 곡 | `engine_backing_begin`·`commit`·`convert_*` |
@@ -512,7 +526,7 @@ off len 필드
 | `backing-raw-required` | raw 본문이나 base64가 필요하다(IPC가 숫자 배열로 떨어짐) | raw 본문 커맨드(`load_stem`·`convert_push`) |
 | `backing-cancelled` | 변환을 취소했다 | `engine_backing_convert_*` |
 | `backing-convert-busy` | 아직 변환 중 | `engine_backing_convert_finish` |
-| `backing-convert-crashed` | 변환기가 죽었거나 멈췄다 | `engine_backing_convert_*` |
+| `backing-convert-crashed` | 변환기가 죽었거나 멈췄다(띄우지 못함·입출력을 열지 못함·응답을 읽지 못함 포함) | `engine_backing_convert_*` |
 
 ```ts
 type DriverKind = 'asio' | 'wasapiShared' | 'wasapiExclusive'
@@ -561,7 +575,7 @@ interface SendQueueStats { p50Ms: number; p99Ms: number; maxMs: number; packets:
 interface CpuStats { workerPct: number | null; backingPct: number | null; callbackLoadPct: number; callbackP50Us: number; callbackP99Us: number; callbackMaxUs: number; callbackP99PeriodPct: number; inputCallbackMaxUs: number; callbacks: number; windowMs: number; workerWakeP50Us: number; workerWakeP99Us: number; workerWakeMaxUs: number; deadlineGuardUs: number; workerFineNapPct: number; workerSpinPct: number }
 interface EngineStats { running: boolean; sampleRate: number; deviceBuffer: number; inputLevel: number; outputLevel: number; xruns: number; estLatencyMs: number; txFrameMs: number /* 진단 값 노출: 내 송신 프레임(ms) = 설정 frameMs, 모든 피어 공통(코덱은 PeerStats.txCodec). 정지면 0 */; monitorLatencyMs: number; streamErrors: number; deviceLost: boolean; deviceReset: boolean; streamFailed: boolean; streamRestarts: number; inputDiscontinuities: number; inputSilentPackets: number; devicePeriodMs: number; resampler: ResamplerStats | null; backend: string; threadPriority: ThreadPriorityStats; peers: PeerStats[]; relay: RelayStats | null; metronome: MetronomeStats; qos: QosStats | null; sendQueue: SendQueueStats | null; recording: RecordStats | null; backing: BackingStats | null; cpu: CpuStats; corePlacement: CorePlacementStats | null; threadPolicy: ThreadPolicyStats | null }
 interface ResamplerStats { quality: 'lowLatency' | 'highQuality'; inDelayMs: number; outDelayMs: number }
-interface LossShapeStats { frameMs: number; lossRuns: number[]; lossLongPkts?: number /* P2-17h 첫 판 엔진·기록에는 없다 */; lateRuns: number[]; arrivalMargin: number[]; concealFec: number; concealPlc: number; concealPcm: number; concealUnderrun: number }  // 1.2절 "손실 모양 통계"(P2-17h). 버킷: 연속 1·2·3–4·5–8·9–16·17+ 패킷, 여유 <0·0–0.5·0.5–1·1–2·2–2.5·2.5–3·3–5·5–7.5·7.5–10·≥10ms
+interface LossShapeStats { frameMs: number; lossRuns: number[]; lossLongPkts: number; lateRuns: number[]; arrivalMargin: number[]; concealFec: number; concealPlc: number; concealPcm: number; concealUnderrun: number }  // 1.2절 "손실 모양 통계"(P2-17h). 버킷: 연속 1·2·3–4·5–8·9–16·17+ 패킷, 여유 <0·0–0.5·0.5–1·1–2·2–2.5·2.5–3·3–5·5–7.5·7.5–10·≥10ms
 interface CorePlacementStats { worker: ThreadPlacement; netRecv: ThreadPlacement | null }
 interface ThreadPlacement { samples: number; pPct: number; ePct: number; lpEPct: number }
 interface ThreadPolicyStats { worker: ThreadPolicy; netRecv: ThreadPolicy | null; pCoreMode: PCoreMode; adaptive: AdaptivePinStats | null }
@@ -576,11 +590,11 @@ interface RecordStats { folder: string; format: RecordFormat; sampleRate: number
 interface RecordTrack { kind: 'local' | 'peer' | 'mix'; name: string; file: string; peerId: string | null }  // peerId: 가명 id-xxxxxxxx(PR #62 L5, 1.5절 "개인정보")
 interface RecordSummary { folder: string; format: RecordFormat; sampleRate: number; channels: number; durationSec: number; bytes: number; droppedFrames: number; startedAtMs: number; tracks: RecordTrack[]; error: string | null; markers: number; markersFile: string | null }  // markers·markersFile: P2-4a(1.5절 "마커 사이드카")
 interface RecordMarker { kind: 'conceal' | 'drop' | 'underrun'; start: number; end: number; startSec: number; endSec: number; frames: number; events: number }  // markers.json 구간(녹음 시작 기준 프레임)
-interface RecordMarkersFile { sampleRate: number; mergeGapFrames: number; accuracyFrames: number; lostEvents: number; overflowEvents?: number; tracks: { file: string; name: string; kind: RecordTrack['kind']; peerId: string | null; markers: RecordMarker[] }[] }
+interface RecordMarkersFile { sampleRate: number; mergeGapFrames: number; accuracyFrames: number; lostEvents: number; overflowEvents: number; tracks: { file: string; name: string; kind: RecordTrack['kind']; peerId: string | null; markers: RecordMarker[] }[] }
 interface MetronomeConfig { running: boolean; bpm: number; beatsPerBar: number; startUs?: number | null; refPeerId?: string | null; bars?: number | null; beatUnit?: 4 | 8 | null }  // bpm 20..300, beatsPerBar 1..16, startUs = 기준 엔진 시계 µs, bars 1..999(P2-29, 없으면 계속 울림), beatUnit 박자표 분모(P2-31, 없으면 4 — BPM은 클릭 하나의 빠르기)
 interface MetronomePlan { running: boolean; bpm: number; beatsPerBar: number; startUs: number; refPeerId: string | null; bars?: number | null; beatUnit?: 4 | 8 }  // bars는 정한 마디만 울리는 계획에만 있다(커맨드 반환에는 없으면 빠지고, 통계에는 null). beatUnit은 커맨드 반환에는 8일 때만, 통계에는 늘 있다
 type MetronomeClickSound = 'beep' | 'wood' | 'rim'  // engine_set_metronome_sound(P2-31)
-interface MetronomeStats extends MetronomePlan { finished: boolean; synced: boolean; clockOffsetMs: number | null; clockRttMs: number | null; driftPpm: number | null; beat: number | null; clicks: number; lateClicks: number; skippedClicks: number; shiftedClicks: number; outputLatencyMs: number | null; outputLatencySource: 'driver' | 'loopback' | null; refClockUnsupported: boolean; clockExtrapolationMs: number | null }
+interface MetronomeStats extends MetronomePlan { bars: number | null; beatUnit: 4 | 8; finished: boolean; synced: boolean; clockOffsetMs: number | null; clockRttMs: number | null; driftPpm: number | null; beat: number | null; clicks: number; lateClicks: number; skippedClicks: number; shiftedClicks: number; outputLatencyMs: number | null; outputLatencySource: 'driver' | 'loopback' | null; refClockUnsupported: boolean; clockExtrapolationMs: number | null }
 ```
 
 | 커맨드 | 인자 | 반환 |

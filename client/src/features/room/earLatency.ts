@@ -1,5 +1,5 @@
 // 멤버별 입→귀 추정 지연(P2-8, GOAL 1절 "입→귀 총 지연"). React 밖 순수 함수.
-import type { EngineStats, PeerStats } from '../../native/engineApi'
+import type { PeerStats } from '../../native/engineApi'
 
 /**
  * 색 구간 — GOAL 1절 "입→귀 총 지연" 목표: 같은 도시 ≤ 25ms, 국내 원거리 ≤ 40ms.
@@ -9,14 +9,11 @@ export const EAR_LATENCY_THRESHOLDS = { goodMs: 25, fairMs: 40 } as const
 
 export type EarLatencyLevel = 'good' | 'fair' | 'poor'
 
-/** 내 쪽 값(PeerStats 밖, `EngineStats`에서) */
-export type EarLatencyLocal = Pick<EngineStats, 'devicePeriodMs'> | null | undefined
-
 export interface EarLatencyEstimate {
   /** 추정 입→귀(ms). RTT를 모르거나 아직 재생 전(`playoutMs` = 0)이면 null */
   totalMs: number | null
   /**
-   * 빠지거나 하한인 항(상대 입력 버퍼·상대 프레임·내 출력 버퍼 중 하나라도 모름, 상대 입력 버퍼 포화, 에코 측정 중)이 있어
+   * 빠지거나 하한인 항(상대 입력 버퍼·상대 프레임 중 하나라도 모름, 상대 입력 버퍼 포화, 에코 측정 중)이 있어
    * 실제보다 작게 나올 수 있는 근사 — "≈"로 표시
    */
   approx: boolean
@@ -24,18 +21,16 @@ export interface EarLatencyEstimate {
   remoteInputSaturated: boolean
   /** 내가 이 피어로 에코 측정 중(`peerEchoing`) — 받는 오디오가 되돌아오는 내 소리라 `remoteFrameMs`는 상대 몫이 아니다(생략) */
   echoMeasuring: boolean
-  /** 이 피어 소리를 재생 중(`playoutMs` > 0, 필드 없는 옛 엔진은 true로 본다) */
+  /** 이 피어 소리를 재생 중(`playoutMs` > 0) */
   playing: boolean
   /** 편도 근사 = RTT / 2 */
   oneWayMs: number | null
-  /** 상대 입력 장치 버퍼(ms, `PeerStats.remoteInputBufferMs`). 옛 엔진·보고 없음이면 null(생략) */
+  /** 상대 입력 장치 버퍼(ms, `PeerStats.remoteInputBufferMs`). 상대가 옛 앱이거나 보고 없음이면 null(생략) */
   remoteInputMs: number | null
-  /** 상대 송신 프레임(ms, `PeerStats.remoteFrameMs`). 옛 엔진·아직 못 받음이면 null(생략) */
+  /** 상대 송신 프레임(ms, `PeerStats.remoteFrameMs`). 아직 못 받았으면 null(생략) */
   remoteFrameMs: number | null
-  /** 내 재생 지연: `playoutMs`(지터 버퍼 + 소스 링 + 출력 장치 버퍼) 또는 옛 엔진 폴백 `bufferMs` */
+  /** 내 재생 지연: `playoutMs`(지터 버퍼 + 소스 링 + 출력 장치 버퍼) */
   playoutMs: number
-  /** 내 출력 장치 버퍼를 따로 더했으면 그 값(`playoutMs`가 없는 옛 엔진 폴백에서만). `playoutMs`에 이미 들어 있으면 null */
-  outputMs: number | null
 }
 
 /**
@@ -59,7 +54,7 @@ const positive = (v: number | null | undefined): number | null => (finite(v) && 
  * | (재생 여부) | `PeerStats.playoutMs` > 0 | 0(재생 전) → 추정 불가(null) |
  * | 상대 입력 장치 버퍼 | `PeerStats.remoteInputBufferMs`(상대가 Ping으로 알림, P2-8b) | 생략, approx |
  * | 상대 송신 프레임 | `PeerStats.remoteFrameMs`(받은 Audio 헤더, P2-8b) | 생략, approx |
- * | 내 지터 버퍼 + 출력 장치 버퍼 | `PeerStats.playoutMs`(벽시계 버퍼 지연 + 장치 출력 버퍼) | `bufferMs` + `EngineStats.devicePeriodMs` 폴백(없으면 생략, approx) |
+ * | 내 지터 버퍼 + 출력 장치 버퍼 | `PeerStats.playoutMs`(벽시계 버퍼 지연 + 장치 출력 버퍼) | 엔진이 늘 보낸다(#308 L7) |
  *
  * 모든 항이 있으면 "≈"를 뗀다 — 엔진이 보고하는 항을 모두 더한 추정이라는 뜻이지 실측값은 아니다. 드라이버가 숨긴 장치 지연,
  * 상대 워커 주기(입력 링 → 인코딩 대기)·인코딩·송신 큐 시간(보통 1ms 미만), RTT/2의 대칭 가정은 들어 있지 않다.
@@ -69,26 +64,17 @@ const positive = (v: number | null | undefined): number | null => (finite(v) && 
  * - 상대 입력 버퍼가 포화값(65.535ms, 계약: u16 µs 포화 = "그 이상") — 더하되 근사로 둔다.
  * - 내가 이 피어로 에코 측정 중(`peerEchoing`) — 받는 오디오가 되돌아오는 내 소리라 `remoteFrameMs`는 내 프레임이다. 생략한다.
  */
-export function estimateEarLatencyMs(ps: PeerStats, local: EarLatencyLocal): EarLatencyEstimate {
+export function estimateEarLatencyMs(ps: PeerStats): EarLatencyEstimate {
   const echoMeasuring = ps.peerEchoing === true
   const frame = echoMeasuring ? null : positive(ps.remoteFrameMs)
   const input = positive(ps.remoteInputBufferMs)
   const remoteInputSaturated = input !== null && input >= REMOTE_INPUT_SATURATED_MS
-  let approx = frame === null || input === null || remoteInputSaturated
-  let playout: number
-  let output: number | null = null
-  if (finite(ps.playoutMs)) {
-    playout = ps.playoutMs
-  } else {
-    // 옛 엔진: playoutMs 없음 → 지터 버퍼 깊이 + 장치 출력 주기
-    playout = finite(ps.bufferMs) ? ps.bufferMs : 0
-    if (finite(local?.devicePeriodMs)) output = local.devicePeriodMs
-    else approx = true
-  }
+  const approx = frame === null || input === null || remoteInputSaturated
   // 엔진 계약: playoutMs는 재생 전에 0 — 그때는 내 재생 지연을 모르므로 추정하지 않는다(RTT/2만으로 과소 표시 방지)
-  const playing = !finite(ps.playoutMs) || ps.playoutMs > 0
+  const playout = finite(ps.playoutMs) ? ps.playoutMs : 0
+  const playing = playout > 0
   const oneWay = finite(ps.rttMs) ? ps.rttMs / 2 : null
-  const totalMs = oneWay === null || !playing ? null : oneWay + (input ?? 0) + (frame ?? 0) + playout + (output ?? 0)
+  const totalMs = oneWay === null || !playing ? null : oneWay + (input ?? 0) + (frame ?? 0) + playout
   return {
     totalMs,
     approx,
@@ -99,7 +85,6 @@ export function estimateEarLatencyMs(ps: PeerStats, local: EarLatencyLocal): Ear
     remoteInputMs: input,
     remoteFrameMs: frame,
     playoutMs: playout,
-    outputMs: output,
   }
 }
 
@@ -126,7 +111,7 @@ export function earLatencyTitleLines(est: EarLatencyEstimate): string[] {
     `  편도(RTT/2): ${est.oneWayMs === null ? '--' : ms1(est.oneWayMs)}`,
     `  상대 입력 버퍼: ${est.remoteInputMs === null ? '모름(생략)' : `${ms1(est.remoteInputMs)}${est.remoteInputSaturated ? ' 이상(보고 상한)' : ''}`}`,
     `  상대 프레임: ${est.echoMeasuring ? '에코 측정 중(생략)' : est.remoteFrameMs === null ? '모름(생략)' : ms1(est.remoteFrameMs)}`,
-    `  내 재생(지터 버퍼+출력): ${ms1(est.playoutMs)}${est.outputMs !== null ? ` + 출력 ${ms1(est.outputMs)}` : ''}`,
+    `  내 재생(지터 버퍼+출력): ${ms1(est.playoutMs)}`,
     est.approx
       ? '  ※ 모르거나 하한인 항이 있는 추정입니다(실제는 더 클 수 있음). 실측은 에코 측정.'
       : '  ※ 엔진이 보고하는 항을 모두 더한 추정입니다. 드라이버가 숨긴 장치 지연·상대 인코딩 대기·RTT 비대칭은 빠집니다. 실측은 에코 측정.',

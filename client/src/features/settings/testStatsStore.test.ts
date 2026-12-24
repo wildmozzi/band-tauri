@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
+import { engineStatsFixture } from '../../native/testing/engineStats'
 import type { EngineStats } from '../../native/engineApi'
 import { TestStatsStore, sameJson, selectReadout, selectResamplerQuality, selectThreadPolicy } from './testStatsStore'
 
-const stats = (over: Partial<EngineStats> = {}): EngineStats => ({
-  running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0.2, outputLevel: 0.1, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [], ...over,
-})
+const stats = (over: Partial<EngineStats> = {}): EngineStats =>
+  engineStatsFixture({ inputLevel: 0.2, outputLevel: 0.1, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, ...over })
 
 describe('TestStatsStore', () => {
   it('통계가 올 때마다 구독자를 깨우고 레벨 구독자에게 레벨을 넘긴다', () => {

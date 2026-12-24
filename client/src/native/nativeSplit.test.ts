@@ -33,8 +33,17 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   restartLogic: ['native/performSession.ts', 'native/deviceRecovery.ts', 'native/performMetronome.ts'],
   performErrorText: ['native/performSession.ts', 'native/performRelay.ts', 'native/peerConnector.ts', 'native/performMetronome.ts'],
   backingEngine: ['native/nativeRuntime.ts', 'native/backingConvert.ts'],
-  // 엔진 오류 코드 목록·코드로 가르기(#309 H1): 첫 화면 코드는 engineApi의 engineErrorMessage만 쓴다(묶음 예산, #323)
-  engineErrors: ['native/backingEngine.ts'],
+  // 엔진 오류 코드 목록·코드로 가르기·화면 안내(#309 H1): 첫 화면 코드는 engineApi의 engineErrorMessage만 쓴다(묶음 예산, #323).
+  // 아래는 데스크톱 지연 묶음(연주 세션·연주자 UI·오디오 설정 본체·측정·진단 버튼) 안의 파일이다 — 첫 화면 JS에 없는 것은 묶음 예산 e2e가 본다
+  engineErrors: [
+    'native/backingEngine.ts',
+    'native/performSession.ts',
+    'features/room/hooks/useEngineRecording.ts',
+    'features/settings/testMonitorController.ts',
+    'features/settings/hooks/useLoopbackMeasure.ts',
+    'features/settings/hooks/useEchoMeasure.ts',
+    'features/settings/useDiagnosticsExport.ts',
+  ],
   backingConvert: ['native/backingSession.ts'],
   // 내려받아 엔진에 싣기(#308 L6): 음원 세션의 하위 객체
   backingLoader: ['native/backingSession.ts'],

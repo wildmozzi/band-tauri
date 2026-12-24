@@ -59,6 +59,18 @@ test('오디오 설정 Provider 본체와 엔진 설정 규칙은 첫 화면 JS�
   }
 })
 
+/** 엔진 오류 코드 목록과 화면 안내(native/engineErrors, #309 H1) — 데스크톱 지연 묶음에만 있어야 한다(웹 첫 묶음은 engineErrorMessage만) */
+const LAZY_ENGINE_ERROR_MARKERS = ['engine-worker-unresponsive', '진단을 내보내 알려 주세요']
+
+test('엔진 오류 코드 목록·안내는 첫 화면 JS에 없다', () => {
+  const firstLoad = firstLoadScripts().map(read).join('\n')
+  const all = readdirSync(dist + 'assets').filter(f => f.endsWith('.js')).map(f => read('assets/' + f)).join('\n')
+  for (const marker of LAZY_ENGINE_ERROR_MARKERS) {
+    expect(all.includes(marker), `양성 대조: ${marker}가 어느 묶음엔가 있어야 함`).toBe(true)
+    expect(firstLoad.includes(marker), `${marker}가 첫 화면 JS에 실림`).toBe(false)
+  }
+})
+
 /** 런타임 묶음 모듈의 고유 문자열(mixBridge 워클릿 이름, sessionLogic 액션, performSession 문구·신호) */
 const RUNTIME_MARKERS = [
   'mix-ring-processor',

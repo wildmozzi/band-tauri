@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { engineStatsFixture, metronomeStatsFixture } from './testing/engineStats'
 import type { EngineConfig, EngineStats, LocalDescriptor, MetronomeConfig, PeerStats, RelayConfig, RelayStats } from './engineApi'
 import type { BackingEngine } from './backingEngine'
 import type { BackingHttp } from './backingSession'
@@ -36,9 +37,7 @@ const flush = async () => {
   for (let i = 0; i < 10; i++) await Promise.resolve()
 }
 
-const stats = (running: boolean): EngineStats => ({
-  running, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 10, peers: [],
-})
+const stats = (running: boolean): EngineStats => engineStatsFixture({ running, estLatencyMs: 10 })
 
 class FakeEngine implements EngineBackend {
   calls: string[] = []
@@ -149,7 +148,7 @@ class FakeEngine implements EngineBackend {
     })
   }
   /** 통계의 메트로놈 조각(P2-29: finished) */
-  metroStats: EngineStats['metronome'] = undefined
+  metroStats: EngineStats['metronome'] = metronomeStatsFixture()
   stats() {
     return this.track('stats', async () => {
       if (this.holdStats) await new Promise<void>((r) => { this.releaseStats = r })
@@ -797,6 +796,15 @@ describe('PerformSession 피어/엔진 상태', () => {
     expect(types().slice(-2)).toEqual(['native-leave', 'stop-performing'])
   })
 
+  it('엔진 시작이 취소되면(engine-start-cancelled) 내려가기만 하고 실패 문구는 없다 (#346 리뷰 L1)', async () => {
+    const { session, start, engine } = setup()
+    await start()
+    engine.startFail = 'engine-start-cancelled: 엔진 시작이 취소되었습니다'
+    session.handleSignal({ type: 'error', code: 'ssrc-conflict' })
+    await vi.waitFor(() => expect(session.getState().phase).toBe('idle'))
+    expect(session.getState().error).toBeNull()
+  })
+
   it('새 clientId 재시작이 성공하면 연주 중단을 알리지 않는다', async () => {
     const { session, start, engine, types, env } = setup()
     await start()
@@ -975,7 +983,7 @@ describe('PerformSession 릴레이 토큰 (P1-4b)', () => {
       await start()
       session.handleSignal({ ...relayMsg(1, Math.floor(Date.now() / 1000) + 120), expiresIn: 120 })
       const requests = () => types().filter((t) => t === 'relay-token-request').length
-      engine.relayStats = { state: 'bound', addr: '1.2.3.4:3478', rttMs: 20, txKbps: 100, overBudget: false }
+      engine.relayStats = { state: 'bound', addr: '1.2.3.4:3478', rttMs: 20, txKbps: 100, overBudget: false, autoOpus: false }
       await session.pollStats()
       expect(requests()).toBe(0)
       engine.relayStats = { ...engine.relayStats, state: 'unreachable' }
@@ -1133,7 +1141,7 @@ describe('PerformSession 릴레이 토큰 (P1-4b)', () => {
       const { session, start, types, engine, clock } = setup()
       await start()
       const requests = () => types().filter((t) => t === 'relay-token-request').length
-      engine.relayStats = { state: 'expired', addr: '1.2.3.4:3478', rttMs: 20, txKbps: 100, overBudget: false }
+      engine.relayStats = { state: 'expired', addr: '1.2.3.4:3478', rttMs: 20, txKbps: 100, overBudget: false, autoOpus: false }
       await session.pollStats()
       clock.now += 19
       await session.pollStats()

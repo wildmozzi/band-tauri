@@ -72,12 +72,9 @@ export function jitterProfileLabel(p: number): string {
   return '균형'
 }
 
-/** 피어 한 명의 지터 버퍼 상태 한 줄: "버퍼 5.3ms / 목표 5.3ms · 은닉 0.1% · 보정 2%" (옛 엔진은 일부 필드가 없을 수 있음) */
-export function formatPeerJitter(ps: Pick<PeerStats, 'bufferMs'> & Partial<Pick<PeerStats, 'targetMs' | 'concealPct' | 'corrTimePct'>>): string {
-  const target = ps.targetMs !== undefined ? ` / 목표 ${ps.targetMs.toFixed(1)}ms` : ''
-  const conceal = ps.concealPct !== undefined ? ` · 은닉 ${ps.concealPct.toFixed(1)}%` : ''
-  const corr = ps.corrTimePct !== undefined ? ` · 보정 ${ps.corrTimePct.toFixed(0)}%` : ''
-  return `버퍼 ${ps.bufferMs.toFixed(1)}ms${target}${conceal}${corr}`
+/** 피어 한 명의 지터 버퍼 상태 한 줄: "버퍼 5.3ms / 목표 5.3ms · 은닉 0.1% · 보정 2%" */
+export function formatPeerJitter(ps: Pick<PeerStats, 'bufferMs' | 'targetMs' | 'concealPct' | 'corrTimePct'>): string {
+  return `버퍼 ${ps.bufferMs.toFixed(1)}ms / 목표 ${ps.targetMs.toFixed(1)}ms · 은닉 ${ps.concealPct.toFixed(1)}% · 보정 ${ps.corrTimePct.toFixed(0)}%`
 }
 
 export type EnginePresetId = 'ultraLow' | 'balanced' | 'stable'

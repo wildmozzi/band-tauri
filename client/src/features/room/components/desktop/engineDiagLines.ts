@@ -30,7 +30,7 @@ function lineOf(text: string | null, title?: string, warn = false): DiagLine | n
 
 /**
  * 엔진 진단 줄(P1-12b): 샘플레이트·버퍼, 오디오 백엔드, 스레드 우선순위(MMCSS), QoS 마킹, 송신 큐 p99, 릴레이 상태·RTT,
- * 연주 시작 → 첫 피어 소리(P1-20), 처리 지연·xrun, CPU(P1-10). 값이 없는 줄(옛 엔진·네트워크 미시작·송신 없음·릴레이 미설정·피어 없음)은 뺀다
+ * 연주 시작 → 첫 피어 소리(P1-20), 처리 지연·xrun, CPU(P1-10). 값이 없는 줄(네트워크 미시작·송신 없음·릴레이 미설정·피어 없음)은 뺀다
  */
 export function engineDiagLines(stats: EngineStats, firstAudio: FirstAudioSummary | null): DiagLine[] {
   const lines = [

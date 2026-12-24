@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { engineCancelMeasure, engineErrorMessage, engineMeasureLoopback, type LoopbackReport } from '../../../native/engineApi'
+import { engineCancelMeasure, engineMeasureLoopback, type LoopbackReport } from '../../../native/engineApi'
+import { engineErrorText } from '../../../native/engineErrors'
 import { clearLoopbackOffset, rememberLoopbackOffset, storableOffset, tauriLoopbackOffsetDeps } from '../../../native/loopbackOffsetStore'
 import { loopbackText } from '../../../native/measureFormat'
 import type { AudioSettingsContextType } from '../AudioSettingsContext'
@@ -66,7 +67,8 @@ export function useLoopbackMeasure({ isTesting, startTest, config, selectedInput
       setMeasured({ report, at })
       setAppliedKey(await rememberLoopbackOffset(config, report, at, tauriLoopbackOffsetDeps()))
     } catch (err) {
-      setError(engineErrorMessage(err))
+      // 취소는 실패가 아니다(오류 줄 없음)
+      setError(engineErrorText(err))
     } finally {
       setBusy(false)
     }

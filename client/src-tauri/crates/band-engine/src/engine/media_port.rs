@@ -39,7 +39,7 @@ impl MediaPort {
         let mut cmd = self.cmd.lock();
         while cmd.vacant_len() < n {
             if t0.elapsed() >= MEDIA_CMD_WAIT {
-                return Err("오디오 워커가 응답하지 않습니다(미디어 명령 큐가 가득 참)".into());
+                return Err(crate::error::Code::EngineWorkerUnresponsive.err("오디오 워커가 응답하지 않습니다(미디어 명령 큐가 가득 참)").into());
             }
             MutexGuard::unlocked(&mut cmd, || std::thread::sleep(std::time::Duration::from_millis(1)));
         }

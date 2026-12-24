@@ -45,11 +45,7 @@ describe('MetronomeSection 출력 지연 보정 표시 (P2-3c)', () => {
     expect(screen.queryByRole('button', { name: '지연 측정 열기' })).toBeNull()
   })
 
-  it('옛 엔진(필드 없음)·엔진 꺼짐이면 표시하지 않는다', () => {
-    room.engineStats = { metronome: { synced: true } as MetronomeStats }
-    render(<MetronomeSection isHost={false} />)
-    expect(screen.queryByTestId('metronome-latency')).toBeNull()
-    cleanup()
+  it('엔진 꺼짐(통계 없음)이면 표시하지 않는다', () => {
     room.engineStats = null
     render(<MetronomeSection isHost={false} />)
     expect(screen.queryByTestId('metronome-latency')).toBeNull()

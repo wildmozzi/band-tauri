@@ -312,9 +312,12 @@ fn thread_policy_from_config_is_applied_and_reported() {
             let j = serde_json::to_string(&s).unwrap();
             assert!(j.contains("\"threadPolicy\":{\"worker\":{\"highQos\":\"applied\",\"pCores\":"), "{j}");
             assert!(j.contains(&format!("\"pCoreMode\":{}", serde_json::to_string(&want).unwrap())), "{j}");
-            // 정책을 걸어도 소리는 흐른다(워커 반복·수신 표본이 계속 는다)
+            // 정책을 걸어도 소리는 흐른다(워커 반복·수신 표본이 계속 는다). 워커는 반복 **처음**에 표본을 세고 **끝**에
+            // `iters`를 올린다 — `n0`을 읽을 때 반복 하나가 돌고 있었으면(표본은 이미 `n0`에 있고 `iters`는 아직) 반복 50번
+            // 동안 새 표본은 49개일 수 있다(약 1/12~1/24로 실패하던 원인). 반복을 하나 더 기다리면 `n0` 뒤에 시작한 반복이
+            // 50개 이상이라 같은 조건(새 표본 50개 이상)을 늘 만족해야 한다.
             let n0 = a.stats().core_placement.unwrap().worker.samples;
-            run_iters(&[&a], 50);
+            run_iters(&[&a], 51);
             assert!(a.stats().core_placement.unwrap().worker.samples >= n0 + 50, "{label}");
         } else {
             assert!(s.thread_policy.is_none());
@@ -437,5 +440,14 @@ fn no_network_and_metronome_errors_carry_codes() {
     assert_eq!(Code::of(&e.set_metronome(metro(120.0, Some("host"))).unwrap_err()), Some(Code::EngineNoNetwork));
     assert_eq!(Code::of(&e.set_metronome(metro(0.0, None)).unwrap_err()), Some(Code::EngineMetronomeInvalid));
     assert_eq!(code(e.set_loopback_offset(Some(f64::INFINITY))), Some(Code::EngineMetronomeInvalid));
+    // 범위 검사가 네트워크 확인보다 먼저다
+    assert_eq!(code(e.set_jitter_profile(1.5)), Some(Code::EngineJitterInvalid));
+    assert_eq!(code(e.set_jitter_profile(f32::NAN)), Some(Code::EngineJitterInvalid));
+    assert_eq!(code(e.set_jitter_profile(0.5)), Some(Code::EngineNoNetwork));
     e.stop();
+    // 시작 설정이 범위 밖이면 시작이 `engine-config-invalid`로 실패한다(#346 리뷰 M1 — 전에는 코드 없는 문장)
+    for bad in [EngineConfig { buffer_size: 1, ..Default::default() }, EngineConfig { jitter_profile: Some(2.0), ..Default::default() }] {
+        let err = Engine::start(bad, Arc::new(FakeBackend::silence(48_000)), Arc::new(MixControls::default()), None).err().expect("범위 밖 설정");
+        assert_eq!(Code::of(&err), Some(Code::EngineConfigInvalid), "{err}");
+    }
 }

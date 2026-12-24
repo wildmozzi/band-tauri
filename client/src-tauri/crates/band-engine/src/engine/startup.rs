@@ -217,7 +217,8 @@ pub(super) fn start_network(
 
 /// ④ 워커 초기화(리샘플러·인코더 — 실패를 호출자에게 돌려준다, 리뷰 M10) 뒤 `band-worker` 스레드를 띄운다.
 pub(super) fn spawn_worker(params: WorkerParams) -> Result<JoinHandle<()>, String> {
-    let worker = Worker::new(params)?;
+    // 리샘플러·인코더 생성 등 갈래가 많다 — 코드 없는 오류는 내부 오류로(설정 범위는 `cfg.validate`가 먼저 본다)
+    let worker = Worker::new(params).map_err(|e| Code::EngineInternal.or(e))?;
     std::thread::Builder::new()
         .name("band-worker".into())
         .spawn(move || worker.run())

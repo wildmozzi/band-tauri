@@ -33,7 +33,9 @@ const ECHO_RETURN_WAIT: Duration = Duration::from_millis(200);
 const ECHO_TAP_SLACK_S: f64 = 0.5;
 /// 한 측정의 클릭 수 상한.
 pub(crate) const ECHO_MAX_RUNS: u32 = 20;
-const WORKER_UNRESPONSIVE: &str = "오디오 워커가 응답하지 않습니다";
+fn worker_unresponsive() -> String {
+    Code::EngineWorkerUnresponsive.err("오디오 워커가 응답하지 않습니다").into()
+}
 
 /// 용량 `cap`의 빈 버퍼. 측정 스레드에서 **미리 한 번 만져 둔다** — `with_capacity`만 하면 워커가 처음 채울 때 4KB마다
 /// 페이지 폴트로 커널에 들어간다(#140 리뷰 L1). 0이 아닌 값으로 채운다(0은 페이지를 안 만지고 끝낼 수 있다).
@@ -272,7 +274,7 @@ impl EchoPort {
     /// 측정 스레드에서 해제된다). 명령 큐가 차 있으면 워커가 멈춘 것이다(프로브는 여기서 해제).
     pub(crate) fn install(&self, probe: Box<EchoProbe>) -> Result<(), String> {
         while self.ret.lock().try_pop().is_some() {}
-        self.cmd.lock().try_push(probe).map_err(|_| WORKER_UNRESPONSIVE.to_string())
+        self.cmd.lock().try_push(probe).map_err(|_| worker_unresponsive())
     }
 
     /// 측정 `id`의 클릭 `n`회를 시작하라.
@@ -475,7 +477,7 @@ impl EchoJob {
         drop(session);
         let m = res?;
         // 프로브(수집 버퍼)를 못 받으면 수집한 값은 버린다. 받은 프로브는 여기(측정 스레드)에서 해제된다.
-        let probe = probe.ok_or(WORKER_UNRESPONSIVE)?;
+        let probe = probe.ok_or_else(worker_unresponsive)?;
         Ok(self.finish(&probe, m))
     }
 
@@ -509,7 +511,7 @@ impl EchoJob {
                 break;
             }
             if t0.elapsed() > wait {
-                return Err("상대가 에코 측정을 수락하지 않았습니다(시간 초과)".into());
+                return Err(Code::MeasureTimeout.err("상대가 에코 측정을 수락하지 않았습니다(시간 초과)").into());
             }
             self.sleep(Duration::from_millis(20), cancel)?;
         }
@@ -534,7 +536,7 @@ impl EchoJob {
                 jitter_ms.push(s.js.buffer_ms as f64);
             }
             if !self.net.remote_echo(&self.peer_id)?.0 {
-                return Err("상대가 에코를 멈췄습니다".into());
+                return Err(Code::MeasurePeerStopped.err("상대가 에코를 멈췄습니다").into());
             }
         }
         // 결과 수거 시점: 탭만 끈다(원자값 하나). 프로브는 워커에 남아 상대가 에코를 멈출 때까지 무음을 보낸다.
