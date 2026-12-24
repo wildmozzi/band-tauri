@@ -14,6 +14,8 @@ function focusablesIn(el: HTMLElement): HTMLElement[] {
  * 모달 대화상자(Dialog)의 포커스·키보드 동작. 겹쳐 떠도 한 스택으로 맨 위 것만 반응한다.
  * 열면 대화상자로 포커스(안쪽이 autoFocus로 이미 가져갔으면 그대로), Tab/Shift+Tab은 안에서 돈다, Esc로 닫는다,
  * 닫으면 열기 전 포커스로 돌아간다. 대화상자 요소에는 role="dialog" aria-modal="true" tabIndex={-1}을 준다.
+ * Tab으로 멈추는 요소는 브라우저마다 다르다(Safari는 기본 설정에서 링크에 멈추지 않는다) — 목록의 처음·끝만 보면 끝이 링크인 대화상자에서
+ * 그 앞 버튼의 Tab이 대화상자 밖(뒤 화면)으로 나간다. 그래서 Tab 직후 포커스가 밖으로 나가면 안으로 되돌린다(앞으로 가던 중이면 처음, 뒤로면 끝).
  */
 export function useModalFocus(contentRef: RefObject<HTMLElement | null>, onClose: () => void): void {
   const onCloseRef = useRef(onClose)
@@ -28,6 +30,20 @@ export function useModalFocus(contentRef: RefObject<HTMLElement | null>, onClose
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
     // 안쪽 요소가 autoFocus로 이미 포커스를 가져갔으면 그대로 둔다
     if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true })
+
+    /** 방금 누른 Tab의 방향 — 그 Tab이 옮긴 포커스가 밖으로 나갔는지 볼 때만 쓴다(마우스·코드로 옮긴 포커스는 건드리지 않는다) */
+    let tabbing: 'forward' | 'back' | null = null
+    let tabTimer = 0
+    const onFocusIn = (e: FocusEvent) => {
+      if (!el || !tabbing || openStack[openStack.length - 1] !== me) return
+      const to = e.target instanceof Element ? e.target : null
+      // 안에서 움직였거나 다른 모달로 간 것은 그대로 둔다
+      if (!to || el.contains(to) || to.closest('[role="dialog"][aria-modal="true"]')) return
+      const items = focusablesIn(el)
+      const back = tabbing === 'back'
+      tabbing = null
+      ;((back ? items[items.length - 1] : items[0]) ?? el).focus()
+    }
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (!el) return
@@ -55,11 +71,19 @@ export function useModalFocus(contentRef: RefObject<HTMLElement | null>, onClose
       } else if (!e.shiftKey && (active === last || !el.contains(active))) {
         e.preventDefault()
         first.focus()
+      } else {
+        // 브라우저가 옮긴다 — 옮긴 곳이 밖이면 onFocusIn이 되돌린다. 포커스는 이 키 처리 바로 뒤에 옮겨진다
+        tabbing = e.shiftKey ? 'back' : 'forward'
+        window.clearTimeout(tabTimer)
+        tabTimer = window.setTimeout(() => (tabbing = null))
       }
     }
     document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('focusin', onFocusIn)
     return () => {
       document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('focusin', onFocusIn)
+      window.clearTimeout(tabTimer)
       const i = openStack.indexOf(me)
       if (i >= 0) openStack.splice(i, 1)
       if (previous && previous.isConnected) previous.focus({ preventScroll: true })
