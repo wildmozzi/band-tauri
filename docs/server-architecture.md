@@ -9,7 +9,7 @@
 
 - 대상(정리 전 기준): `server/src/services/wsService.ts`와 그것이 쓰는 `lib/roomPassword.ts`, `lib/roomCapacity.ts`, `lib/securityConfig.ts`, `services/relayToken.ts`, `repositories/roomRepository.ts`.
 - 대상 아님: HTTP 쪽(`routes/` → `services/` → `repositories/`)은 P3-5(#6)에서 이미 계층화됐다. 결제·게시글·스템·저장소는 합주 목표와 무관하고 지금 구조로 충분하다.
-- 불변 규칙(모든 단계): **서버는 클라이언트가 보낸 신원(`userId`·`isHost`·`from`·`isRejoin`)을 믿지 않는다.** 신원은 JWT(`verifyToken`), 권한은 DB(`rooms.host_id`, `free_join`)와 서버 메모리의 승인 기록이다. `isInsecureDevMode`(Supabase 없음 + `NODE_ENV=development` + `ALLOW_INSECURE_WS=1`)에서도 클라이언트가 보낸 `userId`·`isHost`는 읽지 않는다(#308 L7) — 그 모드는 토큰을 검증하지 못해 auth를 보낸 연결에 서버가 연결마다 `dev-<clientId>`를 userId로 주고, 방장도 서버가 정한다(방장이 없는 방에 들어온 로그인 연결).
+- 불변 규칙(모든 단계): **서버는 클라이언트가 보낸 신원(`userId`·`isHost`·`from`·`isRejoin`)을 믿지 않는다.** 신원은 JWT(`verifyToken`), 권한은 DB(`rooms.host_id`, `free_join`)와 서버 메모리의 승인 기록이다. `isInsecureDevMode`(Supabase 없음 + `NODE_ENV=development` + `ALLOW_INSECURE_WS=1`)에서도 클라이언트가 보낸 `userId`·`isHost`는 읽지 않는다(#308 L7) — 그 모드는 토큰을 검증하지 못해 auth를 보낸 연결에 서버가 연결마다 `dev-<clientId>`를 userId로 주고, 방장도 서버가 정한다(방장이 없는 방에 들어온 로그인 연결). 재개는 없으므로 끊긴 연결은 유예 없이 바로 나간다(`graceFor` — 끊겼다 돌아온 방장이 30초 동안 방장이 아니던 것, PR #354 리뷰 L2).
 
 ## 1. 정리 전 책임 지도 (S0 기준, 기록)
 

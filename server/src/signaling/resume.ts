@@ -165,6 +165,9 @@ const CLEAN_CLOSE_CODE = 1000
  */
 function graceFor(svc: ResumeSvc, c: Client, closeCode: number | undefined): number {
   const { limits } = svc
+  // 개발 모드(insecureDevMode — 백엔드 없음)는 재개가 없다: 재개는 JWT의 userId로 주인을 확인하는데, 개발 모드 userId는 연결마다
+  // 새로 정하는 dev-<clientId>다. 유예하면 30초 동안 옛 연결이 방장 자리를 잡아, 다시 들어온 방장이 방장이 아니다(PR #354 리뷰 L2)
+  if (svc.insecureDevMode) return 0
   if (isAuthenticated(c)) return closeCode === CLEAN_CLOSE_CODE ? 0 : limits.resumeGraceMs
   if (c.auth.state !== 'anonymous' || c.auth.userId || !c.resume.anonTokenHash || limits.anonResumeGraceMs <= 0) return 0
   if (closeCode !== undefined && INTENTIONAL_CLOSE_CODES.has(closeCode)) return 0

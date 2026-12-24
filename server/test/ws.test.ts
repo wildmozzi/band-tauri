@@ -288,6 +288,24 @@ describe('M2: insecureDevMode requires development + ALLOW_INSECURE_WS=1', async
     await authJoin(anon, null, 'dev-r2', { isHost: true })
     assert.ok(anon.has(m => m.type === 'room-state' && m.isHost === false))
   })
+
+  it('dev mode: a host that drops uncleanly is host again on reconnect (no 30 s ghost host)', async () => {
+    const url = await startWs(noBackend({ NODE_ENV: 'development', ALLOW_INSECURE_WS: '1' }))
+    const host = await client(url)
+    await authJoin(host, 'anything', 'dev-r3')
+    assert.ok(host.has(m => m.type === 'room-state' && m.isHost === true))
+    const member = await client(url)
+    await authJoin(member, 'anything', 'dev-r3')
+    const hostId = host.id
+    host.ws.terminate() // 망 끊김(1006) — 인증 연결이면 원래 유예 대상
+    assert.ok(await member.waitFor(m => m.type === 'participant-left' && m.oderId === hostId), 'the dropped host leaves at once')
+
+    const back = await client(url)
+    back.send({ type: 'auth', accessToken: 'anything', resumeClientId: hostId })
+    back.send({ type: 'join', roomId: 'dev-r3' })
+    assert.ok(await back.waitFor(m => m.type === 'room-state'))
+    assert.ok(back.has(m => m.type === 'room-state' && m.isHost === true), 'reconnecting host is host again')
+  })
 })
 
 describe('M1/M4/M3: rejoin, signaling roles, chat, rate limit', async () => {
