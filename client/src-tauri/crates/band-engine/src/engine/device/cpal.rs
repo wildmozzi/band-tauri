@@ -257,33 +257,51 @@ fn describe(device: &cpal::Device, driver: DriverKind, is_input: bool, default_n
     })
 }
 
-fn list_host(host: &cpal::Host, driver: DriverKind, out: &mut Vec<DeviceInfo>) {
+/// 호스트 하나의 장치를 `out`에 더한다. 입력·출력 목록을 **둘 다** 못 읽으면 그 사유를 돌려준다(한쪽만 실패면 읽은 쪽만 싣는다).
+fn list_host(host: &cpal::Host, driver: DriverKind, out: &mut Vec<DeviceInfo>) -> Result<(), String> {
     let def_in = host.default_input_device().and_then(|d| d.name().ok());
     let def_out = host.default_output_device().and_then(|d| d.name().ok());
-    if let Ok(devs) = host.input_devices() {
+    let (ins, outs) = (host.input_devices(), host.output_devices());
+    if let (Err(a), Err(b)) = (&ins, &outs) {
+        return Err(format!("{driver:?} 장치 열거 실패(입력: {a}, 출력: {b})"));
+    }
+    if let Ok(devs) = ins {
         for d in devs {
             if let Some(i) = describe(&d, driver, true, def_in.as_deref()) {
                 out.push(i);
             }
         }
     }
-    if let Ok(devs) = host.output_devices() {
+    if let Ok(devs) = outs {
         for d in devs {
             if let Some(i) = describe(&d, driver, false, def_out.as_deref()) {
                 out.push(i);
             }
         }
     }
+    Ok(())
+}
+
+/// 장치 목록 결과: 하나도 못 읽었고 열거 오류가 있었으면 `device-list-failed`(화면이 "장치 연결을 확인" 안내를 띄운다).
+/// 일부라도 읽었으면 그 목록을 내고 오류는 경고 로그로만 — 장치가 정말 없는 것(오류 없음, 빈 목록)과 열거 실패를 가른다.
+fn finish_listing(out: Vec<DeviceInfo>, errors: Vec<String>) -> Result<Vec<DeviceInfo>, String> {
+    if out.is_empty() && !errors.is_empty() {
+        return Err(crate::error::Code::DeviceListFailed.err(errors.join("; ")).into());
+    }
+    for e in errors {
+        log::warn!("{e}");
+    }
+    Ok(out)
 }
 
 impl AudioBackend for CpalBackend {
     fn list_devices(&self) -> Result<Vec<DeviceInfo>, String> {
         let _lock = DEVICE_ENUM_LOCK.lock();
         let mut out = Vec::new();
+        let mut errors = Vec::new();
         // cpal 0.15 WASAPI는 공유 모드만 지원하므로 장치는 wasapiShared로만 나열한다.
-        match host_for(DriverKind::WasapiShared) {
-            Ok(h) => list_host(&h, DriverKind::WasapiShared, &mut out),
-            Err(e) => log::warn!("{e}"),
+        if let Err(e) = host_for(DriverKind::WasapiShared).and_then(|h| list_host(&h, DriverKind::WasapiShared, &mut out)) {
+            errors.push(e);
         }
         if cfg!(feature = "asio") {
             if ASIO_IN_USE.load(Ordering::SeqCst) {
@@ -291,12 +309,14 @@ impl AudioBackend for CpalBackend {
             } else if let Ok(h) = asio_host() {
                 // 열거용 Host는 이 블록 끝에서 해제된다
                 let mut asio = Vec::new();
-                list_host(&h, DriverKind::Asio, &mut asio);
+                if let Err(e) = list_host(&h, DriverKind::Asio, &mut asio) {
+                    errors.push(e);
+                }
                 *ASIO_CACHE.lock() = asio.clone();
                 out.extend(asio);
             }
         }
-        Ok(out)
+        finish_listing(out, errors)
     }
 
     fn open(
@@ -582,6 +602,26 @@ fn build_out<T: SizedSample + RtSample>(
 #[cfg(all(test, not(feature = "asio")))]
 mod tests {
     use super::*;
+
+    /// #346 Low: 장치 열거가 모두 실패하면 `device-list-failed`, 일부라도 읽었거나 오류 없이 비었으면 목록(빈 목록 포함).
+    #[test]
+    fn listing_fails_with_code_only_when_nothing_was_read() {
+        use crate::error::Code;
+        let dev = DeviceInfo {
+            id: "wasapiShared:Mic".into(),
+            name: "Mic".into(),
+            driver: DriverKind::WasapiShared,
+            is_input: true,
+            is_default: true,
+            channels: 1,
+            sample_rates: vec![48_000],
+        };
+        let err = finish_listing(Vec::new(), vec!["WASAPI 호스트 실패: x".into()]).unwrap_err();
+        assert_eq!(Code::of(&err), Some(Code::DeviceListFailed), "{err}");
+        assert!(err.contains("WASAPI 호스트 실패"), "사유는 설명에 남는다: {err}");
+        assert_eq!(finish_listing(vec![dev.clone()], vec!["Asio 장치 열거 실패".into()]).unwrap(), vec![dev]);
+        assert!(finish_listing(Vec::new(), Vec::new()).unwrap().is_empty(), "장치가 없는 것은 오류가 아니다");
+    }
 
     #[test]
     fn asio_unsupported_without_feature() {
