@@ -21,6 +21,8 @@ import { expect, test } from './test'
  *   클래스로 두면 185.14 kB로 넘는다)
  * → 184.90 kB(develop, #323 뒤) → 178.23 kB(오디오 설정 Provider 본체·native/engineConfig를 지연 묶음으로 — 웹은 고정값, 데스크톱은
  *   첫 그리기 전에 받아 둔다, AudioSettingsGate). 상한은 그대로 185 — 첫 화면에 실리는 코드(RoomProvider 등)에 더할 때는 먼저 잰다
+ * → 178.60 kB(develop, #335 뒤) → 178.98 kB(#308 L3: 서버 API 호출 공통 shared/lib/apiRequest — 첫 화면의 subscriptionApi·roomApi가 쓰므로
+ *   따로 나온 공용 묶음 gzip 467 B가 첫 화면에 실린다. API 모듈 다섯이 한 모양을 쓰는 쪽을 골랐다(코디네이터 결정). 상한은 그대로 185)
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 
@@ -38,7 +40,7 @@ const PERFORMER_UI_MARKERS: [chunk: RegExp, marker: string][] = [
   // 엔진 진단 줄 문구(engineDiagFormat — 송신 큐·릴레이, #250): engineDiagLines와 함께 지연 묶음에만
   [/^performerUi-.*\.js$/, '송신 큐 p99'],
   [/^performerUi-.*\.js$/, '토큰 만료'],
-  // 설정 화면 테스트 모니터의 드라이버 리셋 문구(testMonitorReset — AudioSettingsContext가 동적 import, #263 리뷰 M-1)
+  // 설정 화면 테스트 모니터의 드라이버 리셋 문구(testMonitorReset — 설정의 testMonitorController가 동적 import, #263 리뷰 M-1)
   [/^testMonitorReset-.*\.js$/, '테스트를 다시 시작했습니다'],
 ]
 

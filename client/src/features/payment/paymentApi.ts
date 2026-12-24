@@ -1,14 +1,9 @@
 // 결제 API는 모두 Bearer 토큰 필요. userId는 서버가 토큰으로 결정한다(본문의 userId는 무시됨)
-import { getApiUrl } from '../../shared/lib/apiUrl'
-import { authHeaders } from '../../shared/lib/authHeaders'
+import { apiFetch, apiRequest } from '../../shared/lib/apiRequest'
 import { parsePaidPass, type OrderStatus, type OrderStatusResult } from './paymentFlow'
 import type { PaidPlan } from './plans'
-import { jsonOrEmpty } from './subscriptionApi'
 
 export type { PlanChangeResponse, UserSubscription } from './subscriptionApi'
-
-// VITE_API_URL 또는 (auto) 현재 호스트:8080 — shared/lib/apiUrl
-const API_BASE_URL = getApiUrl()
 
 /** orderId는 createOrder로 서버에서 받은 것. amount는 토스 successUrl의 금액(서버가 주문 금액과 대조) */
 export interface PaymentConfirmRequest {
@@ -57,72 +52,43 @@ export interface PaymentResponse {
 class PaymentApi {
   // 결제 주문 발급: orderId·금액은 서버가 정한다 (토스 결제창 호출 전에 먼저)
   async createOrder(planType: PaidPlan): Promise<CreateOrderResponse> {
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/payment/orders`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(await authHeaders()),
-        },
-        body: JSON.stringify({ planType }),
-      })
-      const data = await jsonOrEmpty(response)
-      if (!response.ok || !data.order) {
-        return { success: false, error: typeof data.error === 'string' ? data.error : '주문 생성에 실패했습니다.' }
-      }
-      return { success: true, order: data.order as PaymentOrder }
-    } catch (error) {
-      console.error('Order creation failed:', error)
+    const reply = await apiRequest('/api/payment/orders', { method: 'POST', json: { planType } })
+    if (!reply.reached) {
+      console.error('Order creation failed:', reply.cause)
       return { success: false, error: '주문 생성 요청에 실패했습니다. 네트워크를 확인해 주세요.' }
     }
+    if (!reply.httpOk || !reply.data.order) {
+      return { success: false, error: reply.error ?? '주문 생성에 실패했습니다.' }
+    }
+    return { success: true, order: reply.data.order as PaymentOrder }
   }
 
   // 주문 상태 조회 ('결제 확인 중' 화면 폴링)
   async getOrderStatus(orderId: string): Promise<OrderStatusResult> {
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/payment/orders/${encodeURIComponent(orderId)}`, {
-        headers: await authHeaders(),
-      })
-      const data = await jsonOrEmpty(response)
-      const order = data.order as { status?: OrderStatus; amount?: unknown; subscription?: unknown } | undefined
-      return {
-        httpStatus: response.status,
-        status: response.ok ? order?.status : undefined,
-        amount: response.ok && typeof order?.amount === 'number' && Number.isInteger(order.amount) ? order.amount : undefined,
-        pass: response.ok ? parsePaidPass(order?.subscription) : null,
-        error: typeof data.error === 'string' ? data.error : undefined,
-      }
-    } catch {
-      return { httpStatus: 0 }
+    const reply = await apiRequest(`/api/payment/orders/${encodeURIComponent(orderId)}`)
+    if (!reply.reached) return { httpStatus: 0 }
+    const order = reply.data.order as { status?: OrderStatus; amount?: unknown; subscription?: unknown } | undefined
+    return {
+      httpStatus: reply.status,
+      status: reply.httpOk ? order?.status : undefined,
+      amount: reply.httpOk && typeof order?.amount === 'number' && Number.isInteger(order.amount) ? order.amount : undefined,
+      pass: reply.httpOk ? parsePaidPass(order?.subscription) : null,
+      error: reply.error ?? undefined,
     }
   }
 
   // 결제 승인. httpStatus로 결과 미확정(503 등)을 구분한다
   async confirmPayment(request: PaymentConfirmRequest): Promise<PaymentResponse> {
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/payment/confirm`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(await authHeaders()),
-        },
-        body: JSON.stringify(request),
-      })
-
-      const data = await jsonOrEmpty(response)
-      return {
-        ...(data as Omit<PaymentResponse, 'httpStatus'>),
-        success: response.ok && data.success === true,
-        httpStatus: response.status,
-      }
-    } catch (error) {
+    const reply = await apiRequest('/api/payment/confirm', { method: 'POST', json: request })
+    if (!reply.reached) {
       // 응답 유실: 서버에서는 승인됐을 수 있다 → 호출자가 주문 상태로 확인
-      console.error('Payment confirmation failed:', error)
-      return {
-        success: false,
-        httpStatus: 0,
-        error: '결제 승인 요청에 실패했습니다.'
-      }
+      console.error('Payment confirmation failed:', reply.cause)
+      return { success: false, httpStatus: 0, error: '결제 승인 요청에 실패했습니다.' }
+    }
+    return {
+      ...(reply.data as Omit<PaymentResponse, 'httpStatus'>),
+      success: reply.httpOk && reply.data.success === true,
+      httpStatus: reply.status,
     }
   }
 
@@ -130,7 +96,7 @@ class PaymentApi {
   // 검사는 planChange.ts. 못 받으면 던진다. 서버에 이 주소가 없으면(404 — 웹이 서버보다 먼저 배포된 동안의 예전 서버) null:
   // 화면은 견적 없이 예전 방식(가격표 금액의 새 결제)으로 동작한다
   async getPlanQuotes(): Promise<unknown | null> {
-    const response = await fetch(`${API_BASE_URL}/api/payment/quote`, { headers: await authHeaders() })
+    const response = await apiFetch('/api/payment/quote')
     if (response.status === 404) return null
     if (!response.ok) throw new Error(`요금제 변경 정보 조회 실패 (${response.status})`)
     return response.json()
@@ -138,29 +104,20 @@ class PaymentApi {
 
   // 예약된(아직 시작하지 않은) 이용권 취소 = 전액 환불
   async cancelScheduled(): Promise<CancelScheduledResponse> {
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/payment/scheduled/cancel`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(await authHeaders()),
-        },
-        body: '{}',
-      })
-      const data = await jsonOrEmpty(response)
-      if (!response.ok || data.success !== true) {
-        return { success: false, error: typeof data.error === 'string' ? data.error : '예약 취소에 실패했습니다. 잠시 후 다시 시도해 주세요.' }
-      }
-      return { success: true }
-    } catch (error) {
-      console.error('Scheduled pass cancellation failed:', error)
+    const reply = await apiRequest('/api/payment/scheduled/cancel', { method: 'POST', json: {} })
+    if (!reply.reached) {
+      console.error('Scheduled pass cancellation failed:', reply.cause)
       return { success: false, error: '예약 취소 요청에 실패했습니다. 네트워크를 확인해 주세요.' }
     }
+    if (!reply.httpOk || reply.data.success !== true) {
+      return { success: false, error: reply.error ?? '예약 취소에 실패했습니다. 잠시 후 다시 시도해 주세요.' }
+    }
+    return { success: true }
   }
 
   // 요금제 정보(공개). 응답 본문을 그대로 돌려준다 — 가격 꺼내기·검사는 planPrices.ts. 못 받으면 던진다
   async getPlans(): Promise<unknown> {
-    const response = await fetch(`${API_BASE_URL}/api/payment/plans`)
+    const response = await apiFetch('/api/payment/plans', { auth: false })
     if (!response.ok) throw new Error(`요금제 정보 조회 실패 (${response.status})`)
     return response.json()
   }

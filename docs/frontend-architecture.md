@@ -3,12 +3,13 @@
 실시간 합주 앱의 프런트(React 18 + Vite, 데스크톱은 Tauri WebView, 웹은 Vercel) 목표 구조와 규칙.
 목표는 **바뀌는 이유가 같은 코드는 한곳에, 의존은 한 방향으로** — 기능을 고치거나 지울 때 그 기능 폴더만 보면 되게 한다.
 
-**대상 브라우저**(빌드 하한, `client/vite/browserTargets.ts`): `es2020, edge88, firefox78, chrome87, safari14` — vite 5 기본값을 vite 8에서도 명시해 유지한다(웹 관람은 링크로 들어오므로 구형 iPhone 포함). JS·CSS(`cssTarget`) 모두 이 값이고, 빌드된 CSS에 미디어 쿼리 범위 문법(`width<=`)이 없는지 `e2e/bundle-budget`이 검사한다. 하한을 올리면(예: vite 8 기본 safari16.4) 첫 화면 JS gzip 약 −2.9 kB지만 iOS 16.4 미만에서 미디어 쿼리가 무시된다 — 올릴지는 사용자 결정.
+**대상 브라우저**(빌드 하한, `client/vite/browserTargets.ts`): `es2020, edge88, firefox78, chrome87, safari14` — vite 5 기본값을 vite 8에서도 명시해 유지한다(웹 관람은 링크로 들어오므로 구형 iPhone 포함). JS·CSS(`cssTarget`) 모두 이 값이고, 빌드된 CSS에 미디어 쿼리 범위 문법(`width<=`)이 없는지 `e2e/bundle-budget`이 검사한다. 하한을 올릴지는 사용자 결정이다(값과 득실은 [이력](frontend-architecture-history.md#대상-브라우저-하한)).
 
 - 구조 **결정**의 기준은 [ARCHITECTURE-DECISIONS.md](ARCHITECTURE-DECISIONS.md)(D0·D3). 이 문서는 그 결정의 프런트 상세이며, 다르면 ADR이 맞고 이 문서를 고친다.
 - 엔진(Rust) 계약은 [overhaul/native-engine-design.md](overhaul/native-engine-design.md). 이 문서는 그 위의 TS 계층만 다룬다.
 - 규칙은 ESLint로 강제한다(6절). 문서와 lint가 다르면 lint가 맞고 문서를 고친다.
 - 서버(`server/`, 시그널링 `server/src/signaling/*`)는 이 문서 범위 밖이다. 구조는 [server-architecture.md](server-architecture.md)에서 다룬다.
+- 화면마다의 배치·부품·접근성 기록은 [frontend-screens.md](frontend-screens.md), 규칙이 왜 그렇게 정해졌는지(측정·조사·옛 값 옮기기)는 [frontend-architecture-history.md](frontend-architecture-history.md). 이 문서는 **지금 지킬 규칙**만 적는다.
 
 ## 1. 계층과 의존 방향
 
@@ -41,7 +42,15 @@
 
 왜 이 방향인가:
 - **native는 기능 아래에 있다.** 엔진 브릿지는 "합주실" 화면이 없어도 성립해야 하고(측정 도구·설정 화면·테스트에서도 쓴다), 엔진 계약이 바뀔 때 고칠 곳이 한 폴더로 모인다. 그래서 native는 React 없이 테스트 가능한 컨트롤러(클래스·순수 함수)를 중심에 두고, React 연결은 얇은 훅 하나(`useNativeSession`)로 끝낸다.
-- **데스크톱 전용 엔진 런타임은 지연 묶음(웹 관람 묶음 분리).** 연주 세션 본체(`performSession`·상태기계 `sessionLogic`)와 관람 방송(`mixBridge`)은 `native/nativeRuntime` 묶음에만 있고, `native/runtimeLoader`가 데스크톱 앱에서만 동적 import한다. 데스크톱 앱은 `main.tsx`에서 이 묶음을 받은 뒤 첫 그리기를 해 합주실이 처음부터 진짜 세션을 갖는다(연주 시작 경로·타이밍 불변). 웹은 받지 않고 시작한 적 없는 세션과 똑같이 동작하는 `idleSession`을 쓴다(같은지 `idleSession.test.ts`가 비교). 데스크톱에서 불러오기에 실패하면 엔진 없는 세션으로 시작하되 연주 시작 때 다시 불러와 성공하면 진짜 세션·방송으로 넘어간다(`DeferredPerformSession`), 다시 실패하면 앱 재시작 안내. 그래서 이 네 모듈은 그 묶음 밖에서 **값으로 정적 import하지 않는다**(`import type`은 괜찮다, `nativeSplit.test.ts`가 검사). 하위 의존까지 첫 화면 JS에 없는지와 첫 화면 JS gzip 상한은 e2e `bundle-budget.e2e.ts`가 빌드 산출물로 검사한다. 데스크톱 앱 합주실 화면(`features/room/components/desktop/DesktopRoom` — `desktopRoomLoader`)과 연주 중에만 그리는 조각(내 채널·공유 메트로놈·엔진 녹음·엔진 진단 `desktop/performerUi` — `performerUiLoader`, 에코 측정 `EchoMeasure`)도 같은 방식이다: `shared/lib/preloadable`로 지연 묶음에 두고 데스크톱 앱은 `main.tsx`에서 받아 둔 뒤 그린다(폴백 없이 바로 그림). 화면과 연주자 조각은 따로 받는다 — 조각 묶음을 못 받아도 화면은 돌고 그 자리에만 "다시 시도"가 뜬다. 스타일은 CSS Modules라 지연 CSS로 같이 가고(옛 CSS처럼 묶음 순서에 기대지 않는다), 데스크톱 앱만 쓰는 순수 함수(엔진·피어 진단 글 `desktop/engineText`·`engineDiagLines`, 믹서 표시 `mixerModel`)도 `desktop/`에 둔다 — 웹과 같이 쓰는 모듈(`roomDetailModel`)에 두면 웹 첫 묶음에 실린다. 지연 화면을 정적으로 import하는 곳이 하나라도 생기면(예: 미리보기) 그 코드가 첫 화면과 함께 쓰는 묶음으로 올라가므로 항상 로더로 받는다. 웹·데스크톱이 같이 쓰는 신호 해석·문구는 `performSignals`, 방송 담당 선정은 `broadcastLogic`에 둔다. `performSignals`는 웹 첫 묶음에 통째로 실리므로(다른 묶음이 쓰는 export는 지워지지 않는다) **웹에서도 필요한 것만** 둔다: 데스크톱 연주 중에만 나오는 문구(키 충돌, 장치 분실·드라이버 리셋 재시작 결과)는 `native/performMessages`(`performSession`만 import — nativeRuntime 묶음), 설정 화면 테스트 모니터의 리셋 문구·대기·반복 상한은 `native/testMonitorReset`(`AudioSettingsContext`가 리셋 요청을 볼 때 동적 import)에 둔다. 루프백 보정값 저장소 `native/loopbackOffsetStore`도 데스크톱 전용이라 지연 묶음만 값으로 import한다 — 첫 화면 코드(`Navigation`)가 쓰는 이벤트 이름은 `native/audioSettingsEvents`에 있고 `AudioSettingsContext`는 동적 import한다(상수 두 개 때문에 모듈 전체가 웹 첫 묶음에 실려 있었다). 앱 업데이트 본체 `native/updater`(+ `@tauri-apps/plugin-updater`)도 데스크톱 전용이라 지연 묶음(배너 `UpdateNotice`·설정 화면)만 값으로 import한다 — 앱 루트는 `features/settings/UpdateNoticeGate`가 데스크톱에서만 배너를 동적 import하고(불러오기 실패면 null), 합주실의 방 참여 여부(연주 중 설치 보류)는 첫 화면용 `native/updaterGate`가 들고 있다가 본체가 로드될 때 넘긴다. 합주실 엔진 진단의 진단 내보내기 버튼 `DiagnosticsExportButton`은 `EchoMeasure`처럼 preloadable(설정 화면의 절 `components/DiagnosticsSection`은 설정 지연 묶음에 있다). 앱 루트의 오디오 설정 Provider도 같은 방식이다(perf/client-first-load-diet): 컨텍스트·훅·모양은 첫 묶음의 `features/settings/audioSettingsHook`에 있고(쓰는 쪽은 `useAudioSettings`를 여기서 받는다), 본체 `AudioSettingsContext`(계정 설정 읽기·저장, 장치, 테스트 모니터)와 엔진 설정 규칙 `native/engineConfig`는 지연 묶음이다. 입구 `AudioSettingsGate`가 데스크톱 앱에서는 `main.tsx`가 받아 둔 본체를 그리고(받지 못하면 앱 대신 안내와 다시 시도), 웹에서는 본체 없이 고정값 `webAudioSettings`(앱 아님 — 설정 화면은 "데스크톱 앱 전용" 안내만)를 넣는다. 첫 화면 코드가 기본값이 필요하면 `native/engineConfigDefaults`에서 가져간다(engineConfig를 값으로 import하면 그 묶음째 첫 화면에 실린다). 모두 #263·#266, `nativeSplit.test.ts`·e2e `bundle-budget`이 검사한다.
+- **데스크톱 전용 코드는 지연 묶음이다(웹 관람 묶음 분리).** 웹 첫 화면 JS(gzip 상한 185 kB)에 엔진 런타임과 데스크톱 화면을 싣지 않는다.
+  - 연주 세션 본체(`performSession`·`sessionLogic`과 3절의 하위 객체)와 관람 방송(`mixBridge` — `mixRing`·`mixSource`·`mixBroadcaster`)은 `native/nativeRuntime` 묶음에만 있고, `native/runtimeLoader`가 데스크톱 앱에서만 동적 import한다. 데스크톱 앱은 `main.tsx`에서 이 묶음을 받은 뒤 첫 그리기를 해 합주실이 처음부터 진짜 세션을 갖는다. 웹은 시작한 적 없는 세션과 똑같이 동작하는 `idleSession`을 쓴다(같은지 `idleSession.test.ts`가 비교). 데스크톱에서 불러오기에 실패하면 엔진 없는 세션으로 시작하고 연주 시작 때 다시 불러온다(`runtimeLoader`의 `DeferredPerformSession`) — 또 실패하면 앱 재시작 안내.
+  - 이 묶음 전용 모듈은 묶음 밖에서 **값으로 정적 import하지 않는다**(`import type`은 괜찮다). 모듈과 import해도 되는 파일의 목록은 `native/nativeSplit.test.ts`의 `RUNTIME_ONLY`다 — 데스크톱 전용 모듈을 새로 만들면 거기에 더한다.
+  - 데스크톱 화면도 지연 묶음이다: 합주실 화면(`features/room/components/desktop/DesktopRoom` — `desktopRoomLoader`), 연주 중에만 그리는 조각(`desktop/performerUi` — `performerUiLoader`), 에코 측정 `EchoMeasure`, 진단 내보내기 버튼 `DiagnosticsExportButton`은 `shared/lib/preloadable`로 두고, 데스크톱 앱은 `main.tsx`에서 받아 둔 뒤 그린다(폴백 없이 바로 그림). 화면과 연주자 조각은 따로 받는다 — 조각만 못 받으면 그 자리에만 "다시 시도"가 뜬다. 데스크톱만 쓰는 순수 함수(`desktop/engineText`·`engineDiagLines`·`mixerModel`)도 `desktop/`에 둔다. 지연 화면은 **항상 로더로** 받는다 — 정적 import가 한 곳이라도 생기면(예: 미리보기) 그 코드가 첫 화면과 같이 쓰는 묶음으로 올라간다.
+  - 웹·데스크톱이 같이 쓰는 모듈은 웹 첫 묶음에 통째로 실린다(다른 묶음이 쓰는 export는 지워지지 않는다). 그래서 **웹에도 필요한 것만** 둔다: 신호 해석·문구 `performSignals`, 방송 담당 선정 `broadcastLogic`. 데스크톱에서만 쓰는 것은 따로 둔다 — 연주 중 문구 `performMessages`·`performErrorText`, 엔진 오류 코드 목록 `engineErrors`(첫 화면 코드는 `engineApi`의 `engineErrorMessage`만 쓴다), 테스트 모니터 리셋 문구 `testMonitorReset`과 루프백 보정값 `loopbackOffsetStore`(둘 다 테스트 모니터 컨트롤러 `features/settings/testMonitorController`가 동적 import한다. 첫 화면 `Navigation`이 쓰는 이벤트 이름만 `audioSettingsEvents`).
+  - 앱 업데이트 본체 `native/updater`(+ `@tauri-apps/plugin-updater`)는 지연 묶음(배너 `UpdateNotice`·설정 화면)만 값으로 import한다. 앱 루트는 `features/settings/UpdateNoticeGate`가 데스크톱에서만 배너를 동적 import하고(실패면 null), 합주실의 방 참여 여부(연주 중 설치 보류)는 첫 화면용 `native/updaterGate`가 들고 있다가 본체가 뜰 때 넘긴다.
+  - 오디오 설정 Provider: 컨텍스트·훅·모양은 첫 묶음의 `features/settings/audioSettingsHook`(쓰는 쪽은 `useAudioSettings`를 여기서 받는다), 본체 `AudioSettingsContext`(계정 설정 읽기·저장, 장치, 테스트 모니터 — 수명은 React 밖 `testMonitorController`, #308 L4)와 엔진 설정 규칙 `native/engineConfig`는 지연 묶음이다. 입구 `AudioSettingsGate`가 데스크톱 앱에서는 `main.tsx`가 받아 둔 본체를 그리고(받지 못하면 앱 대신 안내와 다시 시도), 웹에서는 고정값 `webAudioSettings`를 넣는다(설정 화면은 "데스크톱 앱 전용" 안내만). 첫 화면 코드가 기본값이 필요하면 `native/engineConfigDefaults`에서 가져간다.
+  - 스타일은 CSS Modules라 지연 CSS로 같이 간다(묶음 순서에 기대지 않는다).
+  - 검사: `nativeSplit.test.ts`(값 import), e2e `bundle-budget.e2e.ts`(하위 의존까지 첫 화면 JS에 없는지, 첫 화면 JS gzip 상한).
 - **음원 함께 재생(P2-38)도 같은 지연 묶음이다.** 컨트롤러 `native/backingSession`은 `PerformSession`이 갖고(`session.backing`, 웹은 null), 상태는 `perform.backing`으로 스토어에 미러된다. 서버 HTTP는 `features/room/backingApi`에 있고 native가 features를 import하지 못하므로 `RoomProvider`가 세션 환경(`SessionEnv.backing.http`)에 동적 import로 넣어 준다. 화면은 `hooks/useBackingControls`·`hooks/useBackingPicker`만 쓴다(표시용 순수 함수는 `features/room/backingModel`). 계약: [backing-track-design.md](overhaul/backing-track-design.md) 3.8절.
 - **shared는 맨 아래.** shared가 기능을 알면 "공용"이 아니다. 기능 하나만 쓰는 코드는 shared로 올리지 않는다(쓰는 곳이 둘이 된 뒤에 올린다).
 - **기능끼리는 공개 API(`index.ts`)로만.** 내부 파일 이름·구조를 바꿔도 다른 기능이 깨지지 않는다. 기능 간 의존은 **비순환**이어야 한다(순환이면 둘 중 하나의 책임이 잘못 나뉜 것).
@@ -68,7 +77,7 @@ client/src/
 │  │  └─ dev/               합주실 화면 미리보기와 가짜 방(/dev/shell — 개발·e2e 빌드만)
 │  ├─ auth/                 로그인 세션(AuthProvider·useAuth·useRequireAuth)·로그인 화면(지연 묶음), 사용자 프로필 데이터(profiles 테이블 query·프로필 사진 URL `profilePhotoOf`)
 │  ├─ settings/             오디오 장치 설정(AudioSettingsProvider)·지연/에코 측정·진단 내보내기·개발 서버 대상·앱 업데이트 알림·설정 화면
-│  ├─ payment/              요금제·결제(Toss)·구독 상태(PremiumProvider·usePremium)·플랜 안내
+│  ├─ payment/              요금제·결제(Toss)·구독 상태(PremiumProvider·usePremium)·플랜 안내. account/는 프로필의 이용권 관리 조각 — 지연 묶음에서만 import하는 두 번째 공개 입구
 │  ├─ profile/              프로필 화면
 │  ├─ community/            게시판(목록·상세·작성·수정·댓글·이미지 업로드) — 모양은 components/, 미리보기는 dev/
 │  ├─ home/                 홈 화면
@@ -77,9 +86,10 @@ client/src/
 │  └─ demo-mixlab/          믹스 연습 데모
 ├─ native/                  엔진 브릿지(위 1절). testing/은 시험용 가짜(fakePerformSession) — 테스트에서만 import
 └─ shared/
-   ├─ ui/                   cx, 디자인 토큰(tokens.css), 앱 내려받기 버튼(AppDownloadButton), kit/(부품)
-   │  └─ kit/               새 디자인 부품(UI 개편, 5절)
-   ├─ lib/                  supabaseClient, apiUrl·authHeaders, uploadError·signedUpload(서명 URL 업로드 3단계), brand, devServerTarget, theme·useTheme(테마 전환), appChrome(앱 틀 숨김 요청), preloadable, webrtcAudio, database.types
+   ├─ ui/                   cx, 디자인 토큰(tokens.css), 앱 내려받기 버튼(AppDownloadButton), kit/, theme/
+   │  ├─ kit/               디자인 부품(5절). core.ts는 웹 첫 화면용 작은 입구
+   │  └─ theme/             테마 고르기 부품(ThemeChoices)·이름과 아이콘(themeChoiceInfo) — 5절 "테마"
+   ├─ lib/                  supabaseClient, apiUrl·authHeaders·apiRequest(서버 API 호출 공통), uploadError·signedUpload(서명 URL 업로드 3단계), brand, devServerTarget, theme·useTheme(테마 전환), appChrome(앱 틀 숨김 요청), preloadable, removeQueriesWhenUnobserved(지운 글·방의 상세 캐시 정리), webrtcAudio, database.types
    └─ test/                 테스트 도우미(queryWrapper, supabaseMock) — 테스트에서만 import
 ```
 
@@ -98,13 +108,13 @@ client/src/
 | demo-karaoke | 노래방·음원 분리 (합주 목표 밖 데모) | auth |
 | demo-recording, demo-mixlab | 데모 화면 (합주 목표 밖) | — |
 
-데모(`demo-*`)는 다른 기능이 import하지 않는다(app의 라우트만 참조). 지울 때는 폴더와 `app/routes.tsx`·`app/routeTable.ts`의 해당 줄만 지우면 된다(ADR D3).
+데모(`demo-*`)는 다른 기능이 import하지 않는다(app의 라우트와 dev 미리보기만 참조). 지우는 법은 9절.
 
 `room`과 `rooms`를 나눈 이유: 방 **카탈로그**(DB의 rooms 행을 만들고 고치는 일)와 방 **안의 실시간 세션**(WS·엔진·WebRTC)은 바뀌는 이유와 속도가 전혀 다르다. 세션 쪽이 카탈로그를 쓰고(방 상세 조회, 정원 표시), 반대 방향은 없다.
 
-오디오 설정 저장 위치(`settings/AudioSettingsContext`·`deviceLocalSettings` — 데스크톱 앱에서만 돈다. 웹은 계정 설정을 읽지도 저장하지도 않는다, `AudioSettingsGate`): 계정(`profiles.audio_settings`, 로컬 캐시 `band_engine_config_v2`)에는 코덱·프레임·모노/스테레오·지터·리샘플러만 올린다. PC마다 다른 값 — 드라이버·장치 id·입력 채널·장치 버퍼(`DEVICE_LOCAL_KEYS`, `band_device_settings_v1`, P2-27 후속)와 스레드 정책(`band_thread_policy_v2` — HighQoS 기본이 켬으로 바뀌며(#257) 키를 올렸다. v2가 없으면 옛 v1(#249)을 한 번 읽되, v1의 `highQos: false`는 사용자가 고른 값과 옛 기본값을 가릴 수 없어 켬으로 옮긴다) — 은 그 PC의 localStorage에만 두고 계정 값으로 덮어쓰지 않는다. 같은 PC에서 계정을 바꿔 로그인해도 장치 설정은 그대로다. 이 PC에 장치 저장값이 없을 때만(이 변경 전 설정·새 PC) 한 번 초기값을 정한다 — 옛 로컬 캐시의 장치 값(이 PC에서 마지막으로 쓴 값)이 먼저, 캐시도 없으면(새로 설치) 계정에 남은 옛 장치 값을 가져오고, 그 장치가 이 PC에 없으면 엔진 시작 때 이번 실행만 기본 장치로 넘어간다(`native/deviceFallback`, #251). 설정 화면은 입력 절 맨 위에 "이 PC에만 저장" 한 줄을 보인다.
+오디오 설정 저장 위치(`settings/AudioSettingsContext`·`deviceLocalSettings` — 데스크톱 앱에서만 돈다. 웹은 계정 설정을 읽지도 저장하지도 않는다, `AudioSettingsGate`): 계정(`profiles.audio_settings`, 로컬 캐시 `band_engine_config_v2`)에는 코덱·프레임·모노/스테레오·지터·리샘플러만 올린다. PC마다 다른 값 — 드라이버·장치 id·입력 채널·장치 버퍼(`DEVICE_LOCAL_KEYS`, `band_device_settings_v1`)와 스레드 정책(`band_thread_policy_v2`) — 은 그 PC의 localStorage에만 두고 계정 값으로 덮어쓰지 않는다(같은 PC에서 계정을 바꿔도 장치 설정은 그대로). 저장된 장치가 이 PC에 없으면 엔진 시작 때 이번 실행만 기본 장치로 넘어간다(`native/deviceFallback`). 설정 화면은 입력 절 맨 위에 "이 PC에만 저장" 한 줄을 보인다. 이 PC에 저장값이 없을 때 처음 정하는 순서와 옛 키 옮기기는 [이력](frontend-architecture-history.md#오디오-설정-저장-위치-옛-값-옮기기).
 
-`auth`가 프로필 데이터(profiles 테이블)를 갖는 이유: 회원가입이 프로필 행을 만들고, 설정(오디오 설정 저장)·합주실(방장 닉네임)·프로필 화면이 모두 그 행을 읽는다. 프로필 **화면**만 `profile`에 둔다. 첫 화면(내비게이션)이 쓰는 프로필 사진 URL도 `auth`에 둔다 — 첫 화면이 지연 라우트 기능(`profile`)의 index.ts를 정적으로 import하면 Vite 8(Rolldown)은 그 화면 전체를 첫 묶음에 싣는다(P3-20b, `e2e/bundle-budget`이 검사). 데이터까지 `profile`에 두면 auth ↔ profile 순환이 생긴다(프로필 화면은 로그인 가드를 쓴다).
+`auth`가 프로필 데이터(profiles 테이블)를 갖는 이유: 회원가입이 프로필 행을 만들고, 설정(오디오 설정 저장)·합주실(방장 닉네임)·프로필 화면이 모두 그 행을 읽는다. 프로필 **화면**만 `profile`에 둔다. 첫 화면(내비게이션)이 쓰는 프로필 사진 URL도 `auth`에 둔다 — 첫 화면이 지연 라우트 기능(`profile`)의 index.ts를 정적으로 import하면 그 화면 전체가 첫 묶음에 실린다(`e2e/bundle-budget`이 검사). 데이터까지 `profile`에 두면 auth ↔ profile 순환이 생긴다(프로필 화면은 로그인 가드를 쓴다).
 
 ## 3. 상태 관리 원칙
 
@@ -119,7 +129,7 @@ client/src/
 | 기기 저장 선호 | 작은 저장소 함수(주입 가능한 storage) | 그 값을 쓰는 기능/계층 | 메트로놈 볼륨, 루프백 보정값, 방 비밀번호 기억 |
 
 실시간 세션 상태 규칙:
-1. **로직은 React 밖에.** 상태기계·재시도·직렬화는 순수 함수나 클래스로 두고 단위 테스트한다(`sessionLogic`, `performSession`, `relayLogic`, `restartLogic`, `performRequestState`, `roomAccess`, `joinLifecycle`, `signalingClient`). 훅은 그 결과를 React 상태로 옮기기만 한다.
+1. **로직은 React 밖에.** 상태기계·재시도·직렬화는 순수 함수나 클래스로 두고 단위 테스트한다(`sessionLogic`, `performSession`, `relayLogic`, `restartLogic`, `performRequestState`, `roomAccess`, `joinLifecycle`, `signalingClient`, `testMonitorController`). 훅은 그 결과를 React 상태로 옮기기만 한다.
 2. **선택 구독.** 엔진 통계(500ms)·레벨 미터(수십 ms)·녹음 시간(1s)처럼 자주 바뀌는 값을 입장 상태·채팅과 한 객체(컨텍스트)로 내보내면 미니 플레이어·업데이트 알림까지 매 틱 다시 그린다. 상태는 외부 스토어에 두고 컴포넌트는 필요한 조각만 `useSyncExternalStore`로 구독한다(4절). 컨텍스트에는 바뀌지 않는 것(스토어·명령 객체)만 둔다.
 3. **명령은 안정 참조.** `joinRoom`·`sendChatMessage` 같은 함수는 `useCallback`/ref로 고정해 소비자의 effect·memo가 쓸데없이 다시 돌지 않게 한다.
 4. **신원은 서버가 붙인 값만.** 시그널링 메시지의 `from`/`oderId`는 서버가 붙인 값만 쓰고, 다른 클라이언트가 보낸 `isHost`/`userId`를 권한 근거로 쓰지 않는다(CLAUDE.md 서버 규칙의 클라이언트 쪽 짝).
@@ -155,7 +165,7 @@ client/src/
                      └─────────────────────────────────────────────────────────────────────┬──────┘
                                          useRoomSelector(useSyncExternalStore) ◄────────────┘
                                          → useRoomConnection·useRoomChat·… (컴포넌트는 필요한 조각만 구독)
-방송 담당 연주자 앱: engine_subscribe_mix → native/mixBridge(MixSource → MixBroadcaster) → 관람자별 WebRTC sendonly
+방송 담당 연주자 앱: engine_subscribe_mix → native/mixBridge(mixRing → MixSource → MixBroadcaster) → 관람자별 WebRTC sendonly
 ```
 
 - **시그널링**: 한 WS 연결(`useSignaling`)이 모든 방 메시지를 받는다. 디스패처는 방 사라짐 확인의 답인지 먼저 보고(`JoinLifecycle.handleGoneCheckReply`), 엔진 세션(`session.handleSignal`)에 주고, 거기서 처리하지 않은 메시지를 순수 함수 `reduceRoomSignal`이 채팅 → 참여·악기 변경 요청 → 입장 오류 → 참가자/WebRTC 순으로 처리한다. 메시지 핸들러는 ref로 넘겨 WS 재연결 없이 최신 클로저를 쓴다. 연결 이벤트(ready·closed·gaveUp)는 Provider를 거치지 않고 `JoinLifecycle`이 받는다(아래 "입장·재연결").
@@ -185,11 +195,15 @@ client/src/
 | `useRoomConnection` | 시그널링 상태, clientId, 피어 목록, 현재 방, 입장 결과·오류, 방장 여부, 닉네임 + 입장/퇴장/비밀번호/재시도 | 입장·퇴장·재연결 |
 | `useRoomPerform` | 연주 가능/중/시작 중, 내 악기, 연주자 목록, 릴레이 오류, 모니터, 입력 뮤트, 방송 담당·관람자 수 + 시작·정지 | 연주 시작/정지, 연주자 변동, 설정 조작 |
 | `useRoomMetronome` | 공유 메트로놈, 내 클릭 볼륨·뮤트 + 방장 시작/정지 | 메트로놈 변경 |
+| `useRoomBacking` | 음원 함께 재생 상태(`perform.backing`)와 세션의 음원 컨트롤러 | 음원 상태 변경 |
+| `useDeviceNotice`·`useAudioFallbackNotice`·`useSessionEndedNotice` | 장치 분실·재시작 안내, 기본 장치로 넘어간 안내, 세션 종료 안내(안내 띠용) | 그 안내가 바뀔 때 |
 | `useRoomTelemetry(...keys)` | 엔진 통계·피어 통계, 레벨 미터, 관람 회선 통계. 쓰는 키만 넘기면 그 값이 바뀔 때만 다시 그린다 | 주기적(수십 ms~2s) — 표시하는 컴포넌트만 |
+| `useRoomEngineStats(select)` | 엔진 통계에서 고른 값 하나(얕은 비교) | 고른 값이 바뀔 때만 |
 | `useRoomMixer` | 표시용 연결 상태·오류, 수신 스트림, 개인 믹서 설정·마스터 + 오디오 컨텍스트 재개 | 사용자 조작, 수신 연결 변화 |
 | `useRoomChat` | 채팅 메시지 + 보내기 | 메시지 |
 | `useRoomRequests` | 연주 참여·악기 변경 요청 + 승인/거절/요청/취소 | 요청 |
 | `useRoomRecording` | 브라우저 녹음 상태·목록·시간 + 시작/정지/삭제 | 녹음 상태, 녹음 중 1초 |
+| `useRoomRecordings`·`useUndownloadedRecordingCount` | 녹음 목록만 / 아직 내려받지 않은 녹음 수(나갈 때 확인용) | 목록 변경 |
 | `useMiniPlayer` | 미니 플레이어 모드 + 진입/복귀/종료 | 화면 이동 |
 | `useRoomLevel(peerId, paint)` | 그 연주자(null이면 전체 출력)의 레벨이 바뀔 때마다 `paint`를 부른다 — 구독만 하고 React 상태를 거치지 않는다(kit `Meter`의 `ref.set`에 잇는다) | 다시 그리지 않는다 |
 | `useReconnectBanner` | 재연결 안내 띠 종류(`none`·`reconnecting`·`gave-up`·`replaced`, 순수 선택자 `selectReconnectBanner`)와 엔진 오디오 유지 여부 + 다시 입장 | 방 안에서 끊김·복구·포기 |
@@ -213,7 +227,7 @@ client/src/
 
 - **공개 API는 `index.ts` 하나.** 다른 기능·app이 쓰는 것만 다시 내보낸다(화면 컴포넌트, Provider, 훅, 다른 기능이 쓰는 타입·순수 함수). 내부 전용은 내보내지 않는다.
 - **평평하게 시작한다.** 파일이 15~20개를 넘으면 `components/`·`hooks/`·`state/`로 나눈다(지금은 `room`만). 한 곳에서만 쓰는 래퍼·팩토리·추상 계층을 만들지 않는다.
-- **서버 호출은 기능 안에.** HTTP/Supabase 호출 모듈(`roomApi`, `communityApi`, `paymentApi` …)과 그 query 훅(`queries.ts`)은 그 기능 폴더에 둔다. 모든 기능이 쓰는 클라이언트(`supabaseClient`, `apiUrl`, `authHeaders`)만 shared. 클라이언트는 Supabase의 auth·postgrest·realtime만 쓴다 — storage·functions는 빌드에서 빈 구현으로 바꿔 첫 묶음에서 뺐다(`client/vite/supabaseSlim.ts`; 쓰면 바로 오류, 파일 업로드는 서버 서명 URL). 쓰게 되면 그 경로만 원래 패키지를 동적 import하고 별칭을 정리한다. 같은 파일의 `supabaseSlimModules` 플러그인이 패키지 안쪽 모듈도 바꾼다(앱·e2e 빌드와 개발 서버 사전 묶음): postgrest-js의 `tslib`은 `__importDefault`만, auth-js의 패스키 MFA·지갑 로그인은 쓰면 바로 오류인 빈 구현 — 쓰게 되면 그 항목부터 뺀다. supabase-js를 올릴 때 `vite/supabaseSlim.test.ts`·`e2e/bundle-budget`이 어긋남을 잡는다.
+- **서버 호출은 기능 안에.** HTTP/Supabase 호출 모듈(`roomApi`, `communityApi`, `paymentApi` …)과 그 query 훅(`queries.ts`)은 그 기능 폴더에 둔다. 모든 기능이 쓰는 클라이언트(`supabaseClient`, `apiUrl`, `authHeaders`)만 shared. 우리 서버 API는 `shared/lib/apiRequest`로 부른다 — 주소는 부를 때 읽고, 응답 없음·JSON 아닌 본문·`success:false`를 한 모양으로 받아 각 기능이 자기 오류 형식(던지기·결과 객체·오류 코드)으로 바꾼다(#308 L3). 클라이언트는 Supabase의 auth·postgrest·realtime만 쓴다 — storage·functions는 빌드에서 빈 구현으로 바꿔 첫 묶음에서 뺐다(`client/vite/supabaseSlim.ts`; 쓰면 바로 오류, 파일 업로드는 서버 서명 URL). 쓰게 되면 그 경로만 원래 패키지를 동적 import하고 별칭을 정리한다. 같은 파일의 `supabaseSlimModules` 플러그인이 패키지 안쪽 모듈도 바꾼다(앱·e2e 빌드와 개발 서버 사전 묶음): postgrest-js의 `tslib`은 `__importDefault`만, auth-js의 패스키 MFA·지갑 로그인은 쓰면 바로 오류인 빈 구현 — 쓰게 되면 그 항목부터 뺀다. supabase-js를 올릴 때 `vite/supabaseSlim.test.ts`·`e2e/bundle-budget`이 어긋남을 잡는다.
 - **디자인 부품과 토큰.** 모든 화면은 `shared/ui/kit`(부품)과 `--ui-*` 토큰(`tokens.css`)만 쓴다. 규칙:
   - kit은 `shared/ui/kit`에서 import한다. **웹 첫 화면 묶음에 실리는 코드(웹 관람 화면과 그 조각)는 `shared/ui/kit/core`에서 import한다** — 전체 입구를 거치면 첫 화면이 쓰지 않는 부품(Popover·Tabs·NumberField·Select·Checkbox)까지 첫 화면 JS에 실린다(`e2e/bundle-budget` 185 kB). `core`는 글꼴을 스스로 받지 않으므로 그 화면이 뜰 때 `loadUiFonts()`를 부른다.
   - 손가락으로 누르는 화면(웹 관람·합주실 대화상자)은 부품의 `touch`를 켠다(UiButton·IconButton·TextInput·TextArea·Select·Checkbox·Tabs·가로 Slider): 폭 768px 이하에서 누르는 자리가 44px(`--ui-control-touch`)이 된다. (`Switch`도.) 새 부품: `Dialog`(모달 대화상자), `TextArea`(여러 줄 입력) — 둘 다 전체 입구(`shared/ui/kit`)에만 있다. CSS 쓰는 법은 아래 "스타일 규칙". 토큰 값·글자 대비(AA)는 `tokens.test.ts`가, 실제 화면에 그려진 글자·아이콘·막대의 대비는 `e2e/contrast`가 검사한다.
@@ -230,12 +244,12 @@ client/src/
 ### 지연 조각 받기 실패
 
 지연 조각(`shared/lib/preloadable`·`lazyScreens`·`lazyParts`·라우트 화면 `app/routeScreen`)은 받기에 실패해도 다음 시도에 회복해야 한다. vite의 미리 받기 도우미(preload-helper)를 그대로 두면 회복을 막아서, 빌드 플러그인 `client/vite/lazyChunks.ts`가 고친다(앱 빌드·e2e 빌드 같이 — vite를 올려 도우미 모양이 바뀌면 빌드가 실패한다).
-- **JS**: 도우미는 조각과 그 안쪽 묶음 전부를 `<link rel="modulepreload">`로 미리 받은 뒤 `import()`한다. WebKit은 받지 못한 모듈을 기억해 같은 주소의 `import()`를 요청도 하지 않고 거절한다 — 실패한 link 미리 받기든 `import()`가 받다 실패한 안쪽 묶음이든 같고, 새로고침 전까지 풀리지 않는다(Playwright WebKit, `rel="preload"`도 같다 — 실기기 Safari는 확인 전). 안쪽 묶음(kit·form)은 여러 조각이 같이 쓰므로 한 번의 끊김(조용한 미리 받기 포함)이 그 조각들을 모두 막았다. 그래서 Chromium 계열(데스크톱 WebView2·Chrome·Edge·헤드리스 Chrome — 실패를 기억하지 않는다)은 원래대로 modulepreload, 그 밖에서는 `fetch()`로 deps를 모두 받아 보고 하나라도 못 받으면 `import()`를 부르지 않고 실패한다 — 모듈 지도에 실패가 남지 않아 다시 시도가 듣는다. 값: WebKit은 fetch로 받은 것을 모듈 받기에 다시 쓰지 않아(Playwright WebKit) 같은 묶음을 두 번 받는다(측정은 #278 본문). fetch는 됐는데 바로 뒤 `import()`가 받다 끊기는 짧은 틈은 남는다 — 그때는 거듭 실패로 새로고침을 준다. 첫 화면 HTML의 modulepreload는 그대로다. 도우미를 한 번도 고치지 못했거나 도우미의 id가 바뀌면 빌드가 실패한다.
+- **JS**: Chromium 계열(데스크톱 WebView2·Chrome·Edge)은 vite 그대로 modulepreload로 미리 받는다. 그 밖(WebKit 등 — 받지 못한 모듈을 기억해 같은 주소의 `import()`를 새로고침 전까지 거절한다)에서는 `fetch()`로 조각의 deps를 모두 받아 보고, 하나라도 못 받으면 `import()`를 부르지 않고 실패한다 — 모듈 지도에 실패가 남지 않아 다시 시도가 듣는다. 첫 화면 HTML의 modulepreload는 그대로다. 도우미를 고치지 못했거나 도우미의 id가 바뀌면 빌드가 실패한다. 조사 기록과 남은 틈은 [이력](frontend-architecture-history.md#지연-조각-받기-실패-webkit-조사).
 - **CSS**: 도우미는 시도한 CSS 주소를 기억하고 실패한 `<link>`도 남겨, 다음 시도에서 조각이 CSS 없이 성공해 스타일 없이 그려졌다(안내도 없이). 실패한 CSS는 잊고 link를 지워 다시 받는다 — CSS 실패도 JS처럼 안내와 다시 시도가 된다.
 - **새로고침**: 같은 조각이 거듭 실패하면(`PreloadErrorContext.repeated`, 조용한 미리 받기 실패도 센다) 안내에 새로고침을 함께 준다. 대화상자는 다시 시도 옆에, 좁은 방장 도구는 다시 시도 아이콘 옆에 새로고침 아이콘을 더한다 — **다시 시도를 새로고침으로 바꾸지 않는다**(연결이 돌아와도 방을 나가야만 열 수 있게 된다). 합주실 안이면 먼저 묻는다(`native/reloadApp`).
 - **포커스**: 다시 시도를 누르면 조각을 연 요소로 포커스를 돌려(열린 대화상자가 닫히면 그리로 돌아간다), 또 실패하면 새 안내의 첫 버튼, 열렸는데 포커스를 잃었으면 조각의 첫 버튼으로 옮긴다 — body로 빠지지 않는다.
-- **라우트 화면**: 라우트에 들어갈 때 받는 화면(커뮤니티 4개·녹음·Mix Lab·노래방·프로필·요금제·결제 3개·오디오 설정)과 머리글의 오디오 설정 창은 `app/routeScreen`이 같은 경계로 감싼다 — 못 받으면 앱 틀 안에 안내(앱 전체가 빈 화면이 되지 않는다), 합주실 세션·미니 플레이어는 라우트 밖이라 그대로다. 받는 동안은 App의 Suspense를 쓴다(`suspense: false` — 이동 중 앞 화면 유지). 결제·오디오 설정은 받는 함수(`loadPricing` 등)만 내보내고 경계는 라우트가 붙인다. **새 지연 화면에 `React.lazy`를 경계 없이 쓰지 않는다.**
-- 시험: e2e `lazy-recovery`(chromium·webkit — JS·CSS·안쪽 묶음 실패를 누를 때와 조용한 미리 받기 때, 두 엔진 모두 다시 시도로 회복, 키보드 포커스, 새로고침과 묻기, 받는 동안 안내의 0.3초(애니메이션 시계로), 라우트 화면), `vite/lazyChunks.test.ts`(고친 도우미를 가짜 document·fetch로 직접 돌린다), `shared/lib/preloadable.test.tsx`.
+- **라우트 화면**: 라우트에 들어갈 때 받는 화면(커뮤니티 4개·녹음·Mix Lab·노래방·프로필·요금제·결제 3개·오디오 설정)과 머리글의 오디오 설정 창은 `app/routeScreen`이 같은 경계로 감싼다 — 못 받으면 앱 틀 안에 안내(앱 전체가 빈 화면이 되지 않는다), 합주실 세션·미니 플레이어는 라우트 밖이라 그대로다. 받는 동안은 App의 Suspense를 쓴다(`suspense: false` — 이동 중 앞 화면 유지). 결제·오디오 설정은 받는 함수(`loadPricing` 등)만 내보내고 경계는 라우트가 붙인다. **새 지연 화면에 `React.lazy`를 경계 없이 쓰지 않는다**(예외: 개발·e2e 빌드에만 있는 `/dev/*` 미리보기, 그리고 불러오기 거절을 스스로 받아 빈 그림을 돌려주는 조용한 조각 — 예: `features/settings/UpdateNoticeGate`. 취지는 "받기 실패가 앱 전체를 흰 화면으로 만들지 않는다"이다).
+- 시험: e2e `lazy-recovery`(chromium·webkit — JS·CSS·안쪽 묶음 실패, 조용한 미리 받기, 포커스, 새로고침과 묻기, 라우트 화면), `vite/lazyChunks.test.ts`, `shared/lib/preloadable.test.tsx`.
 
 ### 스타일 규칙 (새 화면·옮긴 화면)
 
@@ -257,7 +271,7 @@ client/src/
 - `shared/ui/tokens.css`: 토큰 정의(`--ui-*`)와 테마별 `color-scheme`. 색을 직접 적는 유일한 곳.
 - `app/index.css`: `box-sizing`, 기본 여백 없애기, 문서 뿌리의 바탕·글자색·글꼴, `body` 줄바꿈, 고른 글자 색(`::selection`), 키보드 포커스 기본(`:where()`, 명시도 0)처럼 모든 화면의 바탕. 태그 선택자는 여기서만 쓰고, 부품·화면의 모양(버튼·입력 등)은 넣지 않는다.
 
-### 테마 (UI 개편 5단계)
+### 테마
 
 기본은 **시스템 설정 따르기**이고, 직접 고른 값(다크·라이트)은 이 기기(`localStorage`의 `band.theme`)에 남아 시스템 설정을 이긴다(사용자 결정). 계정에는 올리지 않는다.
 
@@ -278,9 +292,9 @@ tokens.css                :root,[data-theme='dark'] / [data-theme='light'] — �
 - **색 구성**: 테마 블록이 `color-scheme`을 같이 걸어 스크롤바·네이티브 입력 부품(파일·재생 막대)·자동 완성이 테마를 따른다. 주소창 색(`theme-color`)은 그 테마의 `--ui-bg`(`THEME_COLOR` — `tokens.test.ts`가 대조).
 - **다크 전용으로 두는 것**: 악보(`ScoreDisplay`)는 어느 테마에서나 흰 종이다(의도).
 - **고르는 곳은 셋이다**(로그인 전에도): 넓은 머리글의 테마 팝업, 좁은 머리글 메뉴 패널의 테마 한 줄, 프로필의 '테마 변경' 탭. 셋 다 `ThemeChoices` 하나를 모양만 바꿔 쓴다([화면 문서](frontend-screens.md) "앱 틀").
-- **고르기는 라디오 묶음이다**(P2-42 ⑨에서 정함): 셋 중 하나만 고르므로 눌린 버튼 셋(`aria-pressed`)이 아니라 `role="radiogroup"` + `role="radio"`·`aria-checked` — 화면 낭독기가 "3개 중 n번째, 선택됨"으로 읽는다. Tab은 묶음에 한 번 들어온다(고른 항목만 `tabIndex=0`), 화살표(←↑ 이전 · →↓ 다음, 끝에서 처음으로)·Home·End는 옮기며 바로 고른다(라디오의 규칙). 고른 것은 색만이 아니라 굵은 글자와 체크(buttons·list)·테두리(segments)로도 보인다.
-- **주소창 색도 첫 그리기 전에**(P2-42 ④): 첫 그리기 스크립트는 index.html의 `<meta name="theme-color">` 바로 뒤에 들어가 `data-theme`와 그 meta의 색을 같이 정한다(meta가 없거나 여럿이면 빌드가 멈춘다). 전에는 라이트 사용자가 앱 묶음이 돌 때까지 어두운 주소창을 봤다.
-- 시험: `shared/lib/theme.test.ts`(해석·저장·구독·시스템 변경·다른 탭·저장소 막힘), `vite/themeBoot.test.ts`(첫 그리기 스크립트 = 컨트롤러 규칙, 주소창 색, 넣는 자리), `shared/ui/theme/ThemeChoices.test.tsx`(라디오 역할·Tab 자리·화살표·Home·End·autoFocus), `app/shell/SiteHeader.test.tsx`(테마 팝업 여닫기·포커스, 메뉴 패널의 한 줄, 좁아질 때), `features/profile/Profile.test.tsx`(고르기), `e2e/theme`(앱 묶음을 붙잡아 둔 채의 첫 그리기와 주소창 색 — 웹·가짜 Tauri·저장소 막힘, 시스템 변경, 새로고침 뒤의 고른 표시, 다른 탭 — chromium·webkit), `e2e/shell`(로그인 전 마우스로 고르기·새로고침, 키보드, Esc·바깥 누르기, 머리글·메뉴·프로필이 같은 값, 320~900px 메뉴 한 줄·901~1280px 긴 이메일 한 줄, 팝업 기준 이미지), `e2e/mobile-layout`(메뉴 한 줄 손가락 누르기 — webkit-iphone), `e2e/contrast`(미리보기 화면 전부의 글자·아이콘·막대 대비, 다크·라이트). e2e는 색 구성을 다크로 못 박는다(`playwright.config.ts` `colorScheme`) — 실행 기계의 기본값에 기대지 않는다.
+- **고르기는 라디오 묶음이다**: 셋 중 하나만 고르므로 눌린 버튼 셋(`aria-pressed`)이 아니라 `role="radiogroup"` + `role="radio"`·`aria-checked` — 화면 낭독기가 "3개 중 n번째, 선택됨"으로 읽는다. Tab은 묶음에 한 번 들어온다(고른 항목만 `tabIndex=0`), 화살표(←↑ 이전 · →↓ 다음, 끝에서 처음으로)·Home·End는 옮기며 바로 고른다(라디오의 규칙). 고른 것은 색만이 아니라 굵은 글자와 체크(buttons·list)·테두리(segments)로도 보인다.
+- **주소창 색도 첫 그리기 전에**: 첫 그리기 스크립트는 index.html의 `<meta name="theme-color">` 바로 뒤에 들어가 `data-theme`와 그 meta의 색을 같이 정한다(meta가 없거나 여럿이면 빌드가 멈춘다).
+- 시험: `shared/lib/theme.test.ts`·`vite/themeBoot.test.ts`(첫 그리기 스크립트 = 컨트롤러 규칙)·`shared/ui/theme/ThemeChoices.test.tsx`·`app/shell/SiteHeader.test.tsx`·`features/profile/Profile.test.tsx`, e2e `theme`·`shell`·`mobile-layout`·`contrast`(무엇을 보는지는 [이력](frontend-architecture-history.md#테마-시험이-보는-것)). e2e는 색 구성을 다크로 못 박는다(`playwright.config.ts` `colorScheme`) — 실행 기계의 기본값에 기대지 않는다.
 
 ## 6. 경계 규칙과 강제
 
@@ -288,15 +302,16 @@ tokens.css                :root,[data-theme='dark'] / [data-theme='light'] — �
 
 | 규칙 | 위반 예 |
 |---|---|
-| ① 다른 기능의 내부 파일 import 금지 — `features/<y>/index.ts`만(예외: 지연 묶음용 입구 `rooms/form/index.ts`, `LAZY_ENTRIES`) | `features/room/…`에서 `../rooms/roomModel` |
+| ① 다른 기능의 내부 파일 import 금지 — `features/<y>/index.ts`만(예외: 지연 묶음용 두 번째 입구 `rooms/form/index.ts`·`payment/account/index.ts`, `LAZY_ENTRIES`) | `features/room/…`에서 `../rooms/roomModel` |
 | ① app·native·shared도 기능 내부 금지 | `app/App.tsx`에서 `../features/room/state/RoomProvider` |
 | ② shared → features·native·app 금지 | `shared/ui/…`에서 `../../features/auth` |
 | ③ native → features·app 금지 | `native/…`에서 `../features/room` |
 | ④ features → app 금지 | `features/home/…`에서 `../../app/routeTable` |
 | ⑤ 기능 간 순환 금지 — `import-x/no-cycle`(features·native·shared 안의 모든 import 순환) | rooms → room → rooms |
+| ⑥ Tauri `invoke`·`engineApi.invoke`는 `native/*` 래퍼 안에서만(동적 import 포함 — `no-restricted-imports`·`no-restricted-syntax`). 필요한 커맨드는 native에 래퍼 함수를 더해 부른다 — 래퍼가 한곳에 모여야 커맨드 계약 대조(`contract_tests.rs` — 프런트 소스 `client/src` 전체에서 `invoke('…')` 이름을 찾아 Rust와 맞춘다)와 지연 묶음 경계가 native 래퍼 단위로 지켜진다 | `features/room/…`에서 `invoke('engine_start')` |
 
 - 기능 목록은 `src/features`의 폴더에서 lint 설정이 읽어 만든다(새 기능 폴더를 만들면 자동 적용).
-- 새 의존성 근거: `eslint-plugin-import-x`(eslint 10을 지원하지 않는 `eslint-plugin-import`의 포크, 같은 규칙·옵션. P3-20b에서 교체). ESLint 기본 `no-restricted-imports`는 import **문자열**만 보므로 상대 경로(`../../rooms/x`)로 같은 위치를 가리키는 경우를 일반적으로 막을 수 없다. 이 플러그인은 경로를 실제 파일로 해석해 "어느 폴더가 어느 폴더를 쓰는가"로 판정하고, 순환 검사(`no-cycle`)도 함께 준다. 별도 경로 별칭이나 커스텀 규칙 패키지가 필요 없다.
+- 경계는 경로를 실제 파일로 해석하는 `eslint-plugin-import-x`로 본다(ESLint 기본 `no-restricted-imports`는 import 문자열만 봐서 상대 경로로 같은 곳을 가리키면 놓친다). 고른 이유는 [이력](frontend-architecture-history.md#경계-lint-플러그인).
 
 ## 7. 테스트 배치
 
@@ -312,10 +327,8 @@ tokens.css                :root,[data-theme='dark'] / [data-theme='light'] — �
 - **실시간 협업 앱(Figma 멀티플레이·Excalidraw·Liveblocks류)의 공통점**: 전송(WS/WebRTC)·세션 상태기계를 UI 프레임워크 밖의 객체로 두고, UI는 스냅샷을 **구독**한다. 이 프로젝트의 `PerformSession`(React 비의존, 커맨드 큐 직렬화) + `useNativeSession`이 같은 형태다. 방 상태도 같은 방향으로 옮긴다(디스패처는 하나, 구독은 조각별).
 - **고빈도 상태 분리**: 레벨 미터·통계처럼 초당 여러 번 바뀌는 값은 선택 구독으로 그 값을 표시하는 컴포넌트만 다시 그린다. React 컨텍스트는 선택 구독이 없어 컨텍스트를 쪼개면 Provider 중첩만 늘어난다. 그래서 외부 스토어 + `useSyncExternalStore`(React 18 내장)를 쓴다. 외부 상태 라이브러리(zustand 등)는 도입하지 않는다 — 필요한 것은 작은 스토어 클래스와 선택자 훅 하나뿐이고 의존이 늘지 않는다.
 
-## 9. 후속 정리 제안 (③ 이후, 동작 변경 포함이라 별도 PR)
+## 9. 데모 기능 (합주 목표 밖)
 
-남은 구조 정리(연주 세션·합주실 조립부 분리 등)는 구조 점검 이슈 #308에 순서와 함께 있다. 끝난 항목은 이 표에서 지운다.
-
-| 항목 | 내용 |
-|---|---|
-| 데모 오디오 코드 | **지연 로딩(P3-2 ③-2)** — 데모 단계라 유지. Tone.js·악보(OSMD)는 `/karaoke` 진입 때만 내려받는다(메인 청크에서 빠짐) |
+- `demo-karaoke`·`demo-recording`·`demo-mixlab`은 [GOAL.md](GOAL.md) 밖의 데모다. 유지하되 라우트 지연 화면(`app/routeScreen`)으로만 받는다 — Tone.js·악보(OSMD)는 `/karaoke`에 들어갈 때만 내려받는다.
+- 다른 기능은 데모를 import하지 않는다 — 참조는 app의 라우트(`app/routes.tsx`·`app/routeTable.ts`)와 dev 미리보기(`app/dev/ShellPreview.tsx`)뿐이다. 지울 때는 그 폴더, 그 참조 줄, 데모를 보는 e2e(`karaoke-screens`·`payment-stems`와 `bundle-budget`·`lazy-routes`·`contrast`·`mobile-layout`·`client-errors`의 데모 경로)를 같이 정리한다(ADR D3).
+- 남은 구조 정리는 구조 점검 이슈(#308)에 있다. 끝난 일을 이 문서에 할 일로 남기지 않는다.
