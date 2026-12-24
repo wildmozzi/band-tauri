@@ -44,12 +44,12 @@ describe('SessionRescue', () => {
     expect(spies.leaveRoom).toHaveBeenCalledTimes(1)
   })
 
-  it('연주 중: 마이크 끄기도 있다. 음소거 상태는 버튼 이름으로 보인다', () => {
+  it('연주 중: 마이크 음소거도 있다. 음소거 상태는 버튼 이름으로 보인다', () => {
     const store = inRoom(true)
     store.patch('mixer', { masterMuted: true })
     show(store)
     expect(screen.getByRole('button', { name: '음소거 해제' }).getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: '마이크 끄기' }))
+    fireEvent.click(screen.getByRole('button', { name: '마이크 음소거' }))
     expect(spies.toggleInputMuted).toHaveBeenCalledTimes(1)
   })
 })

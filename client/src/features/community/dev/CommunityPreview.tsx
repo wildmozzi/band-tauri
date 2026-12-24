@@ -209,7 +209,7 @@ export function PostDetailPreview({ state, user, deleteOpen }: { state: PreviewP
   return <PostDetailView detail={detail} user={viewer} deleteOpen={open} onOpenDelete={() => setOpen(true)} onCloseDelete={() => setOpen(false)} onConfirmDelete={nothing} />
 }
 
-/** 글쓰기·수정: 입력은 실제처럼 움직이고, 제출은 서버로 가지 않는다(busy면 처리 중 모습) */
+/** 글쓰기·수정: 입력과 입력 검사(칸 아래의 이유)는 실제처럼 움직이고, 제출은 서버로 가지 않는다(busy면 처리 중 모습) */
 export function PostFormPreview({ mode, busy }: { mode: 'create' | 'edit'; busy: PreviewBusy }) {
   const form = usePostForm()
   const { loadPost } = form
@@ -228,7 +228,10 @@ export function PostFormPreview({ mode, busy }: { mode: 'create' | 'edit'; busy:
       heading={edit ? '게시물 수정' : '새 게시물 작성'}
       back={edit ? { to: '/community/p1', label: '게시물로' } : { to: '/community', label: '목록으로' }}
       onCancel={nothing}
-      onSubmit={(e) => e.preventDefault()}
+      onSubmit={(e) => {
+        e.preventDefault()
+        form.validate()
+      }}
       submitLabel={edit ? '수정 완료' : '게시하기'}
       submittingLabel={edit ? '수정 중...' : '게시 중...'}
       splitImageSections={edit}

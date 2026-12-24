@@ -468,7 +468,7 @@ test.describe('프로필 (실제 화면)', () => {
     await press(page, page.getByRole('button', { name: '사진 변경' }))
     await (await chooser).setFiles({ name: 'a.gif', mimeType: 'image/gif', buffer: Buffer.from('GIF89a') })
     await expect(page.getByRole('main').getByRole('alert')).toContainText('jpg, png, webp')
-    await expect(appNotices(page, 'calm')).toHaveCount(0)
+    await expect(page.getByTestId('app-notices').getByText('jpg, png, webp')).toHaveCount(0)
   })
 
   test('요금제 탭의 링크는 요금제 화면으로 간다, 쓰던 값은 탭을 옮겨도 남는다', async ({ page }) => {

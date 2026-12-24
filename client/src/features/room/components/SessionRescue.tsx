@@ -22,7 +22,7 @@ export function SessionRescue() {
         </button>
         {isPerforming && (
           <button type="button" className={button} aria-pressed={inputMuted} onClick={toggleInputMuted}>
-            {inputMuted ? '마이크 켜기' : '마이크 끄기'}
+            {inputMuted ? '마이크 음소거 해제' : '마이크 음소거'}
           </button>
         )}
         <button type="button" className={button} onClick={leaveRoom}>
