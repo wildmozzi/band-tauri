@@ -15,7 +15,7 @@ npm run e2e:typecheck
 ## WebKit (사파리 엔진, P3-24)
 - `npx playwright test --project=webkit` — 관람 경로 스펙만(web-viewer·mobile-layout·rooms·room-entry·reconnect·web-followup·community·home-auth·web-polish·ui-modal). `webkit-iphone`(iPhone 13 흉내: isMobile·hasTouch)은 mobile-layout만.
 - **Windows용 Playwright WebKit에는 WebRTC·AudioContext가 없다**. 그래서 로컬(Windows)에서는 web-viewer의 협상 테스트가 이유와 함께 건너뛰어지고, CI(Linux) WebKit에서 실제로 돈다. Windows 밖에서 RTCPeerConnection이 없으면 건너뛰지 않고 실패한다.
-- 나머지 스펙을 WebKit에서 돌리지 않는 이유: 시각 회귀 기준 이미지는 chromium 것뿐, 데스크톱 앱 mock(Tauri)·결제는 관람과 무관. 노래방(데모)은 `karaoke-audio.e2e.ts`만 WebKit(`webkit`·`webkit-iphone`)에서 돈다: 화면을 여는 것만으로는 AudioContext·Worker를 만들지 않는지(소리 엔진 Tone.js는 스템·MIDI를 올릴 때 받는다), Web Audio가 없는 브라우저에서도 화면이 뜨고 이유를 알리는지, Web Audio가 있으면 기록에서 불러와 재생되는지(Windows WebKit에는 Web Audio가 없어 재생 시험만 건너뛰고 CI에서 돈다 — 예전의 `param must be an AudioParam` 빈 화면은 Tone.js가 Web Audio 없는 빌드에서 가짜 컨텍스트로 떨어진 것, P2-41 ①). 실제 Safari·iPhone의 소리는 [사람] 확인. ui-modal은 포커스 복귀를 보려고 키보드로 연다(Safari는 클릭으로 버튼에 포커스를 주지 않음).
+- 나머지 스펙을 WebKit에서 돌리지 않는 이유: 시각 회귀 기준 이미지는 chromium 것뿐, 데스크톱 앱 mock(Tauri)·결제는 관람과 무관. 노래방(데모)은 `karaoke-audio.e2e.ts`만 WebKit(`webkit`·`webkit-iphone`)에서 돈다: 화면을 여는 것만으로는 AudioContext·Worker를 만들지 않는지(소리 엔진 Tone.js는 스템·MIDI를 올릴 때 받는다), Web Audio가 없는 브라우저에서도 화면이 뜨고 이유를 알리는지, Web Audio가 있으면 기록에서 불러와 재생되는지(이 재생 시험만 chromium에서만 돈다: Windows WebKit에는 Web Audio가 없고, Linux(CI) WebKit은 Tone.js를 받아 AudioContext를 여는 순간 페이지가 가끔 멈춘다 — CI 실행 51652680150, 예전에 노래방 조각을 받은 직후 페이지가 닫히던 것과 같은 모양. 예전의 `param must be an AudioParam` 빈 화면은 Tone.js가 Web Audio 없는 빌드에서 가짜 컨텍스트로 떨어진 것, P2-41 ①②). 실제 Safari·iPhone의 소리는 [사람] 확인. ui-modal은 포커스 복귀를 보려고 키보드로 연다(Safari는 클릭으로 버튼에 포커스를 주지 않음).
 - 실제 iOS Safari의 자동재생·오디오 잠금 해제·실 네트워크는 대신하지 못한다 — docs/HUMAN-CHECKS.md E [사람].
 
 ## 좁은 화면 (P3-24)

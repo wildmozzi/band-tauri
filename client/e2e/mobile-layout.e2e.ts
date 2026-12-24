@@ -1157,6 +1157,7 @@ test.describe('좁은 화면: 노래방 주요 조작을 진짜로 누른다 (UI
     // Linux(CI)의 Playwright WebKit에서 이 미리보기를 열면 페이지가 가끔 닫혀 한동안 건너뛰었다(#285, CI 실행 46902836944: 기록 버튼이
     // 나타나기 전에 닫혔고 마지막 콘솔 줄은 Tone.js의 버전 안내). 그때는 노래방 묶음에 Tone.js가 같이 있어, 소리를 쓰지 않는 이 미리보기도
     // 받자마자 AudioContext와 Worker를 만들었다. 지금은 소리가 필요할 때만 받는다(P2-41 ①② — karaoke-audio가 지킨다).
+    // Linux WebKit이 Tone.js를 받은 직후 멈추는 것은 CI 실행 51652680150에서 다시 봤다(karaoke-audio의 재생 시험 주석) — 이 미리보기는 받지 않는다.
     test.setTimeout(60_000)
     await pressThrough(page, hasTouch ? [false, true] : [false])
   })
