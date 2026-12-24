@@ -79,6 +79,9 @@ const ENGINE_STATS: EngineStats = engineStatsFixture({
   txFrameMs: 2.5,
   devicePeriodMs: 2.7,
   backend: 'wasapi',
+  // 미리보기만: 메트로놈 통계를 아직 받지 않은 모습(왼쪽 칸 '출력 지연 보정' 줄 없음 — 기준 이미지 유지). 실제 엔진은 늘 보내고,
+  // 그 줄이 있으면 960×450·800×450에서 왼쪽 칸 '멀티트랙 녹음'이 잘린다 — 별도 UI 수정 항목(#308 L7 PR 본문).
+  metronome: null as unknown as EngineStats['metronome'],
   peers: [
     peerStats('doyun', 18, 0.5),
     peerStats('seoyeon', 16, 0.48),

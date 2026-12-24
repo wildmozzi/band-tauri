@@ -7,6 +7,7 @@
 import { BOB, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
 import { installFakeTauri, tauriCalls } from './mocks/tauri'
 import { expect, test } from './test'
+import { engineStatsFixture } from '../src/native/testing/engineStats'
 
 const isRuntimeChunk = (url: string) => /\/assets\/nativeRuntime-[^/]+\.js$/.test(url)
 const performerUiChunk = (url: string) => url.match(/\/assets\/(DesktopRoom|performerUi|EchoMeasure|DiagnosticsExportButton)-[^/]+\.js$/)?.[1] ?? null
@@ -31,7 +32,7 @@ test('데스크톱 앱: 엔진 런타임·합주실 화면·연주자 전용 UI�
   })
   await installFakeTauri(page, {
     engine_start: { ssrc: 1234, key: 'e2e-key', candidates: [{ kind: 'lan', addr: '192.168.0.10:50000' }] },
-    engine_stats: { running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [] },
+    engine_stats: engineStatsFixture({ running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [] }),
   })
   mock.signaling.setRoom(ROCK_ROOM.id, { participants: [] })
   await mock.loginAs(BOB)
@@ -60,7 +61,7 @@ test('데스크톱 앱: 연주자 UI 묶음을 못 받아도 앱은 돌고, 그 
   await page.route(/\/assets\/performerUi-[^/]+\.js$/, route => (block ? route.abort() : route.continue()))
   await installFakeTauri(page, {
     engine_start: { ssrc: 1234, key: 'e2e-key', candidates: [{ kind: 'lan', addr: '192.168.0.10:50000' }] },
-    engine_stats: { running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [] },
+    engine_stats: engineStatsFixture({ running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [] }),
   })
   mock.signaling.setRoom(ROCK_ROOM.id, { participants: [] })
   await mock.loginAs(BOB)

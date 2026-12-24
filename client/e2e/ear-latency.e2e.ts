@@ -6,10 +6,11 @@ import type { EngineStats, PeerStats } from '../src/native/engineApi'
 import { BOB, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
 import { installFakeTauri, tauriCalls } from './mocks/tauri'
 import { expect, test } from './test'
+import { engineStatsFixture, peerStatsFixture } from '../src/native/testing/engineStats'
 
 const remote = { ...REMOTE_PERFORMER, isHost: false }
 
-const peerStats: PeerStats = {
+const peerStats: PeerStats = peerStatsFixture({
   peerId: remote.oderId,
   state: 'connected',
   path: 'lan',
@@ -26,9 +27,9 @@ const peerStats: PeerStats = {
   level: 0,
   // 지터 버퍼 + 장치 출력 버퍼 → 12/2 + 9 = 15ms
   playoutMs: 9,
-}
+})
 
-const stats: EngineStats = {
+const stats: EngineStats = engineStatsFixture({
   running: true,
   sampleRate: 48000,
   deviceBuffer: 128,
@@ -38,7 +39,7 @@ const stats: EngineStats = {
   estLatencyMs: 8,
   devicePeriodMs: 2.7,
   peers: [peerStats],
-}
+})
 
 test('연주 중이면 상대 연주자 채널에 입→귀 추정 지연이 보인다', async ({ page, mock }) => {
   await installFakeTauri(page, {

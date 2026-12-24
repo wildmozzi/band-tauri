@@ -12,17 +12,18 @@ import { ALICE, BOB, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
 import type { MockBackend } from './mocks'
 import { installFakeTauri, setTauriResponse, tauriCallArgs } from './mocks/tauri'
 import { expect, test } from './test'
+import { engineStatsFixture, peerStatsFixture } from '../src/native/testing/engineStats'
 
 const SHOT = { maxDiffPixelRatio: 0.001 } as const
 const remote = { ...REMOTE_PERFORMER, isHost: false }
 
-const peerStats: PeerStats = {
+const peerStats: PeerStats = peerStatsFixture({
   peerId: remote.oderId, state: 'connected', path: 'lan', rttMs: 12, jitterMs: 0.4, bufferMs: 5, targetMs: 5,
   concealPct: 0, corrTimePct: 0, maxCorrCents: 0, lossPct: 0, late: 0, concealed: 0, level: 0, playoutMs: 9,
-}
-const stats: EngineStats = {
+})
+const stats: EngineStats = engineStatsFixture({
   running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [peerStats],
-}
+})
 const devices: DeviceInfo[] = [
   { id: 'wasapi::내장 마이크', name: '내장 마이크', driver: 'wasapiShared', isInput: true, isDefault: true, channels: 2, sampleRates: [48000] },
   { id: 'wasapi::스피커', name: '스피커', driver: 'wasapiShared', isInput: false, isDefault: true, channels: 2, sampleRates: [48000] },

@@ -12,8 +12,9 @@ import type { EngineStats } from '../src/native/engineApi'
 import { BOB, ROCK_ROOM } from './fixtures'
 import { installFakeTauri, setTauriResponse, tauriCalls } from './mocks/tauri'
 import { expect, test } from './test'
+import { engineStatsFixture } from '../src/native/testing/engineStats'
 
-const stats = (over: Partial<EngineStats> = {}): EngineStats => ({
+const stats = (over: Partial<EngineStats> = {}): EngineStats => engineStatsFixture({
   running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [], ...over,
 })
 

@@ -13,6 +13,7 @@ import type { MockBackend } from './mocks'
 import { fulfillJson } from './mocks/http'
 import { installFakeTauri, setTauriResponse, tauriCallArgs, tauriCalls } from './mocks/tauri'
 import { expect, test } from './test'
+import { engineStatsFixture } from '../src/native/testing/engineStats'
 
 const RATE = 48000
 const TRACK_ID = 't-e2e'
@@ -20,7 +21,7 @@ const DURATION = 245 * RATE
 const remote = { ...REMOTE_PERFORMER, isHost: false }
 const BACKING_API = `/api/rooms/${ROCK_ROOM.id}/backing-track`
 
-const stats: EngineStats = { running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [] }
+const stats: EngineStats = engineStatsFixture({ running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [] })
 const backingStats = (state: BackingStats['state'], posSec: number): BackingStats => ({
   trackId: TRACK_ID, playing: state === 'playing', posFrames: 0, startUs: state === 'playing' ? 5_000_000 : null, refPeerId: state === 'playing' ? remote.oderId : null,
   state, playPosFrames: posSec * RATE, durationFrames: DURATION, synced: true, refClockUnsupported: false, syncErrorMs: null, speedPpm: null,

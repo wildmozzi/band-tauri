@@ -13,12 +13,13 @@ import { BOB, ROCK_ROOM } from './fixtures'
 import type { MockBackend } from './mocks'
 import { installFakeTauri } from './mocks/tauri'
 import { expect, test } from './test'
+import { engineStatsFixture } from '../src/native/testing/engineStats'
 
 const VIEWER = { oderId: 'peer-viewer-1', nickname: '관람자1' }
 
-const stats: EngineStats = {
+const stats: EngineStats = engineStatsFixture({
   running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [],
-}
+})
 
 type E2eWindow = {
   __e2eAppCloses: number

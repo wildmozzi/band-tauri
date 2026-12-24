@@ -26,6 +26,7 @@ import { fulfillJson } from '../mocks/http'
 import { roomRow, signInForm } from '../screens'
 import { installFakeTauri } from '../mocks/tauri'
 import { expect, test } from '../test'
+import { engineStatsFixture } from '../../src/native/testing/engineStats'
 
 const FIXED_NOW = new Date('2026-11-10T12:00:00.000Z')
 
@@ -137,7 +138,7 @@ const SCREENS: Screen[] = [
     beforeGoto: page =>
       installFakeTauri(page, {
         engine_start: { ssrc: 1234, key: 'e2e-key', candidates: [{ kind: 'lan', addr: '192.168.0.10:50000' }] },
-        engine_stats: { running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [] },
+        engine_stats: engineStatsFixture({ running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [] }),
       }),
     setup: mock => mock.signaling.setRoom(ROCK_ROOM.id, { participants: [{ ...REMOTE_PERFORMER, isHost: false }] }),
     ready: p => p.getByRole('group', { name: `${REMOTE_PERFORMER.nickname} 채널` }),

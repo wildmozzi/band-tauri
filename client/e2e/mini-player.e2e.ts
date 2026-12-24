@@ -11,6 +11,7 @@ import { installFakeTauri, tauriCallArgs, tauriCalls } from './mocks/tauri'
 import { negotiate, trackViewerCloses, viewerCloses } from './mocks/viewerRtc'
 import { openSiteMenu } from './screens'
 import { expect, test } from './test'
+import { engineStatsFixture } from '../src/native/testing/engineStats'
 
 const mini = (page: Page) => page.getByRole('region', { name: '미니 플레이어' })
 const miniButton = (page: Page, name: string) => mini(page).getByRole('button', { name, exact: true })
@@ -42,9 +43,9 @@ async function returnByClick(page: Page) {
   await mini(page).click({ position: { x: 6, y: 6 } })
 }
 
-const stats: EngineStats = {
+const stats: EngineStats = engineStatsFixture({
   running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [],
-}
+})
 
 /**
  * 데스크톱 앱 합주실에서 홈으로 나간다(세션 유지). 창 전체를 쓰는 화면이라 내비게이션이 없다 —

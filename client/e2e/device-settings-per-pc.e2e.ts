@@ -9,13 +9,14 @@ import { BOB, ROCK_ROOM } from './fixtures'
 import type { MockBackend } from './mocks'
 import { installFakeTauri, tauriCallArgs } from './mocks/tauri'
 import { expect, test } from './test'
+import { engineStatsFixture } from '../src/native/testing/engineStats'
 
 const DEVICE_KEY = 'band_device_settings_v1'
 const DEVICE_FIELDS = ['inputDriver', 'outputDriver', 'inputDevice', 'outputDevice', 'inputChannels', 'bufferSize']
 
-const stats: EngineStats = {
+const stats: EngineStats = engineStatsFixture({
   running: true, sampleRate: 48000, deviceBuffer: 128, inputLevel: 0, outputLevel: 0, xruns: 0, estLatencyMs: 8, devicePeriodMs: 2.7, peers: [],
-}
+})
 const dev = (id: string, isInput: boolean, isDefault = false): DeviceInfo => ({
   id, name: id.slice(id.indexOf('::') + 2), driver: 'wasapiShared', isInput, isDefault, channels: 2, sampleRates: [48000],
 })
