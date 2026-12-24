@@ -1,6 +1,7 @@
 import type { WebSocket } from 'ws'
 import { ROOM_CAPACITY_MAX } from '../lib/roomCapacity'
 import { DEFAULT_PASSWORD_ATTEMPT_LIMITS, type ScryptGate } from '../lib/roomPassword'
+import type { StoredPaMix } from '../repositories/paMixRepository'
 import type { RoomMeta } from '../repositories/roomRepository'
 import type { TokenBucket } from './rateLimit'
 
@@ -20,6 +21,14 @@ export interface WsDeps {
    * 접두사(`room-tracks/<환경>/`)에 묶은 함수를 넣으므로 시그널링은 다른 접두사를 지울 수 없다. 없으면 삭제하지 않는다(저장소 미설정)
    */
   deleteRoomTrack?: (key: string) => Promise<void>
+  /**
+   * 관객 PA 믹스 읽기(P2-30, 설계 audience-pa-design 1.2절). `ok`의 mix는 저장된 JSONB 그대로(행이 없으면 null), `no-table`은
+   * 마이그레이션 017 전이다(그 프로세스의 저장을 끈다). 일시 오류는 throw — "행 없음"과 구분해야 저장돼 있던 값을 덮지 않는다.
+   * 없으면(저장소 미설정·테스트) PA는 메모리로만 돈다
+   */
+  fetchPaMix?: (roomId: string) => Promise<{ status: 'ok'; mix: unknown | null } | { status: 'no-table' }>
+  /** 관객 PA 믹스 쓰기. 주 서버가 아니면 없다(읽기만). 일시 오류는 throw(다시 쓴다) */
+  savePaMix?: (roomId: string, mix: StoredPaMix, userId: string | null) => Promise<'ok' | 'no-table'>
 }
 
 export interface WsLimits {
@@ -98,6 +107,21 @@ export interface WsLimits {
   passwordWindowMs: number
   /** 메트로놈 상태를 다시 보내기 전 방장(DB host_id) 확인에 쓰는 방 정보 캐시 최대 나이 (PR #36 L1) */
   metronomeHostCheckMs: number
+  /**
+   * 관객 PA(P2-30) `pa-mix-set` 버킷: 연결당 초당 40개(순간 60). 일반 버킷 **대신** 쓴다 — 일반 버킷(20/s)을 같이 쓰면
+   * 페이더 하나를 끄는 것(채널당 50 ms에 한 번 = 20/s)만으로 일반 한도에 닿는다
+   */
+  paSetBurst: number
+  paSetPerSec: number
+  /** 관객 PA 저장: 마지막 조작 뒤 쓰기까지의 디바운스, 첫 변경 뒤 쓰기까지의 상한(조작이 쉬지 않고 이어질 때), 쓰기 실패 뒤 다시 쓰기까지 */
+  paSaveDebounceMs: number
+  paSaveMaxWaitMs: number
+  paSaveRetryMs: number
+  /** 관객 PA 읽기 실패 뒤 다시 읽기 간격: 처음 값에서 두 배씩 최대값까지 */
+  paLoadRetryMinMs: number
+  paLoadRetryMaxMs: number
+  /** `room_pa_mix` 테이블이 없다고 본 뒤(017 전) 다시 확인하는 간격 */
+  paTableRecheckMs: number
 }
 
 export const DEFAULT_LIMITS: WsLimits = {
@@ -139,6 +163,14 @@ export const DEFAULT_LIMITS: WsLimits = {
   passwordMaxFailuresPerRoom: DEFAULT_PASSWORD_ATTEMPT_LIMITS.maxFailuresPerRoom,
   passwordWindowMs: DEFAULT_PASSWORD_ATTEMPT_LIMITS.windowMs,
   metronomeHostCheckMs: 2_000,
+  paSetBurst: 60,
+  paSetPerSec: 40,
+  paSaveDebounceMs: 2_000,
+  paSaveMaxWaitMs: 10_000,
+  paSaveRetryMs: 30_000,
+  paLoadRetryMinMs: 5_000,
+  paLoadRetryMaxMs: 60_000,
+  paTableRecheckMs: 600_000,
 }
 
 export interface WsOptions {
@@ -219,6 +251,18 @@ export interface Client {
     roomId?: string
     nickname: string
     isHost: boolean
+    /**
+     * 연결별 권한 캐시(P2-30, 설계 audience-pa-design 1.4절): 마지막으로 DB에 물은 "이 방의 관객 PA를 조절할 수 있는가".
+     * paMix가 `roomMeta.checkCapability` 결과로 쓰고(입장·재개·`pa-mix-*`마다·하트비트), 퇴장 때 membership이 지운다.
+     * 동기 코드(퇴장 정리 등)는 DB를 읽을 수 없어 PA 값의 수신자를 이 캐시로 정한다 — isHost를 직접 보지 않는다
+     */
+    caps?: { paControl: boolean; checkedAt: number }
+  }
+  /** paMix: `pa-mix-set` 버킷과 이 연결이 보낸 조작 가운데 반영된 마지막 op(처음 쓸 때 만든다). 세션 재개 뒤에도 이어진다 */
+  pa?: {
+    set: TokenBucket
+    ackOp: number
+    lastRateNotice: number
   }
   /** performers: 연주 상태. instrument는 requests(악기 변경 승인)도 쓴다 — 1.2-4. 퇴장·이동 때 membership이 지운다 */
   perform: {

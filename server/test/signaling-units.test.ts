@@ -20,6 +20,7 @@ import { DEFAULT_LIMITS } from '../src/signaling/types'
 import { ScryptGate, hashRoomPassword } from '../src/lib/roomPassword'
 import { createMetronome, metronomeHostChanged } from '../src/signaling/metronome'
 import { createBacking } from '../src/signaling/backing'
+import { createPaMix } from '../src/signaling/paMix'
 import { createNativeSession } from '../src/signaling/nativeSession'
 import { verifyRelayRevoke, verifyRelayToken } from '../src/services/relayToken'
 import { admitToRoom, handleLeave, sendRoomState, type MembershipSvc } from '../src/signaling/membership'
@@ -600,6 +601,7 @@ function membershipSvc(): MembershipSvc {
     performers: createPerformers(roomMeta, false),
     metronome: createMetronome(registry, roomMeta, deps, DEFAULT_LIMITS),
     backing: createBacking(registry, deps),
+    paMix: createPaMix(registry, roomMeta, deps, DEFAULT_LIMITS, false),
     nativeSession: createNativeSession(registry, {}),
     requests: createRequests(),
     deps,
@@ -680,6 +682,7 @@ function demoteSvc(): DemoteSvc {
     nativeSession: createNativeSession(registry, {}),
     metronome: createMetronome(registry, roomMeta, deps, DEFAULT_LIMITS),
     backing: createBacking(registry, deps),
+    paMix: createPaMix(registry, roomMeta, deps, DEFAULT_LIMITS, false),
   }
 }
 
@@ -768,7 +771,7 @@ describe('state ownership (S4-3)', () => {
     const svc = membershipSvc()
     const owners: Record<string, object> = {
       registry: svc.registry, roomMeta: svc.roomMeta, capacity: svc.capacity, password: svc.password, performers: svc.performers,
-      metronome: svc.metronome, backing: svc.backing, nativeSession: svc.nativeSession, requests: svc.requests, resume: createResume(svc.registry),
+      metronome: svc.metronome, backing: svc.backing, paMix: svc.paMix, nativeSession: svc.nativeSession, requests: svc.requests, resume: createResume(svc.registry),
     }
     for (const [name, api] of Object.entries(owners)) {
       for (const [key, value] of Object.entries(api)) {
@@ -977,6 +980,7 @@ describe('start-performing resend vs demote race (#225 review M-1)', () => {
       nativeSession: createNativeSession(registry, {}),
       metronome: createMetronome(registry, hostMeta, open, DEFAULT_LIMITS),
       backing: createBacking(registry, open),
+      paMix: createPaMix(registry, hostMeta, open, DEFAULT_LIMITS, false),
       limits: DEFAULT_LIMITS,
       insecureDevMode: false,
     }

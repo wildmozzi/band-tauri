@@ -3,6 +3,7 @@ import type { Capacity } from './capacity'
 import type { Ctx } from './ctx'
 import type { Metronome } from './metronome'
 import type { NativeSession } from './nativeSession'
+import type { PaMixStore } from './paMix'
 import type { Password } from './password'
 import type { Performers } from './performers'
 import {
@@ -33,6 +34,7 @@ export interface MembershipSvc {
   performers: Performers
   metronome: Metronome
   backing: Backing
+  paMix: PaMixStore
   nativeSession: NativeSession
   requests: Requests
   deps: WsDeps
@@ -73,17 +75,19 @@ export function scheduleParticipantUpdate(svc: MembershipSvc, roomId: string) {
  *   3. 자리 예약·재입장 기록 (capacity)
  *   4. 대기 중 요청 취소 → 방장에게 perform-request-cancelled, instrument-change-request-cancelled (requests)
  *   5. 남은 사람에게 participant-left (registry)
- *   6. 나간 사람이 켠 메트로놈 삭제 (metronome), 음원 준비 표시 삭제·기준이면 일시정지 → 남은 연주자에게 backing-state (backing, P2-38)
- *   7. 방이 비면 방·요청·메트로놈·음원(상태 + 올린 곡)·방 정보 캐시 삭제
+ *   6. 나간 사람이 켠 메트로놈 삭제 (metronome), 음원 준비 표시 삭제·기준이면 일시정지 → 남은 연주자에게 backing-state (backing, P2-38),
+ *      관객 PA 구독 해제·방송 담당 다시 계산 → 권한자·구독자에게 pa-mix-state (paMix, P2-30)
+ *   7. 방이 비면 방·요청·메트로놈·음원(상태 + 올린 곡)·관객 PA(바뀐 값을 쓴 뒤 상태 삭제)·방 정보 캐시 삭제
  *   8. 릴레이 토큰 회수(relay-design 2.5, 클라이언트 메시지 없음) — 'duplicate'는 같은 사용자가 새 연결로 그대로 있으므로 하지 않는다
  */
 export function handleLeave(svc: MembershipSvc, client: Client, roomId: string, reason: LeaveReason) {
-  const { registry, performers, capacity, requests, metronome, backing, roomMeta } = svc
+  const { registry, performers, capacity, requests, metronome, backing, paMix, roomMeta } = svc
   const id = client.id
   if (!registry.hasRoom(roomId)) return
 
   // 1
   registry.removeFromRoom(roomId, id)
+  client.member.caps = undefined // 연결별 권한 캐시는 방마다 다르다(P2-30)
   console.log(`[LEAVE] Client ${id.slice(0, 8)} left room (${reason}). Room size: ${registry.roomSize(roomId)}`)
   scheduleParticipantUpdate(svc, roomId)
   // 2·3
@@ -96,12 +100,14 @@ export function handleLeave(svc: MembershipSvc, client: Client, roomId: string, 
   // 6
   metronome.onMemberLeft(roomId, id)
   backing.onMemberLeft(roomId, id)
+  paMix.onMemberLeft(roomId, id)
   // 7
   if (registry.roomSize(roomId) === 0) {
     registry.deleteRoom(roomId)
     requests.onRoomEmpty(roomId)
     metronome.onRoomEmpty(roomId)
     backing.onRoomEmpty(roomId)
+    paMix.onRoomEmpty(roomId)
     roomMeta.forget(roomId)
   }
   // 8
@@ -217,6 +223,7 @@ export async function handleJoin(ctx: Ctx<MembershipSvc>, msg: Msg) {
     const nickname = sanitizeNickname(msg.nickname)
     if (nickname) client.member.nickname = nickname
     sendRoomState(ctx, roomId)
+    svc.paMix.onMemberJoined(client)
     return
   }
 
@@ -370,6 +377,8 @@ function addAndAnnounce(ctx: Ctx<MembershipSvc>, msg: Msg, roomId: string, repla
   }
 
   sendRoomState(ctx, roomId)
+  // 관객 PA(P2-30): 권한자면 room-state 뒤에 pa-mix-access + pa-mix-state (권한 확인은 방금 읽은 방 정보 캐시를 쓴다)
+  svc.paMix.onMemberJoined(client)
 }
 
 /** `leave` — S3: wsService handleMessage의 분기 본문을 그대로 옮겼다 (분기 조건 `&& roomId`는 첫 줄로) */

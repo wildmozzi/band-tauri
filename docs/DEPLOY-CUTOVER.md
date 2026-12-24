@@ -21,6 +21,7 @@
 | 7 | (독립) **013**(방 정원 CHECK 2~20) | P3-10g | 쉬움 |
 | 8 | (독립) **015**(사용자당 활성 구독 하나) — 007 뒤 아무 때나, 서버 배포와 순서 무관 | PR #288 H-1 | 쉬움(인덱스 먼저 지우기) |
 | 9 | (독립) **016**(요금제 변경 규칙: 업그레이드 크레딧·연장·예약) — 015 뒤, 서버 배포와 순서 무관(권장: 서버 먼저) | P2-43 ⑧ | 중간(예약 행이 0일 때만) |
+| 10 | (독립) **017**(관객 PA 믹스 저장 테이블) — 앞 단계와 무관, 서버 배포와 순서 무관 | P2-30 | 쉬움(`DROP TABLE` 하나) |
 
 왜 이 순서인가:
 - **3단계 서버 배포 순간부터 구버전 데스크톱은 합주를 못 한다(첫 컷오버 한정, 가장 큰 단절).** 새 서버 시그널링은 `auth` 메시지의 JWT(`accessToken`)로 신원을 정하고(server/src/signaling/auth.ts), 없으면 익명 관람자로만 받는다(연주 요청·연주 시작·엔진 시그널링 불가). `origin/main` 데스크톱에는 `accessToken` 전송이 없다. 게다가 **`origin/main` 데스크톱에는 자동 업데이터가 없다** → 기다려도 사라지지 않고, 참여자가 새 설치본을 **직접** 받아 설치해야 한다.
@@ -48,7 +49,8 @@
      NOT has_table_privilege('authenticated', 'public.posts', 'INSERT') AS m012,
      EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'rooms_max_participants_range') AS m013,
      to_regclass('public.uq_subscriptions_one_active_per_user') IS NOT NULL AS m015,
-     to_regprocedure('public.subscription_state(uuid)') IS NOT NULL AS m016;
+     to_regprocedure('public.subscription_state(uuid)') IS NOT NULL AS m016,
+     to_regclass('public.room_pa_mix') IS NOT NULL AS m017;
    ```
    `true`인 단계는 건너뛴다(모두 재실행 안전하지만 불필요한 잠금을 피한다). m011은 대표 지표(profiles.email)만 본다 — 5단계 확인 쿼리 ①~④가 정확하다.
 2. [ ] 각 마이그레이션의 **실행 전 점검**을 미리 돌려 결과를 기록한다(README "010 실행 전 점검", "013 실행 전 확인").
@@ -222,8 +224,18 @@ README "016" 절이 원본이다. 요약:
 3. [ ] 확인 쿼리 ①~⑦(파일 머리, 함수 6개). 요금제 화면에서 유료 테스트 계정이 "30일 연장"·"지금 업그레이드"를 보는지.
 4. 되돌리기: 예약 행(`status = 'scheduled'`)이 0인지 먼저 확인 → 파일 머리 "되돌리기" 2~6. 예약이 남은 채 함수만 되돌리면 그 예약은 시작되지 않는다.
 
+## 10. 017 — 관객 PA 믹스 저장 (P2-30, 독립)
+
+앞 단계와 무관하고 **서버 배포와 순서 무관**이다 — 새 서버는 017 전 DB에서 PA를 메모리로만 돌리고(저장만 꺼짐, 로그 한 줄), 옛 서버는 새 테이블을 읽지 않는다. 먼저 실행해 두면 배포 직후부터 저장된다. **운영 실행은 사용자 승인 뒤**(S1 병합과 따로).
+
+README "017" 절이 원본이다. 요약:
+
+1. [ ] `017_room_pa_mix.sql` 파일 전체 실행(테이블 하나, 재실행 안전, 기존 행을 바꾸지 않아 백업 불필요).
+2. [ ] 확인 쿼리(README "017 실행 체크리스트" 3번): RLS true, 정책 0개, anon·authenticated 권한 false, service_role true.
+3. 되돌리기: `DROP TABLE IF EXISTS public.room_pa_mix;` — 저장된 PA 설정만 잃고 새 서버는 메모리 동작을 이어 간다.
+
 ## 끝난 뒤
 
-- [ ] 0단계 쿼리를 다시 돌려 m007~m016이 모두 true인지.
+- [ ] 0단계 쿼리를 다시 돌려 m007~m017이 모두 true인지.
 - [ ] `pg_dump --schema-only`로 스키마를 다시 떠서 1단계 파일과 비교(의도한 차이만인지).
 - [ ] 백로그 반영(코디네이터): P3-5a·P3-5d·P3-5e·P3-10e·P3-10g(013)·P0-8 상태와 실행 일시, 확인 쿼리 결과 요약.
