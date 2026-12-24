@@ -103,7 +103,7 @@ impl DiagState {
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| format!("작업 실패: {e}"))?
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| String::from(Code::EngineInternal.err(format!("작업 실패: {e}"))))?
 }
 
 #[tauri::command]
@@ -526,7 +526,7 @@ pub async fn diag_export(
     blocking(move || {
         // 설정·믹서 헤더 두 곳에서 동시에 눌러도 대화상자는 하나만
         let Some(_busy) = d.begin_export() else {
-            return Err("이미 진단을 내보내는 중입니다".into());
+            return Err(Code::EngineDiagBusy.err("이미 진단을 내보내는 중입니다").into());
         };
         let now = band_engine::sys::time::unix_ms();
         let Some(picked) = app
@@ -541,14 +541,14 @@ pub async fn diag_export(
         else {
             return Ok(None);
         };
-        let path = band_engine::diag::export::target_path(picked.into_path().map_err(|e| format!("저장 경로 오류: {e}"))?);
+        let path = band_engine::diag::export::target_path(picked.into_path().map_err(|e| Code::EngineDiagFailed.err(format!("저장 경로 오류: {e}")))?);
         let info = app.package_info();
         let app_info = band_engine::diag::export::AppInfo { name: info.name.clone(), version: info.version.to_string() };
         let log_dir = app.path().app_log_dir().ok();
         // 장치 열거 → 스냅샷 순서는 ⑤ 이전 `build` 안의 순서 그대로
         let devices = m.backend().list_devices();
-        let bytes = band_engine::diag::export::build(m.snapshot(), devices, &d, app_info, log_dir.as_deref(), now)?;
-        band_engine::diag::export::write_atomic(&path, &bytes).map_err(|e| format!("진단 파일 저장 실패: {e}"))?;
+        let bytes = band_engine::diag::export::build(m.snapshot(), devices, &d, app_info, log_dir.as_deref(), now).map_err(|e| Code::EngineDiagFailed.err(e))?;
+        band_engine::diag::export::write_atomic(&path, &bytes).map_err(|e| Code::EngineDiagFailed.err(format!("진단 파일 저장 실패: {e}")))?;
         log::info!("진단 내보내기 완료");
         Ok(Some(path.to_string_lossy().into_owned()))
     })
@@ -572,7 +572,7 @@ impl RecordDirState {
 fn current_record_dir(app: &tauri::AppHandle, dirs: &RecordDirState) -> Result<std::path::PathBuf, String> {
     use tauri::Manager;
     dirs.0.current(|| {
-        let base = app.path().audio_dir().or_else(|_| app.path().document_dir()).map_err(|e| format!("기본 녹음 폴더를 찾을 수 없습니다: {e}"))?;
+        let base = app.path().audio_dir().or_else(|_| app.path().document_dir()).map_err(|e| Code::EngineRecordFolderFailed.err(format!("기본 녹음 폴더를 찾을 수 없습니다: {e}")))?;
         Ok(base.join("Band Recordings"))
     })
 }
@@ -612,7 +612,7 @@ pub async fn engine_record_pick_folder(
         let Some(picked) = dlg.blocking_pick_folder() else {
             return Ok(None);
         };
-        let path = picked.into_path().map_err(|e| format!("폴더 경로 오류: {e}"))?;
+        let path = picked.into_path().map_err(|e| Code::EngineRecordFolderFailed.err(format!("폴더 경로 오류: {e}")))?;
         let save_error = dirs.0.set(path.clone()).err().map(|e| {
             log::warn!("녹음 폴더 설정 저장 실패: {e}");
             e.to_string()

@@ -241,7 +241,7 @@ impl StopJob {
             std::thread::sleep(Duration::from_millis(2));
         }
         s.stop.store(true, Ordering::Release);
-        let summary = s.handle.join().map_err(|_| "녹음 스레드 패닉".to_string())?;
+        let summary = s.handle.join().map_err(|_| Code::EngineInternal.err("녹음 스레드 패닉"))?;
         log::info!("녹음 정지: {:.1}초, {}트랙, 버림 {}프레임", summary.duration_sec, summary.tracks.len(), summary.dropped_frames);
         Ok(summary)
     }

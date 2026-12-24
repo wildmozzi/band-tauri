@@ -359,7 +359,7 @@ impl Engine {
     /// 지터 버퍼 '저지연(0) ↔ 안정(1)' 프로필을 실행 중에 바꾼다(모든 피어 + 이후 추가될 피어, P1-5).
     pub fn set_jitter_profile(&self, profile: f32) -> Result<(), String> {
         if !profile.is_finite() || !(0.0..=1.0).contains(&profile) {
-            return Err(format!("jitterProfile은 0..1 범위여야 합니다: {profile}"));
+            return Err(Code::EngineJitterInvalid.err(format!("jitterProfile은 0..1 범위여야 합니다: {profile}")).into());
         }
         self.started_net()?;
         // 지금 있는 피어 모두와 이후 추가될 피어(P1-5): 워커가 반복마다 이 값을 피어별 마지막 적용값과 비교해 적용한다
@@ -494,7 +494,7 @@ impl Engine {
     /// 20ms 청크로 보낸다.
     pub fn subscribe_mix(&mut self, mut cb: MixCallback) -> Result<(), String> {
         self.unsubscribe_mix();
-        let mut cons = self.tap_cons.lock().take().ok_or("믹스 탭을 쓸 수 없습니다")?;
+        let mut cons = self.tap_cons.lock().take().ok_or_else(|| Code::EngineMixUnavailable.err("믹스 탭을 쓸 수 없습니다"))?;
         // 믹스 탭(관람 송출·녹음 쪽)은 지연보다 음질이라 설정과 상관없이 sinc(P2-17e). 장치가 48k면 통과.
         let mut rs = match StreamResampler::new(self.info.out_rate, INTERNAL_RATE, 2, ResampleQuality::HighQuality) {
             Ok(r) => r,

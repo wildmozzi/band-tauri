@@ -649,7 +649,7 @@ impl NetShared {
             let mut e = p.echo();
             if enabled {
                 if !e.remote_requesting(now) {
-                    return Err("상대가 에코 측정을 요청하지 않았습니다".into());
+                    return Err(Code::MeasureNotRequested.err("상대가 에코 측정을 요청하지 않았습니다").into());
                 }
                 if e.requesting {
                     return Err(Code::MeasureBusy.err("내가 이 연주자를 측정하는 중이라 에코할 수 없습니다").into());
@@ -808,6 +808,8 @@ mod copy_tests {
             add(&n, &format!("p{i}"), 10 + i);
         }
         assert_eq!(code(n.add_peer("one-more".into(), &desc(99), media(99))), Some(Code::EnginePeerLimit));
+        // 상대가 요청하지 않았는데 에코 켜기
+        assert_eq!(Code::of(&n.shared().set_echo_mode("p0", true).unwrap_err()), Some(Code::MeasureNotRequested));
         let relay = |addr: &str, token: &str| {
             let addr: SocketAddr = addr.parse().unwrap();
             n.set_relay(Some(RelaySetting { host: "r:1", addr, token, expires_in: None, bind_key: None })).unwrap_err()

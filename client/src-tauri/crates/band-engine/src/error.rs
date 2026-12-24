@@ -48,6 +48,12 @@ codes! {
     EngineThreadFailed => "engine-thread-failed",
     /// 네트워크 없이(측정 전용) 시작한 엔진이라 피어·릴레이 요청을 받을 수 없다.
     EngineNoNetwork => "engine-no-network",
+    /// 오디오 워커가 제때 응답하지 않는다(미디어 명령 큐가 가득 참·에코 프로브를 돌려받지 못함). 엔진을 다시 시작하면 풀린다.
+    EngineWorkerUnresponsive => "engine-worker-unresponsive",
+    /// 엔진 내부 불변식이 깨졌다(버그 — 소스 링 수, 자극 링, 스레드 패닉, 블로킹 작업 실패). 설명은 진단용.
+    EngineInternal => "engine-internal",
+    /// 지터 버퍼 프로필(`jitterProfile`)이 0..1 밖이다.
+    EngineJitterInvalid => "engine-jitter-invalid",
     // --- 네트워크·피어·릴레이 (#309 H1 2단계 — 첫 낱말은 웹 첫 묶음의 글 처리 때문에 `engine`) ---
     /// UDP 소켓을 열지 못했다(포트 사용 중·권한).
     EngineBindFailed => "engine-bind-failed",
@@ -59,21 +65,40 @@ codes! {
     EnginePeerInvalid => "engine-peer-invalid",
     /// 릴레이 주소·토큰·Bind 키를 쓸 수 없다. 설명 = 검증 사유.
     EngineRelayInvalid => "engine-relay-invalid",
+    /// 릴레이 주소(host:port)를 DNS로 풀지 못했거나 IPv4가 없다. 설명 = OS 사유.
+    EngineRelayUnresolved => "engine-relay-unresolved",
     // --- 녹음·메트로놈 ---
     /// 이미 녹음 중이거나 이전 녹음이 아직 정리되지 않았다(잠깐 뒤 다시).
     EngineRecordBusy => "engine-record-busy",
     /// 녹음 중이 아니다.
     EngineRecordNotRunning => "engine-record-not-running",
-    /// 녹음 폴더를 만들지 못했다. 설명 = OS 사유.
+    /// 녹음 폴더를 정하거나 만들지 못했다(기본 폴더 없음·고른 경로 오류·생성 실패). 설명 = OS 사유.
     EngineRecordFolderFailed => "engine-record-folder-failed",
     /// 메트로놈 설정(BPM·박자·마디·startUs·보정값)이 범위 밖이다.
     EngineMetronomeInvalid => "engine-metronome-invalid",
+    // --- 믹스 탭·진단 ---
+    /// 믹스 탭(관람 송출)을 쓸 수 없다(이미 다른 구독이 쥐고 있다가 돌려주지 않음).
+    EngineMixUnavailable => "engine-mix-unavailable",
+    /// 진단 내보내기가 이미 진행 중이다(대화상자가 떠 있음).
+    EngineDiagBusy => "engine-diag-busy",
+    /// 진단 묶음을 만들거나 저장하지 못했다. 설명 = 사유.
+    EngineDiagFailed => "engine-diag-failed",
     /// 다른 측정(루프백·에코)이 진행 중이다.
     MeasureBusy => "measure-busy",
     /// 측정을 취소했다(`engine_cancel_measure`). 실패가 아니다.
     MeasureCancelled => "measure-cancelled",
     /// 합주 중이라 루프백 측정을 할 수 없다(테스트 모드에서만).
     MeasureInSession => "measure-in-session",
+    /// 루프백: 입력·출력 샘플레이트가 달라 잴 수 없다(같은 장치나 같은 레이트로).
+    MeasureRateMismatch => "measure-rate-mismatch",
+    /// 루프백: 입력 또는 출력 콜백이 돌지 않는다(장치 확인).
+    MeasureDeviceStalled => "measure-device-stalled",
+    /// 에코: 상대가 제시간에 측정을 수락하지 않았다.
+    MeasureTimeout => "measure-timeout",
+    /// 에코: 측정 도중 상대가 에코를 멈췄다.
+    MeasurePeerStopped => "measure-peer-stopped",
+    /// 에코: 상대가 요청하지 않았는데 에코를 켜려 했다(요청이 이미 끝났거나 취소됨).
+    MeasureNotRequested => "measure-not-requested",
     // --- 장치 ---
     /// 오디오 장치를 열지 못했다(없는 장치, 다른 앱이 독점, 드라이버 오류, 응답 없음). 설명은 백엔드가 준 사유.
     DeviceOpenFailed => "device-open-failed",

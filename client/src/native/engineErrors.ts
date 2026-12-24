@@ -16,17 +16,25 @@ export const ENGINE_ERROR_CODES = [
   'engine-start-cancelled',
   'engine-thread-failed',
   'engine-no-network',
+  'engine-worker-unresponsive',
+  'engine-internal',
+  'engine-jitter-invalid',
   // 네트워크·피어·릴레이
   'engine-bind-failed',
   'engine-peer-unknown',
   'engine-peer-limit',
   'engine-peer-invalid',
   'engine-relay-invalid',
+  'engine-relay-unresolved',
   // 녹음·메트로놈
   'engine-record-busy',
   'engine-record-not-running',
   'engine-record-folder-failed',
   'engine-metronome-invalid',
+  // 믹스 탭·진단
+  'engine-mix-unavailable',
+  'engine-diag-busy',
+  'engine-diag-failed',
   // 장치
   'device-open-failed',
   'device-rate-unsupported',
@@ -34,6 +42,11 @@ export const ENGINE_ERROR_CODES = [
   'measure-busy',
   'measure-cancelled',
   'measure-in-session',
+  'measure-rate-mismatch',
+  'measure-device-stalled',
+  'measure-timeout',
+  'measure-peer-stopped',
+  'measure-not-requested',
 ] as const
 
 export type EngineErrorCode = (typeof ENGINE_ERROR_CODES)[number]

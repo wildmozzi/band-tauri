@@ -485,20 +485,32 @@ off len 필드
 | `engine-start-cancelled` | 시작이 끝나기 전에 정지·새 시작이 와서 이 시작을 버렸다(실패가 아니다) | `engine_start`·`engine_test_start` |
 | `engine-thread-failed` | 엔진 스레드(오디오·워커·수신·제어·녹음·믹스 탭)를 만들지 못했다 | `engine_start`·`engine_test_start`·`engine_record_start`·`engine_subscribe_mix` |
 | `engine-no-network` | 네트워크 없이(측정 전용) 시작한 엔진이라 피어·릴레이 요청을 받을 수 없다 | 피어·릴레이 커맨드, `engine_set_metronome`(기준 피어 지정) |
+| `engine-worker-unresponsive` | 오디오 워커가 제때 응답하지 않는다(미디어 명령 큐 가득 참·에코 프로브 회수 실패). 엔진을 다시 시작하면 풀린다 | 믹서·음원·메트로놈 커맨드, `engine_measure_echo_peer` |
+| `engine-internal` | 엔진 내부 불변식이 깨졌다(버그 — 소스 링 수·자극 링·스레드 패닉·블로킹 작업 실패). 설명은 진단용 | 모든 커맨드 |
+| `engine-jitter-invalid` | `jitterProfile`이 0..1 밖이다 | `engine_set_jitter_profile` |
 | `engine-bind-failed` | UDP 소켓을 열지 못했다(포트 사용 중·권한) | `engine_start` |
 | `engine-peer-unknown` | 이 엔진이 모르는 피어 id | `engine_set_peer_gain`·`engine_safety_code`·`engine_set_echo_mode`·`engine_measure_echo_peer` 등 |
 | `engine-peer-limit` | 피어 수 상한(본인 포함 6명)을 넘는다 | `engine_add_peer` |
 | `engine-peer-invalid` | 피어 id·descriptor(공개키·후보 주소)를 쓸 수 없다. 설명 = 검증 사유 | `engine_start`(내 peerId)·`engine_add_peer` |
 | `engine-relay-invalid` | 릴레이 주소·토큰·Bind 키를 쓸 수 없다. 설명 = 검증 사유 | `engine_set_relay` |
+| `engine-relay-unresolved` | 릴레이 주소(host:port)를 DNS로 풀지 못했거나 IPv4가 없다. 설명 = OS 사유 | `engine_set_relay` |
 | `engine-record-busy` | 이미 녹음 중이거나 이전 녹음이 아직 정리되지 않았다(잠깐 뒤 다시) | `engine_record_start` |
 | `engine-record-not-running` | 녹음 중이 아니다 | `engine_record_stop`·`engine_record_set_track_names` |
-| `engine-record-folder-failed` | 녹음 폴더를 만들지 못했다. 설명 = OS 사유 | `engine_record_start` |
+| `engine-record-folder-failed` | 녹음 폴더를 정하거나 만들지 못했다(기본 폴더 없음·고른 경로 오류·생성 실패). 설명 = OS 사유 | `engine_record_start`·`engine_record_folder`·`engine_record_pick_folder` |
 | `engine-metronome-invalid` | 메트로놈 설정(BPM·박자·박 단위·마디·startUs·보정값)이 범위 밖 | `engine_set_metronome`·`engine_set_loopback_offset` |
+| `engine-mix-unavailable` | 믹스 탭(관람 송출)을 쓸 수 없다 | `engine_subscribe_mix` |
+| `engine-diag-busy` | 진단 내보내기가 이미 진행 중(대화상자가 떠 있음) | `diag_export` |
+| `engine-diag-failed` | 진단 묶음을 만들거나 저장하지 못했다. 설명 = 사유 | `diag_export` |
 | `device-open-failed` | 오디오 장치를 열지 못했다(없는 장치·독점·드라이버 오류·응답 없음). 설명 = 백엔드가 준 사유 | `engine_start`·`engine_test_start` |
 | `device-rate-unsupported` | 장치는 열렸지만 샘플레이트가 지원 범위(8~192 kHz) 밖 | `engine_start`·`engine_test_start` |
 | `measure-busy` | 다른 측정(루프백·에코)이 진행 중 — 이 연주자의 에코에 응답 중이거나 내가 측정 중이라 에코 요청·응답을 할 수 없을 때도 | `engine_measure_loopback`·`engine_measure_echo_peer`·`engine_set_echo_mode` |
 | `measure-cancelled` | 측정을 취소했다(`engine_cancel_measure`, 실패가 아니다) | 위와 같음 |
 | `measure-in-session` | 합주 중이라 루프백 측정을 할 수 없다(테스트 모드에서만) | `engine_measure_loopback` |
+| `measure-rate-mismatch` | 입력·출력 샘플레이트가 달라 루프백을 잴 수 없다 | `engine_measure_loopback` |
+| `measure-device-stalled` | 입력 또는 출력 콜백이 돌지 않는다(장치 확인) | `engine_measure_loopback` |
+| `measure-timeout` | 상대가 제시간에 에코 측정을 수락하지 않았다 | `engine_measure_echo_peer` |
+| `measure-peer-stopped` | 측정 도중 상대가 에코를 멈췄다 | `engine_measure_echo_peer` |
+| `measure-not-requested` | 상대가 요청하지 않았는데(끝났거나 취소됨) 에코를 켜려 했다 | `engine_set_echo_mode` |
 | `backing-invalid` | 음원 요청이 올바르지 않다(인자·순서·크기 불일치) | `engine_backing_*`·`engine_set_backing_*` |
 | `backing-too-large` | 스템·조각·합계가 크기 한도를 넘는다 | `engine_backing_begin`·`load_stem`·`commit`·`convert_push` |
 | `backing-too-long` | 10분 30초를 넘는 곡 | `engine_backing_begin`·`commit`·`convert_*` |

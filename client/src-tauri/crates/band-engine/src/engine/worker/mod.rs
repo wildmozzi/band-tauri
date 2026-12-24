@@ -299,7 +299,7 @@ impl Worker {
         let frame = cfg.frame_samples();
         let ich = cfg.channels as usize;
         if prods.len() != MAX_SOURCES {
-            return Err("소스 링 수가 맞지 않습니다".into());
+            return Err(crate::error::Code::EngineInternal.err("소스 링 수가 맞지 않습니다").into());
         }
         // 소스 링 생산자: 로컬 것(슬롯 0)은 `LocalPath`, 나머지(슬롯 1..)는 `PeerSources`.
         const _: () = assert!(LOCAL_SOURCE == 0);

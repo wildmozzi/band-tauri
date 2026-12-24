@@ -437,5 +437,9 @@ fn no_network_and_metronome_errors_carry_codes() {
     assert_eq!(Code::of(&e.set_metronome(metro(120.0, Some("host"))).unwrap_err()), Some(Code::EngineNoNetwork));
     assert_eq!(Code::of(&e.set_metronome(metro(0.0, None)).unwrap_err()), Some(Code::EngineMetronomeInvalid));
     assert_eq!(code(e.set_loopback_offset(Some(f64::INFINITY))), Some(Code::EngineMetronomeInvalid));
+    // 범위 검사가 네트워크 확인보다 먼저다
+    assert_eq!(code(e.set_jitter_profile(1.5)), Some(Code::EngineJitterInvalid));
+    assert_eq!(code(e.set_jitter_profile(f32::NAN)), Some(Code::EngineJitterInvalid));
+    assert_eq!(code(e.set_jitter_profile(0.5)), Some(Code::EngineNoNetwork));
     e.stop();
 }
