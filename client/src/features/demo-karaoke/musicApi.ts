@@ -209,20 +209,11 @@ async function separateViaBackend(
       success: boolean; stems?: Record<string, unknown>; availableStems?: string[]; originalFile?: string; message?: string
     }>(reply, `Separation failed: ${reply.reached ? reply.status : 0}`)
 
-    // Supabase URL이면 그대로, 로컬 파일명이면 uploads 경로 붙이기
-    const stems: SeparatedStems = {}
-    if (data.stems) {
-      for (const [key, fileName] of Object.entries(data.stems)) {
-        const url = (fileName as string).startsWith('http')
-          ? (fileName as string)
-          : apiUrl(`/uploads/${fileName}`)
-        stems[key as keyof SeparatedStems] = url
-      }
-    }
-
+    // 스템은 늘 저장소의 서명 URL이다. 저장소가 없거나 실패하면 서버가 503 storage-unavailable
+    // ("지금은 저장할 수 없어요…")로 답하고 위에서 그 문구로 오류가 된다(#307 6번 — 로컬 파일명 폴백 없음)
     return {
       success: data.success,
-      stems,
+      stems: (data.stems ?? {}) as SeparatedStems,
       availableStems: data.availableStems,
       originalFile: data.originalFile,
       message: data.message

@@ -21,6 +21,13 @@ import { separationIdParams, uploadFilenameParams } from './schemas'
  */
 // 500 응답에는 고정 문구만 보낸다. 내부 예외 메시지(파일 경로·DB·외부 API 응답)는 console.error 로그에만 남긴다(서버 보안 점검).
 
+/** 저장소 없음·저장 실패 (#307 6번): 로컬 디스크로 몰래 대신 저장하지 않고 이 답을 준다. code는 클라이언트가 기댈 수 있는 고정값 */
+export const STORAGE_UNAVAILABLE = {
+  success: false,
+  code: 'storage-unavailable',
+  error: '지금은 저장할 수 없어요. 잠시 뒤 다시 해 주세요.',
+} as const
+
 /** 파일명 파라미터 검증. 실패 시 400 응답 후 null */
 function parseFilename(req: Request, res: Response): string | null {
   const parsed = uploadFilenameParams.safeParse(req.params)
@@ -257,6 +264,12 @@ export function createMusicRouter(
 
       const userId = res.locals.userId as string
 
+      // 저장소가 없으면 분리(수 분·외부 과금)를 돌리기 전에 503 (#307 6번 결정 2026-12-24)
+      if (!stems.available) {
+        console.warn('[Music Separate] 저장소 미설정 - 503')
+        return res.status(503).json(STORAGE_UNAVAILABLE)
+      }
+
       const separationId = uuidv4()
 
       // DEMUCS Provider를 통해 음원 분리
@@ -270,67 +283,51 @@ export function createMusicRouter(
         })
       }
 
-      // Supabase가 설정되어 있으면 Storage에 업로드하고 DB에 저장
-      if (!stems.available) {
-        console.warn('[Music Separate] Supabase 미설정 - 로컬 파일로 반환 (히스토리 저장 안 됨)')
-      } else {
-        try {
-          // DB에는 저장소 참조, 응답에는 서명 GET URL (P3-10)
-          const storageFolder = `${userId}/${separationId}`
-          const stemRefs = await stems.uploadStems(
-            separationResult.stems as Record<string, string>,
-            userId,
-            separationId
-          )
-          const stemUrls = await stems.signStems(stemRefs, storageFolder)
+      // 저장소에 올리고 DB에 저장. 실패하면 503 — 예전의 "로컬 파일명으로 답하기" 폴백은 없앴다(#307 6번 결정 2026-12-24):
+      // 그 이름은 소유자 기록이 없어 받을 수 없었고, 재시작·재배포 때 사라지며, 다른 서버 기계와 공유되지 않는다.
+      try {
+        // DB에는 저장소 참조, 응답에는 서명 GET URL (P3-10)
+        const storageFolder = `${userId}/${separationId}`
+        const stemRefs = await stems.uploadStems(
+          separationResult.stems as Record<string, string>,
+          userId,
+          separationId
+        )
+        if (Object.keys(stemRefs).length === 0) throw new Error('no stem uploaded')
+        const stemUrls = await stems.signStems(stemRefs, storageFolder)
 
-          const recordFilename = await stems.resolveRecordFilename(userId, originalFilename)
+        const recordFilename = await stems.resolveRecordFilename(userId, originalFilename)
 
-          await stems.saveRecord({
-            id: separationId,
-            user_id: userId,
-            original_filename: recordFilename,
-            original_file_size: file.size,
-            storage_folder: storageFolder,
-            vocals_url: stemRefs.vocals || null,
-            drums_url: stemRefs.drums || null,
-            bass_url: stemRefs.bass || null,
-            piano_url: stemRefs.piano || null,
-            guitar_url: stemRefs.guitar || null,
-            other_url: stemRefs.other || null,
-            status: 'completed'
-          })
+        await stems.saveRecord({
+          id: separationId,
+          user_id: userId,
+          original_filename: recordFilename,
+          original_file_size: file.size,
+          storage_folder: storageFolder,
+          vocals_url: stemRefs.vocals || null,
+          drums_url: stemRefs.drums || null,
+          bass_url: stemRefs.bass || null,
+          piano_url: stemRefs.piano || null,
+          guitar_url: stemRefs.guitar || null,
+          other_url: stemRefs.other || null,
+          status: 'completed'
+        })
 
-          return res.json({
-            success: true,
-            separationId,
-            stems: stemUrls,
-            availableStems: Object.keys(stemUrls),
-            originalFile: recordFilename,
-            message: '음원 분리가 완료되었습니다.'
-          })
-        } catch (storageError) {
-          console.error('[Storage] Error during upload:', storageError)
-        }
+        return res.json({
+          success: true,
+          separationId,
+          stems: stemUrls,
+          availableStems: Object.keys(stemUrls),
+          originalFile: recordFilename,
+          message: '음원 분리가 완료되었습니다.'
+        })
+      } catch (storageError) {
+        console.error('[Storage] Error during upload:', storageError)
+        return res.status(503).json(STORAGE_UNAVAILABLE)
+      } finally {
+        // uploadStems가 올린 스템은 지운다. 그 전에 실패했으면 남은 스템을 여기서 지운다
+        for (const p of Object.values(separationResult.stems)) safeUnlink(p)
       }
-
-      // Supabase 없거나 실패 시: 로컬 파일명 반환.
-      // 이 이름들은 소유자 기록이 없어 /file/:filename이 403을 준다(받을 수 없는 답). 503으로 바꿀지는 동작 변경이라 #307 6번에 남김
-      const stemsFileNames: Record<string, string> = {}
-      for (const [stemName, stemPath] of Object.entries(separationResult.stems)) {
-        if (stemPath) {
-          stemsFileNames[stemName] = path.basename(stemPath)
-        }
-      }
-
-      return res.json({
-        success: true,
-        stems: stemsFileNames,
-        availableStems: separationResult.availableStems,
-        originalFile: file.filename,
-        message: '음원 분리가 완료되었습니다.'
-      })
-
     } catch (error) {
       console.error('[Music Separate] 오류:', error)
       return res.status(500).json({
@@ -338,7 +335,7 @@ export function createMusicRouter(
         error: '음원 분리 중 오류가 발생했습니다.'
       })
     } finally {
-      // 올린 MP3는 어느 경로로 끝나든 지운다(#307 6번) — 예전엔 분리 실패·예외·로컬 폴백 때 디스크에 남았다.
+      // 올린 MP3는 어느 경로로 끝나든 지운다(#307 6번) — 예전엔 분리 실패·예외·저장 실패 때 디스크에 남았다.
       // 분리 함수는 끝나기 전에 원본을 다 읽었고(스템은 따로 만든다), 원본은 소유자 기록이 없어 내려받을 수도 없다
       safeUnlink(req.file?.path)
     }

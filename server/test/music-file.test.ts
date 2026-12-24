@@ -9,6 +9,7 @@ import * as os from 'os'
 import * as path from 'path'
 import type { Server } from 'http'
 import { bearer, testVerifier } from './helpers'
+import { memoryStorage } from './fakes/memoryStorage'
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'band-c1-'))
 const uploadDir = path.join(base, 'a', 'uploads')
@@ -33,7 +34,17 @@ before(async () => {
   // 앱과 같은 Uploads 객체(소유자 기록 캐시 공유)를 테스트도 쓴다
   uploads = createUploads(readUploadsConfig())
   const { createApp } = await import('../src/app')
-  server = createApp({ supabase: null, verifyToken: testVerifier, uploads }).listen(0)
+  // 음원 분리는 저장소가 없으면 분리 전에 503이다(#307 6번) — 분리 실패 문구를 보려면 저장소가 있어야 한다
+  const { StemSeparationService } = await import('../src/services/stemSeparationService')
+  const stemSeparation = new StemSeparationService({
+    separations: {
+      findActiveFilenamesByPrefix: async () => [], insert: async () => {}, listCompletedByUser: async () => [],
+      findById: async () => null, deleteById: async () => {}, listExpired: async () => [], deleteByIds: async () => {},
+    },
+    storage: memoryStorage('audio-stems').adapter,
+    legacy: null,
+  })
+  server = createApp({ supabase: null, verifyToken: testVerifier, uploads, stemSeparation }).listen(0)
   await new Promise(r => server.once('listening', r))
   const addr = server.address() as { port: number }
   url = `http://127.0.0.1:${addr.port}`
