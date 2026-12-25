@@ -382,7 +382,7 @@ pub(crate) fn paired_markdown(r: &PairedReport) -> String {
     let p = &r.paired;
     let mut out = String::new();
     let _ = writeln!(out, "# 음원 정렬 — zip {}개 합친 판정\n", r.report.files.len());
-    let _ = writeln!(out, "| 따르는 쪽 (세션) | 기준 피어 → zip (세션) | 따름 | 기준 쪽 확인 · 기준도 따름 · 어긋남 | 양쪽 합 최대 · 2ms 이상 | 기준 쪽 최대 · 2ms 이상 · 다시 맞춤(크기 모름) · 언더런 | 따르는 쪽 다시 맞춤 — 그때 기준 쪽 | 단독 → 합침 |\n|---|---|---|---|---|---|---|---|");
+    let _ = writeln!(out, "| 따르는 쪽 (세션) | 기준 피어 → zip (세션) | 따름 | 기준 쪽 확인 · 기준 서보 없음 · 기준도 따름 · 어긋남 | PC 시계 차 (근거) · 시계 뜀 | 양쪽 합 최대 · 2ms 이상 · 시각 무관 상한 | 기준 쪽 최대 · 2ms 이상 · 다시 맞춤(크기 모름) · 언더런 | 따르는 쪽 다시 맞춤 — 그때 기준 쪽 | 단독 → 합침 |\n|---|---|---|---|---|---|---|---|---|");
     for x in &p.rows {
         let reference = x.reference.as_deref().map_or_else(|| "zip 없음".to_string(), |z| format!("{z} ({})", x.reference_session.unwrap_or(0)));
         let resyncs = if x.resyncs.is_empty() {
@@ -396,17 +396,22 @@ pub(crate) fn paired_markdown(r: &PairedReport) -> String {
         };
         let _ = writeln!(
             out,
-            "| {} ({}) | {} → {} | {} | {} · {} · {} | {} · {} | {} · {} · {}({}) · {} | {} | {} → **{}** |",
+            "| {} ({}) | {} → {} | {} | {} · {} · {} · {} | {} ({}) · {} | {} · {} · {} | {} · {} · {}({}) · {} | {} | {} → **{}** |",
             cell(&x.follower),
             x.session,
             x.ref_peer,
             cell(&reference),
             fmt_s(x.follow_s),
             fmt_s(x.checked_s),
+            fmt_s(x.ref_unserved_s),
             fmt_s(x.ref_following_s),
             fmt_s(x.mismatch_s),
+            x.clock_offset_s.map_or_else(none, |o| format!("{o:+.1}s")),
+            x.offset_events,
+            x.clock_jumps,
             ms(x.bound_max_ms),
             fmt_s(x.bound_over2_s),
+            ms(x.global_bound_ms),
             ms(x.ref_err_max_ms),
             x.ref_over2_blocks,
             x.ref_resyncs,
@@ -418,9 +423,12 @@ pub(crate) fn paired_markdown(r: &PairedReport) -> String {
         );
     }
     if p.rows.is_empty() {
-        let _ = writeln!(out, "| 없음 | | | | | | | |");
+        let _ = writeln!(out, "| 없음 | | | | | | | | |");
     }
     let _ = writeln!(out);
+    if !p.missing.is_empty() {
+        let _ = writeln!(out, "- **zip이 없는 연주자**(따른 동안 피어 목록에 있었다): {}\n", p.missing.join(", "));
+    }
     if !p.unused.is_empty() {
         let _ = writeln!(out, "- 누구도 따르지 않은 기준 쪽 세션: {}\n", p.unused.join(", "));
     }
@@ -430,7 +438,7 @@ pub(crate) fn paired_markdown(r: &PairedReport) -> String {
     goal_table(&mut out, &rows);
     let _ = writeln!(
         out,
-        "\n짝 맞추기: 따르는 쪽 `refPeer` = 기준 쪽 `selfPeer`, 같은 곡 가명, 겹치는 시각(두 PC 시계 차 ±3초 가정). 양쪽 합 = 초마다 따르는 쪽 서보 |오차| 최대 + 그 시각 기준 쪽 최대(두 귀의 차의 상한). 시계 추정 자체의 오차와 헤드폰까지의 지연은 zip에 없다.\n"
+        "\n짝 맞추기: 따르는 쪽 `refPeer` = 기준 쪽 `selfPeer`, 같은 곡 가명, 겹치는 시각. PC 시계 차는 두 zip의 같은 순간(같은 곡의 재생 시작·멈춤, 서로에 대한 연결 결과)으로 추정해 따르는 쪽 시각을 옮긴다. 양쪽 합 = 초마다 따르는 쪽 서보 |오차| 최대 + 그 시각 기준 쪽 최대(두 귀의 차의 상한) — 시계 차를 확인하지 못하면 시각 무관 상한(따른 동안 따르는 쪽 최대 + 기준 쪽 그 곡 재생 전체의 최대)으로 가른다. 시계 추정 자체의 오차와 헤드폰까지의 지연은 zip에 없다.\n"
     );
     out += &markdown(&r.report);
     out
