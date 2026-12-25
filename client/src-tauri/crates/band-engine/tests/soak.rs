@@ -73,6 +73,7 @@ use band_engine::testing::net::peer::{Candidate, CandidateKind, LocalDescriptor}
 use band_dsp::types::PeerStateKind;
 use band_engine::testing::net::NetOptions;
 use band_engine::testing::sys::cpu::{cycle_pct, process_cycles, tsc_now};
+use band_engine::testing::sys::prio::set_feeder_promotion;
 use parking_lot::Mutex;
 use serde_json::json;
 
@@ -492,6 +493,7 @@ struct UnderrunEvent {
 /// 부하 도우미(측정용 — 음원 스레드가 밀리는 조건을 만든다). 켜면 리포트 머리에 적힌다.
 /// - `SOAK_CPU_HOG=n`: 보통 우선순위로 쉬지 않고 도는 스레드 n개를 **다른 프로세스**로 띄운다(다른 앱이 CPU를 다 쓰는 PC).
 /// - `SOAK_TRIM_SECS=s`: s초마다 이 프로세스의 작업 집합을 비운다(OS가 덜어 내는 것을 흉내 — 다시 만지면 가벼운 폴트).
+/// - `SOAK_FEEDER_PRIO=0`: 음원 스레드 우선순위 올리기를 끈다(고치기 전과 견줄 때 — `feeder_prio_off`, 엔진을 띄우기 전에 적용).
 struct Stress {
     hog: Option<std::process::Child>,
     hog_threads: u32,
@@ -523,8 +525,15 @@ impl Stress {
         if self.trim_secs > 0 {
             v.push(format!("작업 집합 비우기 {}초마다", self.trim_secs));
         }
+        if feeder_prio_off() {
+            v.push("음원 스레드 우선순위 올리기 끔".to_string());
+        }
         v.join(" · ")
     }
+}
+
+fn feeder_prio_off() -> bool {
+    std::env::var("SOAK_FEEDER_PRIO").is_ok_and(|v| v.trim() == "0")
 }
 
 impl Drop for Stress {
@@ -1203,6 +1212,7 @@ fn run(preset: Preset) {
     println!("soak {} — {} 분, {}", preset.id, minutes, preset.label);
 
     let _rec_guard = preset.full.then(|| RecDirGuard(rec_dir()));
+    set_feeder_promotion(!feeder_prio_off());
     let mut engines: Vec<Engine> = (0..PEERS)
         .map(|i| {
             Engine::start(preset.cfg.clone(), Arc::new(backend(i)), Arc::new(MixControls::default()), Some((format!("p{i}"), test_net())))

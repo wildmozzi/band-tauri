@@ -173,6 +173,37 @@ pub(crate) fn lower_current_thread() -> bool {
     }
 }
 
+/// 음원 스레드(`band-backing`)를 보통보다 높은 우선순위로 올릴지. 측정(적용 전/후 비교)용 스위치이며 기본은 켬.
+static FEEDER_PROMOTION: AtomicBool = AtomicBool::new(true);
+
+/// 측정용: 음원 스레드 우선순위 올리기를 끈다/켠다. 다음에 시작하는 엔진부터 적용된다.
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_feeder_promotion(enabled: bool) {
+    FEEDER_PROMOTION.store(enabled, Ordering::SeqCst);
+}
+
+/// 현재 스레드를 보통보다 높은 우선순위(`THREAD_PRIORITY_HIGHEST` — 보통 클래스에서 10)로 올린다. 음원 스레드(`band-backing`)용
+/// (P1-14d): 링에 0.1초 앞서 채우는 스레드라 다른 앱의 보통 우선순위(8) 스레드가 코어를 다 쓰면 수십 ms씩 밀려 반주가 끊긴다
+/// (실측: 전 코어 부하에서 늦게 깸 최대 78 ms·언더런). **MMCSS에는 넣지 않는다**: MMCSS 스레드는 16 이상이라 백엔드가 관리하는
+/// 장치 콜백 스레드(cpal은 15 — `THREAD_PRIORITY_TIME_CRITICAL`)보다 위가 되고, 이 스레드는 이동·다시 맞춤 때 스템마다 240 ms를
+/// 한꺼번에 디코드한다(수 ms~십수 ms) — 코어가 모자란 PC에서 그동안 콜백을 밀어낸다. 10은 보통 앱보다는 위이고 엔진의 모든
+/// 오디오 스레드(콜백·워커·수신)보다는 아래다. 성공했으면 true(스위치가 꺼졌거나 Windows가 아니면 false — 아무것도 하지 않는다).
+pub(crate) fn raise_feeder_thread() -> bool {
+    if !FEEDER_PROMOTION.load(Ordering::SeqCst) {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
+        // SAFETY: GetCurrentThread는 의사 핸들을 돌려주며 항상 유효하다.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) != 0 }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// 현재 스레드를 오디오 처리용으로 설정한다(FTZ/DAZ + Windows MMCSS). 결과를 로그에 남긴다.
 pub fn promote_current_thread() -> AudioThreadGuard {
     enable_flush_denormals();
