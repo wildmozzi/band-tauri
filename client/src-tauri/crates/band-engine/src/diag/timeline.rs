@@ -811,6 +811,58 @@ pub(super) mod tests {
         assert!(!serde_json::to_string(&e).unwrap().contains("clock"));
     }
 
+    /// `backing.feeder`(P1-14d): 그 줄의 구간에 20 ms 넘게 밀렸을 때만 붙고(값은 칸의 아래 끝), 안 밀린 줄에는 키가 없다. 곡이 바뀌거나
+    /// 누적이 줄면(곡을 다시 적재) 처음부터 세고, `lastStats`(seen 없음)는 곡을 적재한 뒤 전부다.
+    #[test]
+    fn backing_feeder_key_only_on_stalled_lines() {
+        use crate::engine::backing::types::{FeederDiag, StallHist, STALL_BINS};
+        let st = fixture::backing_stats;
+        // 칸: 4 = 10~20 ms, 5 = 20~50 ms, 6 = 50~100 ms, 0 = 1 ms 미만
+        let hist = |bins: &[(usize, u32)]| {
+            let mut h = StallHist { bins: [0; STALL_BINS], max_us: 0 };
+            for &(i, n) in bins {
+                h.bins[i] = n;
+            }
+            h
+        };
+        let diag = |track: &str, ticks: u64, wake: &[(usize, u32)], tick: &[(usize, u32)], off: &[(usize, u32)]| BackingDiag {
+            track_id: track.into(),
+            err_hist: vec![0; SERVO_ERR_BINS],
+            sized_resyncs: 0,
+            clock: None,
+            feeder: FeederDiag { ticks, wake_late: hist(wake), tick: hist(tick), off_cpu: hist(off), ..Default::default() },
+        };
+        let line = |s: &BackingSample| serde_json::to_string(s).unwrap();
+        let mut seen = BackingSeen::default();
+        let mut rec = |track: &str, d: &BackingDiag| BackingSample::record(&st(track, None, 0), Some(d), 1, Some(&mut seen));
+        // 안 밀린 줄(가장 늦은 것이 10~20 ms 칸): 키가 없다
+        let a = rec("t1", &diag("t1", 100, &[(0, 99), (4, 1)], &[(0, 100)], &[(0, 100)]));
+        assert!(a.feeder.is_none() && !line(&a).contains("feeder"), "{}", line(&a));
+        // 밀린 줄: 50 ms 넘게 늦게 깨고 20 ms 넘게 돌았다(그 가운데 CPU 밖은 1 ms 미만)
+        let b = rec("t1", &diag("t1", 200, &[(0, 198), (4, 1), (6, 1)], &[(0, 199), (5, 1)], &[(0, 200)]));
+        assert!(line(&b).contains("\"feeder\":{\"wakeLateMs\":50,\"tickMs\":20,\"offCpuMs\":0}"), "{}", line(&b));
+        // 다음 줄은 차만 본다: 더 밀리지 않았으면 키가 없다
+        let c = rec("t1", &diag("t1", 300, &[(0, 298), (4, 1), (6, 1)], &[(0, 299), (5, 1)], &[(0, 300)]));
+        assert!(c.feeder.is_none() && !line(&c).contains("feeder"), "{}", line(&c));
+        // 문턱은 20 ms: 도는 시간만 20~50 ms 칸에 하나 더
+        let d = rec("t1", &diag("t1", 400, &[(0, 398), (4, 1), (6, 1)], &[(0, 398), (5, 2)], &[(0, 400)]));
+        assert_eq!(d.feeder, Some(FeederWindow { wake_late_ms: 0, tick_ms: 20, off_cpu_ms: 0 }));
+        // 같은 곡을 다시 적재(누적이 줄었다): 처음부터 — 앞 누적을 빼지 않는다
+        let e = rec("t1", &diag("t1", 10, &[(6, 1), (0, 9)], &[(0, 10)], &[(5, 1), (0, 9)]));
+        assert_eq!(e.feeder, Some(FeederWindow { wake_late_ms: 50, tick_ms: 0, off_cpu_ms: 20 }));
+        // 곡이 바뀌었다(누적은 더 크다): 처음부터
+        let f = rec("t2", &diag("t2", 500, &[(6, 1), (0, 499)], &[(0, 500)], &[(0, 500)]));
+        assert_eq!(f.feeder, Some(FeederWindow { wake_late_ms: 50, tick_ms: 0, off_cpu_ms: 0 }));
+        let g = rec("t2", &diag("t2", 600, &[(6, 1), (0, 599)], &[(0, 600)], &[(0, 600)]));
+        assert!(g.feeder.is_none());
+        // lastStats(seen 없음): 곡을 적재한 뒤 전부
+        let all = BackingSample::record(&st("t2", None, 0), Some(&diag("t2", 600, &[(6, 1), (0, 599)], &[(0, 600)], &[(0, 600)])), 1, None);
+        assert_eq!(all.feeder, Some(FeederWindow { wake_late_ms: 50, tick_ms: 0, off_cpu_ms: 0 }));
+        // 다른 곡의 진단(통계와 곡 id가 다르다)은 쓰지 않는다
+        let other = BackingSample::record(&st("t3", None, 0), Some(&diag("t2", 600, &[(6, 1)], &[], &[])), 1, None);
+        assert!(other.feeder.is_none());
+    }
+
     #[test]
     fn jsonl_is_one_line_per_sample_in_order() {
         let mut tl = Timeline::new(2);

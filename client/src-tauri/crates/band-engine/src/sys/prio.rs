@@ -182,23 +182,29 @@ pub fn set_feeder_promotion(enabled: bool) {
     FEEDER_PROMOTION.store(enabled, Ordering::SeqCst);
 }
 
-/// 현재 스레드를 보통보다 높은 우선순위(`THREAD_PRIORITY_HIGHEST` — 보통 클래스에서 10)로 올린다. 음원 스레드(`band-backing`)용
-/// (P1-14d): 링에 0.1초 앞서 채우는 스레드라 다른 앱의 보통 우선순위(8) 스레드가 코어를 다 쓰면 수십 ms씩 밀려 반주가 끊긴다
-/// (실측: 전 코어 부하에서 늦게 깸 최대 78 ms·언더런). **MMCSS에는 넣지 않는다**: MMCSS 스레드는 16 이상이라 백엔드가 관리하는
-/// 장치 콜백 스레드(cpal은 15 — `THREAD_PRIORITY_TIME_CRITICAL`)보다 위가 되고, 이 스레드는 이동·다시 맞춤 때 스템마다 240 ms를
-/// 한꺼번에 디코드한다(수 ms~십수 ms) — 코어가 모자란 PC에서 그동안 콜백을 밀어낸다. 10은 보통 앱보다는 위이고 MMCSS에 든
-/// 엔진 스레드(워커·수신·자체 WASAPI)와 백엔드의 콜백 스레드보다는 아래다. MMCSS 등록이 실패한 PC에서는 워커·수신도 10으로
-/// 대신하므로(`promote_with`) 그때는 같은 높이다 — 이 스레드는 평소 10 ms마다 0.5 ms쯤 돌고 잔다.
-/// 성공했으면 true(스위치가 꺼졌거나 Windows가 아니면 false — 아무것도 하지 않는다).
+/// 현재 스레드를 보통보다 한 단계 높은 우선순위(`THREAD_PRIORITY_ABOVE_NORMAL` — 보통 클래스에서 9)로 올린다. 음원 스레드
+/// (`band-backing`)용(P1-14d): 링에 0.1초 앞서 채우는 스레드라 다른 앱의 보통 우선순위(8) 스레드가 코어를 다 쓰면 수십 ms씩 밀려
+/// 반주가 끊긴다(실측: 전 코어 부하에서 늦게 깸 최대 78 ms·언더런). 9는 8을 늘 선점한다.
+/// - **MMCSS에는 넣지 않는다**: MMCSS 스레드는 16 이상이라 백엔드가 관리하는 장치 콜백 스레드(cpal은 15 —
+///   `THREAD_PRIORITY_TIME_CRITICAL`)보다 위가 되고, 이 스레드는 이동·다시 맞춤 때 스템마다 240 ms를 한꺼번에 디코드한다
+///   (실측 10~12 ms, 양보하지 않는다) — 코어가 모자란 PC에서 그동안 콜백을 밀어낸다.
+/// - **`THREAD_PRIORITY_HIGHEST`(10)도 쓰지 않는다**(#370 리뷰 M1): MMCSS 등록이 실패한 PC에서는 워커·수신이 10으로 대신하는데
+///   (`promote_with`) Windows는 같은 높이끼리 선점하지 않는다 — 깨어난 워커(마감 1.5 ms)가 이 스레드의 10 ms 넘는 디코드를
+///   기다리게 된다. 9면 어떤 구성에서도 "콜백 > 워커·수신 > 음원 > 보통 앱"이다. 9와 10은 같은 부하(4코어에 묶고 전 코어 부하)에서
+///   둘 다 언더런 0·늦게 깸 최대 4~7 ms였다. 9가 못한 경우는 다른 프로세스의 스레드가 대기에서 깨며 잠깐 10 이상으로 오를
+///   때(한 퀀텀씩 — 앞서 채운 0.1초가 덮는다)다.
+/// - Windows가 아니면 아무것도 하지 않는다(보통 우선순위 그대로 — 같은 약점이 남는다. 지금 제품 범위는 Windows다).
+///
+/// 성공했으면 true(스위치가 꺼졌거나 Windows가 아니면 false).
 pub(crate) fn raise_feeder_thread() -> bool {
     if !FEEDER_PROMOTION.load(Ordering::SeqCst) {
         return false;
     }
     #[cfg(windows)]
     {
-        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
         // SAFETY: GetCurrentThread는 의사 핸들을 돌려주며 항상 유효하다.
-        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) != 0 }
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) != 0 }
     }
     #[cfg(not(windows))]
     {

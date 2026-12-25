@@ -9,6 +9,8 @@
 //!   앱에서는 압축 음원을 읽어 나가는 이 스레드가 거의 전부다). 가장 오래 돈 때의 값을 따로 남긴다.
 //!
 //! 값은 원자값 칸에만 적는다(락·할당 없음). 적는 쪽은 음원 스레드 하나, 읽는 쪽은 통계·진단이다. RT 콜백과 무관하다.
+//! 스레드 사이클·페이지 폴트는 Windows에서만 읽힌다 — 그 밖에서는 늦게 깸·도는 시간만 센다(우선순위도 올리지 않는다:
+//! `sys::prio::raise_feeder_thread`).
 //! `Run`은 시계를 읽지 않으므로(가상 시간 시뮬레이션이 같은 코드를 돈다) 시각은 스레드 루프(`Feeder::spawn`)가 `TickClock`으로 잰다.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -70,7 +72,8 @@ impl FeederTiming {
         }
     }
 
-    /// 곡을 적재했다: 0부터 다시 센다.
+    /// 곡을 적재했다: 0부터 다시 센다. 제어 스레드가 부르므로 음원 스레드의 기록과 겹치면 칸과 `ticks`가 한 번 어긋날 수 있다
+    /// (진단 값이라 그대로 둔다 — 진단 기록기는 누적이 줄었으면 처음부터 센다).
     pub(crate) fn reset(&self) {
         self.ticks.store(0, Ordering::Relaxed);
         self.wake_late.reset();
