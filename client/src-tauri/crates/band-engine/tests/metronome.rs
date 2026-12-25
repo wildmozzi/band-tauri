@@ -747,11 +747,15 @@ fn bar_limit_host_restart_mid_plan_rings_only_remaining_beats() {
         }
         // 따르는 쪽: 울린 클릭은 모두 원래 격자의 박이고(정한 마디 안), 다시 건 계획에서 방장과 같은 박을 울린다
         let half = period / 2.0;
+        let mut follower_beats = Vec::new();
         for t in &o.follower_onsets {
             let k = ((t - RUN_START_TAU - START_LEAD_US) / period).round();
             assert!((0.0..n as f64).contains(&k), "{name}: 따르는 쪽 박 {k}이 계획 밖");
             assert!((t - p29_beat_tau(&sc, START_LEAD_US, k as u64)).abs() <= 2000.0, "{name}: 따르는 쪽 박 {k}");
+            follower_beats.push(k as u64);
         }
+        // 같은 박을 두 번 울리지 않는다 — 박 번호가 늘 늘어난다(다시 건 계획이 이미 울린 박을 또 울리지 않음, #365 리뷰 L-6)
+        assert!(follower_beats.windows(2).all(|w| w[0] < w[1]), "{name}: 따르는 쪽이 같은 박을 두 번 울렸거나 순서가 바뀜 {follower_beats:?}");
         let follower_after = o.follower_onsets.iter().filter(|t| **t - RUN_START_TAU >= resume + half).count();
         assert!(follower_after + 2 >= (n - after_first) as usize, "{name}: 따르는 쪽이 다시 건 계획의 남은 박을 울리지 않음({follower_after})");
         assert!(o.max_err_ms <= 2.0, "{name}: 정렬 오차 {:.3}ms > 2ms", o.max_err_ms);

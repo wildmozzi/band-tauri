@@ -973,3 +973,68 @@ fn count_in_align_with_stale_plan_records_unaligned() {
     }
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// #365 리뷰 M-1·L-6: 정렬할 박이 오래전에 지났거나(2초 넘게) 계획을 다 울렸으면 정렬하지 않는다 — 앞에 몇 초짜리 무음이 붙지 않는다.
+/// 2초 안에 지난 박이면 정렬하고, 녹음 앞이 그만큼 무음으로 채워진다(늦게 시작한 녹음).
+#[test]
+fn count_in_align_skips_long_past_beats_and_finished_plans() {
+    use band_engine::testing::engine::metronome::MetronomeConfig;
+    use band_engine::testing::engine::record::RecordAlign;
+    let _g = RT_LOCK.lock();
+    let e = Engine::start(config(128, 2.5), Arc::new(FakeBackend::silence(48_000)), Arc::new(MixControls::default()), None).unwrap();
+    let dir = tmp("count-in-past");
+    let record = |start_us: f64, beat: u64, ms: u64| {
+        e.record_start(RecordOptions { align: Some(RecordAlign { start_us, beat }), ..Default::default() }, &dir).unwrap();
+        std::thread::sleep(Duration::from_millis(ms));
+        e.recorder().lock().stop().unwrap()
+    };
+    // 끝없는 계획(240BPM): 박 0은 시작 여유 1초 뒤
+    let endless = e.set_metronome(MetronomeConfig { running: true, bpm: 240.0, beats_per_bar: 4, start_us: None, bars: None, beat_unit: None, ref_peer_id: None }).unwrap();
+    let beat0_in = |p: f64| Duration::from_micros((p - e.now_us()).max(0.0) as u64);
+    // 박 0이 약 1초 지난 뒤 0.5초 녹음 → 정렬하고 앞 약 1초가 무음
+    std::thread::sleep(beat0_in(endless.start_us) + Duration::from_millis(1_000));
+    let s = record(endless.start_us, 0, 500);
+    assert_eq!(s.aligned_beat, Some(0), "2초 안에 지난 박은 정렬: {s:?}");
+    assert!((1.3..2.0).contains(&s.duration_sec), "앞 무음 약 1초 + 녹음 0.5초: {}", s.duration_sec);
+    // 박 0이 3초 넘게 지난 뒤 → 정렬하지 않고 녹음한 길이만
+    std::thread::sleep(Duration::from_millis(1_800));
+    let s = record(endless.start_us, 0, 500);
+    assert_eq!(s.aligned_beat, None, "2초 넘게 지난 박: {s:?}");
+    assert!(s.duration_sec < 0.8, "앞에 무음이 붙지 않는다: {}", s.duration_sec);
+    // 1마디(1초) 계획을 다 울린 뒤(박 0은 2초 안에 지났다) → 다 울린 계획은 정렬하지 않는다
+    let one = e.set_metronome(MetronomeConfig { running: true, bpm: 240.0, beats_per_bar: 4, start_us: None, bars: Some(1), beat_unit: None, ref_peer_id: None }).unwrap();
+    std::thread::sleep(beat0_in(one.start_us) + Duration::from_millis(800));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !e.stats().metronome.finished {
+        assert!(Instant::now() < deadline, "1마디 계획이 끝나야 한다");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let s = record(one.start_us, 0, 500);
+    assert_eq!(s.aligned_beat, None, "다 울린 계획: {s:?}");
+    assert!(s.duration_sec < 0.8, "{}", s.duration_sec);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// #365 리뷰 L-6: 정렬 박을 기다리는 동안 정지하거나 기다림 상한(2초)을 넘으면, 정렬 없이 녹음을 시작한 때부터의 소리를 하나도
+/// 버리지 않고 쓴다(블록은 그동안 녹음 링에 있다).
+#[test]
+fn count_in_align_hold_keeps_all_audio_on_stop_and_timeout() {
+    use band_engine::testing::engine::metronome::MetronomeConfig;
+    use band_engine::testing::engine::record::RecordAlign;
+    let _g = RT_LOCK.lock();
+    let e = Engine::start(config(128, 2.5), Arc::new(FakeBackend::silence(48_000)), Arc::new(MixControls::default()), None).unwrap();
+    // 박 40은 약 11초 뒤 — 녹음은 그 전에 끝나거나 상한에서 포기한다
+    let plan = e.set_metronome(MetronomeConfig { running: true, bpm: 240.0, beats_per_bar: 4, start_us: None, bars: None, beat_unit: None, ref_peer_id: None }).unwrap();
+    let dir = tmp("count-in-hold");
+    for (ms, label) in [(700u64, "기다리는 중 정지"), (2_600, "상한 넘김")] {
+        e.record_start(RecordOptions { align: Some(RecordAlign { start_us: plan.start_us, beat: 40 }), ..Default::default() }, &dir).unwrap();
+        let t0 = Instant::now();
+        std::thread::sleep(Duration::from_millis(ms));
+        let held = t0.elapsed().as_secs_f64();
+        let s = e.recorder().lock().stop().unwrap();
+        assert_eq!(s.aligned_beat, None, "{label}");
+        assert_eq!(s.dropped_frames, 0, "{label}: 버린 프레임 없음");
+        assert!((s.duration_sec - held).abs() < 0.1, "{label}: 파일 {:.3}초 ≈ 녹음한 {held:.3}초", s.duration_sec);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}

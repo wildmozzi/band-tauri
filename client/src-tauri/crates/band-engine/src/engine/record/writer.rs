@@ -166,13 +166,17 @@ impl TrackWriter {
 }
 
 /// 트랙 하나의 누적 구간(절대 타임라인 위치)을 녹음 기준 구간으로 자르고 다시 합친다(순서가 뒤바뀌어 따로 닫힌 것 정리).
-/// `origin`은 녹음 첫 블록 위치, `end`는 녹음 길이.
+/// `origin`은 녹음 원점(첫 블록 위치, 카운트인 정렬이면 정렬 박의 프레임), `end`는 녹음 길이.
 fn merge_marks(acc: &MarkAcc, origin: u64, end: u64, rate: u32) -> Vec<RecordMarker> {
     let gap = mark_gap(rate);
     let mut v: Vec<MarkIv> = acc
         .intervals()
         .filter_map(|iv| {
-            // 녹음 앞(시작 전 이벤트)은 녹음 안으로 자르고, 녹음 뒤는 버린다.
+            // 원점 앞에서 끝난 구간은 파일에 없는 소리라 버린다(카운트인 정렬은 앞머리 0.4초 이상을 버린다 — 0초 자리의 가짜 마커가
+            // 되던 것, #365 리뷰 M-2). 원점의 점 마커(버림)는 파일 0에 있다. 원점에 걸친 구간은 녹음 안으로 자르고, 녹음 뒤는 버린다.
+            if iv.end < origin || (iv.end == origin && iv.start < iv.end) {
+                return None;
+            }
             let s = iv.start.saturating_sub(origin);
             let e = iv.end.saturating_sub(origin).min(end);
             (s < end).then_some(MarkIv { start: s, end: e.max(s), ..*iv })
@@ -624,9 +628,9 @@ impl Writer {
     /// 기다림을 그만둔다(원점 = 첫 블록, 전과 같음).
     fn waiting_align(&mut self, stopping: bool) -> bool {
         let Some(a) = &self.align else { return false };
-        let frame = a.click.align_frame.load(Ordering::Acquire);
+        let frame = crate::engine::metronome::align_frame_of(a.want, a.click.align_frame.load(Ordering::Acquire));
         let still = a.click.align_want.load(Ordering::Acquire) == a.want;
-        if still && frame != u64::MAX {
+        if let (true, Some(frame)) = (still, frame) {
             self.origin = Some(frame);
             self.aligned_beat = Some(a.beat);
         } else if still && !stopping && Instant::now() < a.deadline {
@@ -1142,5 +1146,25 @@ mod tests {
         assert_eq!(c.closed.len(), MARK_TRACK_CAP);
         assert_eq!(c.overflow, extra);
         assert_eq!(merge_marks(&c, 0, u64::MAX, 48_000).len(), MARK_TRACK_CAP + 1, "닫힌 상한 + 열린 하나");
+    }
+
+    /// #365 리뷰 M-2: 원점(카운트인 정렬로 버린 앞머리의 끝) 앞에서 끝난 구간은 파일에 없으니 버리고, 걸친 구간만 원점으로 자른다.
+    /// 원점의 점 마커(버림)는 파일 0에 남는다.
+    #[test]
+    fn marks_before_the_origin_are_dropped_not_collapsed_to_zero() {
+        let gap = mark_gap(48_000);
+        let origin = 100_000;
+        let mut a = MarkAcc::default();
+        a.add(MarkKind::Conceal, 20_000, 480, gap); // 버린 앞머리 안 — 버림
+        a.add(MarkKind::Drop, 40_000, 960, gap); // 앞머리 안 점 마커 — 버림
+        a.add(MarkKind::Underrun, origin - 480, 480, gap); // 원점에서 딱 끝남 — 버림
+        a.add(MarkKind::Drop, origin, 480, gap); // 원점의 점 마커 — 파일 0
+        a.add(MarkKind::Conceal, origin - 240, 480, gap); // 원점에 걸침 — 0..240
+        a.add(MarkKind::Conceal, origin + 30_000, 480, gap); // 녹음 안
+        let m = merge_marks(&a, origin, 48_000, 48_000);
+        assert_eq!(
+            m.iter().map(|m| (m.kind, m.start, m.end)).collect::<Vec<_>>(),
+            vec![(MarkKind::Conceal, 0, 240), (MarkKind::Drop, 0, 0), (MarkKind::Conceal, 30_000, 30_480)]
+        );
     }
 }

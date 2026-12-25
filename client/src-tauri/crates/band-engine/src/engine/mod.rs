@@ -469,11 +469,14 @@ impl Engine {
         // 카운트인 정렬(P2-29 후속, 설계 1.5절): 지금 계획의 그 박이 맞으면 워커가 박의 클릭 프레임을 적게 걸고, 쓰기 스레드가 그때까지
         // (박까지 남은 시간 + 여유, 상한 2초) 기다린다. 계획이 다르면 정렬 없이 시작한다(`alignedBeat` = null).
         let align = opts.align.and_then(|a| {
-            let left_us = self.metronome.arm_record_align(a.start_us, a.beat, self.now_us());
-            if left_us.is_none() {
-                log::warn!("녹음 카운트인 정렬: 지금 메트로놈 계획이 아니라 정렬 없이 녹음");
-            }
-            let wait = Duration::from_micros(left_us? as u64) + record::ALIGN_SLACK;
+            let left_us = match self.metronome.arm_record_align(a.start_us, a.beat, self.now_us()) {
+                Ok(v) => v,
+                Err(why) => {
+                    log::warn!("녹음 카운트인 정렬 안 함(박 {}): {why} — 정렬 없이 녹음", a.beat);
+                    return None;
+                }
+            };
+            let wait = Duration::from_micros(left_us as u64) + record::ALIGN_SLACK;
             let want = self.metronome.click.align_want.load(Ordering::Acquire);
             Some(record::WriterAlign { click: self.metronome.click.clone(), want, beat: a.beat, deadline: Instant::now() + wait.min(record::ALIGN_MAX_WAIT) })
         });

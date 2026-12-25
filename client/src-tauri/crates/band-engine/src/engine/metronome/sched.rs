@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use super::click::{align_key, decode, encode, ClickShared, ALIGN_BEAT_BITS, NO_CLICK};
+use super::click::{align_frame_of, align_frame_value, align_key, align_key_beat, align_key_gen_is, decode, encode, ClickShared, ALIGN_BEAT_BITS, NO_CLICK};
 use super::plan::{MetronomePlan, MetronomeStats, OutputLatencySource, MAX_LOOPBACK_OFFSET_MS, MIN_LOOPBACK_OFFSET_MS};
 use band_dsp::stats::{SeqCell, SeqWriter};
 
@@ -23,6 +23,9 @@ const ADOPT_FRAC: f64 = 0.25;
 const MIN_GAP_S: f64 = 0.100;
 /// 새 자리에서 이만큼(초) 넘게 어긋나게 울리기로 한 박을 `shiftedClicks`로 센다(정렬 목표 2ms의 절반).
 const SHIFT_COUNT_S: f64 = 0.001;
+/// 녹음 정렬(P2-29 후속): 정렬할 박이 이만큼(µs) 넘게 지났으면 정렬하지 않는다. 거슬러 잰 원점 앞은 모두 무음으로 채워지므로
+/// 녹음 앞 무음의 상한이다(#365 리뷰 M-1 — 끝없는 계획이 오래 돈 뒤 같은 `startUs`면 몇 시간짜리 무음이 될 수 있었다).
+pub(crate) const ALIGN_MAX_PAST_US: f64 = 2_000_000.0;
 
 /// 워커가 0.1초마다(또는 계획이 바뀐 반복에) 내는 상태 한 벌. 전부 수·불리언이라 seqlock 칸(`SeqCell`)에 싣는다.
 /// `MetronomeStats`에서 `ref_peer_id`(문자열 — 제어 쪽 계획에서 읽는다)와 클릭 카운터(`ClickShared` 원자값)를 뺀 것.
@@ -273,9 +276,10 @@ impl MetronomeCtl {
 
     /// 녹음 정렬을 건다(P2-29 후속, 설계 1.5절 "카운트인 정렬"): 지금 계획(`start_us`가 같아야 한다 — 1µs 안)의 박 `beat` 클릭이
     /// 시작하는 장치 프레임을 워커가 `click.align_frame`에 적게 한다. 반환: 그 박이 귀에 닿을 때까지 남은 시간(µs, 내 시계 — 이미
-    /// 지났으면 0). 지금 계획이 아니거나(꺼짐·다른 계획), 박이 계획 밖(마디 수 제한 너머)이면 None(정렬하지 않음).
+    /// 지났으면 0). 정렬하지 않으면 그 이유(`Err`): 지금 계획이 아님(꺼짐·다른 계획), 박이 계획 밖(마디 수 제한 너머), 다 울린 계획,
+    /// 박이 `ALIGN_MAX_PAST_US`보다 더 지남(#365 리뷰 M-1 — 거슬러 잰 원점 앞이 모두 무음으로 채워지므로 앞 무음을 그만큼으로 묶는다).
     /// 앞에 건 정렬은 지운다(녹음은 하나뿐이다).
-    pub(crate) fn arm_record_align(&self, start_us: f64, beat: u64, now_us: f64) -> Option<f64> {
+    pub(crate) fn arm_record_align(&self, start_us: f64, beat: u64, now_us: f64) -> Result<f64, &'static str> {
         let sh = &self.click;
         sh.align_want.store(NO_CLICK, Ordering::Release);
         sh.align_frame.store(NO_CLICK, Ordering::Release);
@@ -283,14 +287,25 @@ impl MetronomeCtl {
             let p = self.plan.lock();
             (p.0, p.1.clone())
         };
-        let in_plan = plan.beat_limit().is_none_or(|l| beat < l);
-        if !plan.running || !start_us.is_finite() || (plan.start_us - start_us).abs() > 1.0 || beat >= 1 << ALIGN_BEAT_BITS || !in_plan {
-            return None;
+        if !plan.running || !start_us.is_finite() || (plan.start_us - start_us).abs() > 1.0 {
+            return Err("지금 메트로놈 계획이 아님");
         }
-        sh.align_want.store(align_key(gen, beat), Ordering::Release);
+        if beat >= 1 << ALIGN_BEAT_BITS || plan.beat_limit().is_some_and(|l| beat >= l) {
+            return Err("박이 계획 밖");
+        }
+        let report = MetroReport::unpack(&self.report.read());
+        if report.finished && report.applied_gen == gen {
+            return Err("다 울린 계획");
+        }
         // 기준 피어 시계 → 내 시계(모르면 방장으로 본다 — 기다림 상한만 정한다)
-        let offset_us = if plan.ref_peer_id.is_some() { MetroReport::unpack(&self.report.read()).clock_offset_ms.unwrap_or(0.0) * 1000.0 } else { 0.0 };
-        Some((plan.start_us + beat as f64 * plan.period_us() - offset_us - now_us).max(0.0))
+        let offset_us = if plan.ref_peer_id.is_some() { report.clock_offset_ms.unwrap_or(0.0) * 1000.0 } else { 0.0 };
+        let left_us = plan.start_us + beat as f64 * plan.period_us() - offset_us - now_us;
+        if left_us < -ALIGN_MAX_PAST_US {
+            return Err("박이 너무 오래전에 지남");
+        }
+        let seq = sh.align_seq.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        sh.align_want.store(align_key(seq, gen, beat), Ordering::Release);
+        Ok(left_us.max(0.0))
     }
 
     /// (지금 계획 세대, 워커가 마지막 보고에 실은 적용 세대). 진단·테스트: 워커가 새 계획을 적용했는지 본다.
@@ -443,16 +458,21 @@ impl BeatScheduler {
     /// 원자 읽기 하나(기다리는 녹음이 없을 때)로 끝난다.
     fn note_align(&self, plan: &MetronomePlan, clock: &OutClock, sh: &ClickShared) {
         let want = sh.align_want.load(Ordering::Acquire);
-        if want == NO_CLICK || want >> ALIGN_BEAT_BITS != self.gen || sh.align_frame.load(Ordering::Acquire) != NO_CLICK {
+        if want == NO_CLICK || !align_key_gen_is(want, self.gen) {
             return;
         }
-        let target = want & ((1 << ALIGN_BEAT_BITS) - 1);
+        // 이 걸기의 값이 이미 있으면 끝. 다른 걸기의 값(옛 `want`로 늦게 쓴 것)이면 덮어쓴다 — 쓰는 쪽은 워커 하나다(#365 리뷰 L-1)
+        let cur = sh.align_frame.load(Ordering::Acquire);
+        if align_frame_of(want, cur).is_some() {
+            return;
+        }
+        let target = align_key_beat(want);
         let Some((k, frame)) = self.last_taken else { return };
-        if k < target || want != align_key(self.gen, target) || clock.rate <= 0.0 {
+        if k < target || clock.rate <= 0.0 {
             return;
         }
         let back = ((k - target) as f64 * plan.period_us() * clock.rate / 1e6).round() as u64;
-        let _ = sh.align_frame.compare_exchange(NO_CLICK, frame.saturating_sub(back), Ordering::AcqRel, Ordering::Relaxed);
+        let _ = sh.align_frame.compare_exchange(cur, align_frame_value(want, frame.saturating_sub(back)), Ordering::AcqRel, Ordering::Relaxed);
     }
 
     /// 다음 클릭이 이 귀 시각(내 시계 µs)보다 앞이면 이중 클릭이다(마지막 클릭 + `MIN_GAP_S`).
@@ -692,7 +712,7 @@ mod tests {
     fn record_align_notes_the_frame_of_the_wanted_beat() {
         let run = |want_beat: u64, skip_beat: Option<u64>| {
             let sh = ClickShared::default();
-            sh.align_want.store(align_key(1, want_beat), Ordering::Release);
+            sh.align_want.store(align_key(1, 1, want_beat), Ordering::Release);
             let mut s = BeatScheduler::new();
             let mut c = clock(48_000);
             let p = plan(240.0, c.ear_time_us(c.played as f64) + 100_000.0);
@@ -714,7 +734,7 @@ mod tests {
                 c = clock(f + 1);
             }
             let _ = s.tick(1, &p, Some(0.0), &c, &sh);
-            (frames, sh.align_frame.load(Ordering::Acquire))
+            (frames, align_frame_of(align_key(1, 1, want_beat), sh.align_frame.load(Ordering::Acquire)).unwrap_or(NO_CLICK))
         };
         let (frames, got) = run(3, None);
         assert_eq!(got, frames.iter().find(|(k, _)| *k == 3).unwrap().1, "박 3의 프레임 그대로");
@@ -724,7 +744,7 @@ mod tests {
         assert_eq!(got, f4 - 12_000);
         // 다른 세대를 기다리면 적지 않는다
         let sh = ClickShared::default();
-        sh.align_want.store(align_key(7, 0), Ordering::Release);
+        sh.align_want.store(align_key(1, 7, 0), Ordering::Release);
         let mut s = BeatScheduler::new();
         let c = clock(48_000);
         let p = plan(240.0, c.ear_time_us(c.played as f64) + 100_000.0);
@@ -733,6 +753,32 @@ mod tests {
         sh.next.store(NO_CLICK, Ordering::Release);
         let _ = s.tick(1, &p, Some(0.0), &clock(f + 1), &sh);
         assert_eq!(sh.align_frame.load(Ordering::Acquire), NO_CLICK);
+    }
+
+    /// #365 리뷰 L-1: 정렬을 다시 걸면(걸기 번호가 바뀜) 옛 `want`를 읽은 워커가 늦게 쓴 프레임은 새 녹음이 받지 않고, 워커가 새 값으로
+    /// 덮어쓴다.
+    #[test]
+    fn record_align_ignores_a_frame_written_for_an_older_arm() {
+        let (old, new) = (align_key(1, 1, 0), align_key(2, 1, 0));
+        let sh = ClickShared::default();
+        // 옛 걸기의 값이 남아 있다(지운 뒤 늦게 쓴 것)
+        sh.align_frame.store(align_frame_value(old, 999), Ordering::Release);
+        sh.align_want.store(new, Ordering::Release);
+        assert_eq!(align_frame_of(new, sh.align_frame.load(Ordering::Acquire)), None, "새 녹음은 옛 값을 받지 않는다");
+        assert_eq!(align_frame_of(old, sh.align_frame.load(Ordering::Acquire)), Some(999));
+        let mut s = BeatScheduler::new();
+        let mut c = clock(48_000);
+        let p = plan(240.0, c.ear_time_us(c.played as f64) + 100_000.0);
+        let k = s.tick(1, &p, Some(0.0), &c, &sh).unwrap();
+        assert_eq!(k, 0);
+        let (f, _) = decode(sh.next.load(Ordering::Relaxed));
+        sh.next.store(NO_CLICK, Ordering::Release);
+        c = clock(f + 1);
+        let _ = s.tick(1, &p, Some(0.0), &c, &sh);
+        assert_eq!(align_frame_of(new, sh.align_frame.load(Ordering::Acquire)), Some(f), "워커가 새 걸기의 프레임으로 덮어쓴다");
+        // 키·프레임 값은 어느 것도 NO_CLICK이 아니다
+        assert_ne!(align_key(u64::MAX, u64::MAX, u64::MAX), NO_CLICK);
+        assert_ne!(align_frame_value(align_key(u64::MAX, 0, 0), u64::MAX), NO_CLICK);
     }
 
     #[test]

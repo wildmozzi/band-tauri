@@ -106,19 +106,46 @@ pub struct ClickShared {
     pub skipped: AtomicU64,
     /// 새 자리에서 1ms 넘게 어긋나게(최대 약 20ms) 울리기로 한 클릭 수(시계 점프·계획 변경·콜백 공백, #176 리뷰 M-3).
     pub shifted: AtomicU64,
-    /// 녹음 정렬(P2-29 후속, 설계 1.5절 "카운트인 정렬"): 녹음 쓰기 스레드가 기다리는 박 [`align_key`]`(계획 세대, 박 번호)`.
+    /// 녹음 정렬(P2-29 후속, 설계 1.5절 "카운트인 정렬"): 녹음 쓰기 스레드가 기다리는 박 [`align_key`]`(걸기 번호, 계획 세대, 박 번호)`.
     /// 없으면 `NO_CLICK`. 제어 평면(`MetronomeCtl::arm_record_align`)이 쓰고 워커(`BeatScheduler`)가 읽는다. 콜백은 보지 않는다.
     pub(crate) align_want: AtomicU64,
-    /// 그 박의 클릭이 시작한 장치 프레임(`out_played_frames` 기준). 아직이면 `NO_CLICK`. 워커가 한 번 쓰고 녹음 쓰기 스레드가 읽는다.
+    /// 그 박의 클릭이 시작한 장치 프레임(`out_played_frames` 기준)에 걸기 번호를 붙인 값([`align_frame_value`]). 아직이면 `NO_CLICK`.
+    /// 워커가 쓰고 녹음 쓰기 스레드가 [`align_frame_of`]로 읽는다 — 걸기 번호가 다르면(옛 `want`를 읽은 워커가 늦게 쓴 값) 무시한다(#365 리뷰 L-1).
     pub(crate) align_frame: AtomicU64,
+    /// 정렬을 건 횟수(걸기 번호의 출처). 제어 평면만 쓴다.
+    pub(crate) align_seq: AtomicU64,
 }
 
-/// `ClickShared::align_want`의 박 번호 비트 수. 계획 세대는 그 위 40비트(엔진 수명 동안 넘치지 않는다).
+/// `ClickShared::align_want`의 박 번호 비트 수. 그 위 32비트가 계획 세대(아래 32비트만 — 비교도 같은 비트로), 맨 위 7비트가 걸기 번호.
 pub(crate) const ALIGN_BEAT_BITS: u32 = 24;
+const ALIGN_GEN_MASK: u64 = (1 << 32) - 1;
+const ALIGN_SEQ_SHIFT: u32 = 56;
+const ALIGN_SEQ_MASK: u64 = 0x7F; // 맨 위 비트는 늘 0 — 어떤 값도 `NO_CLICK`(u64::MAX)이 되지 않는다
+const ALIGN_FRAME_MASK: u64 = (1 << ALIGN_SEQ_SHIFT) - 1;
 
-/// 녹음 정렬 키: 계획 세대와 박 번호(< 2^24).
-pub(crate) fn align_key(gen: u64, beat: u64) -> u64 {
-    (gen << ALIGN_BEAT_BITS) | (beat & ((1 << ALIGN_BEAT_BITS) - 1))
+/// 녹음 정렬 키: 걸기 번호(7비트), 계획 세대(아래 32비트), 박 번호(< 2^24).
+pub(crate) fn align_key(seq: u64, gen: u64, beat: u64) -> u64 {
+    ((seq & ALIGN_SEQ_MASK) << ALIGN_SEQ_SHIFT) | ((gen & ALIGN_GEN_MASK) << ALIGN_BEAT_BITS) | (beat & ((1 << ALIGN_BEAT_BITS) - 1))
+}
+
+/// 키의 계획 세대가 이 세대(아래 32비트)인가.
+pub(crate) fn align_key_gen_is(key: u64, gen: u64) -> bool {
+    (key >> ALIGN_BEAT_BITS) & ALIGN_GEN_MASK == gen & ALIGN_GEN_MASK
+}
+
+/// 키의 박 번호.
+pub(crate) fn align_key_beat(key: u64) -> u64 {
+    key & ((1 << ALIGN_BEAT_BITS) - 1)
+}
+
+/// `align_frame`에 쓰는 값: 키의 걸기 번호 + 프레임(< 2^56 — 48 kHz에서 4만 년).
+pub(crate) fn align_frame_value(key: u64, frame: u64) -> u64 {
+    (key & (ALIGN_SEQ_MASK << ALIGN_SEQ_SHIFT)) | (frame & ALIGN_FRAME_MASK)
+}
+
+/// `align_frame` 값이 이 키(걸기 번호)의 것이면 그 프레임.
+pub(crate) fn align_frame_of(key: u64, raw: u64) -> Option<u64> {
+    (raw != NO_CLICK && raw >> ALIGN_SEQ_SHIFT == (key >> ALIGN_SEQ_SHIFT) & ALIGN_SEQ_MASK).then_some(raw & ALIGN_FRAME_MASK)
 }
 
 impl Default for ClickShared {
@@ -132,6 +159,7 @@ impl Default for ClickShared {
             shifted: AtomicU64::new(0),
             align_want: AtomicU64::new(NO_CLICK),
             align_frame: AtomicU64::new(NO_CLICK),
+            align_seq: AtomicU64::new(0),
         }
     }
 }
