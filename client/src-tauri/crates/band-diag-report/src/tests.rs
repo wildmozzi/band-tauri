@@ -47,7 +47,7 @@ fn sample_diag(session: u64, events: Vec<ConnEvent>) -> Diagnostics {
         };
         let conn_events = if i == 0 { events.clone() } else { Vec::new() };
         let config = band_dsp::config::EngineConfig { frame_ms: 5.0, jitter_min_ms: Some(0.0), jitter_max_ms: Some(80.0), ..Default::default() };
-        d.record(T0 + i * 1000, Some(EngineSnapshot { stats, config, network: true, session, conn_events, nat: None, self_peer: Some(format!("me-{session}")) }));
+        d.record(T0 + i * 1000, Some(EngineSnapshot { stats, config, network: true, session, conn_events, nat: None, self_peer: Some(format!("me-{session}")), backing_diag: None }));
     }
     d.record(T0 + 120_000, None);
     d
@@ -78,7 +78,7 @@ fn report_reads_real_export() {
     let diag = read_zip_bytes("a.zip", export(&d)).unwrap();
     let r = report(&[diag]);
     let f = &r.files[0];
-    assert_eq!((f.format, f.app_version.as_deref()), (Some(3), Some("9.9.9")));
+    assert_eq!((f.format, f.app_version.as_deref()), (Some(4), Some("9.9.9")));
     assert_eq!(f.sessions.len(), 1);
     let s = &f.sessions[0];
     assert_eq!((s.session, s.network, s.running_samples), (3, Some(true), 120));
@@ -1345,4 +1345,158 @@ fn iso_utc_matches_engine_file_name() {
         assert_eq!(default_file_name(ms), format!("band-diag-{}-{}.zip", &digits[..8], &digits[8..14]), "{iso}");
     }
     assert_eq!(iso_utc(T0 + 5), "2026-11-11T09:06:40.005Z");
+}
+
+// ── 음원 정렬(진단 형식 4) ──
+
+use band_engine::testing::engine::backing::types::{BackingDiag, BackingState, BackingStats, SERVO_ERR_BINS, SERVO_ERR_BIN_MS};
+
+/// 결과표의 히스토그램 칸은 엔진의 칸과 같다(형식 4 계약).
+#[test]
+fn backing_bins_match_engine() {
+    assert_eq!((BACKING_BIN_MS, BACKING_BINS), (SERVO_ERR_BIN_MS, SERVO_ERR_BINS));
+}
+
+/// `secs`초 동안 재생(기준 피어 "alice"). 초마다 서보 블록 190개 — `err_bin` 칸에, `bad_at` 초에는 하나를 `bad_bin` 칸에.
+/// `resync_at` 초마다 다시 맞춤 +1, `xrun_at` 초에 xrun +1. 뜀 규칙은 초마다 고른 회선 6 · 쉼 2.
+fn backing_diag(secs: u64, err_bin: usize, bad: Option<(u64, usize)>, resync_at: &[u64], xrun_at: &[u64]) -> Diagnostics {
+    let d = Diagnostics::new(4000);
+    let mut hist = vec![0u32; SERVO_ERR_BINS];
+    let mut rules = band_dsp::clock::RuleCounts::default();
+    let (mut resyncs, mut xruns) = (0, 0);
+    for i in 0..secs {
+        let mut stats = stats_with_peer();
+        stats.peers.clear();
+        if i > 0 {
+            hist[err_bin] += 190;
+            rules.clean += 6;
+            rules.backoff += 2;
+        }
+        if let Some((_, bin)) = bad.filter(|b| b.0 == i) {
+            hist[bin] += 1;
+        }
+        resyncs += resync_at.iter().filter(|&&t| t == i).count() as u64;
+        xruns += xrun_at.iter().filter(|&&t| t == i).count() as u64;
+        stats.xruns = xruns;
+        stats.backing = Some(BackingStats {
+            track_id: "track-1".into(),
+            state: if i == 0 { BackingState::Ready } else { BackingState::Playing },
+            playing: i > 0,
+            pos_frames: 0,
+            start_us: Some(1e6),
+            ref_peer_id: Some(PEER.into()),
+            play_pos_frames: i * 48_000,
+            duration_frames: 48_000 * 700,
+            synced: true,
+            ref_clock_unsupported: false,
+            sync_error_ms: Some(0.1),
+            speed_ppm: Some(3.0),
+            speed_limited: 0,
+            resyncs,
+            underrun_frames: 0,
+            late_frames: 0,
+            memory_bytes: 1,
+        });
+        let backing_diag = Some(BackingDiag { track_id: "track-1".into(), err_hist: hist.clone(), clock_rules: Some(rules) });
+        d.record(T0 + i * 1000, Some(EngineSnapshot { stats, config: Default::default(), network: true, session: 1, conn_events: Vec::new(), nat: None, self_peer: None, backing_diag }));
+    }
+    d
+}
+
+fn backing_row(d: &Diagnostics) -> (BackingReport, GoalRow) {
+    let r = report(&[read_zip_bytes("b.zip", export(d)).unwrap()]);
+    let s = &r.files[0].sessions[0];
+    (s.backing.clone().expect("음원 칸"), goal_of(&s.goal, "음원")[0].clone())
+}
+
+/// 실제 내보내기 → 결과표: 줄마다의 구간 히스토그램을 더해 세션 분포를 내고, 다시 맞춤·xrun·기준·뜀 규칙을 센다.
+#[test]
+fn backing_section_reads_real_export() {
+    // 0.15~0.20 ms 칸, 700초(첫 줄은 준비 상태), 300·301초에 다시 맞춤, 300초에 xrun, 500초에 다시 맞춤만
+    let (b, row) = backing_row(&backing_diag(701, 3, None, &[300, 301, 500], &[300]));
+    assert_eq!((b.tracks, b.lines, b.playing_s), (1, 701, 700.0));
+    assert_eq!(b.blocks, 700 * 190);
+    assert_eq!((b.err_p50_ms, b.err_p95_ms, b.err_max_ms, b.over2_blocks), (Some(0.2), Some(0.2), Some(0.2), 0));
+    assert_eq!((b.resyncs, b.resyncs_near_xrun), (3, 2), "300초는 같은 줄, 301초는 바로 앞 줄에 xrun");
+    assert_eq!(b.resync_at_s, vec![300.0, 301.0, 500.0]);
+    assert_eq!(b.refs.len(), 1);
+    assert!(b.refs[0].0.starts_with("id-") && b.refs[0].1 == 700.0, "{:?}", b.refs);
+    assert_eq!(b.clock, Some(ClockRules { early: 0, clean: 700 * 6, backoff: 700 * 2, rough: 0 }));
+    // 다시 맞춘 순간의 어긋남은 서보 오차에 없다 — 2 ms 아래여도 충족이 아니다
+    assert_eq!(row.verdict, Verdict::Unknown, "{row:?}");
+    assert!(row.note.as_deref().unwrap().contains("다시 맞춤 3회"), "{row:?}");
+    let (_, row) = backing_row(&backing_diag(701, 3, None, &[], &[]));
+    assert_eq!(row.verdict, Verdict::Met, "{row:?}");
+    assert!(row.note.as_deref().unwrap().contains("시계 추정 자체의 오차"), "충족에도 범위를 적는다: {row:?}");
+    let md = markdown(&report(&[read_zip_bytes("b.zip", export(&backing_diag(701, 3, None, &[300], &[]))).unwrap()]));
+    assert!(md.contains("#### 음원 정렬") && md.contains("고른 회선 75.0% · 쉼 25.0%"), "{md}");
+    assert!(md.contains("| 서보 \\|오차\\| 중앙 / p95 / 최대 | 0.20ms / 0.20ms / 0.20ms (블록 133000) |"), "{md}");
+}
+
+/// 충족으로 잘못 떨어지는 입력: 2 ms 이상 블록 하나(미달), 10분이 안 된 재생(판정 불가), 형식 4 전 zip(판정 불가).
+#[test]
+fn backing_verdict_traps() {
+    // 2.00~2.05 ms 칸에 블록 하나 — 13만 개 가운데 하나라도 미달(10분 내내 ≤ 2 ms)
+    let (b, row) = backing_row(&backing_diag(701, 3, Some((420, 40)), &[], &[]));
+    assert_eq!((b.over2_blocks, b.err_max_ms), (1, Some(2.05)));
+    assert_eq!(b.err_p95_ms, Some(0.2));
+    assert_eq!(row.verdict, Verdict::NotMet, "{row:?}");
+    // 1.95~2.00 ms 칸은 2 ms 아래다
+    let (b, row) = backing_row(&backing_diag(701, 3, Some((420, 39)), &[], &[]));
+    assert_eq!((b.over2_blocks, row.verdict), (0, Verdict::Met));
+    // 9분 59초
+    let (_, row) = backing_row(&backing_diag(600, 3, None, &[], &[]));
+    assert_eq!(row.verdict, Verdict::Unknown, "{row:?}");
+    // 곡이 없는 형식 4 세션은 음원 줄이 없다
+    let r = report(&[read_zip_bytes("a.zip", export(&sample_diag(3, Vec::new()))).unwrap()]);
+    assert!(goal_of(&r.files[0].sessions[0].goal, "음원").is_empty() && r.files[0].sessions[0].backing.is_none());
+    // 형식 3 zip: 음원 기록이 없어 판정 불가 한 줄(옛 zip은 "기록 없음"이지 "재생 안 함"이 아니다)
+    let line = r#"{"t":1794388000000,"running":true,"network":true,"session":1,"backend":"wasapiExclusive","sampleRate":48000,"deviceBuffer":128,"devicePeriodMs":2.67,"estLatencyMs":7.5,"monitorLatencyMs":3.0,"inputLevel":0.0,"outputLevel":0.0,"xruns":0,"streamErrors":0,"streamRestarts":0,"inputDiscontinuities":0,"inputSilentPackets":0,"deviceLost":false,"deviceReset":false,"streamFailed":false,"peers":[],"relay":null}"#;
+    let old = zip_of(&[("meta.json", r#"{"format":3}"#), ("timeline.jsonl", line)]);
+    let r = report(&[read_zip_bytes("old.zip", old).unwrap()]);
+    let rows = goal_of(&r.files[0].sessions[0].goal, "음원");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].verdict, Verdict::Unknown);
+    assert!(rows[0].note.as_deref().unwrap().contains("형식 4 이전"), "{:?}", rows[0]);
+}
+
+/// 줄의 구간 값: 곡을 바꾸면(누적이 0부터) 새 곡의 값부터, 기준 피어가 바뀌면 뜀 규칙도 그 피어의 누적부터 센다.
+#[test]
+fn backing_windows_restart_on_new_track() {
+    let d = Diagnostics::new(100);
+    let mk = |track: &str, hist_n: u32, resyncs: u64| {
+        let mut stats = stats_with_peer();
+        stats.peers.clear();
+        let mut hist = vec![0u32; SERVO_ERR_BINS];
+        hist[2] = hist_n;
+        stats.backing = Some(BackingStats {
+            track_id: track.into(),
+            state: BackingState::Playing,
+            playing: true,
+            pos_frames: 0,
+            start_us: Some(1e6),
+            ref_peer_id: None,
+            play_pos_frames: 0,
+            duration_frames: 48_000,
+            synced: true,
+            ref_clock_unsupported: false,
+            sync_error_ms: Some(0.1),
+            speed_ppm: Some(0.0),
+            speed_limited: 0,
+            resyncs,
+            underrun_frames: 0,
+            late_frames: 0,
+            memory_bytes: 1,
+        });
+        EngineSnapshot { stats, config: Default::default(), network: true, session: 1, conn_events: Vec::new(), nat: None, self_peer: None, backing_diag: Some(BackingDiag { track_id: track.into(), err_hist: hist, clock_rules: None }) }
+    };
+    for (i, (track, n, rs)) in [("a", 100, 0), ("a", 300, 1), ("b", 50, 0), ("b", 120, 2)].into_iter().enumerate() {
+        d.record(T0 + i as u64 * 1000, Some(mk(track, n, rs)));
+    }
+    let r = report(&[read_zip_bytes("c.zip", export(&d)).unwrap()]);
+    let b = r.files[0].sessions[0].backing.clone().unwrap();
+    // 곡 a: 100 + 200, 곡 b: 50 + 70 / 다시 맞춤 a 1회 + b 2회
+    assert_eq!((b.tracks, b.blocks, b.resyncs), (2, 420, 3));
+    assert_eq!(b.refs, vec![("나".to_string(), 4.0)]);
+    assert!(b.clock.is_none());
 }

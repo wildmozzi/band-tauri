@@ -245,6 +245,9 @@ pub struct EngineSnapshot {
     /// 내 peerId(엔진 시작 때 받은 값). 진단은 가명(`diag::mask::pseudonymize` — 상대 zip의 피어 가명과 같은 값)으로만 남겨
     /// 결과표가 "누가 내보낸 zip인지"로 zip을 묶고 짝을 맞춘다(3-1, #250 H1). 네트워크 없는 엔진이면 None.
     pub self_peer: Option<String>,
+    /// 음원 정렬 진단(서보 오차 히스토그램·기준 시계의 뜀 규칙 — 누적, `Backing::diag`). 곡이 없으면 None. 진단 기록기가 1초 구간 값으로
+    /// 바꿔 타임라인 `backing`에 넣는다(진단 형식 4).
+    pub backing_diag: Option<super::backing::types::BackingDiag>,
 }
 
 /// 정지한 엔진의 마지막 연결 이벤트(P1-18, #145 M-1). 정지 때 생긴 `aborted`는 엔진이 사라진 뒤라 스냅샷으로는

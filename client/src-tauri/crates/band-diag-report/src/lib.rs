@@ -86,6 +86,10 @@ pub(crate) mod goal {
     /// 양쪽을 합하지 않는다 — 을 쌍끼리 더한 값. 쌍마다 3회가 아니다: 4인 합주에서 6쌍이 한 번씩이면 6)이 `MIN_CONE_ATTEMPTS` 이상이어야 한다. 3회는 TEST-SESSION의 반복 횟수(다른 네트워크 연결 3회, P1-20
     /// 행)와 같다 — 한 번의 연결로 "100%"를 내지 않는다. 그보다 적으면 판정 불가(직접이 아닌 시도가 있으면 수와 상관없이 미달).
     pub(crate) const MIN_CONE_PAIRS: usize = 1;
+    /// 음원 함께 재생 수락 기준(`backing-track-design.md` 5절·계약 1.6절, GOAL 밖): 같은 트랙 프레임의 귀 도착 차 ≤ 2 ms, 10분 내내.
+    /// 결과표는 엔진이 잰 몫(서보 |오차|)만 가른다 — `backing_goal`.
+    pub(crate) const BACKING_ALIGN_MS: f64 = 2.0;
+    pub(crate) const BACKING_SESSION_S: f64 = 600.0;
     pub(crate) const MIN_CONE_ATTEMPTS: usize = 3;
 }
 
@@ -359,6 +363,57 @@ pub(crate) struct ConnRow {
     pub(crate) ms: Option<f64>,
 }
 
+/// 서보 |오차| 히스토그램의 칸(진단 형식 4 `backing.errHist` — 엔진 `backing::types::SERVO_ERR_BIN_MS`·`SERVO_ERR_BINS`와 같은 값,
+/// 시험 `backing_bins_match_engine`이 대조한다). 칸 i = [i × 폭, (i+1) × 폭), 마지막 칸은 20 ms 이상.
+pub(crate) const BACKING_BIN_MS: f64 = 0.05;
+pub(crate) const BACKING_BINS: usize = 401;
+
+/// 기준 시계 추정의 뜀 규칙별 표본 수(`backing.clock` 합).
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ClockRules {
+    pub(crate) early: u64,
+    pub(crate) clean: u64,
+    pub(crate) backoff: u64,
+    pub(crate) rough: u64,
+}
+
+impl ClockRules {
+    pub(crate) fn total(&self) -> u64 {
+        self.early + self.clean + self.backoff + self.rough
+    }
+}
+
+/// 음원 정렬(진단 형식 4 `backing`, P2-38) — 한 세션.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BackingReport {
+    /// 곡 수(`backing.track` 가명)와 곡이 적재된 실행 샘플 수
+    pub(crate) tracks: usize,
+    pub(crate) lines: usize,
+    /// 상태가 `playing`인 샘플 × 간격(s) — 시작 전 1초·동기를 기다리는 동안도 든다
+    pub(crate) playing_s: f64,
+    /// 서보가 오차를 낸 블록(장치 256프레임) 수와 그 |오차| 분포(ms — 칸의 위 끝, 0.05 ms 단위, 줄의 `errHist`를 더한 것)
+    pub(crate) blocks: u64,
+    pub(crate) err_p50_ms: Option<f64>,
+    pub(crate) err_p95_ms: Option<f64>,
+    pub(crate) err_max_ms: Option<f64>,
+    /// |오차| 2 ms 이상 블록 수
+    pub(crate) over2_blocks: u64,
+    /// 다시 맞춤(누적의 증가 합 — 곡마다 세션 첫 줄의 값을 기준으로)과 그 시각(세션 시작부터 s), 그 가운데 같은 줄이나 바로 앞 줄에
+    /// xrun이 오른 것(장치 공백이 원인일 수 있다)
+    pub(crate) resyncs: u64,
+    pub(crate) resync_at_s: Vec<f64>,
+    pub(crate) resyncs_near_xrun: u64,
+    pub(crate) underrun_frames: u64,
+    pub(crate) late_frames: u64,
+    pub(crate) speed_limited: u64,
+    /// 재생 중 기준(가명, `나` = 내 시계)별 초
+    pub(crate) refs: Vec<(String, f64)>,
+    /// 기준 연주자 시계 추정의 뜀 규칙(표본 수 합). 다른 연주자를 따른 적이 없으면 None
+    pub(crate) clock: Option<ClockRules>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SessionReport {
@@ -407,6 +462,8 @@ pub(crate) struct SessionReport {
     pub(crate) pending_peers: Vec<String>,
     /// 내보낸 쪽 자신의 가명(`selfPeer`, format 3 — 상대 zip의 피어 가명과 같은 값). 없으면 None
     pub(crate) self_peer: Option<String>,
+    /// 음원 정렬(형식 4). 곡이 적재된 줄이 없으면 None
+    pub(crate) backing: Option<BackingReport>,
     pub(crate) goal: Vec<GoalRow>,
 }
 
@@ -724,8 +781,146 @@ fn band_of(samples: &[(u64, bool)], interval_ms: u64) -> Option<Band> {
     })
 }
 
-/// `counters`: meta.format ≥ 3 — 리버퍼 카운터(`rebuffers`·`rebufferMs`)의 키가 없으면 0이다.
-fn analyze_session(session: u64, lines: &[&Value], cfg: Option<ConfigSummary>, interval_ms: u64, counters: bool) -> SessionReport {
+/// 음원 정렬 줄(`backing`)을 모은다(형식 4). 곡이 적재된 실행 샘플이 없으면 None.
+fn analyze_backing(run: &[&Value], start_t: u64, interval_ms: u64) -> Option<BackingReport> {
+    let iv = interval_ms as f64 / 1000.0;
+    let mut r = BackingReport {
+        tracks: 0,
+        lines: 0,
+        playing_s: 0.0,
+        blocks: 0,
+        err_p50_ms: None,
+        err_p95_ms: None,
+        err_max_ms: None,
+        over2_blocks: 0,
+        resyncs: 0,
+        resync_at_s: Vec::new(),
+        resyncs_near_xrun: 0,
+        underrun_frames: 0,
+        late_frames: 0,
+        speed_limited: 0,
+        refs: Vec::new(),
+        clock: None,
+    };
+    let mut hist = vec![0u64; BACKING_BINS];
+    // 곡별 직전 누적 (resyncs, underrun, late, speedLimited)
+    let mut last: BTreeMap<String, [u64; 4]> = BTreeMap::new();
+    let mut prev_xruns: Option<u64> = None;
+    let mut xrun_rose_before = false;
+    for v in run {
+        let xruns = u64_at(v, "xruns");
+        let xrun_rose = matches!((prev_xruns, xruns), (Some(a), Some(b)) if b > a);
+        prev_xruns = xruns.or(prev_xruns);
+        let Some(b) = v.get("backing") else {
+            xrun_rose_before = xrun_rose;
+            continue;
+        };
+        r.lines += 1;
+        let track = str_at(b, "track").unwrap_or("?").to_string();
+        let cum = ["resyncs", "underrunFrames", "lateFrames", "speedLimited"].map(|k| u64_at(b, k).unwrap_or(0));
+        if !last.contains_key(&track) {
+            r.tracks += 1;
+        }
+        let base = *last.get(&track).unwrap_or(&cum);
+        // 누적이 줄었으면 같은 가명의 곡을 다시 적재했다: 그 값부터
+        let d: [u64; 4] = std::array::from_fn(|i| if cum[i] >= base[i] { cum[i] - base[i] } else { cum[i] });
+        if d[0] > 0 {
+            r.resyncs += d[0];
+            let at = (u64_at(v, "t").unwrap_or(start_t).saturating_sub(start_t)) as f64 / 1000.0;
+            r.resync_at_s.extend(std::iter::repeat_n(at, d[0] as usize));
+            if xrun_rose || xrun_rose_before {
+                r.resyncs_near_xrun += d[0];
+            }
+        }
+        r.underrun_frames += d[1];
+        r.late_frames += d[2];
+        r.speed_limited += d[3];
+        last.insert(track, cum);
+        xrun_rose_before = xrun_rose;
+        if str_at(b, "state") == Some("playing") {
+            r.playing_s += iv;
+            let who = str_at(b, "refPeer").unwrap_or("나").to_string();
+            match r.refs.iter_mut().find(|(k, _)| *k == who) {
+                Some(e) => e.1 += iv,
+                None => r.refs.push((who, iv)),
+            }
+        }
+        for pair in b.get("errHist").and_then(Value::as_array).into_iter().flatten() {
+            if let (Some(i), Some(n)) = (pair.get(0).and_then(Value::as_u64), pair.get(1).and_then(Value::as_u64)) {
+                hist[(i as usize).min(BACKING_BINS - 1)] += n;
+            }
+        }
+        if let Some(c) = b.get("clock") {
+            let acc = r.clock.get_or_insert_with(ClockRules::default);
+            acc.early += u64_at(c, "early").unwrap_or(0);
+            acc.clean += u64_at(c, "clean").unwrap_or(0);
+            acc.backoff += u64_at(c, "backoff").unwrap_or(0);
+            acc.rough += u64_at(c, "rough").unwrap_or(0);
+        }
+    }
+    if r.lines == 0 {
+        return None;
+    }
+    r.blocks = hist.iter().sum();
+    // 칸의 위 끝(ms). 0.01 ms 단위의 정수에서 나눠 소수 표기와 같은 값으로(0.05 × 41 = 2.0500000000000003)
+    let edge = |i: usize| ((i + 1).min(BACKING_BINS - 1) as f64 * (BACKING_BIN_MS * 100.0).round()) / 100.0;
+    let quantile = |q: f64| {
+        let want = ((r.blocks as f64 * q).ceil() as u64).max(1);
+        let mut acc = 0;
+        hist.iter().position(|&n| {
+            acc += n;
+            acc >= want
+        })
+    };
+    if r.blocks > 0 {
+        r.err_p50_ms = quantile(0.5).map(edge);
+        r.err_p95_ms = quantile(0.95).map(edge);
+        r.err_max_ms = hist.iter().rposition(|&n| n > 0).map(edge);
+    }
+    r.over2_blocks = hist.iter().skip((goal::BACKING_ALIGN_MS / BACKING_BIN_MS).round() as usize).sum();
+    Some(r)
+}
+
+/// 음원 정렬 판정(형식 4). 곡을 튼 적이 없는 세션은 줄을 내지 않는다(형식 4 미만이면 "판정 불가" 한 줄).
+fn backing_goal(b: Option<&BackingReport>, format4: bool) -> Option<GoalRow> {
+    use Verdict::*;
+    let target = format!("같은 트랙 프레임의 귀 도착 차 ≤ {}ms, {}분 내내 — 엔진이 잰 몫(서보 |오차|)", goal::BACKING_ALIGN_MS, goal::BACKING_SESSION_S / 60.0);
+    let name = "음원 정렬 — 서보 오차";
+    let Some(b) = b else {
+        return (!format4).then(|| row("음원", name, target, "기록 없음".into(), Unknown, Some("진단 형식 4 이전 zip — 음원 기록이 없다".into())));
+    };
+    let ms = |v: Option<f64>| v.map_or_else(|| "없음".to_string(), |x| format!("{x:.2}ms"));
+    let measured = format!(
+        "|오차| 중앙 {} · p95 {} · 최대 {} · 2ms 이상 {}/{}블록 · 재생 {} · 다시 맞춤 {}회(xrun 근처 {}) · 언더런 {}프레임",
+        ms(b.err_p50_ms),
+        ms(b.err_p95_ms),
+        ms(b.err_max_ms),
+        b.over2_blocks,
+        b.blocks,
+        fmt_s(b.playing_s),
+        b.resyncs,
+        b.resyncs_near_xrun,
+        b.underrun_frames
+    );
+    let scope = "다시 맞춤 0회. 엔진이 기준 시계 추정에 견준 값이다 — 시계 추정 자체의 오차(한 방향 지연 차의 절반 등)와 헤드폰까지의 숨은 지연은 zip에 없다(시뮬레이션 p95 0.45ms). 기준 연주자 자신의 zip(refPeer 없음)은 자기 장치와 자기 시계 사이만이다";
+    let (verdict, note) = if b.blocks == 0 {
+        (Unknown, "재생한 블록이 없다(곡을 적재만 했거나 동기를 기다리기만 했다)".to_string())
+    } else if b.over2_blocks > 0 {
+        (NotMet, format!("2ms 이상 {:.2}% — 다시 맞춤 직후면 시각(s): {:?}. {scope}", b.over2_blocks as f64 * 100.0 / b.blocks as f64, b.resync_at_s))
+    } else if b.playing_s < goal::BACKING_SESSION_S {
+        (Unknown, format!("재생 {} < {}분", fmt_s(b.playing_s), goal::BACKING_SESSION_S / 60.0))
+    } else if b.resyncs > 0 {
+        // 다시 맞춤은 서보가 따라가지 않고 자리를 옮긴 것이라 옮기기 전의 어긋남(장치 공백·시계 뜀의 크기 — 1.5 ms 넘게, 30 ms까지)이
+        // 서보 오차에 남지 않는다(시뮬레이션: 10 ms 공백에 실제 정렬 오차 최대 10.2 ms, 서보 최대 0.50 ms)
+        (Unknown, format!("다시 맞춤 {}회(시각 s: {:?}) — 그 순간 어긋난 양은 서보 오차에 없다(1.5 ms 넘게 움직였을 때 옮긴다). 휴대폰 녹음으로 그 순간을 보거나 다시 맞춤 없는 10분을 다시 잰다", b.resyncs, b.resync_at_s))
+    } else {
+        (Met, scope.to_string())
+    };
+    Some(row("음원", name, target, measured, verdict, Some(note)))
+}
+
+/// `counters`: meta.format ≥ 3 — 리버퍼 카운터(`rebuffers`·`rebufferMs`)의 키가 없으면 0이다. `format4`: 음원 정렬 줄(`backing`)이 있는 형식.
+fn analyze_session(session: u64, lines: &[&Value], cfg: Option<ConfigSummary>, interval_ms: u64, counters: bool, format4: bool) -> SessionReport {
     let run: Vec<&Value> = lines.iter().copied().filter(|v| running(v)).collect();
     let t_of = |v: &Value| u64_at(v, "t").unwrap_or(0);
     let start_t = run.first().map(|v| t_of(v)).or_else(|| lines.first().map(|v| t_of(v)));
@@ -1074,9 +1269,11 @@ fn analyze_session(session: u64, lines: &[&Value], cfg: Option<ConfigSummary>, i
         pending: pending_peers.len(),
         pending_peers,
         self_peer: lines.iter().rev().find_map(|v| str_at(v, "selfPeer")).map(str::to_string),
+        backing: analyze_backing(&run, start_t.unwrap_or(0), interval_ms),
         goal: Vec::new(),
     };
     s.goal = session_goal(&s, interval_ms);
+    s.goal.extend(backing_goal(s.backing.as_ref(), format4));
     s
 }
 
@@ -1778,7 +1975,9 @@ pub(crate) fn analyze(d: &Diag) -> FileReport {
     let cfg = d.engine.as_ref().and_then(|e| e.get("config")).and_then(|c| serde_json::from_value::<EngineConfig>(c.clone()).ok()).map(|c| ConfigSummary::of(&c));
     let cfg_session = d.engine.as_ref().and_then(|e| e.get("lastStats")).and_then(|s| u64_at(s, "session"));
     // format 3부터 리버퍼 카운터 키가 없으면 0이다(0이면 줄에 넣지 않는다). 그 전 형식은 카운터가 아예 없다.
-    let counters = d.meta.as_ref().and_then(|m| u64_at(m, "format")).is_some_and(|f| f >= 3);
+    let format = d.meta.as_ref().and_then(|m| u64_at(m, "format"));
+    let counters = format.is_some_and(|f| f >= 3);
+    let format4 = format.is_some_and(|f| f >= 4);
     let mut order: Vec<u64> = Vec::new();
     let mut groups: BTreeMap<u64, Vec<&Value>> = BTreeMap::new();
     for v in &d.lines {
@@ -1792,7 +1991,7 @@ pub(crate) fn analyze(d: &Diag) -> FileReport {
         .into_iter()
         .map(|s| {
             let c = if cfg_session == Some(s) { cfg.clone() } else { None };
-            analyze_session(s, &groups[&s], c, interval_ms, counters)
+            analyze_session(s, &groups[&s], c, interval_ms, counters, format4)
         })
         .collect();
     let meta = d.meta.as_ref();

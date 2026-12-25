@@ -12,6 +12,17 @@ pub(crate) const MAX_STEMS: usize = 6;
 pub const MAX_STEM_BYTES: u64 = 24 * 1024 * 1024;
 pub(crate) const MAX_TOTAL_BYTES: u64 = 100 * 1024 * 1024;
 
+/// 서보 |오차| 히스토그램(진단 — `BackingDiag::err_hist`, 진단 zip `backing.errHist`)의 칸 폭(ms)과 칸 수. 칸 i = [i × 폭, (i+1) × 폭),
+/// 마지막 칸은 그 위 전부(20 ms 이상). 진단 형식(`diag::export::FORMAT` 4)의 계약이라 바꾸면 형식을 올리고 결과표 도구도 고친다.
+pub const SERVO_ERR_BIN_MS: f64 = 0.05;
+pub const SERVO_ERR_BINS: usize = 401;
+
+/// |오차|(트랙 프레임 — 트랙은 늘 48 kHz)가 드는 칸.
+pub(crate) fn servo_err_bin(err_frames: f64) -> usize {
+    let ms = err_frames.abs() / 48.0;
+    if ms.is_finite() { ((ms / SERVO_ERR_BIN_MS) as usize).min(SERVO_ERR_BINS - 1) } else { SERVO_ERR_BINS - 1 }
+}
+
 /// 스템 이름 → 칸 번호.
 pub(crate) fn stem_slot(name: &str) -> Option<usize> {
     STEM_NAMES.iter().position(|n| *n == name)
@@ -165,4 +176,15 @@ pub struct BackingStats {
     /// 늦게 도착해 버린 장치 프레임 수.
     pub late_frames: u64,
     pub memory_bytes: u64,
+}
+
+/// 진단 기록용 누적 값(`Backing::diag`, `EngineSnapshot::backing_diag`). 화면(`EngineStats.backing`)에는 내지 않는다 — 진단 기록기가
+/// 1초마다 앞 값과의 차로 줄마다의 구간 값을 만든다(`diag::timeline::BackingSample`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackingDiag {
+    pub track_id: String,
+    /// 서보 |오차| 히스토그램(블록마다 하나, `SERVO_ERR_BIN_MS` 칸 `SERVO_ERR_BINS`개). 곡을 적재할 때 0부터 센다.
+    pub err_hist: Vec<u32>,
+    /// 기준 피어 시계 추정이 표본마다 쓸 수 있던 뜀 규칙(누적 — 그 피어 객체를 만든 뒤). 내 시계가 기준이거나 엔진이 없으면 None.
+    pub clock_rules: Option<band_dsp::clock::RuleCounts>,
 }

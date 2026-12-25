@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use super::{fmt_s, pct_range, silent_text, ConnAgg, Dist, FileReport, GoalRow, PeerReport, Report, SessionReport};
+use super::{fmt_s, pct_range, silent_text, BackingReport, ConnAgg, Dist, FileReport, GoalRow, PeerReport, Report, SessionReport};
 
 fn none() -> String {
     "없음".into()
@@ -293,6 +293,43 @@ fn conn_agg(out: &mut String, a: &ConnAgg) {
     let _ = writeln!(out);
 }
 
+/// 음원 정렬(진단 형식 4) 표 — HUMAN-CHECKS C "음원 함께 재생"의 다시 맞춤 횟수·xrun을 zip에서 읽는다.
+fn backing_table(out: &mut String, b: &BackingReport) {
+    let refs = b.refs.iter().map(|(k, s)| format!("{k} {s:.0}s")).collect::<Vec<_>>().join(", ");
+    let clock = match &b.clock {
+        Some(c) if c.total() > 0 => {
+            let p = |x: u64| x as f64 * 100.0 / c.total() as f64;
+            format!(
+                "고른 회선 {:.1}% · 쉼 {:.1}% · 거친 회선 {:.1}% · 연결 직후 {:.1}% (표본 {})",
+                p(c.clean),
+                p(c.backoff),
+                p(c.rough),
+                p(c.early),
+                c.total()
+            )
+        }
+        _ => "없음(내 시계가 기준이었다)".into(),
+    };
+    let at = if b.resync_at_s.is_empty() { none() } else { b.resync_at_s.iter().map(|s| format!("{s:.0}")).collect::<Vec<_>>().join(", ") };
+    let over = if b.blocks > 0 { format!("{} ({:.3}%)", b.over2_blocks, b.over2_blocks as f64 * 100.0 / b.blocks as f64) } else { none() };
+    let _ = writeln!(out, "| 항목 | 값 |\n|---|---|");
+    for (k, v) in [
+        ("곡 · 곡이 적재된 표본", format!("{} · {}", b.tracks, b.lines)),
+        ("재생 시간", format!("{:.0}s", b.playing_s)),
+        ("기준(재생 중 초)", if refs.is_empty() { none() } else { refs }),
+        ("서보 |오차| 중앙 / p95 / 최대", format!("{} / {} / {} (블록 {})", ms(b.err_p50_ms), ms(b.err_p95_ms), ms(b.err_max_ms), b.blocks)),
+        ("2ms 이상 블록", over),
+        ("다시 맞춤", format!("{}회 — xrun과 같은·앞 표본 {}회", b.resyncs, b.resyncs_near_xrun)),
+        ("다시 맞춤 시각(세션 시작부터 s)", at),
+        ("언더런 · 늦음(프레임)", format!("{} · {}", b.underrun_frames, b.late_frames)),
+        ("속도 한도 블록", b.speed_limited.to_string()),
+        ("기준 시계 뜀 규칙", clock),
+    ] {
+        let _ = writeln!(out, "| {} | {} |", cell(k), cell(&v));
+    }
+    let _ = writeln!(out);
+}
+
 /// 보고서 → Markdown.
 pub(crate) fn markdown(r: &Report) -> String {
     let mut out = String::new();
@@ -318,7 +355,11 @@ pub(crate) fn markdown(r: &Report) -> String {
             peer_table(&mut out, &s.peers);
             let _ = writeln!(out, "#### 연결\n");
             conn_rows(&mut out, s);
-            let _ = writeln!(out, "#### GOAL 판정 (1·2절)\n");
+            if let Some(b) = &s.backing {
+                let _ = writeln!(out, "#### 음원 정렬\n");
+                backing_table(&mut out, b);
+            }
+            let _ = writeln!(out, "#### GOAL 판정 (1·2절, 음원)\n");
             goal_table(&mut out, &s.goal);
             let _ = writeln!(out);
         }

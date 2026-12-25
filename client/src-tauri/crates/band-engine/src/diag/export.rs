@@ -17,7 +17,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use super::mask::mask_text;
-use super::timeline::{session_nat, session_placement, session_policy, session_self, session_send_queue, to_jsonl, Sample, Timeline, SAMPLE_INTERVAL_MS};
+use super::timeline::{session_nat, BackingSample, session_placement, session_policy, session_self, session_send_queue, to_jsonl, Sample, Timeline, SAMPLE_INTERVAL_MS};
 use super::Diagnostics;
 use band_dsp::config::EngineConfig;
 use crate::engine::device::DeviceInfo;
@@ -30,7 +30,9 @@ pub(crate) const LOG_BUDGET_BYTES: usize = 2 * 1024 * 1024;
 /// 바뀌었고, `engine.json` `lastStats.corePlacement`는 늘 세션 시작부터 누적이다.
 /// 2 → 3(진단 값 노출): 피어 `rebuffers`·`rebufferMs`(0이면 키 없음 — 3부터 키 없음 = 0), `entryLeadMs`, 줄의 `sendQueueP99Ms`·`nat`
 /// (값이 바뀐 줄에만)이 생겼다. 결과표는 3 미만이면 리버퍼 실측이 없다고 보고 기존 추정을 쓴다.
-pub(crate) const FORMAT: u32 = 3;
+/// 3 → 4(음원 정렬 진단, P2-38): 곡이 적재된 줄의 `backing`(상태·기준 피어·다시 맞춤·언더런·늦음·속도 한도 누적과, 줄의 구간 값인 서보
+/// |오차| 요약 `err`·히스토그램 `errHist`·기준 시계의 뜀 규칙 `clock`). 결과표는 4 미만이면 음원 정렬을 "판정 불가"로 낸다.
+pub(crate) const FORMAT: u32 = 4;
 
 pub(crate) const README_TEXT: &str = "Band 진단 자료 (P2-5)
 
@@ -59,6 +61,14 @@ timeline.jsonl  1초 간격 엔진 통계(최근 최대 60분): 백엔드·장�
                 unknown — independent가 콘형, dependent가 대칭형)은 값이 바뀐 줄에만 있습니다.
                 selfPeer는 내보낸 사람 자신의 가명(id-xxxxxxxx)입니다. 다른 연주자 zip의 peer 값과 같은 가명이라
                 결과표가 같은 합주의 zip끼리 짝을 맞춥니다. 값이 바뀐 줄(세션 첫 줄)에만 있습니다.
+                backing(음원 함께 재생, 곡이 적재된 줄에만): state, refPeer(기준 연주자의 가명 — null이면 내 시계가 기준),
+                synced, 곡을 적재한 뒤 누적인 resyncs(다시 맞춘 횟수)·underrunFrames·lateFrames·speedLimited와,
+                그 줄의 1초 구간 값인 err(만든 블록 수 blocks, 서보 |오차| p50Ms·p95Ms·maxMs, 2 ms 이상 블록 수 over2 —
+                0.05 ms 칸의 위 끝), errHist([칸, 블록 수], 칸 폭 0.05 ms, 칸 400 = 20 ms 이상),
+                clock(기준 연주자 시계 추정의 표본마다 쓸 수 있던 뜀 규칙: early 연결 직후 / clean 고른 회선 /
+                backoff 고른 회선이지만 쉬는 중 / rough 거친 회선 — 내 시계가 기준이면 없음). engine.json lastStats의
+                err·errHist·clock은 곡을 적재한 뒤 누적입니다. 서보 오차는 내 엔진이 기준 시계 추정에 견준 값이라
+                시계 추정 자체의 오차(한 방향 지연 차의 절반 등)는 들어 있지 않습니다.
 logs/           최근 앱 로그(마스킹됨)
 
 넣지 않거나 가린 것
@@ -254,6 +264,8 @@ pub fn build(
             Some(c) => Some(Sample {
                 nat: c.nat,
                 self_peer: c.self_peer.as_deref().map(super::mask::pseudonymize),
+                // 음원: 서보 오차·시계 규칙은 곡을 적재한 뒤 누적(줄의 구간 값과 다르다)
+                backing: c.stats.backing.as_ref().map(|b| BackingSample::record(b, c.backing_diag.as_ref(), c.session, None)),
                 ..Sample::from_stats(now_ms, c.network, c.session, &c.stats)
             }),
             None => last_sample,
@@ -529,7 +541,7 @@ mod tests {
         let d = Diagnostics::new(10);
         let mut stats = EngineStats::stopped();
         stats.running = true;
-        d.record(1_000, Some(EngineSnapshot { stats, config: EngineConfig::default(), network: true, session: 3, conn_events: vec![], nat: None, self_peer: None }));
+        d.record(1_000, Some(EngineSnapshot { stats, config: EngineConfig::default(), network: true, session: 3, conn_events: vec![], nat: None, self_peer: None, backing_diag: None }));
         d.record(2_000, None);
         let dir = std::env::temp_dir().join(format!("band-diag-golden-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -556,8 +568,10 @@ mod tests {
             // #250 리뷰: README에 selfPeer 설명·entryLeadMs 범위(시작 때 있던 연주자만)·logs/ 줄 맞춤(의도한 변경 — 해시는 README만)
             // P1-21 3단계: README의 threadPolicy 설명(HighQoS 기본 켬·failed 뜻 — 의도한 변경, 해시는 README만)
             // P1-21 3단계 ②: README의 threadPolicy 설명에 pCoreMode·adaptive·released(의도한 변경, 해시는 README만)
-            ("README.txt", "b54c6d5bd1db6ddc58fa31df639ac717b3e0b0767cf10e3b859db938d5cfd0fc"),
-            ("meta.json", "8ca5f2597b978ae5133a12ba0f4ebe2bb1dbb0401e669c0621b65b87c6d325c5"),
+            // 음원 정렬 진단(format 4): README에 backing 설명, meta.format 3 → 4(의도한 변경 — 곡이 없는 입력이라 engine.json·
+            // timeline.jsonl 해시는 그대로)
+            ("README.txt", "1e7a49013dbbdd6418fdbf1353d3df7fb873894c908038fed07c50d39e80193f"),
+            ("meta.json", "ffcc340549f6739163e98d550d0843a5a77524ed54b420302db23a41a96a7bf5"),
             // P2-17e: engine.json의 config에 resampleQuality(null), stats에 resampler(null)가 생김(의도한 변경)
             // P1-21 2단계: engine.json의 config에 threadPolicy(null)가 생김(의도한 변경)
             // P1-11: engine.json stats와 timeline.jsonl 샘플에 deviceReset(false)이 생김(의도한 변경 — 드라이버 리셋 요청)
@@ -578,7 +592,7 @@ mod tests {
         let mut stats = EngineStats::stopped();
         stats.running = true;
         let cfg = EngineConfig { buffer_size: 256, ..EngineConfig::default() };
-        let cur = EngineSnapshot { stats, config: cfg, network: false, session: 8, conn_events: vec![], nat: None, self_peer: None };
+        let cur = EngineSnapshot { stats, config: cfg, network: false, session: 8, conn_events: vec![], nat: None, self_peer: None, backing_diag: None };
         let app = AppInfo { name: "Band".into(), version: "0.1.0".into() };
         let bytes = build(Some(cur), Err("열거 실패".into()), &d, app, None, 5_000).unwrap();
         std::fs::remove_dir_all(&dir).ok();
@@ -596,7 +610,7 @@ mod tests {
     }
 
     /// 엔진이 막 사라지고 정지 표시 전(최대 1초)에 내보내면 마지막 샘플이 실행 중 샘플이다. 그래도 `lastStats.corePlacement`는
-    /// 구간 값이 아니라 세션 시작부터 누적이다(#203 리뷰 L2). 정지 표시가 마지막이어도 직전 세션 누적이 들어간다. meta.format 3.
+    /// 구간 값이 아니라 세션 시작부터 누적이다(#203 리뷰 L2). 정지 표시가 마지막이어도 직전 세션 누적이 들어간다. meta.format 4.
     #[test]
     fn last_stats_core_placement_is_cumulative_after_engine_gone() {
         use crate::engine::report::EngineStats;
@@ -605,7 +619,7 @@ mod tests {
             let mut stats = EngineStats::stopped();
             stats.running = true;
             stats.core_placement = Some(CorePlacementStats { worker: ThreadPlacement::from_counts(w[0], w[1], w[2]), net_recv: Some(ThreadPlacement::from_counts(w[0], 0, 0)) });
-            EngineSnapshot { stats, config: EngineConfig::default(), network: true, session: 4, conn_events: vec![], nat: None, self_peer: None }
+            EngineSnapshot { stats, config: EngineConfig::default(), network: true, session: 4, conn_events: vec![], nat: None, self_peer: None, backing_diag: None }
         };
         let d = Diagnostics::new(10);
         d.record(1_000, Some(at([100, 0, 0])));
@@ -622,7 +636,7 @@ mod tests {
         // 정지 표시 전: 마지막 줄은 구간 값 [50, 30, 20]이지만 lastStats는 누적
         let (cp, format) = last(&d);
         assert_eq!(cp, serde_json::json!({"worker": [150, 30, 20], "netRecv": [150, 0, 0]}));
-        assert_eq!(format, 3);
+        assert_eq!(format, 4);
         // 정지 표시 뒤
         d.record(3_000, None);
         assert_eq!(last(&d).0, serde_json::json!({"worker": [150, 30, 20], "netRecv": [150, 0, 0]}));
@@ -640,7 +654,7 @@ mod tests {
         old.remote_frame_ms = None;
         old.remote_input_buffer_ms = None;
         stats.peers.push(old);
-        d.record(1_000, Some(EngineSnapshot { stats, config: EngineConfig::default(), network: true, session: 1, conn_events: vec![], nat: None, self_peer: None }));
+        d.record(1_000, Some(EngineSnapshot { stats, config: EngineConfig::default(), network: true, session: 1, conn_events: vec![], nat: None, self_peer: None, backing_diag: None }));
         let app = AppInfo { name: "Band".into(), version: "0.1.0".into() };
         let bytes = build(None, Ok(Vec::new()), &d, app, None, 2_000).unwrap();
         let mut z = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();

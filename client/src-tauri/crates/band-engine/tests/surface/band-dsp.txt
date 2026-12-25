@@ -92,11 +92,16 @@ backing/varispeed.rs	method	set_ratio
 backing/varispeed.rs	method	step_raw
 backing/varispeed.rs	struct	TrackPos
 backing/varispeed.rs	struct	Varispeed
+clock.rs	field	backoff
+clock.rs	field	clean
 clock.rs	field	drift_ppm
+clock.rs	field	early
 clock.rs	field	extrapolation_us
 clock.rs	field	offset_us
 clock.rs	field	restarts
+clock.rs	field	rough
 clock.rs	field	rtt_us
+clock.rs	field	rules
 clock.rs	field	samples
 clock.rs	method	estimate
 clock.rs	method	new
@@ -105,6 +110,7 @@ clock.rs	method	on_sample
 clock.rs	method	unsupported
 clock.rs	struct	ClockEstimate
 clock.rs	struct	ClockSync
+clock.rs	struct	RuleCounts
 codec.rs	enum	Encoder
 codec.rs	fn	opus_decoders_created
 codec.rs	method	encode

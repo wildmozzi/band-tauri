@@ -436,6 +436,7 @@ impl Run {
             self.ctl.speed_limited.fetch_add(1, Ordering::Relaxed);
         }
         self.ctl.err_frames.store(s.err_frames as f32);
+        self.ctl.note_err(s.err_frames);
         self.ctl.speed_ppm.store(((s.ratio / self.vs.nominal_ratio() - 1.0) * 1e6) as f32);
         true
     }
@@ -603,7 +604,7 @@ mod tests {
 
         fn publish(&mut self) {
             self.sync.refresh();
-            self.sync.publish(&MapReport { tag: self.sync.reference().0, map: self.map, limited: false, ref_unsupported: false, settled: true });
+            self.sync.publish(&MapReport { tag: self.sync.reference().0, map: self.map, limited: false, ref_unsupported: false, settled: true, rules: None });
         }
 
         /// 사상이 `ms`만큼 움직였다(시계 뜀): 같은 장치 프레임이 그만큼 늦은 기준 시각 = 그만큼 뒤의 트랙 위치.

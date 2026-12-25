@@ -10,7 +10,9 @@ use serde::Serialize;
 use super::mask::{mask_addr, pseudonymize};
 use band_dsp::config::CodecKind;
 use band_dsp::relay_codec::CodecReason;
+use crate::engine::backing::types::{BackingDiag, BackingState, BackingStats, SERVO_ERR_BIN_MS, SERVO_ERR_BINS};
 use crate::engine::report::EngineStats;
+use band_dsp::clock::RuleCounts;
 use crate::net::connlog::{ConnEvent, ConnOutcome, ConnPhase};
 use band_dsp::types::{PathKind, PeerStateKind, RelayStateKind};
 
@@ -167,6 +169,137 @@ impl ConnSample {
     }
 }
 
+/// 음원 정렬 진단(진단 형식 4, P2-38): 곡이 적재돼 있으면 줄마다 하나. 누적 값(`resyncs` 등)은 `EngineStats.backing`과 같은 값이고
+/// (곡을 적재한 뒤 누적 — 엔진을 다시 시작해도 이어 센다), `err`·`errHist`·`clock`은 **이 줄의 구간 값**(직전 줄 뒤로 센 수 — 곡이
+/// 바뀌었거나 기준 피어·엔진 세션이 바뀌었으면 처음부터)이다.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BackingSample {
+    /// `pseudonymize(trackId)` — 값이 바뀐 곳이 곡 교체(누적 값이 0부터)다.
+    pub(crate) track: String,
+    pub(crate) state: BackingState,
+    /// 기준 피어의 가명(`peers[].peer`와 같은 값). null = 내 시계가 기준(내가 재생을 눌렀다) 또는 정지 계획.
+    pub(crate) ref_peer: Option<String>,
+    pub(crate) synced: bool,
+    pub(crate) resyncs: u64,
+    pub(crate) underrun_frames: u64,
+    pub(crate) late_frames: u64,
+    pub(crate) speed_limited: u64,
+    /// 이 구간에 만든 블록들의 서보 |오차| 요약. 블록이 없으면(재생 중이 아니다) 키가 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) err: Option<ErrWindow>,
+    /// 같은 구간의 히스토그램(0이 아닌 칸만 `[칸, 블록 수]`, 칸 폭 `SERVO_ERR_BIN_MS` — 결과표가 세션 전체 분위수를 낸다).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) err_hist: Vec<[u32; 2]>,
+    /// 기준 피어 시계 추정이 이 구간의 표본마다 쓸 수 있던 뜀 규칙의 수. 내 시계가 기준이면 키가 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) clock: Option<RuleWindow>,
+}
+
+/// 서보 |오차|(ms) 요약 — 값은 칸의 위 끝(0.05 ms 단위, 20 ms 이상 칸은 20)이다. `over2` = 2 ms 이상인 블록 수.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ErrWindow {
+    pub(crate) blocks: u64,
+    pub(crate) p50_ms: f32,
+    pub(crate) p95_ms: f32,
+    pub(crate) max_ms: f32,
+    pub(crate) over2: u64,
+}
+
+impl ErrWindow {
+    /// 칸별 블록 수에서. 블록이 없으면 None.
+    pub(crate) fn of(hist: &[u32]) -> Option<Self> {
+        let blocks: u64 = hist.iter().map(|&n| n as u64).sum();
+        if blocks == 0 {
+            return None;
+        }
+        let edge = |i: usize| ((i + 1).min(SERVO_ERR_BINS - 1) as f64 * SERVO_ERR_BIN_MS) as f32;
+        let quantile = |q: f64| {
+            let want = ((blocks as f64 * q).ceil() as u64).max(1);
+            let mut acc = 0;
+            hist.iter().position(|&n| {
+                acc += n as u64;
+                acc >= want
+            })
+        };
+        let over_from = (2.0 / SERVO_ERR_BIN_MS).round() as usize;
+        Some(Self {
+            blocks,
+            p50_ms: edge(quantile(0.5).unwrap_or(0)),
+            p95_ms: edge(quantile(0.95).unwrap_or(0)),
+            max_ms: edge(hist.iter().rposition(|&n| n > 0).unwrap_or(0)),
+            over2: hist.iter().skip(over_from).map(|&n| n as u64).sum(),
+        })
+    }
+}
+
+/// `band_dsp::clock::RuleCounts`의 구간 값(직렬화용).
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RuleWindow {
+    pub(crate) early: u32,
+    pub(crate) clean: u32,
+    pub(crate) backoff: u32,
+    pub(crate) rough: u32,
+}
+
+/// 기록기가 줄 사이에 기억하는 직전 누적(`BackingSample::record`).
+#[derive(Debug, Default)]
+pub(crate) struct BackingSeen {
+    /// (곡 id, 히스토그램 누적)
+    hist: Option<(String, Vec<u32>)>,
+    /// (엔진 세션, 기준 피어 id, 규칙 누적)
+    rules: Option<(u64, String, RuleCounts)>,
+}
+
+impl BackingSample {
+    /// 통계와 진단 누적에서 한 줄을 만든다. `seen`이 있으면 구간 값(직전 누적과의 차)으로, 없으면 곡을 적재한 뒤 누적으로(`lastStats`).
+    pub(crate) fn record(st: &BackingStats, d: Option<&BackingDiag>, session: u64, seen: Option<&mut BackingSeen>) -> Self {
+        let d = d.filter(|d| d.track_id == st.track_id);
+        let (hist, rules) = match (d, seen) {
+            (Some(d), Some(seen)) => {
+                let hist = match &seen.hist {
+                    Some((t, prev)) if *t == d.track_id && prev.len() == d.err_hist.len() && prev.iter().zip(&d.err_hist).all(|(a, b)| a <= b) => {
+                        d.err_hist.iter().zip(prev).map(|(b, a)| b - a).collect()
+                    }
+                    _ => d.err_hist.clone(),
+                };
+                seen.hist = Some((d.track_id.clone(), d.err_hist.clone()));
+                let rules = match (d.clock_rules, st.ref_peer_id.as_deref()) {
+                    (Some(cur), Some(peer)) => {
+                        let fresh = match &seen.rules {
+                            Some((s, p, prev)) if *s == session && p == peer && prev.early <= cur.early && prev.clean <= cur.clean && prev.backoff <= cur.backoff && prev.rough <= cur.rough => {
+                                RuleCounts { early: cur.early - prev.early, clean: cur.clean - prev.clean, backoff: cur.backoff - prev.backoff, rough: cur.rough - prev.rough }
+                            }
+                            _ => cur,
+                        };
+                        seen.rules = Some((session, peer.to_string(), cur));
+                        Some(fresh)
+                    }
+                    _ => None,
+                };
+                (hist, rules)
+            }
+            (Some(d), None) => (d.err_hist.clone(), d.clock_rules.filter(|_| st.ref_peer_id.is_some())),
+            (None, _) => (Vec::new(), None),
+        };
+        Self {
+            track: pseudonymize(&st.track_id),
+            state: st.state,
+            ref_peer: st.ref_peer_id.as_deref().map(pseudonymize),
+            synced: st.synced,
+            resyncs: st.resyncs,
+            underrun_frames: st.underrun_frames,
+            late_frames: st.late_frames,
+            speed_limited: st.speed_limited,
+            err: ErrWindow::of(&hist),
+            err_hist: hist.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| [i as u32, *n]).collect(),
+            clock: rules.map(|r| RuleWindow { early: r.early, clean: r.clean, backoff: r.backoff, rough: r.rough }),
+        }
+    }
+}
+
 /// 1초 샘플 하나(JSONL 한 줄).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -224,6 +357,9 @@ pub struct Sample {
     /// 아니다 — 같은 가명이 상대의 zip에 이미 피어 id로 들어간다. NAT처럼 같은 세션에서 **값이 바뀐 줄에만** 넣는다.
     #[serde(rename = "selfPeer", skip_serializing_if = "Option::is_none")]
     pub(crate) self_peer: Option<String>,
+    /// 음원 정렬 진단(진단 형식 4, `BackingSample`). 곡이 적재돼 있을 때만.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) backing: Option<BackingSample>,
     /// 직전 샘플 뒤로 생긴 연결 이벤트(P1-18). 없으면 줄에 넣지 않는다(기존 줄 형식 그대로).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) conn: Vec<ConnSample>,
@@ -301,6 +437,7 @@ impl Sample {
             send_queue_p99_ms: s.send_queue.filter(|q| q.packets > 0).map(|q| (q.p99_ms * 100.0).round() / 100.0),
             nat: None,
             self_peer: None,
+            backing: None,
             conn: Vec::new(),
         }
     }
@@ -544,6 +681,59 @@ pub(super) mod tests {
         st.peers[0].remote_input_buffer_ms = None;
         let line = serde_json::to_string(&Sample::from_stats(1_000, true, 1, &st)).unwrap();
         assert!(line.contains("\"remoteFrameMs\":null") && line.contains("\"remoteInputBufferMs\":null"), "{line}");
+    }
+
+    /// 형식 4 `backing`: 누적 값은 통계 그대로, 서보 오차·뜀 규칙은 직전 줄과의 차(곡·기준 피어·세션이 바뀌면 처음부터). 칸의 위 끝으로 낸다.
+    #[test]
+    fn backing_line_is_cumulative_counts_and_window_errors() {
+        let st = |track: &str, peer: Option<&str>, resyncs| BackingStats {
+            track_id: track.into(),
+            state: BackingState::Playing,
+            playing: true,
+            pos_frames: 0,
+            start_us: Some(1e6),
+            ref_peer_id: peer.map(str::to_owned),
+            play_pos_frames: 0,
+            duration_frames: 48_000,
+            synced: true,
+            ref_clock_unsupported: false,
+            sync_error_ms: Some(0.1),
+            speed_ppm: Some(0.0),
+            speed_limited: 4,
+            resyncs,
+            underrun_frames: 256,
+            late_frames: 0,
+            memory_bytes: 1,
+        };
+        let diag = |track: &str, bins: &[(usize, u32)], clean: u32| {
+            let mut err_hist = vec![0; SERVO_ERR_BINS];
+            for &(i, n) in bins {
+                err_hist[i] = n;
+            }
+            BackingDiag { track_id: track.into(), err_hist, clock_rules: Some(RuleCounts { clean, ..Default::default() }) }
+        };
+        let mut seen = BackingSeen::default();
+        const PEER: &str = "8a1f0c2e-1111-2222-3333-444455556666";
+        let peer = Some(PEER);
+        let a = BackingSample::record(&st("t1", peer, 0), Some(&diag("t1", &[(2, 90), (39, 10)], 50)), 1, Some(&mut seen));
+        assert_eq!(a.err, Some(ErrWindow { blocks: 100, p50_ms: 0.15, p95_ms: 2.0, max_ms: 2.0, over2: 0 }));
+        assert_eq!((a.err_hist.clone(), a.clock.unwrap().clean), (vec![[2, 90], [39, 10]], 50));
+        assert_eq!(a.ref_peer.as_deref(), Some(pseudonymize(PEER).as_str()));
+        // 다음 줄: 차만. 2.00 ms 칸(40)은 2 ms 이상
+        let b = BackingSample::record(&st("t1", peer, 1), Some(&diag("t1", &[(2, 95), (39, 10), (40, 1), (400, 1)], 58)), 1, Some(&mut seen));
+        assert_eq!(b.err, Some(ErrWindow { blocks: 7, p50_ms: 0.15, p95_ms: 20.0, max_ms: 20.0, over2: 2 }));
+        assert_eq!((b.err_hist.clone(), b.clock.unwrap().clean, b.resyncs, b.underrun_frames), (vec![[2, 5], [40, 1], [400, 1]], 8, 1, 256));
+        // 블록이 없는 줄은 err 키가 없다
+        let c = BackingSample::record(&st("t1", peer, 1), Some(&diag("t1", &[(2, 95), (39, 10), (40, 1), (400, 1)], 58)), 1, Some(&mut seen));
+        let line = serde_json::to_string(&c).unwrap();
+        assert!(c.err.is_none() && !line.contains("\"err\"") && !line.contains("errHist") && line.contains("\"clock\":{\"early\":0,\"clean\":0"), "{line}");
+        // 새 곡(누적이 0부터), 엔진 재시작(새 세션 — 피어 객체가 새것)은 그 누적부터
+        let d = BackingSample::record(&st("t2", peer, 0), Some(&diag("t2", &[(1, 3)], 4)), 2, Some(&mut seen));
+        assert_eq!((d.err.unwrap().blocks, d.clock.unwrap().clean), (3, 4));
+        // 내 시계가 기준이면 clock 키가 없고, 누적(lastStats)은 곡을 적재한 뒤 전부
+        let e = BackingSample::record(&st("t2", None, 0), Some(&diag("t2", &[(1, 3)], 4)), 2, None);
+        assert!(e.clock.is_none() && e.ref_peer.is_none() && e.err.unwrap().blocks == 3);
+        assert!(!serde_json::to_string(&e).unwrap().contains("clock"));
     }
 
     #[test]

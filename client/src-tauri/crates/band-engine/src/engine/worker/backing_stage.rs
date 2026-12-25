@@ -82,7 +82,7 @@ impl BackingStage {
         let Some(dev) = self.timeline.map() else { return };
         let (tag, ref_peer) = self.rt.reference();
         let site = &stats.lock_sites.peer_clock;
-        let (mut ref_unsupported, mut settled) = (false, true);
+        let (mut ref_unsupported, mut settled, mut rules) = (false, true, None);
         let reference = match ref_peer {
             None => Some(RefClock::OWN),
             Some(id) => {
@@ -92,6 +92,7 @@ impl BackingStage {
                 let est = peer.and_then(|p| p.clock_estimate(at as u64, !self.rt.ended(), lock_wait, site));
                 ref_unsupported = est.is_none() && peer.is_some_and(|p| p.clock_unsupported(lock_wait, site));
                 settled = est.is_some_and(|e| e.samples >= MIN_REF_SAMPLES);
+                rules = est.map(|e| e.rules);
                 self.note_restart(tag, est.as_ref(), at);
                 est.map(|e| RefClock { offset_us: e.offset_us, drift_ppm: e.drift_ppm, at_us: at.floor(), restarts: self.ref_restarts, jump_us: self.ref_jump_us })
             }
@@ -99,7 +100,7 @@ impl BackingStage {
         // 기준 시계 추정도 ±1000ppm에서 잘린다(`clock.rs`의 `MAX_DRIFT_PPM`)
         let limited = dev.slope_limited || reference.is_some_and(|r| r.drift_ppm.abs() >= MAX_SLOPE_PPM);
         let map = EarMap::compose(&dev, t.out_burst as u32, hidden_us, reference);
-        self.rt.publish(&MapReport { tag, map, limited, ref_unsupported, settled });
+        self.rt.publish(&MapReport { tag, map, limited, ref_unsupported, settled, rules });
         self.published_us = wall_us;
         self.pending = false;
     }
@@ -229,7 +230,7 @@ mod tests {
     fn a_clock_restart_is_reported_as_a_map_jump() {
         let (rt, _cell) = BackingSyncRt::new(std::sync::Arc::new(RefPlan::default()));
         let mut st = BackingStage::new(rt, 48_000);
-        let est = |offset_us: f64, drift_ppm: f64, restarts: u32| ClockEstimate { offset_us, rtt_us: 16_000.0, drift_ppm, extrapolation_us: 0.0, samples: 100, restarts };
+        let est = |offset_us: f64, drift_ppm: f64, restarts: u32| ClockEstimate { offset_us, rtt_us: 16_000.0, drift_ppm, extrapolation_us: 0.0, samples: 100, restarts, rules: Default::default() };
         let seen = |st: &BackingStage| (st.ref_restarts, st.ref_jump_us);
         st.note_restart(1, Some(&est(5e6, 200.0, 0)), 10e6);
         st.note_restart(1, Some(&est(5e6 + 300.0, 200.0, 0)), 10.005e6);

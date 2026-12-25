@@ -26,6 +26,13 @@ use band_dsp::mixer::MixControls;
 use band_engine::testing::engine::backing::types::{BackingAction, BackingControl, BackingState, BackingStats, BackingTransport};
 use band_engine::testing::engine::rt::{output_path, OutputRt};
 use band_engine::testing::engine::worker::BackingSyncProbe;
+use band_engine::testing::diag::Diagnostics;
+use band_engine::testing::diag::timeline::stats_with_peer;
+use band_engine::testing::engine::report::EngineSnapshot;
+use band_engine::testing::engine::backing::types::BackingDiag;
+
+/// 진단 기록의 시각 원점(유닉스 ms) — 가상 시간 0.
+const DIAG_T0: u64 = 1_794_388_000_000;
 
 /// 수락 기준(GOAL·설계 5절): 기기 사이 ≤ 2 ms.
 const ALIGN_MS: f64 = 2.0;
@@ -174,6 +181,12 @@ struct SimPeer {
     speed: (f64, f64),
     /// 앞서 채우는 양이 바뀐 때(참 시각 µs, ms).
     lead: Vec<(f64, u32)>,
+    /// 진단 기록(앱의 1초 기록기와 같은 `Diagnostics::record`, 참 시각 1초마다) — 진단 zip → 결과표 시험. 다시 들어오면 세션이 오른다.
+    diag: Diagnostics,
+    session: u64,
+    next_diag: f64,
+    /// 마지막으로 기록한 음원 진단 누적.
+    last_diag: Option<BackingDiag>,
 }
 
 impl SimPeer {
@@ -202,6 +215,10 @@ impl SimPeer {
             servo: Vec::new(),
             speed: (0.0, 0.0),
             lead: Vec::new(),
+            diag: Diagnostics::new(3600),
+            session: 1,
+            next_diag: spec.start_us + 1e6,
+            last_diag: None,
         }
     }
 
@@ -213,6 +230,8 @@ impl SimPeer {
         new.jumped_us = self.jumped_us;
         (new.heard, new.silent, new.servo) = (std::mem::take(&mut self.heard), std::mem::take(&mut self.silent), std::mem::take(&mut self.servo));
         (new.speed, new.lead) = (self.speed, std::mem::take(&mut self.lead));
+        new.diag = std::mem::take(&mut self.diag);
+        (new.session, new.next_diag) = (self.session + 1, self.next_diag);
         *self = new;
     }
 
@@ -230,6 +249,25 @@ impl SimPeer {
 
     fn stats(&self) -> BackingStats {
         self.probe.backing().stats().unwrap()
+    }
+
+    /// 앱의 진단 기록기가 1초마다 하는 것: 엔진 스냅샷(피어·릴레이 없음, 음원 통계·진단 누적)을 타임라인에 넣는다.
+    fn record(&mut self, tau: f64) {
+        let mut stats = stats_with_peer();
+        (stats.peers, stats.relay, stats.xruns) = (Vec::new(), None, 0);
+        stats.backing = self.probe.backing().stats();
+        self.last_diag = self.probe.backing().diag();
+        let snap = EngineSnapshot {
+            stats,
+            config: Default::default(),
+            network: true,
+            session: self.session,
+            conn_events: Vec::new(),
+            nat: None,
+            self_peer: None,
+            backing_diag: self.last_diag.clone(),
+        };
+        self.diag.record(DIAG_T0 + (tau / 1e3) as u64, Some(snap));
     }
 
     fn callback(&mut self, tau: f64) {
@@ -285,6 +323,10 @@ impl SimPeer {
                 self.servo.push((tau, e as f64));
                 self.speed = (self.speed.0.min(v as f64), self.speed.1.max(v as f64));
             }
+            if tau >= self.next_diag {
+                self.record(tau);
+                self.next_diag += 1e6;
+            }
             let lead = self.probe.backing().lead_ms();
             if self.lead.last().is_none_or(|l| l.1 != lead) {
                 self.lead.push((tau, lead));
@@ -325,6 +367,8 @@ struct Outcome {
     heard: [Vec<(f64, f64)>; 2],
     speed: [(f64, f64); 2],
     lead: [Vec<(f64, u32)>; 2],
+    /// 1초 진단 기록과 마지막으로 기록한 음원 진단 누적.
+    diag: [(Diagnostics, Option<BackingDiag>); 2],
 }
 
 impl Outcome {
@@ -538,6 +582,7 @@ fn run(sc: &Scenario) -> Outcome {
         heard: [a.heard, b.heard],
         speed: [a.speed, b.speed],
         lead: [a.lead, b.lead],
+        diag: [(a.diag, a.last_diag), (b.diag, b.last_diag)],
     }
 }
 
@@ -1046,4 +1091,96 @@ fn early_jump_scan() {
             println!("뜀 who {who} @{at} | 2ms 안까지 평균 {:.2} 최대 {:.2} | 1ms 안까지 평균 {:.2} 최대 {:.2} | 오차 최대 {:.2}", b.mean, b.max, h.mean, h.max, m.max);
         }
     }
+}
+
+/// 진단 zip(형식 4) → 결과표(`band-diag-report`): 앱의 1초 기록기(`Diagnostics::record`)와 실제 내보내기(`diag::export::build`)로 만든
+/// zip을 결과표 도구에 넣으면, 음원 칸의 숫자가 이 시뮬레이션이 엔진에서 직접 읽은 값과 같다 — 다시 맞춤·언더런은 `BackingStats`,
+/// 서보 오차 분포는 엔진의 누적 히스토그램(`Backing::diag`), 뜀 규칙은 기준 시계 추정의 누적. 서보 오차는 음원 스레드가 깰 때마다 읽은
+/// 마지막 블록 값(`sync_error_ms`)과도 맞는다(그 값들은 히스토그램의 일부다). HUMAN-CHECKS C가 "zip만 보내면 된다"고 말하는 근거.
+/// 따르는 쪽 장치가 40초에 10 ms 멈춰 한 번 다시 맞춘다. 길이는 `BAND_DIAG_SECS`(기본 75초 — 10분 판정은 `--release`로 660).
+#[test]
+fn diag_zip_reports_what_the_simulation_measured() {
+    let secs = env("BAND_DIAG_SECS", 75.0);
+    let mut sc = scenario(peer(48_000, 128, 0.0, 100.0), peer(44_100, 441, 200.0, -100.0), secs);
+    sc.seed = 7;
+    sc.events.push(Event::Gap { who: 1, at: 40e6, len_us: 10_000.0 });
+    let o = run(&sc);
+    let dir = std::env::temp_dir().join(format!("band-backing-diag-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = || band_engine::testing::diag::export::AppInfo { name: "Band".into(), version: "sim".into() };
+    let paths: Vec<String> = o
+        .diag
+        .iter()
+        .zip(["ref", "follower"])
+        .map(|((d, _), name)| {
+            let zip = band_engine::testing::diag::export::build(None, Ok(Vec::new()), d, app(), None, DIAG_T0 + (secs * 1e3) as u64 + 1_000).unwrap();
+            let p = dir.join(format!("{name}.zip"));
+            std::fs::write(&p, zip).unwrap();
+            p.to_string_lossy().into_owned()
+        })
+        .collect();
+    let json: serde_json::Value = serde_json::from_str(&band_diag_report::run(&paths, true).unwrap()).unwrap();
+    println!("{}", band_diag_report::run(&paths, false).unwrap());
+    let all = summarize(o.errs.iter().map(|e| e.1));
+    println!("시뮬레이션이 잰 실제 정렬 오차(따르는 쪽 − 기준, 귀 도착): |평균| {:.3} p95 {:.3} 최대 {:.3} ms", all.mean_abs, all.p95, all.max);
+    // 칸의 위 끝(결과표와 같은 식)
+    let edge = |i: usize| (i + 1).min(400) as f64 * 5.0 / 100.0;
+    for who in 0..2 {
+        let f = &json["files"][who];
+        assert_eq!(f["format"], 4);
+        let sessions = f["sessions"].as_array().unwrap();
+        assert_eq!(sessions.len(), 1, "다시 들어오지 않았다");
+        let b = &sessions[0]["backing"];
+        let st = &o.stats[who];
+        let (_, diag) = &o.diag[who];
+        let hist = &diag.as_ref().unwrap().err_hist;
+        // 누적 카운터: 엔진 통계 그대로(마지막 기록 뒤로는 1초 안이라 다시 맞춤·언더런이 없다 — 40초 공백 하나뿐)
+        assert_eq!(b["resyncs"].as_u64(), Some(st.resyncs), "{who}: {b}");
+        assert_eq!((b["underrunFrames"].as_u64(), b["lateFrames"].as_u64()), (Some(st.underrun_frames), Some(st.late_frames)), "{who}");
+        assert_eq!(b["speedLimited"].as_u64(), Some(st.speed_limited), "{who}");
+        // 서보 오차: 줄마다의 구간 히스토그램을 더한 것 = 엔진 누적
+        let blocks: u64 = hist.iter().map(|&n| n as u64).sum();
+        assert!(blocks > (secs as u64 - 5) * 150, "{who}: 블록 {blocks}");
+        assert_eq!(b["blocks"].as_u64(), Some(blocks), "{who}");
+        let q = |p: f64| {
+            let want = (blocks as f64 * p).ceil() as u64;
+            let mut acc = 0;
+            edge(hist.iter().position(|&n| {
+                acc += n as u64;
+                acc >= want
+            }).unwrap())
+        };
+        let max = edge(hist.iter().rposition(|&n| n > 0).unwrap());
+        assert_eq!((b["errP50Ms"].as_f64(), b["errP95Ms"].as_f64(), b["errMaxMs"].as_f64()), (Some(q(0.5)), Some(q(0.95)), Some(max)), "{who}");
+        // 스레드가 읽은 마지막 블록 값들(히스토그램의 부분집합)과도 맞는다
+        let sampled = summarize(o.servo[who].iter().map(|e| e.1));
+        assert!(max + 1e-9 >= sampled.max && (q(0.95) - sampled.p95).abs() <= 0.1, "{who}: 결과표 p95 {} 최대 {max} / 읽은 값 p95 {:.3} 최대 {:.3}", q(0.95), sampled.p95, sampled.max);
+        let over2 = hist.iter().skip(40).map(|&n| n as u64).sum::<u64>();
+        assert_eq!(b["over2Blocks"].as_u64(), Some(over2), "{who}");
+        // 기준: 기준 쪽은 내 시계, 따르는 쪽은 "ref"의 가명. 뜀 규칙은 따르는 쪽에만 있고 기준 시계 추정의 누적과 같다
+        let refs = b["refs"].as_array().unwrap();
+        assert_eq!(refs.len(), 1, "{who}: {refs:?}");
+        let rules = diag.as_ref().unwrap().clock_rules;
+        if who == 0 {
+            assert_eq!(refs[0][0], "나");
+            assert!(b["clock"].is_null() && rules.is_none());
+        } else {
+            assert!(refs[0][0].as_str().unwrap().starts_with("id-"), "{refs:?}");
+            let r = rules.unwrap();
+            let c = &b["clock"];
+            let got = ["early", "clean", "backoff", "rough"].map(|k| c[k].as_u64().unwrap());
+            assert_eq!(got, [r.early, r.clean, r.backoff, r.rough].map(u64::from), "{c}");
+            assert!(r.clean > r.early && r.rough == 0, "큐잉 평균 1 ms 회선은 고른 회선이다: {r:?}");
+        }
+        assert!(st.resyncs >= who as u64, "{who}: 40초 공백으로 다시 맞춘다");
+        // 판정: 2 ms 이상 블록이 있으면 미달, 10분이 안 됐거나 다시 맞췄으면 판정 불가 — 다시 맞춘 순간의 어긋남(여기서는 10 ms 공백)은
+        // 서보 오차에 없다(위 "실제 정렬 오차" 최대와 견줘 보라). 길게 돌리면 기준 쪽(다시 맞춤 0)은 충족이다
+        let row = sessions[0]["goal"].as_array().unwrap().iter().find(|r| r["id"] == "음원").expect("음원 판정 줄").clone();
+        let want = if over2 > 0 { "notMet" } else if secs < 600.0 || st.resyncs > 0 { "unknown" } else { "met" };
+        assert_eq!(row["verdict"], want, "{who}: {row}");
+    }
+    for p in &paths {
+        std::fs::remove_file(p).unwrap();
+    }
+    let _ = std::fs::remove_dir(&dir);
 }

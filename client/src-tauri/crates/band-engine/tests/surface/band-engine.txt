@@ -36,6 +36,7 @@ engine/backing/mod.rs	method	convert_open
 engine/backing/mod.rs	method	convert_push
 engine/backing/mod.rs	method	convert_start
 engine/backing/mod.rs	method	convert_status
+engine/backing/mod.rs	method	diag
 engine/backing/mod.rs	method	lead_ms
 engine/backing/mod.rs	method	load_stem
 engine/backing/mod.rs	method	plan_transport
@@ -59,14 +60,18 @@ engine/backing/rt.rs	struct	BackingProd
 engine/backing/rt.rs	struct	BackingRt
 engine/backing/types.rs	const	MAX_CONVERT_CHUNK_BYTES
 engine/backing/types.rs	const	MAX_STEM_BYTES
+engine/backing/types.rs	const	SERVO_ERR_BINS
+engine/backing/types.rs	const	SERVO_ERR_BIN_MS
 engine/backing/types.rs	enum	BackingAction
 engine/backing/types.rs	enum	BackingConvertState
 engine/backing/types.rs	enum	BackingState
 engine/backing/types.rs	field	bytes
 engine/backing/types.rs	field	channels
+engine/backing/types.rs	field	clock_rules
 engine/backing/types.rs	field	codec
 engine/backing/types.rs	field	container
 engine/backing/types.rs	field	duration_frames
+engine/backing/types.rs	field	err_hist
 engine/backing/types.rs	field	frames
 engine/backing/types.rs	field	late_frames
 engine/backing/types.rs	field	memory_bytes
@@ -92,6 +97,7 @@ engine/backing/types.rs	field	warning
 engine/backing/types.rs	struct	BackingControl
 engine/backing/types.rs	struct	BackingConvertProbe
 engine/backing/types.rs	struct	BackingConvertStatus
+engine/backing/types.rs	struct	BackingDiag
 engine/backing/types.rs	struct	BackingInfo
 engine/backing/types.rs	struct	BackingPlan
 engine/backing/types.rs	struct	BackingStats
@@ -368,6 +374,7 @@ engine/record/writer.rs	struct	Recorder
 engine/record/writer.rs	struct	StopJob
 engine/report.rs	field	backend
 engine/report.rs	field	backing
+engine/report.rs	field	backing_diag
 engine/report.rs	field	body
 engine/report.rs	field	buffer_ms
 engine/report.rs	field	conceal_pct
