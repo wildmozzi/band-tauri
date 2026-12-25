@@ -137,14 +137,23 @@ fn worker_feeds_personal_gains_to_mix_track_and_pa_gains_to_tap() {
     assert!(me.len() > 40_000 && me.len() == peer.len() && me.len() == mix.len());
     let rms = |v: &[[f32; 2]], ch: usize| (v.iter().map(|f| f[ch] * f[ch]).sum::<f32>() / v.len() as f32).sqrt();
     assert!(rms(&me, 0) > 0.3 && rms(&peer, 0) > 0.3, "두 소스 모두 소리가 있어야 한다: {} {}", rms(&me, 0), rms(&peer, 0));
-    let mut worst = 0f32;
+    // 공회전 검사: 팬을 거꾸로(L·R 게인을 바꿔) 넣은 가설은 크게 어긋나야 한다. 예전에는 믹스의 L·R rms 차이를 봤는데,
+    // 두 엔진이 같은 440Hz 사인이라 피어가 도착하는 지연(위상)에 따라 rms(내 입력 + 피어 × g)가 L·R에서 우연히 같아졌다
+    // (위상 약 117°에서 차이 0 — 30번에 2번꼴 실패). 샘플별 비교는 위상과 무관하다
+    let (mut worst, mut swapped) = (0f32, 0f32);
     for ((m, p), x) in me.iter().zip(&peer).zip(&mix) {
         let want = [band_dsp::mixer::soft_clip(m[0] + p[0] * gl), band_dsp::mixer::soft_clip(m[1] + p[1] * gr)];
+        let wrong = [band_dsp::mixer::soft_clip(m[0] + p[0] * gr), band_dsp::mixer::soft_clip(m[1] + p[1] * gl)];
         worst = worst.max((x[0] - want[0]).abs()).max((x[1] - want[1]).abs());
+        swapped = swapped.max((x[0] - wrong[0]).abs()).max((x[1] - wrong[1]).abs());
     }
-    println!("워커 배선: 믹스 트랙 − (내 입력 + 피어 × 개인 게인) 최대 차이 {worst:.2e}, 믹스 rms L {:.4} R {:.4}", rms(&mix, 0), rms(&mix, 1));
+    println!(
+        "워커 배선: 믹스 트랙 − (내 입력 + 피어 × 개인 게인) 최대 차이 {worst:.2e}, 팬을 뒤집은 가설과의 차이 {swapped:.3}, 믹스 rms L {:.4} R {:.4}",
+        rms(&mix, 0),
+        rms(&mix, 1)
+    );
     assert!(worst < 1e-5, "믹스 트랙이 개인 믹스가 아니다: 최대 차이 {worst}");
-    assert!((rms(&mix, 1) - rms(&mix, 0)).abs() > 0.01, "개인 팬이 믹스 트랙에 실려야 한다(시험이 공회전)");
+    assert!(swapped > 0.05, "개인 팬이 믹스 트랙에 실려야 한다(시험이 공회전): 팬을 뒤집어도 차이 {swapped}");
 
     // 방송(탭): 내 입력 × PA(0.3, 왼쪽 끝) 뿐 — 피어는 PA 음소거
     let tap = tap.as_chunks::<2>().0;
