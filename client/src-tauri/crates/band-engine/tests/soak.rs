@@ -19,12 +19,18 @@
 //! - **6엔진 모두** 6스템 음원(Ogg Opus, 스템마다 스테레오)을 함께 재생한다 — 기준은 방장(p0) 시계. 곡 길이는 `SOAK_SONG_SECS`
 //!   (기본 600초, 엔진 상한 630초)이고 끝나면 방장이 2초 뒤 시작으로 다시 건다(60분이면 6곡 — 곡 시작 정렬도 되풀이해 본다).
 //! - **6엔진 모두** 공유 메트로놈(120BPM 4/4, 기준 p0)을 울린다.
-//! - **방장(p0) 하나만** 관객 PA 버스를 개인 믹스와 다른 값으로 두고 방송 탭(믹스 구독, 20ms 청크)을 받으며, 멀티트랙 + 믹스 녹음
+//! - **방장(p0) 하나만** 방송 탭(믹스 구독, 20ms 청크)을 받고(관객 PA 값도 개인 믹스와 다르게 둔다 — 탭이 내보내는 것이 PA 버스다),
+//!   멀티트랙 + 믹스 녹음
 //!   (WAV 24비트 기본 형식, 내 입력 1 + 피어 5 + 믹스 1 = 7트랙)을 측정 구간 내내 한다. 방송·녹음은 방에서 한 사람이 하는 일이고,
 //!   녹음을 6엔진 모두 하면 60분에 44GB라 러너 디스크에 들어가지 않는다(한 엔진 60분 ≈ 7.3GB, `SOAK_REC_DIR`에 쓰고 검사 뒤 지운다 —
 //!   `SOAK_KEEP_REC=1`이면 남긴다).
-//! - CPU 값은 soak_balanced와 같은 정의(프로세스 CPU / 6 / 4코어)라 방장만 하는 일(PA·탭·녹음)은 6명에게 나뉘어 들어간다. 방장 몫은
-//!   리포트의 엔진별 워커·음원 스레드 CPU로 따로 본다(판정은 평균에 건다 — GOAL 2-3 정의 그대로).
+//! - PA 버스 자체는 설정과 상관없이 모든 엔진의 콜백이 늘 계산한다(`rt.rs` `mix_source`). 방장만의 추가 부하는 탭 스레드
+//!   (`band-mix-tap`)·믹스 트랙·녹음 쓰기 스레드다.
+//! - CPU 값은 soak_balanced와 같은 정의(프로세스 CPU / 6 / 4코어)라 방장만 하는 일(탭·녹음)은 6명에게 나뉘어 들어간다(판정은 평균에
+//!   건다 — GOAL 2-3 정의 그대로). 방장 몫은 이 리포트로 볼 수 없다: 리포트의 엔진별 워커·음원 스레드 CPU에는 방장만 하는 일이
+//!   들어 있지 않다(콜백·탭·녹음 쓰기 스레드에서 돈다).
+//! - 음원 소리는 장치 출력에만 섞인다(녹음·방송 탭에는 들어가지 않는다). 그래서 "음원이 실제로 소리를 냈다"는 녹음·탭 검사가 아니라
+//!   계수(`playPosFrames`·상태·언더런·음원 스레드 CPU)로만 본다.
 //!
 //! 추가 판정(`LIMIT_BACKING_*`·`LIMIT_CLOCK_*`·`LIMIT_TAP_*`·`LIMIT_REC_*`·`LIMIT_METRO_*`):
 //! - **음원 정렬**: 시험은 엔진 시계들의 참 차이를 안다(한 프로세스 — `Engine::now_us()`를 맞대어 잰 값, 엔진은 이 값을 모르고 Pong
@@ -101,11 +107,17 @@ const LIMIT_BACKING_SPREAD_MS: f64 = 2.0;
 /// 엔진별 음원 위치 오차의 끝 1분 평균 − 첫 1분 평균(절댓값, ms). 60분 동안 쌓이는 어긋남 감시 — 정렬 기준의 절반.
 const LIMIT_BACKING_DRIFT_MS: f64 = 1.0;
 /// 음원 언더런(링이 비어 소리가 끊긴 프레임): 엔진별 최대, 재생 시간 대비 %. 은닉률 전체 기준(0.1%)과 같은 값이다.
-/// 0으로 두지 않은 이유: 개발 PC(5분·20분)와 CI 60분 한 번(51701469042)은 0이었지만 다른 CI 60분(51692542565)은 엔진마다
-/// 0.014~0.021%(24~36천 프레임, 다시 맞춤 0)가 났다. 세 번째(51709510441)는 60분에 세 순간(324·400·699~700초)만, 그때마다
-/// 여러 엔진이 같은 초에 35~115ms씩 났다(최대 0.008%) — 곡 경계가 아니고 프로세스 전체가 잠깐 밀린 모양이다(보통 우선순위인 음원
-/// 스레드가 앞서 채운 0.1초보다 오래 못 돌았다고 본다, 확인은 못 했다. 은닉률·녹음에는 흔적이 없다). 리포트의 "언더런이 난 초" 표가
-/// 때와 크기를 남긴다. 야간이 러너 사정으로 빨개지지 않게 하되, 음원 스레드가 계속 밀리는 회귀(초당 48프레임 이상)는 잡는다.
+/// **임시 값이다 — 알려진 엔진 약점 때문에 0으로 두지 못했다. 후속 엔진 항목("음원 스레드 밀림 측정·수정", #362 리뷰 M1)이 끝나면
+/// 0(또는 그에 가까운 값)으로 되돌린다.**
+/// 실측: 개발 PC 5분·20분과 CI 60분 한 번(51701469042)은 0, 다른 CI 60분(51692542565)은 엔진마다 0.014~0.021%(24~36천 프레임,
+/// 다시 맞춤 0), 세 번째(51709510441)는 세 순간(324·400·699~700초)에 여러 엔진이 같은 초에 35~115ms씩(최대 0.008%).
+/// 러너 사정이 아니다: 언더런이 난 분의 xrun은 0이고 은닉도 평소와 같아 콜백·워커·수신 스레드는 멀쩡히 돌았다 — **음원 스레드
+/// (`band-backing`, 보통 우선순위)만** 앞서 채운 0.1초보다 오래 못 돌았다. 원인은 미확정이고 후보는 둘이다: ① OS가 작업 집합에서
+/// 덜어 낸 압축 음원 페이지를 다시 읽는 지연(더 그럴듯하다 — CI에서만 RSS가 537 → 205MB로 줄고 페이지 폴트가 분당 약 10,700회,
+/// 개발 PC 20분은 분당 수십 회·언더런 0), ② 보통 우선순위라 다른 일에 밀림 — 다른 빌드가 같이 돌던 개발 PC 3분 실행에서 RSS가
+/// 평평하고 페이지 폴트가 분당 10~28회인데도 0.021%(일곱 번, 2~37ms)가 났으니 ②도 실제로 있다. 실사용자에게는 반주가 끊겨 들린다.
+/// 리포트의 "언더런이 난 초" 표·분 단위 페이지 폴트가 때와 크기를 남긴다. 0.1%는 엔진당 60분에 3.6초까지 통과시키므로(관측 최악의
+/// 약 5배) 이 약점을 가리지 않게 값은 리포트에서 본다 — 이 기준은 음원 스레드가 계속 밀리는 회귀(초당 48프레임 이상)만 잡는다.
 const LIMIT_BACKING_UNDERRUN_PCT: f64 = 0.1;
 // 녹음이 버린 프레임(쓰기 스레드가 밀려 링이 넘침)은 0이어야 한다(무관용).
 /// 기준 시계 추정 오차(따르는 엔진 5개, 분 평균의 절댓값 최대, ms)와 그 끝 − 처음(ms).
@@ -118,9 +130,19 @@ const LIMIT_TAP_MIN_PCT: f64 = 99.0;
 /// 녹음 길이가 녹음한 벽시계 시간에서 벗어난 비율(%). 장치 시계 ±50ppm + 시작·끝 여유.
 const LIMIT_REC_LEN_DEV_PCT: f64 = 1.0;
 
+/// 빈 통과 막기: 음원 정렬을 잰 분(6엔진 모두 표본이 찬 분)이 온전한 측정 분 가운데 차지하는 최소 비율(%)과, 곡을 건 횟수의
+/// 최소(`⌊측정 시간 ÷ (곡 길이 + SONG_CYCLE_SLACK_S)⌋`, 적어도 1). 곡이 다시 걸리지 않으면(어느 엔진이 끝에 닿지 못해 방장이
+/// 기다리기만 하면) 그 뒤로는 표본도 없고 무음으로도 세지 않아 다른 판정이 모두 통과한다 — 이 둘이 그것을 잡는다.
+const LIMIT_BACKING_MEASURED_MIN_PCT: f64 = 90.0;
+/// 곡 한 번에 더해지는 시간의 여유(초): 다시 걸 때의 앞섬 2초 + 끝을 알아채는 1초 표본 + 여유.
+const SONG_CYCLE_SLACK_S: f64 = 5.0;
+
 const METRO_BPM: f64 = 120.0;
 const STEMS: [&str; 6] = ["vocals", "drums", "bass", "piano", "guitar", "other"];
-/// 곡 시작 뒤 이만큼은 정렬 표본으로 쓰지 않는다(자리 잡기·서보 수렴).
+/// 곡 시작 뒤 이만큼은 정렬 표본으로 쓰지 않는다(자리 잡기·서보 수렴). 다른 작업이 같이 도는 PC의 짧은 실행에서는 모자랄 수 있다:
+/// 리뷰 실측(3분, 속도 한도 블록 709~1622개)에서 0분 평균이 엔진 사이 1.67ms 벌어졌다가 2분에 0.36ms로 모여 벌어짐 1.665(기준 2)·
+/// 끝 − 처음 0.899ms(기준 1)로 기준에 바짝 붙었다 — 바쁜 PC의 몇 분짜리 실행은 거짓 실패가 날 수 있다(CI 60분은 0분 벌어짐
+/// 0.16ms). 곡 시작 뒤 2분 가까이 1ms 넘게 어긋나 있던 것 자체는 엔진 쪽 관찰이다(위 후속 항목에 같이 적었다).
 const SONG_SETTLE_US: f64 = 3e6;
 /// 1초 표본마다 음원 위치를 읽는 횟수(가장 덜 묵은 값을 쓴다 — `FullRun::tick`). 12번 × 1.5~2ms ≈ 20ms > 음원 스레드 주기.
 const ALIGN_ROUNDS: usize = 12;
@@ -340,6 +362,22 @@ fn rec_dir() -> PathBuf {
     .join(format!("soak-full-{}", std::process::id()))
 }
 
+/// 녹음 폴더를 떨어질 때 지운다(패닉으로 `FullRun::finish`에 닿지 못해도 60분 7.3GB가 남지 않게). `run`에서 엔진보다 먼저 만들어
+/// 엔진이 먼저 떨어지고(녹음 파일이 닫히고) 그 뒤에 지워지게 한다. `SOAK_KEEP_REC=1`이면 남긴다.
+struct RecDirGuard(PathBuf);
+
+impl Drop for RecDirGuard {
+    fn drop(&mut self) {
+        if !keep_rec() && self.0.exists() {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+}
+
+fn keep_rec() -> bool {
+    std::env::var("SOAK_KEEP_REC").is_ok_and(|v| v.trim() == "1")
+}
+
 /// 방장(p0)이 곡을 처음부터 건다: 시작은 p0 시계로 지금 + 2초, 따르는 엔진은 p0을 기준 피어로 같은 계획을 받는다.
 fn start_song(engines: &[Engine]) -> f64 {
     let start_us = (engines[0].now_us() + 2e6).round();
@@ -510,7 +548,7 @@ impl FullRun {
             .unwrap();
         }
 
-        // 방장: 관객 PA를 개인 믹스와 다른 값으로(버스가 따로 계산되게) + 방송 탭.
+        // 방장: 관객 PA 값을 개인 믹스와 다르게(탭이 내보내는 PA 버스가 개인 믹스와 다른 소리가 되게 — 버스 계산 자체는 늘 돈다) + 방송 탭.
         engines[0].controls().set_pa_local(0.8, false, -0.2);
         for j in 1..PEERS {
             engines[0].set_pa_gain(&format!("p{j}"), 0.5 + 0.1 * j as f32, false, Some(j as f32 / 3.0 - 1.0)).unwrap();
@@ -683,7 +721,7 @@ impl FullRun {
             ),
             Err(e) => RecCheck { wall_s, problems: vec![format!("녹음을 닫지 못했다: {e}")], ..Default::default() },
         };
-        if std::env::var("SOAK_KEEP_REC").is_ok_and(|v| v.trim() == "1") {
+        if keep_rec() {
             println!("  녹음 폴더를 남긴다: {}", self.rec_dir.display());
         } else {
             std::fs::remove_dir_all(&self.rec_dir).ok();
@@ -797,6 +835,11 @@ struct FullSummary {
     click_dev_pct: f64,
     tap_pct: f64,
     rec_len_dev_pct: f64,
+    /// 온전한 측정 분 수와 그 가운데 정렬을 잰 분 수.
+    full_minutes: usize,
+    measured_minutes: usize,
+    /// 곡을 건 횟수의 최소 기대.
+    songs_min: u32,
 }
 
 /// 값이 있는 첫 분과 마지막 분.
@@ -821,7 +864,11 @@ fn full_summary(f: &FullReport, elapsed_s: f64) -> FullSummary {
         .collect();
     let clock: Vec<Vec<Option<f64>>> = f.engines[1..].iter().map(|e| Follow::minute_means(&e.clock)).collect();
     let want_clicks = elapsed_s * METRO_BPM / 60.0;
+    let full_minutes = (elapsed_s / 60.0).floor() as usize;
     FullSummary {
+        full_minutes,
+        measured_minutes: spread.iter().take(full_minutes).flatten().count(),
+        songs_min: ((elapsed_s / (f.song_secs as f64 + SONG_CYCLE_SLACK_S)).floor() as u32).max(1),
         spread_max: spread.iter().flatten().cloned().reduce(f64::max),
         spread,
         drift: means.iter().map(|m| first_last(m).map(|(a, b)| b - a)).collect(),
@@ -850,6 +897,7 @@ fn judge_full(f: &FullReport, elapsed_s: f64) -> Vec<Check> {
     let underrun: u64 = f.engines.iter().map(|e| e.underrun).sum();
     let underrun_pct = f.engines.iter().map(|e| e.underrun).max().unwrap_or(0) as f64 / (elapsed_s * 48_000.0).max(1.0) * 100.0;
     let commit_growth = commit_growth_mb(f);
+    let measured_pct = s.measured_minutes as f64 / s.full_minutes.max(1) as f64 * 100.0;
     let list = |pick: fn(&Follow) -> Option<u32>| -> Vec<String> { f.engines.iter().enumerate().filter_map(|(i, e)| pick(e).map(|n| format!("p{i} {n}초"))).collect() };
     let unsynced = list(|e| (!e.metro_synced_end || e.metro_unsynced_secs > 0).then_some(e.metro_unsynced_secs));
     let silent = list(|e| (e.not_sounding_secs > 0).then_some(e.not_sounding_secs));
@@ -860,8 +908,25 @@ fn judge_full(f: &FullReport, elapsed_s: f64) -> Vec<Check> {
         Check {
             item: "커밋 메모리 증가(끝 − 최소, MB) — 전체 기능은 RSS 대신 이것으로 판정",
             limit: format!("≤ {LIMIT_RSS_GROWTH_MB}"),
-            value: commit_growth.map(|g| format!("{g:.1}")).unwrap_or_else(|| "n/a(측정 불가, 판정 제외)".into()),
-            pass: commit_growth.map(|g| g <= LIMIT_RSS_GROWTH_MB),
+            value: commit_growth.map(|g| format!("{g:.1}")).unwrap_or_else(|| if cfg!(windows) { "n/a(측정 불가)".into() } else { "n/a(Windows 전용 계수, 판정 제외)".into() }),
+            // 다른 전체 기능 항목처럼 측정 실패는 실패다. 계수가 없는 OS(Windows가 아님)에서만 판정에서 뺀다.
+            pass: match commit_growth {
+                Some(g) => Some(g <= LIMIT_RSS_GROWTH_MB),
+                None => cfg!(windows).then_some(false),
+            },
+        },
+        Check {
+            item: "음원을 건 횟수(곡이 끝나면 다시 건다)",
+            limit: format!("≥ {}", s.songs_min),
+            value: f.songs.to_string(),
+            pass: Some(f.songs >= s.songs_min),
+        },
+        Check {
+            item: "음원 정렬을 잰 분(6엔진 모두 표본이 찬 분, 온전한 측정 분 대비 %)",
+            limit: format!("≥ {LIMIT_BACKING_MEASURED_MIN_PCT}"),
+            value: format!("{:.1} ({}/{}분)", measured_pct, s.measured_minutes, s.full_minutes),
+            // 1분이 안 되는 실행은 잴 분이 없다 — 실패(조용히 건너뛰지 않는다).
+            pass: Some(s.full_minutes > 0 && measured_pct >= LIMIT_BACKING_MEASURED_MIN_PCT),
         },
         Check { item: "음원 정렬: 엔진 간 벌어짐(분 평균, 최대 ms)", limit: format!("≤ {LIMIT_BACKING_SPREAD_MS}"), value: opt(s.spread_max, 3), pass: le(s.spread_max, LIMIT_BACKING_SPREAD_MS) },
         Check {
@@ -1000,6 +1065,7 @@ fn run(preset: Preset) {
     let frames_per_s = 1000.0 / preset.cfg.frame_ms as f64;
     println!("soak {} — {} 분, {}", preset.id, minutes, preset.label);
 
+    let _rec_guard = preset.full.then(|| RecDirGuard(rec_dir()));
     let mut engines: Vec<Engine> = (0..PEERS)
         .map(|i| {
             Engine::start(preset.cfg.clone(), Arc::new(backend(i)), Arc::new(MixControls::default()), Some((format!("p{i}"), test_net())))
