@@ -1097,13 +1097,18 @@ fn early_jump_scan() {
 /// zip을 결과표 도구에 넣으면, 음원 칸의 숫자가 이 시뮬레이션이 엔진에서 직접 읽은 값과 같다 — 다시 맞춤·언더런은 `BackingStats`,
 /// 서보 오차 분포는 엔진의 누적 히스토그램(`Backing::diag`), 뜀 규칙은 기준 시계 추정의 누적. 서보 오차는 음원 스레드가 깰 때마다 읽은
 /// 마지막 블록 값(`sync_error_ms`)과도 맞는다(그 값들은 히스토그램의 일부다). HUMAN-CHECKS C가 "zip만 보내면 된다"고 말하는 근거.
-/// 따르는 쪽 장치가 40초에 10 ms 멈춰 한 번 다시 맞춘다. 길이는 `BAND_DIAG_SECS`(기본 75초 — 10분 판정은 `--release`로 660).
+/// 따르는 쪽 장치가 40초에 `BAND_DIAG_GAP_MS`(기본 10, 0 = 없음) 멈춰 한 번 다시 맞춘다 — 서보가 옮기기 전 오차를 세므로 결과표 최대가
+/// 실제 정렬 오차 최대와 맞고 판정은 미달이다. 길이는 `BAND_DIAG_SECS`(기본 75초 — 10분 판정은 `--release`로 660, 공백 0이면 따르는 쪽 충족).
+/// 기준 쪽 zip(내 시계가 기준)은 언제나 판정 불가다(기기 사이 정렬은 따르는 쪽 zip으로 가른다).
 #[test]
 fn diag_zip_reports_what_the_simulation_measured() {
     let secs = env("BAND_DIAG_SECS", 75.0);
+    let gap_ms = env("BAND_DIAG_GAP_MS", 10.0);
     let mut sc = scenario(peer(48_000, 128, 0.0, 100.0), peer(44_100, 441, 200.0, -100.0), secs);
     sc.seed = 7;
-    sc.events.push(Event::Gap { who: 1, at: 40e6, len_us: 10_000.0 });
+    if gap_ms > 0.0 {
+        sc.events.push(Event::Gap { who: 1, at: 40e6, len_us: gap_ms * 1e3 });
+    }
     let o = run(&sc);
     let dir = std::env::temp_dir().join(format!("band-backing-diag-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -1160,25 +1165,37 @@ fn diag_zip_reports_what_the_simulation_measured() {
         // 기준: 기준 쪽은 내 시계, 따르는 쪽은 "ref"의 가명. 뜀 규칙은 따르는 쪽에만 있고 기준 시계 추정의 누적과 같다
         let refs = b["refs"].as_array().unwrap();
         assert_eq!(refs.len(), 1, "{who}: {refs:?}");
-        let rules = diag.as_ref().unwrap().clock_rules;
+        let clock = diag.as_ref().unwrap().clock;
         if who == 0 {
             assert_eq!(refs[0][0], "나");
-            assert!(b["clock"].is_null() && rules.is_none());
+            assert!(b["clock"].is_null() && clock.is_none());
         } else {
             assert!(refs[0][0].as_str().unwrap().starts_with("id-"), "{refs:?}");
-            let r = rules.unwrap();
+            let k = clock.unwrap();
+            let r = k.rules;
             let c = &b["clock"];
-            let got = ["early", "clean", "backoff", "rough"].map(|k| c[k].as_u64().unwrap());
-            assert_eq!(got, [r.early, r.clean, r.backoff, r.rough].map(u64::from), "{c}");
+            let got = ["early", "clean", "backoff", "rough", "restarts"].map(|n| c[n].as_u64().unwrap());
+            assert_eq!(got, [r.early, r.clean, r.backoff, r.rough, k.restarts].map(u64::from), "{c}");
+            assert!((c["jumpMs"].as_f64().unwrap() - k.jump_abs_us / 1e3).abs() < 0.01, "{c} / {k:?}");
             // 큐잉 평균 1 ms 회선은 거의 고른 회선이다(지수 꼬리로 거칠기가 문턱을 잠깐 넘는 때가 있다 — 660초에 0.7%)
             assert!(r.clean > r.early && r.clean > 20 * r.rough, "{r:?}");
         }
-        assert!(st.resyncs >= who as u64, "{who}: 40초 공백으로 다시 맞춘다");
-        // 판정: 2 ms 이상 블록이 있으면 미달, 10분이 안 됐거나 다시 맞췄으면 판정 불가 — 다시 맞춘 순간의 어긋남(여기서는 10 ms 공백)은
-        // 서보 오차에 없다(위 "실제 정렬 오차" 최대와 견줘 보라). 길게 돌리면 기준 쪽(다시 맞춤 0)은 충족이다
+        let gapped = who == 1 && gap_ms > 0.0;
+        assert_eq!(st.resyncs, gapped as u64, "{who}: 40초 공백으로만 다시 맞춘다");
+        // 서보가 부른 다시 맞춤이라 옮기기 전 오차를 쟀다 — 결과표 최대 = 시뮬레이션이 소리에서 잰 실제 최대(칸 0.05 ms 안)
+        assert_eq!(b["sizedResyncs"].as_u64(), Some(st.resyncs), "{who}: {b}");
+        if gapped {
+            let true_max = o.errs.iter().map(|e| e.1.abs()).fold(0.0, f64::max);
+            let got = b["errMaxMs"].as_f64().unwrap();
+            assert!(got >= true_max - 0.1 && got <= true_max + 0.1, "결과표 최대 {got} / 실제 {true_max:.3}");
+        }
+        // 서보가 돌지 않은 재생은 시작할 때 몇 초뿐(판정 여유 5초 + 1% 안)
+        assert!(b["unservedS"].as_f64().unwrap() <= 5.0, "{who}: {b}");
+        // 판정: 2 ms 이상 블록이 있으면 미달. 기준 쪽(내 시계)은 기기 사이 정렬을 잰 것이 아니라 판정 불가. 따르는 쪽은 10분이면 충족
         let row = sessions[0]["goal"].as_array().unwrap().iter().find(|r| r["id"] == "음원").expect("음원 판정 줄").clone();
-        let want = if over2 > 0 { "notMet" } else if secs < 600.0 || st.resyncs > 0 { "unknown" } else { "met" };
+        let want = if over2 > 0 { "notMet" } else if who == 0 || secs < 600.0 { "unknown" } else { "met" };
         assert_eq!(row["verdict"], want, "{who}: {row}");
+        assert_eq!(over2 > 0, gapped && gap_ms > 2.5, "{who}: 공백만큼 어긋났다");
     }
     for p in &paths {
         std::fs::remove_file(p).unwrap();

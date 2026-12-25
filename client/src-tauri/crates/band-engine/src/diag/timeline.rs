@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::mask::{mask_addr, pseudonymize};
 use band_dsp::config::CodecKind;
 use band_dsp::relay_codec::CodecReason;
-use crate::engine::backing::types::{BackingDiag, BackingState, BackingStats, SERVO_ERR_BIN_MS, SERVO_ERR_BINS};
+use crate::engine::backing::types::{BackingDiag, BackingState, BackingStats, RefClockDiag, SERVO_ERR_BIN_MS, SERVO_ERR_BINS};
 use crate::engine::report::EngineStats;
 use band_dsp::clock::RuleCounts;
 use crate::net::connlog::{ConnEvent, ConnOutcome, ConnPhase};
@@ -182,6 +182,8 @@ pub(crate) struct BackingSample {
     pub(crate) ref_peer: Option<String>,
     pub(crate) synced: bool,
     pub(crate) resyncs: u64,
+    /// `resyncs` 가운데 옮기기 전 어긋난 양을 `errHist`에 센 것(누적). 나머지는 크기를 모른다.
+    pub(crate) sized_resyncs: u64,
     pub(crate) underrun_frames: u64,
     pub(crate) late_frames: u64,
     pub(crate) speed_limited: u64,
@@ -191,9 +193,9 @@ pub(crate) struct BackingSample {
     /// 같은 구간의 히스토그램(0이 아닌 칸만 `[칸, 블록 수]`, 칸 폭 `SERVO_ERR_BIN_MS` — 결과표가 세션 전체 분위수를 낸다).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) err_hist: Vec<[u32; 2]>,
-    /// 기준 피어 시계 추정이 이 구간의 표본마다 쓸 수 있던 뜀 규칙의 수. 내 시계가 기준이면 키가 없다.
+    /// 기준 피어 시계 추정의 이 구간 값: 표본마다 쓸 수 있던 뜀 규칙의 수, 다시 시작 횟수와 움직인 양의 |합|. 내 시계가 기준이면 키가 없다.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) clock: Option<RuleWindow>,
+    pub(crate) clock: Option<ClockWindow>,
 }
 
 /// 서보 |오차|(ms) 요약 — 값은 칸의 위 끝(0.05 ms 단위, 20 ms 이상 칸은 20)이다. `over2` = 2 ms 이상인 블록 수.
@@ -234,14 +236,24 @@ impl ErrWindow {
     }
 }
 
-/// `band_dsp::clock::RuleCounts`의 구간 값(직렬화용).
+/// `RefClockDiag`의 구간 값(직렬화용).
 #[derive(Debug, Clone, Copy, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct RuleWindow {
+pub(crate) struct ClockWindow {
     pub(crate) early: u32,
     pub(crate) clean: u32,
     pub(crate) backoff: u32,
     pub(crate) rough: u32,
+    pub(crate) restarts: u32,
+    /// 다시 시작마다 추정이 움직인 양의 |합|(ms).
+    pub(crate) jump_ms: f32,
+}
+
+impl ClockWindow {
+    fn of(c: RefClockDiag) -> Self {
+        let r = c.rules;
+        Self { early: r.early, clean: r.clean, backoff: r.backoff, rough: r.rough, restarts: c.restarts, jump_ms: (c.jump_abs_us / 1000.0) as f32 }
+    }
 }
 
 /// 기록기가 줄 사이에 기억하는 직전 누적(`BackingSample::record`).
@@ -249,15 +261,15 @@ pub(crate) struct RuleWindow {
 pub(crate) struct BackingSeen {
     /// (곡 id, 히스토그램 누적)
     hist: Option<(String, Vec<u32>)>,
-    /// (엔진 세션, 기준 피어 id, 규칙 누적)
-    rules: Option<(u64, String, RuleCounts)>,
+    /// (엔진 세션, 기준 피어 id, 시계 추정 누적)
+    clock: Option<(u64, String, RefClockDiag)>,
 }
 
 impl BackingSample {
     /// 통계와 진단 누적에서 한 줄을 만든다. `seen`이 있으면 구간 값(직전 누적과의 차)으로, 없으면 곡을 적재한 뒤 누적으로(`lastStats`).
     pub(crate) fn record(st: &BackingStats, d: Option<&BackingDiag>, session: u64, seen: Option<&mut BackingSeen>) -> Self {
         let d = d.filter(|d| d.track_id == st.track_id);
-        let (hist, rules) = match (d, seen) {
+        let (hist, clock) = match (d, seen) {
             (Some(d), Some(seen)) => {
                 let hist = match &seen.hist {
                     Some((t, prev)) if *t == d.track_id && prev.len() == d.err_hist.len() && prev.iter().zip(&d.err_hist).all(|(a, b)| a <= b) => {
@@ -266,22 +278,35 @@ impl BackingSample {
                     _ => d.err_hist.clone(),
                 };
                 seen.hist = Some((d.track_id.clone(), d.err_hist.clone()));
-                let rules = match (d.clock_rules, st.ref_peer_id.as_deref()) {
+                let clock = match (d.clock, st.ref_peer_id.as_deref()) {
                     (Some(cur), Some(peer)) => {
-                        let fresh = match &seen.rules {
-                            Some((s, p, prev)) if *s == session && p == peer && prev.early <= cur.early && prev.clean <= cur.clean && prev.backoff <= cur.backoff && prev.rough <= cur.rough => {
-                                RuleCounts { early: cur.early - prev.early, clean: cur.clean - prev.clean, backoff: cur.backoff - prev.backoff, rough: cur.rough - prev.rough }
+                        let (c, p) = (cur.rules, seen.clock.as_ref().filter(|(s, id, _)| *s == session && id == peer).map(|x| x.2));
+                        let fresh = match p {
+                            Some(prev)
+                                if prev.rules.early <= c.early
+                                    && prev.rules.clean <= c.clean
+                                    && prev.rules.backoff <= c.backoff
+                                    && prev.rules.rough <= c.rough
+                                    && prev.restarts <= cur.restarts
+                                    && prev.jump_abs_us <= cur.jump_abs_us =>
+                            {
+                                let r = prev.rules;
+                                RefClockDiag {
+                                    rules: RuleCounts { early: c.early - r.early, clean: c.clean - r.clean, backoff: c.backoff - r.backoff, rough: c.rough - r.rough },
+                                    restarts: cur.restarts - prev.restarts,
+                                    jump_abs_us: cur.jump_abs_us - prev.jump_abs_us,
+                                }
                             }
                             _ => cur,
                         };
-                        seen.rules = Some((session, peer.to_string(), cur));
+                        seen.clock = Some((session, peer.to_string(), cur));
                         Some(fresh)
                     }
                     _ => None,
                 };
-                (hist, rules)
+                (hist, clock)
             }
-            (Some(d), None) => (d.err_hist.clone(), d.clock_rules.filter(|_| st.ref_peer_id.is_some())),
+            (Some(d), None) => (d.err_hist.clone(), d.clock.filter(|_| st.ref_peer_id.is_some())),
             (None, _) => (Vec::new(), None),
         };
         Self {
@@ -290,12 +315,13 @@ impl BackingSample {
             ref_peer: st.ref_peer_id.as_deref().map(pseudonymize),
             synced: st.synced,
             resyncs: st.resyncs,
+            sized_resyncs: d.map_or(0, |d| d.sized_resyncs),
             underrun_frames: st.underrun_frames,
             late_frames: st.late_frames,
             speed_limited: st.speed_limited,
             err: ErrWindow::of(&hist),
             err_hist: hist.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| [i as u32, *n]).collect(),
-            clock: rules.map(|r| RuleWindow { early: r.early, clean: r.clean, backoff: r.backoff, rough: r.rough }),
+            clock: clock.map(ClockWindow::of),
         }
     }
 }
@@ -540,6 +566,30 @@ pub(crate) mod fixture {
     use crate::engine::report::PeerStats;
     use band_dsp::types::RelayStats;
 
+    /// 재생 중인 음원 통계(기준 피어 `peer`, 다시 맞춤 `resyncs`, 언더런 256프레임).
+    #[cfg(test)]
+    pub(crate) fn backing_stats(track: &str, peer: Option<&str>, resyncs: u64) -> BackingStats {
+        BackingStats {
+            track_id: track.into(),
+            state: BackingState::Playing,
+            playing: true,
+            pos_frames: 0,
+            start_us: Some(1e6),
+            ref_peer_id: peer.map(str::to_owned),
+            play_pos_frames: 0,
+            duration_frames: 48_000,
+            synced: true,
+            ref_clock_unsupported: false,
+            sync_error_ms: Some(0.1),
+            speed_ppm: Some(0.0),
+            speed_limited: 4,
+            resyncs,
+            underrun_frames: 256,
+            late_frames: 0,
+            memory_bytes: 1,
+        }
+    }
+
     pub fn stats_with_peer() -> EngineStats {
         let mut s = EngineStats::stopped();
         s.running = true;
@@ -686,47 +736,33 @@ pub(super) mod tests {
     /// 형식 4 `backing`: 누적 값은 통계 그대로, 서보 오차·뜀 규칙은 직전 줄과의 차(곡·기준 피어·세션이 바뀌면 처음부터). 칸의 위 끝으로 낸다.
     #[test]
     fn backing_line_is_cumulative_counts_and_window_errors() {
-        let st = |track: &str, peer: Option<&str>, resyncs| BackingStats {
-            track_id: track.into(),
-            state: BackingState::Playing,
-            playing: true,
-            pos_frames: 0,
-            start_us: Some(1e6),
-            ref_peer_id: peer.map(str::to_owned),
-            play_pos_frames: 0,
-            duration_frames: 48_000,
-            synced: true,
-            ref_clock_unsupported: false,
-            sync_error_ms: Some(0.1),
-            speed_ppm: Some(0.0),
-            speed_limited: 4,
-            resyncs,
-            underrun_frames: 256,
-            late_frames: 0,
-            memory_bytes: 1,
-        };
+        let st = fixture::backing_stats;
         let diag = |track: &str, bins: &[(usize, u32)], clean: u32| {
             let mut err_hist = vec![0; SERVO_ERR_BINS];
             for &(i, n) in bins {
                 err_hist[i] = n;
             }
-            BackingDiag { track_id: track.into(), err_hist, clock_rules: Some(RuleCounts { clean, ..Default::default() }) }
+            let restarts = clean / 50;
+            let clock = RefClockDiag { rules: RuleCounts { clean, ..Default::default() }, restarts, jump_abs_us: restarts as f64 * 1500.0 };
+            BackingDiag { track_id: track.into(), err_hist, sized_resyncs: restarts as u64, clock: Some(clock) }
         };
         let mut seen = BackingSeen::default();
         const PEER: &str = "8a1f0c2e-1111-2222-3333-444455556666";
         let peer = Some(PEER);
         let a = BackingSample::record(&st("t1", peer, 0), Some(&diag("t1", &[(2, 90), (39, 10)], 50)), 1, Some(&mut seen));
         assert_eq!(a.err, Some(ErrWindow { blocks: 100, p50_ms: 0.15, p95_ms: 2.0, max_ms: 2.0, over2: 0 }));
-        assert_eq!((a.err_hist.clone(), a.clock.unwrap().clean), (vec![[2, 90], [39, 10]], 50));
+        assert_eq!((a.err_hist.clone(), a.clock.unwrap().clean, a.clock.unwrap().restarts, a.clock.unwrap().jump_ms, a.sized_resyncs), (vec![[2, 90], [39, 10]], 50, 1, 1.5, 1));
         assert_eq!(a.ref_peer.as_deref(), Some(pseudonymize(PEER).as_str()));
         // 다음 줄: 차만. 2.00 ms 칸(40)은 2 ms 이상
         let b = BackingSample::record(&st("t1", peer, 1), Some(&diag("t1", &[(2, 95), (39, 10), (40, 1), (400, 1)], 58)), 1, Some(&mut seen));
         assert_eq!(b.err, Some(ErrWindow { blocks: 7, p50_ms: 0.15, p95_ms: 20.0, max_ms: 20.0, over2: 2 }));
         assert_eq!((b.err_hist.clone(), b.clock.unwrap().clean, b.resyncs, b.underrun_frames), (vec![[2, 5], [40, 1], [400, 1]], 8, 1, 256));
+        // 다시 시작은 구간 값(1 → 1이라 0), 크기를 센 다시 맞춤은 누적
+        assert_eq!((b.clock.unwrap().restarts, b.clock.unwrap().jump_ms, b.sized_resyncs), (0, 0.0, 1));
         // 블록이 없는 줄은 err 키가 없다
         let c = BackingSample::record(&st("t1", peer, 1), Some(&diag("t1", &[(2, 95), (39, 10), (40, 1), (400, 1)], 58)), 1, Some(&mut seen));
         let line = serde_json::to_string(&c).unwrap();
-        assert!(c.err.is_none() && !line.contains("\"err\"") && !line.contains("errHist") && line.contains("\"clock\":{\"early\":0,\"clean\":0"), "{line}");
+        assert!(c.err.is_none() && !line.contains("\"err\"") && !line.contains("errHist") && line.contains("\"clock\":{\"early\":0,\"clean\":0") && line.contains("\"restarts\":0,\"jumpMs\":0.0") && line.contains("\"sizedResyncs\":1"), "{line}");
         // 새 곡(누적이 0부터), 엔진 재시작(새 세션 — 피어 객체가 새것)은 그 누적부터
         let d = BackingSample::record(&st("t2", peer, 0), Some(&diag("t2", &[(1, 3)], 4)), 2, Some(&mut seen));
         assert_eq!((d.err.unwrap().blocks, d.clock.unwrap().clean), (3, 4));

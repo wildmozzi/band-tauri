@@ -66,6 +66,8 @@ pub(crate) struct Ctl {
     pub(crate) live_seq: AtomicU64,
     /// 다시 맞춘 횟수(곡을 적재한 뒤 누적).
     pub(crate) resyncs: AtomicU64,
+    /// 다시 맞춤 가운데 옮기기 전 오차를 `err_hist`에 센 것(`BackingDiag::sized_resyncs`).
+    pub(crate) sized_resyncs: AtomicU64,
     /// 서보 상태(통계): 마지막 블록의 오차(트랙 프레임)와 명목 대비 속도(ppm). 재생 중이 아니면 NaN.
     pub(crate) err_frames: AtomicF32,
     pub(crate) speed_ppm: AtomicF32,
@@ -104,6 +106,7 @@ impl Default for Ctl {
             pos_frames: AtomicU64::new(0),
             live_seq: AtomicU64::new(0),
             resyncs: AtomicU64::new(0),
+            sized_resyncs: AtomicU64::new(0),
             err_frames: AtomicF32::new(f32::NAN),
             speed_ppm: AtomicF32::new(f32::NAN),
             speed_limited: AtomicU64::new(0),
@@ -266,6 +269,7 @@ impl Ctl {
         let (u, l) = self.rt_raw();
         *self.counts_base.lock() = [0, 0, u, l];
         self.resyncs.store(0, Ordering::Relaxed);
+        self.sized_resyncs.store(0, Ordering::Relaxed);
         self.speed_limited.store(0, Ordering::Relaxed);
         for b in &self.err_hist {
             b.store(0, Ordering::Relaxed);

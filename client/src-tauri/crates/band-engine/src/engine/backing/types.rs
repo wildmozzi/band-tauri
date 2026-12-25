@@ -185,6 +185,20 @@ pub struct BackingDiag {
     pub track_id: String,
     /// 서보 |오차| 히스토그램(블록마다 하나, `SERVO_ERR_BIN_MS` 칸 `SERVO_ERR_BINS`개). 곡을 적재할 때 0부터 센다.
     pub err_hist: Vec<u32>,
-    /// 기준 피어 시계 추정이 표본마다 쓸 수 있던 뜀 규칙(누적 — 그 피어 객체를 만든 뒤). 내 시계가 기준이거나 엔진이 없으면 None.
-    pub clock_rules: Option<band_dsp::clock::RuleCounts>,
+    /// 다시 맞춤 가운데 옮기기 전 어긋난 양이 `err_hist`에 들어간 것(서보가 다시 맞추라고 한 것)의 누적. 나머지(스레드가 500 ms 넘게
+    /// 밀려 지금 위치로 건너뛴 것, 이어 붙일 수 없어 다시 놓은 것 가운데 서보를 거치지 않은 것)는 크기를 모른다.
+    pub sized_resyncs: u64,
+    /// 기준 피어 시계 추정의 진단 누적. 내 시계가 기준이거나 엔진이 없으면 None.
+    pub clock: Option<RefClockDiag>,
+}
+
+/// 기준 피어 시계 추정의 진단 누적(`BackingDiag::clock`) — 그 피어 객체를 만든 뒤.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RefClockDiag {
+    /// 표본마다 쓸 수 있던 뜀 규칙(`ClockEstimate::rules`).
+    pub rules: band_dsp::clock::RuleCounts,
+    /// 뜀으로 다시 시작한 횟수(`ClockEstimate::restarts`).
+    pub restarts: u32,
+    /// 다시 시작마다 추정이 움직인 양의 |합|(µs) — 그 전까지 추정이 그만큼 틀려 있었다(1.5 ms 아래면 다시 맞추지 않고 서보가 따라간다).
+    pub jump_abs_us: f64,
 }

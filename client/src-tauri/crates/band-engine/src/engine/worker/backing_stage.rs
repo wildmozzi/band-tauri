@@ -11,6 +11,7 @@ use std::sync::atomic::Ordering;
 
 use super::{FeedTiming, WorkerStats};
 use crate::engine::backing::sync::{BackingSyncRt, MapReport};
+use crate::engine::backing::types::RefClockDiag;
 use crate::net::txlat::LockWait;
 use crate::net::PeerTableCopy;
 use band_dsp::backing::plan::{EarMap, RefClock};
@@ -39,11 +40,13 @@ pub(super) struct BackingStage {
     ref_seen: Option<(u64, ClockEstimate, f64)>,
     ref_restarts: u32,
     ref_jump_us: f64,
+    /// 진단(`RefClockDiag::jump_abs_us`): 기준 번호와, 그 기준에서 다시 시작마다 움직인 양의 |합|.
+    ref_jump_abs: (u64, f64),
 }
 
 impl BackingStage {
     pub(super) fn new(rt: BackingSyncRt, out_rate: u32) -> Self {
-        Self { rt, timeline: DeviceTimeline::new(out_rate), seen_cb: 0, published_us: f64::NEG_INFINITY, pending: false, ref_seen: None, ref_restarts: 0, ref_jump_us: 0.0 }
+        Self { rt, timeline: DeviceTimeline::new(out_rate), seen_cb: 0, published_us: f64::NEG_INFINITY, pending: false, ref_seen: None, ref_restarts: 0, ref_jump_us: 0.0, ref_jump_abs: (0, 0.0) }
     }
 
     /// 반복마다, 메트로놈 단계 뒤. `now_us` = 벽시계(엔진 epoch µs) 읽기 — 카운터를 읽은 **뒤에** 부른다.
@@ -82,7 +85,7 @@ impl BackingStage {
         let Some(dev) = self.timeline.map() else { return };
         let (tag, ref_peer) = self.rt.reference();
         let site = &stats.lock_sites.peer_clock;
-        let (mut ref_unsupported, mut settled, mut rules) = (false, true, None);
+        let (mut ref_unsupported, mut settled, mut clock) = (false, true, None);
         let reference = match ref_peer {
             None => Some(RefClock::OWN),
             Some(id) => {
@@ -92,15 +95,16 @@ impl BackingStage {
                 let est = peer.and_then(|p| p.clock_estimate(at as u64, !self.rt.ended(), lock_wait, site));
                 ref_unsupported = est.is_none() && peer.is_some_and(|p| p.clock_unsupported(lock_wait, site));
                 settled = est.is_some_and(|e| e.samples >= MIN_REF_SAMPLES);
-                rules = est.map(|e| e.rules);
                 self.note_restart(tag, est.as_ref(), at);
+                let jump_abs_us = if self.ref_jump_abs.0 == tag { self.ref_jump_abs.1 } else { 0.0 };
+                clock = est.map(|e| RefClockDiag { rules: e.rules, restarts: e.restarts, jump_abs_us });
                 est.map(|e| RefClock { offset_us: e.offset_us, drift_ppm: e.drift_ppm, at_us: at.floor(), restarts: self.ref_restarts, jump_us: self.ref_jump_us })
             }
         };
         // 기준 시계 추정도 ±1000ppm에서 잘린다(`clock.rs`의 `MAX_DRIFT_PPM`)
         let limited = dev.slope_limited || reference.is_some_and(|r| r.drift_ppm.abs() >= MAX_SLOPE_PPM);
         let map = EarMap::compose(&dev, t.out_burst as u32, hidden_us, reference);
-        self.rt.publish(&MapReport { tag, map, limited, ref_unsupported, settled, rules });
+        self.rt.publish(&MapReport { tag, map, limited, ref_unsupported, settled, clock });
         self.published_us = wall_us;
         self.pending = false;
     }
@@ -115,7 +119,12 @@ impl BackingStage {
             // 횟수가 둘 넘게 올랐어도 하나로 센다: 세대는 "이어지지 않는다"는 표시일 뿐이고 움직인 양은 아래에서 통째로 잰다
             // (다시 시작 하나에 표본 6~8개 = 0.75~1초가 들어 이 틱 간격에는 두 번 생기지 않는다).
             self.ref_restarts = self.ref_restarts.wrapping_add(1);
-            self.ref_jump_us += e.offset_us - (p.offset_us + p.drift_ppm * 1e-6 * (at_us - p_at));
+            let jump = e.offset_us - (p.offset_us + p.drift_ppm * 1e-6 * (at_us - p_at));
+            self.ref_jump_us += jump;
+            if self.ref_jump_abs.0 != tag {
+                self.ref_jump_abs = (tag, 0.0);
+            }
+            self.ref_jump_abs.1 += jump.abs();
         }
         self.ref_seen = Some((tag, *e, at_us));
     }

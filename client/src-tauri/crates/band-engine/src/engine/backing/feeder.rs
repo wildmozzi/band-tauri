@@ -429,6 +429,9 @@ impl Run {
         let (Some(m), Some(plan)) = (map, &self.plan) else { return true };
         let s = self.servo.step(&m.map, plan, frame, self.vs.position(), BLOCK_FRAMES);
         if s.resync {
+            // 옮기기 전 어긋난 양도 센다(#364 리뷰 M1): 장치 공백·시계 뜀이 2 ms 넘게 어긋나게 했으면 진단에 그대로 남는다
+            self.ctl.note_err(s.err_frames);
+            self.ctl.sized_resyncs.fetch_add(1, Ordering::Relaxed);
             return false;
         }
         let clamped = self.vs.set_ratio(s.ratio);
@@ -604,7 +607,7 @@ mod tests {
 
         fn publish(&mut self) {
             self.sync.refresh();
-            self.sync.publish(&MapReport { tag: self.sync.reference().0, map: self.map, limited: false, ref_unsupported: false, settled: true, rules: None });
+            self.sync.publish(&MapReport { tag: self.sync.reference().0, map: self.map, limited: false, ref_unsupported: false, settled: true, clock: None });
         }
 
         /// 사상이 `ms`만큼 움직였다(시계 뜀): 같은 장치 프레임이 그만큼 늦은 기준 시각 = 그만큼 뒤의 트랙 위치.

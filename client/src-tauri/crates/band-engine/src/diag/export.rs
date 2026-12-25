@@ -62,11 +62,13 @@ timeline.jsonl  1초 간격 엔진 통계(최근 최대 60분): 백엔드·장�
                 selfPeer는 내보낸 사람 자신의 가명(id-xxxxxxxx)입니다. 다른 연주자 zip의 peer 값과 같은 가명이라
                 결과표가 같은 합주의 zip끼리 짝을 맞춥니다. 값이 바뀐 줄(세션 첫 줄)에만 있습니다.
                 backing(음원 함께 재생, 곡이 적재된 줄에만): state, refPeer(기준 연주자의 가명 — null이면 내 시계가 기준),
-                synced, 곡을 적재한 뒤 누적인 resyncs(다시 맞춘 횟수)·underrunFrames·lateFrames·speedLimited와,
+                synced, 곡을 적재한 뒤 누적인 resyncs(다시 맞춘 횟수)·sizedResyncs(그 가운데 옮기기 전 어긋난 양을
+                errHist에 센 것)·underrunFrames·lateFrames·speedLimited와,
                 그 줄의 1초 구간 값인 err(만든 블록 수 blocks, 서보 |오차| p50Ms·p95Ms·maxMs, 2 ms 이상 블록 수 over2 —
                 0.05 ms 칸의 위 끝), errHist([칸, 블록 수], 칸 폭 0.05 ms, 칸 400 = 20 ms 이상),
                 clock(기준 연주자 시계 추정의 표본마다 쓸 수 있던 뜀 규칙: early 연결 직후 / clean 고른 회선 /
-                backoff 고른 회선이지만 쉬는 중 / rough 거친 회선 — 내 시계가 기준이면 없음). engine.json lastStats의
+                backoff 고른 회선이지만 쉬는 중 / rough 거친 회선, restarts 추정이 뜀으로 다시 시작한 횟수, jumpMs 그때
+                움직인 양의 |합| — 내 시계가 기준이면 없음). engine.json lastStats의
                 err·errHist·clock은 곡을 적재한 뒤 누적입니다. 서보 오차는 내 엔진이 기준 시계 추정에 견준 값이라
                 시계 추정 자체의 오차(한 방향 지연 차의 절반 등)는 들어 있지 않습니다.
 logs/           최근 앱 로그(마스킹됨)
@@ -237,8 +239,12 @@ pub fn build(
     // 엔진이 없을 때 `lastStats`는 타임라인 마지막 샘플이다. 엔진이 막 사라진 뒤 정지 표시 전(최대 1초)이면 그것이 실행 중 샘플이라
     // `corePlacement`가 구간 값이 된다(#203 리뷰 L2). 그래서 그 세션의 줄을 더해 늘 시작부터 누적으로 맞춘다(현재 엔진의
     // `from_stats`와 같은 뜻 — 정지 표시 샘플이 마지막이어도 직전 세션의 누적이 들어간다).
-    let (timeline_info, timeline_jsonl, last_sample, last_config) = diag.with_timeline(|tl, last_config, _| {
+    let (timeline_info, timeline_jsonl, last_sample, last_config) = diag.with_timeline_backing(|tl, last_config, backing_total| {
         let last = tl.last().cloned().map(|mut s| {
+            // 음원 줄의 서보 오차·시계 값은 구간 값이다 — 곡을 적재한 뒤 누적으로 바꾼다(#364 리뷰 L3). 정지 표시 줄에는 없다.
+            if s.backing.is_some() {
+                s.backing = backing_total.cloned();
+            }
             s.core_placement = session_placement(tl, s.session);
             // 스레드 정책은 값이 바뀐 줄에만 있다 — 마지막 샘플에는 그 세션의 값을 채운다(P1-21 2단계).
             s.thread_policy = session_policy(tl, s.session);
@@ -570,7 +576,8 @@ mod tests {
             // P1-21 3단계 ②: README의 threadPolicy 설명에 pCoreMode·adaptive·released(의도한 변경, 해시는 README만)
             // 음원 정렬 진단(format 4): README에 backing 설명, meta.format 3 → 4(의도한 변경 — 곡이 없는 입력이라 engine.json·
             // timeline.jsonl 해시는 그대로)
-            ("README.txt", "1e7a49013dbbdd6418fdbf1353d3df7fb873894c908038fed07c50d39e80193f"),
+            // #364 리뷰: README에 sizedResyncs·clock.restarts·jumpMs 설명(의도한 변경, 해시는 README만)
+            ("README.txt", "85555472e7cf1f17fef54c25902c363c0d4f39f379369df04b4e3afe57220ceb"),
             ("meta.json", "ffcc340549f6739163e98d550d0843a5a77524ed54b420302db23a41a96a7bf5"),
             // P2-17e: engine.json의 config에 resampleQuality(null), stats에 resampler(null)가 생김(의도한 변경)
             // P1-21 2단계: engine.json의 config에 threadPolicy(null)가 생김(의도한 변경)
@@ -640,6 +647,39 @@ mod tests {
         // 정지 표시 뒤
         d.record(3_000, None);
         assert_eq!(last(&d).0, serde_json::json!({"worker": [150, 30, 20], "netRecv": [150, 0, 0]}));
+    }
+
+    /// 엔진이 사라진 뒤 내보내도 `lastStats.backing`의 서보 오차·시계 값은 곡을 적재한 뒤 누적이다(마지막 줄의 구간 값이 아니다,
+    /// #364 리뷰 L3). 정지 표시가 마지막이면 음원 줄이 없다.
+    #[test]
+    fn last_stats_backing_is_cumulative_after_engine_gone() {
+        use super::super::timeline::fixture::{backing_stats, stats_with_peer};
+        use crate::engine::backing::types::{BackingDiag, RefClockDiag, SERVO_ERR_BINS};
+        const PEER: &str = "8a1f0c2e-1111-2222-3333-444455556666";
+        let at = |blocks: u32, clean: u32| {
+            let mut stats = stats_with_peer();
+            stats.backing = Some(backing_stats("t1", Some(PEER), 0));
+            let mut err_hist = vec![0; SERVO_ERR_BINS];
+            err_hist[1] = blocks;
+            let clock = RefClockDiag { rules: band_dsp::clock::RuleCounts { clean, ..Default::default() }, restarts: 0, jump_abs_us: 0.0 };
+            let diag = BackingDiag { track_id: "t1".into(), err_hist, sized_resyncs: 0, clock: Some(clock) };
+            EngineSnapshot { stats, config: EngineConfig::default(), network: true, session: 4, conn_events: vec![], nat: None, self_peer: None, backing_diag: Some(diag) }
+        };
+        let d = Diagnostics::new(10);
+        d.record(1_000, Some(at(100, 8)));
+        d.record(2_000, Some(at(290, 16)));
+        let last = |d: &Diagnostics| -> serde_json::Value {
+            let app = AppInfo { name: "Band".into(), version: "0.1.0".into() };
+            let mut z = zip::ZipArchive::new(Cursor::new(build(None, Ok(Vec::new()), d, app, None, 2_500).unwrap())).unwrap();
+            let mut e = String::new();
+            z.by_name("engine.json").unwrap().read_to_string(&mut e).unwrap();
+            serde_json::from_str::<serde_json::Value>(&e).unwrap()["lastStats"]["backing"].clone()
+        };
+        let b = last(&d);
+        assert_eq!((b["err"]["blocks"].as_u64(), b["clock"]["clean"].as_u64()), (Some(290), Some(16)), "{b}");
+        d.with_timeline(|tl, _, _| assert_eq!(tl.last().unwrap().backing.as_ref().unwrap().err.unwrap().blocks, 190, "줄은 구간 값"));
+        d.record(3_000, None);
+        assert!(last(&d).is_null());
     }
 
     /// 진단 zip의 timeline.jsonl 피어 샘플과 engine.json 마지막 샘플에 입→귀 추정 항(P2-8b)이 들어간다.

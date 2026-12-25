@@ -257,8 +257,9 @@ impl Backing {
         let cmd = self.ctl.cmd();
         let track = cmd.track.as_ref()?;
         let attached = self.ctl.attached.load(Ordering::Acquire);
-        let clock_rules = self.ctl.map(&cmd).filter(|_| attached && cmd.ref_peer_id.is_some()).and_then(|m| m.rules);
-        Some(BackingDiag { track_id: track.id.clone(), err_hist: self.ctl.err_hist(), clock_rules })
+        let clock = self.ctl.map(&cmd).filter(|_| attached && cmd.ref_peer_id.is_some()).and_then(|m| m.clock);
+        let sized_resyncs = self.ctl.sized_resyncs.load(Ordering::Relaxed);
+        Some(BackingDiag { track_id: track.id.clone(), err_hist: self.ctl.err_hist(), sized_resyncs, clock })
     }
 
     /// 변환 작업자를 정한다(앱: `ConvertWorker::current_exe()`). 다음 `convert_begin`부터.

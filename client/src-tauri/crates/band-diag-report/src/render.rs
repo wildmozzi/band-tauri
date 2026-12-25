@@ -315,15 +315,16 @@ fn backing_table(out: &mut String, b: &BackingReport) {
     let _ = writeln!(out, "| 항목 | 값 |\n|---|---|");
     for (k, v) in [
         ("곡 · 곡이 적재된 표본", format!("{} · {}", b.tracks, b.lines)),
-        ("재생 시간", format!("{:.0}s", b.playing_s)),
+        ("재생 시간", format!("{:.0}s — 다른 연주자 시계를 따름 {:.0}s · 내 시계 {:.0}s · 서보 없음 {:.0}s", b.playing_s, b.follow_s, b.own_s, b.unserved_s)),
         ("기준(재생 중 초)", if refs.is_empty() { none() } else { refs }),
         ("서보 |오차| 중앙 / p95 / 최대", format!("{} / {} / {} (블록 {})", ms(b.err_p50_ms), ms(b.err_p95_ms), ms(b.err_max_ms), b.blocks)),
         ("2ms 이상 블록", over),
-        ("다시 맞춤", format!("{}회 — xrun과 같은·앞 표본 {}회", b.resyncs, b.resyncs_near_xrun)),
+        ("다시 맞춤", format!("{}회 — 옮기기 전 오차를 잰 것 {}회 · xrun과 같은·앞 표본 {}회", b.resyncs, b.sized_resyncs, b.resyncs_near_xrun)),
         ("다시 맞춤 시각(세션 시작부터 s)", at),
-        ("언더런 · 늦음(프레임)", format!("{} · {}", b.underrun_frames, b.late_frames)),
+        ("언더런 · 늦음(프레임)", format!("{} · {} (언더런 무음 약 {:.0}ms)", b.underrun_frames, b.late_frames, b.underrun_ms)),
         ("속도 한도 블록", b.speed_limited.to_string()),
         ("기준 시계 뜀 규칙", clock),
+        ("기준 시계 추정 다시 시작", b.clock.map_or_else(none, |c| format!("{}회 · 움직인 양 |합| {:.2}ms", c.restarts, c.jump_ms))),
     ] {
         let _ = writeln!(out, "| {} | {} |", cell(k), cell(&v));
     }

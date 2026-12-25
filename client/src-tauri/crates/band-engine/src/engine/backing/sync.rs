@@ -14,9 +14,11 @@ use parking_lot::Mutex;
 
 use band_dsp::backing::plan::EarMap;
 use band_dsp::clock::RuleCounts;
+
+use super::types::RefClockDiag;
 use band_dsp::stats::{SeqCell, SeqWriter};
 
-const MAP_WORDS: usize = 8;
+const MAP_WORDS: usize = 10;
 pub(crate) type MapCell = SeqCell<MAP_WORDS>;
 
 const F_SYNCED: u64 = 1;
@@ -37,15 +39,16 @@ pub(crate) struct MapReport {
     pub(crate) ref_unsupported: bool,
     /// 소리를 내도 될 만큼 기준 시계 표본이 모였다. 그 전(`synced`만 참)의 사상은 수 ms 틀릴 수 있어 위치를 어림하는 데만 쓴다.
     pub(crate) settled: bool,
-    /// 기준 피어 시계 추정이 표본마다 쓸 수 있던 뜀 규칙의 누적 수(`ClockEstimate::rules`, 진단). 내 시계가 기준이거나 추정이 없으면 None.
-    pub(crate) rules: Option<RuleCounts>,
+    /// 기준 피어 시계 추정의 진단 누적(뜀 규칙·다시 시작). 내 시계가 기준이거나 추정이 없으면 None.
+    pub(crate) clock: Option<RefClockDiag>,
 }
 
 impl MapReport {
     fn pack(&self) -> [u64; MAP_WORDS] {
         let flag = |on: bool, f: u64| if on { f } else { 0 };
-        let flags = flag(self.map.synced, F_SYNCED) | flag(self.limited, F_LIMITED) | flag(self.ref_unsupported, F_REF_UNSUPPORTED) | flag(self.settled, F_SETTLED) | flag(self.rules.is_some(), F_RULES);
-        let r = self.rules.unwrap_or_default();
+        let flags = flag(self.map.synced, F_SYNCED) | flag(self.limited, F_LIMITED) | flag(self.ref_unsupported, F_REF_UNSUPPORTED) | flag(self.settled, F_SETTLED) | flag(self.clock.is_some(), F_RULES);
+        let c = self.clock.unwrap_or_default();
+        let r = c.rules;
         let pair = |a: u32, b: u32| a as u64 | (b as u64) << 32;
         [
             self.tag,
@@ -56,6 +59,8 @@ impl MapReport {
             self.map.jump_us.to_bits(),
             pair(r.early, r.clean),
             pair(r.backoff, r.rough),
+            c.restarts as u64,
+            c.jump_abs_us.to_bits(),
         ]
     }
 
@@ -66,7 +71,11 @@ impl MapReport {
             limited: w[1] & F_LIMITED != 0,
             ref_unsupported: w[1] & F_REF_UNSUPPORTED != 0,
             settled: w[1] & F_SETTLED != 0,
-            rules: (w[1] & F_RULES != 0).then(|| RuleCounts { early: w[6] as u32, clean: (w[6] >> 32) as u32, backoff: w[7] as u32, rough: (w[7] >> 32) as u32 }),
+            clock: (w[1] & F_RULES != 0).then(|| RefClockDiag {
+                rules: RuleCounts { early: w[6] as u32, clean: (w[6] >> 32) as u32, backoff: w[7] as u32, rough: (w[7] >> 32) as u32 },
+                restarts: w[8] as u32,
+                jump_abs_us: f64::from_bits(w[9]),
+            }),
         }
     }
 
@@ -216,11 +225,11 @@ mod tests {
             limited: false,
             ref_unsupported: true,
             settled: false,
-            rules: Some(RuleCounts { early: 7, clean: u32::MAX, backoff: 0, rough: 123_456 }),
+            clock: Some(RefClockDiag { rules: RuleCounts { early: 7, clean: u32::MAX, backoff: 0, rough: 123_456 }, restarts: u32::MAX - 1, jump_abs_us: 12_345.5 }),
         };
         rt.publish(&r);
         assert_eq!(MapReport::read(&cell, rt.reference().0.max(1)), Some(r));
-        let r = MapReport { rules: None, ..r };
+        let r = MapReport { clock: None, ..r };
         rt.publish(&r);
         assert_eq!(MapReport::read(&cell, rt.reference().0.max(1)), Some(r), "내 시계가 기준(규칙 없음)");
         // 기준이 바뀌면 옛 기준의 사상은 보이지 않는다
