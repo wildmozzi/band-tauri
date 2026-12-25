@@ -662,7 +662,7 @@ mod tests {
             let mut err_hist = vec![0; SERVO_ERR_BINS];
             err_hist[1] = blocks;
             let clock = RefClockDiag { rules: band_dsp::clock::RuleCounts { clean, ..Default::default() }, restarts: 0, jump_abs_us: 0.0 };
-            let diag = BackingDiag { track_id: "t1".into(), err_hist, sized_resyncs: 0, clock: Some(clock) };
+            let diag = BackingDiag { track_id: "t1".into(), err_hist, sized_resyncs: 0, clock: Some(clock), feeder: Default::default() };
             EngineSnapshot { stats, config: EngineConfig::default(), network: true, session: 4, conn_events: vec![], nat: None, self_peer: None, backing_diag: Some(diag) }
         };
         let d = Diagnostics::new(10);

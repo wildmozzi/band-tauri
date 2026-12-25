@@ -10,6 +10,7 @@ use serde::Serialize;
 use super::mask::{mask_addr, pseudonymize};
 use band_dsp::config::CodecKind;
 use band_dsp::relay_codec::CodecReason;
+use crate::engine::backing::stall::{FeederDiag, StallHist};
 use crate::engine::backing::types::{BackingDiag, BackingState, BackingStats, RefClockDiag, SERVO_ERR_BIN_MS, SERVO_ERR_BINS};
 use crate::engine::report::EngineStats;
 use band_dsp::clock::RuleCounts;
@@ -196,6 +197,32 @@ pub(crate) struct BackingSample {
     /// 기준 피어 시계 추정의 이 구간 값: 표본마다 쓸 수 있던 뜀 규칙의 수, 다시 시작 횟수와 움직인 양의 |합|. 내 시계가 기준이면 키가 없다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) clock: Option<ClockWindow>,
+    /// 음원 스레드(`band-backing`)가 이 구간에 20 ms 넘게 밀렸으면 그 크기(P1-14d). 밀리지 않은 줄에는 키가 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) feeder: Option<FeederWindow>,
+}
+
+/// 음원 스레드 밀림의 구간 값(ms — 칸의 아래 끝: 0·1·2·5·10·20·50·100·200·500, `STALL_BIN_EDGES_MS`). `wakeLateMs` = 자겠다고 한
+/// 시간보다 늦게 돌기 시작한 양의 최대(CPU를 못 받음), `tickMs` = 한 번 도는 데 걸린 시간의 최대, `offCpuMs` = 그 가운데 CPU를 쓰지
+/// 않은 시간의 최대(도는 도중 밀려남·페이지 다시 읽기·락). 링에 앞서 채운 양(0.1초)을 넘으면 언더런이 난다.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FeederWindow {
+    pub(crate) wake_late_ms: u32,
+    pub(crate) tick_ms: u32,
+    pub(crate) off_cpu_ms: u32,
+}
+
+/// 이보다 덜 밀린 구간은 적지 않는다(ms).
+const FEEDER_STALL_MIN_MS: u32 = 20;
+
+impl FeederWindow {
+    /// 앞 누적 `prev`와의 차에서. 20 ms 넘게 밀린 것이 없으면 None.
+    fn since(cur: &FeederDiag, prev: &FeederDiag) -> Option<Self> {
+        let top = |c: &StallHist, p: &StallHist| c.top_ms_since(p).unwrap_or(0);
+        let w = Self { wake_late_ms: top(&cur.wake_late, &prev.wake_late), tick_ms: top(&cur.tick, &prev.tick), off_cpu_ms: top(&cur.off_cpu, &prev.off_cpu) };
+        (w.wake_late_ms.max(w.tick_ms).max(w.off_cpu_ms) >= FEEDER_STALL_MIN_MS).then_some(w)
+    }
 }
 
 /// 서보 |오차|(ms) 요약 — 값은 칸의 위 끝(0.05 ms 단위, 20 ms 이상 칸은 20)이다. `over2` = 2 ms 이상인 블록 수.
@@ -263,12 +290,24 @@ pub(crate) struct BackingSeen {
     hist: Option<(String, Vec<u32>)>,
     /// (엔진 세션, 기준 피어 id, 시계 추정 누적)
     clock: Option<(u64, String, RefClockDiag)>,
+    /// (곡 id, 음원 스레드 밀림 누적)
+    feeder: Option<(String, FeederDiag)>,
 }
 
 impl BackingSample {
     /// 통계와 진단 누적에서 한 줄을 만든다. `seen`이 있으면 구간 값(직전 누적과의 차)으로, 없으면 곡을 적재한 뒤 누적으로(`lastStats`).
     pub(crate) fn record(st: &BackingStats, d: Option<&BackingDiag>, session: u64, seen: Option<&mut BackingSeen>) -> Self {
         let d = d.filter(|d| d.track_id == st.track_id);
+        let mut seen = seen;
+        // 밀림: 앞 줄의 누적과의 차(곡이 바뀌었거나 누적이 줄었으면 — 곡을 다시 적재 — 처음부터), `lastStats`는 곡을 적재한 뒤 전부
+        let feeder = d.and_then(|d| {
+            let zero = FeederDiag::default();
+            let prev = seen.as_deref().and_then(|s| s.feeder.as_ref()).filter(|(t, p)| *t == d.track_id && p.ticks <= d.feeder.ticks).map_or(zero, |x| x.1);
+            if let Some(s) = seen.as_deref_mut() {
+                s.feeder = Some((d.track_id.clone(), d.feeder));
+            }
+            FeederWindow::since(&d.feeder, &prev)
+        });
         let (hist, clock) = match (d, seen) {
             (Some(d), Some(seen)) => {
                 let hist = match &seen.hist {
@@ -322,6 +361,7 @@ impl BackingSample {
             err: ErrWindow::of(&hist),
             err_hist: hist.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| [i as u32, *n]).collect(),
             clock: clock.map(ClockWindow::of),
+            feeder,
         }
     }
 }
@@ -744,7 +784,7 @@ pub(super) mod tests {
             }
             let restarts = clean / 50;
             let clock = RefClockDiag { rules: RuleCounts { clean, ..Default::default() }, restarts, jump_abs_us: restarts as f64 * 1500.0 };
-            BackingDiag { track_id: track.into(), err_hist, sized_resyncs: restarts as u64, clock: Some(clock) }
+            BackingDiag { track_id: track.into(), err_hist, sized_resyncs: restarts as u64, clock: Some(clock), feeder: Default::default() }
         };
         let mut seen = BackingSeen::default();
         const PEER: &str = "8a1f0c2e-1111-2222-3333-444455556666";

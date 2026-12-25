@@ -190,6 +190,8 @@ pub struct BackingDiag {
     pub sized_resyncs: u64,
     /// 기준 피어 시계 추정의 진단 누적. 내 시계가 기준이거나 엔진이 없으면 None.
     pub clock: Option<RefClockDiag>,
+    /// 음원 스레드 밀림의 누적(늦게 깸·도는 시간·CPU 밖·페이지 폴트 — `stall` 모듈). 곡을 적재할 때 0부터 센다.
+    pub feeder: super::stall::FeederDiag,
 }
 
 /// 기준 피어 시계 추정의 진단 누적(`BackingDiag::clock`) — 그 피어 객체를 만든 뒤.

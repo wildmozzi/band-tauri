@@ -1429,7 +1429,7 @@ fn backing_case(c: &BackingCase) -> Diagnostics {
             memory_bytes: 1,
         });
         let sized_resyncs = if c.sized { resyncs } else { 0 };
-        let backing_diag = Some(BackingDiag { track_id: "track-1".into(), err_hist: hist.clone(), sized_resyncs, clock: (!c.own).then_some(clock) });
+        let backing_diag = Some(BackingDiag { track_id: "track-1".into(), err_hist: hist.clone(), sized_resyncs, clock: (!c.own).then_some(clock), feeder: Default::default() });
         d.record(T0 + i * 1000, Some(EngineSnapshot { stats, config: Default::default(), network: true, session: 1, conn_events: Vec::new(), nat: None, self_peer: None, backing_diag }));
     }
     d
@@ -1556,7 +1556,7 @@ fn backing_windows_restart_on_new_track() {
             late_frames: 0,
             memory_bytes: 1,
         });
-        EngineSnapshot { stats, config: Default::default(), network: true, session: 1, conn_events: Vec::new(), nat: None, self_peer: None, backing_diag: Some(BackingDiag { track_id: track.into(), err_hist: hist, sized_resyncs: 0, clock: None }) }
+        EngineSnapshot { stats, config: Default::default(), network: true, session: 1, conn_events: Vec::new(), nat: None, self_peer: None, backing_diag: Some(BackingDiag { track_id: track.into(), err_hist: hist, sized_resyncs: 0, clock: None, feeder: Default::default() }) }
     };
     for (i, (track, n, rs)) in [("a", 100, 0), ("a", 300, 1), ("b", 50, 0), ("b", 120, 2)].into_iter().enumerate() {
         d.record(T0 + i as u64 * 1000, Some(mk(track, n, rs)));

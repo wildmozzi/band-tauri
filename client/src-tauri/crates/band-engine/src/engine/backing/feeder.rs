@@ -27,6 +27,7 @@ use band_dsp::stats::AudioCounters;
 
 use super::ctl::Ctl;
 use super::rt::{BackingProd, RAMP_SECONDS};
+use super::stall::TickClock;
 use super::store::BackingTrack;
 use super::sync::{MapCell, MapReport};
 
@@ -128,9 +129,17 @@ impl Feeder {
         let handle = std::thread::Builder::new()
             .name("band-backing".into())
             .spawn(move || {
+                // 시계는 여기서만 읽는다(밀림 계측 — `stall`). `Run`은 시계를 모른다
+                let ctl = run.ctl.clone();
+                let timing = &ctl.timing;
                 while !s.load(Ordering::Acquire) {
+                    let clock = TickClock::begin();
                     let busy = run.tick();
+                    let slept_from = clock.end(busy, timing);
                     std::thread::park_timeout(if busy { TICK } else { IDLE_TICK });
+                    if busy {
+                        TickClock::woke(slept_from, TICK, timing);
+                    }
                 }
                 // 남은 블록은 콜백이 버린다(엔진이 곧 멈춘다)
                 run.halt();

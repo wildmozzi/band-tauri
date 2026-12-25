@@ -61,6 +61,7 @@ use std::time::{Duration, Instant};
 
 use band_dsp::backing::encoder::OggOpusEncoder;
 use band_dsp::config::{CodecKind, EngineConfig};
+use band_engine::testing::engine::backing::stall::{FeederDiag, StallHist, STALL_BIN_EDGES_MS};
 use band_engine::testing::engine::backing::types::{BackingState, BackingStemInfo, BackingTransport};
 use band_engine::testing::engine::metronome::MetronomeConfig;
 use band_engine::testing::engine::record::{RecordOptions, TrackKind};
@@ -77,7 +78,7 @@ use serde_json::json;
 
 #[path = "support/rss.rs"]
 mod rss;
-use rss::{mem_counters, rss_bytes};
+use rss::{hard_faults, mem_counters, rss_bytes, trim_working_set};
 
 const PEERS: usize = 6;
 const WARMUP: Duration = Duration::from_secs(5);
@@ -425,6 +426,11 @@ struct Follow {
     metro_synced_end: bool,
     metro_unsynced_secs: u32,
     not_sounding_secs: u32,
+    /// 음원 스레드 밀림 누적: 측정 시작 때와 마지막 표본(`Backing::diag().feeder`).
+    feeder0: FeederDiag,
+    feeder: FeederDiag,
+    /// 앞서 채우는 목표의 최대(ms).
+    lead_max_ms: u32,
 }
 
 impl Follow {
@@ -464,6 +470,8 @@ struct FullMinute {
     commit_max: Option<u64>,
     /// 그 분의 페이지 폴트 수(소프트 + 하드).
     faults: u32,
+    /// 그 가운데 디스크에서 읽어 온 것(하드).
+    hard_faults: u32,
 }
 
 /// 언더런이 늘어난 1초 표본 하나.
@@ -474,6 +482,58 @@ struct UnderrunEvent {
     frames: u64,
     /// 그때의 곡 위치(초, 음수 = 시작 전).
     song_pos_s: f32,
+    /// 그 1초 동안 그 엔진의 음원 스레드가 밀린 크기(칸의 아래 끝 ms): 늦게 깸 · 도는 시간 · CPU 밖.
+    stall_ms: [Option<u32>; 3],
+    /// 그 1초의 프로세스 페이지 폴트(전체, 하드).
+    faults: u32,
+    hard_faults: u32,
+}
+
+/// 부하 도우미(측정용 — 음원 스레드가 밀리는 조건을 만든다). 켜면 리포트 머리에 적힌다.
+/// - `SOAK_CPU_HOG=n`: 보통 우선순위로 쉬지 않고 도는 스레드 n개를 **다른 프로세스**로 띄운다(다른 앱이 CPU를 다 쓰는 PC).
+/// - `SOAK_TRIM_SECS=s`: s초마다 이 프로세스의 작업 집합을 비운다(OS가 덜어 내는 것을 흉내 — 다시 만지면 가벼운 폴트).
+struct Stress {
+    hog: Option<std::process::Child>,
+    hog_threads: u32,
+    trim_secs: u32,
+}
+
+impl Stress {
+    fn start(run_secs: f64) -> Stress {
+        let num = |k: &str| std::env::var(k).ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0);
+        let (hog_threads, trim_secs) = (num("SOAK_CPU_HOG"), num("SOAK_TRIM_SECS"));
+        let hog = (hog_threads > 0).then(|| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["soak_hog", "--exact", "--ignored"])
+                .env("SOAK_HOG_THREADS", hog_threads.to_string())
+                .env("SOAK_HOG_SECS", format!("{:.0}", run_secs + 300.0))
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("부하 도우미 프로세스")
+        });
+        Stress { hog, hog_threads, trim_secs }
+    }
+
+    fn label(&self) -> String {
+        let mut v = Vec::new();
+        if self.hog_threads > 0 {
+            v.push(format!("다른 프로세스의 CPU 부하 스레드 {}개(보통 우선순위)", self.hog_threads));
+        }
+        if self.trim_secs > 0 {
+            v.push(format!("작업 집합 비우기 {}초마다", self.trim_secs));
+        }
+        v.join(" · ")
+    }
+}
+
+impl Drop for Stress {
+    fn drop(&mut self) {
+        if let Some(mut c) = self.hog.take() {
+            c.kill().ok();
+            c.wait().ok();
+        }
+    }
 }
 
 struct FullReport {
@@ -487,6 +547,8 @@ struct FullReport {
     tap_frames: u64,
     tap_nonzero: bool,
     rec: RecCheck,
+    /// 켠 부하 도우미(없으면 빈 문자열).
+    stress: String,
 }
 
 /// 측정 구간 동안의 전체 기능 상태(표본 수집).
@@ -508,7 +570,11 @@ struct FullRun {
     minutes: Vec<FullMinute>,
     commit_end: Option<u64>,
     prev_faults: Option<u32>,
+    prev_hard: Option<u32>,
+    /// 직전 표본의 음원 스레드 밀림 누적(엔진별).
+    feeder_prev: Vec<FeederDiag>,
     underrun_events: Vec<UnderrunEvent>,
+    stress: Stress,
 }
 
 impl FullRun {
@@ -516,6 +582,7 @@ impl FullRun {
     fn setup(engines: &mut [Engine]) -> FullRun {
         let secs = song_secs();
         let frames = secs * 48_000;
+        let stress = Stress::start(soak_minutes() * 60.0);
         let t = Instant::now();
         let stem = make_stem(frames);
         println!("  음원: {secs}초 × 6스템, 스템당 {:.1}MB(인코딩 {:.1}초)", stem.len() as f64 / 1e6, t.elapsed().as_secs_f64());
@@ -581,7 +648,10 @@ impl FullRun {
             minutes: Vec::new(),
             commit_end: None,
             prev_faults: None,
+            prev_hard: None,
+            feeder_prev: Vec::new(),
             underrun_events: Vec::new(),
+            stress,
         }
     }
 
@@ -593,6 +663,12 @@ impl FullRun {
             assert!(s.metronome.synced, "p{i} 메트로놈 시간축이 없다");
             self.base.push([b.resyncs, b.underrun_frames, b.late_frames, b.speed_limited, s.metronome.clicks, s.metronome.late_clicks]);
         }
+        for (f, e) in self.engines.iter_mut().zip(engines) {
+            f.feeder0 = e.backing().diag().map(|d| d.feeder).unwrap_or_default();
+            f.feeder = f.feeder0;
+        }
+        self.feeder_prev = self.engines.iter().map(|f| f.feeder0).collect();
+        (self.prev_faults, self.prev_hard) = (mem_counters().map(|c| c.faults), hard_faults());
         self.tap_frames0 = self.tap_frames.load(Ordering::Relaxed);
         std::fs::create_dir_all(&self.rec_dir).unwrap();
         engines[0].record_start(RecordOptions { include_mix: true, name: Some("soak-full".into()), ..Default::default() }, &self.rec_dir).unwrap();
@@ -637,8 +713,18 @@ impl FullRun {
             self.dither ^= self.dither << 17;
             std::thread::sleep(Duration::from_micros(1500 + self.dither % 500));
         }
+        // 이 1초의 프로세스 페이지 폴트(전체·하드)
+        let mem = mem_counters();
+        let hard = hard_faults();
+        let sec_faults = mem.zip(self.prev_faults).map_or(0, |(c, p)| c.faults.wrapping_sub(p));
+        let sec_hard = hard.zip(self.prev_hard).map_or(0, |(h, p)| h.wrapping_sub(p));
+        self.prev_hard = hard.or(self.prev_hard);
         for (i, s) in stats.iter().enumerate() {
             let f = &mut self.engines[i];
+            let feeder = engines[i].backing().diag().map(|d| d.feeder).unwrap_or_default();
+            let prev = std::mem::replace(&mut self.feeder_prev[i], feeder);
+            f.feeder = feeder;
+            f.lead_max_ms = f.lead_max_ms.max(engines[i].backing().lead_ms());
             if let Some((err, servo, speed)) = best[i] {
                 Follow::at(&mut f.align, minute).push(err);
                 f.servo_abs.push(servo.abs());
@@ -657,7 +743,8 @@ impl FullRun {
                     }
                     self.minutes[minute].underrun += grew;
                     let song_pos_s = ((engines[i].now_us() + self.off_us[i] - self.song_start_us) / 1e6) as f32;
-                    self.underrun_events.push(UnderrunEvent { sec: self.sec, engine: i, frames: grew, song_pos_s });
+                    let stall_ms = [feeder.wake_late.top_ms_since(&prev.wake_late), feeder.tick.top_ms_since(&prev.tick), feeder.off_cpu.top_ms_since(&prev.off_cpu)];
+                    self.underrun_events.push(UnderrunEvent { sec: self.sec, engine: i, frames: grew, song_pos_s, stall_ms, faults: sec_faults, hard_faults: sec_hard });
                 }
             }
             if let Some(v) = s.cpu.backing_pct {
@@ -681,17 +768,21 @@ impl FullRun {
         while self.minutes.len() <= minute {
             self.minutes.push(FullMinute::default());
         }
-        if let Some(c) = mem_counters() {
+        self.minutes[minute].hard_faults += sec_hard;
+        if let Some(c) = mem {
             let m = &mut self.minutes[minute];
             m.rss_min = Some(m.rss_min.map_or(c.rss, |x| x.min(c.rss)));
             m.rss_max = Some(m.rss_max.map_or(c.rss, |x| x.max(c.rss)));
             m.commit_min = Some(m.commit_min.map_or(c.commit, |x| x.min(c.commit)));
             m.commit_max = Some(m.commit_max.map_or(c.commit, |x| x.max(c.commit)));
-            m.faults += self.prev_faults.map_or(0, |p| c.faults.wrapping_sub(p));
+            m.faults += sec_faults;
             self.prev_faults = Some(c.faults);
             self.commit_end = Some(c.commit);
         }
         self.sec += 1;
+        if self.stress.trim_secs > 0 && self.sec.is_multiple_of(self.stress.trim_secs) {
+            trim_working_set();
+        }
         // 곡이 끝나면 방장이 다시 건다(모든 엔진이 끝까지 낸 뒤).
         if engines.iter().all(|e| e.backing().stats().is_some_and(|b| b.state == BackingState::Ended)) {
             self.song_start_us = start_song(engines);
@@ -726,7 +817,7 @@ impl FullRun {
         } else {
             std::fs::remove_dir_all(&self.rec_dir).ok();
         }
-        FullReport { song_secs: self.song_frames / 48_000, songs: self.songs, engines: self.engines, minutes: self.minutes, commit_end: self.commit_end, underrun_events: self.underrun_events, tap_frames, tap_nonzero: self.tap_nonzero.load(Ordering::Relaxed), rec }
+        FullReport { song_secs: self.song_frames / 48_000, songs: self.songs, engines: self.engines, minutes: self.minutes, commit_end: self.commit_end, underrun_events: self.underrun_events, tap_frames, tap_nonzero: self.tap_nonzero.load(Ordering::Relaxed), rec, stress: self.stress.label() }
     }
 }
 
@@ -962,9 +1053,12 @@ fn render_full(md: &mut String, f: &FullReport, elapsed_s: f64) -> serde_json::V
     use std::fmt::Write;
     let s = full_summary(f, elapsed_s);
     let _ = writeln!(md, "\n## 전체 기능\n\n음원 {}초 × 6스템을 {}번 걸었다(6엔진, 기준 p0). 메트로놈 {METRO_BPM}BPM(6엔진). p0: 관객 PA + 방송 탭 + 녹음.\n", f.song_secs, f.songs);
+    if !f.stress.is_empty() {
+        let _ = writeln!(md, "**부하 도우미를 켠 측정이다(야간 판정용 실행이 아니다): {}.**\n", f.stress);
+    }
     let _ = writeln!(md, "| 엔진 | 음원 위치 오차 평균 ms | 분 평균 최소~최대 ms | 끝−처음 ms | 서보 오차 절댓값 p50/p99/최대 ms | 속도 평균 ppm | 다시 맞춤 | 언더런 | 늦은 프레임 | 속도 한도 블록 | 음원 스레드 CPU % | 워커 CPU % | 시계 추정 오차 분 평균 최소~최대 ms | 클릭(늦음) |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     let range = |v: &[f64]| if v.is_empty() { "n/a".to_string() } else { format!("{:+.3}~{:+.3}", v.iter().cloned().fold(f64::MAX, f64::min), v.iter().cloned().fold(f64::MIN, f64::max)) };
-    let mut rows = Vec::new();
+    let mut rows: Vec<serde_json::Value> = Vec::new();
     for (i, e) in f.engines.iter().enumerate() {
         let all: Vec<f32> = e.align.iter().flatten().copied().collect();
         let mm: Vec<f64> = Follow::minute_means(&e.align).into_iter().flatten().collect();
@@ -1010,6 +1104,47 @@ fn render_full(md: &mut String, f: &FullReport, elapsed_s: f64) -> serde_json::V
             "notSoundingSeconds": e.not_sounding_secs,
         }));
     }
+    // 음원 스레드 밀림(측정 구간): 칸별 횟수(측정 시작 뒤 증분)와 최대
+    let edges: Vec<String> = std::iter::once("<1".to_string()).chain(STALL_BIN_EDGES_MS.iter().map(|e| format!("≥{e}"))).collect();
+    let _ = writeln!(
+        md,
+        "\n### 음원 스레드(`band-backing`) 밀림\n\n늦게 깸 = 자겠다고 한 10ms보다 늦게 돌기 시작한 양(CPU를 못 받음) · 도는 시간 = 한 번 도는 벽시계 시간 · CPU 밖 = 그 가운데 CPU를 쓰지 않은 시간(선점·페이지 다시 읽기·락). \
+         칸(ms): {}. 최대는 곡을 적재한 뒤(예열 포함) 값이다. 앞서 채운 양(0.1초)보다 길게 밀리면 언더런이 난다.\n\n| 엔진 | 돈 횟수 | 늦게 깸 ≥20ms 횟수 / 최대 ms | 도는 시간 ≥20ms 횟수 / 최대 ms | CPU 밖 ≥20ms 횟수 / 최대 ms | 가장 오래 돈 때의 CPU 밖 ms · 폴트 | 한 번 도는 동안 폴트 최대 | 앞서 채움 최대 ms |\n|---|---|---|---|---|---|---|---|",
+        edges.join(" · ")
+    );
+    let since = |c: &StallHist, b: &StallHist| -> Vec<u32> { c.bins.iter().zip(&b.bins).map(|(x, y)| x.saturating_sub(*y)).collect() };
+    let over20 = |v: &[u32]| v[5..].iter().sum::<u32>();
+    let ms = |us: u64| us as f64 / 1000.0;
+    for (i, (e, row)) in f.engines.iter().zip(rows.iter_mut()).enumerate() {
+        let (c, b) = (&e.feeder, &e.feeder0);
+        let (wl, tk, oc) = (since(&c.wake_late, &b.wake_late), since(&c.tick, &b.tick), since(&c.off_cpu, &b.off_cpu));
+        let _ = writeln!(
+            md,
+            "| p{i} | {} | {} / {:.1} | {} / {:.1} | {} / {:.1} | {:.1} · {} | {} | {} |",
+            c.ticks.saturating_sub(b.ticks),
+            over20(&wl),
+            ms(c.wake_late.max_us),
+            over20(&tk),
+            ms(c.tick.max_us),
+            over20(&oc),
+            ms(c.off_cpu.max_us),
+            ms(c.worst_off_cpu_us),
+            c.worst_faults,
+            c.faults_max,
+            e.lead_max_ms
+        );
+        row["feeder"] = json!({
+            "ticks": c.ticks.saturating_sub(b.ticks),
+            "binEdgesMs": STALL_BIN_EDGES_MS,
+            "wakeLate": { "bins": wl, "maxMs": ms(c.wake_late.max_us) },
+            "tick": { "bins": tk, "maxMs": ms(c.tick.max_us) },
+            "offCpu": { "bins": oc, "maxMs": ms(c.off_cpu.max_us) },
+            "worstTickOffCpuMs": ms(c.worst_off_cpu_us),
+            "worstTickFaults": c.worst_faults,
+            "tickFaultsMax": c.faults_max,
+            "leadMaxMs": e.lead_max_ms,
+        });
+    }
     let r = &f.rec;
     let _ = writeln!(md, "\n| 항목 | 값 |\n|---|---|");
     let _ = writeln!(md, "| 방송 탭 프레임(기대 대비) | {} ({:.3}%) |", f.tap_frames, s.tap_pct);
@@ -1023,21 +1158,23 @@ fn render_full(md: &mut String, f: &FullReport, elapsed_s: f64) -> serde_json::V
         let cols: Vec<String> = means.iter().map(|m| cell(m.get(k).copied().flatten())).collect();
         let _ = writeln!(md, "| {k} | {} | {} |", cols.join(" | "), sp.map(|x| format!("{x:.3}")).unwrap_or_else(|| "—".into()));
     }
-    let _ = writeln!(md, "\n### 음원 언더런·RSS 분 단위\n\n| 분 | 언더런 프레임(6엔진 합) | RSS 최소~최대 MB | 커밋 최소~최대 MB | 페이지 폴트 |\n|---|---|---|---|---|");
+    let _ = writeln!(md, "\n### 음원 언더런·RSS 분 단위\n\n| 분 | 언더런 프레임(6엔진 합) | RSS 최소~최대 MB | 커밋 최소~최대 MB | 페이지 폴트 | 그 가운데 디스크에서 읽음 |\n|---|---|---|---|---|---|");
     for (k, m) in f.minutes.iter().enumerate() {
-        let _ = writeln!(md, "| {k} | {} | {}~{} | {}~{} | {} |", m.underrun, mb(m.rss_min), mb(m.rss_max), mb(m.commit_min), mb(m.commit_max), m.faults);
+        let _ = writeln!(md, "| {k} | {} | {}~{} | {}~{} | {} | {} |", m.underrun, mb(m.rss_min), mb(m.rss_max), mb(m.commit_min), mb(m.commit_max), m.faults, m.hard_faults);
     }
     if !f.underrun_events.is_empty() {
         const SHOWN: usize = 120;
-        let _ = writeln!(md, "\n### 음원 언더런이 난 초({}개 중 처음 {}개)\n\n| 측정 초 | 엔진 | 프레임(ms) | 곡 위치 s |\n|---|---|---|---|", f.underrun_events.len(), f.underrun_events.len().min(SHOWN));
+        let _ = writeln!(md, "\n### 음원 언더런이 난 초({}개 중 처음 {}개)\n\n| 측정 초 | 엔진 | 프레임(ms) | 곡 위치 s | 그 초의 밀림(칸 아래 끝 ms): 늦게 깸 / 도는 시간 / CPU 밖 | 그 초의 페이지 폴트(디스크) |\n|---|---|---|---|---|---|", f.underrun_events.len(), f.underrun_events.len().min(SHOWN));
+        let st = |v: Option<u32>| v.map(|x| x.to_string()).unwrap_or_else(|| "—".into());
         for ev in f.underrun_events.iter().take(SHOWN) {
-            let _ = writeln!(md, "| {} | p{} | {} ({:.1}) | {:.1} |", ev.sec, ev.engine, ev.frames, ev.frames as f64 / 48.0, ev.song_pos_s);
+            let _ = writeln!(md, "| {} | p{} | {} ({:.1}) | {:.1} | {} / {} / {} | {} ({}) |", ev.sec, ev.engine, ev.frames, ev.frames as f64 / 48.0, ev.song_pos_s, st(ev.stall_ms[0]), st(ev.stall_ms[1]), st(ev.stall_ms[2]), ev.faults, ev.hard_faults);
         }
     }
     json!({
-        "minutes": f.minutes.iter().map(|m| json!({ "underrunFrames": m.underrun, "rssMinBytes": m.rss_min, "rssMaxBytes": m.rss_max, "commitMinBytes": m.commit_min, "commitMaxBytes": m.commit_max, "pageFaults": m.faults })).collect::<Vec<_>>(),
-        "underrunEvents": f.underrun_events.iter().map(|ev| json!({ "sec": ev.sec, "engine": ev.engine, "frames": ev.frames, "songPosS": ev.song_pos_s })).collect::<Vec<_>>(),
+        "minutes": f.minutes.iter().map(|m| json!({ "underrunFrames": m.underrun, "rssMinBytes": m.rss_min, "rssMaxBytes": m.rss_max, "commitMinBytes": m.commit_min, "commitMaxBytes": m.commit_max, "pageFaults": m.faults, "hardFaults": m.hard_faults })).collect::<Vec<_>>(),
+        "underrunEvents": f.underrun_events.iter().map(|ev| json!({ "sec": ev.sec, "engine": ev.engine, "frames": ev.frames, "songPosS": ev.song_pos_s, "wakeLateMs": ev.stall_ms[0], "tickMs": ev.stall_ms[1], "offCpuMs": ev.stall_ms[2], "pageFaults": ev.faults, "hardFaults": ev.hard_faults })).collect::<Vec<_>>(),
         "commitGrowthMb": commit_growth_mb(f),
+        "stress": f.stress,
         "songSecs": f.song_secs,
         "songs": f.songs,
         "backingSpreadMs": { "max": s.spread_max, "perMinute": s.spread },
@@ -1572,6 +1709,30 @@ fn soak_balanced() {
 #[ignore = "soak(야간 회귀 판정, 기본 60분): SOAK_MINUTES=3 cargo test --release --test soak soak_ultra_low -- --ignored --nocapture"]
 fn soak_ultra_low() {
     run(preset_ultra_low());
+}
+
+/// 부하 도우미(`Stress`): 보통 우선순위로 쉬지 않고 도는 스레드 `SOAK_HOG_THREADS`개를 `SOAK_HOG_SECS`초 돌린다. `soak_full`이
+/// `SOAK_CPU_HOG`를 받으면 이 시험을 자식 프로세스로 띄우고 끝날 때 죽인다. 혼자 돌리면(값 없음) 아무것도 하지 않는다.
+#[test]
+#[ignore = "soak_full의 부하 도우미(SOAK_CPU_HOG) — 따로 돌리지 않는다"]
+fn soak_hog() {
+    let num = |k: &str| std::env::var(k).ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+    let until = Instant::now() + Duration::from_secs(num("SOAK_HOG_SECS"));
+    let threads: Vec<_> = (0..num("SOAK_HOG_THREADS"))
+        .map(|_| {
+            std::thread::spawn(move || {
+                let mut x = 1u64;
+                while Instant::now() < until {
+                    for _ in 0..1_000_000 {
+                        x = std::hint::black_box(x.wrapping_mul(6364136223846793005).wrapping_add(1));
+                    }
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().ok();
+    }
 }
 
 #[test]

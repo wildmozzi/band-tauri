@@ -13,6 +13,7 @@ use band_dsp::backing::plan::Transport;
 use band_dsp::stats::AtomicF32;
 
 use super::rt::BackingRtShared;
+use super::stall::FeederTiming;
 use super::store::BackingTrack;
 use super::sync::{MapCell, MapReport, RefPlan};
 use super::types::{servo_err_bin, STEM_SLOTS, SERVO_ERR_BINS};
@@ -75,6 +76,8 @@ pub(crate) struct Ctl {
     pub(crate) speed_limited: AtomicU64,
     /// 서보 |오차| 히스토그램(블록마다 하나, 곡을 적재한 뒤 누적 — 진단 `Backing::diag`). 음원 스레드만 더한다(원자값, 락·할당 없음).
     err_hist: [AtomicU32; SERVO_ERR_BINS],
+    /// 음원 스레드 밀림 계측(곡을 적재한 뒤 누적 — 진단 `Backing::diag`). 음원 스레드만 적는다.
+    pub(crate) timing: FeederTiming,
     /// 기준 피어 선택(워커가 읽는다).
     pub(crate) refs: Arc<RefPlan>,
     /// 지금 엔진의 워커가 내는 귀 시각 사상. 엔진이 없으면 None.
@@ -111,6 +114,7 @@ impl Default for Ctl {
             speed_ppm: AtomicF32::new(f32::NAN),
             speed_limited: AtomicU64::new(0),
             err_hist: std::array::from_fn(|_| AtomicU32::new(0)),
+            timing: FeederTiming::default(),
             refs: Arc::default(),
             map: Mutex::new(None),
             counts_base: Mutex::new([0; 4]),
@@ -275,6 +279,7 @@ impl Ctl {
         for b in &self.err_hist {
             b.store(0, Ordering::Relaxed);
         }
+        self.timing.reset();
     }
 }
 
