@@ -52,7 +52,7 @@ export function createFakePerformSession(initial: Partial<PerformState> = {}): F
     setMonitor: () => {},
     setMasterGain: () => {},
     setHostMetronome: async () => true,
-    setHostMetronomePlan: async () => ({ planId: null, sinceIssuedMs: 0 }),
+    setHostMetronomePlan: async () => ({ planId: null, sinceIssuedMs: 0, startUs: null }),
     pollStats: async () => {},
     dispose: () => {},
   }

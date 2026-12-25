@@ -79,7 +79,7 @@ afterEach(() => {
 describe('PerformMetronome 방장 계획', () => {
   it('값을 범위 안으로 맞춰 엔진에 넣고, 엔진이 정한 startUs를 방에 알리고, 계획 번호와 걸린 시간을 돌려준다', async () => {
     const { metronome, world, configs, sent } = setup()
-    expect(await metronome.setHostPlan(true, 999, 0)).toEqual({ planId: 1, sinceIssuedMs: 3 })
+    expect(await metronome.setHostPlan(true, 999, 0)).toEqual({ planId: 1, sinceIssuedMs: 3, startUs: 777_000 })
     expect(configs).toEqual([{ running: true, bpm: 300, beatsPerBar: 1 }])
     expect(world.view).toEqual({ running: true, bpm: 300, beatsPerBar: 1, leaderId: null, planId: 1 })
     expect(sent).toEqual([{ type: 'metronome', state: { running: true, bpm: 300, beatsPerBar: 1, startUs: 777_000 } }])
@@ -333,12 +333,12 @@ describe('PerformMetronome 재시작 때 기억 (#308 H1·H2, #208 리뷰 L-2)',
     expect(world.restart).toEqual({ hostedMetronome: { bpm: 96, beatsPerBar: 6, beatUnit: 8 }, owesStopNotice: false })
   })
 
-  it('기억: 마디 수 제한 계획은 정지만 알리고, 따르는 중·꺼짐이면 아무것도 하지 않는다', async () => {
+  it('기억: 마디 수 제한 계획도 정지를 알리고(다시 걸 계획은 아래 시험), 따르는 중·꺼짐이면 아무것도 하지 않는다', async () => {
     const counting = setup()
     await counting.metronome.setHostPlan(true, 120, 4, 2)
     counting.metronome.rememberForRestart()
     expect(counting.sent[1]).toMatchObject({ state: { running: false } })
-    expect(counting.world.restart).toBe(NO_RESTART)
+    expect(counting.world.restart.hostedMetronome?.limited?.bars).toBe(2)
 
     const following = setup()
     following.metronome.handleSignal(signal('host', {}))
@@ -366,6 +366,51 @@ describe('PerformMetronome 재시작 때 기억 (#308 H1·H2, #208 리뷰 L-2)',
     expect(world.view).toMatchObject({ planId: 2, leaderId: null })
     await metronome.restoreAfterRestart()
     expect(configs).toHaveLength(2)
+  })
+
+  it('마디 수 제한 계획: 같은 startUs·마디 수로 다시 걸어 남은 박만 울리고, 정지 알림은 원래 시각에(P2-29 후속)', async () => {
+    vi.useFakeTimers()
+    const { metronome, world, configs, sent, clock } = setup()
+    // 120BPM 4/4 2마디: 정지 알림 = 1000 + 7.5박 × 500 = 4750ms 뒤(엔진 응답 뒤 clock.now = 3)
+    await metronome.setHostPlan(true, 120, 4, 2)
+    expect(sent[0]).toMatchObject({ state: { startUs: 777_000, bars: 2 } })
+    clock.now = 2_000
+    await vi.advanceTimersByTimeAsync(2_000)
+    metronome.rememberForRestart()
+    expect(sent[1]).toMatchObject({ state: { running: false } })
+    expect(world.restart.hostedMetronome).toEqual({ bpm: 120, beatsPerBar: 4, beatUnit: undefined, limited: { bars: 2, startUs: 777_000, endsAtMs: 4_753 } })
+    metronome.stopped()
+    world.view = null
+    world.gen++
+    clock.now = 2_600
+    await metronome.restoreAfterRestart()
+    // 같은 계획(startUs·bars)을 새 엔진에 — 엔진 시계가 이어지므로 남은 박만 원래 자리에 울린다
+    expect(configs[1]).toEqual({ running: true, bpm: 120, beatsPerBar: 4, bars: 2, startUs: 777_000 })
+    expect(sent[2]).toEqual({ type: 'metronome', state: { running: true, bpm: 120, beatsPerBar: 4, startUs: 777_000, bars: 2 } })
+    expect(world.view).toMatchObject({ planId: 2, bars: 2, leaderId: null })
+    expect(world.restart.hostedMetronome).toBeNull()
+    // 정지 알림은 원래 시각(4753)에: 지금(2603)에서 2150ms 뒤
+    clock.now = 4_700
+    await vi.advanceTimersByTimeAsync(2_100)
+    expect(configs).toHaveLength(2)
+    clock.now = 4_760
+    await vi.advanceTimersByTimeAsync(60)
+    expect(configs[2]).toEqual({ running: false, bpm: 120, beatsPerBar: 4 })
+  })
+
+  it('마디 수 제한 계획: 다시 뜬 때 이미 다 울렸으면 다시 켜지 않는다', async () => {
+    vi.useFakeTimers()
+    const { metronome, world, configs, clock } = setup()
+    await metronome.setHostPlan(true, 300, 4, 1)
+    metronome.rememberForRestart()
+    expect(world.restart.hostedMetronome?.limited).toMatchObject({ bars: 1, startUs: 777_000 })
+    metronome.stopped()
+    world.view = null
+    world.gen++
+    clock.now = 10_000
+    await metronome.restoreAfterRestart()
+    expect(configs).toHaveLength(1)
+    expect(world.restart.hostedMetronome).toBeNull()
   })
 
   it('다시 켜기: 기억한 것이 없으면 아무것도 하지 않는다', async () => {

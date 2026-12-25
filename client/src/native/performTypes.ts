@@ -84,6 +84,8 @@ export interface HostMetronomeTicket {
   planId: number | null
   /** 엔진에 명령을 넘긴 때부터 이 결과가 나올 때까지(ms) — 엔진이 박 0을 정한 것은 그 사이라, 앱 타이머는 이만큼 빼고 잰다 */
   sinceIssuedMs: number
+  /** 엔진이 정한 박 0 시각(방장 엔진 시계 µs, 정지면 null) — 녹음 카운트인 정렬(`RecordOptions.align`)이 이 계획을 가리킨다 */
+  startUs: number | null
 }
 
 export interface StartOptions {

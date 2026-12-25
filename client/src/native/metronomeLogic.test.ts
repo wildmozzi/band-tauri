@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  COUNT_IN_PREROLL_MS,
+  COUNT_IN_RECORD_LEAD_MS,
+  countInAlignBeat,
+  countInSongStartSec,
   METRONOME_START_LEAD_MS,
   clampBars,
   clampBeatUnit,
@@ -67,10 +69,18 @@ describe('metronomeLogic', () => {
     expect(METRONOME_START_LEAD_MS).toBe(1000)
     // 120BPM 4/4 2마디 = 8박(500ms 간격): 마지막 박(3500ms)에서 반 박 뒤
     expect(metronomeEndDelayMs(120, 4, 2)).toBe(1000 + 3500 + 250)
-    // 카운트인 1마디 뒤 첫 박(1000 + 2000ms)보다 앞머리 여유만큼 먼저
-    expect(countInRecordDelayMs(120, 4, 1)).toBe(3000 - COUNT_IN_PREROLL_MS)
-    // 빠른 템포: 앞머리 여유는 박 간격의 절반까지(300BPM = 200ms 간격 → 100ms)
-    expect(countInRecordDelayMs(300, 4, 1)).toBe(1000 + 800 - 100)
+    // 카운트인 정렬(P2-29 후속): 파일은 카운트인 마지막 마디 첫 박에서 시작 — 녹음은 그 박보다 명령 여유(400ms)만큼 먼저
+    expect(COUNT_IN_RECORD_LEAD_MS).toBe(400)
+    expect(countInAlignBeat(4, 1)).toBe(0)
+    expect(countInAlignBeat(3, 2)).toBe(3)
+    expect(countInAlignBeat(7, 4)).toBe(21)
+    expect(countInAlignBeat(4, 0)).toBe(0)
+    expect(countInRecordDelayMs(120, 4, 1)).toBe(1000 - 400)
+    expect(countInRecordDelayMs(120, 3, 2)).toBe(1000 + 3 * 500 - 400)
+    expect(countInRecordDelayMs(300, 4, 4)).toBe(1000 + 12 * 200 - 400)
+    // 노래 첫 박 = 파일 첫 샘플에서 한 마디 뒤
+    expect(countInSongStartSec(120, 4)).toBe(2)
+    expect(countInSongStartSec(90, 3)).toBe(2)
     // 범위 밖 값은 고정해서 쓴다
     expect(metronomeEndDelayMs(120, 4, 0)).toBe(metronomeEndDelayMs(120, 4, 1))
   })

@@ -572,6 +572,11 @@ export interface RecordOptions {
   localName?: string
   /** 피어별 트랙 이름(engine peerId → 표시 이름). 없으면 peerId 가명(id-xxxxxxxx) */
   trackNames?: Record<string, string>
+  /**
+   * 카운트인 정렬(P2-29 후속, 설계 1.5절): 모든 트랙 파일의 첫 샘플 = 이 계획(startUs)의 박 `beat` 클릭이 시작한 장치 프레임.
+   * 계획이 다르면 엔진이 정렬 없이 녹음한다(`RecordSummary.alignedBeat` = null)
+   */
+  align?: { startUs: number; beat: number }
 }
 
 export interface RecordStats {
@@ -615,6 +620,8 @@ export interface RecordSummary {
   markers: number
   /** 마커 사이드카 파일 이름(세션 폴더 안, `markers.json`). 쓰지 못했으면 null */
   markersFile: string | null
+  /** 카운트인 정렬이 됐으면 파일 첫 샘플의 메트로놈 박 번호. 정렬하지 않았거나 못 했으면 null(옛 엔진은 없음) */
+  alignedBeat?: number | null
 }
 
 /** `markers.json`의 구간 하나(P2-4a). 위치는 녹음 시작 기준 프레임 = 트랙 파일 샘플 위치 */

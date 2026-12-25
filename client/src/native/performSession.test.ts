@@ -1474,7 +1474,7 @@ describe('PerformSession 정한 마디만 울리기 (P2-29)', () => {
     }
   })
 
-  it('방장 엔진 재시작: 정한 마디만 울리던 계획(카운트인)은 새 엔진에서 다시 켜지 않는다', async () => {
+  it('방장 엔진 재시작: 정한 마디만 울리던 계획(카운트인)은 같은 계획(startUs·마디 수)으로 새 엔진에 다시 건다(P2-29 후속)', async () => {
     const { session, start, sent, engine } = setup({ others: ['B'] })
     await start()
     await session.setHostMetronome(true, 90, 3, 2)
@@ -1482,10 +1482,13 @@ describe('PerformSession 정한 마디만 울리기 (P2-29)', () => {
     session.handleSignal({ type: 'error', code: 'ssrc-conflict', message: 'x' })
     for (let i = 0; i < 8; i++) await flush()
     expect(session.getState().phase).toBe('running')
-    // 정지만 알리고(옛 엔진 시계의 계획) 다시 켜지 않는다
-    expect(metros(sent)).toEqual([{ type: 'metronome', state: { running: false, bpm: 90, beatsPerBar: 3, startUs: 0 } }])
-    expect(engine.metronomeConfigs).toHaveLength(1)
-    expect(session.getState().metronome ?? null).toBeNull()
+    // 정지를 알리고, 엔진 시계가 이어지므로 같은 startUs로 다시 건다 — 남은 박만 원래 자리에 울린다
+    expect(metros(sent)).toEqual([
+      { type: 'metronome', state: { running: false, bpm: 90, beatsPerBar: 3, startUs: 0 } },
+      { type: 'metronome', state: { running: true, bpm: 90, beatsPerBar: 3, startUs: 777_000, bars: 2 } },
+    ])
+    expect(engine.metronomeConfigs[1]).toEqual({ running: true, bpm: 90, beatsPerBar: 3, bars: 2, startUs: 777_000 })
+    expect(session.getState().metronome).toMatchObject({ bars: 2, leaderId: null })
     await session.stop()
   })
 
@@ -1650,7 +1653,7 @@ describe('PerformSession 장치 재시작 경로 — 세션과 DeviceRecovery가
     expect(session.getState().deviceNotice ?? null).toBeNull()
   })
 
-  it('정한 마디만 울리던 계획(카운트인)은 장치 재시작 뒤 다시 켜지 않는다(P2-29)', async () => {
+  it('정한 마디만 울리던 계획(카운트인)은 장치 재시작 뒤 같은 계획으로 다시 건다(P2-29 후속)', async () => {
     const { session, start, sent, engine } = setup()
     await start()
     await session.setHostMetronome(true, 120, 4, 2)
@@ -1659,9 +1662,10 @@ describe('PerformSession 장치 재시작 경로 — 세션과 DeviceRecovery가
     await vi.waitFor(() => expect(session.getState().phase).toBe('running'))
     await flush()
     const metros = sent.filter((m) => m.type === 'metronome')
-    expect(metros).toHaveLength(1) // 정지 알림뿐
-    expect(metros[0]).toMatchObject({ state: { running: false } })
-    expect(session.getState().metronome ?? null).toBeNull()
+    expect(metros.map((m) => m.state)).toEqual([
+      expect.objectContaining({ running: false }),
+      { running: true, bpm: 120, beatsPerBar: 4, startUs: 777_000, bars: 2 },
+    ])
     await session.stop()
   })
 

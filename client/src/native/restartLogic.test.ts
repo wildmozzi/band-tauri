@@ -91,10 +91,18 @@ describe('enterRestart — 재시작 앞 정지와 방장 메트로놈', () => {
     expect(enterRestart(NO_RESTART, hosted({ beatUnit: 8 })).state.hostedMetronome).toEqual({ bpm: 100, beatsPerBar: 4, beatUnit: 8 })
   })
 
-  it('정한 마디만 울리던 계획(카운트인)은 정지만 알리고 기억하지 않는다(P2-29)', () => {
+  it('정한 마디만 울리던 계획(카운트인): 그 계획(startUs·마디 수·정지 시각)을 알면 기억하고, 모르면 정지만 알린다(P2-29 후속)', () => {
     const r = enterRestart(NO_RESTART, hosted({ bars: 2 }))
     expect(r.metronomeToStop).toMatchObject({ bpm: 100, beatsPerBar: 4 })
     expect(r.state).toBe(NO_RESTART)
+    const limited = { bars: 2, startUs: 9_000_000, endsAtMs: 5_000 }
+    const k = enterRestart(NO_RESTART, hosted({ bars: 2, beatUnit: 8 }), limited)
+    expect(k.metronomeToStop).toEqual({ bpm: 100, beatsPerBar: 4, beatUnit: 8 })
+    expect(k.state.hostedMetronome).toEqual({ bpm: 100, beatsPerBar: 4, beatUnit: 8, limited })
+    // 다른 계획의 기억(마디 수가 다름)은 쓰지 않는다
+    expect(enterRestart(NO_RESTART, hosted({ bars: 3 }), limited).state).toBe(NO_RESTART)
+    // 계속 울리는 계획에는 붙이지 않는다
+    expect(enterRestart(NO_RESTART, hosted(), limited).state.hostedMetronome).toEqual({ bpm: 100, beatsPerBar: 4, beatUnit: undefined })
   })
 
   it('따르는 중·꺼짐·없음: 알리지도 기억하지도 않고, 앞서 기억한 것은 그대로 둔다', () => {
