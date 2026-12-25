@@ -1,0 +1,275 @@
+diff --git a/client/src-tauri/crates/band-dsp/src/jitter/correction.rs b/client/src-tauri/crates/band-dsp/src/jitter/correction.rs
+index 4951619e..47d0216f 100644
+--- a/client/src-tauri/crates/band-dsp/src/jitter/correction.rs
++++ b/client/src-tauri/crates/band-dsp/src/jitter/correction.rs
+@@ -365,7 +365,7 @@ impl JitterBuffer {
+         let f = self.frame() as f64;
+         let spm = samples_per_ms();
+         let enter_drop = (f / 2.0).clamp(spm, 2.5 * spm);
+-        let enter_ins = (f / 8.0).clamp(0.25 * spm, spm);
++        let enter_ins = if f <= 120.0 { (f / super::exp::knob("JB_INS_DIV", 8.0)).clamp(super::exp::knob("JB_INS_MIN", 0.25) * spm, spm) } else { (f / 8.0).clamp(0.25 * spm, spm) };
+         (enter_drop, enter_ins, (enter_drop / 4.0).max(4.0), (enter_ins / 4.0).max(4.0))
+     }
+ 
+diff --git a/client/src-tauri/crates/band-dsp/src/jitter/delay.rs b/client/src-tauri/crates/band-dsp/src/jitter/delay.rs
+index 04229411..04ffc4e8 100644
+--- a/client/src-tauri/crates/band-dsp/src/jitter/delay.rs
++++ b/client/src-tauri/crates/band-dsp/src/jitter/delay.rs
+@@ -13,6 +13,7 @@ pub(super) struct DelayStats {
+     transit_count: usize,
+     transit_pos: usize,
+     since_stats: usize,
++    win: usize,
+     /// 분위수 계산용 스크래치(용량 `DELAY_WINDOW`, `Buffers`가 회수해 다시 쓴다).
+     scratch: Vec<i64>,
+     min_transit: i64,
+@@ -32,6 +33,7 @@ impl DelayStats {
+             transit_count: 0,
+             transit_pos: 0,
+             since_stats: 0,
++            win: 200,
+             scratch,
+             min_transit: 0,
+             q_rel: 0.0,
+@@ -79,8 +81,8 @@ impl DelayStats {
+         }
+         self.last_transit = Some(transit);
+         self.transits[self.transit_pos] = transit;
+-        self.transit_pos = (self.transit_pos + 1) % DELAY_WINDOW;
+-        self.transit_count = (self.transit_count + 1).min(DELAY_WINDOW);
++        self.transit_pos = (self.transit_pos + 1) % self.win;
++        self.transit_count = (self.transit_count + 1).min(self.win);
+         self.since_stats += 1;
+         if self.transit_count <= STATS_EVERY || self.since_stats >= STATS_EVERY {
+             self.since_stats = 0;
+@@ -94,6 +96,13 @@ impl DelayStats {
+         }
+     }
+ 
++    pub(super) fn set_window(&mut self, w: usize) {
++        if w != self.win {
++            self.win = w;
++            self.reset();
++        }
++    }
++
+     /// 경로 변경: transit 창만 버린다(분위수·최솟값·RFC 지터는 다음 재계산까지 남는다).
+     pub(super) fn reset(&mut self) {
+         self.transit_count = 0;
+diff --git a/client/src-tauri/crates/band-dsp/src/jitter/exp.rs b/client/src-tauri/crates/band-dsp/src/jitter/exp.rs
+new file mode 100644
+index 00000000..c140881a
+--- /dev/null
++++ b/client/src-tauri/crates/band-dsp/src/jitter/exp.rs
+@@ -0,0 +1,24 @@
++//! EXPERIMENT ONLY (not for commit): env knobs.
++use std::sync::OnceLock;
++use std::sync::atomic::{AtomicU64, Ordering};
++pub fn knob(name: &str, default: f64) -> f64 {
++    static K: OnceLock<std::collections::HashMap<String, f64>> = OnceLock::new();
++    let m = K.get_or_init(|| std::env::vars().filter(|(k, _)| k.starts_with("JB_")).filter_map(|(k, v)| v.parse().ok().map(|v| (k, v))).collect());
++    m.get(name).copied().unwrap_or(default)
++}
++thread_local! { pub static GRID: std::cell::Cell<f64> = const { std::cell::Cell::new(12.0) }; }
++pub static _U: AtomicU64 = AtomicU64::new(0);
++pub fn set_frame(frame: usize) {
++    let g = if frame <= 120 { knob("JB_GRID", 12.0) } else { 12.0 };
++    GRID.with(|c| c.set(g));
++    let gate = knob("JB_UP_ALL", 0.0) > 0.0 || frame <= 120;
++    UPH.with(|c| c.set(if gate { knob("JB_UP_PK", 0.0) * frame as f64 / 48.0 * 1000.0 } else { 0.0 }));
++    let _ = _U.load(Ordering::Relaxed);
++}
++pub fn grid() -> f64 { GRID.with(|c| c.get()) }
++pub fn window(frame: usize) -> usize {
++    let s = knob("JB_WIN_S", 0.0);
++    if s <= 0.0 { 200 } else { ((s * 48000.0 / frame.max(1) as f64) as usize).clamp(200, 800) }
++}
++thread_local! { pub static UPH: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) }; }
++pub fn up_hold_us() -> f64 { UPH.with(|c| c.get()) }
+diff --git a/client/src-tauri/crates/band-dsp/src/jitter/mod.rs b/client/src-tauri/crates/band-dsp/src/jitter/mod.rs
+index c2291de0..6613890d 100644
+--- a/client/src-tauri/crates/band-dsp/src/jitter/mod.rs
++++ b/client/src-tauri/crates/band-dsp/src/jitter/mod.rs
+@@ -66,6 +66,7 @@
+ mod conceal;
+ mod correction;
+ mod delay;
++pub mod exp;
+ mod late_budget;
+ mod playout;
+ mod shape;
+@@ -98,7 +99,7 @@ use target::TargetEst;
+ const SLOT_COUNT: usize = 1024;
+ const SLOT_MASK: u32 = SLOT_COUNT as u32 - 1;
+ /// 지연 통계 창 크기.
+-const DELAY_WINDOW: usize = 200;
++const DELAY_WINDOW: usize = 800;
+ /// 최대 패킷 프레임(10ms).
+ const MAX_PKT_FRAME: usize = 480;
+ /// 손실률 창: 최대 2000패킷(2.5ms × 5초).
+@@ -242,6 +243,7 @@ impl Buffers {
+ 
+ impl JitterBuffer {
+     pub fn new(settings: JitterSettings) -> Self {
++        let _ = exp::knob("JB_INIT", 0.0);
+         Self::from_buffers(settings, Buffers::alloc())
+     }
+ 
+diff --git a/client/src-tauri/crates/band-dsp/src/jitter/target.rs b/client/src-tauri/crates/band-dsp/src/jitter/target.rs
+index fb0d67af..d650b301 100644
+--- a/client/src-tauri/crates/band-dsp/src/jitter/target.rs
++++ b/client/src-tauri/crates/band-dsp/src/jitter/target.rs
+@@ -5,7 +5,7 @@
+ //! 아래 `impl JitterBuffer`에 있다.
+ 
+ use super::delay::DelayStats;
+-use super::{samples_per_ms, JitterBuffer, JitterTuning, State, BLOCK_SAMPLES_MAX, BURST_WIN, LONG_BLOCKS_MAX, TARGET_GRID};
++use super::{samples_per_ms, JitterBuffer, JitterTuning, State, BLOCK_SAMPLES_MAX, BURST_WIN, LONG_BLOCKS_MAX};
+ 
+ /// 버스트 감지 창 안에서 필요한 초과 패킷 수.
+ const BURST_COUNT: usize = 3;
+@@ -45,7 +45,7 @@ const TAIL_RESET_RATIO: f64 = 1.5;
+ 
+ /// 목표 격자(0.25ms)로 올림.
+ pub(super) fn grid_up(x: f64) -> f64 {
+-    (x.max(0.0) / TARGET_GRID).ceil() * TARGET_GRID
++    { let g = super::exp::grid(); (x.max(0.0) / g).ceil() * g }
+ }
+ 
+ /// 목표 깊이 추정 상태(샘플).
+@@ -53,6 +53,7 @@ pub(super) struct TargetEst {
+     /// 짧은 창 상한과 하향 대기 시작 시각.
+     short_cap: f64,
+     short_lower_since: Option<u64>,
++    short_higher_since: Option<u64>,
+     /// 버스트 상향: 절대 transit 기준 수준(최소 지연이 오르면 그만큼 줄어든다)과 마지막 버스트 패킷 시각.
+     burst_abs: Option<i64>,
+     burst_at_us: u64,
+@@ -95,6 +96,7 @@ impl TargetEst {
+         Self {
+             short_cap: -1.0,
+             short_lower_since: None,
++            short_higher_since: None,
+             burst_abs: None,
+             burst_at_us: 0,
+             recent_rel: [0; BURST_WIN],
+@@ -168,11 +170,22 @@ impl TargetEst {
+     pub(super) fn update_short_cap(&mut self, q_rel: f64, now_us: u64, hold_ms: f64) {
+         let up = grid_up(q_rel);
+         if self.short_cap < 0.0 || up > self.short_cap {
++            let m = super::exp::knob("JB_UP_M", 0.0);
++            let hold_up = super::exp::up_hold_us();
++            if self.short_cap >= 0.0 && m > 0.0 && q_rel <= self.short_cap + m {
++                let since = *self.short_higher_since.get_or_insert(now_us);
++                if (now_us.saturating_sub(since) as f64) < hold_up {
++                    self.short_lower_since = None;
++                    return;
++                }
++            }
++            self.short_higher_since = None;
+             self.short_cap = up;
+             self.short_lower_since = None;
+             return;
+         }
+-        let cand = grid_up(q_rel + TARGET_GRID);
++        self.short_higher_since = None;
++        let cand = grid_up(q_rel + super::exp::grid());
+         if cand < self.short_cap {
+             let since = *self.short_lower_since.get_or_insert(now_us);
+             if now_us.saturating_sub(since) as f64 >= hold_ms * 1000.0 {
+@@ -384,7 +397,7 @@ impl JitterBuffer {
+     pub fn target_samples(&self) -> f64 {
+         let (lo, hi) = self.target_limits();
+         let (_, enter_ins, _, _) = self.deadbands();
+-        let pad = self.tuning.pad_frames * self.frame() as f64 + self.depth.start_pad();
++        let pad = self.tuning.pad_frames * self.frame() as f64 + self.depth.start_pad() + if self.frame() <= 120 { super::exp::knob("JB_PAD", 0.0) } else { 0.0 };
+         (self.jitter_est() + self.target.consumer_lead() + enter_ins + pad + self.late.tail_extra().min(self.frame() as f64)).clamp(lo, hi)
+     }
+ 
+@@ -435,6 +448,8 @@ impl JitterBuffer {
+     }
+ 
+     pub(super) fn record_delay(&mut self, ts: u32, now_us: u64) {
++        super::exp::set_frame(self.frame());
++        self.delay.set_window(super::exp::window(self.frame()));
+         let ts_ext = self.unwrap_ts(ts);
+         let transit = Self::now_samples(now_us) - ts_ext;
+         // 경로 변경(릴레이 → 직접 승격 등)으로 지연이 한 번에 크게 줄면 이전 경로의 도착 지연이 모두 "늦은" 표본이
+diff --git a/client/src-tauri/crates/band-engine/src/engine/worker/peer_feed.rs b/client/src-tauri/crates/band-engine/src/engine/worker/peer_feed.rs
+index 921fb618..d86921ba 100644
+--- a/client/src-tauri/crates/band-engine/src/engine/worker/peer_feed.rs
++++ b/client/src-tauri/crates/band-engine/src/engine/worker/peer_feed.rs
+@@ -22,6 +22,10 @@ use super::OUT_CHUNK;
+ pub(crate) const DEADLINE_GUARD_US: u64 = 1500;
+ 
+ 
++fn guard_exp(frame: usize) -> u64 {
++    if frame <= 120 { band_dsp::jitter::exp::knob("JB_GUARD_US", 1500.0) as u64 } else { 1500 }
++}
++
+ /// `PeerFeed::service` 한 번의 결과(진단용).
+ #[derive(Debug, Default, Clone, Copy)]
+ pub(crate) struct FeedEvents {
+@@ -94,8 +98,8 @@ impl PeerFeed {
+     /// 채운다(`need`). 마감 시각에 실제 패킷이 와 있으려면 재생 위치 기준 깊이가 `p95 + DEADLINE_GUARD + 2·여유`
+     /// 이상이어야 한다(engine-notes "콜백 구동 믹스"의 필요 조건에 여유를 넣은 것). 1배만 반영하면 결정적 스윕에서
+     /// 언더런 수 초 뒤 은닉이 남았다.
+-    fn consumer_lead(&self, t: &FeedTiming) -> f64 {
+-        DEADLINE_GUARD_US as f64 * INTERNAL_RATE as f64 / 1e6 + t.dev_to_48(2.0 * self.margin as f64)
++    fn consumer_lead(&self, t: &FeedTiming, jb_frame: usize) -> f64 {
++        guard_exp(jb_frame) as f64 * INTERNAL_RATE as f64 / 1e6 + t.dev_to_48(2.0 * self.margin as f64)
+     }
+ 
+     /// 현재 적응 여유(장치 프레임, 진단·테스트용).
+@@ -167,7 +171,7 @@ impl PeerFeed {
+                 self.margin = (self.margin + t.chunk_dev()).min(self.margin_cap(jb, t));
+                 self.margin_at_us = t.wall_us;
+                 self.margin_step_us = t.wall_us;
+-                jb.set_consumer_lead(self.consumer_lead(t));
++                jb.set_consumer_lead(self.consumer_lead(t, jb.frame_samples()));
+                 let d48 = t.dev_to_48(d as f64);
+                 let skip = (d48 - (jb.target_samples() - before)).max(0.0).round();
+                 // 건너뛰지 않고 남긴 만큼 깊이가 바로 커진다. 깊이 추정에도 바로 반영해 삽입 보정이 끼지 않게 한다.
+@@ -188,7 +192,7 @@ impl PeerFeed {
+                     self.margin_step_us = now;
+                 }
+             }
+-            jb.set_consumer_lead(self.consumer_lead(t));
++            jb.set_consumer_lead(self.consumer_lead(t, jb.frame_samples()));
+             // (3) 재생 위치 기준 깊이: 링·리샘플러에 있는 양(재생 위치가 그만큼 과거)을 넘긴다.
+             let ahead = t.dev_to_48(self.dev_ahead(prod) as f64) + self.rs.pending_input() as f64;
+             if consistent() {
+@@ -212,7 +216,7 @@ impl PeerFeed {
+         // 은닉 판단 기준(아래 (2)): 콜백 `guard_us` 전에 링이 `need`보다 적으면 은닉한다. 지터 버퍼에 같은 기준을 알려
+         // 꺼내는 패킷마다 실제 은닉 마감 − 도착을 잰다(P2-17h 도착 여유, 통계 전용 — 재생 동작 불변).
+         let need = t.out_burst + m_eff;
+-        let guard_us = DEADLINE_GUARD_US + m_eff as u64 * 1_000_000 / t.out_rate.max(1) as u64;
++        let guard_us = guard_exp(jb.frame_samples()) + m_eff as u64 * 1_000_000 / t.out_rate.max(1) as u64;
+         self.set_deadline_clock(jb, prod, t, need, guard_us, consistent);
+         while self.dev_ahead(prod) < lead_cap && prod.vacant_len() >= OUT_CHUNK * 4 {
+             let k = jb.real_frames().min(OUT_CHUNK);
+diff --git a/client/src-tauri/crates/band-engine/tests/sim/long.rs b/client/src-tauri/crates/band-engine/tests/sim/long.rs
+index 7552d11b..de5b9566 100644
+--- a/client/src-tauri/crates/band-engine/tests/sim/long.rs
++++ b/client/src-tauri/crates/band-engine/tests/sim/long.rs
+@@ -1129,7 +1129,19 @@ fn seed_sweep_range(seconds: f64, ks: std::ops::Range<u64>) -> Sweep {
+     println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
+     let mut all = Sweep { runs: Vec::new(), tail_level_f: Vec::new() };
+     for k in ks {
+-        let (specs, out, res) = run_seeded(seconds, WakeModel::Uniform, k);
++        let (specs, out, res) = run_seeded(seconds, if std::env::var_os("JB_WAKE").is_some() { WakeModel::Measured } else { WakeModel::Uniform }, k);
++        println!("XRUNS {k} {}", out.xruns);
++        if std::env::var_os("JB_DUMP").is_some() {
++            for s in &out.peers[3].samples {
++                println!("DUMP {k} {:.1} {:.3} {:.3} {:.3} {:.3} {} {} {}", s.t, s.buf, s.tgt, s.jit, s.tail, s.concealed, s.concealed_loss, s.playing as u8);
++            }
++            for b in &out.peers[3].block_p95 {
++                println!("P95 {k} {} {:.3}", b.0, b.1);
++            }
++        }
++        for (i, (r, p)) in res.iter().zip(&out.peers).enumerate() {
++            println!("CORR {k} {i} {} {:.2} {:.3} {:.3} {:.3}", r.corrections, super::tune::median(p.corr_pcts.clone()), r.off_first, r.buf_p95 - r.buf_med, r.jit_first);
++        }
+         let rep = build_report("sweep", seconds, &specs, &out, &res, 0.0);
+         for (i, r) in res.iter().enumerate() {
+             let (s1, s2) = (r.goal_delay_limit() - r.buf_first, r.goal_delay_limit_last() - r.buf_last);
