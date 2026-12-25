@@ -15,7 +15,7 @@ use band_dsp::stats::AtomicF32;
 use super::rt::BackingRtShared;
 use super::store::BackingTrack;
 use super::sync::{MapCell, MapReport, RefPlan};
-use super::types::STEM_SLOTS;
+use super::types::{servo_err_bin, STEM_SLOTS, SERVO_ERR_BINS};
 
 /// 곡과 계획(설계 2.4절). 재생이면 "기준 시계 `start_us`에 트랙 프레임 `pos`가 귀에 닿는다", 정지면 멈춘 위치 `pos`.
 /// 계획은 받은 그대로 둔다(곡 끝에 닿아도 바꾸지 않는다 — 끝났는지는 `Ctl::ended_seq`).
@@ -66,11 +66,15 @@ pub(crate) struct Ctl {
     pub(crate) live_seq: AtomicU64,
     /// 다시 맞춘 횟수(곡을 적재한 뒤 누적).
     pub(crate) resyncs: AtomicU64,
+    /// 다시 맞춤 가운데 옮기기 전 오차를 `err_hist`에 센 것(`BackingDiag::sized_resyncs`).
+    pub(crate) sized_resyncs: AtomicU64,
     /// 서보 상태(통계): 마지막 블록의 오차(트랙 프레임)와 명목 대비 속도(ppm). 재생 중이 아니면 NaN.
     pub(crate) err_frames: AtomicF32,
     pub(crate) speed_ppm: AtomicF32,
     /// 속도 한도에 닿은 블록 수(곡을 적재한 뒤 누적).
     pub(crate) speed_limited: AtomicU64,
+    /// 서보 |오차| 히스토그램(블록마다 하나, 곡을 적재한 뒤 누적 — 진단 `Backing::diag`). 음원 스레드만 더한다(원자값, 락·할당 없음).
+    err_hist: [AtomicU32; SERVO_ERR_BINS],
     /// 기준 피어 선택(워커가 읽는다).
     pub(crate) refs: Arc<RefPlan>,
     /// 지금 엔진의 워커가 내는 귀 시각 사상. 엔진이 없으면 None.
@@ -102,9 +106,11 @@ impl Default for Ctl {
             pos_frames: AtomicU64::new(0),
             live_seq: AtomicU64::new(0),
             resyncs: AtomicU64::new(0),
+            sized_resyncs: AtomicU64::new(0),
             err_frames: AtomicF32::new(f32::NAN),
             speed_ppm: AtomicF32::new(f32::NAN),
             speed_limited: AtomicU64::new(0),
+            err_hist: std::array::from_fn(|_| AtomicU32::new(0)),
             refs: Arc::default(),
             map: Mutex::new(None),
             counts_base: Mutex::new([0; 4]),
@@ -185,6 +191,16 @@ impl Ctl {
         MapReport::read(&cell, c.ref_tag)
     }
 
+    /// 서보가 블록 하나의 오차(트랙 프레임)를 냈다: 진단 히스토그램에 센다.
+    pub(crate) fn note_err(&self, err_frames: f64) {
+        self.err_hist[servo_err_bin(err_frames)].fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// 진단 히스토그램(누적) 복사.
+    pub(crate) fn err_hist(&self) -> Vec<u32> {
+        self.err_hist.iter().map(|a| a.load(Ordering::Relaxed)).collect()
+    }
+
     /// 서보 값을 비운다(재생 중이 아니다).
     pub(crate) fn clear_servo(&self) {
         self.err_frames.store(f32::NAN);
@@ -253,7 +269,11 @@ impl Ctl {
         let (u, l) = self.rt_raw();
         *self.counts_base.lock() = [0, 0, u, l];
         self.resyncs.store(0, Ordering::Relaxed);
+        self.sized_resyncs.store(0, Ordering::Relaxed);
         self.speed_limited.store(0, Ordering::Relaxed);
+        for b in &self.err_hist {
+            b.store(0, Ordering::Relaxed);
+        }
     }
 }
 

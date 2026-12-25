@@ -38,7 +38,7 @@ use convert::job::{ConvertJob, ConvertWorker};
 use feeder::Feeder;
 use store::Store;
 use sync::{BackingSyncRt, MapCell};
-use types::{stem_slot, BackingAction, BackingControl, BackingConvertProbe, BackingConvertStatus, BackingInfo, BackingPlan, BackingState, BackingStats, BackingStemInfo, BackingTransport};
+use types::{stem_slot, BackingAction, BackingDiag, BackingControl, BackingConvertProbe, BackingConvertStatus, BackingInfo, BackingPlan, BackingState, BackingStats, BackingStemInfo, BackingTransport};
 
 /// 음원 저장소 + 재생 제어 + 변환. 엔진이 꺼져 있어도 적재·변환은 된다.
 #[derive(Default)]
@@ -250,6 +250,16 @@ impl Backing {
             late_frames,
             memory_bytes: track.memory_bytes,
         })
+    }
+
+    /// 진단 기록용 누적 값(서보 오차 히스토그램, 기준 시계의 뜀 규칙). 곡이 없으면 None.
+    pub fn diag(&self) -> Option<BackingDiag> {
+        let cmd = self.ctl.cmd();
+        let track = cmd.track.as_ref()?;
+        let attached = self.ctl.attached.load(Ordering::Acquire);
+        let clock = self.ctl.map(&cmd).filter(|_| attached && cmd.ref_peer_id.is_some()).and_then(|m| m.clock);
+        let sized_resyncs = self.ctl.sized_resyncs.load(Ordering::Relaxed);
+        Some(BackingDiag { track_id: track.id.clone(), err_hist: self.ctl.err_hist(), sized_resyncs, clock })
     }
 
     /// 변환 작업자를 정한다(앱: `ConvertWorker::current_exe()`). 다음 `convert_begin`부터.

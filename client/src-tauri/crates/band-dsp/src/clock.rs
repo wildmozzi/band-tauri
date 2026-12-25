@@ -127,6 +127,22 @@ pub struct ClockEstimate {
     /// 시계가 뛴 것으로 보고 다시 시작한 횟수(`JUMP_SAMPLES`). 오르면 이 추정은 바로 앞 추정과 이어지지 않는다 — 음원 서보가 그 차를
     /// 잡음이 아니라 진짜 움직임으로 보고 빨리 따라간다(P2-38-CS 서보 후속, 설계 2.5절 (9)). 오래 끊긴 뒤의 새 시작은 세지 않는다.
     pub restarts: u32,
+    /// 표본마다 그때 쓸 수 있던 뜀 규칙(`RuleCounts`, 누적 — 이 추정기를 만든 뒤). 진단(음원 정렬 결과표)만 읽는다.
+    pub rules: RuleCounts,
+}
+
+/// 표본마다 그때 쓸 수 있던 뜀 세기 규칙의 누적 수(진단 — P2-38 서보 후속 2의 열린 항목: "고른 회선 규칙이 얼마나 켜져 있었나").
+/// 표본 하나는 넷 가운데 하나에 든다. 오래 끊겨 창을 비워도 이어 센다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RuleCounts {
+    /// 연결 직후(점 `GATE_MIN_POINTS`개 전 — `Mode::Early`).
+    pub early: u32,
+    /// 고른 회선 규칙을 쓸 수 있었다(`Mode::Clean`의 조건: 거칠기·표본 간격이 문턱 안이고 쉬는 중이 아니다).
+    pub clean: u32,
+    /// 회선은 고른데 쉬는 중이었다(다시 시작 뒤 60초, 기준 지연이 오른 것을 본 뒤 30초, 움직임이 작아 다시 시작하지 않은 뒤 16초).
+    pub backoff: u32,
+    /// 거친 회선(거칠기 또는 표본 간격이 문턱 밖) — `Mode::Rough`.
+    pub rough: u32,
 }
 
 /// 뜀을 세는 법. 후보가 시작될 때 정하고 그 후보가 끝날 때까지 쓴다.
@@ -208,6 +224,8 @@ pub struct ClockSync {
     last_mid_us: Option<f64>,
     /// 뜀으로 다시 시작한 횟수(`ClockEstimate::restarts`).
     restarts: u32,
+    /// 표본마다 쓸 수 있던 규칙(`ClockEstimate::rules`).
+    rules: RuleCounts,
 }
 
 impl ClockSync {
@@ -304,7 +322,15 @@ impl ClockSync {
         if recent.is_finite() && recent - f.est.rtt_us > LEVEL_US.max(0.5 * self.rough_us) {
             self.clean_from_us = self.clean_from_us.max(s.mid_us + CLEAN_HOLD_US);
         }
-        let clean_ok = self.rough_us <= CLEAN_ROUGH_US && s.mid_us >= self.clean_from_us && self.gap_us <= CLEAN_GAP_US;
+        let steady = self.rough_us <= CLEAN_ROUGH_US && self.gap_us <= CLEAN_GAP_US;
+        let clean_ok = steady && s.mid_us >= self.clean_from_us;
+        let slot = match () {
+            _ if n < GATE_MIN_POINTS => &mut self.rules.early,
+            _ if clean_ok => &mut self.rules.clean,
+            _ if steady => &mut self.rules.backoff,
+            _ => &mut self.rules.rough,
+        };
+        *slot = slot.saturating_add(1);
         let gated = n >= GATE_MIN_POINTS && (s.offset_us - f.est.offset_us).abs() > own + f.queue_us + GATE_MARGIN_US;
 
         let mode = match &self.run {
@@ -461,6 +487,7 @@ impl ClockSync {
             extrapolation_us: at_us - t_mean,
             samples: if stale { 0 } else { self.samples },
             restarts: self.restarts,
+            rules: self.rules,
         };
         if judging {
             excess[..n].sort_unstable_by(f64::total_cmp);
@@ -768,6 +795,37 @@ mod tests {
                 assert_eq!(c.restarts, 0, "큐잉 {queue} 간격 {every} 손실 {loss} 씨앗 {seed}");
             }
         }
+    }
+
+    /// 진단(`ClockEstimate::rules`): 표본마다 그때의 규칙 하나에 든다 — 고른 회선은 처음 8점 뒤 고른 회선 규칙, 다시 시작한 뒤 60초는
+    /// 쉼, 거친 회선(큐잉 평균 30 ms)은 거친 회선 규칙.
+    #[test]
+    fn rule_counts_say_which_jump_rule_was_in_force() {
+        let total = |r: RuleCounts| r.early + r.clean + r.backoff + r.rough;
+        let (v, _) = arrivals(3, 300.0, 125_000.0, 0.0, None, 60.0);
+        let mut c = ClockSync::new();
+        for (t0, t3, r) in &v {
+            c.on_sample(*t0, *t3, *r);
+        }
+        let r = c.estimate(v.last().unwrap().1).unwrap().rules;
+        assert!(r.early > 0 && r.early < 80 && r.backoff == 0 && r.rough == 0 && r.clean > 350, "{r:?}");
+        assert_eq!(total(r), v.len() as u32 - 1, "첫 표본(맞출 점이 없다)만 빠진다");
+        // 30초째 +10 ms 뜀: 다시 시작한 창은 점이 다시 8개가 될 때까지(약 6초) 연결 직후 규칙이고, 그 뒤 60초가 될 때까지 쉰다
+        let (v, _) = arrivals(3, 300.0, 125_000.0, 0.0, Some((30e6, 10_000.0)), 60.0);
+        let mut c = ClockSync::new();
+        for (t0, t3, r) in &v {
+            c.on_sample(*t0, *t3, *r);
+        }
+        let r = c.estimate(v.last().unwrap().1).unwrap().rules;
+        assert_eq!(c.restarts, 1);
+        assert!(r.early > 80 && r.backoff > 120 && r.backoff < 200 && r.clean > 150 && r.rough == 0, "{r:?}");
+        let (v, _) = arrivals(3, 30_000.0, 125_000.0, 0.0, None, 60.0);
+        let mut c = ClockSync::new();
+        for (t0, t3, r) in &v {
+            c.on_sample(*t0, *t3, *r);
+        }
+        let r = c.estimate(v.last().unwrap().1).unwrap().rules;
+        assert!(r.rough > 350 && r.clean < 20, "{r:?}");
     }
 
     /// PR #359 리뷰 M1: 한 방향 지연이 오르내리는 회선(다른 트래픽이 한쪽 큐를 채웠다 비운다)에서 지연이 줄 때마다 다시 시작하지

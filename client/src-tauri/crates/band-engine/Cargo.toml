@@ -69,6 +69,9 @@ windows = { version = "0.62", optional = true, features = [
 ] }
 
 [dev-dependencies]
+# 음원 정렬 진단 zip → 결과표 시험(`tests/backing_sync.rs` `diag_zip_reports_what_the_simulation_measured`): 시뮬레이션의 진단 기록을
+# 실제 내보내기로 zip을 만들어 도구에 넣는다. 개발 의존만(도구는 엔진에 개발 의존 — 일반 의존 사이클은 없다, 7.2절·`tests/architecture`).
+band-diag-report = { path = "../band-diag-report" }
 # FLAC 녹음 파일을 표준 디코더로 다시 읽어 비교(P2-4a)
 claxon = "0.4"
 # FLAC STREAMINFO MD5를 인코더와 따로 계산해 비교(PR #62 L2). flacenc가 이미 쓰는 크레이트다.

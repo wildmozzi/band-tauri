@@ -42,6 +42,10 @@ struct Inner {
     last_send_queue: Option<(u64, f32)>,
     /// 마지막으로 타임라인에 적은 내 가명(세션, 값) — 같은 값이면 줄에 다시 넣지 않는다(format 3, #250 H1).
     last_self: Option<(u64, String)>,
+    /// 음원 진단의 직전 누적(줄의 구간 값을 만드는 기준, format 4).
+    backing_seen: timeline::BackingSeen,
+    /// 마지막 실행 중 줄의 음원 누적(구간 값이 아닌 `BackingSample` — 엔진이 사라진 뒤 내보내는 `lastStats.backing`, #364 리뷰 L3).
+    backing_total: Option<timeline::BackingSample>,
 }
 
 /// 기억하는 세션 수(`conn_seen`).
@@ -104,6 +108,8 @@ impl Diagnostics {
                 last_nat: None,
                 last_send_queue: None,
                 last_self: None,
+                backing_seen: timeline::BackingSeen::default(),
+                backing_total: None,
             }),
             busy: AtomicBool::new(false),
             stop: AtomicBool::new(false),
@@ -157,6 +163,9 @@ impl Diagnostics {
                     }
                     None => None,
                 };
+                // 음원 정렬(format 4): 누적은 그대로, 서보 오차·시계 규칙은 직전 줄과의 차
+                sample.backing = s.stats.backing.as_ref().map(|b| timeline::BackingSample::record(b, s.backing_diag.as_ref(), s.session, Some(&mut g.backing_seen)));
+                g.backing_total = s.stats.backing.as_ref().map(|b| timeline::BackingSample::record(b, s.backing_diag.as_ref(), s.session, None));
                 // 세션마다(엔진 재시작 = 새 Net) seq가 1부터 다시 센다
                 let fresh = g.take_new_conn(s.session, &s.conn_events);
                 sample.conn = std::mem::take(&mut g.pending_conn);
@@ -193,6 +202,12 @@ impl Diagnostics {
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .ok()
             .map(|_| ExportGuard(&self.busy))
+    }
+
+    /// `with_timeline`과 같고, 마지막 실행 중 줄의 음원 누적도 같은 락 안에서 준다(내보내기의 `lastStats`).
+    pub(crate) fn with_timeline_backing<T>(&self, f: impl FnOnce(&Timeline, Option<&EngineConfig>, Option<&timeline::BackingSample>) -> T) -> T {
+        let g = self.inner.lock();
+        f(&g.timeline, g.last_config.as_ref(), g.backing_total.as_ref())
     }
 
     /// 내보내기용으로 현재 내용을 읽는다.
@@ -238,7 +253,7 @@ mod tests {
     fn snap(running: bool) -> EngineSnapshot {
         let mut stats = EngineStats::stopped();
         stats.running = running;
-        EngineSnapshot { stats, config: EngineConfig::default(), network: true, session: 7, conn_events: vec![], nat: None, self_peer: None }
+        EngineSnapshot { stats, config: EngineConfig::default(), network: true, session: 7, conn_events: vec![], nat: None, self_peer: None, backing_diag: None }
     }
 
     /// 스레드 정책(P1-21 2단계): 타임라인에는 세션에서 값이 바뀐 줄에만 들어가고, 세션이 바뀌면 다시 들어간다.

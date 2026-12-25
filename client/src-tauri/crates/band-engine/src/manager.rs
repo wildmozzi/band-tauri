@@ -477,6 +477,7 @@ impl EngineManager {
             conn_events: e.conn_events(),
             nat: e.nat_probe(),
             self_peer: e.self_peer_id(),
+            backing_diag: self.backing.diag(),
         })
     }
 

@@ -222,6 +222,7 @@ dependencies = [
 name = "band-engine"
 version = "0.1.0"
 dependencies = [
+ "band-diag-report",
  "band-dsp",
  "band-engine",
  "band-relay",

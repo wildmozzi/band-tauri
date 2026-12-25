@@ -45,7 +45,8 @@ pub mod engine {
         }
         pub mod types {
             pub use crate::engine::backing::types::{
-                BackingAction, BackingControl, BackingConvertProbe, BackingConvertState, BackingState, BackingStats, BackingStemInfo, BackingTransport,
+                BackingAction, BackingControl, BackingConvertProbe, BackingConvertState, BackingDiag, BackingState, RefClockDiag, BackingStats, BackingStemInfo, BackingTransport,
+                SERVO_ERR_BIN_MS, SERVO_ERR_BINS,
             };
         }
     }
