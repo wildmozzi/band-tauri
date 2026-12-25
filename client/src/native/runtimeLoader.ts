@@ -19,6 +19,7 @@ import {
 } from './idleSession'
 import type { HostMetronomeTicket, PerformState, SessionEnv, SignalOut, StartOptions } from './performSession'
 import type { PaHost, PaSessionApi } from './paSession'
+import type { MetronomeBeatUnit } from './engineApi'
 
 type NativeRuntime = typeof import('./nativeRuntime')
 
@@ -121,8 +122,13 @@ export class DeferredPerformSession implements PerformSessionApi {
     this.masterGain = gain
     this.current.setMasterGain(gain)
   }
-  setHostMetronome(running: boolean, bpm: number, beatsPerBar: number, bars?: number | null): Promise<boolean> { return this.current.setHostMetronome(running, bpm, beatsPerBar, bars) }
-  setHostMetronomePlan(running: boolean, bpm: number, beatsPerBar: number, bars?: number | null): Promise<HostMetronomeTicket | null> { return this.current.setHostMetronomePlan(running, bpm, beatsPerBar, bars) }
+  // 박 단위(P2-31)도 넘긴다 — 전에는 여기서 빠져 6/8 등 /8 박자가 연주 화면에서 4로 울렸다
+  setHostMetronome(running: boolean, bpm: number, beatsPerBar: number, bars?: number | null, beatUnit?: MetronomeBeatUnit): Promise<boolean> {
+    return this.current.setHostMetronome(running, bpm, beatsPerBar, bars, beatUnit)
+  }
+  setHostMetronomePlan(running: boolean, bpm: number, beatsPerBar: number, bars?: number | null, beatUnit?: MetronomeBeatUnit): Promise<HostMetronomeTicket | null> {
+    return this.current.setHostMetronomePlan(running, bpm, beatsPerBar, bars, beatUnit)
+  }
   pollStats(): Promise<void> { return this.current.pollStats() }
   dispose(): void { this.current.dispose() }
 }

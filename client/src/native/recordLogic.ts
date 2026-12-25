@@ -90,6 +90,8 @@ export function buildRecordOptions(params: {
   includeMix: boolean
   peers: { peerId: string; name: string }[]
   format?: RecordFormat
+  /** 카운트인 정렬(P2-29 후속): 카운트인 계획의 startUs와 정렬 박 */
+  align?: { startUs: number; beat: number } | null
 }): RecordOptions {
   const trackNames = trackNameMap(params.peers)
   return {
@@ -98,6 +100,7 @@ export function buildRecordOptions(params: {
     name: recordSessionName(params.now, params.roomTitle),
     localName: '나',
     trackNames,
+    ...(params.align ? { align: params.align } : {}),
   }
 }
 

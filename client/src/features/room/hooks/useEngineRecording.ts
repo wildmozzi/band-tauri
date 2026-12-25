@@ -21,7 +21,14 @@ import {
   COUNT_IN_MAX_BARS,
   type CountInPrefs,
 } from '../../../native/recordLogic'
-import { DEFAULT_METRONOME_BEATS, DEFAULT_METRONOME_BPM, clampBeatUnit, countInRecordDelayMs } from '../../../native/metronomeLogic'
+import {
+  DEFAULT_METRONOME_BEATS,
+  DEFAULT_METRONOME_BPM,
+  clampBeatUnit,
+  countInAlignBeat,
+  countInRecordDelayMs,
+  countInSongStartSec,
+} from '../../../native/metronomeLogic'
 import { meterLabel } from '../../../native/metronomeMeter'
 
 const FORMAT_KEY = 'band.recordFormat'
@@ -102,6 +109,8 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
   // 세는 중인 카운트인 계획 번호(MetronomeView.planId) — 이 계획이 끝나기 전에 사라지거나 바뀌면 녹음하지 않는다(PR #294 M-2)
   const countInPlanRef = useRef<number | null>(null)
   const startedMetronomeRef = useRef(false)
+  // 카운트인 정렬로 시작한 녹음이면 노래 첫 박의 파일 위치(초) — 정지 안내에 붙인다
+  const alignedSongStartRef = useRef<number | null>(null)
   const countInOn = isHost && countIn.enabled
   // 메트로놈 칸에서 고른 값(켜져 있으면 방의 값과 같다). 칸을 한 번도 안 건드렸으면 기본값
   // 박 단위(P2-31)는 강조 자리만 바꾼다 — 녹음 시작 시각 계산은 박 수·BPM만 본다
@@ -179,7 +188,10 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
     lastFolderRef.current = null
   }, [rec])
 
-  /** 카운트인을 건 뒤 녹음: 메트로놈을 켜고(모두에게 들린다) 카운트인이 끝나는 박 바로 앞에서 녹음을 시작한다 */
+  /**
+   * 카운트인을 건 뒤 녹음: 메트로놈을 켜고(모두에게 들린다) 카운트인 마지막 마디 첫 박 조금 앞에서 녹음을 시작한다. 엔진이 그 박의
+   * 클릭 프레임에 모든 트랙을 맞춘다(P2-29 후속 — 파일 첫 샘플 = 그 클릭, 노래 첫 박 = 정확히 한 마디 뒤)
+   */
   const startWithCountIn = async () => {
     setBusy(true)
     setError(null)
@@ -198,13 +210,15 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
     clearCountInTimer()
     const planId = ticket.planId
     countInPlanRef.current = planId
+    const align = typeof ticket.startUs === 'number' ? { startUs: ticket.startUs, beat: countInAlignBeat(tempo.beats, countIn.bars) } : null
+    const songStartSec = countInSongStartSec(tempo.bpm, tempo.beats)
     // 엔진이 박 0을 정한 것은 명령을 넘긴 직후라, 응답까지 걸린 시간만큼 빼고 잰다(PR #294 L-2)
     countInTimerRef.current = setTimeout(() => {
       countInTimerRef.current = null
       if (countInPlanRef.current !== planId) return
       countInPlanRef.current = null
       setCountingIn(false)
-      void start()
+      void start(align, songStartSec)
     }, Math.max(0, countInRecordDelayMs(tempo.bpm, tempo.beats, countIn.bars) - ticket.sinceIssuedMs))
   }
 
@@ -216,12 +230,14 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
     startedMetronomeRef.current = false
   }
 
-  const start = async () => {
+  /** `align`: 카운트인 정렬(카운트인 뒤 녹음만). `songStartSec`: 그때 노래 첫 박의 파일 위치(정지 안내에 쓴다) */
+  const start = async (align: { startUs: number; beat: number } | null = null, songStartSec: number | null = null) => {
     setBusy(true)
     setError(null)
     setNotice(null)
+    alignedSongStartRef.current = align ? songStartSec : null
     try {
-      const st = await engineRecordStart(buildRecordOptions({ now: new Date(), roomTitle, includeMix, peers, format }))
+      const st = await engineRecordStart(buildRecordOptions({ now: new Date(), roomTitle, includeMix, peers, format, align }))
       setStarted(st)
       setStoppedFolder(null)
       sentNamesRef.current = namesKey // 시작 옵션에 이미 넣었다
@@ -247,7 +263,9 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
       const s = await engineRecordStop()
       setStoppedFolder(s.folder || folderAtStop)
       setStarted(null)
-      setNotice(`${recordSummaryLine(s)} · ${s.folder}`)
+      // 카운트인 정렬이 됐으면 노래 첫 박의 파일 위치를 알린다(DAW에 놓을 때 — 파일 첫 샘플은 그 한 마디 앞 클릭)
+      const song = s.alignedBeat != null && alignedSongStartRef.current !== null ? ` · 첫 박 ${alignedSongStartRef.current.toFixed(2)}초` : ''
+      setNotice(`${recordSummaryLine(s)}${song} · ${s.folder}`)
       if (s.error) setError(`일부 저장 실패: ${s.error}`)
     } catch (e) {
       setError(engineErrorText(e, (d) => `녹음 정지 실패: ${d}`))
@@ -306,7 +324,7 @@ export function useEngineRecording(peers: RecordingPeer[], roomTitle: string | n
       if (recording) void stop()
       else if (countingIn) cancelCountIn()
       else if (countInOn) void startWithCountIn()
-      else void start()
+      else void start(null)
     },
     /** 녹음 중·카운트인 중·처리 중에는 옵션을 바꿀 수 없다 */
     optionsLocked: recording || countingIn || busy,

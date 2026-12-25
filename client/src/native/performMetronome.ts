@@ -27,7 +27,7 @@ import {
 import { errorText } from './performErrorText'
 import type { PerformHost } from './performHost'
 import type { HostMetronomeTicket } from './performTypes'
-import { enterRestart, forgetHostedMetronome, type RestartState } from './restartLogic'
+import { enterRestart, forgetHostedMetronome, type HostedLimitedPlan, type RestartState } from './restartLogic'
 
 /** 이 객체가 쓰는 엔진 커맨드(EngineBackend의 부분) */
 export interface MetronomeEngine {
@@ -60,6 +60,8 @@ export class PerformMetronome {
   private remote: { from: string; state: MetronomeSignalState } | null = null
   /** 마디 수 제한이 있는 내(방장) 메트로놈이 끝나는 때 정지를 알리는 타이머(P2-29) */
   private endTimer: ReturnType<typeof setTimeout> | null = null
+  /** 그 타이머를 건 계획(계획 번호, 마디 수, startUs, 정지 시각) — 재시작 때 같은 계획을 다시 걸려고 기억한다(P2-29 후속) */
+  private limitedPlan: (HostedLimitedPlan & { planId: number }) | null = null
   /** 내(방장) 메트로놈 계획 번호(켤 때마다 1씩). 정지 타이머·카운트인이 "지금 계획이 내가 건 것인지" 본다(PR #294 M-1) */
   private hostPlanSeq = 0
   /** 방장 메트로놈 설정을 한 번에 하나씩(메트로놈 칸·녹음 카운트인·정지 타이머·재시작이 겹쳐도 순서대로, PR #294 M-1) */
@@ -174,18 +176,34 @@ export class PerformMetronome {
    * 무엇을 알리고 기억할지는 `restartLogic.enterRestart`가 정한다(마디 수 제한 계획은 정지만 알린다)
    */
   rememberForRestart(): void {
-    const { state, metronomeToStop } = enterRestart(this.host.restartState(), this.host.view())
+    const view = this.host.view()
+    const lp = this.limitedPlan
+    const limited = lp && view?.planId === lp.planId ? { bars: lp.bars, startUs: lp.startUs, endsAtMs: lp.endsAtMs } : null
+    const { state, metronomeToStop } = enterRestart(this.host.restartState(), view, limited)
     this.host.setRestartState(state)
     if (metronomeToStop) {
       this.host.send({ type: 'metronome', state: { running: false, bpm: metronomeToStop.bpm, beatsPerBar: metronomeToStop.beatsPerBar, startUs: 0 } })
     }
   }
 
-  /** 재시작이 엔진을 다시 띄웠다: 기억해 둔 방장 메트로놈을 새 엔진에서(새 박 0으로) 다시 켠다. 기억은 켜기 전에 버린다 */
+  /**
+   * 재시작이 엔진을 다시 띄웠다: 기억해 둔 방장 메트로놈을 새 엔진에서 다시 켠다. 기억은 켜기 전에 버린다.
+   * 계속 울리던 메트로놈은 새 박 0으로, 마디 수 제한 계획은 같은 startUs로(남은 박만 원래 자리에 — 엔진 시계는 이어진다) 다시 걸고
+   * 정지 알림도 원래 시각에 맞춘다. 제한 계획의 정지 시각이 이미 지났으면(다 울렸다) 다시 켜지 않는다(P2-29 후속)
+   */
   async restoreAfterRestart(): Promise<void> {
     const hosted = this.host.restartState().hostedMetronome
     this.forgetForRestart()
-    if (hosted) await this.setHostPlan(true, hosted.bpm, hosted.beatsPerBar, null, hosted.beatUnit)
+    if (!hosted) return
+    const { limited } = hosted
+    if (!limited) {
+      await this.setHostPlan(true, hosted.bpm, hosted.beatsPerBar, null, hosted.beatUnit)
+      return
+    }
+    if (limited.endsAtMs <= this.now()) return
+    const run = this.hostChain.then(() => this.applyHost(true, hosted.bpm, hosted.beatsPerBar, limited.bars, hosted.beatUnit, limited))
+    this.hostChain = run.catch(() => null)
+    await run
   }
 
   /**
@@ -214,6 +232,8 @@ export class PerformMetronome {
     beatsPerBar: number,
     bars?: number | null,
     beatUnit?: MetronomeBeatUnit,
+    /** 재시작 뒤 다시 거는 마디 수 제한 계획: 그 startUs로 걸고 정지 알림도 원래 시각에(P2-29 후속) */
+    resume?: HostedLimitedPlan,
   ): Promise<HostMetronomeTicket | null> {
     if (!this.host.isRunning()) return null
     const gen = this.host.generation()
@@ -224,6 +244,7 @@ export class PerformMetronome {
       beatsPerBar: clampBeats(beatsPerBar),
       ...(running && bars ? { bars: clampBars(bars) } : {}),
       ...(running && beatUnit === 8 ? { beatUnit: 8 as const } : {}),
+      ...(running && resume ? { startUs: resume.startUs } : {}),
     }
     let plan: MetronomePlan
     let issuedAt = this.now()
@@ -254,7 +275,10 @@ export class PerformMetronome {
       state: { running: plan.running, bpm: plan.bpm, beatsPerBar: plan.beatsPerBar, startUs: plan.startUs, ...(planBars ? { bars: planBars } : {}), ...planUnit },
     })
     if (planBars && planId !== null) {
-      // 엔진이 박 0을 정한 것은 이 응답보다 앞이라, 지금부터 재면 정지는 조금 늦는 쪽이다(마지막 박을 자르지 않는다)
+      // 엔진이 박 0을 정한 것은 이 응답보다 앞이라, 지금부터 재면 정지는 조금 늦는 쪽이다(마지막 박을 자르지 않는다).
+      // 재시작 뒤 다시 건 계획은 원래 정지 시각 그대로
+      const delay = resume ? Math.max(0, resume.endsAtMs - this.now()) : metronomeEndDelayMs(plan.bpm, plan.beatsPerBar, planBars)
+      this.limitedPlan = { planId, bars: planBars, startUs: plan.startUs, endsAtMs: this.now() + delay }
       this.endTimer = setTimeout(() => {
         this.endTimer = null
         const m = this.host.view()
@@ -262,9 +286,9 @@ export class PerformMetronome {
         if (gen !== this.host.generation() || !this.host.isRunning() || !m || m.leaderId !== null || m.planId !== planId) return
         this.host.onFinished(planId)
         void this.stopHostPlanIfCurrent(planId, plan.bpm, plan.beatsPerBar)
-      }, metronomeEndDelayMs(plan.bpm, plan.beatsPerBar, planBars))
+      }, delay)
     }
-    return { planId, sinceIssuedMs: Math.max(0, this.now() - issuedAt) }
+    return { planId, sinceIssuedMs: Math.max(0, this.now() - issuedAt), startUs: running ? plan.startUs : null }
   }
 
   /**
@@ -285,5 +309,6 @@ export class PerformMetronome {
   private clearEndTimer() {
     if (this.endTimer) clearTimeout(this.endTimer)
     this.endTimer = null
+    this.limitedPlan = null
   }
 }

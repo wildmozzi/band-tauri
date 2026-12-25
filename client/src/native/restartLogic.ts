@@ -36,6 +36,20 @@ export interface HostedMetronomeMemo {
   bpm: number
   beatsPerBar: number
   beatUnit?: MetronomeBeatUnit
+  /** 마디 수 제한 계획(P2-29 후속): 같은 계획을 남은 박만 다시 건다 — 그 마디 수·박 0 시각·정지 알림 시각 */
+  limited?: HostedLimitedPlan
+}
+
+/**
+ * 마디 수 제한 계획의 재시작 기억. 엔진 시계는 재시작에도 이어지므로(엔진 관리자가 원점 하나를 쥔다 — 설계 1.4절 "엔진 재시작") 같은
+ * startUs를 새 엔진에 다시 걸면 남은 박만 원래 자리에 울린다
+ */
+export interface HostedLimitedPlan {
+  bars: number
+  /** 그 계획의 박 0(방장 엔진 시계 µs) */
+  startUs: number
+  /** 정지를 알릴 때(앱 단조 시계 ms, 마지막 박 + 반 박). 다시 켤 때 이미 지났으면 다시 켜지 않는다 */
+  endsAtMs: number
 }
 
 export interface RestartState {
@@ -50,18 +64,22 @@ export interface RestartState {
 export const NO_RESTART: RestartState = { hostedMetronome: null, owesStopNotice: false }
 
 /**
- * 재시작 앞 정지. 방장이 켠 메트로놈의 startUs는 엔진 시계 기준이라 새 엔진에서는 의미가 없다(PR #36 M1):
- * 먼저 정지를 알리고(`metronomeToStop` — 따르는 쪽이 옛 startUs로 계속 돌지 않게), 새 엔진이 뜨면 같은 BPM·박자로 새 박 0을 알린다.
- * 마디 수 제한이 있던 메트로놈(카운트인 등)은 정지만 알리고 기억하지 않는다 — 처음부터 다시 세면 안 되는 일회성 계획이다(P2-29).
+ * 재시작 앞 정지. 먼저 정지를 알린다(`metronomeToStop` — 따르는 쪽은 옛 엔진과의 연결이 끊기고 새 연결에서 시계를 다시 맞춰야 한다).
+ * - 계속 울리던 메트로놈: 같은 BPM·박자를 기억해 새 엔진이 뜨면 새 박 0으로 다시 알린다(PR #36 M1).
+ * - 마디 수 제한 계획(카운트인 등, P2-29): 처음부터 다시 세면 안 되는 일회성 계획이라 `limited`(그 계획의 startUs·마디 수·정지 시각)가
+ *   있을 때만 기억하고, 새 엔진에 **같은 계획**을 다시 걸어 남은 박만 원래 자리에 울린다(P2-29 후속). 없으면 기억하지 않는다.
  * 내가 켠 메트로놈이 없으면(따르는 중·꺼짐) 아무것도 바꾸지 않는다.
  */
 export function enterRestart(
   state: RestartState,
   metronome: MetronomeView | null | undefined,
+  limited?: HostedLimitedPlan | null,
 ): { state: RestartState; metronomeToStop: HostedMetronomeMemo | null } {
   if (!metronome || metronome.leaderId !== null || !metronome.running) return { state, metronomeToStop: null }
   const hosted: HostedMetronomeMemo = { bpm: metronome.bpm, beatsPerBar: metronome.beatsPerBar, beatUnit: metronome.beatUnit }
-  return { state: metronome.bars ? state : { ...state, hostedMetronome: hosted }, metronomeToStop: hosted }
+  if (!metronome.bars) return { state: { ...state, hostedMetronome: hosted }, metronomeToStop: hosted }
+  const memo = limited && limited.bars === metronome.bars ? { ...hosted, limited } : null
+  return { state: memo ? { ...state, hostedMetronome: memo } : state, metronomeToStop: hosted }
 }
 
 /**

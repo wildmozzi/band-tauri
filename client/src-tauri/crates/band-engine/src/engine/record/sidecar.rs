@@ -22,6 +22,20 @@ pub struct RecordOptions {
     pub local_name: Option<String>,
     /// 피어별 트랙 이름(peerId → 표시 이름). 없으면 peerId 가명(`id-xxxxxxxx`, PR #62 L5).
     pub track_names: HashMap<String, String>,
+    /// 카운트인 정렬(P2-29 후속, 설계 1.5절): 모든 트랙 파일의 첫 샘플을 지금 메트로놈 계획의 박 `beat` 클릭이 시작한 장치 프레임에
+    /// 맞춘다. 없으면 전처럼 녹음을 시작한 콜백 청크부터 쓴다.
+    pub align: Option<RecordAlign>,
+}
+
+/// `RecordOptions::align`. 앱은 카운트인의 마지막 마디 첫 박(`(카운트인 마디 − 1) × 박자`)을 준다 — 파일은 노래 첫 박 한 마디 앞의
+/// 강박에서 시작한다.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordAlign {
+    /// 그 계획의 `startUs`(`engine_set_metronome`이 돌려준 값). 지금 계획과 다르면(1µs 넘게) 정렬하지 않는다.
+    pub start_us: f64,
+    /// 박 번호(박 0부터).
+    pub beat: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -66,6 +80,9 @@ pub struct RecordSummary {
     pub(crate) markers: u32,
     /// 마커 사이드카 파일 이름(세션 폴더 안, 보통 `markers.json`). 쓰지 못했으면 None.
     pub markers_file: Option<String>,
+    /// 카운트인 정렬(`RecordOptions::align`)이 됐으면 파일 첫 샘플의 메트로놈 박 번호. 정렬을 요청하지 않았거나 못 했으면(계획이
+    /// 바뀜·박을 기다리다 시간 초과·그 전에 정지) null — 그때 파일은 녹음을 시작한 청크부터다.
+    pub aligned_beat: Option<u64>,
 }
 
 /// `markers.json`의 구간 하나. 위치는 녹음 시작 기준 프레임(트랙 파일의 샘플 위치와 같음).

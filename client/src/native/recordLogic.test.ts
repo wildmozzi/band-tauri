@@ -111,6 +111,7 @@ describe('recordLogic', () => {
       error: null,
       markers: 0,
       markersFile: null,
+      alignedBeat: null,
     }
     expect(recordSummaryLine(s)).toBe('저장됨 · 2트랙 · 1:01 · 2.0 MB')
     // P2-4a: 끊김 구간이 있으면 마커 파일과 함께 알린다(0이면 그대로)

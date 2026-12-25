@@ -23,8 +23,8 @@ pub(crate) use marks::{MarkEvent, MarkKind};
 pub use marks::MarkSink;
 pub use rt_ring::record_port;
 pub(crate) use sidecar::{RecordStats, RecordSummary};
-pub use sidecar::{RecordOptions, TrackKind};
-pub(crate) use writer::PeerResolver;
+pub use sidecar::{RecordAlign, RecordOptions, TrackKind};
+pub(crate) use writer::{PeerResolver, WriterAlign, ALIGN_MAX_WAIT, ALIGN_SLACK};
 pub use writer::Recorder;
 
 #[cfg(test)]

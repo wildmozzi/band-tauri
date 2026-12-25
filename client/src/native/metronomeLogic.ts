@@ -28,8 +28,11 @@ export const DEFAULT_METRONOME_BARS = 1
  * 앱은 엔진 시계를 모르므로 이 값으로 끝나는 시각(정지 알림)과 카운트인 뒤 녹음 시작 시각을 잰다.
  */
 export const METRONOME_START_LEAD_MS = 1000
-/** 카운트인 뒤 첫 박보다 이만큼(ms, 박 간격의 절반까지) 먼저 녹음을 시작한다 — 첫 음의 앞머리가 잘리지 않게. 클릭은 녹음에 들어가지 않는다 */
-export const COUNT_IN_PREROLL_MS = 200
+/**
+ * 카운트인 정렬 박보다 이만큼(ms) 먼저 녹음을 시작한다. 엔진이 그 박의 클릭 프레임까지 앞을 버리므로(설계 1.5절 "카운트인 정렬") 파일
+ * 위치와는 상관없고, 녹음 명령(IPC)·타이머 지연을 넉넉히 덮을 만큼이면 된다. 엔진은 박까지 남은 시간 + 0.5초(최대 2초)까지 기다린다
+ */
+export const COUNT_IN_RECORD_LEAD_MS = 400
 
 /** 방에 알리는 메트로놈 계획. startUs = 방장 엔진 시계(µs) 기준 박 0 */
 export interface MetronomeSignalState {
@@ -91,10 +94,22 @@ export function metronomeEndDelayMs(bpm: number, beatsPerBar: number, bars: numb
   return METRONOME_START_LEAD_MS + (clampBars(bars) * clampBeats(beatsPerBar) - 0.5) * beatMs(bpm)
 }
 
-/** 카운트인 계획을 엔진에 넣은 뒤 녹음을 시작할 때까지(ms): 카운트인 다음 마디 첫 박 − 앞머리 여유 */
+/**
+ * 카운트인 정렬 박(P2-29 후속, 설계 1.5절): 카운트인 마지막 마디의 첫 박 = `(마디 − 1) × 박자`. 녹음 파일은 이 박의 클릭에서 시작한다 —
+ * 노래 첫 박(카운트인 다음 마디 첫 박)은 파일의 정확히 한 마디 뒤이고, 첫 음 앞의 여린박·숨소리도 남는다
+ */
+export function countInAlignBeat(beatsPerBar: number, bars: number): number {
+  return (clampBars(bars) - 1) * clampBeats(beatsPerBar)
+}
+
+/** 노래 첫 박의 파일 위치(초): 정렬 박에서 한 마디 뒤 */
+export function countInSongStartSec(bpm: number, beatsPerBar: number): number {
+  return (clampBeats(beatsPerBar) * beatMs(bpm)) / 1000
+}
+
+/** 카운트인 계획을 엔진에 넣은 뒤 녹음을 시작할 때까지(ms): 정렬 박 − 녹음 명령 여유(0 아래면 바로) */
 export function countInRecordDelayMs(bpm: number, beatsPerBar: number, bars: number): number {
-  const beat = beatMs(bpm)
-  return METRONOME_START_LEAD_MS + clampBars(bars) * clampBeats(beatsPerBar) * beat - Math.min(COUNT_IN_PREROLL_MS, beat / 2)
+  return Math.max(0, METRONOME_START_LEAD_MS + countInAlignBeat(beatsPerBar, bars) * beatMs(bpm) - COUNT_IN_RECORD_LEAD_MS)
 }
 
 /** 서버가 중계한 `metronome` 메시지 검증 */

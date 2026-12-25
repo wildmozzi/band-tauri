@@ -158,13 +158,17 @@ impl Engine {
         controls: Arc<MixControls>,
         network: Option<(String, NetOptions)>,
     ) -> Result<Engine, String> {
-        Self::start_cancellable(cfg, backend, controls, Arc::new(backing::Backing::default()), network, None)
+        Self::start_cancellable(cfg, backend, controls, Arc::new(backing::Backing::default()), network, None, None)
     }
 
     /// `cancel`이 켜지면 단계 사이(장치 열기 후, STUN 중)에서 일찍 포기한다. 이미 연 장치는 닫고 돌아온다.
     ///
     /// **순서가 계약이다**(단계 함수와 "기능을 더할 때 고칠 곳"은 `startup.rs` 머리말, 문서는 engine-architecture.md 11절
     /// "시작 순서"). `Engine`을 조립한 뒤로는 어느 단계가 실패해도 `Engine`의 drop(`stop`)이 그때까지 시작한 것을 정리한다.
+    ///
+    /// `clock_epoch`: 엔진 시계(`now_us`, 메트로놈 `startUs`·Pong 시계의 기준) 원점. `None`이면 이 엔진을 시작한 때다.
+    /// `EngineManager`는 프로세스에 하나인 원점을 넘긴다 — 다시 시작한 엔진의 시계가 앞 엔진에 이어진다(설계 1.4절 "엔진 재시작").
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_cancellable(
         cfg: EngineConfig,
         backend: Arc<dyn AudioBackend>,
@@ -172,6 +176,7 @@ impl Engine {
         backing: Arc<backing::Backing>,
         network: Option<(String, NetOptions)>,
         cancel: Option<Arc<AtomicBool>>,
+        clock_epoch: Option<Instant>,
     ) -> Result<Engine, String> {
         let cancelled = || cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst));
         cfg.validate().map_err(|e| Code::EngineConfigInvalid.err(e))?;
@@ -200,7 +205,7 @@ impl Engine {
             measure: MeasureCtl { shared: control.measure_sh, ends: Arc::new(Mutex::new(Some(control.measure_ends))), echo: Arc::new(control.echo) },
             timer: Some(timer),
             metronome: control.metronome,
-            epoch: now,
+            epoch: clock_epoch.unwrap_or(now),
             cpu: Mutex::new(cpuprof::CpuSampler::new(now, crate::sys::cpu::tsc_now())),
             recorder: Arc::new(Mutex::new(record::Recorder::new(control.record, info.out_rate))),
             peers: PeerRegistry::new(&cfg, control.media),
@@ -220,7 +225,7 @@ impl Engine {
 
         // ③ 네트워크(있을 때만): 소켓·STUN·net 스레드.
         if let Some((peer_id, opts)) = network {
-            engine.net = Some(startup::start_network(peer_id, opts, &engine.cfg, cancel.as_ref(), &thread_policy, &engine.counters, &info)?);
+            engine.net = Some(startup::start_network(peer_id, opts, &engine.cfg, cancel.as_ref(), &thread_policy, &engine.counters, &info, clock_epoch)?);
         }
         if cancelled() {
             return Err(Code::EngineStartCancelled.err("엔진 시작이 취소되었습니다").into());
@@ -456,7 +461,26 @@ impl Engine {
     pub fn record_start(&self, opts: record::RecordOptions, dir: &std::path::Path) -> Result<record::RecordStats, String> {
         let net = self.net.as_ref().map(|n| n.shared().clone());
         let resolve: record::PeerResolver = Box::new(move |ssrc| net.as_ref().and_then(|n| n.peer_id_for_ssrc(ssrc)));
-        self.recorder.lock().start(opts, dir, resolve, crate::sys::time::unix_ms())
+        let mut rec = self.recorder.lock();
+        if rec.is_recording() {
+            // 진행 중인 녹음의 정렬을 건드리지 않게 먼저 거절한다(`start_aligned`도 같은 에러를 낸다)
+            return rec.start(opts, dir, resolve, crate::sys::time::unix_ms());
+        }
+        // 카운트인 정렬(P2-29 후속, 설계 1.5절): 지금 계획의 그 박이 맞으면 워커가 박의 클릭 프레임을 적게 걸고, 쓰기 스레드가 그때까지
+        // (박까지 남은 시간 + 여유, 상한 2초) 기다린다. 계획이 다르면 정렬 없이 시작한다(`alignedBeat` = null).
+        let align = opts.align.and_then(|a| {
+            let left_us = match self.metronome.arm_record_align(a.start_us, a.beat, self.now_us()) {
+                Ok(v) => v,
+                Err(why) => {
+                    log::warn!("녹음 카운트인 정렬 안 함(박 {}): {why} — 정렬 없이 녹음", a.beat);
+                    return None;
+                }
+            };
+            let wait = Duration::from_micros(left_us as u64) + record::ALIGN_SLACK;
+            let want = self.metronome.click.align_want.load(Ordering::Acquire);
+            Some(record::WriterAlign { click: self.metronome.click.clone(), want, beat: a.beat, deadline: Instant::now() + wait.min(record::ALIGN_MAX_WAIT) })
+        });
+        rec.start_aligned(opts, dir, resolve, crate::sys::time::unix_ms(), align)
     }
 
     /// 녹음 중 피어 트랙 이름 추가(늦게 들어온 연주자, 1.5절).

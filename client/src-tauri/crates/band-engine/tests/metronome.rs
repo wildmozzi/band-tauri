@@ -242,11 +242,37 @@ struct RunOpts {
     follower_gets_bars: bool,
     /// 방장이 누른 시각 → 따르는 쪽이 정지(`running=false`)를 적용하는 시각(µs).
     follower_stop_after_us: Option<f64>,
+    /// 방장 엔진 재시작(P2-29 후속): 계획 도중 방장 엔진이 멈췄다가 새 장치로 다시 뜬다.
+    host_restart: Option<HostRestart>,
+}
+
+/// 방장 엔진 재시작(장치 분실·리셋). 엔진 시계는 이어진다(`EngineManager`의 원점 하나 — 시스템 시계 그대로).
+/// 새 엔진은 새 장치 시계·콜백 추정·스케줄러로 시작하고, 앱이 같은 계획(같은 `startUs`·`bars`)을 다시 건다.
+/// 따르는 쪽은 재시작 앞 정지 알림을 받고(시그널링 지연 뒤), 새 연결에서 시계를 처음부터 다시 맞추며(새 피어 = 새 `ClockSync`),
+/// 다시 건 계획을 받는다.
+#[derive(Clone, Copy)]
+struct HostRestart {
+    /// 방장이 누른 시각 → 옛 엔진이 멈춘 시각(µs).
+    at_us: f64,
+    /// 멈춘 동안(µs): 장치 다시 열기·STUN·연결.
+    down_us: f64,
+    /// 새 엔진이 뜬 뒤 → 앱이 계획을 다시 건 시각(µs, 커맨드 왕복).
+    apply_us: f64,
+    /// 새 장치(레이트·버퍼·드리프트). 시스템 시계(`sys_*`)와 첫 콜백 시각은 시험이 정한다.
+    device: PeerSpec,
 }
 
 impl Default for RunOpts {
     fn default() -> Self {
-        Self { lead_us: 300_000.0, signal_delay_us: 150_000.0, beats_per_bar: 4, bars: None, follower_gets_bars: true, follower_stop_after_us: None }
+        Self {
+            lead_us: 300_000.0,
+            signal_delay_us: 150_000.0,
+            beats_per_bar: 4,
+            bars: None,
+            follower_gets_bars: true,
+            follower_stop_after_us: None,
+            host_restart: None,
+        }
     }
 }
 
@@ -294,19 +320,43 @@ fn run_with(sc: &Scenario, o: RunOpts) -> Outcome {
     let mut pongs: VecDeque<(f64, f64, f64)> = VecDeque::new();
     let mut next_ping = FIRST_PING_US;
     let end = sc.secs * 1e6;
+    // 방장 재시작: (멈춘 참 시각, 다시 뜬 참 시각, 계획을 다시 건 참 시각)과 옛 엔진의 온셋·카운터
+    let restart = o.host_restart.map(|r| {
+        let down = start_tau + r.at_us;
+        (down, down + r.down_us, down + r.down_us + r.apply_us, r)
+    });
+    let mut restarted = false;
+    let mut old_host: Option<SimPeer> = None;
     let mut tau;
     loop {
         let next_pong = pongs.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
-        tau = [a.next_cb_us, b.next_cb_us, a.next_poll_us, b.next_poll_us, next_ping, next_pong].into_iter().fold(f64::INFINITY, f64::min);
+        let restart_at = restart.filter(|_| !restarted).map_or(f64::INFINITY, |r| r.0);
+        tau = [a.next_cb_us, b.next_cb_us, a.next_poll_us, b.next_poll_us, next_ping, next_pong, restart_at].into_iter().fold(f64::INFINITY, f64::min);
         if tau > end {
             break;
         }
-        if tau == a.next_cb_us {
+        if tau == restart_at {
+            // 옛 엔진이 멈춘다. 새 엔진(새 장치)은 `u`에 첫 콜백·첫 워커 반복을 한다. 시스템 시계(엔진 시계)는 이어진다.
+            let (_, up, _, r) = restart.unwrap();
+            restarted = true;
+            let spec = PeerSpec { sys_ppm: sc.host.sys_ppm, sys_offset_us: sc.host.sys_offset_us, phase_us: up, ..r.device };
+            old_host = Some(std::mem::replace(&mut a, SimPeer::new(spec, 0x5EED_0000_0000_0001)));
+            // 따르는 쪽은 새 연결에서 시계를 처음부터 다시 맞춘다
+            clock = ClockSync::new();
+            pongs.clear();
+        } else if tau == a.next_cb_us {
             a.callback(tau);
         } else if tau == b.next_cb_us {
             b.callback(tau);
         } else if tau == a.next_poll_us {
-            if tau >= start_tau {
+            if restarted {
+                // 새 엔진: 앱이 같은 계획을 다시 걸 때까지는 꺼짐
+                if restart.is_some_and(|(.., apply, _)| tau >= apply) {
+                    a.poll(tau, 2, &plan_a, Some(0.0));
+                } else {
+                    a.poll(tau, 1, &MetronomePlan::default(), Some(0.0));
+                }
+            } else if tau >= start_tau {
                 a.poll(tau, 1, &plan_a, Some(0.0));
             } else {
                 a.poll(tau, 1, &MetronomePlan::default(), Some(0.0));
@@ -315,7 +365,14 @@ fn run_with(sc: &Scenario, o: RunOpts) -> Outcome {
         } else if tau == b.next_poll_us {
             let now_b = b.sys_us(tau);
             let off = clock.estimate(now_b).map(|e| e.offset_us);
-            if o.follower_stop_after_us.is_some_and(|s| tau >= start_tau + s) {
+            if let Some((_, _, apply, _)) = restart.filter(|r| tau >= r.0 + o.signal_delay_us) {
+                // 재시작 앞 정지 알림, 그 뒤 다시 건 계획(같은 startUs·bars)이 시그널링 지연 뒤 닿는다
+                if tau >= apply + o.signal_delay_us {
+                    b.poll(tau, 3, &plan_b, off);
+                } else {
+                    b.poll(tau, 2, &stopped_b, off);
+                }
+            } else if o.follower_stop_after_us.is_some_and(|s| tau >= start_tau + s) {
                 // 방장의 정지 알림이 도착
                 b.poll(tau, 2, &stopped_b, off);
             } else if tau >= start_tau + o.signal_delay_us {
@@ -329,22 +386,31 @@ fn run_with(sc: &Scenario, o: RunOpts) -> Outcome {
             let d1 = (sc.one_way)(tau) + rng.exp(sc.queue_mean_us);
             let remote = a.sys_us(tau + d1);
             let d2 = (sc.one_way)(tau + d1) + rng.exp(sc.queue_mean_us);
-            pongs.push_back((tau + d1 + d2, b.sys_us(tau), remote));
-            // 워커가 방장 시계를 묻는 동안(계획이 닿아 돌고 있다)과 연결 직후 2초는 빠른 간격
+            // 방장 엔진이 멈춘 동안 닿은 Ping에는 답이 없다
+            if !restart.is_some_and(|(d, u, ..)| tau + d1 >= d && tau + d1 < u) {
+                pongs.push_back((tau + d1 + d2, b.sys_us(tau), remote));
+            }
+            // 워커가 방장 시계를 묻는 동안(계획이 닿아 돌고 있다)과 연결 직후 2초는 빠른 간격(재시작 뒤 새 연결도)
             let running = tau >= start_tau + o.signal_delay_us && !o.follower_stop_after_us.is_some_and(|s| tau >= start_tau + s);
-            next_ping = tau + if running || tau < FIRST_PING_US + 2e6 { 125_000.0 } else { 500_000.0 };
+            let reconnected = restart.is_some_and(|(_, up, ..)| tau >= up && tau < up + 2e6);
+            next_ping = tau + if running || reconnected || tau < FIRST_PING_US + 2e6 { 125_000.0 } else { 500_000.0 };
         } else {
             let i = pongs.iter().position(|p| p.0 == next_pong).unwrap();
             let (arr, t0, remote) = pongs.remove(i).unwrap();
             clock.on_sample(t0, b.sys_us(arr), remote);
         }
     }
+    // 재시작했으면 옛 엔진의 온셋·카운터를 앞에 붙인다
+    let (old_onsets, old_late, old_skipped, old_tap) = old_host.as_ref().map_or((Vec::new(), 0, 0, 0), |h| {
+        (h.onsets.clone(), h.click.late.load(Ordering::Relaxed), h.click.skipped.load(Ordering::Relaxed), h.tap_nonzero)
+    });
+    let host_onsets: Vec<f64> = old_onsets.iter().chain(a.onsets.iter()).copied().collect();
     // 같은 박끼리 짝짓기(가장 가까운 것, 박 간격의 절반 안)
     let half = 30e6 / sc.bpm;
     let mut errs = Vec::new();
     let excluded = |t: f64| sc.exclude.is_some_and(|(s, e)| t >= s && t < e);
     let mut host_clicks = 0;
-    for &ta in a.onsets.iter().filter(|t| !excluded(**t)) {
+    for &ta in host_onsets.iter().filter(|t| !excluded(**t)) {
         host_clicks += 1;
         if let Some(tb) = b.onsets.iter().copied().min_by(|x, y| (x - ta).abs().total_cmp(&(y - ta).abs())) {
             if (tb - ta).abs() < half {
@@ -355,15 +421,15 @@ fn run_with(sc: &Scenario, o: RunOpts) -> Outcome {
     let max_err_ms = errs.iter().fold(0.0f64, |m, e| m.max(e.abs()));
     let mean_err_ms = errs.iter().sum::<f64>() / errs.len().max(1) as f64;
     Outcome {
-        host_onsets: a.onsets.clone(),
+        host_onsets,
         follower_onsets: b.onsets.clone(),
         max_err_ms,
         mean_err_ms,
         beats: errs.len(),
         host_clicks,
-        late: a.click.late.load(Ordering::Relaxed) + b.click.late.load(Ordering::Relaxed),
-        skipped: a.click.skipped.load(Ordering::Relaxed) + b.click.skipped.load(Ordering::Relaxed),
-        tap_nonzero: a.tap_nonzero + b.tap_nonzero,
+        late: old_late + a.click.late.load(Ordering::Relaxed) + b.click.late.load(Ordering::Relaxed),
+        skipped: old_skipped + a.click.skipped.load(Ordering::Relaxed) + b.click.skipped.load(Ordering::Relaxed),
+        tap_nonzero: old_tap + a.tap_nonzero + b.tap_nonzero,
     }
 }
 
@@ -650,6 +716,53 @@ fn bar_limit_late_joiner_rings_only_remaining_beats() {
         assert!(o.max_err_ms <= 2.0, "{name}: 정렬 오차 {:.3}ms", o.max_err_ms);
         assert_eq!((o.late, o.tap_nonzero), (0, 0), "{name}");
     }
+}
+
+#[test]
+fn bar_limit_host_restart_mid_plan_rings_only_remaining_beats() {
+    // P2-29 후속: 방장 엔진이 마디 수 제한 계획 도중 다시 시작해도(장치 분실·리셋) 엔진 시계는 이어지고(관리자 원점 하나), 앱이 같은
+    // 계획(같은 startUs·bars)을 새 엔진에 다시 건다. 새 엔진은 남은 박만 원래 격자에(±2ms) 울리고 정한 마디에서 멈춘다 — 처음부터
+    // 다시 세지 않는다. 따르는 쪽은 정지 알림 뒤 새 연결에서 시계를 다시 맞추고 다시 건 계획의 남은 박을 방장과 2ms 안에 울린다.
+    // 3마디 × 4박 @120BPM = 12박(박 0 = 누른 시각 + 1초, 박 간격 500ms → 마지막 박 6.5초). 새 장치는 44.1k·441·다른 드리프트.
+    let (bpm, bars, n) = (120.0, 3, 12u64);
+    let period = 60e6 / bpm;
+    let sc = p29_scenario(bpm, 2.0 + 1.0 + 6.0 + 3.0);
+    let device = spec(0.0, 0.0, 44_100, 120.0, 441, 0.0);
+    let mut worst = 0.0f64;
+    for (at_ms, down_ms) in [(1_700.0, 400.0), (2_600.0, 900.0), (3_300.0, 1_500.0), (5_200.0, 600.0)] {
+        let name = format!("방장 재시작 {at_ms}ms(멈춤 {down_ms}ms)");
+        let r = HostRestart { at_us: at_ms * 1000.0, down_us: down_ms * 1000.0, apply_us: 30_000.0, device };
+        let o = run_with(&sc, RunOpts { lead_us: START_LEAD_US, bars: Some(bars), host_restart: Some(r), ..Default::default() });
+        report(&name, &o);
+        // 방장: 멈추기 전 박 + 다시 건 뒤 가드(콜백 2개 + 2ms) 너머의 첫 박부터 마지막 박까지. 빠진 박은 멈춘 동안뿐이다.
+        let beat_at = |k: u64| START_LEAD_US + k as f64 * period;
+        let before = (0..n).filter(|&k| beat_at(k) < r.at_us).count() as u64;
+        let resume = r.at_us + r.down_us + r.apply_us + 30_000.0;
+        let after_first = (0..n).find(|&k| beat_at(k) >= resume).unwrap_or(n);
+        let expect: Vec<u64> = (0..before).chain(after_first..n).collect();
+        assert_eq!(o.host_onsets.len(), expect.len(), "{name}: 방장 클릭 수(기대 박 {expect:?})");
+        for (t, &k) in o.host_onsets.iter().zip(&expect) {
+            let e = p29_beat_tau(&sc, START_LEAD_US, k);
+            assert!((t - e).abs() <= 2000.0, "{name}: 방장 박 {k} {:.3}ms, 기대 {:.3}ms", (t - RUN_START_TAU) / 1000.0, (e - RUN_START_TAU) / 1000.0);
+        }
+        // 따르는 쪽: 울린 클릭은 모두 원래 격자의 박이고(정한 마디 안), 다시 건 계획에서 방장과 같은 박을 울린다
+        let half = period / 2.0;
+        let mut follower_beats = Vec::new();
+        for t in &o.follower_onsets {
+            let k = ((t - RUN_START_TAU - START_LEAD_US) / period).round();
+            assert!((0.0..n as f64).contains(&k), "{name}: 따르는 쪽 박 {k}이 계획 밖");
+            assert!((t - p29_beat_tau(&sc, START_LEAD_US, k as u64)).abs() <= 2000.0, "{name}: 따르는 쪽 박 {k}");
+            follower_beats.push(k as u64);
+        }
+        // 같은 박을 두 번 울리지 않는다 — 박 번호가 늘 늘어난다(다시 건 계획이 이미 울린 박을 또 울리지 않음, #365 리뷰 L-6)
+        assert!(follower_beats.windows(2).all(|w| w[0] < w[1]), "{name}: 따르는 쪽이 같은 박을 두 번 울렸거나 순서가 바뀜 {follower_beats:?}");
+        let follower_after = o.follower_onsets.iter().filter(|t| **t - RUN_START_TAU >= resume + half).count();
+        assert!(follower_after + 2 >= (n - after_first) as usize, "{name}: 따르는 쪽이 다시 건 계획의 남은 박을 울리지 않음({follower_after})");
+        assert!(o.max_err_ms <= 2.0, "{name}: 정렬 오차 {:.3}ms > 2ms", o.max_err_ms);
+        assert_eq!((o.late, o.tap_nonzero), (0, 0), "{name}: 늦은 클릭·믹스 탭");
+        worst = worst.max(o.max_err_ms);
+    }
+    println!("방장 재시작 뒤 남은 박: 정렬 오차 최대 {worst:.3}ms");
 }
 
 #[test]
