@@ -190,7 +190,7 @@ describe('EngineRecording', () => {
 
   it('정지 요약에 끊김 구간 수를 보인다(P2-4a)', async () => {
     room.engineStats = { recording: live }
-    api.engineRecordStop.mockResolvedValue({ ...live, channels: 2, startedAtMs: 0, tracks: [], error: null, markers: 3, markersFile: 'markers.json' })
+    api.engineRecordStop.mockResolvedValue({ ...live, channels: 2, startedAtMs: 0, tracks: [], error: null, markers: 3, markersFile: 'markers.json', alignedBeat: null })
     render(<EngineRecording peers={[]} />)
     fireEvent.click(screen.getByRole('button', { name: /녹음 정지/ }))
     expect(await screen.findByText(/끊김 구간 3곳\(markers\.json\)/)).toBeTruthy()

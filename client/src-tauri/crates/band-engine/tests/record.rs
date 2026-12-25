@@ -926,7 +926,7 @@ fn count_in_aligned_recording_starts_on_the_click_in_every_track() {
     assert!(me.len() == peer.len() && peer.len() == mix.len(), "트랙 길이 {} {} {}", me.len(), peer.len(), mix.len());
     assert!(mix.len() > 48_000, "{}", mix.len());
     // 장치 출력(왼쪽)에서 믹스 트랙과 비트 단위로 겹치는 자리 = 파일 원점의 장치 프레임. 클릭 사이 구간(박 4 클릭 끝 뒤 ~ 박 5 앞)으로 찾는다
-    let out: Vec<f32> = sink.lock().chunks_exact(2).map(|f| f[0]).collect();
+    let out: Vec<f32> = sink.lock().as_chunks::<2>().0.iter().map(|f| f[0]).collect();
     let probe = 3_000..9_000; // 박 4 클릭(30ms = 1440프레임) 뒤, 박 5(12000프레임) 앞
     let origin = (0..out.len() - mix.len())
         .find(|&j| probe.clone().all(|s| out[j + s] == mix[s]) && mix[probe.clone()].iter().any(|v| *v != 0.0))

@@ -621,7 +621,7 @@ export interface RecordSummary {
   /** 마커 사이드카 파일 이름(세션 폴더 안, `markers.json`). 쓰지 못했으면 null */
   markersFile: string | null
   /** 카운트인 정렬이 됐으면 파일 첫 샘플의 메트로놈 박 번호. 정렬하지 않았거나 못 했으면 null(옛 엔진은 없음) */
-  alignedBeat?: number | null
+  alignedBeat: number | null
 }
 
 /** `markers.json`의 구간 하나(P2-4a). 위치는 녹음 시작 기준 프레임 = 트랙 파일 샘플 위치 */

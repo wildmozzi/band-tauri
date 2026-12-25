@@ -607,7 +607,7 @@ interface AdaptivePinStats { released: boolean; releases: number; rebinds: numbe
 type ThreadPriority = 'unmanaged' | 'mmcss' | 'elevated' | 'failed' | 'disabled' | 'unsupported'
 interface ThreadPriorityStats { worker: ThreadPriority; netRecv: ThreadPriority; audio: ThreadPriority; timer1ms: boolean }
 type RecordFormat = 'wav24' | 'wavF32' | 'flac'  // flac: P2-4a, 24비트 무손실 `.flac`
-interface RecordOptions { format?: RecordFormat; includeMix?: boolean; name?: string; localName?: string; trackNames?: Record<string, string>; align?: { startUs: number; beat: number } | null }  // 1.5절, 모두 선택. align: P2-29 후속 카운트인 정렬(지금 메트로놈 계획의 startUs와 박 번호 — 파일 샘플 0 = 그 박의 클릭, 1.5절 "카운트인 정렬")
+interface RecordOptions { format?: RecordFormat; includeMix?: boolean; name?: string; localName?: string; trackNames?: Record<string, string>; align?: { startUs: number; beat: number } }  // 1.5절, 모두 선택. align: P2-29 후속 카운트인 정렬(지금 메트로놈 계획의 startUs와 박 번호 — 파일 샘플 0 = 그 박의 클릭, 1.5절 "카운트인 정렬")
 interface RecordStats { folder: string; format: RecordFormat; sampleRate: number; durationSec: number; bytes: number; tracks: number; droppedFrames: number; error: string | null }
 interface RecordTrack { kind: 'local' | 'peer' | 'mix'; name: string; file: string; peerId: string | null }  // peerId: 가명 id-xxxxxxxx(PR #62 L5, 1.5절 "개인정보")
 interface RecordSummary { folder: string; format: RecordFormat; sampleRate: number; channels: number; durationSec: number; bytes: number; droppedFrames: number; startedAtMs: number; tracks: RecordTrack[]; error: string | null; markers: number; markersFile: string | null; alignedBeat: number | null }  // markers·markersFile: P2-4a(1.5절 "마커 사이드카"). alignedBeat: P2-29 후속 — align으로 맞춘 박(못 맞췄거나 align 없으면 null)
