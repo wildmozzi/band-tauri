@@ -386,6 +386,70 @@ fn jump_followup_scan() {
     }
 }
 
+/// P2-38 서보 후속 3: 시계 추정이 다시 시작한 뒤 고른 회선의 규칙을 쉬는 동안(60초)의 두 번째 사건. 30초째 따르는 쪽 시계가
+/// +2 ms 뛰고(다시 시작 한 번), 그 `gap`초 뒤에 또 뛰거나 연결 때부터 올라 있던 한 방향 지연이 준다. 마지막 둘은 쉼이 그대로
+/// 걸려야 하는 경우다 — 30초째 오른 한 방향 지연이 15초 뒤 내린다. 잰 구간은 두 번째 사건부터 끝까지다.
+#[test]
+#[ignore = "측정: 다시 시작한 뒤 쉬는 동안의 두 번째 시계 뜀 · 한 방향 지연 감소"]
+fn rest_scan() {
+    let (first, secs) = (30e6, 80.0);
+    let scan = |name: String, kind: f64, at: f64, setup: &(dyn Fn(&mut Scenario) + Sync)| {
+        let js = jobs(&DRIFTS, 8);
+        let r = par_map(&js, |&(dev, d, s)| {
+            let mut sc = room(dev, d, kind, secs, s);
+            setup(&mut sc);
+            step_result(&run(&sc), at, secs * 1e6)
+        });
+        print_steps(&name, &r);
+    };
+    for gap in [15.0, 4.0] {
+        let at = first + gap * 1e6;
+        for who in [1usize, 0] {
+            for ms in [2.0, -2.0, 3.0, -3.0, 5.0] {
+                let name = format!("+2 ms 뜀 {gap}초 뒤 시계 뜀 {} {ms:+} ms", ["기준", "따르는 쪽"][who]);
+                scan(name, 500.0 + gap + ms + who as f64 * 0.25, at, &|sc| {
+                    sc.events.push(Event::ClockJump { who: 1, at: first, us: 2_000.0 });
+                    sc.events.push(Event::ClockJump { who, at, us: ms * 1e3 });
+                });
+            }
+        }
+        for out in [5.0, 10.0] {
+            scan(format!("+2 ms 뜀 {gap}초 뒤 한 방향 지연 감소 −{out} ms"), 520.0 + gap + out, at, &|sc| {
+                sc.events.push(Event::ClockJump { who: 1, at: first, us: 2_000.0 });
+                sc.detours = vec![Detour { from: 0.0, to: at, out_us: out * 1e3, back_us: 0.0, cut: false }];
+            });
+        }
+    }
+    for out in [5.0, 10.0] {
+        let at = first + 15e6;
+        scan(format!("30초째 오른 한 방향 +{out} ms가 15초 뒤 내림"), 540.0 + out, at, &|sc| {
+            sc.detours = vec![Detour { from: first, to: at, out_us: out * 1e3, back_us: 0.0, cut: false }];
+        });
+    }
+}
+
+/// P2-38 서보 후속 3: ±1 · ±1.5 ms 시계 뜀(30초째)을 회선의 큐잉 평균별로. 다른 훑기의 회선은 큐잉 평균 1 ms라 1 ms 뜀이
+/// 표본의 흩어짐에 묻힌다 — 고른 회선(0.3 ms)에서 얼마나 빨리 따라가는지는 여기서 본다.
+#[test]
+#[ignore = "측정: ±1 · ±1.5 ms 시계 뜀, 큐잉 평균 0.3 · 1 ms"]
+fn small_jump_scan() {
+    let (at, secs) = (30e6, 70.0);
+    for queue_us in [300.0, 1_000.0] {
+        for who in [1usize, 0] {
+            for ms in [1.0, -1.0, 1.5, -1.5] {
+                let js = jobs(&DRIFTS, 8);
+                let r = par_map(&js, |&(dev, d, s)| {
+                    let mut sc = room(dev, d, 560.0 + ms + who as f64 * 0.25 + queue_us / 1e3, secs, s);
+                    sc.queue_us = queue_us;
+                    sc.events.push(Event::ClockJump { who, at, us: ms * 1e3 });
+                    step_result(&run(&sc), at, secs * 1e6)
+                });
+                print_steps(&format!("큐잉 {} ms 시계 뜀 {} {ms:+} ms", queue_us / 1e3, ["기준", "따르는 쪽"][who]), &r);
+            }
+        }
+    }
+}
+
 // ───────────────────────── 기준 이탈·넘김 ─────────────────────────
 
 /// 서버의 어림(설계 3.3절): 반영한 때부터 지난 시간에서 시작 여유 1초를 뺀 위치(트랙 프레임). 조작·이탈 모두 `signal_us / 2` 뒤에 서버에 닿는다.

@@ -390,8 +390,8 @@ fn back_within(o: &Outcome, at: f64) -> f64 {
 }
 
 /// 참 시각 `at` 뒤 다시 맞춤이 소리에 닿은 시각: 0.5초 안에서 마지막으로 2 ms를 넘은 소리의 바로 다음 소리. 다시 맞춤은 이어 붙이기라
-/// 무음이 없고(설계 2.5절 (10)), 이미 채운 블록(앞서 채우는 양, 약 0.1초)이 옛 자리에서 다 나간 뒤부터 새 자리다. 전에는 가장 긴
-/// 무음이 끝난 때였다.
+/// 무음이 없고(설계 2.5절 (10)), 재생 위치 약 30 ms 앞의 블록부터 새 자리다((11) — 그 전에는 이미 채운 약 0.1초가 옛 자리에서
+/// 다 나간 뒤였고, 더 전에는 가장 긴 무음이 끝난 때였다).
 fn resumed_after(o: &Outcome, at: f64) -> f64 {
     let last = o.errs.iter().rposition(|e| e.0 >= at && e.0 < at + 0.5e6 && e.1.abs() > ALIGN_MS);
     last.map_or(at, |i| o.errs.get(i + 1).map_or(o.errs[i].0 + 1.0, |e| e.0))
@@ -820,19 +820,20 @@ fn a_ping_in_flight_across_a_route_change_does_not_yank_the_map() {
     assert_eq!(o.stats[1].resyncs, 0);
 }
 
-/// 장치 공백: 1.5 ms를 넘으면 다시 맞춰 0.6초 안에, 그 아래는 속도로 2 ms 안에 머문다(#301 리뷰 M2). 30 ms까지는 이어 붙여
-/// 무음이 없고(설계 2.5절 (10)), 그보다 크면 채운 것을 버리고 다시 놓는다 — 옛 자리의 소리가 그만큼 어긋난 채 0.1초 나가는
-/// 것보다 조용한 편이 낫다(PR #359 리뷰 L2). 다시 맞춤이 늘 무음이던 때는 문턱이 4 ms였고 3 ms 공백은 2초 안에 돌아왔다.
+/// 장치 공백: 1.5 ms를 넘으면 다시 맞춰 0.6초 안에, 그 아래는 속도로 2 ms 안에 머문다(#301 리뷰 M2). 다시 맞춤은 크기와
+/// 상관없이 이어 붙이기라 무음이 없다(설계 2.5절 (10) · (11) — 넘어가는 자리가 재생 위치 30 ms 앞이라 옛 자리의 소리가 0.1초
+/// 나가지 않는다. 전에는 30 ms를 넘으면 채운 것을 버리고 다시 놓아 약 97 ms 조용했다). 다시 맞춤이 늘 무음이던 때는 문턱이
+/// 4 ms였고 3 ms 공백은 2초 안에 돌아왔다.
 #[test]
 fn device_gaps_recover_quickly() {
-    for (ms, limit_s, resync) in [(1.2, 0.6, false), (3.0, 0.6, true), (6.0, 0.6, true), (20.0, 0.6, true), (50.0, 0.6, true)] {
+    for (ms, limit_s, resync) in [(1.2, 0.6, false), (3.0, 0.6, true), (6.0, 0.6, true), (20.0, 0.6, true), (50.0, 0.6, true), (300.0, 0.6, true)] {
         let at = 8e6;
         let (o, _) = case_run(DEVICES[0], DRIFTS[3], Case::Gap { who: 1, at, ms }, 14.0, 2);
         let back = back_within(&o, at);
         assert!(back <= limit_s, "{ms} ms 공백: {back:.2}초");
         let silent: f64 = o.silent[1].iter().map(|e| e.1).sum();
         assert_eq!((o.stats[1].resyncs, o.stats[0].resyncs), (resync as u64, 0), "{ms} ms");
-        assert!((silent == 0.0) == (ms <= 30.0) && silent < 200.0, "{ms} ms 공백: 무음 {silent:.0} ms");
+        assert_eq!(silent, 0.0, "{ms} ms 공백: 무음 {silent:.0} ms");
     }
 }
 
