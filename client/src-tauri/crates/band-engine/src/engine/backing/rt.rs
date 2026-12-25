@@ -9,6 +9,10 @@
 //! - 시작·다시 맞추기·언더런 뒤에는 3 ms 선형 램프로 올린다. epoch가 바뀌면(정지·이동·곡 교체) 옛 epoch의 **이어지는 샘플**로
 //!   램프를 0까지 내린 뒤 나머지를 버린다 — 내림은 콜백 경계·블록 경계를 넘어 이어진다(콜백이 램프보다 짧거나 지금 블록의
 //!   남은 부분이 램프보다 짧아도 끝까지 내린다, #300 리뷰 M1). 옛 샘플이 이어지지 않으면(언더런 중) 거기서 끊는다.
+//! - **이어 붙이는 epoch**(`BackingProd::join_epoch`, 다시 맞추기 — P2-38 서보 후속 3): 스레드가 새 epoch와 함께 넘어갈 장치
+//!   프레임(`join_at`)을 알린다. 콜백은 그 프레임 앞까지 옛 epoch의 블록을 그대로 내고, 그 프레임부터 새 epoch의 블록을 **램프
+//!   없이** 잇는다(새 epoch의 첫 블록은 옛 소리에서 시작해 새 소리로 넘어가도록 스레드가 만들었다). 옛 epoch의 나머지 블록은
+//!   그때 버린다. 넘어갈 프레임이 이미 지났거나, 내던 소리가 이어지지 않거나, 그 사이 epoch가 또 바뀌었으면 위의 램프 길로 간다.
 //!
 //! 링은 엔진 시작 때 가장 큰 경우(상한 레이트 `MAX_DEVICE_RATE` 192 kHz · 0.5초)로 할당하고 한 바퀴 0으로 채워 페이지를 들인다.
 
@@ -58,6 +62,9 @@ pub(crate) struct BackingRtShared {
     pub(crate) ramp_frames: AtomicU32,
     /// epoch가 바뀌어 램프로 내리며 낸 장치 프레임 수(시험·진단 — 내림 경로가 돌았는지 본다).
     pub(crate) faded_frames: AtomicU64,
+    /// 현재 epoch가 이어 붙이는 epoch면 넘어갈 장치 프레임, 아니면 `u64::MAX`. 스레드가 epoch를 올리기 **전에** 쓴다 — 콜백이 새
+    /// epoch를 봤으면 이 값은 그 epoch(또는 더 뒤 epoch)의 것이다.
+    pub(crate) join_at: AtomicU64,
 }
 
 impl Default for BackingRtShared {
@@ -69,6 +76,7 @@ impl Default for BackingRtShared {
             late_frames: AtomicU64::new(0),
             ramp_frames: AtomicU32::new(144),
             faded_frames: AtomicU64::new(0),
+            join_at: AtomicU64::new(u64::MAX),
         }
     }
 }
@@ -90,6 +98,9 @@ pub struct BackingRt {
     next: u64,
     /// epoch가 바뀌어 옛 epoch(`self.epoch`)의 샘플로 램프를 내리는 중이다(콜백을 넘어 이어진다).
     fading: bool,
+    /// 이어 붙이는 epoch로 넘어갔는데 옛 블록이 넘어갈 프레임 전에 떨어졌다: 새 블록(`cur`)이 나올 때까지의 빈 자리를 언더런으로
+    /// 센다(이어 붙이기는 소리가 이어져야 하는 자리다 — `play_join`). 새 블록이 나오거나 epoch가 또 바뀌면 내린다.
+    waiting: bool,
 }
 
 /// `band-backing` 스레드 쪽 끝.
@@ -108,7 +119,7 @@ pub fn backing_ring() -> (BackingRt, BackingProd) {
     hp.push_iter(std::iter::repeat_n(BlockHead { epoch: 0, frames: 0, start: 0 }, HEAD_CAPACITY));
     hc.clear();
     let sh = Arc::new(BackingRtShared::default());
-    (BackingRt { head: hc, samples: sc, sh: sh.clone(), cur: None, epoch: 0, started: false, ramp: 0.0, next: 0, fading: false }, BackingProd { head: hp, samples: sp, sh })
+    (BackingRt { head: hc, samples: sc, sh: sh.clone(), cur: None, epoch: 0, started: false, ramp: 0.0, next: 0, fading: false, waiting: false }, BackingProd { head: hp, samples: sp, sh })
 }
 
 impl BackingProd {
@@ -151,6 +162,23 @@ impl BackingProd {
     pub fn next_epoch(&mut self) -> u32 {
         // 새 epoch의 첫 블록이 들어가기 전까지는 기대하는 소리가 없다
         self.sh.live_until.store(0, Ordering::Release);
+        self.sh.join_at.store(u64::MAX, Ordering::Release);
+        self.sh.epoch.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
+    }
+
+    /// 지금 epoch(이 끝만 올린다).
+    pub(crate) fn epoch(&self) -> u32 {
+        self.sh.epoch.load(Ordering::Relaxed)
+    }
+
+    /// 새 epoch를 **이어 붙여** 연다(다시 맞추기): 콜백은 장치 프레임 `frame` 앞까지 옛 epoch의 블록을 내고 그 프레임부터 새
+    /// epoch의 블록으로 램프 없이 넘어간다. 부르는 쪽은 `frame`에서 시작하는 새 epoch(`epoch() + 1`)의 블록(옛 소리 → 새 소리)을
+    /// **먼저 넣고** 이것을 부른다 — 블록 먼저, epoch 나중(링의 "샘플 먼저, 머리 나중"과 같은 생각, PR #368 리뷰 L1). 거꾸로면 그
+    /// 사이에 `frame`이 든 콜백이 옛 소리를 램프 없이 끊고 새 블록이 없어 조용했다. 머리 링은 FIFO라 콜백은 옛 블록을 다 낸
+    /// 뒤에야 새 머리를 보고(채워 둔 옛 블록은 `frame`보다 뒤까지 있다), 이것이 늦어 `frame`이 지나면 옛 블록을 그대로 내다가
+    /// 램프 길로 넘어간다(딸깍 없음). 소리는 끊기지 않으므로 `live_until`은 그대로다. 돌려주는 값 = 새 epoch.
+    pub(crate) fn join_epoch(&mut self, frame: u64) -> u32 {
+        self.sh.join_at.store(frame, Ordering::Release);
         self.sh.epoch.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
     }
 }
@@ -178,6 +206,10 @@ impl BackingRt {
         let ramp_frames = self.sh.ramp_frames.load(Ordering::Relaxed).max(1) as usize;
         let mut p = Pass { first, n: out.len() / 2, ramp_frames, step: 1.0 / ramp_frames as f32, pos: 0, wrote: false };
         let carry = if epoch != self.epoch {
+            if let Some(at) = self.join_frame(epoch, first) {
+                self.play_join(epoch, at, out, &mut p);
+                return p.wrote;
+            }
             match self.fade_old_epoch(epoch, out, &mut p) {
                 // 콜백이 먼저 끝났다: 다음 콜백에서 이어 내린다(옛 epoch를 그대로 따른다)
                 Faded::Ongoing => return p.wrote,
@@ -189,6 +221,51 @@ impl BackingRt {
         self.play_epoch(epoch, carry, out, &mut p);
         self.count_underrun(&p);
         p.wrote
+    }
+
+    /// RT: 새 epoch(`epoch`)가 이어 붙이는 epoch고 이 콜백에서 그렇게 넘어갈 수 있으면 넘어갈 장치 프레임. 조건: 바로 다음
+    /// epoch다(그 사이 또 바뀌었으면 옛 블록과 새 블록이 이어지지 않는다), 내던 소리가 이 콜백으로 이어진다, 넘어갈 프레임이
+    /// 지나지 않았다(이 콜백의 첫 프레임이어도 된다), 램프로 내리던 중이 아니다. 아니면 `None` — 램프 길(`fade_old_epoch`)로 간다.
+    #[inline]
+    fn join_frame(&self, epoch: u32, first: u64) -> Option<u64> {
+        if self.fading || !self.started || self.next != first || epoch != self.epoch.wrapping_add(1) {
+            return None;
+        }
+        let at = self.sh.join_at.load(Ordering::Acquire);
+        (at != u64::MAX && at >= first).then_some(at)
+    }
+
+    /// RT: 이어 붙이는 epoch — 장치 프레임 `at` 앞까지 옛 epoch의 블록을 내고, `at`부터 새 epoch(`epoch`)의 블록을 램프 없이 잇는다.
+    /// `at`이 이 콜백 뒤면 옛 epoch를 그대로 따른다(다음 콜백이 다시 본다). 옛 블록이 `at` 전에 떨어졌으면 거기서 `at`까지가
+    /// 언더런이고(새 머리를 이미 꺼냈어도 센다 — `waiting`, PR #368 리뷰 L3) 새 블록은 램프로 올라온다.
+    #[inline]
+    fn play_join(&mut self, epoch: u32, at: u64, out: &mut [f32], p: &mut Pass) {
+        let (n, old) = (p.n, self.epoch);
+        let split = (at - p.first).min(n as u64) as usize;
+        p.n = split;
+        if split > 0 {
+            self.play_epoch(old, None, out, p);
+        }
+        if self.epoch != old {
+            // 옛 블록이 떨어져 `play_epoch`가 새 epoch의 머리를 꺼냈다: 이미 넘어가 있다(그 블록은 `cur`에서 `at`을 기다린다).
+            // 이어 붙이는 epoch라 소리는 이어져야 했다 — 새 블록이 나올 때까지의 빈 자리를 언더런으로 센다
+            self.waiting = self.cur.is_some();
+        }
+        self.count_underrun(p);
+        if self.epoch == old && split < n {
+            // `at`에 닿았다: 내던 옛 블록의 나머지를 버리고 넘어간다. 그 뒤의 옛 블록은 `next_block`이 버린다
+            if let Some(b) = self.cur {
+                self.cur = None;
+                self.samples.skip(b.frames as usize * 2);
+            }
+            self.epoch = epoch;
+        }
+        p.n = n;
+        if split < n {
+            p.pos = split;
+            self.play_epoch(epoch, None, out, p);
+            self.count_underrun(p);
+        }
     }
 
     /// RT 단계 ①: 계획이 바뀌었다(정지·이동·곡 교체) — 옛 epoch의 이어지는 샘플로 램프를 0까지 내린 뒤 나머지를 버린다.
@@ -269,6 +346,7 @@ impl BackingRt {
             self.samples.skip(b.frames as usize * 2);
         }
         self.fading = false;
+        self.waiting = false;
         self.epoch = epoch;
         self.started = false;
         Faded::Done { carry }
@@ -299,6 +377,10 @@ impl BackingRt {
                 if gap >= (p.n - p.pos) as u64 {
                     self.cur = Some(b);
                     break;
+                }
+                // 소리가 이어져야 했는데 비었다(이어 붙이기 전에 옛 블록이 떨어졌다 — `play_join`): 블록까지가 언더런이다
+                if self.waiting {
+                    self.underrun(at, b.start);
                 }
                 p.pos += gap as usize;
             } else if b.start < at {
@@ -334,6 +416,7 @@ impl BackingRt {
             p.pos += take;
             p.wrote = true;
             self.started = true;
+            self.waiting = false;
             self.next = b.start;
             if b.frames > 0 {
                 self.cur = Some(b);
@@ -375,15 +458,24 @@ impl BackingRt {
     }
 
     /// RT 단계 ③: 재생이 시작된 뒤 링이 비었다 — 소리가 이어져야 하는 자리(`live_until` 앞)면 언더런으로 세고 램프를 다시 올리게 한다.
+    /// 들고 있는 블록(`cur`)이 아직 먼 것이면(이어 붙이기 전에 옛 블록이 떨어졌다) 그 블록 앞까지가 빈 자리다.
     #[inline]
     fn count_underrun(&mut self, p: &Pass) {
-        if p.pos < p.n && self.started && self.cur.is_none() {
-            let from = p.first + p.pos as u64;
-            let to = (p.first + p.n as u64).min(self.sh.live_until.load(Ordering::Acquire));
-            if to > from {
-                self.sh.underrun_frames.fetch_add(to - from, Ordering::Relaxed);
-                self.ramp = 0.0;
-            }
+        let end = p.first + p.n as u64;
+        match self.cur {
+            None if p.pos < p.n && self.started => self.underrun(p.first + p.pos as u64, end),
+            Some(b) if p.pos < p.n && self.waiting => self.underrun(p.first + p.pos as u64, end.min(b.start)),
+            _ => {}
+        }
+    }
+
+    /// RT: 장치 프레임 `from..to`가 비었다 — `live_until` 앞의 몫을 언더런으로 세고 램프를 다시 올리게 한다.
+    #[inline]
+    fn underrun(&mut self, from: u64, to: u64) {
+        let to = to.min(self.sh.live_until.load(Ordering::Acquire));
+        if to > from {
+            self.sh.underrun_frames.fetch_add(to - from, Ordering::Relaxed);
+            self.ramp = 0.0;
         }
     }
 
@@ -660,6 +752,132 @@ mod tests {
         assert!(!wrote);
     }
 
+    /// 이어 붙이는 epoch(`join_epoch`)로 한 판을 돌린다: 옛 epoch의 블록(값 = 프레임 + 1)을 프레임 `queued`까지 넣고 `warm`까지
+    /// 낸 뒤, `join` 프레임에서 넘어가는 새 epoch를 열어 그 프레임부터 새 블록(값 = 프레임 + 1 + 100000)을 `fresh`개 넣는다.
+    /// `cb`프레임 콜백으로 `until`까지 낸 왼쪽 채널과 (rt, prod)를 돌려준다.
+    fn joined(queued: u64, warm: usize, join: u64, fresh: u64, cb: usize, until: u64, ramp: u32) -> (Vec<f32>, BackingRt, BackingProd) {
+        let (mut rt, mut prod) = ring();
+        prod.sh.ramp_frames.store(ramp, Ordering::Relaxed);
+        for k in 0..queued / 256 {
+            assert!(prod.push_block(E, k * 256, &block(k * 256, 256)));
+        }
+        let (_, out) = render(&mut rt, 0, warm);
+        let mut heard: Vec<f32> = out.iter().step_by(2).copied().collect();
+        // 블록 먼저, epoch 나중(`join_epoch`)
+        let e2 = prod.epoch() + 1;
+        for k in 0..fresh {
+            let start = join + k * 256;
+            assert!(prod.push_block(e2, start, &block(start + 100_000, 256)));
+        }
+        assert_eq!(prod.join_epoch(join), e2);
+        while (heard.len() as u64) < until {
+            let (wrote, out) = render(&mut rt, heard.len() as u64, cb);
+            heard.extend(out.iter().step_by(2).map(|&x| if wrote { x } else { 0.0 }));
+        }
+        (heard, rt, prod)
+    }
+
+    /// 이어 붙이는 epoch: 넘어갈 프레임 앞까지 옛 블록을, 그 프레임부터 새 블록을 램프 없이 낸다 — 콜백 크기·넘어갈 자리(블록
+    /// 가운데 · 콜백의 첫 프레임 포함)와 상관없이 샘플 하나 빠지지 않는다. 그 뒤의 옛 블록은 버린다. 내림·언더런·늦음으로 세지 않는다.
+    #[test]
+    fn a_joining_epoch_switches_at_its_frame_without_a_ramp() {
+        for (cb, join) in [(64usize, 1024u64), (128, 1024), (96, 768), (480, 1280), (1024, 1536), (64, 900), (32, 2048), (100, 400), (100, 300), (441, 1182)] {
+            let (heard, rt, prod) = joined(4096, 300, join, 10, cb, join + 1024, 37);
+            for (f, &v) in heard.iter().enumerate().skip(64) {
+                let want = if (f as u64) < join { f as f32 + 1.0 } else { f as f32 + 100_001.0 };
+                assert_eq!(v, want, "cb {cb} join {join}: 프레임 {f}");
+            }
+            assert_eq!((prod.counts(), prod.faded_frames()), ((0, 0), 0), "cb {cb} join {join}");
+            assert_eq!(rt.epoch, E + 1);
+            assert!(prod.head.occupied_len() <= 6, "cb {cb} join {join}: 옛 블록을 버렸다(남은 것은 새 블록뿐)");
+        }
+    }
+
+    /// 이어 붙일 수 없으면 램프 길로 간다(무음 없이 3 ms 내림 뒤 새 블록이 램프로 올라온다): 넘어갈 프레임이 이미 지났다,
+    /// 그 사이 epoch가 또 바뀌었다.
+    #[test]
+    fn a_joining_epoch_falls_back_to_the_ramp_when_it_cannot_join() {
+        // 넘어갈 프레임(256)이 이미 지났다(300까지 냈다): 옛 소리를 내리고, 새 블록(256~1280)은 지난 만큼 버리고 올린다
+        let (heard, _rt, prod) = joined(4096, 300, 256, 4, 64, 1024, 1);
+        assert!(prod.faded_frames() > 0, "램프로 내렸다");
+        assert_eq!(heard[300], 0.0, "램프가 한 프레임이라 바로 0");
+        assert_eq!(heard[400], 100_401.0, "새 블록의 남은 부분은 제자리에");
+        assert_eq!(prod.counts().0, 0);
+        // 이어 붙이는 epoch 뒤에 epoch가 또 열렸다(정지): 옛 블록과 이어지지 않는다 — 내리고 끝
+        let (mut rt, mut prod) = ring();
+        for k in 0..8u64 {
+            assert!(prod.push_block(E, k * 256, &block(k * 256, 256)));
+        }
+        render(&mut rt, 0, 300);
+        assert!(prod.push_block(E + 1, 1024, &block(101_024, 256)));
+        assert_eq!(prod.join_epoch(1024), E + 1);
+        prod.next_epoch();
+        let (wrote, out) = render(&mut rt, 300, 200);
+        assert!(wrote && out[2..].iter().all(|&x| x == 0.0), "옛 소리를 내리고 조용하다");
+        assert!(prod.faded_frames() > 0 && prod.has_room(RING_FRAMES), "남은 블록(이어 붙이려던 것 포함)을 버렸다");
+    }
+
+    /// PR #368 리뷰 L3: 이어 붙이기를 기다리는 중에 옛 블록이 넘어갈 프레임 전에 떨어지면 그 사이(옛 블록의 끝 ~ 넘어갈 프레임)는
+    /// 언더런으로 센다 — 콜백 크기와 상관없이 빈 프레임 수 그대로(앞서 채울 양을 정하는 쪽이 본다). 새 블록은 제 프레임에 램프로
+    /// 올라오고 늦음으로 세지 않는다. 고치기 전에는 새 머리를 꺼내며 "아직 소리를 내기 전"으로 넘어가 0으로 셌다.
+    #[test]
+    fn old_blocks_running_out_before_the_join_count_as_underrun() {
+        for cb in [64usize, 100, 128, 480, 1024] {
+            // 옛 블록은 512까지, 넘어갈 프레임은 1024, 새 블록은 1024~1536. 1536에서 끝나게 낸다(그 뒤의 언더런이 섞이지 않게)
+            let (mut rt, mut prod) = ring();
+            prod.sh.ramp_frames.store(1, Ordering::Relaxed);
+            for k in 0..2u64 {
+                assert!(prod.push_block(E, k * 256, &block(k * 256, 256)));
+            }
+            let (_, out) = render(&mut rt, 0, 300);
+            let mut heard: Vec<f32> = out.iter().step_by(2).copied().collect();
+            for k in 0..2u64 {
+                assert!(prod.push_block(E + 1, 1024 + k * 256, &block(101_024 + k * 256, 256)));
+            }
+            prod.join_epoch(1024);
+            while heard.len() < 1536 {
+                let n = cb.min(1536 - heard.len());
+                let (wrote, out) = render(&mut rt, heard.len() as u64, n);
+                heard.extend(out.iter().step_by(2).map(|&x| if wrote { x } else { 0.0 }));
+            }
+            assert_eq!(prod.counts(), (512, 0), "cb {cb}: 512~1024가 언더런, 새 블록은 늦지 않았다");
+            assert_eq!(heard[511], 512.0, "cb {cb}");
+            assert!(heard[512..1024].iter().all(|&x| x == 0.0), "cb {cb}");
+            assert_eq!((heard[1024], heard[1025], heard[1535]), (0.0, 101_026.0, 101_536.0), "cb {cb}: 새 블록은 제 프레임에(첫 프레임은 램프 0)");
+            assert_eq!((rt.epoch, prod.faded_frames()), (E + 1, 0), "cb {cb}");
+        }
+    }
+
+    /// PR #368 리뷰 L1: 새 블록은 epoch를 올리기 **전에** 들어 있다. 그 사이에 넘어갈 프레임이 든 콜백이 돌아도 콜백은 옛 블록을
+    /// 그대로 낸다(끊지 않는다 — 언더런 · 내림 0). epoch가 오른 뒤의 콜백은 넘어갈 프레임이 지났으므로 램프 길로 넘어간다(옛 소리를
+    /// 내리고 새 블록의 남은 부분을 올린다 — 딸깍 없음). 거꾸로(epoch 먼저)였을 때는 그 콜백이 옛 소리를 1024에서 램프 없이 끊고
+    /// 64프레임을 언더런으로 셌다.
+    #[test]
+    fn a_callback_between_the_block_and_the_epoch_keeps_playing_the_old_blocks() {
+        let (mut rt, mut prod) = ring();
+        prod.sh.ramp_frames.store(16, Ordering::Relaxed);
+        for k in 0..8u64 {
+            assert!(prod.push_block(E, k * 256, &block(k * 256, 256)));
+        }
+        render(&mut rt, 0, 960);
+        assert!(prod.push_block(E + 1, 1024, &block(101_024, 256)));
+        assert!(prod.push_block(E + 1, 1280, &block(101_280, 256)));
+        // epoch를 올리기 전의 콜백(960~1088 — 넘어갈 프레임 1024가 들었다)
+        let (wrote, out) = render(&mut rt, 960, 128);
+        assert!(wrote);
+        for (i, f) in out.as_chunks::<2>().0.iter().enumerate() {
+            assert_eq!(f[0], (960 + i) as f32 + 1.0, "옛 블록이 그대로 이어진다");
+        }
+        assert_eq!((prod.counts(), prod.faded_frames()), ((0, 0), 0));
+        prod.join_epoch(1024);
+        // epoch가 오른 뒤: 넘어갈 프레임이 지났다 — 옛 소리를 16프레임 내리고 새 블록의 남은 부분(1104~)을 올린다
+        let (_, out) = render(&mut rt, 1088, 256);
+        let left: Vec<f32> = out.iter().step_by(2).copied().collect();
+        assert!(left[0] > 0.0 && left[0] < 1089.0 && left[15] == 0.0, "옛 소리를 내린다: {:?}", &left[..17]);
+        assert_eq!(prod.faded_frames(), 16);
+        assert!(left[16] < 1.0 && left[40] == 101_129.0, "새 블록이 올라온다: {:?}", &left[16..41]);
+        assert_eq!((rt.epoch, prod.counts().0), (E + 1, 0));
+    }
     /// #300 리뷰 L1: 콜백이 epoch를 읽은 뒤 스레드가 새 epoch를 열고 블록을 넣었다. 콜백은 그 블록을 옛 것으로 버리지 않고
     /// 원자값을 다시 읽어 새 epoch로 넘어간다.
     #[test]

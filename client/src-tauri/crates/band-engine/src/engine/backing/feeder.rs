@@ -5,9 +5,11 @@
 //! 정하고(`try_start` — 시작 전이면 그 프레임, 지났으면 지금 위치에 합류), 블록마다 서보가 비율을 정한다(`produce`, 2.5절 (3)).
 //! - 사상이 없거나 아직 못 쓰면(`MapReport::ready` — 기준 시계 표본이 모자람 포함) 시작하지 않고 기다린다. 이미 내던 중이면 마지막 비율로 잇는다(서보·적분을 멈춘다 —
 //!   기준 피어가 나가면 서버가 방을 일시정지한다).
-//! - 서보가 다시 맞추라고 하면(오차 20 ms, 장치 공백·시계 추정의 다시 시작이면 1.5 ms) 흐름을 끊지 않고 **이어 붙인다**(`splice`): 이미 채운
-//!   블록은 그대로 내고, 다음 블록에서 옛 위치의 소리를 새 위치의 소리로 한 블록(약 5 ms)에 걸쳐 넘긴다 — 무음이 없다(P2-38-CS 서보
-//!   후속 2, 설계 2.5절 (10)). 전에는 채운 것을 버리고 다시 놓아 앞서 채운 양(약 97 ms)만큼 조용했다.
+//! - 서보가 다시 맞추라고 하면(오차 20 ms, 장치 공백·시계 추정의 다시 시작이면 1.5 ms) 흐름을 끊지 않고 **이어 붙인다**(`splice`): 옛
+//!   위치의 소리를 새 위치의 소리로 한 블록(약 5 ms)에 걸쳐 넘긴다 — 무음이 없다(P2-38-CS 서보 후속 2, 설계 2.5절 (10)). 전에는
+//!   채운 것을 버리고 다시 놓아 앞서 채운 양(약 97 ms)만큼 조용했다. 넘어가는 자리는 이미 채운 블록의 끝이 아니라 재생 위치
+//!   `JOIN_MARGIN_MS` 앞이다(서보 후속 3, 설계 2.5절 (11)): 그 뒤의 채워 둔 블록은 콜백이 버리고(`BackingProd::join_epoch`) 새
+//!   자리의 블록으로 바꾼다 — 옛 자리의 소리가 나는 시간이 앞서 채운 양(0.1~0.25초)에서 약 30 ms로 줄어 큰 움직임도 이어 붙인다.
 //! - 이어 붙일 수 없으면(사상이 없다, 새 위치가 곡 밖이다) 또는 스레드가 500 ms 넘게 밀렸으면 새 epoch로 지금 위치에 다시 놓는다(앞서
 //!   채운 양만큼 무음). 둘 다 `resyncs`로 센다. 시간축의 세대가 오른 것만으로는 다시 맞추지 않는다.
 //!
@@ -49,10 +51,13 @@ const START_EARLY_MS: u64 = 30;
 /// 스레드가 재생 위치보다 이만큼 넘게 뒤처지면 이어서 만들지 않고 건너뛴다(ms). 그보다 작으면 이어 만들어 따라잡는다 —
 /// 건너뛰면 스템마다 pre-roll 240 ms를 다시 디코드해야 해서 작은 지각에는 손해다.
 const RESYNC_BEHIND_MS: u64 = 500;
-/// 이어 붙이는(`splice`) 가장 큰 움직임(ms). 이미 채운 블록 — 앞서 채우는 양, 평소 0.1초이고 언더런 뒤에는 0.25초까지
-/// (`LEAD_MAX_MS`) — 은 옛 자리의 소리로 나가므로 그동안은 움직인 만큼 어긋나 들린다. 이보다 크게 움직였으면 채운 것을 버리고
-/// 다시 놓는다(그만큼 조용하지만 바로 제자리다 — PR #359 리뷰 L2). 30 ms = 합주에서 지연으로 받아들이는 한계쯤이고, 시계 뜀·
-/// 한 방향 지연 변화로 생기는 움직임(수 ms ~ 10 ms)은 그 안이다.
+/// 이어 붙일 때(`splice`) 넘어가는 자리: 재생 위치보다 이만큼 앞의 블록 경계(ms). 그 앞의 채워 둔 블록은 옛 자리의 소리로 나가고
+/// 그 뒤는 버린다. 새 자리의 첫 블록을 만드는 시간(켜진 스템마다 pre-roll 240 ms 디코드)과 스레드가 늦게 깨는 것을 덮는다 —
+/// 못 덮어 넘어갈 프레임이 지나 버리면 콜백이 램프(3 ms 내림 · 3 ms 올림)로 넘어간다(무음은 아니다). `START_MARGIN_MS`와 같은 뜻.
+const JOIN_MARGIN_MS: u64 = 30;
+/// 넘어갈 자리를 앞당길 수 없을 때(채워 둔 것이 `JOIN_MARGIN_MS`보다 짧다, 바로 앞 이어 붙이기가 아직 콜백에 닿지 않았다) 채운
+/// 블록의 끝에서 이어 붙이는 가장 큰 움직임(ms). 그때는 채워 둔 블록이 모두 옛 자리의 소리로 나가므로(0.25초까지) 이보다 크게
+/// 움직였으면 채운 것을 버리고 다시 놓는다(그만큼 조용하지만 바로 제자리다 — PR #359 리뷰 L2).
 const SPLICE_MAX_MS: i64 = 30;
 /// 트랙 위치의 1 ms(트랙은 늘 48 kHz — `band_dsp::backing`의 `TRACK_RATE`).
 const TRACK_FRAMES_PER_MS: i64 = 48;
@@ -79,6 +84,10 @@ struct Play {
     next_frame: u64,
     /// 곡 끝 블록까지 넣었으면 그 끝 프레임.
     end_frame: Option<u64>,
+    /// 흐름의 첫 블록 프레임. 블록은 여기서부터 `BLOCK_FRAMES`씩 이어진다(`Run::shadow`의 칸을 정한다).
+    first_frame: u64,
+    /// 마지막으로 이어 붙인(`join_epoch`) 프레임. 재생 위치가 여기를 넘기 전에는 콜백이 아직 옛 epoch를 내고 있다.
+    joined_at: u64,
 }
 
 pub(crate) struct Run {
@@ -110,6 +119,9 @@ pub(crate) struct Run {
     out: Vec<f32>,
     /// 이어 붙일 때 옛 위치에서 이어 만든 블록(`splice`).
     tail: Vec<f32>,
+    /// 링에 넣은 블록의 사본(최근 `shadow.len() / (BLOCK_FRAMES * 2)`개 — 앞서 채우는 가장 큰 양을 덮는다). 채워 둔 블록의
+    /// 가운데에서 이어 붙일 때 그 자리의 옛 소리를 여기서 읽는다(링은 콜백 것이라 되읽을 수 없다). `Run::new`에서 한 번 할당한다.
+    shadow: Vec<f32>,
 }
 
 /// 실행 중인 스레드의 손잡이(엔진이 든다).
@@ -191,6 +203,9 @@ impl Run {
             stem_buf: vec![0.0; MIX_CHUNK * 2],
             out: vec![0.0; BLOCK_FRAMES * 2],
             tail: vec![0.0; BLOCK_FRAMES * 2],
+            // `fill`이 채우는 가장 큰 양(앞서 채울 양 `LEAD_MAX_MS` + 두 블록)을 덮는다 — 모자라도 `join_point`의 `kept`가
+            // 사본에 있는 블록까지만 당긴다
+            shadow: vec![0.0; (LEAD_MAX_MS as usize * out_rate as usize / 1000 / BLOCK_FRAMES + 4) * BLOCK_FRAMES * 2],
         })
     }
 
@@ -320,29 +335,40 @@ impl Run {
         }
     }
 
-    /// 이어 붙이기: 장치 프레임 `frame`에서 시작하는 블록부터 사상이 말하는 위치로 옮긴다. 이미 채운 블록은 그대로 나가고(앞서 채운
-    /// 양만큼은 옛 자리의 소리다), 이 블록은 옛 위치에서 이어 만든 소리에서 새 위치의 소리로 올림 코사인으로 넘어간다 — 같은 곡의
-    /// 수 ms~수십 ms 떨어진 두 자리라 넘어가는 동안(256프레임, 48 kHz에서 5.3 ms) 소리가 끊기지 않는다. 디코더는 새 자리로
+    /// 이어 붙이기: 사상이 말하는 위치로 옮긴다. `frame` = 이미 채운 블록의 끝. 넘어가는 자리는 채운 블록 가운데 재생 위치
+    /// `JOIN_MARGIN_MS` 앞의 블록 경계다(`join_point`): 그 앞의 블록은 그대로 나가고(옛 자리의 소리), 그 자리의 블록은 옛 소리
+    /// (넣어 둔 블록의 사본 `shadow`)에서 새 위치의 소리로 올림 코사인으로 넘어가며, 그 뒤의 채워 둔 블록은 콜백이 버린다
+    /// (`BackingProd::join_epoch` — 콜백은 그 프레임에서 램프 없이 새 epoch의 블록으로 잇는다). 자리를 당길 수 없으면 `frame`에서
+    /// 넘어간다(같은 epoch, 옛 소리는 옛 위치에서 이어 만든다). 같은 곡의 두 자리라 넘어가는 동안(256프레임, 48 kHz에서 5.3 ms)
+    /// 소리가 끊기지 않는다. 디코더는 새 자리로
     /// 옮긴다 — 켜진 스템마다 새 자리로 seek한다(pre-roll 240 ms씩 디코드, 다시 놓을 때와 같은 비용이고 이 스레드에서 치른다.
     /// 2 ms만 움직여도 그렇다: 디코더가 든 80 ms 버퍼 안의 자리로 옮기는 지름길은 만들지 않았다 — 다시 맞추기는 드물고
-    /// 앞서 채운 0.1초가 그 시간을 덮는다). false = 못 한다(부르는 쪽이 다시 놓는다): 새 위치에 소리가 없거나 움직임이
-    /// `SPLICE_MAX_MS`보다 크다.
+    /// `JOIN_MARGIN_MS`가 그 시간을 덮는다). false = 못 한다(부르는 쪽이 다시 놓는다): 새 위치에 소리가 없거나, 자리를 당기지
+    /// 못했는데 움직임이 `SPLICE_MAX_MS`보다 크다.
     fn splice(&mut self, map: Option<&MapReport>, frame: u64) -> bool {
         let (Some(m), Some(plan), Some(dur)) = (map, self.plan, self.track.as_ref().map(|t| t.frames)) else { return false };
+        // 넘어갈 자리: 채워 둔 블록 가운데 재생 위치 `JOIN_MARGIN_MS` 앞(못 당기면 채운 블록의 끝 = `frame`)
+        let at = self.join_point(frame);
         // 새 위치가 계획의 시작 앞이거나 곡 끝 뒤면 이어 붙일 소리가 없다
-        let Placement::Start { x, joined: true, .. } = plan.place(&m.map, frame, dur) else { return false };
-        if ((x.raw() - self.vs.position().raw()) >> 32).abs() > SPLICE_MAX_MS * TRACK_FRAMES_PER_MS {
-            return false;
+        let Placement::Start { x, joined: true, .. } = plan.place(&m.map, at, dur) else { return false };
+        if at < frame {
+            // 그 자리의 옛 소리는 이미 만들어 넣은 블록이다
+            let slot = self.shadow_slot(at);
+            self.tail.copy_from_slice(&self.shadow[slot..slot + BLOCK_FRAMES * 2]);
+        } else {
+            if ((x.raw() - self.vs.position().raw()) >> 32).abs() > SPLICE_MAX_MS * TRACK_FRAMES_PER_MS {
+                return false;
+            }
+            self.render_block();
+            self.tail.copy_from_slice(&self.out);
         }
-        self.render_block();
-        self.tail.copy_from_slice(&self.out);
         self.vs.reset(x);
         self.servo.reset();
         for d in &mut self.decs {
             d.parked = true;
         }
         // 새 자리의 첫 블록: 오차 0에서 시작하므로 피드포워드 비율이다(다시 맞추라고 하지 않는다)
-        let steered = self.steer(map, frame);
+        let steered = self.steer(map, at);
         debug_assert!(steered, "방금 놓은 자리에서 다시 맞추기");
         self.render_block();
         let n = BLOCK_FRAMES as f32;
@@ -351,9 +377,44 @@ impl Run {
             o[0] = t[0] + (o[0] - t[0]) * w;
             o[1] = t[1] + (o[1] - t[1]) * w;
         }
+        if at < frame {
+            // 콜백은 `at` 앞까지 옛 블록을 내고 거기서 이 블록으로 넘어간다. 그 뒤의 옛 블록은 버린다
+            let epoch = self.prod.epoch().wrapping_add(1);
+            if let Some(p) = &mut self.play {
+                (p.epoch, p.next_frame, p.joined_at) = (epoch, at, at);
+            }
+        }
         self.push_out(dur);
+        if at < frame {
+            // 블록을 넣은 **뒤에** epoch를 올린다(`BackingProd::join_epoch` — PR #368 리뷰 L1)
+            let epoch = self.prod.join_epoch(at);
+            debug_assert_eq!(Some(epoch), self.play.as_ref().map(|p| p.epoch));
+        }
         self.ctl.resyncs.fetch_add(1, Ordering::Relaxed);
         true
+    }
+
+    /// 이어 붙일 때 넘어갈 장치 프레임: 이미 채운 블록(끝 = `next`)의 경계 가운데 재생 위치보다 `JOIN_MARGIN_MS` 이상 앞선 가장
+    /// 이른 것. 당길 수 없으면 `next`다 — 채워 둔 것이 짧다, 사본이 없다, 콜백이 이 흐름을 아직 내기 전이거나 바로 앞 이어
+    /// 붙이기의 프레임을 **넘지** 않았다(재생 위치가 그 프레임과 같으면 콜백은 아직 옛 epoch다 — 넘어가는 것은 그 프레임을 첫
+    /// 프레임으로 가진 다음 콜백이다. 그 사이 epoch를 또 올리면 콜백은 이어 붙이지 못하고 램프로 넘어가 두 번째 자리까지 약
+    /// 29 ms 조용했다 — PR #368 리뷰 L2), 링에 새 블록을 넣을 자리가 없다.
+    fn join_point(&self, next: u64) -> u64 {
+        let Some(p) = &self.play else { return next };
+        let played = self.played();
+        let earliest = played + self.ms_to_frames(JOIN_MARGIN_MS);
+        if played < p.first_frame || played <= p.joined_at || next <= earliest || !self.prod.has_room(BLOCK_FRAMES) {
+            return next;
+        }
+        let kept = ((next - p.first_frame) / BLOCK_FRAMES as u64).min((self.shadow.len() / (BLOCK_FRAMES * 2)) as u64);
+        next - ((next - earliest) / BLOCK_FRAMES as u64).min(kept) * BLOCK_FRAMES as u64
+    }
+
+    /// 장치 프레임 `frame`에서 시작하는 블록의 사본 자리(`shadow`의 샘플 색인).
+    fn shadow_slot(&self, frame: u64) -> usize {
+        let first = self.play.as_ref().map_or(0, |p| p.first_frame);
+        let blocks = self.shadow.len() / (BLOCK_FRAMES * 2);
+        (frame.saturating_sub(first) / BLOCK_FRAMES as u64) as usize % blocks * BLOCK_FRAMES * 2
     }
 
     /// 다시 맞추기: 채운 것을 버리고 지금 위치에 다시 놓는다. 사상이 없으면 동기가 돌아올 때까지 조용하다.
@@ -375,7 +436,7 @@ impl Run {
             self.decs[i].parked = true;
         }
         self.prod.set_live_until(u64::MAX);
-        self.play = Some(Play { epoch, next_frame: frame, end_frame: None });
+        self.play = Some(Play { epoch, next_frame: frame, end_frame: None, first_frame: frame, joined_at: 0 });
     }
 
     /// 언더런이 나면 앞서 채우는 양을 20 ms씩 250 ms까지 올리고, 10초 무사고면 한 단계씩 되돌린다.
@@ -472,6 +533,7 @@ impl Run {
     fn push_out(&mut self, dur: u64) {
         // 다음 블록의 첫 위치가 곡 끝 이상이면 이 블록이 마지막이다(끝 뒤의 입력은 0이라 블록 뒤쪽은 무음)
         let last = self.vs.position().floor() >= dur as i64;
+        let slot = self.play.as_ref().map(|p| self.shadow_slot(p.next_frame));
         let Some(p) = &mut self.play else { return };
         let end = p.next_frame + BLOCK_FRAMES as u64;
         if last {
@@ -479,6 +541,9 @@ impl Run {
             self.prod.set_live_until(end);
         }
         if self.prod.push_block(p.epoch, p.next_frame, &self.out) {
+            if let Some(slot) = slot {
+                self.shadow[slot..slot + BLOCK_FRAMES * 2].copy_from_slice(&self.out);
+            }
             p.next_frame = end;
             if last {
                 p.end_frame = Some(end);
@@ -694,24 +759,94 @@ mod tests {
         }
     }
 
-    /// `SPLICE_MAX_MS`보다 크게 움직이면 이어 붙이지 않고 다시 놓는다: 잠깐(앞서 채우는 양쯤) 조용하고 그 뒤는 새 자리의 소리다.
-    /// 내릴 때·올릴 때는 콜백의 램프라 딸깍은 없다.
+    /// 크게 움직여도(±32 ms ~ ±300 ms) 이어 붙인다 — 무음도 딸깍도 없고, 옛 자리의 소리는 앞서 채운 양(0.1초)이 아니라
+    /// `JOIN_MARGIN_MS` 뒤의 블록에서 끝난다: 뜀을 알린 50 ms 뒤부터 이미 새 자리의 소리다(서보 후속 3 — 전에는 30 ms를 넘으면
+    /// 채운 것을 버리고 다시 놓아 약 97 ms 조용했다). 작은 움직임도 같은 자리에서 넘어간다.
     #[test]
-    fn a_move_past_the_splice_limit_falls_back_to_a_hard_resync() {
-        for ms in [50.0, -50.0] {
-            let (resyncs, step, quiet, after, _) = jumped(ms, 72_000);
-            assert_eq!(resyncs, 1, "{ms} ms");
-            assert!(step <= step_limit(&[0, 1]), "{ms} ms: 이웃 샘플 차 {step}");
-            assert!(quiet < 1e-4, "{ms} ms: 다시 놓으면 조용한 조각이 있다({quiet})");
-            assert!(after < 0.02, "{ms} ms: 새 자리와 {after}");
+    fn a_large_move_is_spliced_early_without_silence() {
+        for ms in [2.0, -10.0, 32.0, -32.0, 50.0, -50.0, 300.0, -300.0] {
+            for at in [72_000, 72_000 + 128 * 7] {
+                let mut rig = Rig::new(4 * 48_000);
+                rig.run_to(at);
+                rig.jump(ms);
+                assert!(rig.run_to(at + 24_000));
+                assert_eq!(rig.ctl.rt_counts(), (0, 0), "{ms} ms @{at}: 언더런·늦은 블록");
+                assert_eq!(rig.ctl.resyncs.load(Ordering::Relaxed), 1, "{ms} ms @{at}");
+                assert_eq!(rig.run.prod.faded_frames(), 0, "{ms} ms @{at}: 콜백이 램프로 내리지 않고 이어 붙였다");
+                let (step, quiet) = (rig.max_step(at - 9_600, at + 24_000), rig.quietest(at - 9_600, at + 24_000));
+                assert!(step <= step_limit(&[0, 1]), "{ms} ms @{at}: 이웃 샘플 차 {step} (한도 {})", step_limit(&[0, 1]));
+                assert!(quiet > 0.05, "{ms} ms @{at}: 조용한 조각 RMS {quiet}");
+                // 넘어가기 전(뜀을 알린 뒤 30 ms까지)은 옛 자리, 50 ms 뒤부터는 새 자리
+                let (old, soon, after) = (rig.rms_off(at, at + 1_440, 0.0, &[0, 1]), rig.rms_off(at + 2_400, at + 4_800, ms, &[0, 1]), rig.rms_off(at + 14_400, at + 24_000, ms, &[0, 1]));
+                assert!(old < 0.02 && soon < 0.02 && after < 0.02, "{ms} ms @{at}: 옛 자리와 {old}, 50 ms 뒤 새 자리와 {soon}, 그 뒤 {after}");
+            }
         }
-        // 한도(30 ms)의 양쪽: 28 ms는 이어 붙이고(조용한 조각 없음) 32 ms는 다시 놓는다
-        for (ms, spliced) in [(28.0, true), (-28.0, true), (32.0, false), (-32.0, false)] {
-            let (resyncs, step, quiet, after, _) = jumped(ms, 72_000);
-            assert_eq!(resyncs, 1, "{ms} ms");
-            assert!(step <= step_limit(&[0, 1]) && after < 0.02, "{ms} ms: 이웃 샘플 차 {step}, 새 자리와 {after}");
-            assert_eq!(quiet > 0.05, spliced, "{ms} ms: 가장 조용한 조각 {quiet}");
+    }
+
+    /// 바로 앞 이어 붙이기가 아직 콜백에 닿지 않았는데 또 움직이면 넘어갈 자리를 당기지 않는다(epoch를 두 번 올리면 콜백은
+    /// 이어 붙이지 못한다). 그때 채운 블록의 끝에서 이어 붙이는 것은 `SPLICE_MAX_MS`까지고, 그보다 크면 전처럼 다시 놓는다 —
+    /// 잠깐(앞서 채우는 양쯤) 조용하고 그 뒤는 새 자리의 소리다. 내릴 때·올릴 때는 콜백의 램프라 딸깍은 없다.
+    #[test]
+    fn a_second_move_before_the_join_is_reached_does_not_join_again() {
+        for (second, hard) in [(10.0, false), (50.0, true)] {
+            let at = 72_000;
+            let mut rig = Rig::new(4 * 48_000);
+            rig.run_to(at);
+            rig.jump(2.0);
+            rig.run_to(at + BUF);
+            assert_eq!(rig.ctl.resyncs.load(Ordering::Relaxed), 1);
+            rig.jump(second);
+            assert!(rig.run_to(at + 24_000));
+            assert_eq!(rig.ctl.resyncs.load(Ordering::Relaxed), 2, "+{second} ms");
+            let (step, quiet) = (rig.max_step(at - 9_600, at + 24_000), rig.quietest(at - 9_600, at + 24_000));
+            assert!(step <= step_limit(&[0, 1]), "+{second} ms: 이웃 샘플 차 {step}");
+            assert_eq!(quiet < 1e-4, hard, "+{second} ms: 가장 조용한 조각 {quiet}");
+            assert_eq!(rig.run.prod.faded_frames() > 0, hard, "+{second} ms");
+            let after = rig.rms_off(at + 14_400, at + 24_000, 2.0 + second, &[0, 1]);
+            assert!(after < 0.02, "+{second} ms: 새 자리와 {after}");
         }
+    }
+
+    /// PR #368 리뷰 L2: 콜백 경계가 바로 앞 이어 붙이기의 프레임과 **같을** 때(재생 위치 = 그 프레임) 콜백은 아직 옛 epoch다 —
+    /// 넘어가는 것은 그 프레임을 첫 프레임으로 가진 다음 콜백이다. 그때 또 움직여도 넘어갈 자리를 당기지 않는다. 고치기 전
+    /// (`played < joined_at`)에는 당겨서 epoch를 두 번 올렸고, 콜백은 램프 길로 가 두 번째 자리까지 약 29 ms 조용했다.
+    #[test]
+    fn a_second_move_exactly_on_the_join_frame_does_not_join_again() {
+        let at = 72_000;
+        let mut rig = Rig::new(4 * 48_000);
+        rig.run_to(at);
+        rig.jump(2.0);
+        rig.run_to(at + BUF);
+        let join = rig.run.play.as_ref().unwrap().joined_at as usize;
+        assert!(join > rig.out.len(), "아직 넘어가기 전");
+        // 콜백 경계를 넘어갈 프레임에 정확히 맞춘다(마지막 콜백은 짧다)
+        while rig.out.len() + BUF <= join {
+            rig.run_to(rig.out.len() + BUF);
+        }
+        let n = join - rig.out.len();
+        if n > 0 {
+            rig.run.tick();
+            let mut buf = vec![0.0f32; n * 2];
+            rig.rt.render(rig.out.len() as u64, &mut buf);
+            rig.out.extend(buf.as_chunks::<2>().0.iter().map(|f| f[0]));
+            rig.counters.out_played_frames.store(rig.out.len() as u64, Ordering::Relaxed);
+        }
+        assert_eq!(rig.out.len(), join);
+        let next = rig.run.play.as_ref().unwrap().next_frame;
+        assert_eq!(rig.run.join_point(next), next, "재생 위치가 넘어갈 프레임과 같다: 당기지 않는다");
+        // 이번 tick이 블록을 만들게 한다(다시 맞추기는 블록을 만들 때 본다): 앞서 채울 양을 한 블록 넘게 늘린다
+        rig.run.lead_ms += 6;
+        rig.jump(10.0);
+        rig.run.tick();
+        assert_eq!(rig.ctl.resyncs.load(Ordering::Relaxed), 2, "넘어갈 프레임에 선 채로 두 번째 다시 맞춤");
+        assert!(rig.run_to(at + 24_000));
+        assert_eq!(rig.ctl.resyncs.load(Ordering::Relaxed), 2);
+        let (step, quiet) = (rig.max_step(at - 9_600, at + 24_000), rig.quietest(at - 9_600, at + 24_000));
+        assert!(step <= step_limit(&[0, 1]), "이웃 샘플 차 {step}");
+        assert!(quiet > 0.05, "가장 조용한 조각 {quiet}");
+        assert_eq!((rig.run.prod.faded_frames(), rig.run.prod.counts()), (0, (0, 0)), "램프 길로 가지 않았다");
+        let after = rig.rms_off(at + 14_400, at + 24_000, 12.0, &[0, 1]);
+        assert!(after < 0.02, "새 자리와 {after}");
     }
 
     /// 스템을 끄는 램프(240프레임) 도중에 이어 붙여도 딸깍이 없고, 끝난 뒤에는 켜진 스템만 새 자리에서 난다.
