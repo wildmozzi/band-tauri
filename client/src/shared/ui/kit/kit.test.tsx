@@ -1306,9 +1306,23 @@ describe('ScrollRow', () => {
       expect(row().scrollLeft).toBe(120)
       rerender(show(3))
       scrollTo(120) // 우리가 민 자리의 scroll 이벤트는 사용자가 민 것이 아니다
-      row().scrollLeft = 0
+      width = 100
       resize()
-      expect(row().scrollLeft, '다시 건드리기 전에는 폭 변화를 따라간다').toBe(240 + 28 - 150)
+      expect(row().scrollLeft, '다시 건드리기 전에는 폭 변화를 따라간다').toBe(240 + 28 - 100)
+    })
+
+    // 전체 화면 캡처의 임시 배치·회전했다 되돌리기 — 예전에는 좁을 때 민 만큼 끝 쪽에 남았다(auth-profile 휴대폰 시각 비교)
+    it('잠깐 좁아졌다 돌아오면 고른 항목을 지금 폭에서 고른 것과 같은 자리로 돌아온다', () => {
+      width = 300
+      render(show(2)) // 항목 2(120~180)는 다 보인다
+      expect(row().scrollLeft).toBe(0)
+      width = 100
+      resize()
+      expect(row().scrollLeft).toBe(180 + 28 - 100)
+      scrollTo(180 + 28 - 100) // 우리가 민 자리의 scroll 이벤트
+      width = 300
+      resize()
+      expect(row().scrollLeft).toBe(0)
     })
 
     it('1px 차이(반올림)는 민 것이 아니다', () => {

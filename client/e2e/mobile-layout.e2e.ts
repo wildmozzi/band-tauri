@@ -1125,6 +1125,27 @@ test.describe('좁은 화면: 글꼴이 늦게 올 때의 옆으로 미는 줄 (
     await expect(tabRow(page).locator('[aria-selected="true"]')).toBeInViewport({ ratio: 1 })
   })
 
+  // 전체 화면 캡처(captureBeyondViewport)·회전했다 되돌리기처럼 잠깐 좁아졌다 돌아오면 줄도 원래 자리로 — 예전에는 좁을 때 민 만큼
+  // 끝 쪽에 남아 auth-profile 휴대폰 시각 비교가 CI에서 가끔 탭 줄이 끝까지 밀린 채 찍혔다
+  test('건드리지 않은 줄은 잠깐 좁아졌다 돌아오면 원래 자리로 돌아온다', async ({ page, mock }) => {
+    await mock.loginAs(ALICE)
+    await page.setViewportSize({ width: 390, height: 780 })
+    await page.goto('/profile')
+    const row = tabRow(page)
+    await expect(tabs(page).first()).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    await tabs(page).nth(2).click()
+    await expect(tabs(page).nth(2)).toHaveAttribute('aria-selected', 'true')
+    await page.mouse.move(0, 0)
+    await expect.poll(() => scrollLeft(row)).toBe(0)
+    // 좁아지면 고른 항목을 들여온다
+    await page.setViewportSize({ width: 300, height: 780 })
+    await expect.poll(() => scrollLeft(row)).toBeGreaterThan(20)
+    await expect(tabs(page).nth(2)).toBeInViewport({ ratio: 1 })
+    await page.setViewportSize({ width: 390, height: 780 })
+    await expect.poll(() => scrollLeft(row)).toBe(0)
+  })
+
   test.describe('손가락 (chromium — 진짜 터치 이벤트)', () => {
     test.use({ hasTouch: true })
     test('손가락으로 밀고 떼지 않은 채 글꼴이 와도, 뗀 뒤에도 줄은 민 자리에 있다', async ({ page, mock, browserName }) => {

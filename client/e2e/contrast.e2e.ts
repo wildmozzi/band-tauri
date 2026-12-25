@@ -4,7 +4,7 @@
  * 기준 이미지는 "지난번과 같은가"만 본다 — 바탕과 같은 색의 아이콘은 여기서 걸린다.
  * 눌러야 나오는 상태(hover·focus)는 보지 않는다. 토큰 값끼리의 대비는 shared/ui/tokens.test.ts.
  */
-import type { Page, Request } from '@playwright/test'
+import type { Page } from '@playwright/test'
 import { describeFindings, measureContrast } from './contrast'
 import { expect, test } from './test'
 
@@ -108,29 +108,49 @@ const KNOWN_FAILURES: { match: RegExp; why: string }[] = []
 /**
  * 페이지가 띄운 요청을 센다. networkidle은 "요청 없이 500 ms"를 기다려 화면 하나마다 0.5 s 넘게 버렸다(P2-42 ①) —
  * 대신 브라우저가 알려 주는 요청 시작·끝 사건으로 "남은 요청 0"을 본다.
- * 지금 문서의 요청만 센다: 앞 화면에서 시작해 이동으로 버려진 요청(미리 받기 modulepreload 등)은 chromium이 끝났다고 알리지 않는다.
- * 문서는 주 프레임의 문서 요청이 시작될 때 바뀐 것으로 본다(framenavigated는 같은 문서 안 pushState에도 와서 쓰지 않는다)
+ * 지금 문서의 요청만 센다: 이동으로 버려진 문서의 요청(미리 받기 modulepreload 등)은 chromium이 끝났다고 알리지 않는다.
+ * 요청이 어느 문서의 것인지는 CDP의 loaderId로 가린다(문서마다 하나, 문서 요청의 requestId와 같다). 예전에는 "주 프레임의 문서 요청이
+ * 보인 뒤의 요청은 새 문서의 것"으로 쳤는데, 이동을 시작한 뒤에도 옛 문서는 새 문서가 들어설 때까지 돌아 타이머가 요청을 띄운다 —
+ * 부하가 걸리면 로그인 전 미리보기의 2초 뒤 로그인 화면 미리 받기(Auth·useAuthForm)가 그 틈에 시작돼 끝나지 않은 채 남았다
+ * (CPU를 다 쓰는 동안 /dev/shell — PC 16번에 12번 실패). 색 대비는 chromium으로만 재므로 CDP를 쓴다
+ * loaderId가 빈 요청(frameId도 없음)은 문서의 것이 아니라 세지 않는다 — 지금은 Supabase REST의 CORS preflight(OPTIONS)뿐이고,
+ * CDP는 그 본 요청(문서의 loaderId)을 preflight보다 먼저 알리므로 빈틈이 없다. Worker 요청처럼 loaderId가 빈 다른 요청이 생기면 여기를 본다
  */
-function trackRequests(page: Page) {
-  const pending = new Set<Request>()
+async function trackRequests(page: Page) {
+  const cdp = await page.context().newCDPSession(page)
+  const mainFrame = ((await cdp.send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } }).frameTree.frame.id
+  /** 요청 id → 주소 */
+  const pending = new Map<string, string>()
+  /** 프레임 → 지금 문서의 loaderId */
+  const documents = new Map<string, string>()
   const state = {
     started: 0,
     get inflight() {
       return pending.size
     },
-    pendingUrls: () => [...pending].map((request) => request.url()),
+    pendingUrls: () => [...pending.values()],
   }
-  page.on('request', (request) => {
-    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) pending.clear() // 새 문서: 옛 문서의 요청은 버린다
-    pending.add(request)
+  type Sent = { requestId: string; loaderId: string; frameId?: string; type?: string; request: { url: string } }
+  cdp.on('Network.requestWillBeSent', (e: Sent) => {
+    const frame = e.frameId ?? mainFrame
+    if (e.type === 'Document') {
+      // 새 문서: 주 프레임이면 옛 문서(와 그 안 프레임)의 요청은 버린다
+      if (frame === mainFrame) {
+        pending.clear()
+        documents.clear()
+      }
+      documents.set(frame, e.loaderId)
+    } else if (documents.has(frame) && documents.get(frame) !== e.loaderId) return // 떠나는 문서가 띄운 요청
+    pending.set(e.requestId, e.request.url)
     state.started += 1
   })
-  const done = (request: Request) => void pending.delete(request)
-  page.on('requestfinished', done)
-  page.on('requestfailed', done)
+  const done = (e: { requestId: string }) => void pending.delete(e.requestId)
+  cdp.on('Network.loadingFinished', done)
+  cdp.on('Network.loadingFailed', done)
+  await cdp.send('Network.enable')
   return state
 }
-type Requests = ReturnType<typeof trackRequests>
+type Requests = Awaited<ReturnType<typeof trackRequests>>
 
 /** 화면(DOM)이 이만큼 바뀌지 않으면 다 그렸다고 본다. 요청 없이 타이머로 조금 늦게 그리는 것(알림·처리 중 표시)을 기다린다 */
 const DOM_QUIET_MS = 100
@@ -205,7 +225,7 @@ function auditAll(name: string, urls: (theme: Theme) => string[], scope: string,
     test(`${name} (${theme})`, async ({ page }, testInfo) => {
       test.slow()
       await page.setViewportSize(viewport)
-      const requests = trackRequests(page)
+      const requests = await trackRequests(page)
       const problems: string[] = []
       const totals = { checked: 0, disabled: 0 }
       for (const url of urls(theme)) await audit(page, requests, url, scope, problems, totals)
@@ -224,7 +244,7 @@ auditAll('합주실 /dev/room — 휴대폰', (theme) => ROOM.map((q) => `/dev/r
 
 for (const theme of THEMES) {
   test(`부품 /dev/ui (${theme})`, async ({ page }) => {
-    const requests = trackRequests(page)
+    const requests = await trackRequests(page)
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto('/dev/ui')
     await page.getByRole('tab', { name: theme === 'dark' ? '다크' : '라이트' }).click()
@@ -247,7 +267,7 @@ const LIGHT_ROUTES = ['/', '/rooms', '/community', '/pricing', '/auth', '/settin
 
 test('실제 화면 라이트 모드: 홈·합주실 목록·커뮤니티·요금제·로그인·오디오 설정', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' })
-  const requests = trackRequests(page)
+  const requests = await trackRequests(page)
   const problems: string[] = []
   for (const path of LIGHT_ROUTES) {
     await page.goto(path)

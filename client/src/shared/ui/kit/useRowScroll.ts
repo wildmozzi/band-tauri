@@ -18,6 +18,8 @@ interface Hand {
   deferred: boolean
   /** 우리가 둔 자리. 스크롤이 이 자리와 다르면 사용자가 민 것이다 */
   left: number
+  /** 고른 항목·키보드 포커스로 자리를 잡기(1·2) 직전의 자리. 폭이 바뀌면(3) 여기서부터 다시 잡는다 */
+  origin: number
 }
 
 /**
@@ -25,17 +27,26 @@ interface Hand {
  *  1. 고른 항목이 바뀌었을 때(current) — 새로 고른 항목을 들여온다
  *  2. 키보드로 포커스가 왔을 때(reveal) — 그 항목을 들여온다
  *  3. 줄이나 항목의 폭이 바뀌었을 때(창 크기·회전·늦게 온 글꼴) — 1·2 뒤로 사용자가 건드리지 않은 줄만 다시 맞춘다.
- *     누르거나 민 줄은 사용자가 둔 자리에 둔다
+ *     누르거나 민 줄은 사용자가 둔 자리에 둔다. 다시 맞출 때는 지금 자리가 아니라 1·2가 자리를 잡기 시작한 자리(origin)에서
+ *     새 폭으로 다시 잡는다 — 잠깐 좁아졌다 돌아오면(회전했다 되돌림, 전체 화면 캡처의 임시 배치) 1·2를 지금 폭에서 한 것과 같은 자리.
+ *     예전에는 지금 자리에서 맞춰 좁을 때 민 만큼 줄이 끝 쪽에 남았다(auth-profile 휴대폰 시각 비교가 CI에서 가끔 탭 줄이 끝까지 밀린 채 찍혔다)
  * 누르고 있는 동안에는 어느 경우에도 움직이지 않는다: mousedown과 mouseup 사이에 줄이 움직이면 누름이 사라진다.
  */
 export function useRowScroll(ref: RefObject<HTMLElement>, current: string | undefined, onSettle: () => void) {
-  const hand = useRef<Hand>({ pressed: false, touched: false, deferred: false, left: 0 })
+  const hand = useRef<Hand>({ pressed: false, touched: false, deferred: false, left: 0, origin: 0 })
 
-  /** 항목이 흐림에 덮이지 않는 자리까지 들어오게 민다. 줄의 맨 끝 항목은 끝까지 민다(그쪽에는 흐림이 없다) */
+  /**
+   * 항목이 흐림에 덮이지 않는 자리까지 들어오게 민다. 줄의 맨 끝 항목은 끝까지 민다(그쪽에는 흐림이 없다).
+   * 1·2는 지금 자리에서 시작한다(그 자리를 origin으로 남긴다). refit(3)은 origin에서 다시 시작한다
+   * scrollLeft를 쓴 값이 바로 읽힌다고 본다 — 이 줄에 부드러운 스크롤(scroll-behavior: smooth)을 넣으면 origin으로 되돌린 값이
+   * 바로 읽히지 않아 자리 계산이 틀어진다(넣으려면 계산을 scrollLeft 대신 origin 값으로 해야 한다)
+   */
   const place = useCallback(
-    (item: HTMLElement | null) => {
+    (item: HTMLElement | null, refit = false) => {
       const row = ref.current
       if (!row) return
+      if (refit) row.scrollLeft = hand.current.origin
+      else hand.current.origin = row.scrollLeft
       if (item && item !== row) {
         const left = item.offsetLeft - SCROLL_ROW_FADE
         const right = item.offsetLeft + item.offsetWidth + SCROLL_ROW_FADE
@@ -79,7 +90,7 @@ export function useRowScroll(ref: RefObject<HTMLElement>, current: string | unde
       frame = requestAnimationFrame(() => {
         // 포커스가 줄 안에 있으면 그 항목을 지킨다 — 고른 항목으로 되돌리면 방금 들여온 포커스 항목이 다시 가려진다
         const focused = document.activeElement instanceof HTMLElement && row.contains(document.activeElement) ? document.activeElement : null
-        if (!hand.current.pressed && !hand.current.touched) place(focused ?? currentOf(row))
+        if (!hand.current.pressed && !hand.current.touched) place(focused ?? currentOf(row), true)
         onSettle()
       })
     })
