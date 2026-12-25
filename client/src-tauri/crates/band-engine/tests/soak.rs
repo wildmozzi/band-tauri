@@ -41,9 +41,12 @@
 //! - **메모리**: 전체 기능은 RSS 대신 커밋(전용 메모리) 증가(끝 − 최소)로 판정한다. CI 러너에서 OS가 작업 집합을 덜어 내
 //!   (537 → 약 205MB) 2분 주기로 ±15MB 출렁이는데(실행 51692542565·51701469042, 개발 PC에서는 545MB로 평평) 그 출렁임이
 //!   기준 20MB를 넘는다 — 작업 집합의 대부분이 적재한 음원 데이터(엔진 6 × 스템 6)라 누수 지표가 못 된다. 커밋은 덜어 내도 줄지 않는다.
-//! - 음원 언더런(엔진별 최대, 재생 시간 대비 %), 메트로놈 클릭 수·synced, 방송 탭 프레임 수(무음 아님),
+//! - 음원 언더런(0이어야 한다 — 까닭을 가르는 "음원 스레드 밀림" 표가 리포트에 붙는다: 늦게 깸·도는 시간·CPU 밖·페이지 폴트, P1-14d), 메트로놈 클릭 수·synced, 방송 탭 프레임 수(무음 아님),
 //!   녹음 파일 무결성(에러 없음 · 버린 프레임 · 7트랙 · 표준 파서로 열림 · 형식 · 트랙 길이 서로 같음 · 길이가 요약·벽시계와 맞음 ·
 //!   처음·끝 5초에 소리 · `session.json`·마커 파일 JSON).
+//!
+//! 부하 도우미(전체 기능 전용, 측정용 — `Stress`): `SOAK_CPU_HOG=n`(다른 프로세스의 CPU 부하 스레드 n개), `SOAK_TRIM_SECS=s`(s초마다 작업
+//! 집합 비우기), `SOAK_FEEDER_PRIO=0`(음원 스레드 우선순위 올리기 끔 — 고치기 전과 견줄 때). 켜면 리포트 머리에 적힌다.
 //!
 //! 실행(수치는 release 기준이 의미 있다, 한 번에 하나씩):
 //! `SOAK_MINUTES=3 cargo test --release --test soak soak_balanced -- --ignored --nocapture`
@@ -107,19 +110,15 @@ const LIMIT_RSS_GROWTH_MB: f64 = 20.0;
 const LIMIT_BACKING_SPREAD_MS: f64 = 2.0;
 /// 엔진별 음원 위치 오차의 끝 1분 평균 − 첫 1분 평균(절댓값, ms). 60분 동안 쌓이는 어긋남 감시 — 정렬 기준의 절반.
 const LIMIT_BACKING_DRIFT_MS: f64 = 1.0;
-/// 음원 언더런(링이 비어 소리가 끊긴 프레임): 엔진별 최대, 재생 시간 대비 %. 은닉률 전체 기준(0.1%)과 같은 값이다.
-/// **임시 값이다 — 알려진 엔진 약점 때문에 0으로 두지 못했다. 후속 엔진 항목("음원 스레드 밀림 측정·수정", #362 리뷰 M1)이 끝나면
-/// 0(또는 그에 가까운 값)으로 되돌린다.**
-/// 실측: 개발 PC 5분·20분과 CI 60분 한 번(51701469042)은 0, 다른 CI 60분(51692542565)은 엔진마다 0.014~0.021%(24~36천 프레임,
-/// 다시 맞춤 0), 세 번째(51709510441)는 세 순간(324·400·699~700초)에 여러 엔진이 같은 초에 35~115ms씩(최대 0.008%).
-/// 러너 사정이 아니다: 언더런이 난 분의 xrun은 0이고 은닉도 평소와 같아 콜백·워커·수신 스레드는 멀쩡히 돌았다 — **음원 스레드
-/// (`band-backing`, 보통 우선순위)만** 앞서 채운 0.1초보다 오래 못 돌았다. 원인은 미확정이고 후보는 둘이다: ① OS가 작업 집합에서
-/// 덜어 낸 압축 음원 페이지를 다시 읽는 지연(더 그럴듯하다 — CI에서만 RSS가 537 → 205MB로 줄고 페이지 폴트가 분당 약 10,700회,
-/// 개발 PC 20분은 분당 수십 회·언더런 0), ② 보통 우선순위라 다른 일에 밀림 — 다른 빌드가 같이 돌던 개발 PC 3분 실행에서 RSS가
-/// 평평하고 페이지 폴트가 분당 10~28회인데도 0.021%(일곱 번, 2~37ms)가 났으니 ②도 실제로 있다. 실사용자에게는 반주가 끊겨 들린다.
-/// 리포트의 "언더런이 난 초" 표·분 단위 페이지 폴트가 때와 크기를 남긴다. 0.1%는 엔진당 60분에 3.6초까지 통과시키므로(관측 최악의
-/// 약 5배) 이 약점을 가리지 않게 값은 리포트에서 본다 — 이 기준은 음원 스레드가 계속 밀리는 회귀(초당 48프레임 이상)만 잡는다.
-const LIMIT_BACKING_UNDERRUN_PCT: f64 = 0.1;
+/// 음원 언더런(링이 비어 소리가 끊긴 프레임): 엔진별 최대, 재생 시간 대비 %. **0이어야 한다**(한 프레임이라도 나면 실패 — 반주가 끊겨 들린다).
+/// 한때 0.1%였다(#362): 음원 스레드(`band-backing`)만 앞서 채운 0.1초보다 오래 못 돌아 CI 60분에 여러 엔진이 같은 초에 35~115ms씩
+/// 끊겼다. 원인을 쟀다(P1-14d, 리포트의 "음원 스레드 밀림" 표): 계측만 넣은 CI 60분(51733811462)에서 언더런이 난 초(두 엔진, 36·8.6ms)에
+/// 그 스레드는 50ms 넘게 늦게 깨고 도는 도중에도 50ms 넘게 CPU 밖이었는데, 그 초에 디스크에서 읽은 페이지는 0이다(60분 전체 19개,
+/// 모두 첫 3분). 덜어 낸 페이지를 다시 읽는 지연이 아니라 **보통 우선순위라 CPU를 못 받은 것**이다 — 작업 집합을 5초마다 비워
+/// 가벼운 폴트를 분당 27만 번 내도(CI의 10배) 한 번 도는 시간은 6ms를 넘지 않았다. 그래서 스레드를 보통보다 높은 우선순위로 올렸고
+/// (`sys::prio::raise_feeder_thread`) 같은 CI 60분(51735622070)에서 언더런 0·늦게 깸 최대 20.6ms·도는 시간 최대 7.4ms가 됐다.
+/// 개발 PC에서 다른 프로세스가 전 코어를 쓰게 해도(`SOAK_CPU_HOG=14`) 0이다(올리기 전: 늦게 깸 최대 78ms·언더런).
+const LIMIT_BACKING_UNDERRUN_PCT: f64 = 0.0;
 // 녹음이 버린 프레임(쓰기 스레드가 밀려 링이 넘침)은 0이어야 한다(무관용).
 /// 기준 시계 추정 오차(따르는 엔진 5개, 분 평균의 절댓값 최대, ms)와 그 끝 − 처음(ms).
 const LIMIT_CLOCK_ERR_MS: f64 = 1.0;
@@ -557,6 +556,8 @@ struct FullReport {
     rec: RecCheck,
     /// 켠 부하 도우미(없으면 빈 문자열).
     stress: String,
+    /// p0의 엔진 스레드 우선순위 상태(워커 · 수신) — MMCSS 등록이 됐는지.
+    thread_prio: String,
 }
 
 /// 측정 구간 동안의 전체 기능 상태(표본 수집).
@@ -801,6 +802,8 @@ impl FullRun {
     /// 측정 끝: 녹음을 닫고 파일을 검사한다(엔진은 아직 돈다).
     fn finish(self, engines: &mut [Engine]) -> FullReport {
         let wall_s = self.rec_started.elapsed().as_secs_f64();
+        let tp = engines[0].stats().thread_priority;
+        let thread_prio = format!("워커 {:?} · 수신 {:?}", tp.worker, tp.net_recv);
         let sum = engines[0].recorder().lock().stop();
         let tap_frames = self.tap_frames.load(Ordering::Relaxed) - self.tap_frames0;
         engines[0].unsubscribe_mix();
@@ -825,7 +828,7 @@ impl FullRun {
         } else {
             std::fs::remove_dir_all(&self.rec_dir).ok();
         }
-        FullReport { song_secs: self.song_frames / 48_000, songs: self.songs, engines: self.engines, minutes: self.minutes, commit_end: self.commit_end, underrun_events: self.underrun_events, tap_frames, tap_nonzero: self.tap_nonzero.load(Ordering::Relaxed), rec, stress: self.stress.label() }
+        FullReport { song_secs: self.song_frames / 48_000, songs: self.songs, engines: self.engines, minutes: self.minutes, commit_end: self.commit_end, underrun_events: self.underrun_events, tap_frames, tap_nonzero: self.tap_nonzero.load(Ordering::Relaxed), rec, stress: self.stress.label(), thread_prio }
     }
 }
 
@@ -1036,7 +1039,7 @@ fn judge_full(f: &FullReport, elapsed_s: f64) -> Vec<Check> {
         },
         Check {
             item: "음원 언더런(엔진별 최대, 재생 시간 대비 %)",
-            limit: format!("≤ {LIMIT_BACKING_UNDERRUN_PCT}"),
+            limit: format!("{LIMIT_BACKING_UNDERRUN_PCT}"),
             value: format!("{underrun_pct:.4} (6엔진 합 {underrun}프레임)"),
             pass: Some(underrun_pct <= LIMIT_BACKING_UNDERRUN_PCT),
         },
@@ -1153,6 +1156,7 @@ fn render_full(md: &mut String, f: &FullReport, elapsed_s: f64) -> serde_json::V
             "leadMaxMs": e.lead_max_ms,
         });
     }
+    let _ = writeln!(md, "\n엔진 스레드 우선순위(p0): {}. 음원 스레드는 그보다 낮고 보통보다 높다(`THREAD_PRIORITY_HIGHEST`){}.", f.thread_prio, if feeder_prio_off() { " — **이 실행은 끔**" } else { "" });
     let r = &f.rec;
     let _ = writeln!(md, "\n| 항목 | 값 |\n|---|---|");
     let _ = writeln!(md, "| 방송 탭 프레임(기대 대비) | {} ({:.3}%) |", f.tap_frames, s.tap_pct);
@@ -1183,6 +1187,8 @@ fn render_full(md: &mut String, f: &FullReport, elapsed_s: f64) -> serde_json::V
         "underrunEvents": f.underrun_events.iter().map(|ev| json!({ "sec": ev.sec, "engine": ev.engine, "frames": ev.frames, "songPosS": ev.song_pos_s, "wakeLateMs": ev.stall_ms[0], "tickMs": ev.stall_ms[1], "offCpuMs": ev.stall_ms[2], "pageFaults": ev.faults, "hardFaults": ev.hard_faults })).collect::<Vec<_>>(),
         "commitGrowthMb": commit_growth_mb(f),
         "stress": f.stress,
+        "threadPriority": f.thread_prio,
+        "feederPriorityRaised": !feeder_prio_off(),
         "songSecs": f.song_secs,
         "songs": f.songs,
         "backingSpreadMs": { "max": s.spread_max, "perMinute": s.spread },
