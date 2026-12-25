@@ -16,9 +16,7 @@ use std::time::{Duration, Instant};
 
 use crate::sys;
 
-/// 칸의 아래 끝(ms). 칸 i = [끝[i−1], 끝[i]), 첫 칸 = 1 ms 미만, 마지막 칸 = 500 ms 이상.
-pub const STALL_BIN_EDGES_MS: [u32; 9] = [1, 2, 5, 10, 20, 50, 100, 200, 500];
-pub const STALL_BINS: usize = STALL_BIN_EDGES_MS.len() + 1;
+use super::types::{FeederDiag, StallHist, STALL_BINS, STALL_BIN_EDGES_MS};
 
 fn bin_of(us: u64) -> usize {
     STALL_BIN_EDGES_MS.iter().position(|&e| us < e as u64 * 1000).unwrap_or(STALL_BINS - 1)
@@ -45,35 +43,6 @@ impl Hist {
         }
         self.max_us.store(0, Ordering::Relaxed);
     }
-}
-
-/// 값 하나의 누적 복사(진단).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct StallHist {
-    pub bins: [u32; STALL_BINS],
-    pub max_us: u64,
-}
-
-impl StallHist {
-    /// 앞 누적과의 차에서 가장 높은 칸의 아래 끝(ms). 그 구간에 센 것이 없으면 None, 첫 칸(1 ms 미만)이면 0.
-    pub fn top_ms_since(&self, prev: &StallHist) -> Option<u32> {
-        (0..STALL_BINS).rev().find(|&i| self.bins[i] > prev.bins[i]).map(|i| if i == 0 { 0 } else { STALL_BIN_EDGES_MS[i - 1] })
-    }
-}
-
-/// 음원 스레드 밀림의 누적(`BackingDiag::feeder`) — 곡을 적재한 뒤.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct FeederDiag {
-    /// 잰 횟수(재생 계획이 살아 있는 동안 스레드가 돈 횟수).
-    pub ticks: u64,
-    pub wake_late: StallHist,
-    pub tick: StallHist,
-    pub off_cpu: StallHist,
-    /// 한 번 도는 동안 난 프로세스 페이지 폴트의 최대.
-    pub faults_max: u32,
-    /// 가장 오래 돈 때(`tick.max_us`)의 CPU 밖 시간(µs)과 페이지 폴트 수.
-    pub worst_off_cpu_us: u64,
-    pub worst_faults: u32,
 }
 
 /// 스레드가 적는 칸(`Ctl`이 든다).

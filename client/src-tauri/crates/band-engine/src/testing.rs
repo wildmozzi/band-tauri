@@ -43,15 +43,13 @@ pub mod engine {
         pub mod rt {
             pub use crate::engine::backing::rt::backing_ring;
         }
-        /// 음원 스레드 밀림 계측(P1-14d): soak 리포트가 읽는다.
-        pub mod stall {
-            pub use crate::engine::backing::stall::{FeederDiag, StallHist, STALL_BIN_EDGES_MS};
-        }
         pub mod types {
             pub use crate::engine::backing::types::{
                 BackingAction, BackingControl, BackingConvertProbe, BackingConvertState, BackingDiag, BackingState, RefClockDiag, BackingStats, BackingStemInfo, BackingTransport,
                 SERVO_ERR_BIN_MS, SERVO_ERR_BINS,
             };
+            /// 음원 스레드 밀림 계측(P1-14d): soak 리포트가 읽는다.
+            pub use crate::engine::backing::types::{FeederDiag, StallHist, STALL_BIN_EDGES_MS};
         }
     }
     pub mod cpuprof {

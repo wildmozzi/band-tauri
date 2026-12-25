@@ -191,7 +191,7 @@ pub struct BackingDiag {
     /// 기준 피어 시계 추정의 진단 누적. 내 시계가 기준이거나 엔진이 없으면 None.
     pub clock: Option<RefClockDiag>,
     /// 음원 스레드 밀림의 누적(늦게 깸·도는 시간·CPU 밖·페이지 폴트 — `stall` 모듈). 곡을 적재할 때 0부터 센다.
-    pub feeder: super::stall::FeederDiag,
+    pub feeder: FeederDiag,
 }
 
 /// 기준 피어 시계 추정의 진단 누적(`BackingDiag::clock`) — 그 피어 객체를 만든 뒤.
@@ -203,4 +203,39 @@ pub struct RefClockDiag {
     pub restarts: u32,
     /// 다시 시작마다 추정이 움직인 양의 |합|(µs) — 그 전까지 추정이 그만큼 틀려 있었다(1.5 ms 아래면 다시 맞추지 않고 서보가 따라간다).
     pub jump_abs_us: f64,
+}
+
+// ── 음원 스레드 밀림 계측(P1-14d, `stall` 모듈이 적는다) ──────────────────────────────────────────────
+
+/// 밀림 히스토그램 칸의 아래 끝(ms). 칸 i = [끝[i−1], 끝[i]), 첫 칸 = 1 ms 미만, 마지막 칸 = 500 ms 이상.
+pub const STALL_BIN_EDGES_MS: [u32; 9] = [1, 2, 5, 10, 20, 50, 100, 200, 500];
+pub(crate) const STALL_BINS: usize = STALL_BIN_EDGES_MS.len() + 1;
+
+/// 값 하나의 누적 복사(진단).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StallHist {
+    pub bins: [u32; STALL_BINS],
+    pub max_us: u64,
+}
+
+impl StallHist {
+    /// 앞 누적과의 차에서 가장 높은 칸의 아래 끝(ms). 그 구간에 센 것이 없으면 None, 첫 칸(1 ms 미만)이면 0.
+    pub fn top_ms_since(&self, prev: &StallHist) -> Option<u32> {
+        (0..STALL_BINS).rev().find(|&i| self.bins[i] > prev.bins[i]).map(|i| if i == 0 { 0 } else { STALL_BIN_EDGES_MS[i - 1] })
+    }
+}
+
+/// 음원 스레드 밀림의 누적(`BackingDiag::feeder`) — 곡을 적재한 뒤.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FeederDiag {
+    /// 잰 횟수(재생 계획이 살아 있는 동안 스레드가 돈 횟수).
+    pub ticks: u64,
+    pub wake_late: StallHist,
+    pub tick: StallHist,
+    pub off_cpu: StallHist,
+    /// 한 번 도는 동안 난 프로세스 페이지 폴트의 최대.
+    pub faults_max: u32,
+    /// 가장 오래 돈 때(`tick.max_us`)의 CPU 밖 시간(µs)과 페이지 폴트 수.
+    pub worst_off_cpu_us: u64,
+    pub worst_faults: u32,
 }

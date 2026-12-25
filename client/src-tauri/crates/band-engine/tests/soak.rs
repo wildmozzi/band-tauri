@@ -61,8 +61,7 @@ use std::time::{Duration, Instant};
 
 use band_dsp::backing::encoder::OggOpusEncoder;
 use band_dsp::config::{CodecKind, EngineConfig};
-use band_engine::testing::engine::backing::stall::{FeederDiag, StallHist, STALL_BIN_EDGES_MS};
-use band_engine::testing::engine::backing::types::{BackingState, BackingStemInfo, BackingTransport};
+use band_engine::testing::engine::backing::types::{BackingState, BackingStemInfo, BackingTransport, FeederDiag, StallHist, STALL_BIN_EDGES_MS};
 use band_engine::testing::engine::metronome::MetronomeConfig;
 use band_engine::testing::engine::record::{RecordOptions, TrackKind};
 use band_engine::testing::engine::device::fake::FakeBackend;

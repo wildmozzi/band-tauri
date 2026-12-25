@@ -19,7 +19,7 @@ pub(crate) mod ctl;
 pub(crate) mod convert;
 pub(crate) mod feeder;
 pub mod rt;
-pub mod stall;
+pub(crate) mod stall;
 pub(crate) mod store;
 pub(crate) mod sync;
 pub mod types;
