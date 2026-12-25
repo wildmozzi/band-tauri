@@ -38,6 +38,8 @@ export function useRowScroll(ref: RefObject<HTMLElement>, current: string | unde
   /**
    * 항목이 흐림에 덮이지 않는 자리까지 들어오게 민다. 줄의 맨 끝 항목은 끝까지 민다(그쪽에는 흐림이 없다).
    * 1·2는 지금 자리에서 시작한다(그 자리를 origin으로 남긴다). refit(3)은 origin에서 다시 시작한다
+   * scrollLeft를 쓴 값이 바로 읽힌다고 본다 — 이 줄에 부드러운 스크롤(scroll-behavior: smooth)을 넣으면 origin으로 되돌린 값이
+   * 바로 읽히지 않아 자리 계산이 틀어진다(넣으려면 계산을 scrollLeft 대신 origin 값으로 해야 한다)
    */
   const place = useCallback(
     (item: HTMLElement | null, refit = false) => {

@@ -113,6 +113,8 @@ const KNOWN_FAILURES: { match: RegExp; why: string }[] = []
  * 보인 뒤의 요청은 새 문서의 것"으로 쳤는데, 이동을 시작한 뒤에도 옛 문서는 새 문서가 들어설 때까지 돌아 타이머가 요청을 띄운다 —
  * 부하가 걸리면 로그인 전 미리보기의 2초 뒤 로그인 화면 미리 받기(Auth·useAuthForm)가 그 틈에 시작돼 끝나지 않은 채 남았다
  * (CPU를 다 쓰는 동안 /dev/shell — PC 16번에 12번 실패). 색 대비는 chromium으로만 재므로 CDP를 쓴다
+ * loaderId가 빈 요청(frameId도 없음)은 문서의 것이 아니라 세지 않는다 — 지금은 Supabase REST의 CORS preflight(OPTIONS)뿐이고,
+ * CDP는 그 본 요청(문서의 loaderId)을 preflight보다 먼저 알리므로 빈틈이 없다. Worker 요청처럼 loaderId가 빈 다른 요청이 생기면 여기를 본다
  */
 async function trackRequests(page: Page) {
   const cdp = await page.context().newCDPSession(page)
