@@ -187,6 +187,8 @@ struct SimPeer {
     next_diag: f64,
     /// 마지막으로 기록한 음원 진단 누적.
     last_diag: Option<BackingDiag>,
+    /// 진단에 남길 내 peerId(`selfPeer`)와 피어 목록의 상대 — 기준 "ref", 따르는 쪽 "follower"(결과표 `--pair`가 두 zip을 짝짓는다).
+    me: &'static str,
 }
 
 impl SimPeer {
@@ -219,6 +221,7 @@ impl SimPeer {
             session: 1,
             next_diag: spec.start_us + 1e6,
             last_diag: None,
+            me: "ref",
         }
     }
 
@@ -231,7 +234,7 @@ impl SimPeer {
         (new.heard, new.silent, new.servo) = (std::mem::take(&mut self.heard), std::mem::take(&mut self.silent), std::mem::take(&mut self.servo));
         (new.speed, new.lead) = (self.speed, std::mem::take(&mut self.lead));
         new.diag = std::mem::take(&mut self.diag);
-        (new.session, new.next_diag) = (self.session + 1, self.next_diag);
+        (new.session, new.next_diag, new.me) = (self.session + 1, self.next_diag, self.me);
         *self = new;
     }
 
@@ -251,10 +254,11 @@ impl SimPeer {
         self.probe.backing().stats().unwrap()
     }
 
-    /// 앱의 진단 기록기가 1초마다 하는 것: 엔진 스냅샷(피어·릴레이 없음, 음원 통계·진단 누적)을 타임라인에 넣는다.
+    /// 앱의 진단 기록기가 1초마다 하는 것: 엔진 스냅샷(상대 피어 하나 — 이름만, 릴레이 없음, 음원 통계·진단 누적)을 타임라인에 넣는다.
     fn record(&mut self, tau: f64) {
         let mut stats = stats_with_peer();
-        (stats.peers, stats.relay, stats.xruns) = (Vec::new(), None, 0);
+        (stats.relay, stats.xruns) = (None, 0);
+        stats.peers[0].peer_id = if self.me == "ref" { "follower" } else { "ref" }.into();
         stats.backing = self.probe.backing().stats();
         self.last_diag = self.probe.backing().diag();
         let snap = EngineSnapshot {
@@ -264,7 +268,7 @@ impl SimPeer {
             session: self.session,
             conn_events: Vec::new(),
             nat: None,
-            self_peer: None,
+            self_peer: Some(self.me.into()),
             backing_diag: self.last_diag.clone(),
         };
         self.diag.record(DIAG_T0 + (tau / 1e3) as u64, Some(snap));
@@ -464,6 +468,7 @@ fn run(sc: &Scenario) -> Outcome {
         SimPeer::new(sc.reference, sc.seed.wrapping_mul(0xD1B5_4A32_D192_ED03), sc.track_frames),
         SimPeer::new(sc.follower, sc.seed.wrapping_mul(0x94D0_49BB_1331_11EB), sc.track_frames),
     ];
+    peers[1].me = "follower";
     // 피어 연결 0.3초 뒤부터 Ping. [0] = 기준이 재는 것(`both_ways`만), [1] = 따르는 쪽이 재는 것
     let linked = sc.reference.start_us.max(sc.follower.start_us) + 300_000.0;
     let ping0 = if sc.both_ways { linked + 170_000.0 } else { f64::INFINITY };
@@ -1196,6 +1201,26 @@ fn diag_zip_reports_what_the_simulation_measured() {
         let want = if over2 > 0 { "notMet" } else if who == 0 || secs < 600.0 { "unknown" } else { "met" };
         assert_eq!(row["verdict"], want, "{who}: {row}");
         assert_eq!(over2 > 0, gapped && gap_ms > 2.5, "{who}: 공백만큼 어긋났다");
+    }
+    // 두 zip을 함께(`diag_report --pair`): 따르는 쪽의 기준 피어가 기준 zip의 selfPeer로 짝지어지고, 따른 초마다 기준 쪽이 같은 곡을
+    // 자기 시계로 틀고 있었다. 합친 판정 = 따르는 쪽 미달(공백)이면 미달, 10분 미만이면 판정 불가, 그 밖은 충족(기준 쪽 단독은 늘 판정 불가였다)
+    println!("{}", band_diag_report::run_paired(&paths, false).unwrap());
+    let pj: serde_json::Value = serde_json::from_str(&band_diag_report::run_paired(&paths, true).unwrap()).unwrap();
+    let rows = pj["paired"]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let x = &rows[0];
+    assert_eq!((x["follower"].as_str(), x["reference"].as_str(), x["refSeesFollower"].as_bool()), (Some("follower.zip"), Some("ref.zip"), Some(true)), "{x}");
+    let follow = x["followS"].as_f64().unwrap();
+    let single_follow = json["files"][1]["sessions"][0]["backing"]["followS"].as_f64();
+    assert!(Some(follow) == single_follow && x["checkedS"].as_f64() == Some(follow), "따른 초(zip 단독 표와 같다) 모두 기준 쪽이 같은 곡을 자기 시계로: {x}");
+    assert_eq!((x["refOver2Blocks"].as_u64(), x["refUnsizedResyncs"].as_u64(), x["refUnderrunFrames"].as_u64()), (Some(0), Some(0), Some(0)), "{x}");
+    assert!(x["boundMaxMs"].as_f64().unwrap() < 2.0 || gap_ms > 2.5, "{x}");
+    let follower_verdict = json["files"][1]["sessions"][0]["goal"].as_array().unwrap().iter().find(|r| r["id"] == "음원").unwrap()["verdict"].clone();
+    assert_eq!(x["single"], follower_verdict);
+    let want = if gap_ms > 2.5 { "notMet" } else if secs < 600.0 { "unknown" } else { "met" };
+    assert_eq!((x["goal"]["verdict"].as_str(), pj["paired"]["overall"]["verdict"].as_str()), (Some(want), Some(want)), "{x}");
+    if gap_ms > 0.0 {
+        assert_eq!(x["resyncs"].as_array().unwrap().len(), 1, "{x}");
     }
     for p in &paths {
         std::fs::remove_file(p).unwrap();

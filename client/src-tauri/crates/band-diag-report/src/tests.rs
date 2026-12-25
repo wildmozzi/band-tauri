@@ -1380,17 +1380,44 @@ struct BackingCase {
     unsynced_until: u64,
     /// 이 초마다 기준 시계 추정이 0.8 ms 움직여 다시 시작
     restart_at: Vec<u64>,
+    /// `--pair` 시험: 내 peerId(`selfPeer`), 피어 목록에 둘 상대 peerId들, 기준 피어 id(없으면 `PEER`), 곡 id(없으면 `track-1`), 시각 밀기(ms)
+    me: Option<&'static str>,
+    sees: Vec<&'static str>,
+    ref_id: Option<&'static str>,
+    track: Option<&'static str>,
+    t0: u64,
+    /// 엔진 세션 번호(0이면 1)
+    session: u64,
+    /// 이 초부터 PC 시계가 이만큼(ms) 앞으로 뛴다
+    jump: Option<(u64, u64)>,
+    /// 이 초에 이 피어와 연결(connect → lan) 이벤트
+    conn: Option<(u64, &'static str)>,
 }
 
 fn backing_case(c: &BackingCase) -> Diagnostics {
     let d = Diagnostics::new(4000);
+    record_case(&d, c);
+    d
+}
+
+/// `c`를 이미 있는 기록기 `d`에 더한다(한 zip에 세션 둘).
+fn record_case(d: &Diagnostics, c: &BackingCase) {
     let mut hist = vec![0u32; SERVO_ERR_BINS];
     let mut clock = RefClockDiag::default();
     let (mut resyncs, mut xruns, mut underruns) = (0, 0, 0);
     let (secs, err_bin, bad) = (c.secs, c.err_bin, c.bad);
     for i in 0..secs {
         let mut stats = stats_with_peer();
-        stats.peers.clear();
+        let peer = stats.peers.remove(0);
+        stats.peers = c
+            .sees
+            .iter()
+            .map(|id| {
+                let mut p = peer.clone();
+                p.peer_id = (*id).into();
+                p
+            })
+            .collect();
         stats.sample_rate = 48_000;
         let served = i > 0 && i >= c.unsynced_until;
         if served {
@@ -1410,12 +1437,12 @@ fn backing_case(c: &BackingCase) -> Diagnostics {
         underruns += 480 * c.underrun_at.iter().filter(|&&t| t == i).count() as u64;
         stats.xruns = xruns;
         stats.backing = Some(BackingStats {
-            track_id: "track-1".into(),
+            track_id: c.track.unwrap_or("track-1").into(),
             state: if i == 0 { BackingState::Ready } else { BackingState::Playing },
             playing: i > 0,
             pos_frames: 0,
             start_us: Some(1e6),
-            ref_peer_id: (!c.own).then(|| PEER.into()),
+            ref_peer_id: (!c.own).then(|| c.ref_id.unwrap_or(PEER).into()),
             play_pos_frames: i * 48_000,
             duration_frames: 48_000 * 700,
             synced: i == 0 || served,
@@ -1429,10 +1456,13 @@ fn backing_case(c: &BackingCase) -> Diagnostics {
             memory_bytes: 1,
         });
         let sized_resyncs = if c.sized { resyncs } else { 0 };
-        let backing_diag = Some(BackingDiag { track_id: "track-1".into(), err_hist: hist.clone(), sized_resyncs, clock: (!c.own).then_some(clock), feeder: Default::default() });
-        d.record(T0 + i * 1000, Some(EngineSnapshot { stats, config: Default::default(), network: true, session: 1, conn_events: Vec::new(), nat: None, self_peer: None, backing_diag }));
+        let backing_diag = Some(BackingDiag { track_id: c.track.unwrap_or("track-1").into(), err_hist: hist.clone(), sized_resyncs, clock: (!c.own).then_some(clock), feeder: Default::default() });
+        let self_peer = c.me.map(str::to_string);
+        let t = c.t0 + T0 + i * 1000 + c.jump.filter(|j| i >= j.0).map_or(0, |j| j.1);
+        let conn_events = c.conn.filter(|e| e.0 == i).map(|e| vec![ConnEvent::for_test(1, t, e.1, ConnPhase::Connect, ConnOutcome::Lan, 120)]).unwrap_or_default();
+        let session = c.session.max(1);
+        d.record(t, Some(EngineSnapshot { stats, config: Default::default(), network: true, session, conn_events, nat: None, self_peer, backing_diag }));
     }
-    d
 }
 
 fn backing_row(d: &Diagnostics) -> (BackingReport, GoalRow) {
@@ -1567,4 +1597,246 @@ fn backing_windows_restart_on_new_track() {
     assert_eq!((b.tracks, b.blocks, b.resyncs), (2, 420, 3));
     assert_eq!(b.refs, vec![("나".to_string(), 4.0)]);
     assert!(b.clock.is_none());
+}
+
+// ---- `--pair`: 같은 합주의 zip을 합친 음원 판정 ----
+
+const REF: &str = "aaaaaaaa-0000-0000-0000-000000000001";
+const FOL: &str = "bbbbbbbb-0000-0000-0000-000000000002";
+const FOL2: &str = "cccccccc-0000-0000-0000-000000000003";
+
+/// 기준 연주자(내 시계): 701초, 0.15~0.20 ms 칸, 따르는 쪽들을 피어로 본다.
+fn ref_case() -> BackingCase {
+    BackingCase { secs: 701, err_bin: 3, own: true, me: Some(REF), sees: vec![FOL], ..Default::default() }
+}
+
+/// 따르는 쪽: `REF`를 따른다.
+fn fol_case(me: &'static str) -> BackingCase {
+    BackingCase { secs: 701, err_bin: 3, me: Some(me), sees: vec![REF], ref_id: Some(REF), ..Default::default() }
+}
+
+fn paired(cases: &[(&str, BackingCase)]) -> Result<pair::PairedReport, String> {
+    let diags: Vec<Diag> = cases.iter().map(|(n, c)| read_zip_bytes(n, export(&backing_case(c))).unwrap()).collect();
+    pair::paired_report(&diags)
+}
+
+/// 기준 + 따르는 쪽: 따르는 쪽 zip 단독은 충족, 기준 쪽은 판정 불가(내 시계) — 합치면 기준 피어·타임라인을 확인하고 충족.
+/// 양쪽 합(0.20 + 0.20)도 낸다. 기준 쪽이 짝지어져 "누구도 따르지 않은 기준"에 남지 않는다.
+#[test]
+fn pair_reference_and_follower_meet() {
+    let r = paired(&[("ref.zip", ref_case()), ("fol.zip", fol_case(FOL))]).unwrap();
+    let p = &r.paired;
+    assert_eq!(p.rows.len(), 1, "{:?}", p.rows);
+    let x = &p.rows[0];
+    assert_eq!((x.follower.as_str(), x.reference.as_deref()), ("fol.zip", Some("ref.zip")));
+    assert_eq!((x.follow_s, x.checked_s, x.ref_following_s, x.mismatch_s), (700.0, 700.0, 0.0, 0.0));
+    assert_eq!((x.ref_sees_follower, x.bound_max_ms, x.bound_over2_s, x.ref_err_max_ms), (Some(true), Some(0.4), 0.0, Some(0.2)));
+    assert_eq!((x.single, x.goal.verdict, p.overall.verdict), (Some(Verdict::Met), Verdict::Met, Verdict::Met), "{:?}", x.goal);
+    assert!(p.unused.is_empty(), "{:?}", p.unused);
+    // 기준 쪽 zip 단독은 여전히 판정 불가(보통 보고서는 그대로)
+    let own = &r.report.files[0].sessions[0].goal;
+    assert_eq!(goal_of(own, "음원")[0].verdict, Verdict::Unknown);
+    let md = render::paired_markdown(&r);
+    assert!(md.starts_with("# 음원 정렬 — zip 2개 합친 판정"), "{md}");
+    assert!(md.contains("| 음원(합침) | 음원 정렬 — 전체 |") && md.contains("# 진단 보고서 — zip 2개"), "{md}");
+    // zip 순서를 바꿔도 같다
+    let r = paired(&[("fol.zip", fol_case(FOL)), ("ref.zip", ref_case())]).unwrap();
+    assert_eq!((r.paired.rows.len(), r.paired.overall.verdict), (1, Verdict::Met));
+}
+
+/// 따르는 쪽 둘: 하나라도 미달이면 전체 미달. 기준 zip이 없으면 따르는 쪽 단독 충족도 판정 불가(기준 피어를 확인하지 못했다).
+#[test]
+fn pair_overall_is_the_worst_follower() {
+    let bad = BackingCase { bad: Some((300, 45)), ..fol_case(FOL2) };
+    let r = paired(&[("ref.zip", BackingCase { sees: vec![FOL, FOL2], ..ref_case() }), ("a.zip", fol_case(FOL)), ("b.zip", bad)]).unwrap();
+    let v: Vec<Verdict> = r.paired.rows.iter().map(|x| x.goal.verdict).collect();
+    assert_eq!(v, vec![Verdict::Met, Verdict::NotMet]);
+    assert_eq!(r.paired.overall.verdict, Verdict::NotMet);
+    // 기준 zip 없이 따르는 쪽 둘(서로를 피어로 본다)
+    let a = BackingCase { sees: vec![REF, FOL2], ..fol_case(FOL) };
+    let b = BackingCase { sees: vec![REF, FOL], ..fol_case(FOL2) };
+    let r = paired(&[("a.zip", a), ("b.zip", b)]).unwrap();
+    assert!(r.paired.rows.iter().all(|x| x.single == Some(Verdict::Met) && x.goal.verdict == Verdict::Unknown && x.reference.is_none()));
+    assert!(r.paired.rows[0].goal.note.as_deref().unwrap().contains("zip이 없다"), "{:?}", r.paired.rows[0].goal);
+    assert_eq!(r.paired.overall.verdict, Verdict::Unknown);
+}
+
+/// 다른 합주의 zip은 거절한다: 다른 시각, 다른 곡, 서로를 본 적 없음. 같은 사람의 zip 둘, 한 개, 음원 기록 없는 zip도 오류.
+#[test]
+fn pair_rejects_zips_from_different_sessions() {
+    let later = BackingCase { t0: 2 * 3600 * 1000, ..fol_case(FOL) };
+    let e = paired(&[("ref.zip", ref_case()), ("fol.zip", later)]).unwrap_err();
+    assert!(e.contains("같은 합주의 zip이 아니다") && e.contains("[ref.zip] / [fol.zip]"), "{e}");
+    let other_song = BackingCase { track: Some("track-2"), ..fol_case(FOL) };
+    assert!(paired(&[("ref.zip", ref_case()), ("fol.zip", other_song)]).unwrap_err().contains("같은 합주의 zip이 아니다"));
+    let stranger = BackingCase { sees: vec![], ref_id: Some(FOL2), ..fol_case(FOL) };
+    let strange_ref = BackingCase { sees: vec![], ..ref_case() };
+    assert!(paired(&[("ref.zip", strange_ref), ("fol.zip", stranger)]).unwrap_err().contains("같은 합주의 zip이 아니다"));
+    // 셋 가운데 하나만 다른 합주
+    let e = paired(&[("ref.zip", ref_case()), ("a.zip", fol_case(FOL)), ("x.zip", BackingCase { t0: 3600 * 1000, ..fol_case(FOL2) })]).unwrap_err();
+    assert!(e.contains("[ref.zip, a.zip] / [x.zip]"), "{e}");
+    let e = paired(&[("ref.zip", ref_case()), ("a.zip", fol_case(FOL)), ("a2.zip", BackingCase { secs: 702, ..fol_case(FOL) })]).unwrap_err();
+    assert!(e.contains("같은 사람"), "{e}");
+    assert!(paired(&[("ref.zip", ref_case())]).unwrap_err().contains("둘 이상"));
+    let old = read_zip_bytes("old.zip", export(&sample_diag(3, Vec::new()))).unwrap();
+    let r = read_zip_bytes("ref.zip", export(&backing_case(&ref_case()))).unwrap();
+    assert!(pair::paired_report(&[r, old]).unwrap_err().contains("old.zip: 음원 기록이 없다"));
+}
+
+/// 기준 zip이 따르는 쪽 판정을 뒤집는 경우(따르는 쪽 단독은 모두 충족):
+/// 기준 쪽이 5분만 틀었다(타임라인 어긋남) · 기준 쪽도 다른 사람을 따랐다 · 기준 쪽에 2 ms 이상 블록 · 양쪽 합이 2 ms 이상 ·
+/// 기준 쪽이 따르는 쪽을 피어로 본 적 없다 · 기준 쪽 언더런.
+#[test]
+fn pair_reference_overrules_a_met_follower() {
+    let check = |reference: BackingCase, follower: BackingCase, want: Verdict, note: &str| {
+        let r = paired(&[("ref.zip", reference), ("fol.zip", follower)]).unwrap();
+        let x = r.paired.rows.iter().find(|x| x.follower == "fol.zip").unwrap();
+        assert_eq!(x.single, Some(Verdict::Met), "{:?}", x.goal);
+        assert_eq!(x.goal.verdict, want, "{note}: {:?}", x.goal);
+        assert!(x.goal.note.as_deref().unwrap().contains(note), "{note}: {:?}", x.goal);
+        x.clone()
+    };
+    let x = check(BackingCase { secs: 301, ..ref_case() }, fol_case(FOL), Verdict::Unknown, "기준 쪽과 맞대지 못한 초가 많다");
+    assert_eq!((x.checked_s, x.mismatch_s), (303.0, 397.0), "기준 쪽 마지막 줄(300초)에서 ±3초 안인 303초까지 확인으로 센다");
+    let x = check(BackingCase { own: false, ref_id: Some(FOL2), ..ref_case() }, fol_case(FOL), Verdict::Unknown, "다른 연주자를 따른");
+    assert_eq!(x.ref_following_s, 700.0);
+    check(BackingCase { bad: Some((400, 45)), ..ref_case() }, fol_case(FOL), Verdict::NotMet, "기준 쪽 출력이 자기 시계에서 2ms 이상");
+    let x = check(BackingCase { err_bin: 15, ..ref_case() }, BackingCase { err_bin: 25, ..fol_case(FOL) }, Verdict::Unknown, "합이 2ms 이상인 초");
+    assert_eq!((x.bound_max_ms, x.bound_over2_s), (Some(2.1), 700.0));
+    check(BackingCase { sees: vec![], ..ref_case() }, BackingCase { sees: vec![REF], ..fol_case(FOL) }, Verdict::Unknown, "피어 목록에 따르는 쪽이 없어");
+    check(BackingCase { underrun_at: vec![200], ..ref_case() }, fol_case(FOL), Verdict::Unknown, "언더런 480프레임");
+    // 1.30 + 0.60 = 1.90 ms는 2 ms 아래 — 충족
+    check(BackingCase { err_bin: 11, ..ref_case() }, BackingCase { err_bin: 25, ..fol_case(FOL) }, Verdict::Met, "초마다 합도 2ms 아래다");
+}
+
+/// 따르는 쪽 다시 맞춤의 원인 찾기: 같은 시각 기준 쪽에 xrun이 있었으면 그것을 적고, 없으면 "따르는 쪽만".
+#[test]
+fn pair_resync_names_the_reference_side_event() {
+    let fol = BackingCase { resync_at: vec![300, 500], sized: true, ..fol_case(FOL) };
+    let r = paired(&[("ref.zip", BackingCase { xrun_at: vec![301], ..ref_case() }), ("fol.zip", fol)]).unwrap();
+    let x = &r.paired.rows[0];
+    let got: Vec<(f64, bool, Vec<String>)> = x.resyncs.iter().map(|m| (m.at_s, m.sized, m.reference.clone())).collect();
+    assert_eq!(got, vec![(300.0, true, vec!["xrun".to_string()]), (500.0, true, vec![])]);
+    assert_eq!(x.goal.verdict, Verdict::Met, "{:?}", x.goal);
+    assert!(x.goal.note.as_deref().unwrap().contains("다시 맞춤: 300s 기준 쪽 xrun, 500s 따르는 쪽만"), "{:?}", x.goal);
+}
+
+/// #367 리뷰 H1: 기준 쪽이 재생 중이어도 서보 기록이 없는 초는 "확인"이 아니다 — 길면 판정 불가(충족 아님).
+#[test]
+fn pair_reference_without_servo_is_not_checked() {
+    for (until, note) in [(650, "서보 기록이 없던 10:46"), (10_000, "서보 기록이 없던 11:40")] {
+        let r = paired(&[("ref.zip", BackingCase { unsynced_until: until, ..ref_case() }), ("fol.zip", fol_case(FOL))]).unwrap();
+        let x = &r.paired.rows[0];
+        assert_eq!(x.single, Some(Verdict::Met));
+        assert_eq!(x.goal.verdict, Verdict::Unknown, "{:?}", x.goal);
+        assert!(x.goal.note.as_deref().unwrap().contains(note), "{:?}", x.goal);
+        assert_eq!(x.checked_s + x.ref_unserved_s, 700.0);
+        assert!(x.checked_s <= 54.0, "기준 쪽 서보가 돈 50초 ± 3초 창: {}", x.checked_s);
+    }
+    // 시작할 때 몇 초(여유 안)는 괜찮지만 확인한 시간이 10분이어야 한다
+    // (기준 쪽 1~9초 서보 없음 → 따르는 쪽 1~6초는 ±3초 창에 서보 줄이 없다: 6초, 여유 12초 안)
+    let r = paired(&[("ref.zip", BackingCase { unsynced_until: 10, ..ref_case() }), ("fol.zip", fol_case(FOL))]).unwrap();
+    let x = &r.paired.rows[0];
+    assert_eq!((x.ref_unserved_s, x.checked_s, x.goal.verdict), (6.0, 694.0, Verdict::Met), "{:?}", x.goal);
+}
+
+/// #367 리뷰 M1: 두 PC 시계가 d초 어긋나도, 같은 곡의 재생 시작으로 시계 차를 추정해 같은 순간끼리 더한다. 같은 실제 순간(400초)에
+/// 기준 쪽 1.30 ms · 따르는 쪽 0.80 ms 블록 → 어느 d에서도 합 2.10 ms(판정 불가), 추정한 차 = d.
+#[test]
+fn pair_aligns_shifted_pc_clocks() {
+    for d in [0u64, 4, 10, 14, 30] {
+        let f = BackingCase { t0: d * 1000, bad: Some((400, 15)), ..fol_case(FOL) };
+        let r = paired(&[("ref.zip", BackingCase { bad: Some((400, 25)), ..ref_case() }), ("fol.zip", f)]).unwrap();
+        let x = &r.paired.rows[0];
+        assert_eq!((x.clock_offset_s, x.aligned, x.clock_jumps), (Some(d as f64), true, 0), "{d}: {:?}", x.goal);
+        assert_eq!((x.bound_max_ms, x.bound_over2_s, x.checked_s), (Some(2.1), 1.0, 700.0), "{d}");
+        assert_eq!(x.goal.verdict, Verdict::Unknown, "{d}: {:?}", x.goal);
+        assert!(x.goal.note.as_deref().unwrap().contains("합이 2ms 이상인 초"), "{d}: {:?}", x.goal);
+    }
+}
+
+/// 시계 차를 확인하지 못하면(늦게 들어와 같은 전이가 없다 · PC 시계가 뛰었다) 초마다 합을 믿지 않고 시각 무관 상한으로만 충족을 낸다.
+/// 연결 결과가 양쪽에 있으면 그것으로 추정한다.
+#[test]
+fn pair_without_a_confirmed_clock_offset_needs_the_global_bound() {
+    // 따르는 쪽이 100초 늦게 들어왔다(재생 시작 짝 없음). 같은 실제 순간(기준 400초 = 따르는 쪽 300초)에 큰 블록 둘
+    let late = |bad| BackingCase { t0: 100_000, bad, ..fol_case(FOL) };
+    let reference = |bad| BackingCase { secs: 801, bad, ..ref_case() };
+    let r = paired(&[("ref.zip", reference(Some((400, 25)))), ("fol.zip", late(Some((300, 15))))]).unwrap();
+    let x = &r.paired.rows[0];
+    assert_eq!((x.clock_offset_s, x.offset_events, x.aligned, x.global_bound_ms), (None, 0, false, Some(2.1)), "{:?}", x.goal);
+    assert_eq!(x.goal.verdict, Verdict::Unknown, "{:?}", x.goal);
+    assert!(x.goal.note.as_deref().unwrap().contains("PC 시계 차를 확인하지 못했다"), "{:?}", x.goal);
+    // 블록이 작으면 시각과 무관하게 0.40 ms — 충족
+    let r = paired(&[("ref.zip", reference(None)), ("fol.zip", late(None))]).unwrap();
+    let x = &r.paired.rows[0];
+    assert_eq!((x.global_bound_ms, x.goal.verdict, x.checked_s), (Some(0.4), Verdict::Met, 700.0), "{:?}", x.goal);
+    assert!(x.goal.note.as_deref().unwrap().contains("시각과 무관한 상한 0.40ms"), "{:?}", x.goal);
+    // 연결 결과(따르는 쪽 1초 = 기준 쪽 101초)로 시계 차 +7초를 추정해 맞춘다
+    let f = BackingCase { t0: 107_000, bad: Some((300, 15)), conn: Some((1, REF)), ..fol_case(FOL) };
+    let r = paired(&[("ref.zip", BackingCase { conn: Some((101, FOL)), ..reference(Some((400, 25))) }), ("fol.zip", f)]).unwrap();
+    let x = &r.paired.rows[0];
+    assert_eq!((x.clock_offset_s, x.offset_events, x.aligned, x.bound_over2_s), (Some(7.0), 1, true, 1.0), "{:?}", x.goal);
+    assert!(x.goal.note.as_deref().unwrap().contains("합이 2ms 이상인 초"), "{:?}", x.goal);
+    // 따르는 쪽 PC 시계가 350초에 10초 뛰었다 — 정렬을 믿지 않는다
+    let f = BackingCase { jump: Some((350, 10_000)), bad: Some((400, 15)), ..fol_case(FOL) };
+    let r = paired(&[("ref.zip", BackingCase { bad: Some((400, 25)), ..ref_case() }), ("fol.zip", f)]).unwrap();
+    let x = &r.paired.rows[0];
+    assert_eq!((x.clock_jumps, x.aligned, x.goal.verdict), (1, false, Verdict::Unknown), "{:?}", x.goal);
+    assert!(x.goal.note.as_deref().unwrap().contains("PC 시계가 재생 중에 1회 뛰었다"), "{:?}", x.goal);
+}
+
+/// #367 리뷰 M2: 기준 쪽 피어 목록에 있는 연주자의 zip이 없으면 전체는 판정 불가(따르는 쪽 줄은 충족이어도).
+#[test]
+fn pair_overall_needs_every_performer() {
+    let r = paired(&[("ref.zip", BackingCase { sees: vec![FOL, FOL2], ..ref_case() }), ("fol.zip", fol_case(FOL))]).unwrap();
+    assert_eq!(r.paired.rows[0].goal.verdict, Verdict::Met);
+    assert_eq!(r.paired.missing.len(), 1, "{:?}", r.paired.missing);
+    assert_eq!(r.paired.overall.verdict, Verdict::Unknown, "{:?}", r.paired.overall);
+    assert!(r.paired.overall.note.as_deref().unwrap().contains("zip이 없는 연주자 1명: id-"), "{:?}", r.paired.overall);
+    assert!(render::paired_markdown(&r).contains("**zip이 없는 연주자**"));
+}
+
+/// 리뷰 L1·L2·L5: 확인한 시간 10분 미만 → 판정 불가, 충족 비고에 단독 단서(시계 다시 시작), 기준 쪽 크기 모르는 다시 맞춤 → 판정 불가.
+#[test]
+fn pair_low_findings() {
+    // 따름 606초, 기준 쪽은 593초만 — 어긋남은 여유 안이지만 확인 596초
+    let r = paired(&[("ref.zip", BackingCase { secs: 594, ..ref_case() }), ("fol.zip", BackingCase { secs: 607, ..fol_case(FOL) })]).unwrap();
+    let x = &r.paired.rows[0];
+    assert_eq!((x.follow_s, x.checked_s, x.single), (606.0, 596.0, Some(Verdict::Met)));
+    assert_eq!(x.goal.verdict, Verdict::Unknown, "{:?}", x.goal);
+    assert!(x.goal.note.as_deref().unwrap().contains("확인한 재생 9:56 < 10분"), "{:?}", x.goal);
+    let r = paired(&[("ref.zip", ref_case()), ("fol.zip", BackingCase { restart_at: vec![100, 200], ..fol_case(FOL) })]).unwrap();
+    let x = &r.paired.rows[0];
+    assert_eq!(x.goal.verdict, Verdict::Met);
+    assert!(x.goal.note.as_deref().unwrap().contains("기준 시계 추정 다시 시작 2회"), "{:?}", x.goal);
+    let r = paired(&[("ref.zip", BackingCase { resync_at: vec![300], ..ref_case() }), ("fol.zip", fol_case(FOL))]).unwrap();
+    let x = &r.paired.rows[0];
+    assert_eq!((x.ref_unsized_resyncs, x.goal.verdict), (1, Verdict::Unknown), "{:?}", x.goal);
+    assert!(x.goal.note.as_deref().unwrap().contains("크기를 모르는 다시 맞춤 1회"), "{:?}", x.goal);
+}
+
+/// 한 zip에 세션 둘, 따르는 쪽이 세션마다 다른 기준을 따랐다 — 세션마다 그 기준의 zip과 짝짓는다. `--json` 모양도 본다.
+#[test]
+fn pair_two_sessions_two_references_and_json() {
+    let d = Diagnostics::new(4000);
+    record_case(&d, &fol_case(FOL));
+    record_case(&d, &BackingCase { session: 2, t0: 800_000, sees: vec![FOL2], ref_id: Some(FOL2), ..fol_case(FOL) });
+    let second_ref = BackingCase { t0: 800_000, me: Some(FOL2), ..ref_case() };
+    let diags = vec![
+        read_zip_bytes("ref.zip", export(&backing_case(&ref_case()))).unwrap(),
+        read_zip_bytes("fol.zip", export(&d)).unwrap(),
+        read_zip_bytes("ref2.zip", export(&backing_case(&second_ref))).unwrap(),
+    ];
+    let r = pair::paired_report(&diags).unwrap();
+    let got: Vec<(u64, Option<&str>, Verdict)> = r.paired.rows.iter().map(|x| (x.session, x.reference.as_deref(), x.goal.verdict)).collect();
+    assert_eq!(got, vec![(1, Some("ref.zip"), Verdict::Met), (2, Some("ref2.zip"), Verdict::Met)], "{:?}", r.paired.rows.iter().map(|x| &x.goal).collect::<Vec<_>>());
+    assert!(r.paired.missing.is_empty() && r.paired.overall.verdict == Verdict::Met, "{:?}", r.paired.overall);
+    let j = serde_json::to_value(&r).unwrap();
+    let x = &j["paired"]["rows"][0];
+    for k in ["follower", "refPeer", "reference", "followS", "checkedS", "refUnservedS", "refFollowingS", "mismatchS", "clockOffsetS", "offsetEvents", "clockJumps", "aligned", "refSeesFollower", "boundMaxMs", "globalBoundMs", "resyncs", "single", "goal"] {
+        assert!(x.get(k).is_some(), "{k}: {x}");
+    }
+    assert_eq!((x["clockOffsetS"].as_f64(), j["paired"]["overall"]["verdict"].as_str()), (Some(0.0), Some("met")));
+    assert!(j["paired"]["missing"].as_array().unwrap().is_empty() && j["report"]["files"].as_array().unwrap().len() == 3);
 }
