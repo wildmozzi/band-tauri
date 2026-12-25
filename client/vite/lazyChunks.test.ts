@@ -3,11 +3,15 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import type { Plugin } from 'vite'
 import { describe, expect, it, vi } from 'vitest'
-import { patchPreloadHelper, recoverableLazyChunks } from './lazyChunks'
+import { LEAVE_GRACE_MS, patchPreloadHelper, recoverableLazyChunks } from './lazyChunks'
 
 // 설치된 vite의 도우미 원본 — vite를 올려 모양이 바뀌면 여기서 먼저 걸린다(빌드도 실패한다)
 const vite = readFileSync(path.join(path.dirname(createRequire(import.meta.url).resolve('vite/package.json')), 'dist/node/chunks/node.js'), 'utf8')
 const helper = vite.slice(vite.indexOf('function preloadOnce('), vite.indexOf('function getPreloadCode('))
+/** vite가 만드는 도우미 모듈의 모양(getPreloadCode): 상태(scriptRel·assetsURL·seen) 뒤에 함수들. 패치가 상태 옆에도 붙는다 */
+const generated = `const scriptRel = 'modulepreload'; const assetsURL = (d) => 'https://band.test/' + d; const seen = {};
+const isCssPreloadUrl = (u) => u.pathname.endsWith('.css');
+${helper}`
 
 const UA = {
   webview2: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
@@ -60,15 +64,21 @@ function runHelper(userAgent: string, fetchOk: (url: string) => boolean) {
     },
   }
   const fetch = vi.fn(async (url: string) => (fetchOk(url) ? response(200, 'text/javascript; charset=utf-8') : Promise.reject(new TypeError('Load failed'))))
-  const window = { dispatchEvent: () => true }
+  const events = new EventTarget()
+  const window = {
+    dispatchEvent: () => true,
+    addEventListener: (t: string, f: () => void) => events.addEventListener(t, f),
+    removeEventListener: (t: string, f: () => void) => events.removeEventListener(t, f),
+  }
   const preload = new Function(
     'document', 'window', 'navigator', 'fetch', '__meta',
-    `const __VITE_IS_MODERN__ = true; const scriptRel = 'modulepreload'; const assetsURL = (d) => 'https://band.test/' + d; const seen = {};
-     const isCssPreloadUrl = (u) => u.pathname.endsWith('.css');
-     ${patchPreloadHelper(helper).split('import.meta').join('__meta')}
+    `const __VITE_IS_MODERN__ = true;
+     ${patchPreloadHelper(generated).split('import.meta').join('__meta')}
      return preload;`,
   )(document, window, { userAgent }, fetch, { url: 'https://band.test/assets/index.js' }) as (base: () => Promise<unknown>, deps: string[]) => Promise<unknown>
-  return { preload, links, fetch }
+  /** 페이지 수명 이벤트(beforeunload — 떠나기 시작, pageshow — bfcache에서 돌아옴) */
+  const fire = (type: 'beforeunload' | 'pageshow') => events.dispatchEvent(new Event(type))
+  return { preload, links, fetch, fire }
 }
 
 describe('patchPreloadHelper', () => {
@@ -107,6 +117,50 @@ describe('patchPreloadHelper', () => {
       expect(fetch.mock.calls.map(([u]) => u)).toEqual(['https://band.test/assets/RoomInfoModal-a.js', 'https://band.test/assets/kit-b.js', 'https://band.test/assets/kit-b.js'])
       // 본문은 받지 않는다(HEAD) — WebKit이 GET으로 받은 것을 모듈 받기에 다시 쓰지 않아 두 번 받았다(P2-39 ①)
       for (const call of fetch.mock.calls) expect((call as unknown[])[1]).toMatchObject({ method: 'HEAD', credentials: 'same-origin' })
+    }
+  })
+
+  // 이동(새로고침)을 시작한 문서가 새로 보낸 fetch를 WebKit은 "due to access control checks" 스크립트 오류로 남긴다 — 떠나는 동안은 보내지 않는다
+  it('떠나기 시작한 뒤에는 HEAD를 미뤘다가, 머물면(LEAVE_GRACE_MS) 보낸다', async () => {
+    vi.useFakeTimers()
+    try {
+      const { preload, fetch, fire } = runHelper(UA.safari, () => true)
+      const base = vi.fn(async () => 'module')
+      fire('beforeunload')
+      const pending = preload(base, ['assets/A-a.js'])
+      await vi.advanceTimersByTimeAsync(LEAVE_GRACE_MS - 1)
+      expect(fetch).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(pending).resolves.toBe('module')
+      expect(fetch).toHaveBeenCalledTimes(1)
+      // 다시 머무는 중: 바로 보낸다
+      await expect(preload(base, ['assets/B-b.js'])).resolves.toBe('module')
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('bfcache에서 돌아오면(pageshow) 미뤄 둔 HEAD를 바로 보낸다. Chromium은 미루지 않는다', async () => {
+    vi.useFakeTimers()
+    try {
+      const safari = runHelper(UA.safari, () => true)
+      safari.fire('beforeunload')
+      const pending = safari.preload(async () => 'module', ['assets/A-a.js'])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(safari.fetch).not.toHaveBeenCalled()
+      safari.fire('pageshow')
+      await expect(pending).resolves.toBe('module')
+      expect(safari.fetch).toHaveBeenCalledTimes(1)
+
+      const chrome = runHelper(UA.chrome, () => true)
+      chrome.fire('beforeunload')
+      const done = chrome.preload(async () => 'module', ['assets/A-a.js'])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(chrome.links).toHaveLength(1)
+      await expect(done).resolves.toBe('module')
+    } finally {
+      vi.useRealTimers()
     }
   })
 
@@ -160,9 +214,10 @@ describe('patchPreloadHelper', () => {
   })
 
   it('모양이 다르면 조용히 넘어가지 않는다', () => {
-    expect(() => patchPreloadHelper(helper.replace('document.createElement("link")', 'makeLink()'))).toThrow('preload-helper가 바뀌었습니다')
-    expect(() => patchPreloadHelper(helper.replace('throw err;', 'throw(err);'))).toThrow('preload-helper가 바뀌었습니다')
-    expect(() => patchPreloadHelper(helper.replace('e.type === "error"', 'e.type !== "load"'))).toThrow('preload-helper가 바뀌었습니다')
+    expect(() => patchPreloadHelper(generated.replace('document.createElement("link")', 'makeLink()'))).toThrow('preload-helper가 바뀌었습니다')
+    expect(() => patchPreloadHelper(generated.replace('throw err;', 'throw(err);'))).toThrow('preload-helper가 바뀌었습니다')
+    expect(() => patchPreloadHelper(generated.replace('e.type === "error"', 'e.type !== "load"'))).toThrow('preload-helper가 바뀌었습니다')
+    expect(() => patchPreloadHelper(generated.replace('const seen = {};', 'const seen = Object.create(null);'))).toThrow('preload-helper가 바뀌었습니다')
   })
 })
 
@@ -193,7 +248,7 @@ describe('recoverableLazyChunks', () => {
   it('도우미를 고친 빌드는 통과한다', () => {
     const p = plugin()
     p.buildStart()
-    expect(p.transform.call(ctx, helper, '\0vite/preload-helper.js')).toMatchObject({ code: patchPreloadHelper(helper) })
+    expect(p.transform.call(ctx, generated, '\0vite/preload-helper.js')).toMatchObject({ code: patchPreloadHelper(generated) })
     expect(() => p.buildEnd.call(ctx)).not.toThrow()
   })
 })
