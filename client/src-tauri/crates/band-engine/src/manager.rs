@@ -93,6 +93,10 @@ pub struct EngineManager {
     /// 음원 함께 재생(P2-38)의 저장소·제어. 엔진을 다시 시작해도(장치 변경·드라이버 리셋) 곡과 트랙별 음량이 남는다 —
     /// 엔진마다 `band-backing` 스레드와 링을 여기에 붙인다.
     backing: Arc<Backing>,
+    /// 엔진 시계 원점(P2-29 후속): 이 관리자가 여는 모든 엔진이 같은 원점을 쓴다. 장치 분실·리셋으로 엔진을 다시 열어도 엔진 시계
+    /// (`now_us`, 메트로놈 `startUs`, Pong 시계)가 끊기지 않아, 방장이 같은 계획(같은 `startUs`)을 새 엔진에 다시 걸면 남은 박만
+    /// 원래 격자에 울린다. 따르는 쪽의 시계 오프셋 추정도 재시작 앞과 같은 값으로 다시 잡힌다(설계 1.4절 "엔진 재시작").
+    clock_epoch: std::time::Instant,
 }
 
 /// 측정 진행 표시를 지우는 가드.
@@ -116,6 +120,7 @@ impl EngineManager {
             loopback_cal: Mutex::new(None),
             ended_conn: Mutex::new(Vec::new()),
             backing: Arc::new(Backing::default()),
+            clock_epoch: std::time::Instant::now(),
         }
     }
 
@@ -313,7 +318,7 @@ impl EngineManager {
         }
 
         let network = peer_id.map(|id| (id, self.net_options.clone()));
-        let result = Engine::start_cancellable(config, self.backend.clone(), self.controls.clone(), self.backing.clone(), network, Some(cancel));
+        let result = Engine::start_cancellable(config, self.backend.clone(), self.controls.clone(), self.backing.clone(), network, Some(cancel), Some(self.clock_epoch));
 
         let mut s = self.slot.lock();
         if s.generation != gen {
@@ -654,6 +659,28 @@ mod tests {
         p = Phase::Running(Box::new(e));
         assert!(p.leave().is_some());
         assert!(matches!(p, Phase::Idle));
+    }
+
+    /// P2-29 후속: 엔진을 다시 열어도(장치 분실·리셋 재시작 = 정지 + 시작) 엔진 시계가 이어진다 — 관리자가 원점을 하나 쥔다.
+    /// 방장이 재시작 앞에 건 메트로놈 `startUs`가 새 엔진에서도 같은 박을 가리켜야 남은 박만 원래 자리에 다시 걸 수 있다.
+    /// 합주 엔진(net epoch)과 테스트 모드 엔진(net 없음) 모두.
+    #[test]
+    fn restarted_engine_keeps_the_clock() {
+        let m = EngineManager::new(Arc::new(FakeBackend::silence(48_000)), net());
+        for network in [true, false] {
+            let start = |m: &EngineManager| if network { m.start(cfg(), "p".into()).map(|_| ()) } else { m.start_monitor_only(cfg()) };
+            start(&m).unwrap();
+            let t1 = m.with_engine(|e| Ok(e.now_us())).unwrap();
+            m.stop();
+            std::thread::sleep(Duration::from_millis(60));
+            start(&m).unwrap();
+            let t2 = m.with_engine(|e| Ok(e.now_us())).unwrap();
+            m.stop();
+            assert!(t2 - t1 >= 60_000.0, "network={network}: 다시 연 엔진의 시계가 처음부터 셌다 ({t1} → {t2})");
+        }
+        // 관리자 밖에서 연 엔진(시험)은 제 원점을 쓴다(두 엔진 시계 차를 보는 시험이 그대로)
+        let a = Engine::start(cfg(), Arc::new(FakeBackend::silence(48_000)), Arc::new(MixControls::default()), None).unwrap();
+        assert!(a.now_us() < 5_000_000.0);
     }
 
     /// 관객 PA(P2-30): 내 입력 PA·전체 음량·듣는 중은 엔진 없이도 설정되고(엔진 재시작 간 유지) 개인 믹서 값을 건드리지 않는다.

@@ -293,6 +293,11 @@ impl Recorder {
 
     /// 녹음 시작: `dir` 아래에 세션 폴더를 만들고 링을 할당해 콜백에 넘긴 뒤 쓰기 스레드를 띄운다.
     pub fn start(&mut self, opts: RecordOptions, dir: &Path, resolve: PeerResolver, now_ms: u64) -> Result<RecordStats, String> {
+        self.start_aligned(opts, dir, resolve, now_ms, None)
+    }
+
+    /// `start` + 카운트인 정렬(P2-29 후속): `align`이 있으면 쓰기 스레드가 그 박의 프레임을 알 때까지 기다렸다가 거기서부터 쓴다.
+    pub(crate) fn start_aligned(&mut self, opts: RecordOptions, dir: &Path, resolve: PeerResolver, now_ms: u64, align: Option<WriterAlign>) -> Result<RecordStats, String> {
         if self.session.is_some() {
             return Err(Code::EngineRecordBusy.err("이미 녹음 중입니다").into());
         }
@@ -312,7 +317,7 @@ impl Recorder {
         let shared = Arc::new(WriterShared { names: Mutex::new(opts.track_names.clone()), ..Default::default() });
         let stop = Arc::new(AtomicBool::new(false));
         self.marks.arm();
-        let w = Writer::new(&opts, folder.clone(), rate, s_c, b_c, resolve, shared.clone(), rt_shared.clone(), self.marks.clone(), now_ms);
+        let w = Writer::new(&opts, folder.clone(), rate, s_c, b_c, resolve, shared.clone(), rt_shared.clone(), self.marks.clone(), now_ms, align);
         let st = stop.clone();
         let handle = std::thread::Builder::new().name("band-record".into()).spawn(move || w.run(&st));
         let handle = match handle {
@@ -483,7 +488,26 @@ struct Writer {
     marks: Vec<(TrackKey, MarkAcc)>,
     /// ssrc → `marks` 인덱스(이벤트마다 트랙 키를 만들지 않게).
     mark_ssrc: HashMap<u32, usize>,
+    /// 카운트인 정렬을 기다리는 중(P2-29 후속). 박의 프레임을 알 때까지 블록을 링에 둔다(`run`).
+    align: Option<WriterAlign>,
+    /// 정렬된 박 번호(`RecordSummary::aligned_beat`).
+    aligned_beat: Option<u64>,
 }
+
+/// 녹음 쓰기 스레드가 기다리는 정렬 박(`MetronomeCtl::arm_record_align`이 건 것).
+pub(crate) struct WriterAlign {
+    pub(crate) click: Arc<crate::engine::metronome::ClickShared>,
+    /// `ClickShared::align_want`에 건 값 그대로. 바뀌었으면(다른 녹음·지움) 더 기다리지 않는다.
+    pub(crate) want: u64,
+    pub(crate) beat: u64,
+    /// 이때까지 박의 프레임을 모르면 정렬 없이 쓴다. 링(3초)이 차기 전이어야 한다(`ALIGN_MAX_WAIT`).
+    pub(crate) deadline: Instant,
+}
+
+/// 정렬 박을 기다리는 상한(박까지 남은 시간 + 여유를 이것으로 자른다). 그동안 블록은 녹음 링(`RING_SECONDS` = 3초)에 머문다.
+pub(crate) const ALIGN_MAX_WAIT: Duration = Duration::from_millis(2_000);
+/// 박이 귀에 닿을 시각 뒤로 더 기다리는 여유(워커가 콜백이 가져간 클릭을 보는 데 반복 1회 + 출력 지연).
+pub(crate) const ALIGN_SLACK: Duration = Duration::from_millis(500);
 
 impl Writer {
     #[allow(clippy::too_many_arguments)]
@@ -498,6 +522,7 @@ impl Writer {
         rt_shared: Arc<RecordRtShared>,
         sink: Arc<MarkSink>,
         started_at_ms: u64,
+        align: Option<WriterAlign>,
     ) -> Self {
         Self {
             folder,
@@ -522,6 +547,8 @@ impl Writer {
             mark_swap: Vec::with_capacity(MARK_CAP),
             marks: Vec::new(),
             mark_ssrc: HashMap::new(),
+            align,
+            aligned_beat: None,
         }
     }
 
@@ -576,6 +603,11 @@ impl Writer {
         loop {
             // 정지 플래그를 먼저 읽고 비운다: 플래그 전에 콜백이 넣은 것은 모두 이번에 나간다.
             let stopping = stop.load(Ordering::Acquire);
+            if self.waiting_align(stopping) {
+                // 박의 프레임을 아직 모른다: 블록을 링에 둔 채 기다린다(링 3초 > 기다림 상한 2초)
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
             self.drain();
             if stopping {
                 break;
@@ -586,6 +618,24 @@ impl Writer {
             }
         }
         self.finish()
+    }
+
+    /// 카운트인 정렬을 아직 기다리는가. 박의 프레임이 오면 그것을 녹음 원점으로 정하고(`aligned_beat`), 정지·시간 초과·정렬 취소면
+    /// 기다림을 그만둔다(원점 = 첫 블록, 전과 같음).
+    fn waiting_align(&mut self, stopping: bool) -> bool {
+        let Some(a) = &self.align else { return false };
+        let frame = a.click.align_frame.load(Ordering::Acquire);
+        let still = a.click.align_want.load(Ordering::Acquire) == a.want;
+        if still && frame != u64::MAX {
+            self.origin = Some(frame);
+            self.aligned_beat = Some(a.beat);
+        } else if still && !stopping && Instant::now() < a.deadline {
+            return true;
+        } else {
+            log::warn!("녹음 카운트인 정렬 못 함(박 {}): 녹음 시작부터 씀", a.beat);
+        }
+        self.align = None;
+        false
     }
 
     /// 한 바퀴에 쓰는 밀린 구간(프레임): 10초어치. 무음이면 FLAC 인코딩 약 10ms·WAV 24비트 약 2.9MB라 링(3초)을 비우는 주기를
@@ -634,15 +684,22 @@ impl Writer {
         while let Some(b) = self.blocks.try_pop() {
             let n = b.frames as usize * 2;
             let origin = *self.origin.get_or_insert(b.pos);
-            let rel = b.pos.saturating_sub(origin);
+            // 원점(카운트인 정렬이면 박의 프레임) 앞은 버린다: 통째로 앞인 청크는 비우기만, 걸친 청크는 앞을 잘라 쓴다
+            let cut = origin.saturating_sub(b.pos).min(b.frames as u64);
+            let frames = b.frames as u64 - cut;
+            let rel = (b.pos + cut).saturating_sub(origin);
             for slot in 0..MAX_SOURCES {
                 if b.mask & (1 << slot) == 0 {
                     continue;
                 }
                 self.pop(n);
+                if frames == 0 {
+                    continue;
+                }
+                self.cut_front(cut);
                 let key = if slot == LOCAL_SOURCE { self.local_track() } else { self.peer_track(b.occ[slot]) };
                 if let Some(i) = key {
-                    self.write_track(i, rel, b.frames as u64);
+                    self.write_track(i, rel, frames);
                 }
                 // 언더런 마커(P2-4a): 콜백이 이 청크 끝에서 0으로 채운 만큼
                 let short = u64::from(b.short[slot]).min(b.frames as u64);
@@ -653,21 +710,34 @@ impl Writer {
             }
             if b.mix {
                 self.pop(n);
-                let i = self.track(TrackKey::Mix, TrackKind::Mix, "mix".into(), None);
-                if let Some(i) = i {
-                    self.write_track(i, rel, b.frames as u64);
+                if frames > 0 {
+                    self.cut_front(cut);
+                    let i = self.track(TrackKey::Mix, TrackKind::Mix, "mix".into(), None);
+                    if let Some(i) = i {
+                        self.write_track(i, rel, frames);
+                    }
                 }
+            }
+            if frames == 0 {
+                continue;
             }
             // 쓰기 실패(디스크 가득 등) 뒤에는 파일이 닫혀 더 늘지 않는다: 길이(통계 `durationSec`·요약·session.json)도 멈춘다.
             // 전에는 링을 비우는 동안 계속 늘어 요약이 파일보다 길게 보고했다(발굴 2차). 근사다(#206 리뷰 L2): 밀린 구간(`pending`)을
             // 쓰는 중에 실패하면 그 몫은 길이에 들었지만 파일에는 없고, 트랙마다 닫힌 길이도 다를 수 있다(실패 시점까지 쓴 만큼).
             if self.failed.is_none() {
-                self.end = self.end.max(rel + b.frames as u64);
+                self.end = self.end.max(rel + frames);
             }
         }
         self.shared.frames.store(self.end, Ordering::Relaxed);
         let bytes = self.tracks.iter().filter_map(|t| t.w.as_ref()).map(|w| w.data_bytes()).sum();
         self.shared.bytes.store(bytes, Ordering::Relaxed);
+    }
+
+    /// 방금 꺼낸 청크(`buf`)의 앞 `frames`프레임을 버린다(원점에 걸친 청크).
+    fn cut_front(&mut self, frames: u64) {
+        if frames > 0 {
+            self.buf.drain(..(frames as usize * 2).min(self.buf.len()));
+        }
     }
 
     fn pop(&mut self, n: usize) {
@@ -875,6 +945,7 @@ impl Writer {
             error: err,
             markers,
             markers_file,
+            aligned_beat: self.aligned_beat,
         };
         match serde_json::to_vec_pretty(&summary) {
             Ok(j) => {
@@ -904,7 +975,7 @@ mod tests {
         let (mut s_p, s_c, mut b_p, b_c) = alloc_rings(rate, false);
         let shared = Arc::new(WriterShared::default());
         let opts = RecordOptions { format: RecordFormat::Wav24, ..Default::default() };
-        let mut w = Writer::new(&opts, dir.clone(), rate, s_c, b_c, Box::new(|_| None), shared.clone(), Arc::default(), Arc::new(MarkSink::default()), 0);
+        let mut w = Writer::new(&opts, dir.clone(), rate, s_c, b_c, Box::new(|_| None), shared.clone(), Arc::default(), Arc::new(MarkSink::default()), 0, None);
         let n = 480u64;
         let mut push = |k: u64| {
             s_p.push_slice(&vec![0.25f32; n as usize * 2]);
@@ -949,7 +1020,7 @@ mod tests {
             let (mut s_p, s_c, mut b_p, b_c) = alloc_rings(rate, false);
             let opts = RecordOptions { format, ..Default::default() };
             let resolve: PeerResolver = Box::new(|ssrc| (ssrc == 7).then(|| "peer-a".to_string()));
-            let mut w = Writer::new(&opts, dir.clone(), rate, s_c, b_c, resolve, Arc::default(), Arc::default(), Arc::new(MarkSink::default()), 0);
+            let mut w = Writer::new(&opts, dir.clone(), rate, s_c, b_c, resolve, Arc::default(), Arc::default(), Arc::new(MarkSink::default()), 0, None);
             let n = 480usize;
             let mut push = |pos: u64, v: f32| {
                 let mut occ = [0u32; MAX_SOURCES];
@@ -993,7 +1064,7 @@ mod tests {
         let (mut s_p, s_c, mut b_p, b_c) = alloc_rings(rate, false);
         let opts = RecordOptions { format: RecordFormat::Wav24, ..Default::default() };
         let resolve: PeerResolver = Box::new(|ssrc| (ssrc == 7).then(|| "peer-a".to_string()));
-        let mut w = Writer::new(&opts, dir.clone(), rate, s_c, b_c, resolve, Arc::default(), Arc::default(), Arc::new(MarkSink::default()), 0);
+        let mut w = Writer::new(&opts, dir.clone(), rate, s_c, b_c, resolve, Arc::default(), Arc::default(), Arc::new(MarkSink::default()), 0, None);
         let n = 480usize;
         let mut push = |pos: u64, peer: bool| {
             let mut occ = [0u32; MAX_SOURCES];

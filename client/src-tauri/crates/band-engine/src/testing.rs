@@ -76,7 +76,7 @@ pub mod engine {
         };
     }
     pub mod record {
-        pub use crate::engine::record::{record_port, MarkSink, RecordOptions, Recorder, TrackKind};
+        pub use crate::engine::record::{record_port, MarkSink, RecordAlign, RecordOptions, Recorder, TrackKind};
     }
     pub mod report {
         pub use crate::engine::report::{EngineSnapshot, EngineStats, PeerStats, WorkerLockWaits};

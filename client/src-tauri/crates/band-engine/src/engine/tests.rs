@@ -403,7 +403,7 @@ fn out_of_range_device_is_rejected_before_backing_thread_and_network() {
     let start_err = |rate: u32| {
         let cfg = EngineConfig { buffer_size: 128, udp_port: Some(port), ..Default::default() };
         let net = NetOptions { port: 0, stun_servers: vec![], gather_lan: false, extra_candidates: vec![], allow_loopback_candidates: true, cancel: None };
-        let r = Engine::start_cancellable(cfg, Arc::new(FakeBackend::silence(rate)), Arc::new(MixControls::default()), backing.clone(), Some(("p".into(), net)), None);
+        let r = Engine::start_cancellable(cfg, Arc::new(FakeBackend::silence(rate)), Arc::new(MixControls::default()), backing.clone(), Some(("p".into(), net)), None, None);
         r.err().expect("차지된 포트라 시작은 실패해야 한다")
     };
     // 대조: 받는 레이트면 네트워크 단계까지 가서 바인드가 실패한다(이 포트 방법이 실제로 가른다는 확인).

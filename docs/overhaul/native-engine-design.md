@@ -161,6 +161,7 @@
 
 **시간축 추정**(`band-dsp`의 `clock.rs`)
 - 엔진 시계 = Net epoch부터의 µs(`now_us`, 지터 버퍼·워커와 같은 시계)다. 네트워크 없는 엔진은 엔진 시작 시각이 기준이다.
+  - **재시작해도 이어진다**(P2-29 후속): 앱의 `EngineManager`가 시계 기준 시각(`Instant`) 하나를 만들 때 정해 두고 매 엔진 시작(장치 분실·재설정 뒤 재시작 포함)에 넘긴다(`Engine::start_cancellable(…, clock_epoch)` → `Net::start_with_policy(…, epoch)`). 그래서 같은 앱 안에서는 엔진을 다시 켜도 `now_us`가 0으로 돌아가지 않고, 재시작 전에 정한 `startUs`가 새 엔진에서도 같은 순간을 가리킨다(`manager::tests::restarted_engine_keeps_the_clock`). `Engine::start`를 직접 부르는 시험·도구는 지금처럼 엔진마다 새 기준이다. 따르는 쪽은 방장 엔진 시계를 Pong 표본으로 다시 추정하므로(새 ssrc → 표본 새로) 이 값이 이어지는지와 무관하게 맞는다.
 - Pong 평문에 응답자 시계를 싣는다(2절). 표본은 `offset = r − (t0+t3)/2`, `rtt = t3 − t0`다.
 - **Ping 간격**(P2-38-CS): 평소 500ms. **워커가 시계를 쓰는 피어**(돌고 있는 메트로놈의 방장, 재생 중인 음원의 기준 피어)와 **처음 연결된 뒤 2초 동안**의 피어에게는 120ms(제어 스레드가 20ms마다 보므로 실제 약 125ms, 초당 8번)다. 워커가 그 추정으로 **지금 소리를 맞추는 동안**(`Peer::clock_estimate`의 `in_use`) 물은 시각을 피어의 원자값에 적고, 제어 스레드가 락 없이 읽는다 — 마지막으로 적은 뒤 2초가 지나면 500ms로 돌아간다. 음원이 곡 끝까지 나갔거나 메트로놈이 정한 마디를 다 쳤으면 계획이 아직 "재생"이어도 적지 않는다(추정은 계속 읽는다). 패킷 형식은 그대로라 옛 엔진과 섞여도 된다(옛 엔진은 Pong을 더 자주 낼 뿐이다).
   - 늘어나는 양(그런 피어 하나당): Ping 6개/초 × 62~76바이트(IP·UDP 28 + 헤더 18 + 평문 0~14 + 태그 16) + 돌아오는 Pong 6개/초 × 71바이트 = 보내는 쪽 0.37~0.46 kB/s, 받는 쪽 0.43 kB/s(합 약 0.8~0.9 kB/s ≈ 7 kbit/s). 오디오(2.5ms 프레임이면 초당 400패킷)의 1.5%쯤이다. 따르는 사람마다 방장·기준 피어 **한 명**에게만 든다. 릴레이 경로면 릴레이 송신량에도 그만큼 든다.
@@ -202,6 +203,7 @@
   - 박 번호는 공통 시간축의 `startUs` 기준이므로 모든 엔진이 **같은 박에서** 멈춘다. 멈추는 데 시그널링이 필요 없다(정지 알림이 늦거나 빠져도 박 수는 같다).
   - 워커의 박 고르기가 `k ≥ bars × beatsPerBar`인 박을 올리지 않는다. 마지막 박을 콜백이 가져간 뒤 다 울렸다고 표시하고(`MetronomeStats.finished`), 통계에 바로 싣는다(0.1초 주기를 기다리지 않음). 콜백 경로는 그대로다(올려 둔 클릭 하나를 원자값으로 읽을 뿐).
   - 늦게 받은 계획(늦은 입장, 엔진 재시작)은 남은 박만 울린다. 이미 다 지났으면 아무것도 울리지 않고 `finished`다.
+  - **방장 엔진 재시작**(P2-29 후속): 방장 앱은 재시작 전 계획(같은 `startUs`·`bars`·빠르기·박자)을 새 엔진과 방에 다시 보낸다(6절). 엔진 시계가 이어지므로(위) 같은 `startUs`의 박 번호가 그대로고, 늦게 받은 계획 규칙으로 **남은 박만** 울린다 — 카운트인을 처음부터 다시 세지 않고 빠진 박을 메우지도 않는다. 이미 끝났으면 다시 보내지 않는다. 시뮬레이션 `bar_limit_host_restart_mid_plan_rings_only_remaining_beats`(120BPM 3마디, 방장이 박 2·5 사이·박 4 직후·첫 마디 전·마지막 박 직전에 꺼졌다 300~700ms 뒤 새 장치 44.1k/441로 켜짐): 두 엔진 모두 꺼진 동안의 박은 빠지고 남은 박만, 같은 박 번호로, 원래 시각에서 최대 0.61ms(기준 2ms) 안에 울린다.
   - 울리는 도중 계획이 바뀌어 올려 둔 박이 새 한도 밖이면 거둔다(셈 없이 — 새 계획에 없는 박이다).
   - 계획·통계 직렬화: `bars`가 없으면 필드를 싣지 않는다(옛 모양 그대로). `finished`는 `bars`가 있는 계획에서만 true가 된다.
 - **시작 여유 1초**(P2-29, `DEFAULT_START_LEAD_US`, 이전 300ms): 방장이 `startUs`를 비우면 박 0 = 지금 + 1초다.
@@ -262,6 +264,11 @@
 - 출력 콜백이 소스 링에서 꺼낸 샘플(1.1절 콜백 구동 믹스)을 **게인·팬·뮤트 전**에 그대로 녹음한다. 피어 트랙에는 지터 버퍼 은닉(PLC)·링 부족 0 채움까지 내가 들은 그대로 들어간다. 내 입력 트랙은 로컬 소스(모니터·탭 경로, 입력 뮤트면 무음)다.
 - 믹스 트랙은 **개인 믹스**다: 내가 듣던 피어 게인·팬·뮤트(`engine_set_peer_gain`) + 내 입력(게인 1, 모니터 설정 무관), soft clip. 관객 PA(P2-30) 전에는 믹스 탭 버스를 그대로 썼고, 탭이 관객 PA 믹스가 된 뒤로는 같은 값을 따로 섞는다(`mix_bus`, 1.1절 "버스 셋" — 믹스 트랙을 녹음하는 동안만 계산). 파일 내용은 PA 전과 샘플 단위로 같고(`engine::record::tests`), **관객 PA 값은 어느 녹음 트랙에도 들어가지 않는다**(권한 없는 연주자의 파일에 PA 설정이 남지 않게 — audience-pa-design 4.5절 결정 1). **메트로놈 클릭은 어느 트랙에도 없다**(클릭은 장치 출력에만, 1.4절). 측정 자극도 없다.
 - 시간 정렬: 모든 트랙이 출력 타임라인(`out_played_frames`)을 공유한다. 청크 머리에 타임라인 위치가 있어 쓰기 스레드가 트랙 길이를 그 위치에 맞춰 무음으로 채운다. 그래서 늦게 들어온 피어는 앞이 무음이고, 나갔다 다시 들어온 같은 peerId는 같은 트랙에 이어 쓰며(사이는 무음), 정지하면 모든 트랙이 같은 길이다.
+- **카운트인 정렬**(P2-29 후속, `RecordOptions.align`): 녹음 전 카운트인이면 모든 트랙의 **파일 샘플 0 = 마지막 카운트인 마디 첫 박(강박)의 클릭이 내 귀에 닿은 순간**이다. 곡의 첫 박(카운트인 다음 마디 첫 박)은 그로부터 정확히 한 마디 뒤다(`countInAlignBeat` = (카운트인 마디 − 1) × 박/마디, 1마디 카운트인이면 박 0). 연주자마다 자기 파일을 이 규칙으로 맞춰 두면 서로의 파일도 같은 박에서 시작한다(박 시각은 공통 시간축).
+  - 흐름: `engine_record_start({ …, align: { startUs, beat } })` → 엔진이 지금 계획과 맞는지 본다(실행 중, `startUs`가 1µs 안에서 같음, `beat`가 `bars` 한도 안, 2^24 미만). 맞으면 워커(`BeatScheduler`)에 그 박을 표시하고(`ClickShared.align_want` = 계획 세대·박), 워커가 그 박의 클릭을 올린 장치 프레임을 콜백이 가져간 뒤 `align_frame`에 적는다(뒤 박을 먼저 봤으면 박 간격으로 되짚어 계산). 쓰기 스레드는 그 프레임을 알 때까지 블록을 RT 링에 둔 채 기다리고, 알면 원점을 그 프레임으로 잡아 앞쪽을 잘라 낸다(그 뒤는 지금처럼 원점 기준 무음 채움 — 박보다 늦게 시작해도 앞이 무음으로 채워져 정렬된다). **콜백(RT) 경로는 바뀌지 않는다**(워커·쓰기 스레드만, 원자값).
+  - 기다림 상한: 박까지 남은 시간 + 0.5초, 최대 2초(`ALIGN_MAX_WAIT`, 녹음 링 3초 안). 계획이 바뀌거나(세대·표시가 달라짐) 상한을 넘거나 그 전에 정지하면 정렬 없이 첫 블록부터 쓴다(경고 로그). 계획이 맞지 않으면 처음부터 정렬하지 않는다. 결과는 `RecordSummary.alignedBeat`(맞춘 박, 못 맞췄으면 `null` — 그때 파일 앞머리 위치는 지금처럼 정해지지 않음).
+  - 앱은 카운트인 정렬 박 0.4초 앞(`COUNT_IN_RECORD_LEAD_MS`)에 녹음을 시작하고, 정지 알림에 "첫 박 X.XX초"(= 한 마디 길이)를 붙인다.
+  - 정렬 정밀도: 샘플 0이 클릭 첫 샘플과 정확히 같다(시험 `count_in_aligned_recording_starts_on_the_click_in_every_track` — 가짜 장치의 출력 싱크에서 클릭이 시작한 프레임과 피어·믹스·내 입력 트랙의 원점이 0샘플 차이, 다음 박이 한 박 뒤 ±1ms). 기준은 내 귀(출력 장치에 쓴 프레임)라 출력 지연 보정(1.4절)과 같은 자리다.
 - 내 입력은 모니터 경로 지연(`monitorLatencyMs`의 입력 버퍼 + 로컬 FIFO 몫)만큼, 피어는 입→귀 지연만큼 원 연주보다 늦게 기록된다. "내가 들은 합주"의 정렬이다.
 - 파일 레이트 = 출력 장치 레이트(48k가 아니어도 리샘플하지 않음), 2채널(모노 설정이면 L=R).
 
@@ -600,10 +607,10 @@ interface AdaptivePinStats { released: boolean; releases: number; rebinds: numbe
 type ThreadPriority = 'unmanaged' | 'mmcss' | 'elevated' | 'failed' | 'disabled' | 'unsupported'
 interface ThreadPriorityStats { worker: ThreadPriority; netRecv: ThreadPriority; audio: ThreadPriority; timer1ms: boolean }
 type RecordFormat = 'wav24' | 'wavF32' | 'flac'  // flac: P2-4a, 24비트 무손실 `.flac`
-interface RecordOptions { format?: RecordFormat; includeMix?: boolean; name?: string; localName?: string; trackNames?: Record<string, string> }  // 1.5절, 모두 선택
+interface RecordOptions { format?: RecordFormat; includeMix?: boolean; name?: string; localName?: string; trackNames?: Record<string, string>; align?: { startUs: number; beat: number } | null }  // 1.5절, 모두 선택. align: P2-29 후속 카운트인 정렬(지금 메트로놈 계획의 startUs와 박 번호 — 파일 샘플 0 = 그 박의 클릭, 1.5절 "카운트인 정렬")
 interface RecordStats { folder: string; format: RecordFormat; sampleRate: number; durationSec: number; bytes: number; tracks: number; droppedFrames: number; error: string | null }
 interface RecordTrack { kind: 'local' | 'peer' | 'mix'; name: string; file: string; peerId: string | null }  // peerId: 가명 id-xxxxxxxx(PR #62 L5, 1.5절 "개인정보")
-interface RecordSummary { folder: string; format: RecordFormat; sampleRate: number; channels: number; durationSec: number; bytes: number; droppedFrames: number; startedAtMs: number; tracks: RecordTrack[]; error: string | null; markers: number; markersFile: string | null }  // markers·markersFile: P2-4a(1.5절 "마커 사이드카")
+interface RecordSummary { folder: string; format: RecordFormat; sampleRate: number; channels: number; durationSec: number; bytes: number; droppedFrames: number; startedAtMs: number; tracks: RecordTrack[]; error: string | null; markers: number; markersFile: string | null; alignedBeat: number | null }  // markers·markersFile: P2-4a(1.5절 "마커 사이드카"). alignedBeat: P2-29 후속 — align으로 맞춘 박(못 맞췄거나 align 없으면 null)
 interface RecordMarker { kind: 'conceal' | 'drop' | 'underrun'; start: number; end: number; startSec: number; endSec: number; frames: number; events: number }  // markers.json 구간(녹음 시작 기준 프레임)
 interface RecordMarkersFile { sampleRate: number; mergeGapFrames: number; accuracyFrames: number; lostEvents: number; overflowEvents: number; tracks: { file: string; name: string; kind: RecordTrack['kind']; peerId: string | null; markers: RecordMarker[] }[] }
 interface MetronomeConfig { running: boolean; bpm: number; beatsPerBar: number; startUs?: number | null; refPeerId?: string | null; bars?: number | null; beatUnit?: 4 | 8 | null }  // bpm 20..300, beatsPerBar 1..16, startUs = 기준 엔진 시계 µs, bars 1..999(P2-29, 없으면 계속 울림), beatUnit 박자표 분모(P2-31, 없으면 4 — BPM은 클릭 하나의 빠르기)
@@ -640,7 +647,7 @@ interface MetronomeStats extends MetronomePlan { bars: number | null; beatUnit: 
 | `engine_stats` | — | `EngineStats` |
 | `engine_record_folder` | — | `string` — 현재 녹음 저장 폴더(고른 폴더, 없으면 음악 폴더/`Band Recordings`). 1.5절 |
 | `engine_record_pick_folder` | — | `{ folder, saveError? } \| null` — 폴더 대화상자(호출한 창에 모달). 고른 폴더를 앱 설정(`recording.json`, 임시 파일 + 바꿔 넣기)에 남기고 돌려준다. 남기지 못하면 `saveError`(이번 실행 동안만 그 폴더, 프론트가 안내, #212). 취소하면 `null`. 경로는 프론트가 넘기지 않는다 |
-| `engine_record_start` | `{ options?: RecordOptions }` | `RecordStats` — 합주 녹음 시작(P2-4, 1.5절). 실행 중인 엔진(합주·테스트 모드)에서. 저장 폴더 아래 세션 폴더를 만든다. 이미 녹음 중이거나 이전 녹음 끝점이 아직 안 돌아왔으면 에러 |
+| `engine_record_start` | `{ options?: RecordOptions }` | `RecordStats` — 합주 녹음 시작(P2-4, 1.5절). 실행 중인 엔진(합주·테스트 모드)에서. 저장 폴더 아래 세션 폴더를 만든다. 이미 녹음 중이거나 이전 녹음 끝점이 아직 안 돌아왔으면 에러. `align`이 있으면 바로 돌아오고(기다림은 쓰기 스레드에서) 파일 앞머리만 그 박에 맞춘다 — 계획과 맞지 않으면 에러 없이 정렬하지 않는다(`RecordSummary.alignedBeat = null`) |
 | `engine_record_stop` | — | `RecordSummary` — 녹음 정지. 콜백 반환(최대 1초)·파일 마무리를 엔진 락 밖에서 기다린다. 녹음 중이 아니면 에러. 엔진이 멈추면 녹음은 자동으로 마무리된다(요약은 `session.json`에만) |
 | `engine_record_set_track_names` | `{ trackNames: Record<string, string> }` | `null` — 녹음 중 피어 트랙 이름(peerId → 표시 이름)을 더한다(녹음 중에 들어온 연주자, PR #49 M1). 이후 만드는 트랙은 이 이름을 쓰고, 이름 없이(peerId 가명) 만든 트랙은 정지 때 파일 이름을 바꾼다. 녹음 중이 아니면 에러. 1.5절 |
 | `engine_backing_begin` | `{ trackId: string, stems: BackingStemInfo[], durationFrames: number }` | `null` — 음원 적재 시작(1.6절). 이전 곡(재생 중이면 멈춤)·진행 중 적재는 버린다. `trackId`는 ASCII 1~128자, 스템 1~6개(고정 이름, 중복 없음), 스템당 1바이트~24 MB, 합계 ≤ 100 MB, `durationFrames` 1 ~ 10분 30초 — 어기면 에러(`backing-invalid`·`backing-too-large`·`backing-too-long`). 엔진이 꺼져 있어도 된다 |
@@ -876,7 +883,7 @@ interface BackingStats extends BackingPlan { trackId: string; state: 'ready' | '
   - 통과하면 같은 방의 다른 연주자에게 `metronome { from, state }`로 중계한다(관람자 제외). `from` = 방장 clientId = 방장 엔진 peerId다.
   - 서버는 방마다 켜진 상태 하나를 기억한다(켠 연결 clientId + 그때의 DB 방장 userId). 연주자가 `native-descriptor`를 보내면(엔진 시작·재시작, 늦은 입장) 그 연주자에게 현재 상태를 다시 보낸다.
     - 다시 보내기 전에 켠 사용자가 아직 DB 방장인지 확인한다(방 정보 캐시 최대 2초). DB 조회가 실패하면 판단을 미루고 보낸다(일시 장애로 합주를 끊지 않음). 서버의 방 조회는 "방 없음"(null)과 "조회 실패"(예외)를 구분하며 실패는 캐시하지 않는다(PR #53 H1). 같은 방의 동시 조회는 하나로 합친다.
-  - 상태는 `running=false`, 방장 `native-leave`, 방장 엔진 재시작(새 ssrc), 방장 퇴장(세션 재개 유예가 끝난 최종 퇴장 포함), 방이 빌 때 지운다. 방장 엔진 시계가 사라지면 `startUs`가 무의미해지기 때문이다.
+  - 상태는 `running=false`, 방장 `native-leave`, 방장 엔진 재시작(새 ssrc), 방장 퇴장(세션 재개 유예가 끝난 최종 퇴장 포함), 방이 빌 때 지운다. 방장 엔진 시계가 사라지면 `startUs`가 무의미해지기 때문이다. 방장 앱은 재시작 뒤 이어지는 엔진 시계로 계획을 다시 보낸다(정한 마디만이면 같은 `startUs`, 1.4절·6절) — 서버에는 새 `metronome`일 뿐이다.
   - **방장 WS 끊김(세션 재개 유예 중)**: 유지하고 계속 다시 보낸다. 클릭 시각은 방장 엔진 시계 기준이고 엔진·P2P 시계 동기화는 WS와 무관하다. 유예가 끝나면 퇴장과 같다.
   - **방장 이양**(PR #36 L1, DB `rooms.host_id`가 메트로놈을 켠 사용자와 달라짐): **정지**한다. 옛 방장 엔진 시계가 기준으로 남아 있어 따라갈 수는 있지만, 옛 방장은 더 이상 끄거나 바꿀 수 없고 새 방장 화면과 어긋나므로 멈추고 새 방장이 새로 켜게 한다.
     - 서버가 이양을 아는 시점: 재전송 전 확인, 누군가의 `join`(DB를 새로 읽음), 옛 방장이 보낸 `metronome`이 방장 확인에 실패할 때.
@@ -933,7 +940,7 @@ interface BackingStats extends BackingPlan { trackId: string; state: 'ready' | '
   - **정한 마디만 울리기**(P2-29): 방장 패널의 체크 "정한 마디만 울리기" + "울릴 마디 수"(기본 1, 1..999). 켜면 `bars`를 엔진·`metronome`에 싣고, 끄면 싣지 않는다(계속 울림 — 숫자 칸은 비워 둘 수 없어 "비우기" 대신 체크를 끈다).
     - 방장 앱은 마지막 박 + 반 박 뒤(`metronomeEndDelayMs` = 시작 여유 1초 + (bars × beatsPerBar − 0.5) × 박 간격, JS 타이머)에 정지를 엔진과 방에 알린다(서버 상태 지움, 옛 앱·옛 서버 호환 — 5절). 그 전에 다시 켜거나 끄거나 연주를 멈추면 타이머를 지운다.
     - 따르는 쪽 화면은 엔진 통계의 `finished`가 따르는 계획(`startUs`·`bars`·`refPeerId` 일치)에 켜지면 내린다(방장 정지 알림을 기다리지 않음).
-    - 방장 엔진이 재시작되면 정한 마디만 울리던 계획은 다시 켜지 않는다(카운트인을 처음부터 다시 세지 않게).
+    - 방장 엔진이 재시작되면(P2-29 후속) 정한 마디만 울리던 계획을 **같은 `startUs`·`bars`로** 새 엔진과 방에 다시 보낸다(`PerformMetronome.restoreAfterRestart`, 기억은 `restartLogic.enterRestart`의 `limited`). 엔진 시계가 이어지므로 남은 박만 울리고(1.4절), 끝 타이머는 원래 끝 시각에 다시 건다. 재시작 중에 이미 끝났으면 다시 보내지 않는다. 끝없는 계획은 지금처럼 새 박 0으로 다시 켠다.
     - 앱의 `METRONOME_START_LEAD_MS`(1000)는 엔진 `DEFAULT_START_LEAD_US`와 같아야 한다(타이머 계산에만 쓴다 — 클릭 시각은 엔진이 정한다).
   - 방장이 사라지면(`native-leave`·퇴장·연주 중단) 끈다. `metronome-host-only`/`metronome-invalid` 에러를 받으면 내 클릭도 끄고 안내한다(방송은 유지).
   - 클릭 볼륨·뮤트는 각자 `engine_set_metronome_gain`이다. 클릭은 방송·녹음(믹스 탭)에 들어가지 않는다.
@@ -944,8 +951,9 @@ interface BackingStats extends BackingPlan { trackId: string; state: 'ready' | '
   - 시작: `engine_record_start({ name: "YYYY-MM-DD HH.MM.SS 방 제목"(지역 시각), localName: "나", trackNames: { oderId: 닉네임 }, includeMix })`. 엔진 peerId가 `oderId`라 그대로 트랙 이름 키가 된다. 엔진이 꺼져 있으면 버튼을 막는다. 녹음 중에 연주자 목록(닉네임)이 바뀌면 `engine_record_set_track_names`로 더한다(녹음 중 들어온 연주자도 닉네임 트랙, PR #49 M1).
   - 상태는 `engine_stats.recording`(시간·용량·트랙 수, `droppedFrames`/`error` 경고). 시작 응답(`RecordStats`)으로 다음 폴링 전에도 녹음 중으로 보이고, 정지한 세션 폴더의 늦은 폴링 응답은 무시한다(PR #49 M2). 정지는 `engine_record_stop` 요약을 보여 준다. 내가 정지하지 않았는데 `recording`이 사라지면(엔진 정지) 엔진이 이미 마무리했다고 알린다.
   - **녹음 전 카운트인**(P2-29, 방장만 — `useEngineRecording`): 녹음 패널의 체크 "녹음 전 카운트인" + "카운트인 마디 수"(기본 1, 1..16) + "녹음 중에도 클릭"(기본 끔). 메트로놈 패널의 "정한 마디만 울리기" 설정과 따로 저장한다(localStorage `band.recordCountIn`). 메트로놈은 하나뿐이라 빠르기·박자는 메트로놈 패널에 적힌 값을 쓴다.
-    - 방장이 녹음 버튼을 누르면: 공유 메트로놈을 켠다(`bars` = 카운트인 마디 수, "녹음 중에도 클릭"이면 `bars` 없이 계속) → 모든 연주자가 같은 시각에 카운트인을 듣는다 → 카운트인 다음 마디 첫 박보다 앞머리 여유(min(200ms, 반 박))만큼 먼저 `engine_record_start`(`countInRecordDelayMs`, JS 타이머). 세는 동안 버튼은 "카운트인 취소"(메트로놈을 끄고 녹음하지 않음).
-    - 녹음 시작은 박에 샘플 단위로 맞추지 않는다(JS 타이머 + 커맨드 왕복, 앞머리 여유로 첫 박 앞에서 시작하게만 한다). 파일 안에서 첫 박의 위치는 약 100~200ms 지점이고 정확한 값은 기록하지 않는다.
+    - 방장이 녹음 버튼을 누르면: 공유 메트로놈을 켠다(`bars` = 카운트인 마디 수, "녹음 중에도 클릭"이면 `bars` 없이 계속) → 모든 연주자가 같은 시각에 카운트인을 듣는다 → 마지막 카운트인 마디 첫 박보다 0.4초 먼저 `engine_record_start({ …, align: { startUs, beat } })`(`countInRecordDelayMs`, JS 타이머 — `startUs`는 방장 엔진이 돌려준 계획의 것, `beat` = `countInAlignBeat`). 세는 동안 버튼은 "카운트인 취소"(메트로놈을 끄고 녹음하지 않음).
+    - 파일 앞머리는 엔진이 샘플 단위로 맞춘다(1.5절 "카운트인 정렬"): 모든 트랙의 샘플 0 = 마지막 카운트인 마디 첫 박, 곡 첫 박 = 한 마디 뒤. 정지 알림에 "첫 박 X.XX초"를 붙인다(`alignedBeat`가 있을 때만). 옛 엔진(`align`을 모름)은 필드를 무시하고 지금처럼 정렬 없이 녹음한다.
+    - 남은 한계: 카운트인 중 방장 엔진이 재시작되면 녹음은 시작하지 않는다(알림). 다시 보낸 계획의 남은 카운트인 박은 울린다.
     - 클릭은 "녹음 중에도 클릭"을 켜도 녹음 파일(개인 트랙·믹스)과 방송에 들어가지 않는다(1.4절 — 연주자 귀에만). 마이크가 스피커 소리를 줍는 것은 별개다(헤드폰 권장).
     - 녹음을 멈추면 이 녹음이 켠 메트로놈("녹음 중에도 클릭")도 끈다. 메트로놈이 켜지지 않으면 녹음을 시작하지 않고 알린다.
     - 방장이 아닌 연주자: 설정이 보이지 않고, 누르면 지금까지처럼 자기 PC에서 바로 녹음한다(메트로놈을 건드리지 않음). 모든 PC 동시 녹음은 범위 밖이다.

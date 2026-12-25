@@ -106,11 +106,33 @@ pub struct ClickShared {
     pub skipped: AtomicU64,
     /// 새 자리에서 1ms 넘게 어긋나게(최대 약 20ms) 울리기로 한 클릭 수(시계 점프·계획 변경·콜백 공백, #176 리뷰 M-3).
     pub shifted: AtomicU64,
+    /// 녹음 정렬(P2-29 후속, 설계 1.5절 "카운트인 정렬"): 녹음 쓰기 스레드가 기다리는 박 [`align_key`]`(계획 세대, 박 번호)`.
+    /// 없으면 `NO_CLICK`. 제어 평면(`MetronomeCtl::arm_record_align`)이 쓰고 워커(`BeatScheduler`)가 읽는다. 콜백은 보지 않는다.
+    pub(crate) align_want: AtomicU64,
+    /// 그 박의 클릭이 시작한 장치 프레임(`out_played_frames` 기준). 아직이면 `NO_CLICK`. 워커가 한 번 쓰고 녹음 쓰기 스레드가 읽는다.
+    pub(crate) align_frame: AtomicU64,
+}
+
+/// `ClickShared::align_want`의 박 번호 비트 수. 계획 세대는 그 위 40비트(엔진 수명 동안 넘치지 않는다).
+pub(crate) const ALIGN_BEAT_BITS: u32 = 24;
+
+/// 녹음 정렬 키: 계획 세대와 박 번호(< 2^24).
+pub(crate) fn align_key(gen: u64, beat: u64) -> u64 {
+    (gen << ALIGN_BEAT_BITS) | (beat & ((1 << ALIGN_BEAT_BITS) - 1))
 }
 
 impl Default for ClickShared {
     fn default() -> Self {
-        Self { next: AtomicU64::new(NO_CLICK), step: AtomicF32::new(1.0), clicks: AtomicU64::new(0), late: AtomicU64::new(0), skipped: AtomicU64::new(0), shifted: AtomicU64::new(0) }
+        Self {
+            next: AtomicU64::new(NO_CLICK),
+            step: AtomicF32::new(1.0),
+            clicks: AtomicU64::new(0),
+            late: AtomicU64::new(0),
+            skipped: AtomicU64::new(0),
+            shifted: AtomicU64::new(0),
+            align_want: AtomicU64::new(NO_CLICK),
+            align_frame: AtomicU64::new(NO_CLICK),
+        }
     }
 }
 

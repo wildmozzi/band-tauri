@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use super::click::{decode, encode, ClickShared, NO_CLICK};
+use super::click::{align_key, decode, encode, ClickShared, ALIGN_BEAT_BITS, NO_CLICK};
 use super::plan::{MetronomePlan, MetronomeStats, OutputLatencySource, MAX_LOOPBACK_OFFSET_MS, MIN_LOOPBACK_OFFSET_MS};
 use band_dsp::stats::{SeqCell, SeqWriter};
 
@@ -271,6 +271,28 @@ impl MetronomeCtl {
         }
     }
 
+    /// 녹음 정렬을 건다(P2-29 후속, 설계 1.5절 "카운트인 정렬"): 지금 계획(`start_us`가 같아야 한다 — 1µs 안)의 박 `beat` 클릭이
+    /// 시작하는 장치 프레임을 워커가 `click.align_frame`에 적게 한다. 반환: 그 박이 귀에 닿을 때까지 남은 시간(µs, 내 시계 — 이미
+    /// 지났으면 0). 지금 계획이 아니거나(꺼짐·다른 계획), 박이 계획 밖(마디 수 제한 너머)이면 None(정렬하지 않음).
+    /// 앞에 건 정렬은 지운다(녹음은 하나뿐이다).
+    pub(crate) fn arm_record_align(&self, start_us: f64, beat: u64, now_us: f64) -> Option<f64> {
+        let sh = &self.click;
+        sh.align_want.store(NO_CLICK, Ordering::Release);
+        sh.align_frame.store(NO_CLICK, Ordering::Release);
+        let (gen, plan) = {
+            let p = self.plan.lock();
+            (p.0, p.1.clone())
+        };
+        let in_plan = plan.beat_limit().is_none_or(|l| beat < l);
+        if !plan.running || !start_us.is_finite() || (plan.start_us - start_us).abs() > 1.0 || beat >= 1 << ALIGN_BEAT_BITS || !in_plan {
+            return None;
+        }
+        sh.align_want.store(align_key(gen, beat), Ordering::Release);
+        // 기준 피어 시계 → 내 시계(모르면 방장으로 본다 — 기다림 상한만 정한다)
+        let offset_us = if plan.ref_peer_id.is_some() { MetroReport::unpack(&self.report.read()).clock_offset_ms.unwrap_or(0.0) * 1000.0 } else { 0.0 };
+        Some((plan.start_us + beat as f64 * plan.period_us() - offset_us - now_us).max(0.0))
+    }
+
     /// (지금 계획 세대, 워커가 마지막 보고에 실은 적용 세대). 진단·테스트: 워커가 새 계획을 적용했는지 본다.
     #[cfg(test)]
     pub(crate) fn plan_gens(&self) -> (u64, u64) {
@@ -382,6 +404,8 @@ pub struct BeatScheduler {
     last_click: Option<(f64, u8)>,
     /// 마디 수 제한(`MetronomePlan::bars`)이 있는 계획에서 울릴 박이 더 없다(P2-29 ①).
     finished: bool,
+    /// 지금 계획에서 마지막으로 콜백이 가져간 박: (박 번호, 시작 장치 프레임). 녹음 정렬(`note_align`)이 쓴다. 세대가 바뀌면 지운다.
+    last_taken: Option<(u64, u64)>,
 }
 
 impl BeatScheduler {
@@ -408,7 +432,27 @@ impl BeatScheduler {
             self.last_beat = Some(k);
         }
         let (frame, level) = decode(raw);
+        if numbered {
+            self.last_taken = Some((k, frame));
+        }
         self.last_click = Some((clock.ear_time_us(frame as f64), level));
+    }
+
+    /// 녹음 정렬(P2-29 후속): 녹음이 기다리는 박(`ClickShared::align_want` — 이 계획 세대의 박 K)의 클릭을 콜백이 가져갔으면 그 시작
+    /// 프레임을 `align_frame`에 한 번 쓴다. 박 K를 뺐으면(늦음·이중 클릭) 그 뒤 처음 울린 박 k에서 (k − K)박만큼 거슬러 잰다.
+    /// 원자 읽기 하나(기다리는 녹음이 없을 때)로 끝난다.
+    fn note_align(&self, plan: &MetronomePlan, clock: &OutClock, sh: &ClickShared) {
+        let want = sh.align_want.load(Ordering::Acquire);
+        if want == NO_CLICK || want >> ALIGN_BEAT_BITS != self.gen || sh.align_frame.load(Ordering::Acquire) != NO_CLICK {
+            return;
+        }
+        let target = want & ((1 << ALIGN_BEAT_BITS) - 1);
+        let Some((k, frame)) = self.last_taken else { return };
+        if k < target || want != align_key(self.gen, target) || clock.rate <= 0.0 {
+            return;
+        }
+        let back = ((k - target) as f64 * plan.period_us() * clock.rate / 1e6).round() as u64;
+        let _ = sh.align_frame.compare_exchange(NO_CLICK, frame.saturating_sub(back), Ordering::AcqRel, Ordering::Relaxed);
     }
 
     /// 다음 클릭이 이 귀 시각(내 시계 µs)보다 앞이면 이중 클릭이다(마지막 클릭 + `MIN_GAP_S`).
@@ -522,10 +566,17 @@ impl BeatScheduler {
 
     /// 반복마다 호출. `offset_us` = 기준 시계 − 내 시계(방장 0, 모르면 None). 반환: 올려 둔 박 번호.
     pub fn tick(&mut self, gen: u64, plan: &MetronomePlan, offset_us: Option<f64>, clock: &OutClock, sh: &ClickShared) -> Option<u64> {
+        let r = self.schedule(gen, plan, offset_us, clock, sh);
+        self.note_align(plan, clock, sh);
+        r
+    }
+
+    fn schedule(&mut self, gen: u64, plan: &MetronomePlan, offset_us: Option<f64>, clock: &OutClock, sh: &ClickShared) -> Option<u64> {
         let regen = gen != self.gen;
         if regen {
             self.gen = gen;
             self.last_beat = None;
+            self.last_taken = None;
             self.finished = false;
         }
         let (true, Some(offset)) = (plan.running, offset_us) else {
@@ -633,6 +684,55 @@ mod tests {
 
     fn plan(bpm: f64, start: f64) -> MetronomePlan {
         MetronomePlan { running: true, bpm, beats_per_bar: 4, start_us: start, bars: None, beat_unit: 4, ref_peer_id: None }
+    }
+
+    /// 녹음 정렬(P2-29 후속): 기다리는 박(세대·박 번호)의 클릭을 콜백이 가져가면 그 시작 프레임이 `align_frame`에 한 번 적힌다.
+    /// 다른 세대(옛 계획)의 박·앞 박으로는 적지 않는다. 박 K를 뺐으면 뒤 박에서 박 수만큼 거슬러 잰다.
+    #[test]
+    fn record_align_notes_the_frame_of_the_wanted_beat() {
+        let run = |want_beat: u64, skip_beat: Option<u64>| {
+            let sh = ClickShared::default();
+            sh.align_want.store(align_key(1, want_beat), Ordering::Release);
+            let mut s = BeatScheduler::new();
+            let mut c = clock(48_000);
+            let p = plan(240.0, c.ear_time_us(c.played as f64) + 100_000.0);
+            let mut frames = Vec::new();
+            for _ in 0..8 {
+                let Some(k) = s.tick(1, &p, Some(0.0), &c, &sh) else { break };
+                // 가져간 것은 다음 반복에서 안다: 박 k를 올린 반복에서는 박 k−1까지 본 것이다
+                let noted = sh.align_frame.load(Ordering::Acquire) != NO_CLICK;
+                let seen = k.checked_sub(1).is_some_and(|prev| prev >= want_beat && skip_beat != Some(prev) || prev > want_beat);
+                assert_eq!(noted, seen, "박 {k}를 올린 반복");
+                let (f, _) = decode(sh.next.load(Ordering::Relaxed));
+                frames.push((k, f));
+                // 콜백이 가져감(뺄 박은 시계를 건너뛰어 놓치게 한다 — 여기서는 가져간 것으로 치지 않고 다음 박으로)
+                sh.next.store(NO_CLICK, Ordering::Release);
+                if skip_beat == Some(k) {
+                    s.pending = None;
+                    s.last_beat = Some(k);
+                }
+                c = clock(f + 1);
+            }
+            let _ = s.tick(1, &p, Some(0.0), &c, &sh);
+            (frames, sh.align_frame.load(Ordering::Acquire))
+        };
+        let (frames, got) = run(3, None);
+        assert_eq!(got, frames.iter().find(|(k, _)| *k == 3).unwrap().1, "박 3의 프레임 그대로");
+        // 박 3을 빼면 박 4에서 한 박(12000프레임 @240BPM·48k)만큼 거슬러 잰다
+        let (frames, got) = run(3, Some(3));
+        let f4 = frames.iter().find(|(k, _)| *k == 4).unwrap().1;
+        assert_eq!(got, f4 - 12_000);
+        // 다른 세대를 기다리면 적지 않는다
+        let sh = ClickShared::default();
+        sh.align_want.store(align_key(7, 0), Ordering::Release);
+        let mut s = BeatScheduler::new();
+        let c = clock(48_000);
+        let p = plan(240.0, c.ear_time_us(c.played as f64) + 100_000.0);
+        let _ = s.tick(1, &p, Some(0.0), &c, &sh);
+        let (f, _) = decode(sh.next.load(Ordering::Relaxed));
+        sh.next.store(NO_CLICK, Ordering::Release);
+        let _ = s.tick(1, &p, Some(0.0), &clock(f + 1), &sh);
+        assert_eq!(sh.align_frame.load(Ordering::Acquire), NO_CLICK);
     }
 
     #[test]

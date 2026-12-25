@@ -87,6 +87,14 @@ fn read_left(path: &Path) -> Vec<f32> {
     s.iter().step_by(2).map(|&v| v as f32 / 8_388_607.0).collect()
 }
 
+/// 32비트 float 스테레오 WAV의 L 채널(비트 단위 비교용).
+fn read_left_f32(path: &Path) -> Vec<f32> {
+    let mut r = hound::WavReader::open(path).unwrap();
+    assert_eq!((r.spec().channels, r.spec().bits_per_sample, r.spec().sample_format), (2, 32, hound::SampleFormat::Float));
+    let s: Vec<f32> = r.samples::<f32>().map(|v| v.unwrap()).collect();
+    s.iter().step_by(2).copied().collect()
+}
+
 /// 24비트 스테레오 WAV의 (L, R) 프레임.
 fn read_stereo(path: &Path) -> Vec<[f32; 2]> {
     let mut r = hound::WavReader::open(path).unwrap();
@@ -880,4 +888,88 @@ fn concealment_marker_positions_match_recorded_concealment() {
         drop(a);
         std::fs::remove_dir_all(&dir).ok();
     }
+}
+
+// ---- 카운트인 정렬(P2-29 후속) ----
+
+/// 카운트인 정렬(설계 1.5절): 방장이 2마디 카운트인(240BPM 4/4, 박 0 = 지금 + 1초)을 걸고 박 4(둘째 마디 첫 박 = 노래 첫 박 한 마디
+/// 앞)에 정렬해 녹음하면, 모든 트랙의 첫 샘플이 그 박의 클릭이 장치 출력에서 시작한 프레임이다(샘플 단위로 정확히).
+/// 증거: 녹음 믹스 트랙(클릭 없는 개인 믹스)을 장치 출력(가짜 장치 싱크 — 클릭 포함)에 겹치면 차이(= 클릭)가 파일 샘플 0에서
+/// 시작하고, 클릭 사이에서는 0이다(f32 WAV라 비트 단위로 같다). 피어 트랙(게인 전)은 믹스 트랙과 지연 0으로 겹친다.
+/// 내 입력·피어·믹스 트랙 길이가 같다. 녹음은 박보다 0.5초 먼저 시작했다(그 앞 청크는 버려진다).
+#[test]
+fn count_in_aligned_recording_starts_on_the_click_in_every_track() {
+    use band_engine::testing::engine::metronome::MetronomeConfig;
+    use band_engine::testing::engine::record::RecordAlign;
+    let _g = RT_LOCK.lock();
+    let bb = FakeBackend::silence(48_000);
+    let sink = bb.sink.clone();
+    let (a, b) = pair(config(128, 2.5), ramp_backend(), bb);
+    std::thread::sleep(Duration::from_millis(500));
+    let (bpm, bpb, bars, beat) = (240.0, 4u32, 2u32, 4u64);
+    let plan = b.set_metronome(MetronomeConfig { running: true, bpm, beats_per_bar: bpb, start_us: None, bars: Some(bars), beat_unit: None, ref_peer_id: None }).unwrap();
+    let period_us = 60e6 / bpm;
+    let beat_us = plan.start_us + beat as f64 * period_us;
+    // 박 4의 0.5초 앞에 녹음 시작(앱은 카운트인 동안 박 앞 0.4초에 시작한다)
+    std::thread::sleep(Duration::from_micros((beat_us - 500_000.0 - b.now_us()).max(0.0) as u64));
+    let dir = tmp("count-in-align");
+    let opts = RecordOptions { include_mix: true, format: RecordFormat::WavF32, align: Some(RecordAlign { start_us: plan.start_us, beat }), ..Default::default() };
+    b.record_start(opts, &dir).unwrap();
+    std::thread::sleep(Duration::from_millis(500 + 1500));
+    let sum = b.recorder().lock().stop().unwrap();
+    assert!(sum.error.is_none(), "{:?}", sum.error);
+    assert_eq!(sum.aligned_beat, Some(beat), "정렬됨");
+    assert_eq!(sum.dropped_frames, 0);
+    let folder = PathBuf::from(&sum.folder);
+    let track = |k: TrackKind| read_left_f32(&folder.join(&sum.tracks.iter().find(|t| t.kind == k).expect("트랙").file));
+    let (me, peer, mix) = (track(TrackKind::Local), track(TrackKind::Peer), track(TrackKind::Mix));
+    assert!(me.len() == peer.len() && peer.len() == mix.len(), "트랙 길이 {} {} {}", me.len(), peer.len(), mix.len());
+    assert!(mix.len() > 48_000, "{}", mix.len());
+    // 장치 출력(왼쪽)에서 믹스 트랙과 비트 단위로 겹치는 자리 = 파일 원점의 장치 프레임. 클릭 사이 구간(박 4 클릭 끝 뒤 ~ 박 5 앞)으로 찾는다
+    let out: Vec<f32> = sink.lock().chunks_exact(2).map(|f| f[0]).collect();
+    let probe = 3_000..9_000; // 박 4 클릭(30ms = 1440프레임) 뒤, 박 5(12000프레임) 앞
+    let origin = (0..out.len() - mix.len())
+        .find(|&j| probe.clone().all(|s| out[j + s] == mix[s]) && mix[probe.clone()].iter().any(|v| *v != 0.0))
+        .expect("믹스 트랙이 장치 출력과 겹치는 자리가 없다");
+    let diff: Vec<f32> = (0..mix.len()).map(|s| out[origin + s] - mix[s]).collect();
+    let onset = diff.iter().position(|d| *d != 0.0).expect("클릭 없음");
+    println!("카운트인 정렬: 파일 원점 = 장치 프레임 {origin}, 첫 클릭(박 {beat}) 파일 샘플 {onset}");
+    assert_eq!(onset, 0, "첫 클릭이 파일 첫 샘플에서 시작해야 한다");
+    // 클릭 사이(박 4 꼬리 뒤 ~ 박 5 앞)는 장치 출력 = 믹스 트랙
+    assert!(diff[2_000..11_000].iter().all(|d| *d == 0.0), "클릭 사이에 차이");
+    // 박 5 클릭은 한 박(12000프레임) 뒤 근처(장치 시계 추정 오차 안)
+    let next = 11_000 + diff[11_000..].iter().position(|d| *d != 0.0).unwrap();
+    assert!((next as i64 - 12_000).abs() <= 48, "박 5 클릭 파일 샘플 {next}");
+    // 피어 트랙(게인 전) ↔ 믹스 트랙: 지연 0에서 가장 잘 겹친다(같은 타임라인)
+    let score = |lag: i64| -> f64 {
+        (20_000..60_000usize.min(mix.len() - 3_000)).map(|s| (peer[(s as i64 + lag) as usize] as f64) * mix[s] as f64).sum()
+    };
+    let best = (-2_000..=2_000).max_by(|x, y| score(*x).total_cmp(&score(*y))).unwrap();
+    assert_eq!(best, 0, "피어 트랙이 믹스 트랙과 {best}프레임 어긋남");
+    assert!(me.iter().all(|v| *v == 0.0), "내 입력은 무음");
+    drop(b);
+    drop(a);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// 정렬할 계획이 아니면(다른 `startUs`) 정렬 없이 녹음한다(`alignedBeat` = null, 전과 같은 동작).
+#[test]
+fn count_in_align_with_stale_plan_records_unaligned() {
+    use band_engine::testing::engine::metronome::MetronomeConfig;
+    use band_engine::testing::engine::record::RecordAlign;
+    let _g = RT_LOCK.lock();
+    let e = Engine::start(config(128, 2.5), Arc::new(FakeBackend::silence(48_000)), Arc::new(MixControls::default()), None).unwrap();
+    let plan = e.set_metronome(MetronomeConfig { running: true, bpm: 240.0, beats_per_bar: 4, start_us: None, bars: Some(1), beat_unit: None, ref_peer_id: None }).unwrap();
+    let dir = tmp("count-in-stale");
+    for (start_us, beat) in [(plan.start_us + 10.0, 0), (plan.start_us, 4)] {
+        let t0 = Instant::now();
+        e.record_start(RecordOptions { align: Some(RecordAlign { start_us, beat }), ..Default::default() }, &dir).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let live = e.stats().recording.expect("녹음 통계");
+        assert!(live.duration_sec > 0.1, "기다리지 않고 바로 쓴다: {live:?}");
+        let sum = e.recorder().lock().stop().unwrap();
+        assert_eq!(sum.aligned_beat, None, "startUs {start_us} 박 {beat}");
+        assert!(t0.elapsed() < Duration::from_secs(2));
+    }
+    std::fs::remove_dir_all(&dir).ok();
 }
