@@ -115,10 +115,11 @@ const LIMIT_BACKING_DRIFT_MS: f64 = 1.0;
 /// 끊겼다. 원인을 쟀다(P1-14d, 리포트의 "음원 스레드 밀림" 표): 계측만 넣은 CI 60분(51733811462)에서 언더런이 난 초(두 엔진, 36·8.6ms)에
 /// 그 스레드는 50ms 넘게 늦게 깨고 도는 도중에도 50ms 넘게 CPU 밖이었는데, 그 초에 디스크에서 읽은 페이지는 0이다(60분 전체 19개,
 /// 모두 첫 3분). 덜어 낸 페이지를 다시 읽는 지연이 아니라 **보통 우선순위라 CPU를 못 받은 것**이다 — 작업 집합을 5초마다 비워
-/// 가벼운 폴트를 분당 27만 번 내도(CI의 10배) 한 번 도는 시간은 6ms를 넘지 않았다. 그래서 스레드를 보통보다 높은 우선순위로 올렸고
-/// (`sys::prio::raise_feeder_thread`) 같은 CI 60분 두 번(51735622070·51744615572 — 그때는 `HIGHEST`)에서 언더런 0·늦게 깸 최대
-/// 19.4~20.6ms·도는 시간 최대 7.4~12.3ms가 됐다. 개발 PC에서 다른 프로세스가 전 코어를 쓰게 해도(`SOAK_CPU_HOG=14`) 0이다(올리기 전:
-/// 늦게 깸 최대 78ms·언더런). 지금 값은 `ABOVE_NORMAL`(#370 리뷰 M1 — 까닭은 `raise_feeder_thread` 주석)이다.
+/// 가벼운 폴트를 분당 27만 번 내도(CI의 10배) 한 번 도는 시간은 6ms를 넘지 않았다. 그래서 스레드를 보통보다 높은 우선순위(`HIGHEST`)로
+/// 올렸고(`sys::prio::tune_feeder_thread`) 같은 CI 60분 두 번(51735622070·51744615572)에서 언더런 0·늦게 깸 최대 19.4~20.6ms·
+/// 도는 시간 최대 7.4~12.3ms가 됐다. 개발 PC에서 다른 프로세스가 전 코어를 쓰게 해도(`SOAK_CPU_HOG=14`) 0이다(올리기 전: 늦게 깸
+/// 최대 78ms·언더런). 한 단계 낮은 `ABOVE_NORMAL`로는 모자랐다(#370 리뷰 M1을 따라 바꿔 돌린 CI 60분 51758125836: 세 순간에
+/// 6엔진 모두 언더런, 늦게 깸 최대 208ms) — 그래서 MMCSS 등록이 실패한 PC에서만 한 단계 내린다(까닭은 `tune_feeder_thread` 주석).
 /// **여유**: 올린 뒤에도 러너에서 늦게 깸 최대가 20ms쯤이다 — 앞서 채운 100ms의 1/5, 기준 0은 여유 약 5배다. 야간이 이 항목으로
 /// 빨개지면 "음원 스레드 밀림" 표의 늦게 깸·CPU 밖 최대가 100ms에 얼마나 가까웠는지부터 본다.
 const LIMIT_BACKING_UNDERRUN_PCT: f64 = 0.0;
@@ -1159,7 +1160,7 @@ fn render_full(md: &mut String, f: &FullReport, elapsed_s: f64) -> serde_json::V
             "leadMaxMs": e.lead_max_ms,
         });
     }
-    let _ = writeln!(md, "\n엔진 스레드 우선순위(p0): {}. 음원 스레드는 그보다 낮고 보통보다 한 단계 높다(`THREAD_PRIORITY_ABOVE_NORMAL`){}.", f.thread_prio, if feeder_prio_off() { " — **이 실행은 끔**" } else { "" });
+    let _ = writeln!(md, "\n엔진 스레드 우선순위(p0): {}. 음원 스레드는 그보다 낮고 보통보다 높다(`THREAD_PRIORITY_HIGHEST` — 워커·수신이 Elevated(MMCSS 등록 실패)인 실행에서는 한 단계 아래 `ABOVE_NORMAL`){}.", f.thread_prio, if feeder_prio_off() { " — **이 실행은 끔**" } else { "" });
     let r = &f.rec;
     let _ = writeln!(md, "\n| 항목 | 값 |\n|---|---|");
     let _ = writeln!(md, "| 방송 탭 프레임(기대 대비) | {} ({:.3}%) |", f.tap_frames, s.tap_pct);

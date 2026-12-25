@@ -1,4 +1,4 @@
-//! `band-backing` 스레드(비RT, 보통보다 한 단계 높은 우선순위 — `sys::prio::raise_feeder_thread`): 디코드 → 켠 스템 × 내 음량 → 합 → 리샘플(48 kHz → 장치 레이트) → 블록을
+//! `band-backing` 스레드(비RT, 보통보다 높은 우선순위 — `sys::prio::tune_feeder_thread`): 디코드 → 켠 스템 × 내 음량 → 합 → 리샘플(48 kHz → 장치 레이트) → 블록을
 //! 음원 링에 앞서 채운다(설계 2.3절). 엔진 하나에 하나, 곡이 없으면 잔다.
 //!
 //! 계획은 공통 시간축 위에 있다(설계 2.4절): 워커가 낸 귀 시각 사상(`MapReport`)과 계획(`Transport`)으로 첫 블록의 자리를
@@ -129,13 +129,15 @@ impl Feeder {
         let handle = std::thread::Builder::new()
             .name("band-backing".into())
             .spawn(move || {
-                if !crate::sys::prio::raise_feeder_thread() && cfg!(windows) {
-                    log::warn!("음원 스레드: 우선순위를 올리지 못했습니다(보통 우선순위로 돕니다)");
-                }
+                let mut prio = crate::sys::prio::FeederPrio::default();
                 // 시계는 여기서만 읽는다(밀림 계측 — `stall`). `Run`은 시계를 모른다
                 let ctl = run.ctl.clone();
                 let timing = &ctl.timing;
                 while !s.load(Ordering::Acquire) {
+                    // 높이가 바뀔 때만 OS를 부른다(처음, 그리고 워커·수신의 MMCSS 등록 실패가 뒤늦게 드러났을 때)
+                    if crate::sys::prio::tune_feeder_thread(&mut prio) == Some(false) {
+                        log::warn!("음원 스레드: 우선순위를 올리지 못했습니다(보통 우선순위로 돕니다)");
+                    }
                     let clock = TickClock::begin();
                     let busy = run.tick();
                     let slept_from = clock.end(busy, timing);

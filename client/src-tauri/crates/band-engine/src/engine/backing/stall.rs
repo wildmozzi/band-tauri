@@ -10,7 +10,7 @@
 //!
 //! 값은 원자값 칸에만 적는다(락·할당 없음). 적는 쪽은 음원 스레드 하나, 읽는 쪽은 통계·진단이다. RT 콜백과 무관하다.
 //! 스레드 사이클·페이지 폴트는 Windows에서만 읽힌다 — 그 밖에서는 늦게 깸·도는 시간만 센다(우선순위도 올리지 않는다:
-//! `sys::prio::raise_feeder_thread`).
+//! `sys::prio::tune_feeder_thread`).
 //! `Run`은 시계를 읽지 않으므로(가상 시간 시뮬레이션이 같은 코드를 돈다) 시각은 스레드 루프(`Feeder::spawn`)가 `TickClock`으로 잰다.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
