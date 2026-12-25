@@ -86,7 +86,7 @@ struct Play {
     end_frame: Option<u64>,
     /// 흐름의 첫 블록 프레임. 블록은 여기서부터 `BLOCK_FRAMES`씩 이어진다(`Run::shadow`의 칸을 정한다).
     first_frame: u64,
-    /// 마지막으로 이어 붙인(`join_epoch`) 프레임. 재생 위치가 여기 닿기 전에는 콜백이 아직 옛 epoch를 내고 있다.
+    /// 마지막으로 이어 붙인(`join_epoch`) 프레임. 재생 위치가 여기를 넘기 전에는 콜백이 아직 옛 epoch를 내고 있다.
     joined_at: u64,
 }
 
@@ -203,6 +203,8 @@ impl Run {
             stem_buf: vec![0.0; MIX_CHUNK * 2],
             out: vec![0.0; BLOCK_FRAMES * 2],
             tail: vec![0.0; BLOCK_FRAMES * 2],
+            // `fill`이 채우는 가장 큰 양(앞서 채울 양 `LEAD_MAX_MS` + 두 블록)을 덮는다 — 모자라도 `join_point`의 `kept`가
+            // 사본에 있는 블록까지만 당긴다
             shadow: vec![0.0; (LEAD_MAX_MS as usize * out_rate as usize / 1000 / BLOCK_FRAMES + 4) * BLOCK_FRAMES * 2],
         })
     }
@@ -377,24 +379,31 @@ impl Run {
         }
         if at < frame {
             // 콜백은 `at` 앞까지 옛 블록을 내고 거기서 이 블록으로 넘어간다. 그 뒤의 옛 블록은 버린다
-            let epoch = self.prod.join_epoch(at);
+            let epoch = self.prod.epoch().wrapping_add(1);
             if let Some(p) = &mut self.play {
                 (p.epoch, p.next_frame, p.joined_at) = (epoch, at, at);
             }
         }
         self.push_out(dur);
+        if at < frame {
+            // 블록을 넣은 **뒤에** epoch를 올린다(`BackingProd::join_epoch` — PR #368 리뷰 L1)
+            let epoch = self.prod.join_epoch(at);
+            debug_assert_eq!(Some(epoch), self.play.as_ref().map(|p| p.epoch));
+        }
         self.ctl.resyncs.fetch_add(1, Ordering::Relaxed);
         true
     }
 
     /// 이어 붙일 때 넘어갈 장치 프레임: 이미 채운 블록(끝 = `next`)의 경계 가운데 재생 위치보다 `JOIN_MARGIN_MS` 이상 앞선 가장
     /// 이른 것. 당길 수 없으면 `next`다 — 채워 둔 것이 짧다, 사본이 없다, 콜백이 이 흐름을 아직 내기 전이거나 바로 앞 이어
-    /// 붙이기에 닿기 전이다(그 사이 epoch를 또 올리면 콜백은 이어 붙이지 못하고 램프로 넘어간다), 링에 새 블록을 넣을 자리가 없다.
+    /// 붙이기의 프레임을 **넘지** 않았다(재생 위치가 그 프레임과 같으면 콜백은 아직 옛 epoch다 — 넘어가는 것은 그 프레임을 첫
+    /// 프레임으로 가진 다음 콜백이다. 그 사이 epoch를 또 올리면 콜백은 이어 붙이지 못하고 램프로 넘어가 두 번째 자리까지 약
+    /// 29 ms 조용했다 — PR #368 리뷰 L2), 링에 새 블록을 넣을 자리가 없다.
     fn join_point(&self, next: u64) -> u64 {
         let Some(p) = &self.play else { return next };
         let played = self.played();
         let earliest = played + self.ms_to_frames(JOIN_MARGIN_MS);
-        if played < p.first_frame || played < p.joined_at || next <= earliest || !self.prod.has_room(BLOCK_FRAMES) {
+        if played < p.first_frame || played <= p.joined_at || next <= earliest || !self.prod.has_room(BLOCK_FRAMES) {
             return next;
         }
         let kept = ((next - p.first_frame) / BLOCK_FRAMES as u64).min((self.shadow.len() / (BLOCK_FRAMES * 2)) as u64);
@@ -797,6 +806,49 @@ mod tests {
             assert!(after < 0.02, "+{second} ms: 새 자리와 {after}");
         }
     }
+
+    /// PR #368 리뷰 L2: 콜백 경계가 바로 앞 이어 붙이기의 프레임과 **같을** 때(재생 위치 = 그 프레임) 콜백은 아직 옛 epoch다 —
+    /// 넘어가는 것은 그 프레임을 첫 프레임으로 가진 다음 콜백이다. 그때 또 움직여도 넘어갈 자리를 당기지 않는다. 고치기 전
+    /// (`played < joined_at`)에는 당겨서 epoch를 두 번 올렸고, 콜백은 램프 길로 가 두 번째 자리까지 약 29 ms 조용했다.
+    #[test]
+    fn a_second_move_exactly_on_the_join_frame_does_not_join_again() {
+        let at = 72_000;
+        let mut rig = Rig::new(4 * 48_000);
+        rig.run_to(at);
+        rig.jump(2.0);
+        rig.run_to(at + BUF);
+        let join = rig.run.play.as_ref().unwrap().joined_at as usize;
+        assert!(join > rig.out.len(), "아직 넘어가기 전");
+        // 콜백 경계를 넘어갈 프레임에 정확히 맞춘다(마지막 콜백은 짧다)
+        while rig.out.len() + BUF <= join {
+            rig.run_to(rig.out.len() + BUF);
+        }
+        let n = join - rig.out.len();
+        if n > 0 {
+            rig.run.tick();
+            let mut buf = vec![0.0f32; n * 2];
+            rig.rt.render(rig.out.len() as u64, &mut buf);
+            rig.out.extend(buf.as_chunks::<2>().0.iter().map(|f| f[0]));
+            rig.counters.out_played_frames.store(rig.out.len() as u64, Ordering::Relaxed);
+        }
+        assert_eq!(rig.out.len(), join);
+        let next = rig.run.play.as_ref().unwrap().next_frame;
+        assert_eq!(rig.run.join_point(next), next, "재생 위치가 넘어갈 프레임과 같다: 당기지 않는다");
+        // 이번 tick이 블록을 만들게 한다(다시 맞추기는 블록을 만들 때 본다): 앞서 채울 양을 한 블록 넘게 늘린다
+        rig.run.lead_ms += 6;
+        rig.jump(10.0);
+        rig.run.tick();
+        assert_eq!(rig.ctl.resyncs.load(Ordering::Relaxed), 2, "넘어갈 프레임에 선 채로 두 번째 다시 맞춤");
+        assert!(rig.run_to(at + 24_000));
+        assert_eq!(rig.ctl.resyncs.load(Ordering::Relaxed), 2);
+        let (step, quiet) = (rig.max_step(at - 9_600, at + 24_000), rig.quietest(at - 9_600, at + 24_000));
+        assert!(step <= step_limit(&[0, 1]), "이웃 샘플 차 {step}");
+        assert!(quiet > 0.05, "가장 조용한 조각 {quiet}");
+        assert_eq!((rig.run.prod.faded_frames(), rig.run.prod.counts()), (0, (0, 0)), "램프 길로 가지 않았다");
+        let after = rig.rms_off(at + 14_400, at + 24_000, 12.0, &[0, 1]);
+        assert!(after < 0.02, "새 자리와 {after}");
+    }
+
     /// 스템을 끄는 램프(240프레임) 도중에 이어 붙여도 딸깍이 없고, 끝난 뒤에는 켜진 스템만 새 자리에서 난다.
     #[test]
     fn a_splice_during_a_stem_toggle_ramp_is_seamless() {

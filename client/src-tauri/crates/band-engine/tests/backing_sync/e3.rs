@@ -330,6 +330,19 @@ fn waver(sc: &mut Scenario, ms: f64, on: f64, period: f64, secs: f64) {
     }
 }
 
+/// 두 방향의 지연이 **반대로** 오르내린다(경로가 통째로 바뀐다 — 20초부터 끝까지): `on`초 동안 가는 쪽이 `out` ms 길고, 나머지
+/// 동안은 오는 쪽이 `back` ms 길다(가는 쪽 +out · 오는 쪽 −back과 같다). 왕복은 `out − back`만 바뀌고 오프셋 표본은
+/// `(out + back) / 2` 움직여, 시계 추정이 시계 뜀과 가를 수 없다(PR #368 리뷰 M1).
+fn waver_opposite(sc: &mut Scenario, out: f64, back: f64, on: f64, period: f64, secs: f64) {
+    sc.detours.push(Detour { from: 0.0, to: 20e6, out_us: 0.0, back_us: back * 1e3, cut: false });
+    let mut from = 20.0;
+    while from < secs {
+        sc.detours.push(Detour { from: from * 1e6, to: (from + on) * 1e6, out_us: out * 1e3, back_us: 0.0, cut: false });
+        sc.detours.push(Detour { from: (from + on) * 1e6, to: (from + period) * 1e6, out_us: 0.0, back_us: back * 1e3, cut: false });
+        from += period;
+    }
+}
+
 /// PR #359 리뷰 M1: 한 방향 지연이 오르내리는 회선(다른 트래픽이 한쪽 큐를 채웠다 비운다). 지연이 줄 때마다 시계 추정이 다시
 /// 시작하면 그때마다 음원을 다시 맞추는데 정렬은 나아지지 않는다(한 방향 변화는 원리상 볼 수 없다).
 #[test]
@@ -344,6 +357,16 @@ fn wavering_delay_scan() {
             step_result(&run(&sc), 20e6, secs * 1e6)
         });
         print_steps(&format!("한 방향 +{ms} ms, {on}초 올랐다 내림({period}초 주기)"), &r);
+    }
+    // PR #368 리뷰 M1: 두 방향이 반대로 바뀐다 — 시계 뜀으로 읽혀 바뀔 때마다 다시 맞추지 않는지
+    for (out, back, on, period) in [(3.0, 3.0, 10.0, 20.0), (3.0, 3.0, 20.0, 40.0), (2.0, 1.0, 10.0, 20.0), (5.0, 1.0, 20.0, 40.0), (1.0, 1.0, 10.0, 20.0)] {
+        let js = jobs(&DRIFTS, 4);
+        let r = par_map(&js, |&(dev, d, s)| {
+            let mut sc = room(dev, d, 450.0 + out * 3.0 + back + on + period / 100.0, secs, s);
+            waver_opposite(&mut sc, out, back, on, period, secs);
+            step_result(&run(&sc), 20e6, secs * 1e6)
+        });
+        print_steps(&format!("가는 쪽 +{out} · 오는 쪽 −{back} ms, {on}초마다 바뀜({period}초 주기)"), &r);
     }
 }
 
@@ -661,6 +684,19 @@ fn a_wavering_one_way_delay_does_not_cause_resyncs() {
         assert!(r[4] == 0.0 && r[5] == 0.0, "+{ms} ms: 다시 맞춤 {}회, 무음 {} ms, {:?}", r[4], r[5], o.stats);
         assert!(r[2] <= limit, "+{ms} ms: 최대 오차 {:.2} ms", r[2]);
     }
+}
+
+/// PR #368 리뷰 M1: 두 방향의 지연이 반대로 오르내리는 회선(가는 쪽 +3 · 오는 쪽 −3 ms가 10초마다)은 시계 뜀과 가를 수 없지만,
+/// 바뀔 때마다 다시 맞추지는 않는다 — 시계 뜀으로 본 다시 시작은 처음 두 번까지다(`JUMP_LIMIT_US`). 고치기 전에는 130초에
+/// 시계 추정이 12회 다시 시작했다. 긴 판은 `wavering_delay_scan`.
+#[test]
+fn a_line_whose_directions_change_oppositely_does_not_keep_resyncing() {
+    let secs = 130.0;
+    let mut sc = room(DEVICES[0], DRIFTS[1], 450.0, secs, 1);
+    waver_opposite(&mut sc, 3.0, 3.0, 10.0, 20.0, secs);
+    let o = run(&sc);
+    let r = step_result(&o, 20e6, secs * 1e6);
+    assert!(r[4] <= 4.0 && r[5] == 0.0, "다시 맞춤 {}회, 무음 {} ms, {:?}", r[4], r[5], o.stats);
 }
 
 /// 엔진 시계가 10 ms 뛰면 시계 추정이 다시 시작하는 대로(약 1초) 다시 맞춰 2 ms 안으로 돌아온다 — 전에는 ±300ppm으로 27~32초를 따라갔다

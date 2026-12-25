@@ -92,6 +92,13 @@ const MOVE_MIN_US: f64 = 1_000.0;
 /// 0.5배로 두면 큐잉 1 ms · +5 ms가 20초마다 오르내리는 회선의 다시 시작이 300씨앗에 301 → 313회였다.
 const JUMP_MOVE_US: f64 = 600.0;
 const JUMP_ROUGH: f64 = 0.75;
+/// 다시 시작이 이 시간 안에 두 번 이어졌으면(어느 규칙으로든) 두 번째부터 이 시간 동안은 후보를 시계 뜀으로 보지 않고(한 방향
+/// 지연의 변화로 보이는 후보처럼 다룬다 — 쉰다), 그런 후보가 이어지는 동안은 계속 그렇게 한다(마지막 것에서 이 시간이 지날
+/// 때까지). 다시 시작한 직후의 뜀 하나(쉬는 동안의 뜀)는 잡고, 되풀이되는 것은 1분에 한 번 아래로 묶는다. 왕복으로 가르는 잣대는 **두
+/// 방향의 지연이 반대로 바뀌는** 회선(가는 쪽 +A, 오는 쪽 −B: 오프셋은 (A+B)/2 움직이는데 왕복은 A−B만 바뀐다 — 나머지
+/// min(A, B))을 시계 뜀과 가를 수 없다. 그런 회선이 오르내리면 바뀔 때마다 다시 시작했다(PR #368 리뷰 M1 — 가는 쪽 +3 · 오는 쪽
+/// −3 ms가 10초마다: 130초에 12회, develop 2회). 진짜 시계 뜀은 되풀이되지 않는다(엔진 시계는 단조 시계다).
+const JUMP_LIMIT_US: f64 = 60_000_000.0;
 /// 움직임이 작아 다시 시작하지 않았으면 이만큼(창 하나)은 고른 회선 규칙을 쓰지 않는다 — 그 표본들이 평소처럼 창에 들어가 추정이
 /// 천천히 옮겨 간다(안 그러면 같은 표본들이 후보를 되풀이해 채우고 추정은 제자리다).
 const CLEAN_SKIP_US: f64 = 16_000_000.0;
@@ -255,6 +262,9 @@ pub struct ClockSync {
     clean_from_us: f64,
     /// 고른 회선 규칙을 아예 쓰지 않는 때(이 시각까지 — `CLEAN_SKIP_US`).
     skip_until_us: f64,
+    /// 마지막 다시 시작의 시각(어느 규칙으로든)과, 후보를 시계 뜀으로 보지 않는 때(이 시각까지 — `JUMP_LIMIT_US`).
+    restart_at_us: Option<f64>,
+    jump_block_until_us: f64,
     /// 표본 간격의 이동 평균(µs, `CLEAN_GAP_US`)과 바로 앞 표본의 시각.
     gap_us: f64,
     last_mid_us: Option<f64>,
@@ -313,6 +323,7 @@ impl ClockSync {
                 (self.run, self.carry) = (None, None);
                 // 끊기기 전 회선의 거칠기·간격으로 방식을 고르지 않는다(리뷰 L5)
                 (self.rough_us, self.rough_n, self.clean_from_us, self.skip_until_us, self.gap_us, self.last_mid_us) = (0.0, 0, 0.0, 0.0, 0.0, None);
+                (self.restart_at_us, self.jump_block_until_us) = (None, 0.0);
             }
         }
         if self.judge(&s) {
@@ -452,7 +463,13 @@ impl ClockSync {
         let (was, level) = r.line.at(r.best.mid_us);
         let moved = (r.best.offset_us - was).abs();
         // 왕복은 그대로인데 오프셋이 움직였다: 시계가 뛰었다. 쉬는 중에도, 1 ms 아래여도 받는다
-        let jumped = clean && moved - 0.5 * (level - r.best.rtt_us).abs() > JUMP_MOVE_US.max(JUMP_ROUGH * self.rough_us);
+        let mut jumped = clean && moved - 0.5 * (level - r.best.rtt_us).abs() > JUMP_MOVE_US.max(JUMP_ROUGH * self.rough_us);
+        // 되풀이되면 시계 뜀이 아니다(`JUMP_LIMIT_US`): 시계 뜀으로 보지 않고 쉰다. 그런 후보가 이어지는 동안은 계속 그렇다
+        if jumped && s.mid_us < self.jump_block_until_us {
+            jumped = false;
+            self.jump_block_until_us = s.mid_us + JUMP_LIMIT_US;
+            self.clean_from_us = self.clean_from_us.max(s.mid_us + CLEAN_BACKOFF_US);
+        }
         // 한 방향 지연의 변화로 설명되는 움직임: 쉬는 동안에는 거친 회선의 잣대로만 받는다(쉬는 동안 그 규칙을 쓰던 때와 같게) —
         // 거르기 문턱을 넘게 움직였고, 그 문턱으로 어긋난 표본이 `JUMP_SAMPLES`개 이어졌을 때다. 모인 수(`CLEAN_SAMPLES`)만으로
         // 받으면 거르기 문턱을 넘는 지연(+10 ms)이 오르내리는 회선에서 다시 시작이 는다(2피어 시뮬레이션, 큐잉 1 ms: 다시 맞춤
@@ -476,6 +493,10 @@ impl ClockSync {
         self.restarts = self.restarts.wrapping_add(1);
         (self.run, self.carry) = (None, r.line.keep);
         // 시계 뜀 뒤에는 쉬지 않는다: 쉬는 까닭(한 방향 지연이 오르내리는 회선)과 상관없는 사건이다
+        if self.restart_at_us.is_some_and(|t| r.best.mid_us - t < JUMP_LIMIT_US) {
+            self.jump_block_until_us = self.jump_block_until_us.max(r.best.mid_us + JUMP_LIMIT_US);
+        }
+        self.restart_at_us = Some(r.best.mid_us);
         if !jumped {
             self.clean_from_us = self.clean_from_us.max(r.best.mid_us + CLEAN_BACKOFF_US);
         }
@@ -539,8 +560,12 @@ impl ClockSync {
                 den += w * dt * dt;
             }
             if den > 0.0 {
-                slope = Some((num / den).clamp(-MAX_DRIFT_PPM * 1e-6, MAX_DRIFT_PPM * 1e-6));
-                level_slope = num_r / den;
+                let raw = num / den;
+                let cut = raw.clamp(-MAX_DRIFT_PPM * 1e-6, MAX_DRIFT_PPM * 1e-6);
+                slope = Some(cut);
+                // 오프셋의 기울기를 잘랐으면 왕복 수준의 기울기도 같은 비율로 줄인다: 둘이 같은 (선형) 맞춤이어야 추정의 치우침이
+                // `(왕복 수준 − 참 최소 왕복) / 2`다(`JUMP_MOVE_US` — PR #368 리뷰 L4)
+                level_slope = num_r / den * if raw == cut { 1.0 } else { cut / raw };
             }
         }
         let k = slope.unwrap_or(0.0);
@@ -731,6 +756,13 @@ mod tests {
 
     /// `arrivals_on`에 시계 뜀을 여러 번(`jumps` = (시각 µs, 뛴 양 µs)들 — 양은 쌓인다).
     fn arrivals_with(seed: u64, queue_mean: f64, every_us: f64, loss: f64, jumps: &[(f64, f64)], secs: f64, extra: impl Fn(f64) -> f64) -> (Vec<(f64, f64, f64)>, impl Fn(f64) -> f64) {
+        arrivals_both(seed, queue_mean, every_us, loss, jumps, secs, extra, |_| 0.0)
+    }
+
+    /// `arrivals_with`에 오는 쪽에만 더해지는 지연 `back(보낸 시각 µs) → µs`(음수도 된다)를 얹는다. 두 방향이 반대로 바뀌는
+    /// 경로 변화(가는 쪽 +A, 오는 쪽 −B)를 만든다 — 왕복은 A−B만 바뀌고 오프셋 표본은 (A+B)/2 움직인다.
+    #[allow(clippy::too_many_arguments)]
+    fn arrivals_both(seed: u64, queue_mean: f64, every_us: f64, loss: f64, jumps: &[(f64, f64)], secs: f64, extra: impl Fn(f64) -> f64, back: impl Fn(f64) -> f64) -> (Vec<(f64, f64, f64)>, impl Fn(f64) -> f64) {
         let jumps = jumps.to_vec();
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ seed.wrapping_mul(0x2545_F491_4F6C_DD1D));
         let ppm = if seed.is_multiple_of(2) { 200.0 } else { -200.0 };
@@ -739,7 +771,7 @@ mod tests {
         let mut t = 1e6;
         while t < secs * 1e6 {
             let d1 = 8000.0 + rng.exp(queue_mean) + extra(t);
-            let d2 = 8000.0 + rng.exp(queue_mean);
+            let d2 = 8000.0 + rng.exp(queue_mean) + back(t);
             if rng.next_f64() >= loss {
                 v.push((t, t + d1 + d2, t + d1 + truth(t + d1)));
             }
@@ -899,6 +931,65 @@ mod tests {
         }
         let r = c.estimate(v.last().unwrap().1).unwrap().rules;
         assert!(r.rough > 350 && r.clean < 20, "{r:?}");
+    }
+
+    /// 두 방향의 지연이 반대로 오르내리는 회선: (가는 쪽 µs, 오는 쪽 µs, 바뀌어 있는 초, 주기 초). 큐잉 평균 0.3 ms, 125 ms 간격.
+    const OPPOSITE: [(f64, f64, f64, f64); 5] = [
+        (3_000.0, -3_000.0, 10.0, 20.0),
+        (3_000.0, -3_000.0, 20.0, 40.0),
+        (2_000.0, -1_000.0, 10.0, 20.0),
+        (5_000.0, -1_000.0, 20.0, 40.0),
+        (1_000.0, -1_000.0, 10.0, 20.0),
+    ];
+
+    /// `OPPOSITE`의 한 판을 130초 돌린다. `worst` = 10초 뒤 최악 오차(µs).
+    fn opposite(seed: u64, out: f64, back: f64, on: f64, period: f64, worst: &mut f64) -> ClockSync {
+        let up = move |t: f64| (t / 1e6) % period < on;
+        let (v, truth) = arrivals_both(seed, 300.0, 125_000.0, 0.0, &[], 130.0, move |t| if up(t) { out } else { 0.0 }, move |t| if up(t) { back } else { 0.0 });
+        let mut c = ClockSync::new();
+        for (t0, t3, r) in v {
+            c.on_sample(t0, t3, r);
+            if t3 >= 10e6 {
+                *worst = worst.max((c.estimate(t3).unwrap().offset_us - truth(t3)).abs());
+            }
+        }
+        c
+    }
+
+    /// PR #368 리뷰 M1: 두 방향의 지연이 **반대로** 바뀌는 회선(경로가 통째로 바뀐다 — 가는 쪽 +A, 오는 쪽 −B)은 왕복이 A−B만
+    /// 바뀌고 오프셋 표본이 (A+B)/2 움직여 시계 뜀과 가를 수 없다. 그것이 오르내리면 바뀔 때마다 시계 뜀으로 보고 다시 시작했다
+    /// (가는 쪽 +3 · 오는 쪽 −3 ms가 10초마다: 130초에 씨앗마다 12회, develop 2회). 다시 시작이 60초 안에 두 번 이어지면 그 뒤의
+    /// 후보는 시계 뜀으로 보지 않고(`JUMP_LIMIT_US`) 그런 후보가 이어지는 동안은 계속 그렇다 — 씨앗마다 많아야 4회다(둘은 처음 두 번,
+    /// 나머지는 쉬는 동안 거르기 문턱 4 ms를 넘게 움직인 것 — 거친 회선의 잣대).
+    #[test]
+    fn a_line_whose_two_directions_change_oppositely_does_not_keep_restarting() {
+        for (out, back, on, period) in OPPOSITE {
+            for seed in 1..=40 {
+                let c = opposite(seed, out, back, on, period, &mut 0.0);
+                assert!(c.restarts <= 4, "가는 쪽 {out:+} · 오는 쪽 {back:+} µs {on}/{period}초 씨앗 {seed}: 다시 시작 {}회", c.restarts);
+            }
+        }
+    }
+
+    /// 시계 뜀이 60초 안에 세 번 이어지면 세 번째(2 ms — 거르기 문턱 아래)는 시계 뜀으로 받지 않는다(`JUMP_LIMIT_US` — 되풀이되는 것은 회선이다). 두 번째까지는
+    /// 약 1초에 잡고, 마지막 뜀에서 60초가 지난 뒤의 뜀은 다시 잡는다.
+    #[test]
+    fn clock_jump_restarts_are_limited_to_two_a_minute() {
+        for seed in 1..=20 {
+            let jumps = [(30e6, 2_000.0), (45e6, 2_000.0), (60e6, 2_000.0), (170e6, 2_000.0)];
+            let (v, _) = arrivals_with(seed, 300.0, 125_000.0, 0.0, &jumps, 180.0, |_| 0.0);
+            let mut c = ClockSync::new();
+            let mut at = [0u32; 4];
+            for (t0, t3, r) in v {
+                c.on_sample(t0, t3, r);
+                for (k, t) in [33e6, 48e6, 63e6, 173e6].into_iter().enumerate() {
+                    if t3 <= t {
+                        at[k] = c.restarts;
+                    }
+                }
+            }
+            assert_eq!(at, [1, 2, 2, 3], "씨앗 {seed}: 뜀 3초 뒤까지의 다시 시작 수");
+        }
     }
 
     /// PR #359 리뷰 M1: 한 방향 지연이 오르내리는 회선(다른 트래픽이 한쪽 큐를 채웠다 비운다)에서 지연이 줄 때마다 다시 시작하지
@@ -1307,6 +1398,16 @@ mod tests {
         }
         wave("톱니 0→4 ms 30초", 300.0, 125_000.0, &|t| ((t / 1e6) % 30.0) / 30.0 * 4_000.0);
         wave("+5 ms 4초 붐빔/6초 풀림, 500 ms 간격", 300.0, 500_000.0, &|t| if (t / 1e6) % 10.0 < 4.0 { 5_000.0 } else { 0.0 });
+        println!("── 두 방향이 반대로 바뀌는 회선(130초, 시계 뜀 없음): 다시 시작 합계 (씨앗 최대) · 10초 뒤 최악 오차 ──");
+        for (out, back, on, period) in OPPOSITE {
+            let (mut total, mut most, mut worst) = (0, 0, 0.0f64);
+            for seed in 1..=seeds {
+                let c = opposite(seed, out, back, on, period, &mut worst);
+                total += c.restarts;
+                most = most.max(c.restarts);
+            }
+            println!("가는 쪽 {out:+} · 오는 쪽 {back:+} µs {on}/{period}초 | {total} ({most}) · {:.2} ms", worst / 1e3);
+        }
         println!("── 뜀 없는 회선의 거짓 다시 시작(120초) ──");
         let (mut total, mut cases) = (0, 0);
         for queue in [100.0, 300.0, 600.0, 1_000.0, 1_500.0, 2_000.0, 3_000.0, 4_000.0, 8_000.0, 30_000.0] {
