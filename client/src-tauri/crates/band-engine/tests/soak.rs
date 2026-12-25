@@ -406,10 +406,30 @@ struct RecCheck {
     problems: Vec<String>,
 }
 
+/// 분마다의 언더런(6엔진 합, 프레임)과 그 분의 RSS 최소·최대.
+#[derive(Default, Clone)]
+struct FullMinute {
+    underrun: u64,
+    rss_min: Option<u64>,
+    rss_max: Option<u64>,
+}
+
+/// 언더런이 늘어난 1초 표본 하나.
+#[derive(Clone)]
+struct UnderrunEvent {
+    sec: u32,
+    engine: usize,
+    frames: u64,
+    /// 그때의 곡 위치(초, 음수 = 시작 전).
+    song_pos_s: f32,
+}
+
 struct FullReport {
     song_secs: u64,
     songs: u32,
     engines: Vec<Follow>,
+    minutes: Vec<FullMinute>,
+    underrun_events: Vec<UnderrunEvent>,
     tap_frames: u64,
     tap_nonzero: bool,
     rec: RecCheck,
@@ -430,6 +450,9 @@ struct FullRun {
     rec_dir: PathBuf,
     rec_started: Instant,
     dither: u64,
+    sec: u32,
+    minutes: Vec<FullMinute>,
+    underrun_events: Vec<UnderrunEvent>,
 }
 
 impl FullRun {
@@ -498,6 +521,9 @@ impl FullRun {
             rec_dir: rec_dir(),
             rec_started: Instant::now(),
             dither: 0x9e37_79b9_7f4a_7c15,
+            sec: 0,
+            minutes: Vec::new(),
+            underrun_events: Vec::new(),
         }
     }
 
@@ -563,8 +589,18 @@ impl FullRun {
             f.not_sounding_secs += u32::from(silent[i]);
             let base = self.base[i];
             if let Some(b) = &s.backing {
+                let before = f.underrun;
                 (f.resyncs, f.underrun, f.late, f.speed_limited) =
                     (b.resyncs.saturating_sub(base[0]), b.underrun_frames.saturating_sub(base[1]), b.late_frames.saturating_sub(base[2]), b.speed_limited.saturating_sub(base[3]));
+                let grew = f.underrun.saturating_sub(before);
+                if grew > 0 {
+                    while self.minutes.len() <= minute {
+                        self.minutes.push(FullMinute::default());
+                    }
+                    self.minutes[minute].underrun += grew;
+                    let song_pos_s = ((engines[i].now_us() + self.off_us[i] - self.song_start_us) / 1e6) as f32;
+                    self.underrun_events.push(UnderrunEvent { sec: self.sec, engine: i, frames: grew, song_pos_s });
+                }
             }
             if let Some(v) = s.cpu.backing_pct {
                 f.backing_cpu.push(v);
@@ -584,6 +620,15 @@ impl FullRun {
                 }
             }
         }
+        while self.minutes.len() <= minute {
+            self.minutes.push(FullMinute::default());
+        }
+        if let Some(r) = rss_bytes() {
+            let m = &mut self.minutes[minute];
+            m.rss_min = Some(m.rss_min.map_or(r, |x| x.min(r)));
+            m.rss_max = Some(m.rss_max.map_or(r, |x| x.max(r)));
+        }
+        self.sec += 1;
         // 곡이 끝나면 방장이 다시 건다(모든 엔진이 끝까지 낸 뒤).
         if engines.iter().all(|e| e.backing().stats().is_some_and(|b| b.state == BackingState::Ended)) {
             self.song_start_us = start_song(engines);
@@ -618,7 +663,7 @@ impl FullRun {
         } else {
             std::fs::remove_dir_all(&self.rec_dir).ok();
         }
-        FullReport { song_secs: self.song_frames / 48_000, songs: self.songs, engines: self.engines, tap_frames, tap_nonzero: self.tap_nonzero.load(Ordering::Relaxed), rec }
+        FullReport { song_secs: self.song_frames / 48_000, songs: self.songs, engines: self.engines, minutes: self.minutes, underrun_events: self.underrun_events, tap_frames, tap_nonzero: self.tap_nonzero.load(Ordering::Relaxed), rec }
     }
 }
 
@@ -869,7 +914,20 @@ fn render_full(md: &mut String, f: &FullReport, elapsed_s: f64) -> serde_json::V
         let cols: Vec<String> = means.iter().map(|m| cell(m.get(k).copied().flatten())).collect();
         let _ = writeln!(md, "| {k} | {} | {} |", cols.join(" | "), sp.map(|x| format!("{x:.3}")).unwrap_or_else(|| "—".into()));
     }
+    let _ = writeln!(md, "\n### 음원 언더런·RSS 분 단위\n\n| 분 | 언더런 프레임(6엔진 합) | RSS 최소~최대 MB |\n|---|---|---|");
+    for (k, m) in f.minutes.iter().enumerate() {
+        let _ = writeln!(md, "| {k} | {} | {}~{} |", m.underrun, mb(m.rss_min), mb(m.rss_max));
+    }
+    if !f.underrun_events.is_empty() {
+        const SHOWN: usize = 120;
+        let _ = writeln!(md, "\n### 음원 언더런이 난 초({}개 중 처음 {}개)\n\n| 측정 초 | 엔진 | 프레임(ms) | 곡 위치 s |\n|---|---|---|---|", f.underrun_events.len(), f.underrun_events.len().min(SHOWN));
+        for ev in f.underrun_events.iter().take(SHOWN) {
+            let _ = writeln!(md, "| {} | p{} | {} ({:.1}) | {:.1} |", ev.sec, ev.engine, ev.frames, ev.frames as f64 / 48.0, ev.song_pos_s);
+        }
+    }
     json!({
+        "minutes": f.minutes.iter().map(|m| json!({ "underrunFrames": m.underrun, "rssMinBytes": m.rss_min, "rssMaxBytes": m.rss_max })).collect::<Vec<_>>(),
+        "underrunEvents": f.underrun_events.iter().map(|ev| json!({ "sec": ev.sec, "engine": ev.engine, "frames": ev.frames, "songPosS": ev.song_pos_s })).collect::<Vec<_>>(),
         "songSecs": f.song_secs,
         "songs": f.songs,
         "backingSpreadMs": { "max": s.spread_max, "perMinute": s.spread },
