@@ -150,6 +150,47 @@
   content: '';
 }
 
+/*
+ * 낮은 창(높이 520px 이하 — 가장 작은 창 800×450): 정한 마디 수·녹음 전 카운트인 줄을 켜도 왼쪽 칸이 스크롤 없이 녹음 단추까지
+ * 들어가게 좁힌다(P2-29 후속). 큰 숫자·박 칸·간격·단추 높이를 줄이고, 내 클릭 줄은 글자("클릭 (나만)")를 화면에서만 감춰 단추와
+ * 음량 막대를 한 줄에 놓는다 — 글자는 화면 낭독기에 남고, 단추 이름("클릭 소리 (나만)")·막대 이름("클릭 크기")이 같은 뜻을 준다.
+ */
+@media (max-height: 520px) {
+  .metronome {
+    gap: 4px;
+  }
+
+  .bpm {
+    font-size: 26px;
+  }
+
+  .beat {
+    height: 8px;
+  }
+
+  .settings {
+    row-gap: 4px;
+  }
+
+  .metronome .mainButton {
+    min-height: 28px;
+  }
+
+  .click {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .clickRowLabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 @media (forced-colors: active) {
   .beat {
     box-sizing: border-box;

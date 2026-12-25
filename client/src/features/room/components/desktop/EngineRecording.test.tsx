@@ -221,11 +221,11 @@ describe('EngineRecording 녹음 전 카운트인 (P2-29)', () => {
     metro.setHostMetronomePlan.mockImplementation(async (running: boolean, bpm: number, beatsPerBar: number, bars?: number | null) => {
       if (!running) {
         metro.metronome = null
-        return { planId: null, sinceIssuedMs: 0 }
+        return { planId: null, sinceIssuedMs: 0, startUs: null }
       }
       const planId = ++seq
       metro.metronome = { running, bpm, beatsPerBar, leaderId: null, planId, ...(bars ? { bars } : {}) }
-      return { planId, sinceIssuedMs: 0 }
+      return { planId, sinceIssuedMs: 0, startUs: 5_000_000 + planId }
     })
     api.engineRecordFolder.mockResolvedValue('C:\\Music\\Band Recordings')
     api.engineRecordStart.mockResolvedValue(live)
@@ -278,7 +278,7 @@ describe('EngineRecording 녹음 전 카운트인 (P2-29)', () => {
     expect((screen.getByRole('spinbutton', { name: '카운트인 마디 수' }) as HTMLInputElement).value).toBe('2')
   })
 
-  it('방장: 카운트인 마디만 울리는 계획을 켜고(메트로놈 칸의 빠르기·박자) 끝나기 직전에 녹음을 시작한다', async () => {
+  it('방장: 카운트인 마디만 울리는 계획을 켜고(메트로놈 칸의 빠르기·박자) 마지막 마디 첫 박에 맞춰 녹음한다(P2-29 후속 정렬)', async () => {
     vi.useFakeTimers()
     localStorage.setItem('band.recordCountIn.guest', JSON.stringify({ enabled: true, bars: 2, clickDuring: false }))
     metro.metronomeDraft = { bpm: 120, beats: 3 }
@@ -292,11 +292,13 @@ describe('EngineRecording 녹음 전 카운트인 (P2-29)', () => {
     expect(screen.getByRole('status').textContent).toContain('카운트인 2마디 · 120 BPM 3/4')
     expect(screen.getByRole('button', { name: '카운트인 취소' })).toBeTruthy()
     expect(box('녹음 전 카운트인').disabled).toBe(true)
-    // 시작 여유 1000 + 6박 × 500ms − 앞머리 200ms = 3800ms
-    await vi.advanceTimersByTimeAsync(3790)
+    // 정렬 박 = 둘째 마디 첫 박(박 3): 시작 여유 1000 + 3박 × 500ms − 녹음 명령 여유 400ms = 2100ms
+    await vi.advanceTimersByTimeAsync(2090)
     expect(api.engineRecordStart).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(20)
     expect(api.engineRecordStart).toHaveBeenCalledTimes(1)
+    // 엔진이 그 계획(startUs)의 박 3 클릭에 모든 트랙을 맞춘다
+    expect(api.engineRecordStart.mock.calls[0][0]).toMatchObject({ align: { startUs: 5_000_001, beat: 3 } })
     expect(screen.getByRole('button', { name: '녹음 정지' })).toBeTruthy()
     // 정한 마디만 울린 계획은 스스로 끝났다(방 상태 null): 녹음을 멈춰도 메트로놈을 다시 건드리지 않는다
     metro.metronomeFinishedPlanId = 1
@@ -315,28 +317,30 @@ describe('EngineRecording 녹음 전 카운트인 (P2-29)', () => {
     metro.setHostMetronomePlan.mockImplementationOnce(async (...a: Parameters<typeof impl>) => ({ ...(await impl(...a)), sinceIssuedMs: 50 }))
     render(<EngineRecording peers={[]} roomTitle="방" isHost />)
     fireEvent.click(screen.getByRole('button', { name: '멀티트랙 녹음' }))
-    // 1000 + 4박 × 500 − 200 − 50 = 2750ms
-    await vi.advanceTimersByTimeAsync(2745)
+    // 정렬 박 0(1마디 카운트인의 첫 박): 1000 + 0 − 400 − 50 = 550ms
+    await vi.advanceTimersByTimeAsync(545)
     expect(api.engineRecordStart).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(10)
     expect(api.engineRecordStart).toHaveBeenCalledTimes(1)
   })
 
-  it('방장: 150BPM 아래에서 카운트인 계획이 정상으로 끝나 정지가 먼저 와도 녹음을 시작한다(PR #294 M-2)', async () => {
+  it('방장: 카운트인 계획이 정상으로 끝났다는 알림이 녹음 시작보다 먼저 와도 녹음한다(PR #294 M-2)', async () => {
+    // 정렬(P2-29 후속) 뒤로는 녹음이 마지막 마디 첫 박 앞에 시작해 계획 끝(마지막 박 + 반 박)보다 늘 먼저다. 그래도 끝 알림이
+    // 먼저 오면(타이머 지연) 정상으로 본다
     vi.useFakeTimers()
-    localStorage.setItem('band.recordCountIn.guest', JSON.stringify({ enabled: true, bars: 1, clickDuring: false }))
+    localStorage.setItem('band.recordCountIn.guest', JSON.stringify({ enabled: true, bars: 2, clickDuring: false }))
     metro.metronomeDraft = { bpm: 60, beats: 4 }
     const view = render(<EngineRecording peers={[]} roomTitle="방" isHost />)
     fireEvent.click(screen.getByRole('button', { name: '멀티트랙 녹음' }))
     await vi.advanceTimersByTimeAsync(0)
     view.rerender(<EngineRecording peers={[]} roomTitle="방" isHost />)
-    // 세션의 정지 타이머: 1000 + 3.5박 × 1000 = 4500ms — 녹음 시작(1000 + 4000 − 200 = 4800ms)보다 먼저
+    // 녹음 시작 = 1000 + 4박 × 1000 − 400 = 4600ms. 그 앞에 끝 알림이 왔다고 친다
     await vi.advanceTimersByTimeAsync(4500)
     metro.metronomeFinishedPlanId = 1
     metro.metronome = null
     view.rerender(<EngineRecording peers={[]} roomTitle="방" isHost />)
     expect(screen.getByRole('button', { name: '카운트인 취소' })).toBeTruthy()
-    await vi.advanceTimersByTimeAsync(310)
+    await vi.advanceTimersByTimeAsync(110)
     expect(api.engineRecordStart).toHaveBeenCalledTimes(1)
     expect(screen.queryByText(/중간에 멈춰/)).toBeNull()
   })
@@ -424,8 +428,8 @@ describe('EngineRecording 녹음 전 카운트인 (P2-29)', () => {
     // 기본 120BPM 4/4, 마디 수 제한 없음(계속 울림)
     expect(metro.setHostMetronomePlan).toHaveBeenLastCalledWith(true, 120, 4, null, 4)
     view.rerender(<EngineRecording peers={[]} roomTitle="방" isHost />)
-    // 1000 + 4박 × 500 − 200 = 2800ms
-    await vi.advanceTimersByTimeAsync(2810)
+    // 정렬 박 0: 1000 − 400 = 600ms
+    await vi.advanceTimersByTimeAsync(610)
     expect(api.engineRecordStart).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: '녹음 정지' }))
     await vi.advanceTimersByTimeAsync(0)
