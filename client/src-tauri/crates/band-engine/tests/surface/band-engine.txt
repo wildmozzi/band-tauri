@@ -341,6 +341,7 @@ engine/mod.rs	struct	Engine
 engine/record/marks.rs	struct	MarkSink
 engine/record/mod.rs	mod	sidecar
 engine/record/mod.rs	use	MarkSink
+engine/record/mod.rs	use	RecordAlign
 engine/record/mod.rs	use	RecordOptions
 engine/record/mod.rs	use	Recorder
 engine/record/mod.rs	use	TrackKind
@@ -349,6 +350,9 @@ engine/record/rt_ring.rs	fn	record_port
 engine/record/rt_ring.rs	struct	RecordPortCtl
 engine/record/rt_ring.rs	struct	RecordPortRt
 engine/record/sidecar.rs	enum	TrackKind
+engine/record/sidecar.rs	field	align
+engine/record/sidecar.rs	field	aligned_beat
+engine/record/sidecar.rs	field	beat
 engine/record/sidecar.rs	field	bytes
 engine/record/sidecar.rs	field	dropped_frames
 engine/record/sidecar.rs	field	duration_sec
@@ -363,8 +367,10 @@ engine/record/sidecar.rs	field	markers_file
 engine/record/sidecar.rs	field	name
 engine/record/sidecar.rs	field	peer_id
 engine/record/sidecar.rs	field	sample_rate
+engine/record/sidecar.rs	field	start_us
 engine/record/sidecar.rs	field	track_names
 engine/record/sidecar.rs	field	tracks
+engine/record/sidecar.rs	struct	RecordAlign
 engine/record/sidecar.rs	struct	RecordOptions
 engine/record/sidecar.rs	struct	RecordStats
 engine/record/sidecar.rs	struct	RecordSummary

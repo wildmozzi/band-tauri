@@ -154,3 +154,12 @@
     width: 200px;
   }
 }
+
+/* 낮은 창(높이 520px 이하, 가장 작은 창 800×450): 왼쪽 칸 위아래 여백과 칸 사이를 줄인다(메트로놈·녹음 칸도 같은 기준으로 좁힌다, P2-29 후속) */
+@media (max-height: 520px) {
+  .side {
+    gap: 8px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+}

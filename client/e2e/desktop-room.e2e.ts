@@ -74,7 +74,7 @@ test.describe('모양 (미리보기)', () => {
     ...(['dark', 'light'] as const).flatMap((theme) => [
       { name: `desktop-room-click-popup-none-${theme}-800x450`, query: `view=performer&theme=${theme}&latency=none`, width: 800, height: 450, popup: true },
       { name: `desktop-room-click-popup-driver-${theme}-1280x800`, query: `view=performer&theme=${theme}`, width: 1280, height: 800, popup: true },
-      // 방장이 아닌 연주자: ⚙ 단추가 칸 위쪽이라 아래로 연다
+      // 방장이 아닌 연주자: ⚙ 단추가 칸 위쪽이라 아래로 연다(낮은 창에서는 방장도 — P2-29 후속)
       { name: `desktop-room-click-popup-member-none-${theme}-800x450`, query: `view=member&theme=${theme}&latency=none`, width: 800, height: 450, popup: true },
     ]),
   ]
@@ -116,6 +116,32 @@ test.describe('배치 (미리보기)', () => {
         }
       })
     }
+  })
+
+  test('새 줄(정한 마디 수·녹음 전 카운트인)을 켜도 800×450에서 왼쪽 칸이 창 안에 들어간다 — 페이지·칸 스크롤 없이 녹음 단추까지 (P2-29 후속)', async ({ page, mock }) => {
+    await mock.loginAs(BOB)
+    await page.setViewportSize({ width: 800, height: 450 })
+    await openPreview(page, 'view=performer&theme=dark')
+    const side = page.getByRole('complementary', { name: '메트로놈과 녹음' })
+    const metronome = page.getByRole('region', { name: '공유 메트로놈' })
+    await metronome.getByText('정한 마디만 울리기').click()
+    const countIn = page.getByRole('group', { name: '녹음 전 카운트인' })
+    await countIn.getByText('녹음 전 카운트인').click()
+    expect(await pageOverflow(page)).toEqual({ x: 0, y: 0 })
+    // 왼쪽 칸 자체도 스크롤하지 않는다(낮은 창에서 간격·큰 숫자·단추 높이를 줄이고, 내 클릭 줄을 한 줄로)
+    expect(await side.evaluate((e) => e.scrollHeight - e.clientHeight)).toBe(0)
+    for (const target of [
+      metronome.getByRole('spinbutton', { name: '울릴 마디 수' }),
+      metronome.getByRole('slider', { name: '클릭 크기' }),
+      countIn.getByRole('spinbutton', { name: '카운트인 마디 수' }),
+      countIn.getByRole('checkbox', { name: '녹음 중에도 클릭' }),
+      page.getByRole('button', { name: '멀티트랙 녹음' }),
+      page.getByRole('button', { name: '자세히' }),
+    ]) {
+      await expect(target).toBeInViewport({ ratio: 1 })
+    }
+    await page.mouse.move(0, 0)
+    await expect(page).toHaveScreenshot('desktop-room-new-rows-dark-800x450.png', SHOT)
   })
 
   test('업데이트 알림이 떠 있으면 그 높이만큼 아래를 비운다 — 상태 줄과 믹서가 알림에 가리지 않고 페이지도 스크롤되지 않는다 (#270 리뷰 L-6)', async ({ page, mock }) => {
@@ -215,7 +241,8 @@ test.describe('배치 (미리보기)', () => {
       expect(box.x + box.width).toBeLessThanOrEqual(side.x + side.width)
       expect(box.y).toBeGreaterThanOrEqual(side.y)
       expect(box.y + box.height).toBeLessThanOrEqual(side.y + side.height)
-      await expect(popup).toHaveAttribute('data-side', view === 'performer' ? 'top' : 'bottom')
+      // 낮은 창에서는 왼쪽 칸을 좁혀(P2-29 후속) ⚙ 단추가 칸 위쪽에 오므로 방장도 아래로 연다(넉넉한 쪽을 고른다)
+      await expect(popup).toHaveAttribute('data-side', 'bottom')
       // 팝업에서 고를 소리 칸이 보인다
       await expect(popup.getByRole('combobox', { name: '클릭 소리' })).toBeInViewport({ ratio: 1 })
       expect(await pageOverflow(page)).toEqual({ x: 0, y: 0 })
@@ -401,7 +428,7 @@ test.describe('동작 (가짜 Tauri)', () => {
       ...ENGINE,
       engine_record_folder: 'C:\\Music\\Band Recordings',
       engine_record_start: recording,
-      // 300BPM 4/4: 카운트인 1마디 뒤 녹음 시작까지 1.7초(시작 여유 1초 + 4박 × 0.2초 − 앞머리 0.1초)
+      // 300BPM 4/4 1마디: 정렬 박 0(카운트인 첫 박 — 시작 여유 1초 뒤)보다 0.4초 앞, 계획을 넣고 0.6초 뒤에 녹음 시작(P2-29 후속)
       engine_set_metronome: { running: true, bpm: 300, beatsPerBar: 4, startUs: 5_000_000, refPeerId: null, bars: 1 },
     })
     mock.signaling.setRoom(ROCK_ROOM.id, { participants: [remote] })
@@ -425,11 +452,12 @@ test.describe('동작 (가짜 Tauri)', () => {
     await page.waitForTimeout(2200)
     expect(await tauriCallArgs(page, 'engine_record_start')).toHaveLength(0)
 
-    // 다시: 메트로놈 칸의 빠르기·박자로 1마디만 울리는 계획 → 끝나기 직전에 녹음 시작
+    // 다시: 메트로놈 칸의 빠르기·박자로 1마디만 울리는 계획 → 정렬 박 앞에서 녹음 시작, 엔진에 그 계획의 박을 알려 파일 첫 샘플을 맞춘다
     await page.getByRole('button', { name: '멀티트랙 녹음' }).click()
     await expect(page.getByRole('status').filter({ hasText: '카운트인 1마디' })).toBeVisible()
     expect(await tauriCallArgs(page, 'engine_record_start')).toHaveLength(0)
     await expect.poll(() => tauriCallArgs(page, 'engine_record_start').then((calls) => calls.length)).toBe(1)
+    expect(((await tauriCallArgs(page, 'engine_record_start'))[0] as { options: Record<string, unknown> }).options).toMatchObject({ align: { startUs: 5_000_000, beat: 0 } })
     await setTauriResponse(page, 'engine_stats', { ...stats, recording })
     await expect(page.getByRole('button', { name: '녹음 정지' })).toBeVisible()
     const configs = (await tauriCallArgs(page, 'engine_set_metronome')) as { metronome: Record<string, unknown> }[]

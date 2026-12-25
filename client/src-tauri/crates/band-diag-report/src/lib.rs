@@ -17,9 +17,13 @@
 //! 분모는 재생 프레임 `produced`, 1-4는 피어가 기록된 시간, 3-3은 충족을 내지 않음, 3-2 문턱은 양쪽 zip 중복을 뺀 하한).
 //! 판정 함수마다 "충족으로 잘못 떨어지는 입력"을 시험(`tests.rs` 아래쪽)으로 막아 둔다.
 //!
+//! 음원 정렬은 zip 하나로는 기준 연주자 쪽을 모른다 — 한 합주의 zip을 함께 주는 `--pair`([`run_paired`], `pair.rs`)가 따르는 쪽마다
+//! 기준 연주자의 zip과 짝지어 합친 판정을 낸다.
+//!
 //! 도구 전용 크레이트다(#309 M4 — 엔진 크레이트 `band-engine`에서 옮겼다, `publish = false`). 엔진·앱은 이 크레이트에 의존하지
 //! 않는다 — 판정 기준을 고쳐도 엔진 크레이트는 바뀌지 않는다. 엔진에는 시험(`tests.rs`, 개발 의존)으로만 기댄다. RT 경로와 무관하다.
 
+mod pair;
 mod render;
 pub mod shape;
 
@@ -31,7 +35,7 @@ use band_dsp::jitter::LossShapeStats;
 use serde::Serialize;
 use serde_json::Value;
 
-pub(crate) use render::markdown;
+pub(crate) use render::{markdown, paired_markdown};
 
 /// GOAL.md 기준값(한 곳에 모은다). 바뀌면 GOAL.md와 같이 고친다.
 pub(crate) mod goal {
@@ -2105,6 +2109,18 @@ pub fn run(paths: &[String], json: bool) -> Result<String, String> {
         serde_json::to_string_pretty(&r).map(|s| s + "\n").map_err(|e| format!("JSON 출력 실패: {e}"))
     } else {
         Ok(markdown(&r))
+    }
+}
+
+/// 예제 `diag_report --pair`의 본체: 같은 합주의 zip들(기준 연주자 + 따르는 쪽) → 합친 음원 판정과 보통 보고서([`pair`]).
+/// 다른 합주의 zip이 섞였거나, 같은 사람의 zip이 둘이거나, 음원 기록이 없는 zip이 있으면 오류 문장.
+pub fn run_paired(paths: &[String], json: bool) -> Result<String, String> {
+    let diags = paths.iter().map(|p| read_zip(p)).collect::<Result<Vec<_>, _>>()?;
+    let r = pair::paired_report(&diags)?;
+    if json {
+        serde_json::to_string_pretty(&r).map(|s| s + "\n").map_err(|e| format!("JSON 출력 실패: {e}"))
+    } else {
+        Ok(paired_markdown(&r))
     }
 }
 

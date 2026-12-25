@@ -186,6 +186,8 @@ pub(super) fn open_audio(backend: Arc<dyn AudioBackend>, cfg: &EngineConfig, por
 }
 
 /// ③ 네트워크 시작(소켓·STUN·net 스레드). `cancel`은 STUN 도중 포기에 쓴다(옵션에 이미 있으면 그것을 둔다).
+/// `epoch`는 엔진 시계 원점(`Engine::start_cancellable`의 `clock_epoch`).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn start_network(
     peer_id: String,
     mut opts: NetOptions,
@@ -194,6 +196,7 @@ pub(super) fn start_network(
     thread_policy: &PolicyRequest,
     counters: &Arc<AudioCounters>,
     info: &StreamInfo,
+    epoch: Option<std::time::Instant>,
 ) -> Result<Net, String> {
     if let Some(p) = cfg.udp_port {
         opts.port = p;
@@ -201,7 +204,7 @@ pub(super) fn start_network(
     if opts.cancel.is_none() {
         opts.cancel = cancel.cloned();
     }
-    let net = Net::start_with_policy(peer_id, &opts, thread_policy)?;
+    let net = Net::start_with_policy(peer_id, &opts, thread_policy, epoch)?;
     // 내 입력 장치 버퍼를 Ping에 싣는다(P2-8b): 상대의 입→귀 추정용. 실측 콜백 크기(아직 없으면 요청값) —
     // `EngineStats.estLatencyMs`의 입력 몫과 같은 값이다. 제어 스레드가 원자값만 읽는다.
     let (c, rate, req) = (counters.clone(), info.in_rate.max(1), info.buffer_frames);

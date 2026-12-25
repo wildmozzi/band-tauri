@@ -85,22 +85,26 @@ export function EngineRecording({ peers, roomTitle, isHost = false, userId = nul
         </p>
       )}
 
-      <UiButton
-        icon={r.recording || r.countingIn ? <Icon name="stop" /> : <Icon name="record" className={styles.recordIcon} />}
-        disabled={!r.canToggle}
-        title={
-          r.recording
-            ? '녹음 정지(파일 저장)'
-            : r.countingIn
-              ? '카운트인을 멈추고 녹음하지 않습니다'
-              : r.engineOff
-                ? '엔진이 켜진 뒤에 녹음할 수 있습니다'
-                : '트랙별 녹음 시작'
-        }
-        onClick={r.toggle}
-      >
-        {r.recording ? '녹음 정지' : r.countingIn ? '카운트인 취소' : '멀티트랙 녹음'}
-      </UiButton>
+      {/* 칸이 스크롤돼도 아래에 붙어 보이는 녹음 단추(P2-29 후속) */}
+      <div className={styles.recordBar}>
+        <UiButton
+          className={styles.recordButton}
+          icon={r.recording || r.countingIn ? <Icon name="stop" /> : <Icon name="record" className={styles.recordIcon} />}
+          disabled={!r.canToggle}
+          title={
+            r.recording
+              ? '녹음 정지(파일 저장)'
+              : r.countingIn
+                ? '카운트인을 멈추고 녹음하지 않습니다'
+                : r.engineOff
+                  ? '엔진이 켜진 뒤에 녹음할 수 있습니다'
+                  : '트랙별 녹음 시작'
+          }
+          onClick={r.toggle}
+        >
+          {r.recording ? '녹음 정지' : r.countingIn ? '카운트인 취소' : '멀티트랙 녹음'}
+        </UiButton>
+      </div>
     </section>
   )
 }

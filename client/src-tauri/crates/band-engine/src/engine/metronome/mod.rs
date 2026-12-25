@@ -15,6 +15,7 @@ pub mod plan;
 pub(crate) mod sched;
 
 pub use click::{ClickRt, ClickShared};
+pub(crate) use click::align_frame_of;
 pub(crate) use plan::{choose_hidden_out, MAX_LOOPBACK_OFFSET_MS, MIN_LOOPBACK_OFFSET_MS};
 pub use plan::{MetronomePlan, OutputLatencySource};
 pub use plan::{ClickSound, MetronomeConfig};

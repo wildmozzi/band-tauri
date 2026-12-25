@@ -237,11 +237,19 @@ pub(crate) fn unknown_peer() -> EngineError {
 
 impl Net {
     pub fn start(local_peer_id: String, opts: &NetOptions) -> Result<Net, String> {
-        Self::start_with_policy(local_peer_id, opts, &Default::default())
+        Self::start_with_policy(local_peer_id, opts, &Default::default(), None)
     }
 
     /// `start` + 수신 스레드에 걸 코어 배치 정책(P1-21 — 엔진이 설정·환경변수에서 정해 넘긴다. 엔진 없이 여는 `start`는 정책 없음).
-    pub(crate) fn start_with_policy(local_peer_id: String, opts: &NetOptions, thread_policy: &crate::sys::placement::PolicyRequest) -> Result<Net, String> {
+    ///
+    /// `epoch`: 이 Net의 시계(µs) 원점. `None`이면 지금. 엔진 관리자(`EngineManager`)는 프로세스에 하나인 원점을 넘겨, 엔진을 다시
+    /// 시작해도(장치 분실·리셋) 엔진 시계가 이어지게 한다 — 방장의 메트로놈 `startUs`가 새 엔진에서도 같은 박을 가리킨다(P2-29 후속).
+    pub(crate) fn start_with_policy(
+        local_peer_id: String,
+        opts: &NetOptions,
+        thread_policy: &crate::sys::placement::PolicyRequest,
+        epoch: Option<Instant>,
+    ) -> Result<Net, String> {
         if local_peer_id.is_empty() || local_peer_id.len() > peer::MAX_PEER_ID_BYTES {
             return Err(Code::EnginePeerInvalid.err("peerId는 1..64바이트여야 합니다").into());
         }
@@ -294,7 +302,7 @@ impl Net {
             tx_seq_retired: Mutex::new(std::collections::HashMap::new()),
             rx_replay_retired: Mutex::new(std::collections::HashMap::new()),
             retired_ssrc_ids: Mutex::new(std::collections::HashMap::new()),
-            epoch: Instant::now(),
+            epoch: epoch.unwrap_or_else(Instant::now),
             stop: AtomicBool::new(false),
             allow_loopback: opts.allow_loopback_candidates,
             relay: Mutex::new(None),

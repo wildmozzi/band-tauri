@@ -20,9 +20,14 @@ on:
         type: boolean
         default: false
       soak:
-        description: '실시간 soak(6엔진 실제 시계·UDP, 프리셋 2개 × 60분, soak 잡)도 돌린다'
+        description: '실시간 soak(6엔진 실제 시계·UDP, 프리셋 3개 × 60분, soak 잡)도 돌린다'
         type: boolean
         default: false
+      soak_only:
+        description: 'soak 잡에서 돌릴 프리셋(soak를 켰을 때만 쓴다)'
+        type: choice
+        options: [all, balanced, ultra-low, full]
+        default: all
   # 야간(P1-6): 장시간 시뮬레이션(long-sim)과 실시간 soak(soak, P1-14)만 돈다(나머지 잡은 changes 잡이 건너뛰어 같이 빠진다). 03:30 KST.
   # GitHub schedule은 기본 브랜치(main)의 워크플로·코드로만 돈다 — main에 병합된 뒤부터 동작한다.
   # 실패·누락 알림은 `nightly` 라벨 이슈(nightly-report·nightly-watch 잡, docs/MEASURE.md 8절).
@@ -373,13 +378,17 @@ jobs:
 
   soak:
     # 실시간 soak(P1-14, GOAL 2-3·2-4): 가짜 장치 엔진 6개를 127.0.0.1 UDP 풀메시로 실제 시계에서 60분씩 돌린다(tests/soak.rs).
-    # 프리셋 2개(기본·초저지연)를 차례로. long-sim과 같은 조건(야간 schedule, 수동 실행 soak 입력)에서만 돈다.
-    # 측정 도구: 수치 판정 없이 Markdown·JSON 리포트를 아티팩트로 남긴다(성공해도). 실패 = Connected 이탈·엔진 정지·패닉.
+    # 프리셋 3개(기본·초저지연·전체 기능)를 차례로. long-sim과 같은 조건(야간 schedule, 수동 실행 soak 입력)에서만 돈다.
+    # 수동 실행은 `soak_only`로 하나만 고를 수 있다(야간은 입력이 없어 전부 돈다).
+    # Markdown·JSON 리포트를 아티팩트로 남긴다(성공해도). 실패 = 회귀 판정(tests/soak.rs `LIMIT_*`)·엔진 정지·패닉.
+    # 전체 기능(soak_full, P1-14c): 6스템 음원·공유 메트로놈(6엔진) + 관객 PA·방송 탭·멀티트랙 녹음(1엔진). 녹음 60분 ≈ 7.3GB를
+    # 빈 공간이 큰 드라이브에 쓰고 검사 뒤 지운다.
     # tests/soak.rs는 realtime 잡(ignore 전부 실행)의 nextest 필터에서 `!binary(soak)`로 뺀다(⑨a부터 테스트 빌드는 늘 test-support).
-    name: Soak (6엔진 실시간 60분 × 2, Windows)
+    name: Soak (6엔진 실시간 60분 × 3, Windows)
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.soak)
     runs-on: windows-latest
-    timeout-minutes: 170
+    # 빌드 30 + 프리셋 65 + 65 + 75 + 여유
+    timeout-minutes: 250
     defaults:
       run:
         shell: bash
@@ -404,15 +413,36 @@ jobs:
         # 빌드하지 않는다(⑩-3, 하네스와 같은 구성). `test-support`는 개발 의존이 어차피 켜지만 명령에 드러낸다.
         run: cargo test -p band-engine --no-default-features --features test-support --release --test soak --no-run
       - name: Soak 기본(균형) 60분
+        if: ${{ contains(fromJSON('["all","balanced"]'), inputs.soak_only || 'all') }}
         timeout-minutes: 65
         run: cargo test -p band-engine --no-default-features --features test-support --release --test soak soak_balanced -- --ignored --exact --nocapture
         env:
           SOAK_OUT: ${{ runner.temp }}/soak-report
       - name: Soak 초저지연 60분
         # 앞 프리셋이 실패해도 돈다(리포트를 둘 다 남긴다)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && contains(fromJSON('["all","ultra-low"]'), inputs.soak_only || 'all') }}
         timeout-minutes: 65
         run: cargo test -p band-engine --no-default-features --features test-support --release --test soak soak_ultra_low -- --ignored --exact --nocapture
+        env:
+          SOAK_OUT: ${{ runner.temp }}/soak-report
+      - name: 녹음 폴더 정하기(빈 공간이 큰 드라이브)
+        if: ${{ !cancelled() && contains(fromJSON('["all","full"]'), inputs.soak_only || 'all') }}
+        timeout-minutes: 1
+        # 전체 기능 soak의 녹음(60분 7트랙 ≈ 7.3GB)을 둘 곳: 러너 임시 폴더와 C: 가운데 빈 공간이 큰 쪽. 9GB가 안 되면 여기서 멈춘다.
+        run: |
+          tmp=$(cygpath -u "$RUNNER_TEMP")
+          free() { df -Pk "$1" | awk 'NR==2 {print $4}'; }
+          dir="$tmp/soak-rec"
+          if [ "$(free /c)" -gt "$(free "$tmp")" ]; then dir=/c/soak-rec; fi
+          mkdir -p "$dir"
+          df -Ph "$dir"
+          if [ "$(free "$dir")" -lt 9000000 ]; then echo "::error::녹음할 빈 공간이 9GB보다 적다"; exit 1; fi
+          echo "SOAK_REC_DIR=$(cygpath -w "$dir")" >> "$GITHUB_ENV"
+      - name: Soak 전체 기능 60분
+        # 앞 프리셋이 실패해도 돈다. 60분 + 음원 인코딩·녹음 닫기·파일 검사
+        if: ${{ !cancelled() && contains(fromJSON('["all","full"]'), inputs.soak_only || 'all') }}
+        timeout-minutes: 75
+        run: cargo test -p band-engine --no-default-features --features test-support --release --test soak soak_full -- --ignored --exact --nocapture
         env:
           SOAK_OUT: ${{ runner.temp }}/soak-report
       - name: Job summary

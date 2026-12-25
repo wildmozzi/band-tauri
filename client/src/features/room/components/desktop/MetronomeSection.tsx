@@ -67,6 +67,7 @@ export function MetronomeSection({ isHost }: { isHost: boolean }) {
         <>
           <UiButton
             variant={m.running ? 'secondary' : 'primary'}
+            className={styles.mainButton}
             icon={<Icon name={m.running ? 'stop' : 'metronome'} />}
             disabled={!m.canOperate}
             title={m.engineOff ? '엔진이 켜진 뒤에 조작할 수 있습니다' : undefined}
@@ -113,7 +114,7 @@ export function MetronomeSection({ isHost }: { isHost: boolean }) {
       )}
 
       <div className={styles.click}>
-        <span className={styles.clickLabel}>클릭 (나만)</span>
+        <span className={cx(styles.clickLabel, styles.clickRowLabel)}>클릭 (나만)</span>
         <span className={styles.clickButtons}>
           <Popover
             open={soundOpen}

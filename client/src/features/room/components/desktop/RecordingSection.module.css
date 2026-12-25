@@ -69,3 +69,34 @@
 .recordIcon {
   color: var(--ui-bad);
 }
+
+/*
+ * 녹음 단추 줄: 왼쪽 칸이 스크롤돼도(경고·안내·녹음 상태 줄이 더 붙은 낮은 창) 칸 아래에 붙어 늘 보인다 — 녹음·정지·카운트인 취소가
+ * 스크롤 너머로 숨지 않게(P2-29 후속). 단추 바탕이 비치므로 칸 바탕색 줄(위 4px·아래 6px 띠 포함)이 뒤로 지나가는 줄을 가린다
+ */
+.recordBar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ui-panel);
+  box-shadow:
+    0 -2px 0 2px var(--ui-panel),
+    0 4px 0 2px var(--ui-panel);
+}
+
+/* 낮은 창(높이 520px 이하): 왼쪽 칸이 녹음 단추까지 들어가게 간격·단추 높이를 줄인다(MetronomeSection.module.css와 같은 기준) */
+@media (max-height: 520px) {
+  .recording {
+    gap: 4px;
+    padding-top: 6px;
+  }
+
+  .countIn {
+    row-gap: 2px;
+  }
+
+  .recording .recordButton {
+    min-height: 28px;
+  }
+}
