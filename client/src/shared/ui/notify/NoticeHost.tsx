@@ -52,7 +52,9 @@ function FallbackConfirm({ request }: { request: ConfirmRequest }) {
   const panelRef = useRef<HTMLDivElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const cancel = () => answerConfirm(false)
-  useEffect(() => {
+  // 그리는 것과 한 번에(useLayoutEffect) 포커스·키 듣기를 건다 — 이 창은 조각 받기 실패(약속 거절) 뒤에 뜨므로 useEffect는 화면에 나온 뒤
+  // 따로 돈다. 그 사이에는 창이 보이는데 포커스는 연 자리에 남고 Esc·Tab은 아래 대화상자가 받는다(Enter는 연 버튼을 다시 누른다)
+  useLayoutEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
     cancelRef.current?.focus({ preventScroll: true })
     // Esc·Tab은 이 창이 먼저(window capture) 받고 더 보내지 않는다 — 아래에 이미 열린 kit 대화상자(useModalFocus)가

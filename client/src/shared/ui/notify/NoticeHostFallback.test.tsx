@@ -21,6 +21,35 @@ afterEach(() => {
 })
 
 describe('창 묶음을 받지 못하면 첫 화면 부품으로 대신한다', () => {
+  it('창이 화면에 나온 그 순간에 포커스가 이미 취소에 있다 — 뒤따르는 효과를 기다리지 않는다', async () => {
+    render(
+      <>
+        <button>새로고침</button>
+        <NoticeHost />
+      </>,
+    )
+    screen.getByRole('button', { name: '새로고침' }).focus()
+    // React는 그리기와 뒤따르는 효과(useEffect)를 따로 돌리고, 시간 조각(5 ms)이 남으면 붙여서 돌린다 — CI처럼 느린 기계에서는 그 사이가 벌어진다.
+    // 시계를 빨리 가게 해 늘 벌어지게 하고, 창이 DOM에 들어간 직후(그 사이)의 포커스를 본다.
+    // 이 시험은 파일의 첫 시험이어야 한다: jsdom에서는 fireEvent 뒤에 window.event가 남아 React가 그 뒤의 갱신을 급한 것으로 보고
+    // 효과까지 한 번에 돌린다(사이가 없어져 이 시험이 아무것도 못 본다). 아래 확인이 그 전제를 지킨다
+    expect(window.event).toBeUndefined()
+    let clock = performance.now()
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 10))
+    let focusedAtInsert: Element | null | undefined
+    const observer = new MutationObserver(() => {
+      if (focusedAtInsert === undefined && document.querySelector('[role="alertdialog"]')) focusedAtInsert = document.activeElement
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+    act(() => {
+      void askConfirm({ title: '새로고침할까요?', confirmLabel: '새로고침' })
+    })
+    const prompt = await screen.findByRole('alertdialog', { name: '새로고침할까요?' })
+    observer.disconnect()
+    vi.restoreAllMocks()
+    expect(focusedAtInsert).toBe(within(prompt).getByRole('button', { name: '취소' }))
+  })
+
   it('확인: alertdialog, 처음 포커스는 취소, 하겠다는 true, Esc는 false, 닫으면 연 자리로', async () => {
     render(
       <>
