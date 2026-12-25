@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::mask::{mask_addr, pseudonymize};
 use band_dsp::config::CodecKind;
 use band_dsp::relay_codec::CodecReason;
-use crate::engine::backing::types::{BackingDiag, BackingState, BackingStats, RefClockDiag, SERVO_ERR_BIN_MS, SERVO_ERR_BINS};
+use crate::engine::backing::types::{FeederDiag, StallHist, BackingDiag, BackingState, BackingStats, RefClockDiag, SERVO_ERR_BIN_MS, SERVO_ERR_BINS};
 use crate::engine::report::EngineStats;
 use band_dsp::clock::RuleCounts;
 use crate::net::connlog::{ConnEvent, ConnOutcome, ConnPhase};
@@ -196,6 +196,32 @@ pub(crate) struct BackingSample {
     /// 기준 피어 시계 추정의 이 구간 값: 표본마다 쓸 수 있던 뜀 규칙의 수, 다시 시작 횟수와 움직인 양의 |합|. 내 시계가 기준이면 키가 없다.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) clock: Option<ClockWindow>,
+    /// 음원 스레드(`band-backing`)가 이 구간에 20 ms 넘게 밀렸으면 그 크기(P1-14d). 밀리지 않은 줄에는 키가 없다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) feeder: Option<FeederWindow>,
+}
+
+/// 음원 스레드 밀림의 구간 값(ms — 칸의 아래 끝: 0·1·2·5·10·20·50·100·200·500, `STALL_BIN_EDGES_MS`). `wakeLateMs` = 자겠다고 한
+/// 시간보다 늦게 돌기 시작한 양의 최대(CPU를 못 받음), `tickMs` = 한 번 도는 데 걸린 시간의 최대, `offCpuMs` = 그 가운데 CPU를 쓰지
+/// 않은 시간의 최대(도는 도중 밀려남·페이지 다시 읽기·락). 링에 앞서 채운 양(0.1초)을 넘으면 언더런이 난다.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FeederWindow {
+    pub(crate) wake_late_ms: u32,
+    pub(crate) tick_ms: u32,
+    pub(crate) off_cpu_ms: u32,
+}
+
+/// 이보다 덜 밀린 구간은 적지 않는다(ms).
+const FEEDER_STALL_MIN_MS: u32 = 20;
+
+impl FeederWindow {
+    /// 앞 누적 `prev`와의 차에서. 20 ms 넘게 밀린 것이 없으면 None.
+    fn since(cur: &FeederDiag, prev: &FeederDiag) -> Option<Self> {
+        let top = |c: &StallHist, p: &StallHist| c.top_ms_since(p).unwrap_or(0);
+        let w = Self { wake_late_ms: top(&cur.wake_late, &prev.wake_late), tick_ms: top(&cur.tick, &prev.tick), off_cpu_ms: top(&cur.off_cpu, &prev.off_cpu) };
+        (w.wake_late_ms.max(w.tick_ms).max(w.off_cpu_ms) >= FEEDER_STALL_MIN_MS).then_some(w)
+    }
 }
 
 /// 서보 |오차|(ms) 요약 — 값은 칸의 위 끝(0.05 ms 단위, 20 ms 이상 칸은 20)이다. `over2` = 2 ms 이상인 블록 수.
@@ -263,12 +289,24 @@ pub(crate) struct BackingSeen {
     hist: Option<(String, Vec<u32>)>,
     /// (엔진 세션, 기준 피어 id, 시계 추정 누적)
     clock: Option<(u64, String, RefClockDiag)>,
+    /// (곡 id, 음원 스레드 밀림 누적)
+    feeder: Option<(String, FeederDiag)>,
 }
 
 impl BackingSample {
     /// 통계와 진단 누적에서 한 줄을 만든다. `seen`이 있으면 구간 값(직전 누적과의 차)으로, 없으면 곡을 적재한 뒤 누적으로(`lastStats`).
     pub(crate) fn record(st: &BackingStats, d: Option<&BackingDiag>, session: u64, seen: Option<&mut BackingSeen>) -> Self {
         let d = d.filter(|d| d.track_id == st.track_id);
+        let mut seen = seen;
+        // 밀림: 앞 줄의 누적과의 차(곡이 바뀌었거나 누적이 줄었으면 — 곡을 다시 적재 — 처음부터), `lastStats`는 곡을 적재한 뒤 전부
+        let feeder = d.and_then(|d| {
+            let zero = FeederDiag::default();
+            let prev = seen.as_deref().and_then(|s| s.feeder.as_ref()).filter(|(t, p)| *t == d.track_id && p.ticks <= d.feeder.ticks).map_or(zero, |x| x.1);
+            if let Some(s) = seen.as_deref_mut() {
+                s.feeder = Some((d.track_id.clone(), d.feeder));
+            }
+            FeederWindow::since(&d.feeder, &prev)
+        });
         let (hist, clock) = match (d, seen) {
             (Some(d), Some(seen)) => {
                 let hist = match &seen.hist {
@@ -322,6 +360,7 @@ impl BackingSample {
             err: ErrWindow::of(&hist),
             err_hist: hist.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| [i as u32, *n]).collect(),
             clock: clock.map(ClockWindow::of),
+            feeder,
         }
     }
 }
@@ -744,7 +783,7 @@ pub(super) mod tests {
             }
             let restarts = clean / 50;
             let clock = RefClockDiag { rules: RuleCounts { clean, ..Default::default() }, restarts, jump_abs_us: restarts as f64 * 1500.0 };
-            BackingDiag { track_id: track.into(), err_hist, sized_resyncs: restarts as u64, clock: Some(clock) }
+            BackingDiag { track_id: track.into(), err_hist, sized_resyncs: restarts as u64, clock: Some(clock), feeder: Default::default() }
         };
         let mut seen = BackingSeen::default();
         const PEER: &str = "8a1f0c2e-1111-2222-3333-444455556666";
@@ -770,6 +809,58 @@ pub(super) mod tests {
         let e = BackingSample::record(&st("t2", None, 0), Some(&diag("t2", &[(1, 3)], 4)), 2, None);
         assert!(e.clock.is_none() && e.ref_peer.is_none() && e.err.unwrap().blocks == 3);
         assert!(!serde_json::to_string(&e).unwrap().contains("clock"));
+    }
+
+    /// `backing.feeder`(P1-14d): 그 줄의 구간에 20 ms 넘게 밀렸을 때만 붙고(값은 칸의 아래 끝), 안 밀린 줄에는 키가 없다. 곡이 바뀌거나
+    /// 누적이 줄면(곡을 다시 적재) 처음부터 세고, `lastStats`(seen 없음)는 곡을 적재한 뒤 전부다.
+    #[test]
+    fn backing_feeder_key_only_on_stalled_lines() {
+        use crate::engine::backing::types::{FeederDiag, StallHist, STALL_BINS};
+        let st = fixture::backing_stats;
+        // 칸: 4 = 10~20 ms, 5 = 20~50 ms, 6 = 50~100 ms, 0 = 1 ms 미만
+        let hist = |bins: &[(usize, u32)]| {
+            let mut h = StallHist { bins: [0; STALL_BINS], max_us: 0 };
+            for &(i, n) in bins {
+                h.bins[i] = n;
+            }
+            h
+        };
+        let diag = |track: &str, ticks: u64, wake: &[(usize, u32)], tick: &[(usize, u32)], off: &[(usize, u32)]| BackingDiag {
+            track_id: track.into(),
+            err_hist: vec![0; SERVO_ERR_BINS],
+            sized_resyncs: 0,
+            clock: None,
+            feeder: FeederDiag { ticks, wake_late: hist(wake), tick: hist(tick), off_cpu: hist(off), ..Default::default() },
+        };
+        let line = |s: &BackingSample| serde_json::to_string(s).unwrap();
+        let mut seen = BackingSeen::default();
+        let mut rec = |track: &str, d: &BackingDiag| BackingSample::record(&st(track, None, 0), Some(d), 1, Some(&mut seen));
+        // 안 밀린 줄(가장 늦은 것이 10~20 ms 칸): 키가 없다
+        let a = rec("t1", &diag("t1", 100, &[(0, 99), (4, 1)], &[(0, 100)], &[(0, 100)]));
+        assert!(a.feeder.is_none() && !line(&a).contains("feeder"), "{}", line(&a));
+        // 밀린 줄: 50 ms 넘게 늦게 깨고 20 ms 넘게 돌았다(그 가운데 CPU 밖은 1 ms 미만)
+        let b = rec("t1", &diag("t1", 200, &[(0, 198), (4, 1), (6, 1)], &[(0, 199), (5, 1)], &[(0, 200)]));
+        assert!(line(&b).contains("\"feeder\":{\"wakeLateMs\":50,\"tickMs\":20,\"offCpuMs\":0}"), "{}", line(&b));
+        // 다음 줄은 차만 본다: 더 밀리지 않았으면 키가 없다
+        let c = rec("t1", &diag("t1", 300, &[(0, 298), (4, 1), (6, 1)], &[(0, 299), (5, 1)], &[(0, 300)]));
+        assert!(c.feeder.is_none() && !line(&c).contains("feeder"), "{}", line(&c));
+        // 문턱은 20 ms: 도는 시간만 20~50 ms 칸에 하나 더
+        let d = rec("t1", &diag("t1", 400, &[(0, 398), (4, 1), (6, 1)], &[(0, 398), (5, 2)], &[(0, 400)]));
+        assert_eq!(d.feeder, Some(FeederWindow { wake_late_ms: 0, tick_ms: 20, off_cpu_ms: 0 }));
+        // 같은 곡을 다시 적재(누적이 줄었다): 처음부터 — 앞 누적을 빼지 않는다
+        let e = rec("t1", &diag("t1", 10, &[(6, 1), (0, 9)], &[(0, 10)], &[(5, 1), (0, 9)]));
+        assert_eq!(e.feeder, Some(FeederWindow { wake_late_ms: 50, tick_ms: 0, off_cpu_ms: 20 }));
+        // 곡이 바뀌었다(누적은 더 크다): 처음부터
+        let f = rec("t2", &diag("t2", 500, &[(6, 1), (0, 499)], &[(0, 500)], &[(0, 500)]));
+        assert_eq!(f.feeder, Some(FeederWindow { wake_late_ms: 50, tick_ms: 0, off_cpu_ms: 0 }));
+        let g = rec("t2", &diag("t2", 600, &[(6, 1), (0, 599)], &[(0, 600)], &[(0, 600)]));
+        assert!(g.feeder.is_none());
+        // lastStats(seen 없음): 곡을 적재한 뒤 전부
+        let all = BackingSample::record(&st("t2", None, 0), Some(&diag("t2", 600, &[(6, 1), (0, 599)], &[(0, 600)], &[(0, 600)])), 1, None);
+        assert_eq!(all.feeder, Some(FeederWindow { wake_late_ms: 50, tick_ms: 0, off_cpu_ms: 0 }));
+        // 다른 곡의 진단(통계와 곡 id가 다르다)은 쓰지 않는다
+        let other = BackingSample::record(&st("t3", None, 0), Some(&diag("t2", 600, &[(6, 1)], &[], &[])), 1, None);
+        assert!(other.feeder.is_none());
     }
 
     #[test]

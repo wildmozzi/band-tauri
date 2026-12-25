@@ -173,6 +173,73 @@ pub(crate) fn lower_current_thread() -> bool {
     }
 }
 
+/// 음원 스레드(`band-backing`)를 보통보다 높은 우선순위로 올릴지(`tune_feeder_thread`). 측정(적용 전/후 비교)용 스위치이며 기본은 켬.
+static FEEDER_PROMOTION: AtomicBool = AtomicBool::new(true);
+
+/// 측정용: 음원 스레드 우선순위 올리기를 끈다/켠다. 다음에 시작하는 엔진부터 적용된다.
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_feeder_promotion(enabled: bool) {
+    FEEDER_PROMOTION.store(enabled, Ordering::SeqCst);
+}
+
+/// 이 프로세스에서 MMCSS 등록이 실패해 `THREAD_PRIORITY_HIGHEST`로 대신한 스레드가 있었다(`promote_current_thread`). 한 번 서면
+/// 내려가지 않는다 — MMCSS가 안 되는 것은 대개 PC 사정(서비스 꺼짐)이라 다음 스레드도 같다.
+static MMCSS_FELL_BACK: AtomicBool = AtomicBool::new(false);
+
+/// 음원 스레드(`band-backing`)의 우선순위를 맞춘다(P1-14d). 스레드 루프가 돌 때마다 부른다 — 원자값 둘을 읽고, 올릴 높이가
+/// 바뀌었을 때만(처음, 그리고 MMCSS 실패가 뒤늦게 드러났을 때) `SetThreadPriority`를 부른다. `applied`는 그 스레드가 들고 있는 상태.
+///
+/// 링에 0.1초 앞서 채우는 스레드라 다른 앱의 보통 우선순위(8) 스레드가 코어를 다 쓰면 수십 ms씩 밀려 반주가 끊긴다(실측: 전 코어
+/// 부하에서 늦게 깸 최대 78 ms·언더런). 높이는:
+/// - **평소 `THREAD_PRIORITY_HIGHEST`(보통 클래스에서 10)**: 보통 앱보다 위, MMCSS에 든 엔진 스레드(워커·수신·자체 WASAPI — 16 이상)와
+///   백엔드의 콜백 스레드(cpal 15)보다 아래.
+/// - **MMCSS 등록이 실패한 PC에서는 `THREAD_PRIORITY_ABOVE_NORMAL`(9)**(#370 리뷰 M1): 그때 워커·수신은 10으로 대신하는데
+///   (`promote_with`) Windows는 같은 높이끼리 선점하지 않는다 — 깨어난 워커(마감 1.5 ms)가 이 스레드의 10 ms 넘는 디코드(시작·이동
+///   때 스템마다 240 ms를 한꺼번에, 양보하지 않는다)를 기다리게 된다. 한 단계 내리면 어떤 구성에서도 "콜백 > 워커·수신 > 음원 >
+///   보통 앱"이다.
+/// - **늘 9로 두지 않는 까닭**(실측): 9로 돌린 CI 60분(51758125836)에서 세 순간에 6엔진이 모두 100~200 ms 밀려 언더런이 났다
+///   (늦게 깸 최대 208 ms, 그 분들의 xrun 증가 0 — MMCSS 스레드는 멀쩡, 디스크에서 읽은 페이지 0). 10으로 돌린 세 번
+///   (51735622070·51744615572·51767576746 — 마지막은 9가 실패한 것과 같이 느린 러너)은 언더런 0·늦게 깸 최대 20~33 ms였다. 러너에는 9보다 높은 스레드(시스템 서비스, 깨며 잠깐 오르는
+///   스레드)가 코어를 다 쓰는 순간이 있고, 10이면 그것들과 번갈아 돈다. 전 코어를 쓰는 보통 앱(8)만 있는 개발 PC에서는 9와 10이
+///   같았다(둘 다 언더런 0·늦게 깸 최대 2~7 ms).
+/// - **MMCSS에는 넣지 않는다**: 콜백 스레드(15)보다 위가 되는 스레드에 10 ms 넘는 디코드를 둘 수 없다.
+/// - Windows가 아니면 아무것도 하지 않는다(보통 우선순위 그대로 — 같은 약점이 남는다. 지금 제품 범위는 Windows다).
+///
+/// 높이를 바꾸려 했으면 `Some(성공 여부)`, 바꿀 것이 없으면(이미 맞음·스위치 꺼짐·Windows 아님) `None`.
+pub(crate) fn tune_feeder_thread(applied: &mut FeederPrio) -> Option<bool> {
+    if !FEEDER_PROMOTION.load(Ordering::Relaxed) {
+        return None;
+    }
+    let want = if MMCSS_FELL_BACK.load(Ordering::Relaxed) { FeederPrio::BelowFallback } else { FeederPrio::Raised };
+    if *applied == want {
+        return None;
+    }
+    *applied = want;
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST};
+        let level = if want == FeederPrio::BelowFallback { THREAD_PRIORITY_ABOVE_NORMAL } else { THREAD_PRIORITY_HIGHEST };
+        // SAFETY: GetCurrentThread는 의사 핸들을 돌려주며 항상 유효하다.
+        Some(unsafe { SetThreadPriority(GetCurrentThread(), level) != 0 })
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// 음원 스레드에 지금 걸어 둔 높이(`tune_feeder_thread`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum FeederPrio {
+    /// 아직 손대지 않음(보통).
+    #[default]
+    Normal,
+    /// `THREAD_PRIORITY_HIGHEST`.
+    Raised,
+    /// `THREAD_PRIORITY_ABOVE_NORMAL` — MMCSS 실패로 10에 있는 워커·수신보다 한 단계 아래.
+    BelowFallback,
+}
+
 /// 현재 스레드를 오디오 처리용으로 설정한다(FTZ/DAZ + Windows MMCSS). 결과를 로그에 남긴다.
 pub fn promote_current_thread() -> AudioThreadGuard {
     enable_flush_denormals();
@@ -183,7 +250,11 @@ pub fn promote_current_thread() -> AudioThreadGuard {
     let name = std::thread::current().name().unwrap_or("?").to_string();
     match g.status {
         ThreadPriority::Mmcss => log::info!("스레드 {name}: MMCSS \"Pro Audio\" 등록"),
-        ThreadPriority::Elevated => log::warn!("스레드 {name}: MMCSS 등록 실패 → THREAD_PRIORITY_HIGHEST"),
+        ThreadPriority::Elevated => {
+            // 음원 스레드가 이 스레드와 같은 높이(10)에 있지 않게 한 단계 내린다(`tune_feeder_thread`)
+            MMCSS_FELL_BACK.store(true, Ordering::Relaxed);
+            log::warn!("스레드 {name}: MMCSS 등록 실패 → THREAD_PRIORITY_HIGHEST");
+        }
         ThreadPriority::Failed => log::warn!("스레드 {name}: MMCSS·우선순위 상향 모두 실패(기본 우선순위)"),
         _ => {}
     }
@@ -313,6 +384,28 @@ pub(crate) fn enable_flush_denormals() {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    /// 음원 스레드: 평소 `HIGHEST`, MMCSS 등록이 실패한 스레드가 있었으면 한 단계 아래(`ABOVE_NORMAL`)로 — 뒤늦게 드러나도 따라간다.
+    /// 높이가 그대로면 OS를 부르지 않는다. (깃발은 프로세스 전역이라 이 시험이 도는 동안 다른 시험의 음원 스레드도 9로 돈다 — 해 없음.)
+    #[cfg(windows)]
+    #[test]
+    fn feeder_is_highest_and_one_below_when_mmcss_fell_back() {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST};
+        std::thread::spawn(|| {
+            // SAFETY: GetCurrentThread는 의사 핸들을 돌려주며 항상 유효하다.
+            let level = || unsafe { GetThreadPriority(GetCurrentThread()) };
+            let was = MMCSS_FELL_BACK.swap(false, Ordering::Relaxed);
+            let mut applied = FeederPrio::default();
+            assert_eq!((tune_feeder_thread(&mut applied), applied, level()), (Some(true), FeederPrio::Raised, THREAD_PRIORITY_HIGHEST));
+            assert_eq!((tune_feeder_thread(&mut applied), level()), (None, THREAD_PRIORITY_HIGHEST), "그대로면 손대지 않는다");
+            MMCSS_FELL_BACK.store(true, Ordering::Relaxed);
+            assert_eq!((tune_feeder_thread(&mut applied), applied, level()), (Some(true), FeederPrio::BelowFallback, THREAD_PRIORITY_ABOVE_NORMAL));
+            assert_eq!(tune_feeder_thread(&mut applied), None);
+            MMCSS_FELL_BACK.store(was, Ordering::Relaxed);
+        })
+        .join()
+        .unwrap();
+    }
 
     #[test]
     fn promote_and_flush() {

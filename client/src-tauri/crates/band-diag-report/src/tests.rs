@@ -1349,7 +1349,7 @@ fn iso_utc_matches_engine_file_name() {
 
 // ── 음원 정렬(진단 형식 4) ──
 
-use band_engine::testing::engine::backing::types::{BackingDiag, BackingState, BackingStats, RefClockDiag, SERVO_ERR_BINS, SERVO_ERR_BIN_MS};
+use band_engine::testing::engine::backing::types::{BackingDiag, BackingState, BackingStats, FeederDiag, RefClockDiag, SERVO_ERR_BINS, SERVO_ERR_BIN_MS};
 
 /// 결과표의 히스토그램 칸은 엔진의 칸과 같다(형식 4 계약).
 #[test]
@@ -1392,6 +1392,8 @@ struct BackingCase {
     jump: Option<(u64, u64)>,
     /// 이 초에 이 피어와 연결(connect → lan) 이벤트
     conn: Option<(u64, &'static str)>,
+    /// 초마다 음원 스레드가 50 ms 넘게 밀린다 — 재생 중인 모든 줄에 `backing.feeder`가 붙는다(P1-14d)
+    stall: bool,
 }
 
 fn backing_case(c: &BackingCase) -> Diagnostics {
@@ -1456,7 +1458,14 @@ fn record_case(d: &Diagnostics, c: &BackingCase) {
             memory_bytes: 1,
         });
         let sized_resyncs = if c.sized { resyncs } else { 0 };
-        let backing_diag = Some(BackingDiag { track_id: c.track.unwrap_or("track-1").into(), err_hist: hist.clone(), sized_resyncs, clock: (!c.own).then_some(clock) });
+        let mut feeder = FeederDiag { ticks: (i + 1) * 100, ..Default::default() };
+        if c.stall {
+            // 누적: 초마다 50~100 ms 칸(6)에 늦게 깸·CPU 밖 하나씩, 20~50 ms 칸(5)에 도는 시간 하나씩
+            feeder.wake_late.bins[6] = i as u32 + 1;
+            feeder.off_cpu.bins[6] = i as u32 + 1;
+            feeder.tick.bins[5] = i as u32 + 1;
+        }
+        let backing_diag = Some(BackingDiag { track_id: c.track.unwrap_or("track-1").into(), err_hist: hist.clone(), sized_resyncs, clock: (!c.own).then_some(clock), feeder });
         let self_peer = c.me.map(str::to_string);
         let t = c.t0 + T0 + i * 1000 + c.jump.filter(|j| i >= j.0).map_or(0, |j| j.1);
         let conn_events = c.conn.filter(|e| e.0 == i).map(|e| vec![ConnEvent::for_test(1, t, e.1, ConnPhase::Connect, ConnOutcome::Lan, 120)]).unwrap_or_default();
@@ -1472,6 +1481,27 @@ fn backing_row(d: &Diagnostics) -> (BackingReport, GoalRow) {
 }
 
 /// 실제 내보내기 → 결과표: 줄마다의 구간 히스토그램을 더해 세션 분포를 내고, 다시 맞춤·xrun·기준·뜀 규칙을 센다.
+/// `backing.feeder`(음원 스레드 밀림, P1-14d — 형식 번호는 4 그대로)가 붙은 zip도 결과가 같다: 이 도구는 아는 키만 읽는다.
+#[test]
+fn backing_feeder_key_does_not_change_the_report() {
+    let case = |stall| BackingCase { secs: 701, err_bin: 3, bad: Some((420, 40)), resync_at: vec![300, 500], sized: true, xrun_at: vec![300], underrun_at: vec![200], stall, ..Default::default() };
+    let (plain, stalled) = (export(&backing_case(&case(false))), export(&backing_case(&case(true))));
+    let text = |zip: &[u8], name: &str| {
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(zip.to_vec())).unwrap();
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut z.by_name(name).unwrap(), &mut s).unwrap();
+        s
+    };
+    // 키가 실제로 나갔다: 재생 중인 줄마다, 그리고 lastStats에도. 밀리지 않은 zip에는 없다
+    let lines = text(&stalled, "timeline.jsonl");
+    assert_eq!(lines.matches("\"feeder\":{\"wakeLateMs\":50,\"tickMs\":20,\"offCpuMs\":50}").count(), 701, "줄마다 붙는다");
+    let last = |zip: &[u8]| serde_json::from_str::<serde_json::Value>(&text(zip, "engine.json")).unwrap()["lastStats"]["backing"]["feeder"].clone();
+    assert_eq!(last(&stalled), serde_json::json!({ "wakeLateMs": 50, "tickMs": 20, "offCpuMs": 50 }));
+    assert!(!text(&plain, "timeline.jsonl").contains("feeder") && !text(&plain, "engine.json").contains("feeder"));
+    let md = |zip: Vec<u8>| markdown(&report(&[read_zip_bytes("b.zip", zip).unwrap()]));
+    assert_eq!(md(stalled), md(plain));
+}
+
 #[test]
 fn backing_section_reads_real_export() {
     // 0.15~0.20 ms 칸, 700초(첫 줄은 준비 상태), 300·301초에 다시 맞춤, 300초에 xrun, 500초에 다시 맞춤만
@@ -1586,7 +1616,7 @@ fn backing_windows_restart_on_new_track() {
             late_frames: 0,
             memory_bytes: 1,
         });
-        EngineSnapshot { stats, config: Default::default(), network: true, session: 1, conn_events: Vec::new(), nat: None, self_peer: None, backing_diag: Some(BackingDiag { track_id: track.into(), err_hist: hist, sized_resyncs: 0, clock: None }) }
+        EngineSnapshot { stats, config: Default::default(), network: true, session: 1, conn_events: Vec::new(), nat: None, self_peer: None, backing_diag: Some(BackingDiag { track_id: track.into(), err_hist: hist, sized_resyncs: 0, clock: None, feeder: Default::default() }) }
     };
     for (i, (track, n, rs)) in [("a", 100, 0), ("a", 300, 1), ("b", 50, 0), ("b", 120, 2)].into_iter().enumerate() {
         d.record(T0 + i as u64 * 1000, Some(mk(track, n, rs)));

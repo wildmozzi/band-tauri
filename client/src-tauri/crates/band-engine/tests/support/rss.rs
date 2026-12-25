@@ -45,3 +45,81 @@ pub fn mem_counters() -> Option<MemCounters> {
 pub fn mem_counters() -> Option<MemCounters> {
     None
 }
+
+/// 이 프로세스의 누적 **하드** 페이지 폴트 수(디스크에서 읽어 온 것 — 가벼운 폴트는 들어 있지 않다). `mem_counters`의 `faults`는
+/// 둘을 합친 값이라 "덜어 낸 페이지를 디스크에서 다시 읽었는가"는 이 값으로만 가른다. 프로세스 목록 전체를 읽는 호출이라
+/// (약 1 ms) 1초 표본에서만 쓴다. Windows 전용, 실패하면 None.
+#[allow(dead_code)]
+#[cfg(windows)]
+pub fn hard_faults() -> Option<u32> {
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQuerySystemInformation(class: u32, buf: *mut u8, len: u32, ret: *mut u32) -> i32;
+    }
+    // `SYSTEM_PROCESS_INFORMATION`(x64): 0 NextEntryOffset u32 · 16 HardFaultCount u32 · 80 UniqueProcessId usize.
+    const SYSTEM_PROCESS_INFORMATION: u32 = 5;
+    const OFF_HARD_FAULTS: usize = 16;
+    const OFF_PID: usize = 80;
+    if cfg!(not(target_pointer_width = "64")) {
+        return None;
+    }
+    let pid = std::process::id() as usize;
+    let mut buf = vec![0u64; 1 << 17];
+    for _ in 0..4 {
+        let bytes = (buf.len() * 8) as u32;
+        let mut need = 0u32;
+        // SAFETY: 버퍼는 `bytes`바이트이고 8바이트 정렬이다. 출력 길이는 지역 변수.
+        let st = unsafe { NtQuerySystemInformation(SYSTEM_PROCESS_INFORMATION, buf.as_mut_ptr().cast(), bytes, &mut need) };
+        if st < 0 {
+            // STATUS_INFO_LENGTH_MISMATCH: 더 큰 버퍼로 다시
+            buf = vec![0u64; (need as usize / 8 + 1).max(buf.len()) * 2];
+            continue;
+        }
+        let raw: &[u8] = bytemuck_bytes(&buf);
+        let u32_at = |o: usize| raw.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+        let usize_at = |o: usize| raw.get(o..o + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()) as usize);
+        let mut at = 0usize;
+        loop {
+            if usize_at(at + OFF_PID)? == pid {
+                return u32_at(at + OFF_HARD_FAULTS);
+            }
+            let next = u32_at(at)? as usize;
+            if next == 0 {
+                return None;
+            }
+            at += next;
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn bytemuck_bytes(v: &[u64]) -> &[u8] {
+    // SAFETY: u64 조각을 같은 길이의 바이트 조각으로 본다(정렬·길이 모두 유효).
+    unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), v.len() * 8) }
+}
+
+#[allow(dead_code)]
+#[cfg(not(windows))]
+pub fn hard_faults() -> Option<u32> {
+    None
+}
+
+/// 이 프로세스의 작업 집합을 비운다(측정용 — OS가 메모리가 모자랄 때 하는 덜어 내기를 흉내 낸다). 덜어 낸 페이지는 대기 목록에
+/// 남아 다시 만지면 가벼운 폴트로 돌아온다(메모리가 실제로 모자라지 않으면 디스크를 읽지 않는다). Windows 전용.
+#[allow(dead_code)]
+#[cfg(windows)]
+pub fn trim_working_set() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn K32EmptyWorkingSet(process: isize) -> i32;
+    }
+    // SAFETY: -1은 현재 프로세스 의사 핸들.
+    unsafe { K32EmptyWorkingSet(-1) != 0 }
+}
+
+#[allow(dead_code)]
+#[cfg(not(windows))]
+pub fn trim_working_set() -> bool {
+    false
+}

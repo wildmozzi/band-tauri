@@ -71,6 +71,12 @@ timeline.jsonl  1초 간격 엔진 통계(최근 최대 60분): 백엔드·장�
                 움직인 양의 |합| — 내 시계가 기준이면 없음). engine.json lastStats의
                 err·errHist·clock은 곡을 적재한 뒤 누적입니다. 서보 오차는 내 엔진이 기준 시계 추정에 견준 값이라
                 시계 추정 자체의 오차(한 방향 지연 차의 절반 등)는 들어 있지 않습니다.
+                backing.feeder는 그 1초 구간에 음원 스레드가 20 ms 넘게 밀린 줄에만 있습니다: wakeLateMs(자겠다고 한
+                10 ms보다 늦게 돌기 시작한 양의 최대 — CPU를 못 받음), tickMs(한 번 도는 데 걸린 시간의 최대),
+                offCpuMs(그 가운데 CPU를 쓰지 않은 시간의 최대 — 도는 도중 밀려남·페이지 다시 읽기). 값은 칸의 아래
+                끝(ms: 0·1·2·5·10·20·50·100·200·500)입니다. tickMs만 크고 offCpuMs가 작으면 밀린 것이 아니라 곡 시작·
+                이동 때의 디코드 시간입니다. 0.1초(앞서 채운 양)보다 길게 밀리면 underrunFrames가 늡니다.
+                lastStats의 feeder는 곡을 적재한 뒤 전체입니다.
 logs/           최근 앱 로그(마스킹됨)
 
 넣지 않거나 가린 것
@@ -577,7 +583,8 @@ mod tests {
             // 음원 정렬 진단(format 4): README에 backing 설명, meta.format 3 → 4(의도한 변경 — 곡이 없는 입력이라 engine.json·
             // timeline.jsonl 해시는 그대로)
             // #364 리뷰: README에 sizedResyncs·clock.restarts·jumpMs 설명(의도한 변경, 해시는 README만)
-            ("README.txt", "85555472e7cf1f17fef54c25902c363c0d4f39f379369df04b4e3afe57220ceb"),
+            // #370 리뷰 M2: README에 backing.feeder 설명(의도한 변경, 해시는 README만)
+            ("README.txt", "dbc95f4a955f3bda60d4e02eaaf5da6902b1615b9e0494cac4cb8b74afdb161e"),
             ("meta.json", "ffcc340549f6739163e98d550d0843a5a77524ed54b420302db23a41a96a7bf5"),
             // P2-17e: engine.json의 config에 resampleQuality(null), stats에 resampler(null)가 생김(의도한 변경)
             // P1-21 2단계: engine.json의 config에 threadPolicy(null)가 생김(의도한 변경)
@@ -662,7 +669,7 @@ mod tests {
             let mut err_hist = vec![0; SERVO_ERR_BINS];
             err_hist[1] = blocks;
             let clock = RefClockDiag { rules: band_dsp::clock::RuleCounts { clean, ..Default::default() }, restarts: 0, jump_abs_us: 0.0 };
-            let diag = BackingDiag { track_id: "t1".into(), err_hist, sized_resyncs: 0, clock: Some(clock) };
+            let diag = BackingDiag { track_id: "t1".into(), err_hist, sized_resyncs: 0, clock: Some(clock), feeder: Default::default() };
             EngineSnapshot { stats, config: EngineConfig::default(), network: true, session: 4, conn_events: vec![], nat: None, self_peer: None, backing_diag: Some(diag) }
         };
         let d = Diagnostics::new(10);

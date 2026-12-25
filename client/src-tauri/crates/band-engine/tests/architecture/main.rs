@@ -88,6 +88,8 @@ const NODES: &[(&str, u8)] = &[
     ("engine::backing::store", 2),
     ("engine::backing::ctl", 2),
     ("engine::backing::feeder", 2),
+    // 음원 스레드 밀림 계측(P1-14d): 스레드 루프가 시계·스레드 사이클·페이지 폴트를 읽어 원자값 칸에 적는다.
+    ("engine::backing::stall", 2),
     ("engine::backing::encode", 2),
     // 워커 → `band-backing`의 귀 시각 사상 슬롯과 기준 피어(E2b).
     ("engine::backing::sync", 2),

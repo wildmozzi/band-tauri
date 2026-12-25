@@ -6,6 +6,7 @@
 //! - `feeder`: `band-backing` 스레드(디코드·섞기·리샘플 → 링)
 //! - `sync`: 워커 → 스레드의 귀 시각 사상과 기준 피어 선택
 //! - `rt`: 음원 링과 출력 콜백 쪽 소비
+//! - `stall`: 음원 스레드 밀림 계측(늦게 깸·도는 시간·CPU 밖·페이지 폴트)
 //! - `convert`: 올릴 파일 변환(해독·다운믹스·리샘플·인코드, `band-backing-convert` 스레드)
 //!
 //! `Backing`은 `EngineManager`가 하나 들고(엔진 재시작 — 장치 변경·드라이버 리셋 — 뒤에도 곡을 다시 받지 않는다) 엔진이
@@ -18,6 +19,7 @@ pub(crate) mod ctl;
 pub(crate) mod convert;
 pub(crate) mod feeder;
 pub mod rt;
+pub(crate) mod stall;
 pub(crate) mod store;
 pub(crate) mod sync;
 pub mod types;
@@ -259,7 +261,7 @@ impl Backing {
         let attached = self.ctl.attached.load(Ordering::Acquire);
         let clock = self.ctl.map(&cmd).filter(|_| attached && cmd.ref_peer_id.is_some()).and_then(|m| m.clock);
         let sized_resyncs = self.ctl.sized_resyncs.load(Ordering::Relaxed);
-        Some(BackingDiag { track_id: track.id.clone(), err_hist: self.ctl.err_hist(), sized_resyncs, clock })
+        Some(BackingDiag { track_id: track.id.clone(), err_hist: self.ctl.err_hist(), sized_resyncs, clock, feeder: self.ctl.timing.read() })
     }
 
     /// 변환 작업자를 정한다(앱: `ConvertWorker::current_exe()`). 다음 `convert_begin`부터.

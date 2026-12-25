@@ -48,6 +48,8 @@ pub mod engine {
                 BackingAction, BackingControl, BackingConvertProbe, BackingConvertState, BackingDiag, BackingState, RefClockDiag, BackingStats, BackingStemInfo, BackingTransport,
                 SERVO_ERR_BIN_MS, SERVO_ERR_BINS,
             };
+            /// 음원 스레드 밀림 계측(P1-14d): soak 리포트가 읽는다.
+            pub use crate::engine::backing::types::{FeederDiag, StallHist, STALL_BIN_EDGES_MS};
         }
     }
     pub mod cpuprof {
@@ -133,7 +135,7 @@ pub mod sys {
         pub use crate::sys::cpu::{cycle_pct, process_cycles, tsc_now};
     }
     pub mod prio {
-        pub use crate::sys::prio::{promote_current_thread, promote_engine_thread, set_engine_promotion, set_engine_promotion_parts};
+        pub use crate::sys::prio::{promote_current_thread, promote_engine_thread, set_engine_promotion, set_engine_promotion_parts, set_feeder_promotion};
     }
     pub mod placement {
         pub use crate::sys::placement::test_hooks::{apply_policy_to_current_thread, current_core_kind, describe_cores, p_core_count, pin_process};
