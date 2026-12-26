@@ -313,7 +313,7 @@ describe('RoomProvider', () => {
     expect(h.signaling.send).toHaveBeenLastCalledWith({ type: 'demote-performer', targetId: 'a' })
   })
 
-  it('내 프로필 사진(P2-32)은 내 로그인 정보(app_metadata)에서 읽어 내 연주자 항목에 붙인다(profilePhotoOf) — 서버가 보낸 내 값은 쓰지 않는다', () => {
+  it('내 프로필 사진(P2-32)은 내 로그인 정보(app_metadata)에서 읽어 내 연주자 항목에 붙인다(profilePhotoOf) — room-state에 실린 내 값은 쓰지 않고, participant-updated로 알린 값은 앞선다', () => {
     const mine = 'https://api.example/api/storage/avatars/u1/1-x.webp'
     cleanup()
     h.user = { id: 'u1', app_metadata: { profile_photo_url: mine }, user_metadata: { nickname: '도윤', profile_photo_url: 'https://evil.example/x.png' } }
@@ -331,9 +331,12 @@ describe('RoomProvider', () => {
     act(() => h.session.set({ phase: 'running', instrument: 'drums' }))
     message({ type: 'room-state', peerIds: ['me'], participants: [{ oderId: 'me', instrument: 'drums', isPerforming: true, avatarUrl: 'https://cdn.example/avatars/other/9-z.webp' }] })
     expect(store.getSnapshot().derived.peerInstruments.me).toEqual({ peerId: 'me', instrument: 'drums', nickname: '도윤', isHost: false, avatarUrl: mine })
-    // 내 사진이 바뀌었다는 알림도 내 항목을 건드리지 않는다(로그인 정보가 바뀌면 그때 따라간다)
+    // 연주 중에 서버가 내 사진이 바뀌었다고 알리면(다른 기기에서 바꿈) 그 값이 앞선다 — 남이 보는 것과 같게
+    const next = 'https://api.example/api/storage/avatars/u1/2-y.webp'
+    message({ type: 'participant-updated', oderId: 'me', avatarUrl: next })
+    expect(store.getSnapshot().derived.peerInstruments.me.avatarUrl).toBe(next)
     message({ type: 'participant-updated', oderId: 'me', avatarUrl: null })
-    expect(store.getSnapshot().derived.peerInstruments.me.avatarUrl).toBe(mine)
+    expect('avatarUrl' in store.getSnapshot().derived.peerInstruments.me).toBe(false)
   })
 
   it('게스트는 사진이 없다(내 연주자 항목에 avatarUrl 필드가 없다)', () => {

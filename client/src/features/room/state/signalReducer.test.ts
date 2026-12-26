@@ -381,11 +381,22 @@ describe('reduceRoomSignal — 프로필 사진 (P2-32)', () => {
     expect(reduceRoomSignal(s, { type: 'participant-updated', oderId: 'a', avatarUrl: 'javascript:alert(1)' }, ctx()).patch?.roster?.a).toEqual(guitar)
   })
 
-  it('participant-updated: 모르는 사람·관람자·나·같은 값·형식이 틀린 메시지는 처리한 것으로 보고 아무것도 바꾸지 않는다', () => {
+  it('participant-updated(나): 서버가 알린 내 사진을 connection.avatarUrl에 둔다 — 바뀜·지워짐·잘못된 값(없음)·같은 값(무변화), 명단은 그대로', () => {
+    const s = inRoom({ roster: { a: withPhoto } })
+    s.connection = { ...s.connection, avatarUrl: PHOTO }
+    const changed = reduceRoomSignal(s, { type: 'participant-updated', oderId: 'me', avatarUrl: NEXT }, ctx())
+    expect(changed.patch).toEqual({ connection: { ...s.connection, avatarUrl: NEXT } })
+    expect(changed.effects).toEqual([])
+    expect(reduceRoomSignal(s, { type: 'participant-updated', oderId: 'me', avatarUrl: null }, ctx()).patch?.connection?.avatarUrl).toBe('')
+    expect(reduceRoomSignal(s, { type: 'participant-updated', oderId: 'me', avatarUrl: 'javascript:alert(1)' }, ctx()).patch?.connection?.avatarUrl).toBe('')
+    expect(reduceRoomSignal(s, { type: 'participant-updated', oderId: 'me', avatarUrl: PHOTO }, ctx()).patch).toBeNull()
+    expect(reduceRoomSignal(s, { type: 'participant-updated', oderId: 'me' }, ctx()).patch).toBeNull()
+  })
+
+  it('participant-updated: 모르는 사람·관람자·같은 값·형식이 틀린 메시지는 처리한 것으로 보고 아무것도 바꾸지 않는다', () => {
     const s = inRoom({ roster: { a: withPhoto } })
     const nothing = { handled: true, patch: null, effects: [] }
     expect(reduceRoomSignal(s, { type: 'participant-updated', oderId: 'stranger', avatarUrl: PHOTO }, ctx())).toEqual(nothing)
-    expect(reduceRoomSignal(s, { type: 'participant-updated', oderId: 'me', avatarUrl: PHOTO }, ctx())).toEqual(nothing)
     expect(reduceRoomSignal(s, { type: 'participant-updated', oderId: 'a', avatarUrl: PHOTO }, ctx())).toEqual(nothing)
     expect(reduceRoomSignal(s, { type: 'participant-updated', oderId: 'a' }, ctx())).toEqual(nothing)
     expect(reduceRoomSignal(s, { type: 'participant-updated', avatarUrl: PHOTO }, ctx())).toEqual(nothing)

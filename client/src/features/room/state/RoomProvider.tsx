@@ -83,7 +83,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   // 게스트 닉네임은 세션 동안 고정
   const [guestSuffix] = useState(() => Math.random().toString(36).slice(2, 6))
   const nickname: string = user?.user_metadata?.nickname || `Guest${guestSuffix}`
-  // 내 프로필 사진(P2-32): 서버가 방에 알려 주는 값은 다른 연주자 것만 쓰고, 내 것은 로그인 정보에서 바로 읽는다
+  // 내 프로필 사진(P2-32): 서버 값을 기다리지 않고 로그인 정보에서 바로 읽는다. 연주 중에 서버가 내 사진이 바뀌었다고 알리면 그 값이 앞선다(signalReducer)
   const avatarUrl = profilePhotoOf(user)
 
   // 클릭 볼륨·뮤트·소리·첫 박 강조는 사용자별로 로컬에 저장해 방을 다시 들어와도 유지한다(PR #36 L5, P2-31). 기본값으로 시작하고
@@ -93,8 +93,12 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     return new RoomSessionStore({ ...base, connection: { ...base.connection, nickname, avatarUrl } })
   })
   useLayoutEffect(() => {
-    store.patch('connection', { nickname, avatarUrl })
-  }, [store, nickname, avatarUrl])
+    store.patch('connection', { nickname })
+  }, [store, nickname])
+  // 따로 둔다: 연주 중에 서버가 알려 준 내 사진(participant-updated)을 닉네임 변경이 옛 로그인 값으로 되돌리지 않게
+  useLayoutEffect(() => {
+    store.patch('connection', { avatarUrl })
+  }, [store, avatarUrl])
 
   /** 녹음이 엔진 믹스를 쓰는 중인지 (엔진 정지 시 녹음도 멈춘다: M4) */
   const recordingFromEngineRef = useRef(false)

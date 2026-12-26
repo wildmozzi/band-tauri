@@ -36,7 +36,7 @@ export interface ConnectionSlice {
   /** 서버가 판정한 내 방장 여부 (구 서버면 joinRoom 인자) */
   isRoomHost: boolean
   nickname: string
-  /** 내 프로필 사진(P2-32) — 서버 값을 기다리지 않고 내 로그인 정보에서 읽는다. 없으면 '' */
+  /** 내 프로필 사진(P2-32) — 내 로그인 정보에서 읽고, 연주 중에 서버가 바뀌었다고 알리면(participant-updated) 그 값. 없으면 '' */
   avatarUrl: string
 }
 

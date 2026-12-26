@@ -12,7 +12,7 @@ export interface PeerInstrument {
 }
 
 /**
- * 서버가 준 사진 주소를 한 번 더 거른다(performer-display-design 3.4절): 문자열·`http(s)://`·512자 이하가 아니면 사진 없음.
+ * 서버가 준 사진 주소를 한 번 더 거른다(performer-display-design 3.4절): 문자열·`http(s)://`·공백 없음·512자 이하가 아니면 사진 없음.
  * 누구의 사진인지는 서버가 정한다 — 여기서는 `<img src>`에 넣어도 되는 모양인지만 본다.
  */
 export function safeAvatarUrl(v: unknown): string | undefined {
