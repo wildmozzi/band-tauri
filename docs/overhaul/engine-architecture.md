@@ -40,7 +40,7 @@
                                                               └→ 로컬 FIFO → 로컬 소스 링(모니터·믹스 탭)
 수신  UDP ─(net 수신)→ 복호·검증 → 피어별 수신 SPSC 큐(헤더·도착 µs·페이로드, 넘치면 버리고 셈)
       ─(워커, 피어마다 service 직전)→ 큐 비우기 → JitterBuffer::insert → pop(디코드·은닉·보정) → 48k → 장치 레이트 → 피어 소스 SPSC 링
-출력  (RT 출력 콜백) 소스 링들 → 게인·팬(원자값) → 마스터·soft clip → 장치 ─┬→ 믹스 탭 링(관객 PA 버스) → band-mix-tap → 관람자 브릿지
+출력  (RT 출력 콜백) 소스 링들 → 게인·팬(원자값) → 마스터·soft clip → 장치 ─┬→ 믹스 탭 링(관객 PA 버스) → band-mix-tap → 관람자 브릿지(+ 연주자별 레벨 묶음)
                                                                      ├→ 녹음 링(소스별 + 개인 믹스 버스) → band-record → 파일
                                                                      └→ 메트로놈 클릭(장치 출력에만)
                                                                         음원(P2-38): band-backing(디코드·섞기·리샘플) → 음원 링 → RT 출력(장치 출력에만, 탭·녹음 제외)
@@ -65,7 +65,7 @@
 | `band-wasapi-enum`, `band-wasapi-probe` | `wasapi/{enumerate, probe}.rs` | 장치 열거·프로브(COM 격리), 호출 동안 | 기본 | 끝나면 join |
 | `band-audio` | `engine/startup.rs`(`open_audio`) | 장치 열기·스트림 가드 소유(cpal `Stream`이 `!Send`, ASIO/COM), 엔진 수명 | 기본 | `audio_stop` 원자값, join |
 | `band-worker` | `engine/startup.rs`(`spawn_worker`) | 엔진 워커, 엔진 수명 | MMCSS Pro Audio(준RT) | `worker_stop` 원자값, join |
-| `band-mix-tap` | `engine/mod.rs` | 믹스 탭 구독 동안 | 기본 | stop 원자값, join(탭 링 소비자를 돌려받음) |
+| `band-mix-tap` | `engine/mod.rs`(레벨 묶음은 `engine/levels.rs`) | 믹스 탭 구독 동안. 20 ms 믹스 청크를 내고, 레벨 구독이 있으면 청크 5개마다 연주자별 레벨 묶음도 낸다(P2-32) | 기본 | stop 원자값, join(탭 링 소비자를 돌려받음) |
 | `band-record` | `engine/record/writer.rs` | 녹음 중 | 기본 | 핸드오프 닫기, join |
 | `band-backing` | `engine/backing/feeder.rs` | 음원 디코드 → 섞기 → 리샘플 → 음원 링(P2-38), 엔진 수명(장치 레이트가 44.1~192 kHz일 때). 재생 중 10 ms, 쉬는 동안 200 ms 주기 | 기본 | stop 원자값 + `unpark`, join(`Engine::stop`에서 워커보다 먼저) |
 | `band-backing-convert-io` | `engine/backing/convert/job.rs` | 올릴 파일 변환(P2-38 C1b) 작업자 출력 읽기(열기 응답·진행률·결과). 해독·리샘플·인코드는 **자식 프로세스**(앱 실행 파일 + `--band-backing-convert-worker`, `convert/worker.rs` — 해독기 panic이 앱을 끝내지 않게)에서 돈다. 시험·측정은 같은 작업자를 스레드 `band-backing-convert`로(`ConvertWorker::InProcess`). 엔진과 무관(`EngineManager`의 `Backing` 소유) | 보통(읽기만). 자식 프로세스는 `BELOW_NORMAL_PRIORITY_CLASS` + 스레드 `THREAD_PRIORITY_BELOW_NORMAL` | 자식을 끝내면(취소·새 변환·버릴 때·정지 감시 20초 — `kill` 뒤 거둠) 출력이 닫혀 스스로 끝난다(join하지 않음). 자식은 Job Object(`sys::job`, 닫으면 끝남·1 GiB)에 들어 앱보다 오래 남지 않는다 |
@@ -89,6 +89,7 @@
 | 게인·팬·모니터·마스터, 관객 PA 게인(소스별 `pa_l/r`)·PA 전체 음량·"듣는 중" | 워커(소스 슬롯), 커맨드(`MixControls`) | RT 출력 | `AtomicF32`·`AtomicBool` | RT는 읽기만 |
 | 레벨·xrun·재생 프레임·콜백 시작/끝·실행시간 | RT | 워커, 통계 | `AudioCounters` 원자값 | 워커는 콜백 시작=끝일 때만 링 점유량과 짝지음 |
 | 믹스 탭·녹음 샘플 | RT 출력 | `band-mix-tap`, `band-record` | SPSC 링 | 느리면 RT가 버리고 센다 |
+| 소스별 누적 레벨(`SourceShared.level_acc` — 게인 전 제곱합 f64·프레임 수, `band_dsp::stats::LevelAcc`, P2-32) | RT 출력(콜백 끝에 슬롯마다 더함) | `band-mix-tap`(`engine/levels.rs` `LevelTap`, 100 ms마다) | 원자값 둘(`AtomicF64`·`AtomicU64`) | 쓰는 쪽이 하나라 `load` → 더하기 → `store`(CAS 없음). 읽는 쪽은 비우지 않고 직전 값과의 차이로 창 RMS를 낸다. 두 값(과 여러 슬롯)은 콜백이 돌지 않는 틈에 읽는다(`AudioCounters::read_between_callbacks` — 콜백 시작·끝 횟수가 같고 읽는 동안 그대로일 때, 읽는 쪽만의 일). 수가 아닌 제곱합은 더하지 않는다 |
 | 음원 블록(머리 `{epoch, start, frames}` + 샘플, `engine/backing/rt.rs`) | `band-backing` | RT 출력(`BackingRt::render`) | SPSC 링 2개(엔진 시작 때 할당·미리 들임) + 원자값(현재 epoch, `live_until`, 언더런·늦음 누적) | 쓰는 쪽은 샘플 먼저·머리 나중. 가득 차면 쓰는 쪽이 기다린다(버리지 않음). 콜백은 옛 epoch 블록을 한 번에 버린다 |
 | 음원 귀 시각 사상(`engine/backing/sync.rs` `MapCell`) | 워커(`BackingStage`, 5 ms마다) | `band-backing`, 통계 | `SeqCell`(기준 번호 + `EarMap`) | 읽는 쪽은 자기 계획의 기준 번호와 같은 값만 쓴다 |
 | 음원 기준 피어(`engine/backing/sync.rs` `RefPlan`) | 커맨드 스레드 | 워커 | 번호 원자값 + `Mutex`(워커는 번호가 바뀔 때만 `try_lock`) | 락을 못 잡으면 다음 반복에 다시 본다 |
@@ -187,7 +188,7 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 |---|---|
 | 0 | `engine::config`, `net::packet`, `engine::prio_slot`(⑩-0), `sys`, `sys::{prio, cpu, time}`(④), `error`(오류 코드 `Code`·`EngineError` — 커맨드 오류의 `"코드: 설명"` 꼴, #309 H1) |
 | 1 | `engine::{codec, resample, jitter, relay_codec, mixer, stats, rt_timing, peer_media}`(③), `engine::histo`(⑩-0), `net::{clock, crypto, types, media_link}`(③), `net::connlog`(P1-18), `diag::mask`, `engine::measure::analysis`(⑥-4), `engine::metronome::plan`(⑥-3), `engine::wasapi::format`(⑥-5), `net::peer::ping`(⑥-7) |
-| 2 | `engine::{rt, device, wasapi, record, metronome}`, `engine::{wav, flac}`(⑩-0에서 1 → 2: 파일 I/O), `engine::record::{rt_ring, marks, sidecar, writer}`(⑥-1), `engine::metronome::{click, sched}`(⑥-3), `engine::wasapi::{enumerate, stream, probe}`(⑥-5) |
+| 2 | `engine::{rt, device, wasapi, record, metronome}`, `engine::levels`(P2-32: 연주자별 레벨 묶음 + 계약 DTO `MixLevels`), `engine::{wav, flac}`(⑩-0에서 1 → 2: 파일 I/O), `engine::record::{rt_ring, marks, sidecar, writer}`(⑥-1), `engine::metronome::{click, sched}`(⑥-3), `engine::wasapi::{enumerate, stream, probe}`(⑥-5) |
 | 3 | `net`, `net::{peer, relay, stun, qos}`, `net::peer::descriptor`(⑥-7), `net::txlat`(⑩-0에서 1 → 3: `Mutex`·`Instant::now`) |
 | 4 | `engine::{worker, measure}`, `engine::measure::{loopback, echo}`(⑥-4) |
 | 5 | `engine`(`Engine`), `engine::{cpuprof, report}`, `engine::media_port`(⑩-0, 미디어 명령 큐의 제어 평면 쪽 끝 — ⑩-0~⑩-3에는 하네스가 써서 4, 하네스가 `tests/sim`으로 나간 뒤 ⑨b-2에서 5), `manager`, `settings`, `diag`, `diag::{timeline, export}`, `band-engine` 뿌리 `lib.rs`(모듈 선언뿐, ⑩-2) |
@@ -239,6 +240,7 @@ RT 경로 = `engine/rt.rs`의 `process` 함수들, 그것을 부르는 cpal·ASI
 | `engine/device/{mod, backend, select, cpal, fake, types}.rs` | `AudioBackend`(`backend`), 드라이버 선택(`select`), cpal 백엔드(ASIO 우회 — `mod.rs` 머리말, `cpal`), 가짜 장치(`fake`), 장치 값 타입(`types`) | 장치 지원 |
 | `engine/wasapi/{mod, format, enumerate, stream, probe}.rs` | 자체 WASAPI(이벤트 구동 독점, IAudioClient3): 형식·24비트 변환·오류 분류(`format`), COM 보조·열거(`enumerate`), 스트림·이벤트 루프·엔진용 열기·기본 장치 감시(`stream`, RT 포함), 스모크 프로브(`probe`). `mod.rs`는 옛 경로 `engine::wasapi::…`를 `pub use`로 유지 | WASAPI |
 | `engine/rt.rs` | RT 콜백(입력 → 링, 소스 링 → 믹스 → 출력) | RT 믹스 |
+| `engine/levels.rs` | 연주자별 레벨 묶음(P2-32): `band-mix-tap` 스레드가 슬롯별 누적 레벨(`SourceShared.level_acc`)의 차이로 100 ms 창 RMS를 내고 관객 PA 게인·전체 음량을 곱해 `MixLevels`로 낸다. RT 아님(콜백 쪽은 `rt.rs`의 더하기뿐). `engine` 파사드·net을 모른다 | 연주자별 레벨(계약 4절 `onLevels`) |
 | `crates/band-dsp/src/resample.rs` | 장치 레이트 ↔ 48kHz | 리샘플 |
 | `crates/band-engine/src/engine/backing/{mod, types, store, ctl, feeder, rt, encode}.rs` | 음원 함께 재생(P2-38 E2a, [backing-track-design.md](backing-track-design.md) 2.8·2.9절): `Backing`(창구 — `EngineManager`가 `Arc`로 갖고 엔진마다 넘긴다), 계약 DTO·한도(`types`, 순수), 적재·검증 저장소(`store`), 커맨드 ↔ 스레드 공유 상태(`ctl`), `band-backing` 스레드(`feeder`), 음원 링과 콜백 쪽 끝(`rt` — `BackingRt::render`만 RT), 올리기 변환 스레드(`encode`) | 음원 재생 경로·링 규약·커맨드(계약 1.6절·4절) |
 | `crates/band-dsp/src/backing/{varispeed, timeline, plan, servo}.rs` | 음원 함께 재생(P2-38 E1b·E2b): 가변 비율 리샘플러(위치를 직접 세는 sinc 다상 보간), 기울기 보정 장치 시간축, 귀 시각 사상·계획 → 트랙 위치 계산, 속도 서보(피드포워드 + PI) | 음원 속도 보정·시간축·시작 자리 규칙(backing-track-design 2.4·2.5절). 이득·`SLOPE_MIN_POINTS`를 바꾸면 `tests/backing_sync.rs`의 `alignment_table`을 다시 돌린다 |

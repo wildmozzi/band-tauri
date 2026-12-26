@@ -20,7 +20,7 @@ use ringbuf::{HeapCons, HeapProd, HeapRb};
 
 use band_dsp::config::MAX_DEVICE_RATE;
 use band_dsp::mixer::{soft_clip, MixControls};
-use band_dsp::stats::{AtomicF32, AudioCounters};
+use band_dsp::stats::{AtomicF32, AudioCounters, LevelAcc};
 
 /// 콜백 내부 처리 단위(프레임). 스크래치 버퍼 크기를 결정한다.
 const RT_CHUNK_FRAMES: usize = 256;
@@ -293,6 +293,9 @@ pub struct SourceShared {
     pub(crate) underrun_frames: AtomicU64,
     /// 콜백 1회분 소스 RMS(0..1).
     pub(crate) level: AtomicF32,
+    /// 누적 제곱합·프레임 수(게인 전, P2-32). 콜백이 끝에서 `level`과 함께 더하고, 믹스 탭 스레드가 두 시점의 차이로 창 RMS를
+    /// 낸다(`engine/levels.rs` — 연주자별 레벨 묶음). 엔진이 다시 열리면 0부터다.
+    pub level_acc: LevelAcc,
     /// 슬롯 점유자(피어 ssrc, 로컬은 0). 워커가 `SLOT_ACTIVE`로 바꾸기 전에 넣는다. 녹음 트랙 구분용(P2-4).
     pub(crate) occupant: AtomicU32,
 }
@@ -782,6 +785,8 @@ impl OutputRt {
         }
         for (sh, acc) in self.bank.slots.iter().zip(self.level_acc.iter()) {
             sh.level.store(rms_of(*acc, frames * 2));
+            // 연주자별 레벨 묶음용 누적(P2-32): 슬롯마다 원자값 읽기 2·쓰기 2. 빈 슬롯은 제곱합 0에 프레임 수만 는다.
+            sh.level_acc.add(*acc, frames);
         }
         self.counters.out_played_frames.fetch_add(frames as u64, Ordering::Relaxed);
         self.counters.output_level.store(rms_of(sum_sq, frames * 2));
@@ -895,6 +900,77 @@ mod tests {
         }
         assert!(dev[10..].iter().all(|&x| x == 0.0));
         assert_eq!(feed.prods[LOCAL_SOURCE].occupied_len(), 0);
+    }
+
+    /// P2-32: 콜백마다 슬롯의 누적 제곱합·프레임 수가 더해진다(게인 전 — 버스·PA 게인과 무관). 빈 슬롯은 프레임 수만 는다.
+    #[test]
+    fn level_acc_accumulates_per_callback_before_gains() {
+        let (mut rt, mut feed, _, _) = out_rt();
+        activate(&feed, 3, true);
+        feed.bank.slots[3].set_gains((0.0, 0.0), (0.0, 0.0), (0.0, 0.0));
+        let acc = |s: usize| feed.bank.slots[s].level_acc.mark();
+        let (m0, idle0) = (acc(3), acc(5));
+        feed.prods[3].push_slice(&[0.5f32; 256]);
+        rt.process(&mut [0f32; 256], 2);
+        let m1 = acc(3);
+        assert!((m0.rms_until(&m1) - 0.5).abs() < 1e-6, "게인이 0이어도 게인 전 값");
+        assert!((feed.bank.slots[3].level.load() - 0.5).abs() < 1e-6, "통계용 콜백 1회분 값은 그대로");
+        // 크기가 다른 콜백(4채널 장치 300프레임 = 내부 청크 256을 넘는다)도 그 프레임 수만큼
+        feed.prods[3].push_slice(&[0.25f32; 600]);
+        rt.process(&mut [0i16; 1200], 4);
+        let m2 = acc(3);
+        assert!((m1.rms_until(&m2) - 0.25).abs() < 1e-6);
+        assert!((m0.rms_until(&m2) - ((0.25 * 128.0 + 0.0625 * 300.0) / 428.0f32).sqrt()).abs() < 1e-6, "두 콜백에 걸친 창");
+        // 빈 슬롯: 제곱합 0, 프레임 수는 같이 는다(창 RMS 0)
+        assert_eq!(idle0.rms_until(&acc(5)), 0.0);
+        assert_ne!(idle0, acc(5));
+    }
+
+    /// P2-32(설계 1.2절 (1), 리뷰 M4): 같은 신호를 128·256·1024프레임 콜백으로 돌려도 100 ms 창 RMS가 같다(±0.2 dB) — 낮은 음
+    /// (41 Hz, 창에 4주기)에서도. 콜백 1회분 RMS(`level`)는 콜백이 짧을수록 순간 진폭에 가까워져 버퍼 크기에 따라 달라진다.
+    #[test]
+    fn window_rms_is_independent_of_callback_size() {
+        const AMP: f32 = 0.5;
+        let db = |x: f32| 20.0 * (x / (AMP / 2f32.sqrt())).log10();
+        for hz in [41.0f64, 1000.0] {
+            let mut per_size = Vec::new();
+            for frames in [128usize, 256, 1024] {
+                let (mut rt, mut feed, _, _) = out_rt();
+                activate(&feed, 3, true);
+                let acc = &feed.bank.slots[3].level_acc;
+                let mut dev = vec![0f32; frames * 2];
+                let mut src = vec![0f32; frames * 2];
+                let (mut n, mut since, mut from) = (0u64, 0usize, acc.mark());
+                let (mut windows, mut cb_levels) = (Vec::new(), Vec::new());
+                while windows.len() < 10 {
+                    for f in src.as_chunks_mut::<2>().0 {
+                        *f = [((n as f64 / 48_000.0) * hz * std::f64::consts::TAU).sin() as f32 * AMP; 2];
+                        n += 1;
+                    }
+                    feed.prods[3].push_slice(&src);
+                    rt.process(&mut dev, 2);
+                    cb_levels.push(feed.bank.slots[3].level.load());
+                    since += frames;
+                    // 탭 스레드처럼 100 ms(4800프레임)가 넘는 첫 콜백 경계에서 읽는다(경계는 콜백 크기마다 다르다)
+                    if since >= 4800 {
+                        let now = acc.mark();
+                        windows.push(from.rms_until(&now));
+                        (from, since) = (now, 0);
+                    }
+                }
+                for w in &windows {
+                    assert!(db(*w).abs() < 0.2, "{hz} Hz, {frames}프레임 콜백: 창 RMS {w} ({:+.2} dB)", db(*w));
+                }
+                let spread = cb_levels.iter().fold((f32::MAX, 0f32), |(lo, hi), &x| (lo.min(x), hi.max(x)));
+                per_size.push((frames, windows[5], spread));
+            }
+            println!("{hz} Hz 창 RMS(콜백 크기, 창 RMS, 콜백 1회분 RMS 최소~최대): {per_size:?}");
+            // 대조: 41 Hz에서 128프레임 콜백 1회분 값은 순간 진폭을 따라 크게 흔들린다(창 RMS가 필요한 이유)
+            if hz < 100.0 {
+                let (_, _, (lo, hi)) = per_size[0];
+                assert!(hi / lo.max(1e-6) > 2.0, "콜백 1회분 값이 흔들리지 않는다: {lo}..{hi}");
+            }
+        }
     }
 
     #[test]

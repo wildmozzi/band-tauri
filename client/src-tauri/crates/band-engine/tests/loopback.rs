@@ -32,6 +32,7 @@ use band_dsp::jitter as jitter_stats;
 use band_dsp::mixer::MixControls;
 use band_dsp::types::PeerStateKind;
 use band_engine::testing::error::Code;
+use band_engine::testing::engine::levels::MixLevels;
 use band_engine::testing::engine::Engine;
 use band_engine::testing::manager::EngineManager;
 use band_engine::testing::net::crypto::KeyPair;
@@ -1440,6 +1441,97 @@ fn peer_attached_with_initial_pa_never_leaks_at_default() {
     // 값을 넘기며 다시 붙임: 넘긴 값이 이긴다 → 방송에 들린다
     b.add_peer_with_pa("alice".into(), &desc_a, None, Some((1.0, false, 0.0))).unwrap();
     assert!(wait_until(HANG, || tap.lock().1 > 0.3), "넘긴 PA 값이 적용되지 않음: 피크 {}", tap.lock().1);
+    drop(a);
+}
+
+/// 연주자별 레벨 묶음(P2-32) 끝에서 끝: A(1 kHz 사인, 진폭 0.5) → B(무음 입력). B가 레벨을 구독하면 100 ms 묶음에 A가 기대 dB
+/// (±1 dB)로, 내 입력은 `peerId: null`로 실린다. 값은 **관객 PA 뒤**다 — PA 게인·전체 음량을 바꾸면 따라 바뀌고 PA 음소거면 0,
+/// 개인 믹서로 A를 음소거해도 그대로다. 묶음마다 첫 둘은 건너뛰고 뒤 10묶음의 중앙값으로 본다(설정이 창 중간에 바뀐 묶음·은닉 제외).
+#[test]
+fn performer_levels_follow_audience_pa_not_personal_mix() {
+    let _g = RT_LOCK.lock();
+    const AMP: f32 = 0.5;
+    let sine_1k: Arc<band_engine::testing::engine::device::fake::SourceFn> = Arc::new(|start: u64, ch: usize, buf: &mut [f32]| {
+        for (i, frame) in buf.chunks_exact_mut(ch).enumerate() {
+            let t = (start + i as u64) as f64 / 48_000.0;
+            frame.fill((t * 1000.0 * std::f64::consts::TAU).sin() as f32 * AMP);
+        }
+    });
+    let controls_b = Arc::new(MixControls::default());
+    let a = Engine::start(config(128, 5.0), Arc::new(FakeBackend::new(48_000, sine_1k)), Arc::new(MixControls::default()), Some(("alice".into(), test_net()))).unwrap();
+    let mut b = Engine::start(config(128, 5.0), Arc::new(FakeBackend::silence(48_000)), controls_b.clone(), Some(("bob".into(), test_net()))).unwrap();
+    let (addr_a, addr_b) = (local_addr(&a), local_addr(&b));
+    a.add_peer("bob".into(), &with_candidate(b.descriptor().unwrap(), addr_b)).unwrap();
+    b.add_peer("alice".into(), &with_candidate(a.descriptor().unwrap(), addr_a)).unwrap();
+    assert!(wait_connected(&a, HANG) && wait_connected(&b, HANG), "연결 실패");
+
+    let got: Arc<Mutex<Vec<MixLevels>>> = Arc::new(Mutex::new(Vec::new()));
+    let chunks = Arc::new(AtomicUsize::new(0));
+    let subscribe = |b: &mut Engine| {
+        let (g, c) = (got.clone(), chunks.clone());
+        b.subscribe_mix_with_levels(Box::new(move |_| {
+            c.fetch_add(1, Ordering::Relaxed);
+        }), Some(Box::new(move |l| g.lock().push(l)))).unwrap();
+    };
+    subscribe(&mut b);
+    let level_of = |l: &MixLevels, peer: Option<&str>| l.levels.iter().find(|x| x.peer_id.as_deref() == peer).map(|x| x.level);
+    // 지금부터 12묶음을 기다려 첫 둘을 건너뛴 10묶음의 A 레벨 중앙값(A가 없는 묶음은 0으로 센다).
+    let median = |what: &str| -> f32 {
+        let from = got.lock().len();
+        assert!(wait_until(HANG, || got.lock().len() >= from + 12), "{what}: 레벨 묶음이 오지 않는다");
+        let mut v: Vec<f32> = got.lock()[from + 2..from + 12].iter().map(|l| level_of(l, Some("alice")).unwrap_or(0.0)).collect();
+        v.sort_by(f32::total_cmp);
+        let m = (v[4] + v[5]) / 2.0;
+        println!("연주자 레벨 — {what}: 중앙값 {m:.4} ({:+.2} dB re 사인 RMS), 10묶음 {v:.3?}", 20.0 * (m / (AMP / 2f32.sqrt())).max(1e-9).log10());
+        m
+    };
+    let within_1db = |x: f32, want: f32| (20.0 * (x / want).log10()).abs() < 1.0;
+    let sine_rms = AMP / 2f32.sqrt();
+
+    // A의 소리가 묶음에 실리기 시작할 때까지(슬롯 배정·지터 버퍼가 차는 구간) 기다린 뒤 잰다
+    assert!(wait_until(HANG, || got.lock().last().and_then(|l| level_of(l, Some("alice"))).is_some_and(|x| x > sine_rms * 0.8)), "A가 레벨 묶음에 실리지 않는다");
+    let base = median("기본값");
+    assert!(within_1db(base, sine_rms), "기본값: {base} ≠ 사인 RMS {sine_rms}");
+    // 내 입력은 peerId null로 맨 앞에, 무음이라 0
+    let last = got.lock().last().cloned().unwrap();
+    assert_eq!(last.levels.first().map(|x| (x.peer_id.clone(), x.level)), Some((None, 0.0)), "{last:?}");
+    assert_eq!(last.levels.len(), 2, "{last:?}");
+
+    // 개인 믹서로 A를 음소거·팬: 관객 PA 뒤 값은 그대로
+    b.set_peer_gain("alice", 0.3, true, Some(-1.0)).unwrap();
+    let personal = median("개인 믹서 음소거");
+    assert!(within_1db(personal, sine_rms), "개인 믹서가 레벨을 바꿨다: {personal}");
+    // PA 게인 0.5(−6 dB) → 절반, PA 전체 음량 0.5 → 다시 절반
+    b.set_pa_gain("alice", 0.5, false, None).unwrap();
+    let pa_half = median("PA 게인 0.5");
+    assert!(within_1db(pa_half, sine_rms * 0.5), "PA 게인 0.5: {pa_half}");
+    controls_b.pa_master.store(0.5);
+    let master_half = median("PA 전체 음량 0.5");
+    assert!(within_1db(master_half, sine_rms * 0.25), "PA 전체 음량 0.5: {master_half}");
+    // PA 음소거 → 0(묶음에는 계속 실린다)
+    b.set_pa_gain("alice", 1.0, true, None).unwrap();
+    assert_eq!(median("PA 음소거"), 0.0);
+    assert!(got.lock().last().is_some_and(|l| level_of(l, Some("alice")) == Some(0.0)), "PA 음소거한 연주자도 0으로 실린다");
+
+    // seq는 0부터 1씩, 묶음은 믹스 청크 5개마다 하나(밀리면 덜 올 수는 있어도 더 오지는 않는다)
+    b.unsubscribe_mix();
+    let (bundles, n_chunks) = (got.lock().clone(), chunks.load(Ordering::Relaxed));
+    assert!(bundles.iter().enumerate().all(|(i, l)| l.seq == i as u32), "seq가 0부터 1씩 늘지 않는다");
+    assert!(bundles.len() <= n_chunks / 5 && bundles.len() * 5 * 2 >= n_chunks, "묶음 {}개 / 믹스 청크 {n_chunks}개", bundles.len());
+    // 구독을 끊으면 묶음도 멎고, 다시 구독하면 seq 0부터
+    got.lock().clear();
+    subscribe(&mut b);
+    assert!(wait_until(HANG, || got.lock().len() >= 2), "다시 구독한 뒤 묶음이 오지 않는다");
+    assert_eq!(got.lock()[..2].iter().map(|l| l.seq).collect::<Vec<_>>(), [0, 1]);
+    // 레벨 없이 구독하면(지금까지의 동작) 믹스 청크만 온다: 청크 15개(묶음 3개 몫)가 지나도 묶음은 없다
+    let plain = Arc::new(AtomicUsize::new(0));
+    let p = plain.clone();
+    b.subscribe_mix(Box::new(move |_| {
+        p.fetch_add(1, Ordering::Relaxed);
+    })).unwrap();
+    got.lock().clear();
+    assert!(wait_until(HANG, || plain.load(Ordering::Relaxed) >= 15), "믹스 청크가 오지 않는다");
+    assert!(got.lock().is_empty(), "레벨을 구독하지 않았는데 묶음이 왔다");
     drop(a);
 }
 

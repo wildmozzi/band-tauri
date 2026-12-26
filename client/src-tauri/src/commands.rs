@@ -18,7 +18,7 @@
 use band_engine::error::{Code, EngineError};
 use std::sync::Arc;
 
-use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request, Response};
+use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, JavaScriptChannelId, Request, Response};
 use tauri::State;
 
 use band_engine::diag::Diagnostics;
@@ -31,6 +31,7 @@ use band_engine::engine::device::select::SystemBackend;
 use band_engine::engine::device::types::DeviceInfo;
 use band_engine::engine::metronome::plan::{ClickSound, MetronomeConfig, MetronomePlan};
 use band_engine::engine::record::sidecar::{RecordOptions, RecordStats, RecordSummary};
+use band_engine::engine::levels::MixLevels;
 use band_engine::engine::report::EngineStats;
 use band_engine::manager::{ConvertWorker, EngineManager};
 use band_engine::net::peer::LocalDescriptor;
@@ -636,16 +637,35 @@ pub async fn engine_backing_convert_cancel(state: State<'_, EngineState>, conver
     .await
 }
 
+/// 믹스 구독(설계 4절). `on_levels`(P2-32, 선택)가 있으면 연주자별 레벨 묶음 `MixLevels`(JSON)도 100 ms마다 보낸다.
+///
+/// `on_levels`의 형: Tauri의 `Channel<T>`는 `Deserialize`가 아니라 커맨드 인자로 `Option<Channel<T>>`를 받을 수 없다
+/// (`CommandArg`는 `Channel<T>` 자신과 `Deserialize` 타입에만 구현돼 있다 — tauri 2.12 `ipc/channel.rs`). 그래서 `Deserialize`인
+/// 채널 ID(`JavaScriptChannelId`)를 선택 인자로 받아 부른 웹뷰에 붙인다(`channel_on`). 프론트에서 보면 같은 `Channel`이다.
 #[tauri::command]
-pub async fn engine_subscribe_mix(state: State<'_, EngineState>, on_chunk: Channel<InvokeResponseBody>) -> Ipc<()> {
+pub async fn engine_subscribe_mix<R: tauri::Runtime>(
+    webview: tauri::Webview<R>,
+    state: State<'_, EngineState>,
+    on_chunk: Channel<InvokeResponseBody>,
+    on_levels: Option<JavaScriptChannelId>,
+) -> Ipc<()> {
     let m = state.0.clone();
+    let on_levels: Option<Channel<MixLevels>> = on_levels.map(|id| id.channel_on(webview));
     blocking(move || {
         m.with_engine(|e| {
-            e.subscribe_mix(Box::new(move |bytes| {
+            let chunks: Box<dyn FnMut(Vec<u8>) + Send> = Box::new(move |bytes| {
                 if let Err(err) = on_chunk.send(InvokeResponseBody::Raw(bytes)) {
                     log::warn!("믹스 청크 전송 실패: {err}");
                 }
-            }))
+            });
+            let levels = on_levels.map(|ch| -> Box<dyn FnMut(MixLevels) + Send> {
+                Box::new(move |l| {
+                    if let Err(err) = ch.send(l) {
+                        log::warn!("레벨 묶음 전송 실패: {err}");
+                    }
+                })
+            });
+            e.subscribe_mix_with_levels(chunks, levels)
         })
     })
     .await
@@ -1151,6 +1171,59 @@ mod tests {
         assert_eq!(l.admit(a, 1_200), None, "a는 그대로 제한");
         assert_eq!(l.admit(c, 1_300), Some(0), "밀려난 자리는 다시 처음처럼");
         assert_eq!(warn_site(&"가".repeat(100)), warn_site(&format!("{}나", "가".repeat(60))), "콜론 없으면 앞 48글자");
+    }
+
+    /// P2-32 계약(설계 4절 `engine_subscribe_mix`): `onLevels`는 선택 인자다. 웹뷰가 부르는 모양 그대로(IPC 요청 → 커맨드) 본다 —
+    /// 없이 불러도(지금까지의 앱), `null`이어도, 채널을 줘도 인자 해석을 지나 엔진에 닿고, 채널이 아닌 값은 인자 오류로 거절된다.
+    /// 레벨 값 자체는 엔진 시험(`engine::levels::tests`, `tests/loopback.rs`)이 본다.
+    #[test]
+    fn subscribe_mix_takes_optional_levels_channel() {
+        use tauri::ipc::CallbackFn;
+        use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
+
+        let src: Arc<SourceFn> = Arc::new(|_: u64, _: usize, b: &mut [f32]| b.fill(0.1));
+        let manager = Arc::new(EngineManager::new(Arc::new(FakeBackend::new(48_000, src)), NetOptions::default()));
+        let app = mock_builder()
+            .manage(EngineState(manager.clone()))
+            .invoke_handler(tauri::generate_handler![engine_subscribe_mix, engine_unsubscribe_mix])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let call = |cmd: &str, args: serde_json::Value| -> Result<(), String> {
+            let request = tauri::webview::InvokeRequest {
+                cmd: cmd.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }.parse().unwrap(),
+                body: InvokeBody::Json(args),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.to_string(),
+            };
+            get_ipc_response(&window, request).map(|_| ()).map_err(|e| e.as_str().unwrap_or_default().to_string())
+        };
+        let shapes = [
+            serde_json::json!({ "onChunk": "__CHANNEL__:1" }),
+            serde_json::json!({ "onChunk": "__CHANNEL__:1", "onLevels": null }),
+            serde_json::json!({ "onChunk": "__CHANNEL__:1", "onLevels": "__CHANNEL__:2" }),
+        ];
+        // 엔진이 꺼져 있으면: 세 모양 모두 인자 해석을 지나 엔진 오류로 끝난다
+        for args in &shapes {
+            let e = call("engine_subscribe_mix", args.clone()).unwrap_err();
+            assert!(e.starts_with("engine-not-running"), "{args}: {e}");
+        }
+        // 채널이 아닌 값은 인자 오류(엔진 오류가 아니다)
+        for bad in [serde_json::json!(5), serde_json::json!("levels"), serde_json::json!({})] {
+            let e = call("engine_subscribe_mix", serde_json::json!({ "onChunk": "__CHANNEL__:1", "onLevels": bad })).unwrap_err();
+            assert!(!e.starts_with("engine-not-running") && e.contains("onLevels"), "{bad}: {e}");
+        }
+        // 엔진이 돌면: 세 모양 모두 구독되고(다시 구독은 교체), 끊을 수 있다
+        manager.start_monitor_only(EngineConfig { buffer_size: 128, ..Default::default() }).unwrap();
+        for args in &shapes {
+            call("engine_subscribe_mix", args.clone()).unwrap_or_else(|e| panic!("{args}: {e}"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        call("engine_unsubscribe_mix", serde_json::json!({})).unwrap();
+        manager.stop();
     }
 
     /// 경계 형 자체: 코드 있는 오류는 그대로, 코드 없는 문장은 `engine-internal`로 감싸고, IPC에는 문자열 하나로 나간다.

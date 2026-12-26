@@ -36,6 +36,8 @@ const ADAPTER_MAY_USE: &[&str] = &[
     "engine::device::types",
     "engine::device::select",
     "engine::backing::types",
+    // 연주자별 레벨 묶음의 계약 DTO(`MixLevels` — `engine_subscribe_mix`의 `onLevels` 채널 타입, P2-32).
+    "engine::levels",
     "engine::measure",
     "engine::metronome::plan",
     "engine::record::sidecar",

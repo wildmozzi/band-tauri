@@ -11,6 +11,7 @@ pub mod backing;
 pub(crate) mod cpuprof;
 pub mod device;
 pub(crate) mod flac;
+pub mod levels;
 pub mod measure;
 pub(crate) mod media_port;
 pub mod metronome;
@@ -131,6 +132,8 @@ pub struct Engine {
     ended_conn: Vec<crate::net::connlog::ConnEvent>,
     /// 출력 콜백이 장치 레이트로 채우는 믹스 탭 링의 소비자. 구독 중에는 탭 스레드가 가진다.
     tap_cons: Mutex<Option<HeapCons<rt::TapSample>>>,
+    /// 소스 슬롯 공유 상태. 믹스 탭 스레드가 연주자별 레벨 묶음을 만들 때 읽는다(P2-32, `levels.rs`).
+    source_bank: Arc<rt::SourceBank>,
     measure: MeasureCtl,
     /// 엔진 수명 동안 쥐는 1ms 타이머 해상도(P1-2). `stop`에서 놓는다.
     timer: Option<prio::TimerResolution>,
@@ -202,6 +205,7 @@ impl Engine {
             net: None,
             ended_conn: Vec::new(),
             tap_cons: Mutex::new(Some(control.tap)),
+            source_bank: control.bank,
             measure: MeasureCtl { shared: control.measure_sh, ends: Arc::new(Mutex::new(Some(control.measure_ends))), echo: Arc::new(control.echo) },
             timer: Some(timer),
             metronome: control.metronome,
@@ -544,7 +548,14 @@ impl Engine {
     /// 믹스 구독. 20ms마다 콜백 호출. 기존 구독은 교체된다.
     /// 출력 콜백은 장치 레이트로 탭 링을 채운다. 탭 스레드가 48kHz로 리샘플(장치가 48k면 그대로)해
     /// 20ms 청크로 보낸다.
-    pub fn subscribe_mix(&mut self, mut cb: MixCallback) -> Result<(), String> {
+    pub fn subscribe_mix(&mut self, cb: MixCallback) -> Result<(), String> {
+        self.subscribe_mix_with_levels(cb, None)
+    }
+
+    /// `subscribe_mix` + 연주자별 레벨 묶음(P2-32, 설계 4절 `engine_subscribe_mix`의 `onLevels`): `levels`가 있으면 믹스 청크
+    /// 5개(100 ms)마다 슬롯별 관객 PA 뒤 레벨을 한 묶음으로 낸다(`levels.rs`). 수명은 믹스 구독과 같다 — `unsubscribe_mix`·엔진
+    /// 정지에서 같이 끝나고, 다시 구독하면 `seq`가 0부터다. 없으면 레벨은 계산하지 않는다.
+    pub fn subscribe_mix_with_levels(&mut self, mut cb: MixCallback, levels: Option<levels::LevelsCallback>) -> Result<(), String> {
         self.unsubscribe_mix();
         let mut cons = self.tap_cons.lock().take().ok_or_else(|| Code::EngineMixUnavailable.err("믹스 탭을 쓸 수 없습니다"))?;
         // 믹스 탭(관람 송출·녹음 쪽)은 지연보다 음질이라 설정과 상관없이 sinc(P2-17e). 장치가 48k면 통과.
@@ -557,9 +568,17 @@ impl Engine {
         };
         let stop = Arc::new(AtomicBool::new(false));
         let st = stop.clone();
+        // 레벨 묶음에 필요한 것(탭 스레드로 넘긴다): 슬롯 공유 상태, PA 전체 음량, 콜백 시작·끝 횟수, ssrc → 피어 ID(녹음 트랙 이름과 같은 표).
+        let level_parts = levels.map(|cb| {
+            let net = self.net.as_ref().map(|n| n.shared().clone());
+            let resolve: levels::PeerLookup = Box::new(move |ssrc| net.as_ref().and_then(|n| n.peer_id_for_ssrc(ssrc)));
+            (self.source_bank.clone(), self.controls.clone(), self.counters.clone(), resolve, cb)
+        });
         let spawned = std::thread::Builder::new().name("band-mix-tap".into()).spawn(move || {
             // 구독 전 쌓인(가득 찬) 오래된 믹스는 버린다.
             cons.clear();
+            // 레벨 창의 기준도 같은 자리에서 잡는다: 구독 전 구간은 첫 창에 들지 않는다.
+            let mut level_tap = level_parts.map(|(bank, controls, counters, resolve, cb)| levels::LevelTap::new(bank, controls, counters, resolve, cb));
             let mut tmp = vec![0f32; 8192];
             let mut chunk = vec![0f32; MIX_CHUNK_FRAMES * 2];
             while !st.load(Ordering::Relaxed) {
@@ -570,6 +589,7 @@ impl Engine {
                     }
                     rs.push(&tmp[..n]);
                 }
+                let mut sent = 0;
                 while rs.available() >= MIX_CHUNK_FRAMES {
                     let n = rs.pop(&mut chunk) * 2;
                     let mut bytes = Vec::with_capacity(n * 4);
@@ -577,6 +597,10 @@ impl Engine {
                         bytes.extend_from_slice(&s.to_le_bytes());
                     }
                     cb(bytes);
+                    sent += 1;
+                }
+                if let Some(l) = level_tap.as_mut() {
+                    l.chunks(sent);
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }

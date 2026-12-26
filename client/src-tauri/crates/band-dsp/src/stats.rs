@@ -35,6 +35,79 @@ impl AtomicF32 {
     }
 }
 
+/// f64를 비트로 저장하는 원자값(`AtomicF32`의 f64 판, 처음 값 0). `load`·`store`뿐이다 — 더하기는 쓰는 쪽이 하나일 때만
+/// `load` → `store`로 한다(`LevelAcc::add`).
+#[derive(Debug, Default)]
+pub(crate) struct AtomicF64(AtomicU64);
+
+impl AtomicF64 {
+    #[inline]
+    pub(crate) fn load(&self) -> f64 {
+        f64::from_bits(self.0.load(Ordering::Relaxed))
+    }
+    #[inline]
+    pub(crate) fn store(&self, v: f64) {
+        self.0.store(v.to_bits(), Ordering::Relaxed)
+    }
+}
+
+/// 소스 하나의 누적 레벨(P2-32): 지금까지의 스테레오 제곱합과 프레임 수. 쓰는 쪽은 **하나**(출력 콜백)이고 콜백마다 한 번
+/// 더한다. 읽는 쪽은 값을 비우지 않고 두 시점의 차이([`LevelMark::rms_until`])로 그 창의 RMS를 낸다 — 창 길이는 읽는 쪽이
+/// 정하므로 콜백 크기(장치 버퍼)와 무관하고, 읽는 쪽이 값을 건드리지 않아 경합으로 잃거나 두 번 세지 않는다.
+/// 정밀도: f64 누적은 값이 커질수록 작은 소리를 덜 구분한다 — 가득 찬 신호로 12일을 돌린 뒤(누적 ≈ 1e11) −40 dB 창은 1% 안이고
+/// (시험), 그때의 −80 dB 창은 콜백 한 번 몫이 반올림 아래라 0으로 읽힌다. 레벨 막대(바닥 −72 dB)에는 충분하다. 엔진이 다시 열리면 0부터다.
+///
+/// 수가 아닌 값(NaN·±Inf — f32 장치의 글리치 샘플)은 더하지 않는다: 누적 값이라 한 번 들어가면 그 뒤 모든 창이 0이 된다(#374 리뷰 M1).
+#[derive(Debug, Default)]
+pub struct LevelAcc {
+    sum: AtomicF64,
+    frames: AtomicU64,
+}
+
+impl LevelAcc {
+    /// RT: 콜백 한 번의 제곱합(L² + R²의 합)과 프레임 수를 더한다. 원자값 읽기 2·쓰기 2, CAS 없음(쓰는 쪽이 하나여야 한다).
+    ///
+    /// 수가 아닌 제곱합(NaN·Inf 샘플이 낀 콜백)은 더하지 않고 프레임 수만 센다 — 그 콜백은 창에서 무음으로 친다. 누적 값이 이미
+    /// 수가 아니면(지금 경로로는 생기지 않는다) 0부터 다시 쌓는다: 어떤 경로로 더럽혀져도 다음 콜백에서 낫고, 슬롯을 이어받는
+    /// 다음 피어에게 넘어가지 않는다. 비교 둘뿐이라 panic·할당이 없다.
+    #[inline]
+    pub fn add(&self, sum_sq: f32, frames: usize) {
+        let sum = self.sum.load();
+        let sum = if sum.is_finite() { sum } else { 0.0 };
+        let more = if sum_sq.is_finite() { f64::from(sum_sq) } else { 0.0 };
+        self.sum.store(sum + more);
+        self.frames.store(self.frames.load(Ordering::Relaxed) + frames as u64, Ordering::Relaxed);
+    }
+
+    /// 지금의 누적 값. 두 값을 따로 읽으므로 그 사이에 콜백이 끼면 콜백 한 번 몫이 어긋난다(다음 창에서 상쇄 — 누적 값이라 잃지는
+    /// 않는다). 어긋남 없이 읽으려면 콜백이 돌지 않는 틈에 읽는다: [`AudioCounters::read_between_callbacks`].
+    pub fn mark(&self) -> LevelMark {
+        LevelMark { sum: self.sum.load(), frames: self.frames.load(Ordering::Relaxed) }
+    }
+}
+
+/// [`LevelAcc`]를 읽은 한 시점.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LevelMark {
+    sum: f64,
+    frames: u64,
+}
+
+impl LevelMark {
+    /// 이 시점부터 `now`까지 창의 스테레오 RMS(0..1 선형): `√(Δsum / (2 × Δframes))`. 창에 프레임이 없으면(콜백이 멎음) 0.
+    pub fn rms_until(&self, now: &LevelMark) -> f32 {
+        let frames = now.frames.saturating_sub(self.frames);
+        if frames == 0 {
+            return 0.0;
+        }
+        let mean = (now.sum - self.sum).max(0.0) / (2.0 * frames as f64);
+        (mean.sqrt() as f32).min(1.0)
+    }
+}
+
+/// [`AudioCounters::read_between_callbacks`]가 콜백과 겹치면 다시 읽어 보는 횟수 상한.
+const QUIET_READ_TRIES: usize = 5;
+
 /// RT 콜백과 워커가 공유하는 오디오 카운터.
 #[derive(Debug, Default)]
 pub struct AudioCounters {
@@ -79,6 +152,28 @@ pub struct AudioCounters {
     pub audio_thread: crate::prio_slot::PrioSlot,
     /// 입·출력 콜백 실행시간 히스토그램(P1-10). 콜백은 원자 덧셈만 한다.
     pub rt_timing: crate::rt_timing::RtTiming,
+}
+
+impl AudioCounters {
+    /// 출력 콜백이 돌지 않는 틈에 `read`를 돌려 그 값을 준다(읽는 쪽 전용 — 콜백은 아무것도 더 하지 않는다, #374 리뷰 L2).
+    /// 콜백은 시작에서 `out_cb_begin`, 끝에서 `out_cb_end`를 올린다(SeqCst). 읽기 전에 둘이 같고 읽은 뒤에도 `out_cb_begin`이
+    /// 그대로면 그 사이에 콜백이 쓴 것이 없다 — 콜백이 여러 원자값에 나눠 쓰는 값(슬롯별 누적 레벨의 제곱합·프레임 수, 여러
+    /// 슬롯)을 한 시점의 것으로 읽는다. 겹쳤으면 `wait`(읽는 스레드가 정한 짧은 기다림)를 부르고 다시 읽는다. `QUIET_READ_TRIES`번
+    /// 모두 겹치면 마지막에 읽은 값을 그대로 준다(콜백 한 번 몫이 어긋날 수 있다 — 누적 값이라 다음 창에서 상쇄된다).
+    /// RT 스레드에서 부르지 않는다.
+    pub fn read_between_callbacks<T>(&self, mut read: impl FnMut() -> T, mut wait: impl FnMut()) -> T {
+        let mut tries = 0;
+        loop {
+            let begin = self.out_cb_begin.load(Ordering::SeqCst);
+            let idle = begin == self.out_cb_end.load(Ordering::SeqCst);
+            let v = read();
+            tries += 1;
+            if (idle && self.out_cb_begin.load(Ordering::SeqCst) == begin) || tries >= QUIET_READ_TRIES {
+                return v;
+            }
+            wait();
+        }
+    }
 }
 
 /// seqlock 칸: 버전 + `[AtomicU64; N]`(②b-6a, `engine-stage2b-design.md` 3.2절·6.1절). 쓰는 쪽은 하나뿐이고 기다리지
@@ -177,6 +272,101 @@ mod tests {
 
     #[test]
     fn atomic_f32_roundtrip() {
+        // 누적 레벨(P2-32): 콜백마다 더하고, 두 시점의 차이로 창 RMS를 낸다
+        let acc = LevelAcc::default();
+        let m0 = acc.mark();
+        assert_eq!(m0.rms_until(&acc.mark()), 0.0, "창에 프레임이 없으면 0");
+        acc.add(2.0 * 128.0 * 0.25, 128); // 0.5 직류 128프레임(L² + R² = 0.5)
+        let m1 = acc.mark();
+        assert!((m0.rms_until(&m1) - 0.5).abs() < 1e-6);
+        acc.add(2.0 * 384.0 * 0.0625, 384); // 0.25 직류 384프레임
+        let m2 = acc.mark();
+        assert!((m1.rms_until(&m2) - 0.25).abs() < 1e-6, "읽는 쪽은 비우지 않는다 — 차이가 그 창의 값");
+        assert!((m0.rms_until(&m2) - ((0.25 * 128.0 + 0.0625 * 384.0) / 512.0f32).sqrt()).abs() < 1e-6, "창 길이는 읽는 쪽이 정한다");
+        acc.add(0.0, 256);
+        assert_eq!(m2.rms_until(&acc.mark()), 0.0, "무음");
+        acc.add(4.0 * 2.0 * 128.0, 128);
+        assert_eq!(acc.mark().rms_until(&m2), 0.0, "거꾸로 된 창은 0");
+        let m3 = acc.mark();
+        acc.add(8.0 * 128.0, 128);
+        assert_eq!(m3.rms_until(&acc.mark()), 1.0, "0..1로 자른다");
+        // 수가 아닌 제곱합(#374 리뷰 M1): 더하지 않고 프레임만 센다 — 그 뒤 창이 계속 0이 되지 않는다
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let acc = LevelAcc::default();
+            acc.add(2.0 * 128.0 * 0.25, 128);
+            let m0 = acc.mark();
+            acc.add(bad, 128);
+            let m1 = acc.mark();
+            assert_eq!(m0.rms_until(&m1), 0.0, "{bad}: 그 콜백은 무음으로 친다");
+            for _ in 0..1000 {
+                acc.add(2.0 * 128.0 * 0.25, 128);
+            }
+            let m2 = acc.mark();
+            assert!((m1.rms_until(&m2) - 0.5).abs() < 1e-6, "{bad} 뒤의 창이 {}", m1.rms_until(&m2));
+            // 섞인 창: 나쁜 콜백 1 + 좋은 콜백 1000 → 프레임은 1001번 몫, 제곱합은 1000번 몫
+            assert!((m0.rms_until(&m2) - (0.25f32 * 1000.0 / 1001.0).sqrt()).abs() < 1e-6);
+        }
+        // 누적 값이 이미 수가 아니어도(다른 경로로 더럽혀진 슬롯) 다음 콜백부터 다시 쌓는다 — 슬롯을 이어받는 피어가 0에 갇히지 않는다
+        for bad in [f64::NAN, f64::INFINITY] {
+            let acc = LevelAcc::default();
+            acc.sum.store(bad);
+            let dirty = acc.mark();
+            acc.add(2.0 * 128.0 * 0.25, 128);
+            let m0 = acc.mark();
+            assert_eq!(dirty.rms_until(&m0), 0.0, "더럽혀진 창은 0");
+            acc.add(2.0 * 128.0 * 0.25, 128);
+            assert!((m0.rms_until(&acc.mark()) - 0.5).abs() < 1e-6, "{bad}: 다음 창부터 정상");
+        }
+        // 오래 돌린 뒤의 정밀도: 가득 찬 신호 12일분(≈ 1e11)을 쌓은 뒤에도 −40 dB 창(128프레임 × 38번)이 1% 안
+        let long = LevelAcc::default();
+        long.sum.store(1e11);
+        let before = long.mark();
+        for _ in 0..38 {
+            long.add(2.0 * 128.0 * 1e-4, 128);
+        }
+        let quiet = before.rms_until(&long.mark());
+        assert!((quiet / 0.01 - 1.0).abs() < 0.01, "{quiet}");
+        // 한계: 같은 때의 −80 dB 창은 콜백 한 번 몫(2.6e-6)이 반올림 아래라 0으로 읽힌다(막대 바닥 −72 dB 아래)
+        let before = long.mark();
+        for _ in 0..38 {
+            long.add(2.0 * 128.0 * 1e-8, 128);
+        }
+        assert_eq!(before.rms_until(&long.mark()), 0.0);
+        // 콜백이 돌지 않는 틈에 읽기(#374 리뷰 L2)
+        let c = AudioCounters::default();
+        let (mut reads, mut waits) = (0, 0);
+        assert_eq!(c.read_between_callbacks(|| { reads += 1; reads }, || waits += 1), 1, "콜백이 없으면 한 번에");
+        assert_eq!(waits, 0);
+        // 읽는 도중 콜백이 한 번 돌았다(시작·끝이 모두 올랐다) → 그 값은 버리고 다시 읽는다
+        let mut reads = 0;
+        let got = c.read_between_callbacks(
+            || {
+                reads += 1;
+                if reads == 1 {
+                    c.out_cb_begin.fetch_add(1, Ordering::SeqCst);
+                    c.out_cb_end.fetch_add(1, Ordering::SeqCst);
+                }
+                reads
+            },
+            || waits += 1,
+        );
+        assert_eq!((got, waits), (2, 1));
+        // 읽기 시작할 때 콜백이 도는 중(시작 > 끝) → 기다렸다가, 끝난 뒤에 읽은 값을 쓴다
+        c.out_cb_begin.fetch_add(1, Ordering::SeqCst);
+        let (mut reads, mut waits) = (0, 0);
+        let got = c.read_between_callbacks(|| { reads += 1; reads }, || { waits += 1; if waits == 2 { c.out_cb_end.fetch_add(1, Ordering::SeqCst); } });
+        assert_eq!((got, waits), (3, 2));
+        // 계속 겹치면(콜백이 멎은 채 시작 > 끝) 상한까지만 해 보고 마지막 값을 준다 — 멈추지 않는다
+        c.out_cb_begin.fetch_add(1, Ordering::SeqCst);
+        let (mut reads, mut waits) = (0, 0);
+        let got = c.read_between_callbacks(|| { reads += 1; reads }, || waits += 1);
+        assert_eq!((got, waits), (QUIET_READ_TRIES, QUIET_READ_TRIES - 1));
+        let d = AtomicF64::default();
+        assert_eq!(d.load(), 0.0);
+        d.store(0.1);
+        assert_eq!(d.load(), 0.1);
+        d.store(-1e300);
+        assert_eq!(d.load(), -1e300);
         let a = AtomicF32::new(0.25);
         assert_eq!(a.load(), 0.25);
         a.store(-1.5);
