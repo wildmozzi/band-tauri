@@ -19,12 +19,20 @@ export const AVATAR_QUOTA = { maxCount: 20, maxBytes: 20 * AVATAR_MAX_BYTES }
  * - DELETE /            (인증) 사진 지우기 (metadata 비움 + 사진 삭제)
  * - GET    /:owner/:file  조회 → 서명 GET URL로 302 (공개 URL이 없는 저장소용)
  * 신원은 JWT(requireAuth)로만 정한다 — 요청 본문의 userId·경로는 쓰지 않는다.
+ * 올리기 확인·지우기가 성공하면 `opts.onPhotoChanged(userId, url | null)`을 부른다(P2-32): 조립부가 같은 프로세스의 시그널링에 잇는다
+ * (그 사용자가 연주 중인 방에 participant-updated). 이 라우트는 시그널링을 import하지 않는다. 알림이 던져도 응답은 그대로 성공이다.
  */
 export function createAvatarRouter(
   storage: StorageAdapter | null,
   meta: ProfilePhotoMetadata | null,
   auth: HttpAuth,
-  opts: { rateLimits?: boolean; quota?: UploadQuota; perUserPerMinute?: number } = {},
+  opts: {
+    rateLimits?: boolean
+    quota?: UploadQuota
+    perUserPerMinute?: number
+    /** 사진이 바뀌었다(지웠으면 null). userId는 requireAuth가 정한 값, url은 서버가 기록한 값 */
+    onPhotoChanged?: (userId: string, url: string | null) => void
+  } = {},
 ) {
   const router = Router()
   const { requireAuth } = auth
@@ -36,6 +44,14 @@ export function createAvatarRouter(
     limit: opts.perUserPerMinute ?? 10,
     perUser: 'avatar',
   })
+
+  const notifyChanged = (userId: string, url: string | null) => {
+    try {
+      opts.onPhotoChanged?.(userId, url)
+    } catch (e) {
+      console.error('[Avatar] 사진 변경 알림 실패:', (e as Error).message)
+    }
+  }
 
   const unavailable = (res: Response) =>
     res.status(503).json({ success: false, error: '파일 저장소가 설정되지 않았습니다.' })
@@ -70,8 +86,10 @@ export function createAvatarRouter(
     const parsed = postImageCompleteBody.safeParse(req.body)
     if (!parsed.success) return res.status(400).json({ success: false, error: '잘못된 요청입니다.' })
     try {
-      const r = await completeAvatarUpload(storage, meta, res.locals.userId as string, parsed.data.key)
+      const userId = res.locals.userId as string
+      const r = await completeAvatarUpload(storage, meta, userId, parsed.data.key)
       if (!r.ok) return res.status(r.status).json({ success: false, error: r.error })
+      notifyChanged(userId, r.url)
       return res.json({ success: true, url: r.url })
     } catch (e) {
       console.error('[Avatar] 업로드 확인 실패:', (e as Error).message)
@@ -82,7 +100,9 @@ export function createAvatarRouter(
   router.delete('/', ipLimiter, requireAuth, perUser, async (_req, res) => {
     if (!storage || !meta) return unavailable(res)
     try {
-      await removeAvatar(storage, meta, res.locals.userId as string)
+      const userId = res.locals.userId as string
+      await removeAvatar(storage, meta, userId)
+      notifyChanged(userId, null)
       return res.json({ success: true })
     } catch (e) {
       console.error('[Avatar] 사진 삭제 실패:', (e as Error).message)

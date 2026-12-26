@@ -1,8 +1,13 @@
+import type { VerifiedUser } from '../src/lib/auth'
 import { WebSocket } from 'ws'
 
-/** 테스트용 토큰 형식: 'tok:<userId>' */
-export const testVerifier = async (token: string): Promise<string | null> =>
-  token.startsWith('tok:') ? token.slice(4) : null
+/** 검증된 계정(사진 없음) — 가짜 검증기가 돌려주는 모양(lib/auth VerifiedUser) */
+export const verified = (userId: string | null | undefined, photoUrl: string | null = null): VerifiedUser | null =>
+  userId ? { userId, photoUrl } : null
+
+/** 테스트용 토큰 형식: 'tok:<userId>' (사진 없는 계정) */
+export const testVerifier = async (token: string): Promise<VerifiedUser | null> =>
+  token.startsWith('tok:') ? verified(token.slice(4)) : null
 
 export const bearer = (userId: string) => ({ Authorization: `Bearer tok:${userId}` })
 

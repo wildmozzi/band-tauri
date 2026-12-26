@@ -18,6 +18,7 @@ import { createRequests } from '../signaling/requests'
 import { createCapacity } from '../signaling/capacity'
 import { createPassword } from '../signaling/password'
 import { createPerformers } from '../signaling/performers'
+import { createProfilePhotos } from '../signaling/profilePhoto'
 import { createNativeSession } from '../signaling/nativeSession'
 import { createResume } from '../signaling/resume'
 import type { SignalingServices } from '../signaling/dispatch'
@@ -76,6 +77,18 @@ export function wsFlushPaMix(wss: WebSocketServer, timeoutMs: number): Promise<P
   return paFlushByServer.get(wss)?.(timeoutMs) ?? Promise.resolve({ rooms: 0, failed: 0, timedOut: false })
 }
 
+/** 서버별 프로필 사진 변경 알림 (P2-32). 상태 맵은 내보내지 않고 함수만 건다 */
+const photoChangedByServer = new WeakMap<WebSocketServer, (userId: string, url: string | null) => void>()
+
+/**
+ * 프로필 사진이 바뀌었다(올리기 확인·지우기 성공) — index.ts가 사진 라우트의 콜백에 건다(라우트는 시그널링을 import하지 않는다).
+ * userId는 라우트가 JWT로 확정한 값, url은 서버가 app_metadata에 쓴 값(지웠으면 null). 그 사용자가 연주 중인 방에 participant-updated가 간다.
+ * 모르는 서버면 아무것도 하지 않는다
+ */
+export function wsProfilePhotoChanged(wss: WebSocketServer, userId: string, url: string | null): void {
+  photoChangedByServer.get(wss)?.(userId, url)
+}
+
 export function initializeWebSocket(
   server: HttpServer | HttpsServer,
   supabase: SupabaseClient | null,
@@ -104,6 +117,8 @@ export function initializeWebSocket(
   const nativeSession = createNativeSession(registry, env, options.relaySender)
   const participantTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const resume = createResume(registry)
+  // 프로필 사진(P2-32): http 주소는 로컬 개발 서버(NODE_ENV=development)에서만 받는다
+  const profilePhotos = createProfilePhotos(registry, { allowHttp: env.NODE_ENV === 'development' })
 
   /**
    * 공용 서비스 객체 하나 (S3). 모든 연결의 ctx.svc가 이 객체를 가리킨다(복사하지 않음).
@@ -111,7 +126,7 @@ export function initializeWebSocket(
    */
   const svc: SignalingServices = {
     env, deps, limits, insecureDevMode,
-    registry, roomMeta, requests, capacity, password, performers, metronome, backing, paMix, nativeSession, resume,
+    registry, roomMeta, requests, capacity, password, performers, metronome, backing, paMix, nativeSession, resume, profilePhotos,
     participantTimers, verifyAuth: connection.verifyAuth,
   }
 
@@ -121,6 +136,7 @@ export function initializeWebSocket(
   backingByServer.set(wss, backing)
   paFlushByServer.set(wss, paMix.flush)
   instrumentCountsByServer.set(wss, registry.instrumentCounts)
+  photoChangedByServer.set(wss, profilePhotos.onChanged)
 
   if (insecureDevMode) {
     console.warn('[WS][SECURITY] INSECURE dev mode (NODE_ENV=development, ALLOW_INSECURE_WS=1, no Supabase): tokens are not verified; each connection is logged in as dev-<clientId> and the server picks the host (client userId/isHost are ignored).')
@@ -137,6 +153,7 @@ export function initializeWebSocket(
     connection.sweep()
     roomMeta.sweep(now, hasRoom)
     paMix.sweep(now, resume.isSuspended)
+    profilePhotos.sweep(now)
     for (const c of allClients()) {
       if (resume.isSuspended(c.id)) continue // 이미 끊긴 연결 (재개 대기)
       if (!c.conn.isAlive) {

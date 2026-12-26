@@ -1,6 +1,6 @@
 import type { Ctx } from './ctx'
 import { APPROVAL_GRACE_MS, sanitizeNickname, type Msg } from './protocol'
-import { isLoggedIn, isPerformer, send, type Registry } from './registry'
+import { isLoggedIn, isPerformer, performerAvatarUrl, send, type Registry } from './registry'
 import type { RoomMetaStore } from './roomMeta'
 import type { Client, LeaveReason, WsLimits } from './types'
 
@@ -217,7 +217,12 @@ export async function handleStartPerforming(ctx: Ctx<StartPerformingSvc>, msg: M
   if (nickname) client.member.nickname = nickname
   // 클라이언트 isHost는 무시 (서버 판정)
   console.log(`[START-PERFORMING] ${id.slice(0, 8)} (${client.member.nickname}) started performing: ${client.perform.instrument}, isHost: ${client.member.isHost}`)
-  broadcastToRoom(roomId, id, { type: 'performer-updated', oderId: id, nickname: client.member.nickname, instrument: client.perform.instrument, isPerforming: true, isHost: client.member.isHost })
+  // 사진(P2-32)은 연주를 시작하는 순간 같이 간다 — 서버가 계정 정보에서 얻은 값뿐이다(msg의 avatarUrl·userId는 읽지 않는다). 없으면 필드도 없다
+  const avatarUrl = performerAvatarUrl(client)
+  broadcastToRoom(roomId, id, {
+    type: 'performer-updated', oderId: id, nickname: client.member.nickname, instrument: client.perform.instrument, isPerforming: true, isHost: client.member.isHost,
+    ...(avatarUrl ? { avatarUrl } : {}),
+  })
   ctx.svc.paMix.onPerformersChanged(roomId)
   return
 }

@@ -7,7 +7,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { wsActivity } from '../src/services/wsService'
 import type { WsLimits } from '../src/signaling/types'
-import { authJoin, sleep, waitFor, type TestClient } from './helpers'
+import { authJoin, sleep, verified, waitFor, type TestClient } from './helpers'
 import { wsHarness } from './wsHarness'
 
 const h = wsHarness()
@@ -17,7 +17,7 @@ const GRACE_MS = 600
 async function startWs(limits: Partial<WsLimits> = {}) {
   const { url, wss } = await h.startWsServer({
     limits: { resumeGraceMs: GRACE_MS, joinBurst: 100, joinPerSec: 100, ...limits },
-    deps: { verifyToken: async (token) => token.split(':')[1] ?? null },
+    deps: { verifyToken: async (token) => verified(token.split(':')[1]) },
   })
   const client = () => h.client(url)
   const inRoom = async (token: string | null, roomId = 'room') => {

@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'http'
 import type { RawData, WebSocket } from 'ws'
+import type { VerifiedUser } from '../lib/auth'
 import { v4 as uuidv4 } from 'uuid'
 import { ipBucket } from '../lib/roomPassword'
 import { AUTH_RATE_LIMITED, cachedTokenVerifier } from './auth'
@@ -77,7 +78,7 @@ export function release(c: PendingCounters, relay: boolean, bytes: number): void
 
 export interface Connection {
   /** svc.verifyAuth로 건다: 캐시 미스(실제 getUser)일 때만 연결별·IP별 버킷을 쓴다 (#187 리뷰 M) */
-  verifyAuth: (client: Client, token: string) => Promise<string | null | typeof AUTH_RATE_LIMITED>
+  verifyAuth: (client: Client, token: string) => Promise<VerifiedUser | null | typeof AUTH_RATE_LIMITED>
   /** 하트비트에서 부른다: 가득 찬(오래 안 쓴) IP별 auth 버킷을 지운다 */
   sweep: () => void
   /** 새 연결 하나. totalConnections는 이 연결을 포함한 wss.clients 수 */
@@ -92,7 +93,7 @@ export function createConnection(limits: WsLimits, verifyToken: WsDeps['verifyTo
   /** IP(IPv4) 또는 IPv6 /64 → 동시 연결 수. IPv6는 한 사용자가 /64를 통째로 받아 주소를 바꿔 가며 상한을 넘을 수 있어 묶는다 */
   const connectionsPerIp = new Map<string, number>()
 
-  const verifyAuth = (client: Client, token: string): Promise<string | null | typeof AUTH_RATE_LIMITED> =>
+  const verifyAuth = (client: Client, token: string): Promise<VerifiedUser | null | typeof AUTH_RATE_LIMITED> =>
     tokenVerifier(token, () => {
       const key = ipBucket(client.conn.ip)
       let bucket = authIpBuckets.get(key)

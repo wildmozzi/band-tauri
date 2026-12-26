@@ -6,7 +6,8 @@ import { readFileSync, existsSync } from 'fs'
 import { createApp } from './app'
 import { createSupabaseAdmin } from './lib/supabase'
 import type { WebSocketServer } from 'ws'
-import { initializeWebSocket, wsActivity, wsBacking, wsFlushPaMix, wsInstrumentCounts } from './services/wsService'
+import { initializeWebSocket, wsActivity, wsBacking, wsFlushPaMix, wsInstrumentCounts, wsProfilePhotoChanged } from './services/wsService'
+import { avatarUrlWarning } from './lib/avatarStorage'
 import { PA_SHUTDOWN_FLUSH_MS } from './signaling/protocol'
 import { installShutdown } from './lib/shutdown'
 import { scheduleCleanup } from './services/cleanupService'
@@ -48,7 +49,14 @@ else if (backingTracks.uploadsOff === 'public-storage') {
 scheduleBackingSweeps(backingTracks)
 
 const services = createServices({}, supabase, config)
-const app = createApp({ ...services, supabase, activity: () => (wss ? wsActivity(wss) : null), instrumentCounts: (ids) => (wss ? wsInstrumentCounts(wss, ids) : null), backingTracks })
+// 프로필 사진(P2-32): 사진 주소가 상대 경로로 기록되는 설정이면 연주자 사진이 방에 실리지 않는다 — 시작할 때 한 번 알린다(설정은 바꾸지 않는다)
+const avatarWarning = avatarUrlWarning(services.avatarStorage)
+if (avatarWarning) console.warn(avatarWarning)
+const app = createApp({
+  ...services, supabase, activity: () => (wss ? wsActivity(wss) : null), instrumentCounts: (ids) => (wss ? wsInstrumentCounts(wss, ids) : null), backingTracks,
+  // 사진 올리기·지우기 성공 → 같은 프로세스의 시그널링에 알린다(연주 중이면 방에 participant-updated)
+  onProfilePhotoChanged: (userId, url) => { if (wss) wsProfilePhotoChanged(wss, userId, url) },
+})
 /** 시그널링에 넘길 음원 삭제 함수: 자기 환경 접두사에 묶여 있다(서비스가 key를 다시 확인한다) */
 const backingDeps = { deleteRoomTrack: (key: string) => backingTracks.deleteObject(key) }
 /** WS에 넘길 의존: 음원 삭제 + HTTP와 같은 토큰 검증기 객체(composition.ts가 만든 것, #307 8번) */

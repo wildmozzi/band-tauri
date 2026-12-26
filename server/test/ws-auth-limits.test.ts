@@ -5,15 +5,15 @@
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import type { WsOptions } from '../src/services/wsService'
+import type { WsDeps, WsOptions } from '../src/services/wsService'
 import { cachedTokenVerifier } from '../src/signaling/auth'
 import { DEFAULT_LIMITS } from '../src/signaling/types'
-import { connect, sleep, testVerifier, waitFor } from './helpers'
+import { connect, sleep, testVerifier, verified, waitFor } from './helpers'
 import { wsHarness } from './wsHarness'
 
 const h = wsHarness()
 
-const startWs = (verifyToken: (t: string) => Promise<string | null>, limits: WsOptions['limits'] = {}) =>
+const startWs = (verifyToken: WsDeps['verifyToken'], limits: WsOptions['limits'] = {}) =>
   h.startWs({ limits, deps: { verifyToken, fetchRoomMeta: async () => null } })
 /** JWT 모양 토큰(서명 없음): jwtExpiryMs가 exp를 읽는다 */
 const jwt = (sub: string, expSec: number) => `h.${Buffer.from(JSON.stringify({ sub, exp: expSec })).toString('base64url')}.s`
@@ -24,18 +24,18 @@ describe('cachedTokenVerifier', () => {
     let t = 1_000_000
     const v = cachedTokenVerifier(async (tok) => { calls++; await sleep(5); return testVerifier(tok) }, { ttlMs: 1000, now: () => t })
     const [a, b] = await Promise.all([v('tok:u'), v('tok:u')])
-    assert.deepEqual([a, b, calls], ['u', 'u', 1])
-    assert.equal(await v('tok:u'), 'u')
+    assert.deepEqual([a, b, calls], [verified('u'), verified('u'), 1])
+    assert.deepEqual(await v('tok:u'), verified('u'))
     assert.equal(calls, 1, 'cached')
     t += 1001
-    assert.equal(await v('tok:u'), 'u')
+    assert.deepEqual(await v('tok:u'), verified('u'))
     assert.equal(calls, 2, 'expired entry is looked up again')
   })
 
   it('does not cache failures and never past the JWT exp', async () => {
     let calls = 0
     let t = 1_000_000
-    const v = cachedTokenVerifier(async (tok) => { calls++; return tok === 'bad' ? null : 'u' }, { ttlMs: 60_000, now: () => t })
+    const v = cachedTokenVerifier(async (tok) => { calls++; return tok === 'bad' ? null : verified('u') }, { ttlMs: 60_000, now: () => t })
     await v('bad')
     await v('bad')
     assert.equal(calls, 2, 'null is not cached')
@@ -51,7 +51,7 @@ describe('cachedTokenVerifier', () => {
 
   it('evicts the oldest entry at the size cap', async () => {
     let calls = 0
-    const v = cachedTokenVerifier(async (tok) => { calls++; return tok }, { max: 2 })
+    const v = cachedTokenVerifier(async (tok) => { calls++; return verified(tok) }, { max: 2 })
     await v('a'); await v('b'); await v('c') // a가 밀려남
     await v('c'); await v('b')
     assert.equal(calls, 3)

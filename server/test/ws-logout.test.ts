@@ -7,7 +7,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { wsActivity } from '../src/services/wsService'
-import { authJoin, sleep, waitFor } from './helpers'
+import { authJoin, sleep, verified, waitFor } from './helpers'
 import { wsHarness } from './wsHarness'
 
 const h = wsHarness()
@@ -22,7 +22,7 @@ async function startWs() {
       // 'tok:<user>' 또는 검증을 붙잡는 'slow:<user>'
       verifyToken: async (token) => {
         if (token.startsWith('slow:')) await new Promise<void>(r => gate.verify.push(r))
-        return token.split(':')[1] ?? null
+        return verified(token.split(':')[1])
       },
       fetchRoomMeta: async () => {
         if (gate.holdMeta) {
