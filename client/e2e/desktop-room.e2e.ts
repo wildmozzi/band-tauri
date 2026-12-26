@@ -70,6 +70,9 @@ test.describe('모양 (미리보기)', () => {
     { name: 'desktop-room-light', query: 'view=performer&theme=light', width: 960, height: 600 },
     { name: 'desktop-room-dark-800x450', query: 'view=performer&theme=dark', width: 800, height: 450 },
     { name: 'desktop-room-viewer-light', query: 'view=viewer&theme=light', width: 960, height: 600 },
+    // 프로필 사진(P2-32): 믹서 채널 — 나·서연·하린은 사진, 유나는 이름 첫 글자, 민재는 못 불러오는 주소(첫 글자). 관객 PA 탭은 audience-pa.e2e
+    { name: 'desktop-room-photo-dark', query: 'view=performer&theme=dark&photo=some', width: 960, height: 600, photos: 3 },
+    { name: 'desktop-room-photo-light', query: 'view=performer&theme=light&photo=some', width: 960, height: 600, photos: 3 },
     // 클릭 소리 팝업(출력 지연 보정 줄): 가장 낮은 창에서 보정 없음(가장 긴 내용), 큰 창에서 드라이버 보고
     ...(['dark', 'light'] as const).flatMap((theme) => [
       { name: `desktop-room-click-popup-none-${theme}-800x450`, query: `view=performer&theme=${theme}&latency=none`, width: 800, height: 450, popup: true },
@@ -83,6 +86,13 @@ test.describe('모양 (미리보기)', () => {
       await page.setViewportSize({ width: shot.width, height: shot.height })
       await openPreview(page, shot.query)
       if ('popup' in shot) await page.getByRole('button', { name: '클릭 소리 (나만)' }).click()
+      if ('photos' in shot && shot.photos) {
+        // 사진이 다 그려지고, 못 불러오는 주소가 첫 글자로 돌아간 뒤에 찍는다
+        const photos = mixer(page).locator('img')
+        const count = shot.photos
+        await expect.poll(() => photos.evaluateAll((imgs) => imgs.filter((i) => (i as HTMLImageElement).naturalWidth > 0).length)).toBe(count)
+        await expect(photos).toHaveCount(count)
+      }
       await expect(page).toHaveScreenshot(`${shot.name}.png`, SHOT)
     })
   }

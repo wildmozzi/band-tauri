@@ -53,11 +53,20 @@ test.describe('모양 (미리보기)', () => {
     { name: 'audience-pa-undelivered-light-800x450', query: 'view=performer&pa=undelivered&theme=light', width: 800, height: 450 },
     // 권한이 없어져 탭이 닫힘(내 모니터 탭의 안내)
     { name: 'audience-pa-closed-dark', query: 'view=performer&pa=closed&theme=dark', width: 960, height: 600 },
+    // 프로필 사진(P2-32): 관객 PA 채널 — 나·서연·하린은 사진, 유나는 이름 첫 글자, 민재는 못 불러오는 주소(첫 글자)
+    { name: 'audience-pa-photo-light', query: 'view=performer&pa=tab&theme=light&photo=some', width: 960, height: 600, photos: 3 },
   ]
   for (const shot of SHOTS) {
     test(`${shot.name} (${shot.width}×${shot.height})`, async ({ page }) => {
       await page.setViewportSize({ width: shot.width, height: shot.height })
       await openPreview(page, shot.query)
+      if ('photos' in shot && shot.photos) {
+        // 사진이 다 그려지고, 못 불러오는 주소가 첫 글자로 돌아간 뒤에 찍는다
+        const photos = page.getByRole('tabpanel').locator('img')
+        const count = shot.photos
+        await expect.poll(() => photos.evaluateAll((imgs) => imgs.filter((i) => (i as HTMLImageElement).naturalWidth > 0).length)).toBe(count)
+        await expect(photos).toHaveCount(count)
+      }
       await expect(page).toHaveScreenshot(`${shot.name}.png`, SHOT)
     })
   }

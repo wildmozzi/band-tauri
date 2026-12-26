@@ -1,6 +1,6 @@
 /**
  * 프로필 사진 업로드 (P2-12). 서버가 발급한 서명 PUT URL로 올리고 서버 확인(/complete)을 거친다.
- * 서버가 확인 뒤 auth user_metadata.profile_photo_url에 조회 URL만 기록한다(예전 base64 키는 지움) —
+ * 서버가 확인 뒤 auth app_metadata.profile_photo_url에 조회 URL만 기록한다(예전 base64 키는 지움) —
  * 클라이언트는 사진을 metadata에 넣지 않는다(JWT가 커져 모든 요청·WS 인증이 무거워지고 서버 토큰 상한을 넘었다).
  */
 import { signedUpload } from '../../shared/lib/signedUpload'

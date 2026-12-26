@@ -85,6 +85,9 @@ const ROOM = [
   'view=viewer',
   'view=web',
   'view=web-host',
+  // 프로필 사진(P2-32): 사진·이름 첫 글자가 섞인 믹서 채널과 연주자 카드
+  'view=performer&photo=some',
+  'view=web&photo=some',
   // 음원 함께 재생(P2-38): 곡 없음·변환 중·재생 중·맞추는 중·받지 못함
   'view=performer&backing=empty',
   'view=performer&backing=converting',

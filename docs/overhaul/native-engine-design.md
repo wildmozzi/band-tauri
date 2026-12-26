@@ -830,6 +830,7 @@ interface BackingStats extends BackingPlan { trackId: string; state: 'ready' | '
   - 관람자(연주하지 않는 사람 — 연주하지 않는 방장 포함)의 사진 주소는 어떤 메시지에도 싣지 않는다: 주소에 계정 ID가 들어 있다.
   - 검증 결과 캐시(30초)나 사진 변경 전에 시작된 진행 중 조회가 옛 값을 되살리지 않게, 서버는 사용자별 "마지막으로 정한 사진"을 1시간(토큰 수명) 기억하고 인증 결과보다 앞세운다. 이 기록이 틀리지 않게 사진 라우트는 **기록 쓰기와 알림을 사용자별로 한 줄로 세워**, `app_metadata` 쓰기가 끝난 바로 뒤(저장소 정리 전)에 방금 쓴 값으로 알린다 — 겹친 올리기 확인과 지우기가 어떤 순서로 끝나도 마지막 알림은 마지막으로 쓴 값이다. 남는 한계: 쓰기가 실제로는 반영됐는데 응답이 끊겨 실패로 보이면 알림이 없다(다시 시도하거나 다음 인증 때 맞춰진다. 그 사이 1시간 안의 이전 기록이 새 값을 가릴 수 있다).
   - 옛 클라이언트는 모르는 필드·메시지를 무시한다. 옛 서버에서는 필드가 없어 이름 첫 글자로 보인다.
+  - **받는 쪽(앱·웹, P2-32 C1)**: 리듀서(`signalReducer`)가 연주자 명단(`roster`)의 그 사람 항목에 `avatarUrl`을 둔다 — `room-state`·`participant-joined`·`performer-updated`(시작)에서 붙이고, `performer-updated`(중단)·`participant-left`에서 항목과 함께 버리고, `participant-updated`로 바꾸거나(`null`이면 지운다) 한다. 받은 값은 한 번 더 거른다(`safeAvatarUrl` — 문자열·`http(s)://`·공백 없음·512자 이하, 아니면 사진 없음). `participant-updated`의 대상이 명단에 없거나(관람자·모르는 사람) 나 자신이면 흘려보낸다 — **내 사진은 서버 값을 쓰지 않고 내 로그인 정보(`profilePhotoOf(user)`, `app_metadata`)에서 읽는다**. 화면은 사진이 없거나 불러오지 못하면 이름 첫 글자를 보인다.
 - 신규 메시지(같은 방 연주자에게만 중계):
   - `native-descriptor` `{ to?: string, descriptor: LocalDescriptor }` — `to` 없으면 같은 방 다른 연주자 전원. 서버는 송신자가 그 방의 연주자일 때만 중계.
     - **공개키 바인딩(P1-1c)**: 서버는 `descriptor.key`를 보낸 연결(clientId)과 JWT `userId`에 묶는다(방 단위). 거부하면 중계하지 않고 보낸 사람에게 `error`:

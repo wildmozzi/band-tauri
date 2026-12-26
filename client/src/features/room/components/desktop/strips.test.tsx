@@ -39,6 +39,19 @@ afterEach(() => {
 describe('MyStrip', () => {
   const me = { peerId: 'me', nickname: '도윤', instrument: 'guitar', isHost: false }
 
+  it('프로필 사진(P2-32): 있으면 사진, 없거나 못 불러오면 이름 첫 글자', () => {
+    const photo = 'https://cdn.example/avatars/u1/1-x.webp'
+    const strip = () => screen.getByRole('group', { name: '내 채널' })
+    const { rerender } = renderInRoom(<MyStrip info={me} />)
+    expect(strip().querySelector('img')).toBeNull()
+    expect(strip().textContent).toContain('도')
+    rerender(<RoomRuntimeContext.Provider value={{ store, actions: actions as unknown as RoomActions }}><MyStrip info={{ ...me, avatarUrl: photo }} /></RoomRuntimeContext.Provider>)
+    const img = strip().querySelector('img')!
+    expect(img.getAttribute('src')).toBe(photo)
+    fireEvent.error(img)
+    expect(strip().querySelector('img')).toBeNull()
+  })
+
   it('마이크 버튼은 입력 뮤트를 뒤집고, 꺼져 있으면 눌린 모양이다', () => {
     renderInRoom(<MyStrip info={me} />)
     const mic = screen.getByRole('button', { name: /^마이크 끄기/ })

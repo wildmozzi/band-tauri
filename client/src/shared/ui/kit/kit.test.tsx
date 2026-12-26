@@ -250,6 +250,28 @@ describe('Avatar', () => {
     expect(container.querySelector('img')?.getAttribute('src')).toBe('/b.png')
   })
 
+  it('사진을 받는 동안에는 첫 글자가 깔려 있고, 다 받으면 글자를 뺀다. 주소가 바뀌면 다시 첫 글자부터', () => {
+    const { container, rerender } = render(<Avatar name="서연" src="/a.png" />)
+    expect(container.textContent).toBe('서')
+    expect(container.querySelector('img')).toBeTruthy()
+    fireEvent.load(container.querySelector('img')!)
+    expect(container.textContent).toBe('')
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('/a.png')
+    rerender(<Avatar name="서연" src="/b.png" />)
+    expect(container.textContent).toBe('서')
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('/b.png')
+  })
+
+  it('사진은 늦게 받고(lazy) 따로 디코드하며(async) 보던 화면 주소를 보내지 않는다(no-referrer)', () => {
+    const { container } = render(<Avatar name="서연" src="https://cdn.example/avatars/u/1-x.webp" />)
+    const img = container.querySelector('img')!
+    expect([img.getAttribute('loading'), img.getAttribute('decoding'), img.getAttribute('referrerpolicy')]).toEqual(['lazy', 'async', 'no-referrer'])
+    expect(img.getAttribute('alt')).toBe('')
+    // src보다 먼저 들어가야 한다 — WebKit은 src가 들어가는 순간 요청을 시작한다
+    const order = img.getAttributeNames()
+    for (const name of ['loading', 'decoding', 'referrerpolicy']) expect(order.indexOf(name)).toBeLessThan(order.indexOf('src'))
+  })
+
   it('크기마다 제 변형 클래스가 붙는다(md는 기본)', () => {
     const sizeOf = (size?: 'sm' | 'md' | 'lg' | 'xl') => {
       const { container, unmount } = render(<Avatar name="도윤" size={size} />)

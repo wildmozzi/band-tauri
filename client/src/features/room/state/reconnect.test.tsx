@@ -21,7 +21,7 @@ const h = await vi.hoisted(async () => {
   return { session, auth }
 })
 
-vi.mock('../../auth', () => ({ useAuth: () => ({ user: null }), isSigningOutHere: () => h.auth.signingOutHere }))
+vi.mock('../../auth', () => ({ useAuth: () => ({ user: null }), isSigningOutHere: () => h.auth.signingOutHere, profilePhotoOf: () => '' }))
 vi.mock('../../settings', () => {
   const settings = { setEngineInUse: () => {}, issues: [], stopTest: async () => {}, config: {} }
   return { useAudioSettings: () => settings }

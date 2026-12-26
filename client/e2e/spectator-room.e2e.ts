@@ -40,12 +40,19 @@ test.describe('모양 (미리보기)', () => {
     { name: 'web-room-phone-host-dark', query: 'view=web-host&theme=dark', ...PHONE },
     { name: 'web-room-phone-light', query: 'view=web&theme=light', ...PHONE },
     { name: 'web-room-dark-1024x600', query: 'view=web&theme=dark', width: 1024, height: 600 },
+    // 프로필 사진(P2-32): 사진 있는 연주자(서연·하린)·없는 연주자(도윤·유나)·못 불러오는 주소(민재 — 첫 글자)
+    { name: 'web-room-photo-dark', query: 'view=web&theme=dark&photo=some', ...PC },
+    { name: 'web-room-photo-light', query: 'view=web&theme=light&photo=some', ...PC },
+    { name: 'web-room-photo-phone-light', query: 'view=web&theme=light&photo=some', ...PHONE },
   ]
   for (const shot of SHOTS) {
     test(`${shot.name} (${shot.width}×${shot.height})`, async ({ page }) => {
       await page.setViewportSize({ width: shot.width, height: shot.height })
       await openPreview(page, shot.query)
       if (shot.query.includes('web-host')) await expect(page.getByRole('button', { name: /참여 요청/ })).toBeVisible()
+      // 사진 둘이 그려지고, 못 불러오는 주소는 첫 글자로 돌아간 뒤에 찍는다
+      if (shot.query.includes('photo=')) await expect.poll(() => performers(page).locator('img').evaluateAll((imgs) => imgs.filter((i) => (i as HTMLImageElement).naturalWidth > 0).length)).toBe(2)
+      if (shot.query.includes('photo=')) await expect(performers(page).locator('img')).toHaveCount(2)
       await expect(page).toHaveScreenshot(`${shot.name}.png`, SHOT)
     })
   }

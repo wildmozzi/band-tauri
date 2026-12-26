@@ -100,10 +100,21 @@ const CHAT = [
   [ME, '도윤', '카운트 넣을게요'],
 ] as const
 
+/** ?photo=some — 프로필 사진(P2-32): 나·서연·하린에게 사진이 있고 나머지는 이름 첫 글자, 민재는 못 불러오는 주소(첫 글자로 돌아간다) */
+export const PREVIEW_PHOTO = ['some'] as const
+
+const photo = (fill: string) =>
+  'data:image/svg+xml,' +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="${fill}"/><circle cx="20" cy="16" r="7" fill="#fff"/><path d="M6 40a14 14 0 0 1 28 0" fill="#fff"/></svg>`,
+  )
+const MY_PHOTO = photo('#c66')
+const PHOTOS: Record<string, string> = { seoyeon: photo('#7a8'), harin: photo('#68b'), minjae: 'data:image/png;base64,AAAA' }
+
 /** 미리보기 상태. 연주자 다섯(나 포함)과 관람자 열둘이 있는 방 */
 const REQUEST = { oderId: 'viewer-2', nickname: '지호', instrument: 'vocal', timestamp: 0 }
 
-export function previewRoomState(shown: PreviewView): RoomState {
+export function previewRoomState(shown: PreviewView, photos = false): RoomState {
   // 미니 플레이어는 방 화면의 상태 그대로(관람 / 연주)에 "다른 화면으로 나가 있음"만 더한 것이다
   const view = shown === 'mini' ? 'web' : shown === 'mini-performer' ? 'performer' : shown
   const performing = view === 'performer' || view === 'member'
@@ -111,7 +122,7 @@ export function previewRoomState(shown: PreviewView): RoomState {
   const viewers = Array.from({ length: 12 }, (_, i) => `viewer-${i + 1}`)
   // 방장 화면: 나(도윤) + 넷, 일반 연주자 화면: 나(지호) + 방장 + 셋, 관람 화면: 방장 + 넷
   const remote = view === 'performer' ? OTHERS : view === 'member' ? [HOST, ...OTHERS.slice(0, 3)] : view === 'web-host' ? OTHERS : [HOST, ...OTHERS]
-  const roster = Object.fromEntries(remote.map((p) => [p.peerId, p]))
+  const roster = Object.fromEntries(remote.map((p) => [p.peerId, photos && PHOTOS[p.peerId] ? { ...p, avatarUrl: PHOTOS[p.peerId] } : p]))
   return initialRoomState({
     connection: {
       signalStatus: shown === 'mini-performer' ? 'connecting' : 'connected',
@@ -123,6 +134,7 @@ export function previewRoomState(shown: PreviewView): RoomState {
       joinError: null,
       isRoomHost: isHost,
       nickname: isHost ? '도윤' : isWebView(view) ? '수아' : '지호',
+      avatarUrl: photos ? MY_PHOTO : '',
     },
     roster,
     perform: performing

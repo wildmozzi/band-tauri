@@ -9,6 +9,7 @@
  * 연주자 쪽 WebRTC는 같은 페이지 안의 보조 RTCPeerConnection(window.__e2ePerf)이 흉내 낸다. mock 시그널링이 둘 사이 메시지를 옮긴다.
  */
 import type { Page } from '@playwright/test'
+import { API_URL } from './env'
 import { BOB, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
 import { negotiate, performerOffer, trackViewerCloses, viewerCloses } from './mocks/viewerRtc'
 import { expect, test } from './test'
@@ -258,6 +259,59 @@ test.describe('웹 관람: 방 조회 실패가 계속될 때 (#189 리뷰 L-6)'
     mock.signaling.failNextRoomLookups(0)
     await expect(page.getByRole('heading', { level: 1, name: ROCK_ROOM.title })).toBeVisible({ timeout: 10_000 })
     await expect(page.getByRole('region', { name: '연주자' })).toContainText(REMOTE_PERFORMER.nickname)
+  })
+})
+
+test.describe('웹 관람: 연주자 프로필 사진 (P2-32)', () => {
+  // 1×1 PNG
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+  const photoUrl = (name: string) => `${API_URL}/api/storage/avatars/${name}`
+  const BASSIST = { oderId: 'peer-remote-bass', nickname: '원격베이시스트', instrument: 'bass', isPerforming: true, isHost: false }
+
+  test('사진이 있는 연주자는 사진, 없으면 이름 첫 글자 — 바뀌면 따라 바뀌고, 지우거나 못 불러오면 첫 글자로 돌아간다', async ({ page, mock, consoleErrors }) => {
+    consoleErrors.allow(/404.*missing\.png/) // 못 불러오는 사진(일부러 404)
+    const requests: { url: string; referer: string | undefined }[] = []
+    await page.route(`${API_URL}/api/storage/avatars/**`, (route) => {
+      const url = route.request().url()
+      requests.push({ url, referer: route.request().headers().referer })
+      return url.endsWith('missing.png') ? route.fulfill({ status: 404, body: '' }) : route.fulfill({ status: 200, contentType: 'image/png', body: PNG })
+    })
+    mock.signaling.setRoom(ROCK_ROOM.id, { participants: [{ ...REMOTE_PERFORMER, avatarUrl: photoUrl('user-g/1-a.png') }, BASSIST] })
+    await page.goto(`/rooms/${ROCK_ROOM.id}`)
+    const cards = page.getByRole('region', { name: '연주자' }).getByRole('listitem')
+    const guitar = cards.filter({ hasText: REMOTE_PERFORMER.nickname })
+    const bass = cards.filter({ hasText: BASSIST.nickname })
+    const shown = (card: typeof guitar) => card.locator('img').evaluateAll((imgs) => imgs.map((i) => ((i as HTMLImageElement).naturalWidth > 0 ? i.getAttribute('src') : null)))
+
+    await expect.poll(() => shown(guitar)).toEqual([photoUrl('user-g/1-a.png')])
+    await expect(bass.locator('img')).toHaveCount(0)
+    await expect(bass.locator('[aria-hidden="true"]').first()).toHaveText('원')
+    // 사진 요청에 보던 화면 주소(방 주소)를 싣지 않는다
+    expect(requests.map((r) => r.referer)).toEqual([undefined])
+
+    // 사진을 바꿨다 → 새 주소로, 다른 연주자가 사진을 올렸다 → 새로 생김
+    mock.signaling.pushToRoom(ROCK_ROOM.id, { type: 'participant-updated', oderId: REMOTE_PERFORMER.oderId, avatarUrl: photoUrl('user-g/2-b.png') })
+    mock.signaling.pushToRoom(ROCK_ROOM.id, { type: 'participant-updated', oderId: BASSIST.oderId, avatarUrl: photoUrl('user-b/1-c.png') })
+    await expect.poll(() => shown(guitar)).toEqual([photoUrl('user-g/2-b.png')])
+    await expect.poll(() => shown(bass)).toEqual([photoUrl('user-b/1-c.png')])
+
+    // 지웠다 → 첫 글자, 못 불러오는 주소 → 첫 글자
+    mock.signaling.pushToRoom(ROCK_ROOM.id, { type: 'participant-updated', oderId: REMOTE_PERFORMER.oderId, avatarUrl: null })
+    mock.signaling.pushToRoom(ROCK_ROOM.id, { type: 'participant-updated', oderId: BASSIST.oderId, avatarUrl: photoUrl('user-b/missing.png') })
+    await expect(guitar.locator('img')).toHaveCount(0)
+    await expect(bass.locator('img')).toHaveCount(0)
+    await expect.poll(() => requests.some((r) => r.url.endsWith('missing.png'))).toBe(true)
+
+    // 연주를 멈췄다 다시 시작하면 그때 실려 온 사진이 붙는다
+    mock.signaling.pushToRoom(ROCK_ROOM.id, { type: 'performer-updated', oderId: BASSIST.oderId, from: BASSIST.oderId, nickname: BASSIST.nickname, instrument: undefined, isPerforming: false })
+    await expect(bass).toHaveCount(0)
+    mock.signaling.pushToRoom(ROCK_ROOM.id, {
+      type: 'performer-updated', oderId: BASSIST.oderId, from: BASSIST.oderId, nickname: BASSIST.nickname, instrument: 'bass', isPerforming: true, avatarUrl: photoUrl('user-b/3-d.png'),
+    })
+    await expect.poll(() => shown(bass)).toEqual([photoUrl('user-b/3-d.png')])
+    // 잘못된 모양의 주소는 요청하지 않는다
+    mock.signaling.pushToRoom(ROCK_ROOM.id, { type: 'participant-updated', oderId: BASSIST.oderId, avatarUrl: 'javascript:alert(1)' })
+    await expect(bass.locator('img')).toHaveCount(0)
   })
 })
 

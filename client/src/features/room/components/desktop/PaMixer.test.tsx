@@ -437,3 +437,16 @@ describe('방송 담당 표시와 안내', () => {
     expect(screen.getByRole('status').textContent).toContain(PA_RATE_LIMITED_NOTICE)
   })
 })
+
+describe('프로필 사진 (P2-32)', () => {
+  it('관객 PA 채널: 사진이 있는 연주자(나 포함)는 사진, 없으면 이름 첫 글자 — 채널을 아직 못 받은 연주자도 같다', () => {
+    const photo = (id: string) => `https://cdn.example/avatars/${id}/1-x.webp`
+    store.patch('connection', { avatarUrl: photo('me') })
+    store.update((s) => ({ roster: { ...s.roster, seoyeon: { ...s.roster.seoyeon, avatarUrl: photo('seoyeon') } }, pa: paView({ channels: { me: ch(), doyun: ch() } }) }))
+    renderMixer('pa')
+    const img = (name: string) => screen.getByRole('group', { name: `${name} 관객 PA 채널` }).querySelector('img')
+    expect(img('지호')?.getAttribute('src')).toBe(photo('me'))
+    expect(img('서연')?.getAttribute('src')).toBe(photo('seoyeon'))
+    expect(img('도윤')).toBeNull()
+  })
+})
