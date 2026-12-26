@@ -5,6 +5,7 @@
  */
 import { signedUpload } from '../../shared/lib/signedUpload'
 import { UploadError } from '../../shared/lib/uploadError'
+import { downscaleAvatar } from './avatarDownscale'
 
 /** 서버 상한과 같게 유지 (server/src/lib/avatarStorage.ts). 서버가 최종 판단한다 */
 export const AVATAR_MAX_BYTES = 2 * 1024 * 1024
@@ -17,11 +18,18 @@ export function checkAvatar(file: File): string | null {
   return null
 }
 
-/** 업로드 → 서버가 기록한 조회 URL(절대 URL) */
-export async function uploadAvatar(file: File, fetchImpl: typeof fetch = fetch): Promise<string> {
+/**
+ * 업로드 → 서버가 기록한 조회 URL(절대 URL).
+ * 검사는 고른 원본에 하고, 올리는 것은 256px webp로 줄인 것이다(P2-32 P1 — 줄이지 못하면 원본, avatarDownscale.ts).
+ */
+export async function uploadAvatar(
+  file: File,
+  fetchImpl: typeof fetch = fetch,
+  downscale: (file: File) => Promise<File> = downscaleAvatar,
+): Promise<string> {
   const problem = checkAvatar(file)
   if (problem) throw new UploadError(problem, 'invalid')
-  return signedUpload('avatars', file, {
+  return signedUpload('avatars', await downscale(file), {
     issueFailed: '업로드 URL 발급 실패',
     putFailed: '사진 업로드 실패',
     confirmFailed: '사진 확인 실패',

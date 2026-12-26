@@ -6,6 +6,7 @@
  * 칸마다 보내는 값은 단위 시험(Auth.test·Profile.test)이, 돌아갈 곳은 auth-guard가 본다.
  */
 import type { Locator, Page } from '@playwright/test'
+import { API_URL } from './env'
 import { ALICE } from './fixtures'
 import { appNotices, signInForm, siteHeader } from './screens'
 import { expect, test } from './test'
@@ -469,6 +470,75 @@ test.describe('프로필 (실제 화면)', () => {
     await (await chooser).setFiles({ name: 'a.gif', mimeType: 'image/gif', buffer: Buffer.from('GIF89a') })
     await expect(page.getByRole('main').getByRole('alert')).toContainText('jpg, png, webp')
     await expect(page.getByTestId('app-notices').getByText('jpg, png, webp')).toHaveCount(0)
+  })
+
+  test('큰 사진을 고르면 256×256 webp로 줄여 올리고, 올린 사진이 보인다 (P2-32 P1)', async ({ page, browserName }, testInfo) => {
+    // 실제 브라우저에서 만든 1600×1000 png (잡음이라 수백 kB 이상)
+    const picked = Buffer.from(await page.evaluate(async () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 1600
+      canvas.height = 1000
+      const ctx = canvas.getContext('2d')!
+      const pixels = ctx.createImageData(1600, 1000)
+      for (let i = 0; i < pixels.data.length; i++) pixels.data[i] = i % 4 === 3 ? 255 : (i * 2654435761) >>> 24
+      ctx.putImageData(pixels, 0, 0)
+      const blob = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), 'image/png'))
+      return Array.from(new Uint8Array(await blob.arrayBuffer()))
+    }))
+    expect(picked.length).toBeGreaterThan(200_000)
+
+    // 서버 흉내: 서명 URL 발급 → PUT 받은 바이트를 조회 주소로 돌려준다 (page.route가 mock.api보다 먼저 잡는다)
+    const key = `${ALICE.id}/1700000000000-e2e.webp`
+    let issued: { contentType: string; size: number } | null = null
+    let stored: { body: Buffer; contentType: string } | null = null
+    const sent: { put: Buffer | null } = { put: null }
+    const cors = { 'Access-Control-Allow-Origin': '*' }
+    await page.route(`${API_URL}/api/storage/avatars/**`, async (route) => {
+      const req = route.request()
+      const path = new URL(req.url()).pathname
+      if (req.method() === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers: { ...cors, 'Access-Control-Allow-Methods': 'GET,POST,PUT', 'Access-Control-Allow-Headers': req.headers()['access-control-request-headers'] ?? '*' } })
+      }
+      const json = (body: unknown) => route.fulfill({ status: 200, headers: { ...cors, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      if (req.method() === 'POST' && path.endsWith('/upload-url')) {
+        issued = req.postDataJSON()
+        return json({ success: true, key, upload: { url: `${API_URL}/api/storage/avatars/put/${key}`, method: 'PUT', headers: { 'Content-Type': issued!.contentType } } })
+      }
+      if (req.method() === 'PUT') {
+        // WebKit은 파일 본문을 시험에 넘겨주지 않는다 — 그때는 고른 원본으로 대신 보여 주고 바이트 검사는 건너뛴다
+        sent.put = req.postDataBuffer()
+        stored = { body: sent.put ?? picked, contentType: sent.put ? req.headers()['content-type'] : 'image/png' }
+        return route.fulfill({ status: 200, headers: cors })
+      }
+      if (req.method() === 'POST' && path.endsWith('/complete')) return json({ success: true, url: `/api/storage/avatars/${key}` })
+      if (req.method() === 'GET' && stored) return route.fulfill({ status: 200, headers: { ...cors, 'Content-Type': stored.contentType }, body: stored.body })
+      return route.fulfill({ status: 404, headers: cors })
+    })
+
+    const chooser = page.waitForEvent('filechooser')
+    await press(page, page.getByRole('button', { name: '사진 변경' }))
+    await (await chooser).setFiles({ name: 'big.png', mimeType: 'image/png', buffer: picked })
+
+    const photo = page.getByRole('button', { name: '사진 변경' }).locator('img')
+    await expect(photo).toHaveAttribute('src', `${API_URL}/api/storage/avatars/${key}`)
+    await expect.poll(() => photo.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true)
+    await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0)
+    await testInfo.attach('profile-after-upload', { body: await page.screenshot(), contentType: 'image/png' })
+
+    expect(stored).not.toBeNull()
+    if (sent.put) expect(sent.put.length).toBe(issued!.size)
+    if (browserName === 'chromium') {
+      // 데스크톱 앱(WebView2)·Chrome: 줄인 webp가 간다
+      expect(issued!.contentType).toBe('image/webp')
+      expect(stored!.body.subarray(0, 4).toString('latin1')).toBe('RIFF')
+      expect(stored!.body.subarray(8, 12).toString('latin1')).toBe('WEBP')
+      expect(stored!.body.length).toBeLessThan(100_000)
+      expect(await photo.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight])).toEqual([256, 256])
+    } else if (issued!.contentType !== 'image/webp') {
+      // webp로 못 만드는 브라우저는 원본을 그대로 올린다
+      expect(issued).toEqual({ contentType: 'image/png', size: picked.length })
+    }
+    testInfo.annotations.push({ type: 'avatar-upload', description: `${browserName}: ${picked.length} B png → ${issued!.size} B ${issued!.contentType}` })
   })
 
   test('요금제 탭의 링크는 요금제 화면으로 간다, 쓰던 값은 탭을 옮겨도 남는다', async ({ page }) => {
