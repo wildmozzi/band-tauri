@@ -89,7 +89,7 @@
 | 게인·팬·모니터·마스터, 관객 PA 게인(소스별 `pa_l/r`)·PA 전체 음량·"듣는 중" | 워커(소스 슬롯), 커맨드(`MixControls`) | RT 출력 | `AtomicF32`·`AtomicBool` | RT는 읽기만 |
 | 레벨·xrun·재생 프레임·콜백 시작/끝·실행시간 | RT | 워커, 통계 | `AudioCounters` 원자값 | 워커는 콜백 시작=끝일 때만 링 점유량과 짝지음 |
 | 믹스 탭·녹음 샘플 | RT 출력 | `band-mix-tap`, `band-record` | SPSC 링 | 느리면 RT가 버리고 센다 |
-| 소스별 누적 레벨(`SourceShared.level_acc` — 게인 전 제곱합 f64·프레임 수, `band_dsp::stats::LevelAcc`, P2-32) | RT 출력(콜백 끝에 슬롯마다 더함) | `band-mix-tap`(`engine/levels.rs` `LevelTap`, 100 ms마다) | 원자값 둘(`AtomicF64`·`AtomicU64`) | 쓰는 쪽이 하나라 `load` → 더하기 → `store`(CAS 없음). 읽는 쪽은 비우지 않고 직전 값과의 차이로 창 RMS를 낸다 — 두 값을 읽는 사이 콜백이 끼면 콜백 한 번 몫만 다음 창으로 넘어간다 |
+| 소스별 누적 레벨(`SourceShared.level_acc` — 게인 전 제곱합 f64·프레임 수, `band_dsp::stats::LevelAcc`, P2-32) | RT 출력(콜백 끝에 슬롯마다 더함) | `band-mix-tap`(`engine/levels.rs` `LevelTap`, 100 ms마다) | 원자값 둘(`AtomicF64`·`AtomicU64`) | 쓰는 쪽이 하나라 `load` → 더하기 → `store`(CAS 없음). 읽는 쪽은 비우지 않고 직전 값과의 차이로 창 RMS를 낸다. 두 값(과 여러 슬롯)은 콜백이 돌지 않는 틈에 읽는다(`AudioCounters::read_between_callbacks` — 콜백 시작·끝 횟수가 같고 읽는 동안 그대로일 때, 읽는 쪽만의 일). 수가 아닌 제곱합은 더하지 않는다 |
 | 음원 블록(머리 `{epoch, start, frames}` + 샘플, `engine/backing/rt.rs`) | `band-backing` | RT 출력(`BackingRt::render`) | SPSC 링 2개(엔진 시작 때 할당·미리 들임) + 원자값(현재 epoch, `live_until`, 언더런·늦음 누적) | 쓰는 쪽은 샘플 먼저·머리 나중. 가득 차면 쓰는 쪽이 기다린다(버리지 않음). 콜백은 옛 epoch 블록을 한 번에 버린다 |
 | 음원 귀 시각 사상(`engine/backing/sync.rs` `MapCell`) | 워커(`BackingStage`, 5 ms마다) | `band-backing`, 통계 | `SeqCell`(기준 번호 + `EarMap`) | 읽는 쪽은 자기 계획의 기준 번호와 같은 값만 쓴다 |
 | 음원 기준 피어(`engine/backing/sync.rs` `RefPlan`) | 커맨드 스레드 | 워커 | 번호 원자값 + `Mutex`(워커는 번호가 바뀔 때만 `try_lock`) | 락을 못 잡으면 다음 반복에 다시 본다 |

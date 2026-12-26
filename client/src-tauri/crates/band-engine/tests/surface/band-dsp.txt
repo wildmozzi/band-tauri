@@ -446,6 +446,7 @@ stats.rs	method	mark
 stats.rs	method	new
 stats.rs	method	pair
 stats.rs	method	read
+stats.rs	method	read_between_callbacks
 stats.rs	method	rms_until
 stats.rs	method	store
 stats.rs	method	write

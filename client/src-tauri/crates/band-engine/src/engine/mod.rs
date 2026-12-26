@@ -568,17 +568,17 @@ impl Engine {
         };
         let stop = Arc::new(AtomicBool::new(false));
         let st = stop.clone();
-        // 레벨 묶음에 필요한 것(탭 스레드로 넘긴다): 슬롯 공유 상태, PA 전체 음량, ssrc → 피어 ID(녹음 트랙 이름과 같은 표).
+        // 레벨 묶음에 필요한 것(탭 스레드로 넘긴다): 슬롯 공유 상태, PA 전체 음량, 콜백 시작·끝 횟수, ssrc → 피어 ID(녹음 트랙 이름과 같은 표).
         let level_parts = levels.map(|cb| {
             let net = self.net.as_ref().map(|n| n.shared().clone());
-            let resolve: record::PeerResolver = Box::new(move |ssrc| net.as_ref().and_then(|n| n.peer_id_for_ssrc(ssrc)));
-            (self.source_bank.clone(), self.controls.clone(), resolve, cb)
+            let resolve: levels::PeerLookup = Box::new(move |ssrc| net.as_ref().and_then(|n| n.peer_id_for_ssrc(ssrc)));
+            (self.source_bank.clone(), self.controls.clone(), self.counters.clone(), resolve, cb)
         });
         let spawned = std::thread::Builder::new().name("band-mix-tap".into()).spawn(move || {
             // 구독 전 쌓인(가득 찬) 오래된 믹스는 버린다.
             cons.clear();
             // 레벨 창의 기준도 같은 자리에서 잡는다: 구독 전 구간은 첫 창에 들지 않는다.
-            let mut level_tap = level_parts.map(|(bank, controls, resolve, cb)| levels::LevelTap::new(bank, controls, resolve, cb));
+            let mut level_tap = level_parts.map(|(bank, controls, counters, resolve, cb)| levels::LevelTap::new(bank, controls, counters, resolve, cb));
             let mut tmp = vec![0f32; 8192];
             let mut chunk = vec![0f32; MIX_CHUNK_FRAMES * 2];
             while !st.load(Ordering::Relaxed) {

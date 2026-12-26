@@ -14,9 +14,8 @@ use std::sync::Arc;
 use serde::Serialize;
 
 use band_dsp::mixer::{post_pa_level, MixControls};
-use band_dsp::stats::LevelMark;
+use band_dsp::stats::{AudioCounters, LevelMark};
 
-use super::record::PeerResolver;
 use super::rt::{SourceBank, LOCAL_SOURCE, MAX_SOURCES, SLOT_ACTIVE};
 
 /// 레벨 묶음 하나에 드는 믹스 청크 수: 20 ms × 5 = 100 ms.
@@ -41,6 +40,13 @@ pub struct MixLevels {
     pub levels: Vec<MixLevel>,
 }
 
+/// ssrc → 피어 ID(없으면 `None`). 엔진이 net의 표를 감싸 넘긴다 — 이 모듈은 net도 녹음(`record::PeerResolver` — 꼴은 같지만
+/// 녹음 쪽 사정으로 바뀔 수 있는 별칭)도 모른다.
+pub(crate) type PeerLookup = Box<dyn Fn(u32) -> Option<String> + Send>;
+
+/// 누적 레벨을 읽다가 출력 콜백과 겹쳤을 때 다시 읽기 전에 쉬는 시간. 콜백 하나는 수~수십 µs라 한 번이면 지나간다.
+const QUIET_READ_WAIT: std::time::Duration = std::time::Duration::from_millis(1);
+
 /// 레벨 묶음 콜백(탭 스레드에서 부른다).
 pub(crate) type LevelsCallback = Box<dyn FnMut(MixLevels) + Send>;
 
@@ -48,7 +54,9 @@ pub(crate) type LevelsCallback = Box<dyn FnMut(MixLevels) + Send>;
 pub(crate) struct LevelTap {
     bank: Arc<SourceBank>,
     controls: Arc<MixControls>,
-    resolve: PeerResolver,
+    /// 출력 콜백의 시작·끝 횟수: 콜백이 돌지 않는 틈에 누적 값을 읽는 데 쓴다(`AudioCounters::read_between_callbacks`).
+    counters: Arc<AudioCounters>,
+    resolve: PeerLookup,
     cb: LevelsCallback,
     /// 슬롯별 직전에 읽은 누적 값(창의 시작).
     marks: [LevelMark; MAX_SOURCES],
@@ -62,10 +70,10 @@ pub(crate) struct LevelTap {
 }
 
 impl LevelTap {
-    pub(crate) fn new(bank: Arc<SourceBank>, controls: Arc<MixControls>, resolve: PeerResolver, cb: LevelsCallback) -> Self {
-        let marks = std::array::from_fn(|s| bank.slots.get(s).map(|sh| sh.level_acc.mark()).unwrap_or_default());
+    pub(crate) fn new(bank: Arc<SourceBank>, controls: Arc<MixControls>, counters: Arc<AudioCounters>, resolve: PeerLookup, cb: LevelsCallback) -> Self {
+        let marks = read_marks(&bank, &counters);
         let occupants = std::array::from_fn(|s| bank.slots.get(s).and_then(occupant));
-        Self { bank, controls, resolve, cb, marks, occupants, names: std::array::from_fn(|_| None), seq: 0, pending: 0 }
+        Self { bank, controls, counters, resolve, cb, marks, occupants, names: std::array::from_fn(|_| None), seq: 0, pending: 0 }
     }
 
     /// 탭 스레드 반복 하나가 낸 믹스 청크 수를 알린다. 5개가 차면 묶음 하나를 낸다. 스레드가 밀려 한 번에 10개 넘게 냈어도
@@ -84,9 +92,10 @@ impl LevelTap {
     fn collect(&mut self) -> MixLevels {
         let master = self.controls.pa_master.load();
         let mut levels = Vec::with_capacity(MAX_SOURCES);
-        let slots = self.bank.slots.iter().zip(self.marks.iter_mut()).zip(self.occupants.iter_mut()).zip(self.names.iter_mut());
-        for (s, (((sh, mark), seen), name)) in slots.enumerate() {
-            let now = sh.level_acc.mark();
+        // 모든 슬롯의 누적 값을 콜백이 돌지 않는 틈에 한 번에 읽는다: 슬롯마다 제곱합·프레임 수가 같은 콜백까지의 값이다.
+        let ends = read_marks(&self.bank, &self.counters);
+        let slots = self.bank.slots.iter().zip(self.marks.iter_mut().zip(ends)).zip(self.occupants.iter_mut()).zip(self.names.iter_mut());
+        for (s, (((sh, (mark, now)), seen), name)) in slots.enumerate() {
             let from = std::mem::replace(mark, now);
             let who = occupant(sh);
             let before = std::mem::replace(seen, who);
@@ -100,7 +109,7 @@ impl LevelTap {
                 if name.as_ref().is_none_or(|(known, _)| *known != ssrc) {
                     *name = (self.resolve)(ssrc).map(|id| (ssrc, id));
                 }
-                // 피어 표에 없는 주인(막 빠진 피어)은 내지 않는다.
+                // 피어 ID를 찾지 못한 주인은 내지 않는다. (찾는 함수는 막 빠진 피어의 기록도 본다 — 그 피어가 한 묶음 더 실릴 수 있다.)
                 let Some((_, id)) = name.as_ref() else { continue };
                 Some(id.clone())
             };
@@ -113,6 +122,16 @@ impl LevelTap {
     }
 }
 
+/// 모든 슬롯의 누적 레벨을 한 시점의 값으로 읽는다: 출력 콜백이 돌지 않는 틈에(겹치면 1 ms 쉬고 다시, 몇 번 안에 안 되면 읽은
+/// 대로 — 콜백 한 번 몫이 어긋날 수 있다). 제곱합과 프레임 수를 따로 읽는 사이에 콜백이 끼어 창이 어긋나는 일(1024프레임 콜백·
+/// 100 ms 창에서 약 ±1 dB)을 없앤다. 콜백 쪽은 달라지지 않는다.
+fn read_marks(bank: &SourceBank, counters: &AudioCounters) -> [LevelMark; MAX_SOURCES] {
+    counters.read_between_callbacks(
+        || std::array::from_fn(|s| bank.slots.get(s).map(|sh| sh.level_acc.mark()).unwrap_or_default()),
+        || std::thread::sleep(QUIET_READ_WAIT),
+    )
+}
+
 /// 콜백이 지금 섞고 있는 슬롯의 주인(ssrc, 로컬은 0). 비었거나 비우는 중이면 없음.
 fn occupant(sh: &super::rt::SourceShared) -> Option<u32> {
     (sh.state.load(Ordering::Acquire) == SLOT_ACTIVE).then(|| sh.occupant.load(Ordering::Relaxed))
@@ -122,7 +141,6 @@ fn occupant(sh: &super::rt::SourceShared) -> Option<u32> {
 mod tests {
     use super::super::rt::{output_path, OutputFeed, OutputRt};
     use super::*;
-    use band_dsp::stats::AudioCounters;
     use parking_lot::Mutex;
     use ringbuf::traits::{Consumer, Producer};
 
@@ -133,6 +151,7 @@ mod tests {
         rt: OutputRt,
         feed: OutputFeed,
         controls: Arc<MixControls>,
+        counters: Arc<AudioCounters>,
         got: Arc<Mutex<Vec<MixLevels>>>,
     }
 
@@ -140,8 +159,9 @@ mod tests {
         /// 내 입력(슬롯 0)과 피어 하나(ssrc 77 = "alice")가 활성인 출력 경로.
         fn new() -> Self {
             let controls = Arc::new(MixControls::default());
-            let (rt, feed) = output_path(Arc::new(AudioCounters::default()), controls.clone());
-            let rig = Self { rt, feed, controls, got: Arc::new(Mutex::new(Vec::new())) };
+            let counters = Arc::new(AudioCounters::default());
+            let (rt, feed) = output_path(counters.clone(), controls.clone());
+            let rig = Self { rt, feed, controls, counters, got: Arc::new(Mutex::new(Vec::new())) };
             rig.activate(LOCAL_SOURCE, 0);
             rig.activate(PEER, PEER_SSRC);
             rig
@@ -156,12 +176,12 @@ mod tests {
 
         fn tap(&self) -> LevelTap {
             let got = self.got.clone();
-            let resolve: PeerResolver = Box::new(|ssrc| match ssrc {
+            let resolve: PeerLookup = Box::new(|ssrc| match ssrc {
                 PEER_SSRC => Some("alice".into()),
                 78 => Some("bob".into()),
                 _ => None,
             });
-            LevelTap::new(self.feed.bank.clone(), self.controls.clone(), resolve, Box::new(move |l| got.lock().push(l)))
+            LevelTap::new(self.feed.bank.clone(), self.controls.clone(), self.counters.clone(), resolve, Box::new(move |l| got.lock().push(l)))
         }
 
         /// 콜백을 `n`번(128프레임씩) 돌린다: 내 입력은 `local`, 피어는 `peer` 값의 직류(RMS = 그 값).
@@ -290,7 +310,7 @@ mod tests {
         tap.chunks(5);
         let l = rig.last();
         assert!(near(level_of(&l, Some("bob")), 0.3), "{l:?}");
-        // 새로 켜진 슬롯: 첫 창은 건너뛰고(켜지기 전 구간이 섞인다) 다음 창부터. 피어 표에 없는 주인(ssrc 99)은 내지 않는다
+        // 새로 켜진 슬롯: 첫 창은 건너뛰고(켜지기 전 구간이 섞인다) 다음 창부터. 피어 ID를 찾지 못한 주인(ssrc 99)은 내지 않는다
         rig.activate(5, 99);
         rig.run(38, 0.1, 0.3);
         tap.chunks(5);
@@ -302,6 +322,58 @@ mod tests {
         rig.run(38, 0.1, 0.3);
         tap.chunks(5);
         assert_eq!(names(&rig.last()), [None]);
+    }
+
+    /// #374 리뷰 M1: 수가 아닌 샘플(f32 장치의 글리치)이 한 번 들어와도 그 슬롯의 레벨이 0에 갇히지 않는다 — 그 콜백만 무음으로
+    /// 치고 다음 창부터 정상이다. 같은 슬롯을 이어받는 다음 피어도 정상이다.
+    #[test]
+    fn non_finite_sample_does_not_stick_the_slot_at_zero() {
+        let mut rig = Rig::new();
+        let mut tap = rig.tap();
+        for bad in [f32::NAN, f32::INFINITY] {
+            rig.run(19, 0.1, 0.5);
+            rig.run(1, bad, bad);
+            rig.run(18, 0.1, 0.5);
+            tap.chunks(5);
+            // 나쁜 콜백 하나가 낀 창: 38번 가운데 37번 몫(무음 한 번)
+            let l = rig.last();
+            assert!((level_of(&l, Some("alice")) - (0.25f32 * 37.0 / 38.0).sqrt()).abs() < 1e-4, "{bad}: {l:?}");
+            rig.run(38, 0.1, 0.5);
+            tap.chunks(5);
+            let l = rig.last();
+            assert!(near(level_of(&l, Some("alice")), 0.5) && near(level_of(&l, None), 0.1), "{bad} 뒤의 창: {l:?}");
+        }
+        // 슬롯이 다음 피어(bob)에게 넘어가도 정상
+        rig.feed.bank.slots[PEER].occupant.store(78, Ordering::Relaxed);
+        rig.run(38, 0.1, 0.3);
+        tap.chunks(5);
+        rig.run(38, 0.1, 0.3);
+        tap.chunks(5);
+        assert!(near(level_of(&rig.last(), Some("bob")), 0.3));
+    }
+
+    /// #374 리뷰 L2: 누적 값은 콜백이 돌지 않는 틈에 읽는다. 콜백이 도는 중으로 보이면(시작 > 끝) 기다렸다가 읽고, 끝내 안 끝나도
+    /// (콜백이 멎음) 멈추지 않고 읽은 대로 낸다.
+    #[test]
+    fn marks_are_read_between_callbacks() {
+        let mut rig = Rig::new();
+        let mut tap = rig.tap();
+        rig.run(38, 0.1, 0.5);
+        // 콜백이 도는 중인 것처럼: 시작만 올린다. 다른 스레드가 2 ms 뒤 끝을 올린다 → 그 뒤에 읽은 값으로 묶음이 나온다
+        rig.counters.out_cb_begin.fetch_add(1, Ordering::SeqCst);
+        let c = rig.counters.clone();
+        let done = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            c.out_cb_end.fetch_add(1, Ordering::SeqCst);
+        });
+        tap.chunks(5);
+        done.join().unwrap();
+        assert!(near(level_of(&rig.last(), Some("alice")), 0.5));
+        // 끝이 오지 않아도 묶음은 나온다
+        rig.run(38, 0.1, 0.2);
+        rig.counters.out_cb_begin.fetch_add(1, Ordering::SeqCst);
+        tap.chunks(5);
+        assert!(near(level_of(&rig.last(), Some("alice")), 0.2));
     }
 
     #[test]

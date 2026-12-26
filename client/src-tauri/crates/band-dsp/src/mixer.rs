@@ -214,8 +214,6 @@ pub(crate) fn add_internal(bus: &mut [f32], src: &[f32], src_channels: usize, ga
 
 const CLIP_KNEE: f32 = 0.8;
 
-/// 부드러운 클리핑: |x| ≤ 0.8은 그대로, 그 위는 tanh로 1.0에 점근.
-#[inline]
 /// 소스 하나의 **관객 PA 뒤 레벨**(P2-32): 게인 전 스테레오 RMS × PA 게인(좌우 제곱평균) × PA 전체 음량, 0..1로 자른다.
 /// 좌우가 같은 소스에는 정확한 식이다(`√((pa_l² + pa_r²) / 2)`). 버스 전체의 soft clip은 반영하지 않는다. 수가 아니면 0.
 pub fn post_pa_level(rms: f32, pa_l: f32, pa_r: f32, pa_master: f32) -> f32 {
@@ -227,6 +225,8 @@ pub fn post_pa_level(rms: f32, pa_l: f32, pa_r: f32, pa_master: f32) -> f32 {
     }
 }
 
+/// 부드러운 클리핑: |x| ≤ 0.8은 그대로, 그 위는 tanh로 1.0에 점근.
+#[inline]
 pub fn soft_clip(x: f32) -> f32 {
     let a = x.abs();
     if a <= CLIP_KNEE {
