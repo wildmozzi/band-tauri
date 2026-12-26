@@ -49,11 +49,12 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 /**
- * 서버가 먼저 나간 것(앱 수신 처리는 뒤 단계) — 지금은 없다. 서버가 앱보다 먼저 나가는 메시지가 생기면 여기 적고, 앱이 수신 처리를
+ * 서버가 먼저 나간 것(앱 수신 처리는 뒤 단계). 서버가 앱보다 먼저 나가는 메시지가 생기면 여기 적고, 앱이 수신 처리를
  * 넣으면 지운다: 다루기 시작했는데 목록에 남아 있으면 시험이 실패한다. (관객 PA P2-30은 C1에서 비웠다 — `pa-mix-*`는 signalReducer가
  * 관객 PA 세션으로 넘기고, `pa-*` 에러 코드는 native/paSession이 다룬다.)
  */
-const PENDING_TYPES: string[] = []
+// `participant-updated`(P2-32 S1): 연주 중인 사람의 프로필 사진이 바뀌었다 — 수신 처리는 C1(performer-display-design 8절)이 넣으며 여기서 지운다
+const PENDING_TYPES: string[] = ['participant-updated']
 const PENDING_ERROR_CODES: string[] = []
 
 const clientSources = () => walk(join(ROOT, 'client', 'src')).map((p) => readFileSync(p, 'utf8'))

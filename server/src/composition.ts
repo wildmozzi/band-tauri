@@ -60,7 +60,7 @@ export function readServerConfig(env: Record<string, string | undefined> = proce
  * DI 컨테이너가 아니라 평범한 함수다(설계 4.3절).
  */
 export interface AppServices {
-  /** JWT → userId. 기본: supabaseTokenVerifier(supabase) — WS(signaling/supabaseDeps)와 같은 검증기. 테스트는 가짜를 넘긴다 */
+  /** JWT → 검증된 계정 { userId, photoUrl }(P2-32 — HTTP는 userId만 쓴다). 기본: supabaseTokenVerifier(supabase) — WS(signaling/supabaseDeps)와 같은 검증기. 테스트는 가짜를 넘긴다 */
   verifyToken: TokenVerifier
   /** HTTP 인증(requireAuth 등). 기본: verifyToken으로 만든다 */
   auth: HttpAuth

@@ -59,7 +59,7 @@ async function runServer(quietLogs: boolean) {
     env: { NODE_ENV: 'production', FLY_APP_NAME: 'load-test' },
     deps: {
       hasBackend: true,
-      verifyToken: async (t: string) => (t.startsWith('tok:') ? t.slice(4) : null),
+      verifyToken: async (t: string) => (t.startsWith('tok:') ? { userId: t.slice(4), photoUrl: null } : null),
       fetchRoomMeta: async (roomId: string) => {
         const m = /^room-(\d+)$/.exec(roomId)
         return m ? { hostId: `host-${m[1]}`, freeJoin: true } : null

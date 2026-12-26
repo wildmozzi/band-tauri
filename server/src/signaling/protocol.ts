@@ -77,6 +77,8 @@ export interface Participant {
   instrument?: string
   isPerforming: boolean
   isHost: boolean
+  /** 프로필 사진 주소(P2-32) — **연주 중이고 사진이 있을 때만** 있다. 서버가 계정 정보에서 붙인다(클라이언트 값 아님) */
+  avatarUrl?: string
 }
 
 export interface PerformRequest {
@@ -253,7 +255,10 @@ export type ServerMessage =
   | { type: 'room-state'; participants: Participant[]; peerIds: string[]; isHost: boolean; isPerforming: boolean }
   | ({ type: 'participant-joined'; participant: Participant; rejoin: boolean } & FromSender)
   | { type: 'participant-left'; oderId: string }
-  | ({ type: 'performer-updated'; nickname: string; instrument?: string; isPerforming: boolean; isHost?: boolean } & FromSender)
+  /** avatarUrl(P2-32): isPerforming=true이고 사진이 있을 때만. false면 싣지 않는다(받는 쪽은 그 사람의 사진을 버린다) */
+  | ({ type: 'performer-updated'; nickname: string; instrument?: string; isPerforming: boolean; isHost?: boolean; avatarUrl?: string } & FromSender)
+  /** 연주 중인 사람의 프로필 사진이 바뀌었다(P2-32). null이면 지웠다. 방 전원에게 간다(본인 포함) */
+  | { type: 'participant-updated'; oderId: string; avatarUrl: string | null }
   | ({ type: 'chat'; message: string; nickname: string; timestamp: number } & FromSender)
   /** 관람 WebRTC 중계: 서버가 아는 필드만으로 다시 구성한다(viewerRelay.buildViewerSignal). from은 서버의 clientId */
   | { type: 'offer'; from: string; to: string; offer: SessionDescription }

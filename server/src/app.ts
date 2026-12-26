@@ -37,6 +37,8 @@ export interface AppOptions extends Partial<AppServices> {
   activity?: () => ActivityCounts | null
   /** 합주실 목록의 악기별 연주자 수(GET /api/rooms/occupancy, P2-36 ⑦). 기본: 없음(503). index.ts가 WS 서버를 만든 뒤 값을 돌려준다 */
   instrumentCounts?: InstrumentCountsFn
+  /** 프로필 사진이 바뀌었다(P2-32): index.ts가 WS 서버의 알림(wsProfilePhotoChanged)에 잇는다. 기본: 없음 */
+  onProfilePhotoChanged?: (userId: string, url: string | null) => void
   /** 합주실 음원(P2-38): 올리기·기록 고르기·서명 URL. 기본: 없음(503) — index.ts가 저장소·WS 입구를 묶어 넣는다 */
   backingTracks?: BackingTrackService | null
   /** 합주실 음원 경로 제한(테스트 주입) */
@@ -112,7 +114,7 @@ export function createApp(options: AppOptions) {
     services.avatarStorage,
     services.profilePhotoMetadata,
     services.auth,
-    { rateLimits: options.rateLimits },
+    { rateLimits: options.rateLimits, onPhotoChanged: options.onProfilePhotoChanged },
   ))
   app.use('/api/storage', createStorageRouter(
     services.imageStorage,

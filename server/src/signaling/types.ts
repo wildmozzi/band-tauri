@@ -1,4 +1,5 @@
 import type { WebSocket } from 'ws'
+import type { TokenVerifier } from '../lib/auth'
 import { ROOM_CAPACITY_MAX } from '../lib/roomCapacity'
 import { DEFAULT_PASSWORD_ATTEMPT_LIMITS, type ScryptGate } from '../lib/roomPassword'
 import type { StoredPaMix } from '../repositories/paMixRepository'
@@ -12,7 +13,8 @@ export type AuthState = 'pending' | 'verifying' | 'authenticated' | 'anonymous'
 export interface WsDeps {
   /** Supabase 등 인증/DB 백엔드가 설정되어 있는지 */
   hasBackend: boolean
-  verifyToken: (token: string) => Promise<string | null>
+  /** access token → 검증된 계정 { userId, photoUrl }(lib/auth). photoUrl은 app_metadata의 값이고 없으면 null(P2-32) */
+  verifyToken: TokenVerifier
   /** 방 정보. 방이 없으면 null, 조회 자체가 실패하면 throw(호출부가 "방 없음"과 구분해 판단을 보류할 수 있게, PR #53 H1) */
   fetchRoomMeta: (roomId: string) => Promise<RoomMeta | null>
   updateParticipants: (roomId: string, count: number) => Promise<void>
@@ -183,6 +185,11 @@ export interface WsOptions {
   relaySender?: (packet: Buffer) => void
   /** 관객 PA 테이블 재확인 간격(paTableRecheckMs)을 재는 시계 (테스트 주입용, 기본 Date.now). 테스트가 벽시계 창에 기대지 않게 */
   paMixClock?: () => number
+  /**
+   * 프로필 사진 주소의 허용 앞부분(P2-32, lib/avatarStorage.avatarUrlBases) — index.ts가 저장소 공개 주소·PUBLIC_API_URL에서 얻어 넘긴다.
+   * 있으면 방에 내보내는 주소가 그중 하나 바로 뒤의 `<userId>/<파일>`이어야 한다. 없으면(시험·저장소 미설정) 호스트는 보지 않는다
+   */
+  avatarUrlBases?: readonly string[]
   /** rooms.current_participants 갱신 여부 (기본 true). 주 서버가 아니면 false — index.ts가 shouldRunMaintenance로 정한다 */
   writeParticipantCounts?: boolean
 }
@@ -259,6 +266,12 @@ export interface Client {
      * 동기 코드(퇴장 정리 등)는 DB를 읽을 수 없어 PA 값의 수신자를 이 캐시로 정한다 — isHost를 직접 보지 않는다
      */
     caps?: { paControl: boolean; checkedAt: number }
+    /**
+     * 프로필 사진 주소(P2-32). **profilePhoto만 쓴다** — 토큰 검증 때 받은 계정 정보(app_metadata)나 같은 서버의 사진 라우트가 알린 값을
+     * safeAvatarUrl로 거른 것. 클라이언트가 보낸 값은 쓰지 않는다. 로그인한 연결이면 관람자에게도 있지만(방을 옮겨도 남는다),
+     * **내보낼 때는 perform.isPerforming인 사람만** 싣는다(registry.participantOf, performer-updated). 익명·개발 모드는 없다
+     */
+    avatarUrl?: string
   }
   /** paMix: `pa-mix-set` 버킷과 이 연결이 보낸 조작 가운데 반영된 마지막 op(처음 쓸 때 만든다). 세션 재개 뒤에도 이어진다 */
   pa?: {

@@ -1,5 +1,7 @@
 import { createHash } from 'crypto'
 import type { Ctx } from './ctx'
+import type { VerifiedUser } from '../lib/auth'
+import type { ProfilePhotos } from './profilePhoto'
 import { TOKEN_EXPIRY_GRACE_MS, isNonEmptyString, type Msg } from './protocol'
 import { isLoggedIn, send } from './registry'
 import { announceResumed, attachSession, type Resume, type ResumeSvc } from './resume'
@@ -37,35 +39,37 @@ export const TOKEN_CACHE_MAX = 1000
  * - allowMiss: 실제로 verify(getUser)를 부를 때만 묻는다(캐시 적중·진행 중 조회 공유는 묻지 않음). false면 부르지 않고
  *   AUTH_RATE_LIMITED. 같은 토큰을 다시 보내는 정상 재인증(SIGNED_IN·TOKEN_REFRESHED)은 버킷을 쓰지 않는다(#187 리뷰 M).
  * - 한계: 로그아웃(세션 폐기)한 토큰도 캐시에 있으면 최대 TTL 동안 WS auth가 통과한다. 원래도 WS는 연결 뒤 재검증하지 않는다.
+ * - 캐시하는 값은 검증된 계정 { userId, photoUrl } 그대로다(P2-32). 사진을 바꾼 뒤에도 캐시·진행 중 조회는 옛 photoUrl을 돌려줄 수 있다 —
+ *   캐시를 뒤져 지우지 않고(키가 토큰 해시라 사용자로 못 찾는다) profilePhoto의 사용자별 마지막 사진 기록이 이기게 한다.
  */
 export function cachedTokenVerifier(
-  verify: (token: string) => Promise<string | null>,
+  verify: (token: string) => Promise<VerifiedUser | null>,
   opts: { ttlMs?: number; max?: number; now?: () => number } = {},
-): (token: string, allowMiss?: () => boolean) => Promise<string | null | typeof AUTH_RATE_LIMITED> {
+): (token: string, allowMiss?: () => boolean) => Promise<VerifiedUser | null | typeof AUTH_RATE_LIMITED> {
   const ttlMs = opts.ttlMs ?? TOKEN_CACHE_TTL_MS
   const max = opts.max ?? TOKEN_CACHE_MAX
   const now = opts.now ?? Date.now
-  const cache = new Map<string, { uid: string; until: number }>()
-  const inflight = new Map<string, Promise<string | null>>()
+  const cache = new Map<string, { user: VerifiedUser; until: number }>()
+  const inflight = new Map<string, Promise<VerifiedUser | null>>()
 
   return async (token: string, allowMiss?: () => boolean) => {
     const key = createHash('sha256').update(token).digest('base64')
     const hit = cache.get(key)
     if (hit) {
-      if (hit.until > now()) return hit.uid
+      if (hit.until > now()) return hit.user
       cache.delete(key)
     }
     const pending = inflight.get(key)
     if (pending) return pending
     if (allowMiss && !allowMiss()) return AUTH_RATE_LIMITED
-    const p = verify(token).then(uid => {
+    const p = verify(token).then(user => {
       const exp = jwtExpiryMs(token)
       const until = Math.min(now() + ttlMs, exp ?? Infinity)
-      if (uid && until > now()) {
+      if (user && until > now()) {
         if (cache.size >= max) cache.delete(cache.keys().next().value as string) // 가장 오래 넣은 것부터
-        cache.set(key, { uid, until })
+        cache.set(key, { user, until })
       }
-      return uid
+      return user
     }).finally(() => inflight.delete(key))
     inflight.set(key, p)
     return p
@@ -80,7 +84,9 @@ export interface AuthSvc extends ResumeSvc {
    * auth 토큰 검증: 캐시(cachedTokenVerifier) + 캐시 미스일 때만 연결별·IP(/64)별 버킷(signaling/connection이 만든다).
    * AUTH_RATE_LIMITED면 getUser를 부르지 않았다.
    */
-  verifyAuth: (client: Client, token: string) => Promise<string | null | typeof AUTH_RATE_LIMITED>
+  verifyAuth: (client: Client, token: string) => Promise<VerifiedUser | null | typeof AUTH_RATE_LIMITED>
+  /** 프로필 사진(P2-32): 검증기가 준 사진 주소를 연결에 넣는다(인증·승격·재인증·재개). userId를 정한 뒤에 부른다 */
+  profilePhotos: Pick<ProfilePhotos, 'apply'>
 }
 
 /** auth 검증이 속도 제한에 걸렸음을 알린다(클라이언트는 다음 토큰 이벤트 때 다시 보낸다) */
@@ -91,15 +97,18 @@ function sendAuthRateLimited(ctx: Ctx<AuthSvc>) {
 /**
  * 세션 재개: 이 연결(ctx)을 유예 중이던 이전 Client에 붙인다.
  * 실행 순서는 S3까지 조립부에 있던 resumeSession 한 함수와 같다: 유예 해제·연결 상태 이식·임시 Client 제거·ctx 교체(resume)
- * → 인증 필드·임시 Client의 만료 타이머 정리·만료 타이머 예약(auth 소유 필드) → 재개 알림(resume).
+ * → 인증 필드·임시 Client의 만료 타이머 정리·만료 타이머 예약(auth 소유 필드) → 재개 알림(resume)
+ * → 사진(P2-32): 이번 검증의 값을 옛 Client에 넣는다. 유예 동안 바뀌었고 연주 중이면 방에 participant-updated(재개 알림 뒤라
+ *   재개한 연결은 welcome·auth-result·room-state 다음에 받는다). 바뀌지 않았으면 아무것도 보내지 않는다.
  */
-function resumeSession(ctx: Ctx<AuthSvc>, old: Client, token: string) {
+function resumeSession(ctx: Ctx<AuthSvc>, old: Client, token: string, photoUrl: string | null) {
   const temp = attachSession(ctx, old)
   old.auth.state = 'authenticated'
   old.auth.tokenExp = jwtExpiryMs(token)
   if (temp.auth.expiryTimer) clearTimeout(temp.auth.expiryTimer)
   scheduleExpiryCheck(old)
   announceResumed(ctx)
+  ctx.svc.profilePhotos.apply(old, photoUrl)
 }
 
 /** S3: 연결 클로저의 함수를 그대로 옮겼다(캡처하던 값 없음) */
@@ -157,17 +166,21 @@ export async function handleAuth(ctx: Ctx<AuthSvc>, msg: Msg) {
   // 재인증 (L1): 같은 사용자의 갱신 토큰이면 만료 연장, 방 밖의 익명 연결은 로그인으로 승격
   if (client.auth.state === 'authenticated' || client.auth.state === 'anonymous') {
     if (insecureDevMode || !isNonEmptyString(token, 8192)) return
-    const uid = await ctx.svc.verifyAuth(client, token)
-    if (uid === AUTH_RATE_LIMITED) return sendAuthRateLimited(ctx)
-    if (!uid) return
+    const verified = await ctx.svc.verifyAuth(client, token)
+    if (verified === AUTH_RATE_LIMITED) return sendAuthRateLimited(ctx)
+    if (!verified) return
+    const uid = verified.userId
     if (client.auth.state === 'authenticated' && uid === client.auth.userId) {
       client.auth.tokenExp = jwtExpiryMs(token)
       scheduleExpiryCheck(client)
+      // 사진(P2-32): 토큰 갱신 때 계정의 지금 값으로 맞춘다(다른 서버에서 바꾼 경우의 따라잡기). 바뀌었고 연주 중이면 방에 알린다
+      ctx.svc.profilePhotos.apply(client, verified.photoUrl)
     } else if (client.auth.state === 'anonymous' && !client.member.roomId) {
       client.auth.userId = uid
       client.auth.state = 'authenticated'
       client.auth.tokenExp = jwtExpiryMs(token)
       scheduleExpiryCheck(client)
+      ctx.svc.profilePhotos.apply(client, verified.photoUrl)
       console.log(`[AUTH] ${id.slice(0, 8)} upgraded to user ${uid.slice(0, 8)}`)
     }
     sendAuthResult(ctx)
@@ -181,14 +194,15 @@ export async function handleAuth(ctx: Ctx<AuthSvc>, msg: Msg) {
     // 아무도 정리하지 않는 유령으로 방에 남는다. 유예 중이던 세션은 그대로 두어 제시간에 끝나게 한다
     if (ctx.svc.registry.getClient(id) !== client) return
     if (verified === AUTH_RATE_LIMITED) sendAuthRateLimited(ctx)
-    const uid = verified === AUTH_RATE_LIMITED ? null : verified
+    const user = verified === AUTH_RATE_LIMITED ? null : verified
+    const uid = user?.userId ?? null
     // 세션 재개: 이전 clientId의 주인이 같은 userId(JWT)이고, 유예시간 안(suspended에 남아 있음)이거나
     // 서버가 아직 닫힘을 모르는 살아 있는 연결일 때(P1-16 — 옛 소켓은 attachSession이 끊는다)
     const resumeId = msg.resumeClientId
     if (uid && isNonEmptyString(resumeId, 64)) {
       const old = resume.find(resumeId, uid) ?? resume.findLive(resumeId, uid, ctx.ws)
       if (old) {
-        resumeSession(ctx, old, token)
+        resumeSession(ctx, old, token, user?.photoUrl ?? null)
         return
       }
     }
@@ -197,6 +211,8 @@ export async function handleAuth(ctx: Ctx<AuthSvc>, msg: Msg) {
       client.auth.state = 'authenticated'
       client.auth.tokenExp = jwtExpiryMs(token)
       scheduleExpiryCheck(client)
+      // 사진(P2-32): 검증기가 준 값만(msg의 avatarUrl·photoUrl·userId는 읽지 않는다). 익명·개발 모드(아래)는 사진이 없다
+      ctx.svc.profilePhotos.apply(client, user?.photoUrl ?? null)
     }
   } else if (insecureDevMode && isNonEmptyString(token, 8192)) {
     // 개발 모드: 검증 불가. userId는 서버가 연결마다 정한 값(dev-<clientId>) — 클라이언트가 보낸 userId는 어디서도 쓰지 않는다(#308 L7).

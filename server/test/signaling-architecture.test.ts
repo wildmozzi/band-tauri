@@ -25,7 +25,7 @@ const SERVICES_DIR = join(SRC_DIR, 'services')
 const LAYERS: Record<string, number> = {
   protocol: 0, types: 0, rateLimit: 0, descriptor: 0, roomDeps: 0, supabaseDeps: 0, ctx: 0,
   registry: 1, roomMeta: 1,
-  capacity: 2, password: 2, performers: 2, metronome: 2, requests: 2, nativeSession: 2, chat: 2, viewerRelay: 2, backing: 2, paMix: 2,
+  capacity: 2, password: 2, performers: 2, metronome: 2, requests: 2, nativeSession: 2, chat: 2, viewerRelay: 2, backing: 2, paMix: 2, profilePhoto: 2,
   membership: 3, resume: 3, auth: 3,
   dispatch: 4, connection: 4,
   index: 5,

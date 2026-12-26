@@ -11,7 +11,8 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { RoomMeta, WsOptions } from '../src/services/wsService'
-import { testVerifier, waitFor, type TestClient } from './helpers'
+import type { VerifiedUser } from '../src/lib/auth'
+import { testVerifier, verified, waitFor, type TestClient } from './helpers'
 import { PROBE_ROOM, settle, settleAll } from './wsSettle'
 import { wsHarness } from './wsHarness'
 
@@ -30,14 +31,14 @@ const jwt = (sub: string, expSec: number) =>
   `h.${Buffer.from(JSON.stringify({ sub, exp: expSec })).toString('base64url')}.s`
 
 /** 'tok:<userId>'(helpers) 또는 jwt()의 sub */
-async function verifyToken(token: string): Promise<string | null> {
+async function verifyToken(token: string): Promise<VerifiedUser | null> {
   const plain = await testVerifier(token)
   if (plain) return plain
   const parts = token.split('.')
   if (parts.length !== 3) return null
   try {
     const sub = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')).sub
-    return typeof sub === 'string' ? sub : null
+    return typeof sub === 'string' ? verified(sub) : null
   } catch {
     return null
   }
