@@ -10,7 +10,10 @@ import type { Client, WsLimits } from './types'
  * 본문 크기 상한(MAX_SDP_LENGTH 등, UTF-8 바이트), 보낸 사람 → 대상 쌍별 메시지·바이트 버킷, 대상이 받는 중계 바이트 버킷(보낸 사람 전체 합).
  * 방향도 강제한다(#187 리뷰 M): 앱 흐름은 연주자 → 관람자 offer, 관람자 → 연주자 answer·ice-candidate뿐이라
  * 연주자가 아닌 쪽의 offer는 중계하지 않는다(client/src/native/mixBridge.ts offerTo, features/room/state/useViewerAudio.ts).
- * 넘친 메시지는 조용히 버린다(정상 클라이언트는 닿지 않는 한도). 한도는 오디오 전용 SDP 전제 — 비디오·데이터채널을 넣으면 다시 볼 것.
+ * 넘친 메시지는 조용히 버린다(정상 클라이언트는 닿지 않는 한도).
+ * 서버는 SDP 내용을 보지 않고 크기만 본다. 한도는 오디오 + 데이터채널 구역 하나(P2-32 연주자별 레벨 — `m=application` 약 300바이트,
+ * 설계 performer-display-design 2.1절)를 넉넉히 덮는다: 그런 offer·answer는 2~3 kB이고 본문 상한은 16 kB, 쌍별 바이트 버킷은 순간 64 kB다.
+ * 비디오를 넣으면 다시 볼 것.
  */
 
 export interface ViewerRelaySvc {

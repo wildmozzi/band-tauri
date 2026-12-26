@@ -36,6 +36,21 @@ export const ROOM_INSTRUMENTS = ['vocal', 'guitar', 'bass', 'keyboard', 'drums',
 const ROOM_INSTRUMENT_SET: ReadonlySet<string> = new Set(ROOM_INSTRUMENTS)
 const isRoomInstrument = (v: string): boolean => ROOM_INSTRUMENT_SET.has(v)
 
+/**
+ * 방에 내보내는 참가자 정보. 사진 주소(P2-32)는 **연주 중이고 사진이 있을 때만** 싣는다 — 로그인 관람자·연주하지 않는 방장의 주소는
+ * 내보내지 않는다(주소에 계정 ID가 들어 있다, 설계 performer-display-design 3.3절). 사진이 없으면 필드 자체가 없다(기존 모양 그대로)
+ */
+export function participantOf(c: Client): Participant {
+  const p: Participant = { oderId: c.id, nickname: c.member.nickname, instrument: c.perform.instrument, isPerforming: c.perform.isPerforming, isHost: c.member.isHost }
+  const avatarUrl = performerAvatarUrl(c)
+  if (avatarUrl) p.avatarUrl = avatarUrl
+  return p
+}
+
+/** 이 사람의 사진 주소를 방에 실어도 되면 그 주소(연주 중 + 사진 있음), 아니면 undefined */
+export const performerAvatarUrl = (c: Client): string | undefined =>
+  c.perform.isPerforming ? c.member.avatarUrl : undefined
+
 /** 연주자 = 연주 중이거나 방장 */
 export const isPerformer = (c: Client) => c.perform.isPerforming || c.member.isHost
 
@@ -137,7 +152,7 @@ export function createRegistry() {
     const participants: Participant[] = []
     for (const oderId of room) {
       const c = clients.get(oderId)
-      if (c) participants.push({ oderId: c.id, nickname: c.member.nickname, instrument: c.perform.instrument, isPerforming: c.perform.isPerforming, isHost: c.member.isHost })
+      if (c) participants.push(participantOf(c))
     }
     return participants
   }

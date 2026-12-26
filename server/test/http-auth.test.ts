@@ -6,12 +6,12 @@ import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Server } from 'http'
 import { createApp } from '../src/app'
-import { supabaseTokenVerifier } from '../src/lib/auth'
+import { supabaseTokenVerifier, type TokenVerifier } from '../src/lib/auth'
 
 const servers: Server[] = []
 after(() => { for (const s of servers) s.close() })
 
-async function listen(verifyToken: (t: string) => Promise<string | null>) {
+async function listen(verifyToken: TokenVerifier) {
   const server = createApp({ supabase: null, verifyToken, rateLimits: false }).listen(0)
   servers.push(server)
   await new Promise(r => server.once('listening', r))
@@ -24,7 +24,7 @@ const subscription = (url: string, user: string) =>
 
 describe('HTTP 인증 검증기 주입 (#307 8번)', () => {
   it('앱마다 자기 검증기를 쓴다', async () => {
-    const a = await listen(async () => 'alice')
+    const a = await listen(async () => ({ userId: 'alice', photoUrl: null }))
     const b = await listen(async () => null)
     assert.equal((await subscription(b, 'alice')).status, 401)
     assert.notEqual((await subscription(a, 'alice')).status, 401)

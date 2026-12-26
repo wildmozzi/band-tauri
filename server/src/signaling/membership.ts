@@ -10,7 +10,7 @@ import {
   MAX_ROOM_ID_LENGTH, PARTICIPANT_UPDATE_DEBOUNCE_MS, ROOM_UNAVAILABLE_RETRY_MS,
   isNonEmptyString, sanitizeNickname, type Msg,
 } from './protocol'
-import { isLoggedIn, send, type Registry } from './registry'
+import { isLoggedIn, participantOf, send, type Registry } from './registry'
 import type { Requests } from './requests'
 import type { RoomMetaStore } from './roomMeta'
 import type { Client, LeaveReason, WsDeps, WsLimits } from './types'
@@ -372,7 +372,7 @@ function addAndAnnounce(ctx: Ctx<MembershipSvc>, msg: Msg, roomId: string, repla
   if (!alreadyInRoom) {
     broadcastToRoom(roomId, id, {
       type: 'participant-joined',
-      participant: { oderId: id, nickname: client.member.nickname, instrument: client.perform.instrument, isPerforming: client.perform.isPerforming, isHost: client.member.isHost },
+      participant: participantOf(client),
       rejoin: isRejoin,
     })
   }

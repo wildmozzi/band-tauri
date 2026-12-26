@@ -32,3 +32,41 @@ export function avatarViewUrl(storage: StorageAdapter, key: string, publicApiUrl
   const base = (publicApiUrl ?? '').trim().replace(/\/+$/, '')
   return `${base}${AVATAR_ROUTE}/${key.split('/').map(encodeURIComponent).join('/')}`
 }
+
+/** 방에 내보내는 사진 주소 길이 상한 */
+export const AVATAR_URL_MAX_LENGTH = 512
+
+/**
+ * 방 전체에 뿌리기 전에 사진 주소의 모양을 한 번 더 확인한다(P2-32, 설계 performer-display-design 3.2절).
+ * 값의 출처는 서버(app_metadata)뿐이지만, 맞지 않으면 사진 없음(null)으로 다룬다:
+ *  - 문자열, 512자 이하, 절대 주소, `https:`(allowHttp — 로컬 개발 서버 — 일 때만 `http:`도), 계정 정보(user:pass@) 없음
+ *  - 경로가 **그 사용자의 폴더**로 끝난다: `…/avatars/<userId>/<파일>` — `avatarViewUrl`이 만드는 두 모양
+ *    (저장소 공개 주소, 서버 경유 `/api/storage/avatars/<userId>/<파일>`)이 모두 이 꼴이다.
+ * `PUBLIC_API_URL` 없이 기록된 상대 경로(`/api/storage/avatars/…`)는 절대 주소가 아니라 걸러진다 — 다른 출처의 웹·앱에서는 열 수 없는 주소다.
+ */
+export function safeAvatarUrl(url: unknown, userId: string, opts: { allowHttp?: boolean } = {}): string | null {
+  if (typeof url !== 'string' || url.length === 0 || url.length > AVATAR_URL_MAX_LENGTH || !userId) return null
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return null
+  }
+  if (u.protocol !== 'https:' && !(opts.allowHttp && u.protocol === 'http:')) return null
+  if (u.username || u.password) return null
+  const parts = u.pathname.split('/')
+  if (parts.length < 4) return null
+  const [bucket, owner, file] = parts.slice(-3)
+  return bucket === AVATAR_BUCKET && owner === userId && file.length > 0 ? url : null
+}
+
+/**
+ * 서버가 뜰 때 한 번: 공개 주소가 없는 저장소 + `PUBLIC_API_URL` 없음이면 사진 주소가 상대 경로로 기록돼
+ * 합주실 연주자 사진(P2-32)에서 빠진다(safeAvatarUrl). 그 조합이면 경고 문구를, 아니면 null을 돌려준다. 설정은 바꾸지 않는다.
+ */
+export function avatarUrlWarning(storage: StorageAdapter | null, publicApiUrl = process.env.PUBLIC_API_URL): string | null {
+  if (!storage || storage.publicUrl('probe/probe.webp')) return null
+  if ((publicApiUrl ?? '').trim()) return null
+  return '[Avatar] PUBLIC_API_URL is not set and the avatar storage has no public URL - profile photo URLs are stored as relative paths, '
+    + 'so performer photos are left out of room signaling (other origins cannot open them). Set PUBLIC_API_URL to this server\'s public origin.'
+}
