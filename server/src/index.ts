@@ -7,7 +7,8 @@ import { createApp } from './app'
 import { createSupabaseAdmin } from './lib/supabase'
 import type { WebSocketServer } from 'ws'
 import { initializeWebSocket, wsActivity, wsBacking, wsFlushPaMix, wsInstrumentCounts, wsProfilePhotoChanged } from './services/wsService'
-import { avatarUrlWarning } from './lib/avatarStorage'
+import { avatarUrlBases, avatarUrlWarning } from './lib/avatarStorage'
+import { createSupabaseStorageAdapter } from './storage/supabaseAdapter'
 import { PA_SHUTDOWN_FLUSH_MS } from './signaling/protocol'
 import { installShutdown } from './lib/shutdown'
 import { scheduleCleanup } from './services/cleanupService'
@@ -52,6 +53,10 @@ const services = createServices({}, supabase, config)
 // 프로필 사진(P2-32): 사진 주소가 상대 경로로 기록되는 설정이면 연주자 사진이 방에 실리지 않는다 — 시작할 때 한 번 알린다(설정은 바꾸지 않는다)
 const avatarWarning = avatarUrlWarning(services.avatarStorage)
 if (avatarWarning) console.warn(avatarWarning)
+// 방에 내보내는 사진 주소는 이 서버가 만들 수 있는 주소여야 한다(리뷰 Low-2): 지금 저장소의 공개 주소, 드라이버를 옮기기 전 기록이 남아 있을 수 있는
+// 예전 Supabase 공개 버킷 주소, 서버 경유 주소(PUBLIC_API_URL). 새 설정은 없다 — 하나도 얻지 못하면 호스트는 보지 않는다
+const avatarBases = avatarUrlBases([services.avatarStorage, supabase ? createSupabaseStorageAdapter(supabase, 'avatars') : null])
+console.log(`[Avatar] performer photo urls allowed under: ${avatarBases.length > 0 ? avatarBases.join(', ') : '(any host - no public base configured)'}`)
 const app = createApp({
   ...services, supabase, activity: () => (wss ? wsActivity(wss) : null), instrumentCounts: (ids) => (wss ? wsInstrumentCounts(wss, ids) : null), backingTracks,
   // 사진 올리기·지우기 성공 → 같은 프로세스의 시그널링에 알린다(연주 중이면 방에 participant-updated)
@@ -96,13 +101,13 @@ const keyPath = './certs/key.pem'
 
 if (existsSync(certPath) && existsSync(keyPath)) {
   const server = createHttpsServer({ cert: readFileSync(certPath), key: readFileSync(keyPath) }, app)
-  wss = initializeWebSocket(server, supabase, { writeParticipantCounts: maintenance.run, deps: wsDeps })
+  wss = initializeWebSocket(server, supabase, { writeParticipantCounts: maintenance.run, deps: wsDeps, avatarUrlBases: avatarBases })
   server.listen(PORT, () => {
     console.log(`WSS signaling server listening on wss://localhost:${PORT}`)
   })
 } else {
   const server = createHttpServer(app)
-  wss = initializeWebSocket(server, supabase, { writeParticipantCounts: maintenance.run, deps: wsDeps })
+  wss = initializeWebSocket(server, supabase, { writeParticipantCounts: maintenance.run, deps: wsDeps, avatarUrlBases: avatarBases })
   server.listen(PORT, () => {
     console.log(`HTTP + WS server listening on port ${PORT}`)
     console.log(`- HTTP API: http://localhost:${PORT}/api`)

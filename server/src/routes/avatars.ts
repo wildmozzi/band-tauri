@@ -19,8 +19,11 @@ export const AVATAR_QUOTA = { maxCount: 20, maxBytes: 20 * AVATAR_MAX_BYTES }
  * - DELETE /            (인증) 사진 지우기 (metadata 비움 + 사진 삭제)
  * - GET    /:owner/:file  조회 → 서명 GET URL로 302 (공개 URL이 없는 저장소용)
  * 신원은 JWT(requireAuth)로만 정한다 — 요청 본문의 userId·경로는 쓰지 않는다.
- * 올리기 확인·지우기가 성공하면 `opts.onPhotoChanged(userId, url | null)`을 부른다(P2-32): 조립부가 같은 프로세스의 시그널링에 잇는다
+ * 사진 기록(app_metadata)을 쓸 때마다 `opts.onPhotoChanged(userId, url | null)`을 부른다(P2-32): 조립부가 같은 프로세스의 시그널링에 잇는다
  * (그 사용자가 연주 중인 방에 participant-updated). 이 라우트는 시그널링을 import하지 않는다. 알림이 던져도 응답은 그대로 성공이다.
+ * **알림 순서 = 기록 순서**(PR #373 리뷰 Low-3): 기록 쓰기와 알림을 사용자별로 한 줄로 세워(`recordThenNotify`) 쓰기가 끝난 바로 뒤, 저장소 정리
+ * (예전 사진 list·delete) **전에** 방금 쓴 값으로 알린다. 겹친 올리기 확인과 지우기가 어떤 순서로 끝나도 시그널링의 마지막 값은 마지막으로 쓴 값이다.
+ * 쓰기가 던지면 알리지 않는다(실제로는 반영됐는데 응답만 끊긴 경우는 다음 인증·다음 변경 때 맞춰진다).
  */
 export function createAvatarRouter(
   storage: StorageAdapter | null,
@@ -52,6 +55,21 @@ export function createAvatarRouter(
       console.error('[Avatar] 사진 변경 알림 실패:', (e as Error).message)
     }
   }
+  /** userId → 그 사용자의 진행 중인 "기록 쓰기 + 알림" 줄의 끝. 줄이 비면 지운다(사용자별 분당 10번이라 길어지지 않는다) */
+  const writes = new Map<string, Promise<void>>()
+  /** 서비스에 넘기는 기록기: 같은 사용자의 쓰기를 순서대로 하나씩 하고, 쓰기가 끝난 바로 뒤에 그 값으로 알린다 */
+  const recordThenNotify: ProfilePhotoMetadata | null = meta && {
+    set(userId, url) {
+      const run = (writes.get(userId) ?? Promise.resolve()).then(async () => {
+        await meta.set(userId, url)
+        notifyChanged(userId, url)
+      })
+      const tail = run.catch(() => {})
+      writes.set(userId, tail)
+      void tail.then(() => { if (writes.get(userId) === tail) writes.delete(userId) })
+      return run
+    },
+  }
 
   const unavailable = (res: Response) =>
     res.status(503).json({ success: false, error: '파일 저장소가 설정되지 않았습니다.' })
@@ -82,14 +100,12 @@ export function createAvatarRouter(
   })
 
   router.post('/complete', ipLimiter, requireAuth, perUser, async (req, res) => {
-    if (!storage || !meta) return unavailable(res)
+    if (!storage || !recordThenNotify) return unavailable(res)
     const parsed = postImageCompleteBody.safeParse(req.body)
     if (!parsed.success) return res.status(400).json({ success: false, error: '잘못된 요청입니다.' })
     try {
-      const userId = res.locals.userId as string
-      const r = await completeAvatarUpload(storage, meta, userId, parsed.data.key)
+      const r = await completeAvatarUpload(storage, recordThenNotify, res.locals.userId as string, parsed.data.key)
       if (!r.ok) return res.status(r.status).json({ success: false, error: r.error })
-      notifyChanged(userId, r.url)
       return res.json({ success: true, url: r.url })
     } catch (e) {
       console.error('[Avatar] 업로드 확인 실패:', (e as Error).message)
@@ -98,11 +114,9 @@ export function createAvatarRouter(
   })
 
   router.delete('/', ipLimiter, requireAuth, perUser, async (_req, res) => {
-    if (!storage || !meta) return unavailable(res)
+    if (!storage || !recordThenNotify) return unavailable(res)
     try {
-      const userId = res.locals.userId as string
-      await removeAvatar(storage, meta, userId)
-      notifyChanged(userId, null)
+      await removeAvatar(storage, recordThenNotify, res.locals.userId as string)
       return res.json({ success: true })
     } catch (e) {
       console.error('[Avatar] 사진 삭제 실패:', (e as Error).message)

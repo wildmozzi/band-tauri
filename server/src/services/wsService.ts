@@ -118,7 +118,7 @@ export function initializeWebSocket(
   const participantTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const resume = createResume(registry)
   // 프로필 사진(P2-32): http 주소는 로컬 개발 서버(NODE_ENV=development)에서만 받는다
-  const profilePhotos = createProfilePhotos(registry, { allowHttp: env.NODE_ENV === 'development' })
+  const profilePhotos = createProfilePhotos(registry, { allowHttp: env.NODE_ENV === 'development', bases: options.avatarUrlBases })
 
   /**
    * 공용 서비스 객체 하나 (S3). 모든 연결의 ctx.svc가 이 객체를 가리킨다(복사하지 않음).

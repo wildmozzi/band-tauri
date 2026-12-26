@@ -24,7 +24,7 @@ const REJECT_LOG_INTERVAL_MS = 60_000
 
 export function createProfilePhotos(
   registry: Pick<Registry, 'allClients' | 'roomMembers'>,
-  opts: { allowHttp?: boolean; now?: () => number; warn?: (msg: string) => void } = {},
+  opts: { allowHttp?: boolean; bases?: readonly string[]; now?: () => number; warn?: (msg: string) => void } = {},
 ) {
   const now = opts.now ?? Date.now
   const warn = opts.warn ?? console.warn
@@ -36,12 +36,12 @@ export function createProfilePhotos(
   /** 모양 확인(lib/avatarStorage.safeAvatarUrl). 맞지 않으면 사진 없음 + 사용자별 1분에 한 번 로그 */
   function checked(url: string | null, userId: string): string | undefined {
     if (url === null) return undefined
-    const safe = safeAvatarUrl(url, userId, { allowHttp: opts.allowHttp })
+    const safe = safeAvatarUrl(url, userId, { allowHttp: opts.allowHttp, bases: opts.bases })
     if (safe) return safe
     const t = now()
     if (t - (rejectLogged.get(userId) ?? -Infinity) >= REJECT_LOG_INTERVAL_MS) {
       rejectLogged.set(userId, t)
-      warn(`[PHOTO] profile photo url of user ${userId.slice(0, 8)} rejected (not an https url in the user's avatars folder) - no photo`)
+      warn(`[PHOTO] profile photo url of user ${userId.slice(0, 8)} rejected (not a plain https url in the user's avatars folder on a known avatar host) - no photo`)
     }
     return undefined
   }

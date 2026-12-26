@@ -12,11 +12,13 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { createApp } from '../src/app'
-import { AVATAR_URL_MAX_LENGTH, avatarUrlWarning, avatarViewUrl, safeAvatarUrl } from '../src/lib/avatarStorage'
+import { AVATAR_URL_MAX_LENGTH, avatarUrlBases, avatarUrlWarning, avatarViewUrl, safeAvatarUrl } from '../src/lib/avatarStorage'
 import { photoUrlOf, supabaseTokenVerifier, type VerifiedUser } from '../src/lib/auth'
 import { wsProfilePhotoChanged } from '../src/services/wsService'
 import { PHOTO_RECORD_TTL_MS, createProfilePhotos } from '../src/signaling/profilePhoto'
 import { participantOf } from '../src/signaling/registry'
+import type { ProfilePhotoMetadata } from '../src/services/profilePhotoService'
+import type { StorageAdapter } from '../src/storage/types'
 import type { Client } from '../src/signaling/types'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { memoryStorage } from './fakes/memoryStorage'
@@ -113,6 +115,87 @@ describe('safeAvatarUrl (3.2절)', () => {
     assert.equal(longest.length, AVATAR_URL_MAX_LENGTH)
     assert.equal(safeAvatarUrl(longest, UID), longest, '512자는 받는다')
     assert.equal(safeAvatarUrl(ok, ''), null, 'userId 없음')
+  })
+
+  it('우회 주소(PR #373 리뷰 Low-1): 공백·제어 문자·역슬래시·쿼리·프래그먼트·계정 정보·인코딩된 슬래시 → 사진 없음', () => {
+    const base = `https://cdn.test/avatars/${UID}`
+    const cases: [string, string][] = [
+      ['앞 공백', ` ${base}/x.webp`],
+      ['뒤 공백', `${base}/x.webp `],
+      ['탭', `${base}/x\t.webp`],
+      ['줄바꿈(파서가 지운다)', `https://cdn.test/ava\ntars/${UID}/x.webp`],
+      ['CR', `${base}/x.webp\r`],
+      ['NUL', `${base}/x.webp\u0000`],
+      ['DEL', `${base}/x.webp\u007f`],
+      ['C1 제어 문자', `${base}/x\u0085.webp`],
+      ['줄 구분자(U+2028)', `${base}/x\u2028.webp`],
+      ['NBSP', `${base}/x\u00a0.webp`],
+      ['역슬래시(파서가 /로 읽는다)', `https:\\\\cdn.test\\avatars\\${UID}\\x.webp`],
+      ['파일 이름 안의 역슬래시', `${base}/..\\x.webp`],
+      ['쿼리', `${base}/x.webp?redirect=https://evil.test`],
+      ['빈 쿼리', `${base}/x.webp?`],
+      ['프래그먼트', `${base}/x.webp#frag`],
+      ['빈 프래그먼트', `${base}/x.webp#`],
+      ['계정 정보(user)', `https://user@cdn.test/avatars/${UID}/x.webp`],
+      ['계정 정보(user:pw)', `https://user:pw@cdn.test/avatars/${UID}/x.webp`],
+      ['호스트처럼 보이는 계정 정보', `https://cdn.test@evil.test/avatars/${UID}/x.webp`],
+      ['인코딩된 슬래시로 남의 폴더', `${base}/..%2F${OTHER}%2Fx.webp`],
+      ['인코딩된 슬래시(소문자)로 다른 버킷', `${base}/..%2f..%2f..%2fother-bucket%2fx`],
+      ['인코딩된 역슬래시', `${base}/..%5C${OTHER}%5Cx.webp`],
+      ['인코딩된 점', `${base}/%2e%2e/x.webp`],
+      ['앞 경로의 인코딩된 슬래시', `https://cdn.test/a%2Fb/avatars/${UID}/x.webp`],
+      ['그 밖의 인코딩(파일 이름)', `${base}/x%20y.webp`],
+      ['파일 이름의 @', `${base}/a@b.webp`],
+      ['파일 이름의 콜론', `${base}/a:b.webp`],
+      ['파일 이름의 세미콜론 매개변수', `${base}/x.webp;v=1`],
+      ['숨은 파일(점으로 시작)', `${base}/.x`],
+      ['이중 인코딩', `${base}/..%252F${OTHER}%252Fx.webp`],
+    ]
+    for (const [name, url] of cases) assert.equal(safeAvatarUrl(url, UID), null, name)
+  })
+
+  it('정규화된 주소를 돌려준다: 검사한 것과 방에 나가는 글자가 같다', () => {
+    const plain = `https://cdn.test/avatars/${UID}/1700000000000-abc_DEF.9.webp`
+    assert.equal(safeAvatarUrl(plain, UID), plain, '서버가 만든 주소는 그대로')
+    // 파서가 고쳐 읽는 것(대문자 호스트·기본 포트·점 마디)은 고친 꼴로 나간다
+    assert.equal(safeAvatarUrl(`HTTPS://CDN.Test:443/avatars/${OTHER}/../${UID}/x.webp`, UID), `https://cdn.test/avatars/${UID}/x.webp`)
+    assert.equal(safeAvatarUrl(`https://cdn.test/./avatars/${UID}/x.webp`, UID), `https://cdn.test/avatars/${UID}/x.webp`)
+    // 점 마디로 남의 폴더가 되는 주소는 고친 꼴로 검사해 거른다
+    assert.equal(safeAvatarUrl(`https://cdn.test/avatars/${UID}/../${OTHER}/x.webp`, UID), null)
+    assert.equal(safeAvatarUrl(`https://cdn.test/avatars/${UID}/x/..`, UID), null)
+  })
+
+  it('호스트(리뷰 Low-2): bases가 있으면 avatarViewUrl이 만들 수 있는 주소만', () => {
+    const key = `${UID}/1700000000000-abc.webp`
+    const pub = memoryStorage('avatars', { publicBase: 'https://cdn.test' }).adapter
+    const legacy = memoryStorage('avatars', { publicBase: 'https://x.supabase.co/storage/v1/object/public' }).adapter
+    const priv = memoryStorage('avatars').adapter
+    const bases = avatarUrlBases([pub, legacy, priv, null], 'https://api.test/')
+    assert.deepEqual(bases, ['https://cdn.test/avatars/', 'https://x.supabase.co/storage/v1/object/public/avatars/', 'https://api.test/api/storage/avatars/'])
+    // avatarViewUrl이 만든 주소는 통과한다(공개 주소·예전 공개 주소·서버 경유)
+    for (const url of [avatarViewUrl(pub, key), avatarViewUrl(legacy, key), avatarViewUrl(priv, key, 'https://api.test')]) {
+      assert.equal(safeAvatarUrl(url, UID, { bases }), url)
+    }
+    const rejected: [string, string][] = [
+      ['다른 호스트', `https://evil.example/avatars/${key}`],
+      ['비슷한 호스트', `https://cdn.test.evil.example/avatars/${key}`],
+      ['다른 포트', `https://cdn.test:8443/avatars/${key}`],
+      ['앞 경로가 다르다(pending)', `https://cdn.test/pending/avatars/${key}`],
+      ['서버 경유 꼴인데 다른 앞 경로', `https://api.test/x/api/storage/avatars/${key}`],
+      ['공개 주소 호스트에 서버 경유 경로', `https://cdn.test/api/storage/avatars/${key}`],
+    ]
+    for (const [name, url] of rejected) {
+      assert.equal(safeAvatarUrl(url, UID, { bases }), null, name)
+      assert.equal(safeAvatarUrl(url, UID), url, `${name}: bases 없이는 경로만 본다`)
+      assert.equal(safeAvatarUrl(url, UID, { bases: [] }), url, `${name}: 빈 목록도 같다`)
+    }
+    assert.equal(safeAvatarUrl(avatarViewUrl(pub, `${OTHER}/a.webp`), UID, { bases }), null, '남의 폴더는 여전히 거른다')
+
+    // 얻을 것이 없으면 빈 목록(호스트를 보지 않는다). 상대 경로·잘못된 값은 base가 아니다
+    assert.deepEqual(avatarUrlBases([priv, null], ''), [])
+    assert.deepEqual(avatarUrlBases([], '   '), [])
+    assert.deepEqual(avatarUrlBases([], 'not a url'), [])
+    assert.deepEqual(avatarUrlBases([pub, pub], 'https://api.test'), ['https://cdn.test/avatars/', 'https://api.test/api/storage/avatars/'], '겹치면 하나')
   })
 
   it('http는 로컬 개발 서버(allowHttp)에서만', () => {
@@ -444,6 +527,110 @@ describe('사진 — 바뀜 알림 (participant-updated)', () => {
     assert.ok(!JSON.stringify(watcher.inbox).includes('old.webp'))
   })
 
+  it('연주를 멈춘 뒤·내려진 뒤 사진을 바꾸면 아무것도 안 가고, 다시 시작할 때 바뀐 값이 간다', async () => {
+    const s = await startWs()
+    const room = s.room()
+    for (const u of ['alice', 'host']) s.photos.set(u, photo(u, '1.webp'))
+    const anon = await enter(s.url, null, room)
+    const host = await enter(s.url, 'tok:host', room)
+    const alice = await enter(s.url, 'tok:alice', room)
+    const all = [anon, host, alice]
+    const settleRoom = async () => { for (const c of all) await settle(c) }
+    await perform(alice, all)
+    assert.equal(performerUpdate(anon, alice).avatarUrl, photo('alice', '1.webp'))
+
+    // 스스로 멈춘 뒤
+    alice.send({ type: 'stop-performing' })
+    await settleAll(alice, all)
+    wsProfilePhotoChanged(s.wss, 'alice', photo('alice', '2.webp'))
+    wsProfilePhotoChanged(s.wss, 'alice', null)
+    wsProfilePhotoChanged(s.wss, 'alice', photo('alice', '3.webp'))
+    await settleRoom()
+    for (const c of all) assert.deepEqual(photoUpdates(c), [], '멈춘 사람의 변경은 아무에게도 안 간다')
+    assert.ok(!JSON.stringify(anon.inbox).includes('2.webp') && !JSON.stringify(anon.inbox).includes('3.webp'))
+    const late = await enter(s.url, null, room)
+    assert.ok(!('avatarUrl' in participant(late, alice)))
+
+    // 다시 시작하면 그때의 값
+    await perform(alice, all)
+    assert.equal(performerUpdate(anon, alice).avatarUrl, photo('alice', '3.webp'))
+
+    // 방장이 내린 뒤
+    host.send({ type: 'demote-performer', targetId: alice.id })
+    await settleAll(host, all)
+    assert.equal(performerUpdate(anon, alice).isPerforming, false)
+    wsProfilePhotoChanged(s.wss, 'alice', photo('alice', '4.webp'))
+    await settleRoom()
+    for (const c of all) assert.deepEqual(photoUpdates(c), [])
+    assert.ok(!JSON.stringify(anon.inbox).includes('4.webp'))
+  })
+
+  it('유예(끊김) 중에 바뀌면 방에는 한 번만 가고, 재개 때 다시 알리지 않는다', async () => {
+    const s = await startWs()
+    const room = s.room()
+    s.photos.set('alice', photo('alice', '1.webp'))
+    const watcher = await enter(s.url, null, room)
+    const alice = await enter(s.url, 'tok:alice', room)
+    await perform(alice, [watcher])
+
+    // 소켓이 끊겨 유예에 들어간다(방·연주 상태는 유지 — participant-left 없음)
+    alice.ws.terminate()
+    await sleep(80)
+    await settle(watcher)
+    assert.ok(!watcher.has(m => m.type === 'participant-left'))
+
+    // 유예 중에 사진이 바뀌었다: 연주 중이므로 방에 알린다
+    wsProfilePhotoChanged(s.wss, 'alice', photo('alice', '2.webp'))
+    await settle(watcher)
+    const changed = { type: 'participant-updated', oderId: alice.id, avatarUrl: photo('alice', '2.webp') }
+    assert.deepEqual(photoUpdates(watcher), [changed])
+    const during = await enter(s.url, null, room)
+    assert.equal(participant(during, alice).avatarUrl, photo('alice', '2.webp'), '유예 중인 연주자의 room-state도 바뀐 값')
+
+    // 재개: 검증기는 일부러 옛 값(1.webp)을 준다 — 기록이 이겨 값이 그대로라 아무것도 다시 보내지 않는다
+    const again = await h.client(s.url)
+    again.send({ type: 'auth', accessToken: 'tok:alice', resumeClientId: alice.id })
+    assert.ok(await again.waitFor(m => m.type === 'welcome' && m.resumed === true))
+    await settleAll(again, [watcher, during])
+    assert.deepEqual(photoUpdates(watcher), [changed], '재개로 중복되지 않는다')
+    assert.deepEqual(photoUpdates(during), [])
+    assert.deepEqual(photoUpdates(again), [], '재개한 연결에도 가지 않는다(내 사진은 내 로그인 정보에서 읽는다)')
+
+    // 유예 중에 지웠다가 재개한 경우도 같다
+    again.ws.terminate()
+    await sleep(80)
+    wsProfilePhotoChanged(s.wss, 'alice', null)
+    await settle(watcher)
+    const third = await h.client(s.url)
+    third.send({ type: 'auth', accessToken: 'tok:alice', resumeClientId: alice.id })
+    assert.ok(await third.waitFor(m => m.type === 'welcome' && m.resumed === true))
+    await settleAll(third, [watcher])
+    assert.deepEqual(photoUpdates(watcher), [changed, { type: 'participant-updated', oderId: alice.id, avatarUrl: null }])
+    assert.deepEqual(photoUpdates(third), [])
+  })
+
+  it('허용 base(avatarUrlBases)를 넘긴 서버는 다른 호스트의 주소를 싣지 않는다', async () => {
+    const s = await h.startWsServer({
+      avatarUrlBases: ['https://cdn.test/avatars/'],
+      limits: { msgBurst: 1000, msgPerSec: 1000, joinBurst: 1000, joinPerSec: 1000 },
+      deps: {
+        verifyToken: async (token) => verified(token.slice(4), token === 'tok:good' ? photo('good') : `https://evil.example/avatars/${token.slice(4)}/a.webp`),
+        fetchRoomMeta: async (roomId) => (roomId === PROBE_ROOM ? null : { hostId: 'host', freeJoin: true }),
+      },
+    })
+    const watcher = await enter(s.url, null, 'hosts')
+    const good = await enter(s.url, 'tok:good', 'hosts')
+    const bad = await enter(s.url, 'tok:bad', 'hosts')
+    await perform(good, [watcher, bad])
+    await perform(bad, [watcher, good])
+    assert.equal(performerUpdate(watcher, good).avatarUrl, photo('good'))
+    assert.ok(!('avatarUrl' in performerUpdate(watcher, bad)))
+    wsProfilePhotoChanged(s.wss, 'good', 'https://evil.example/avatars/good/b.webp')
+    await settleAll(good, [watcher])
+    assert.deepEqual(photoUpdates(watcher), [{ type: 'participant-updated', oderId: good.id, avatarUrl: null }], '다른 호스트로 바뀌면 사진 없음')
+    assert.ok(!JSON.stringify(watcher.inbox).includes('evil.example'))
+  })
+
   it('마지막 사진 기록은 토큰 수명(1시간) 뒤에 지워지고, 틀린 주소 경고는 사용자별 1분에 한 번', () => {
     let t = 1_000_000
     const warnings: string[] = []
@@ -564,6 +751,84 @@ describe('사진 라우트 → 시그널링 (같은 서버)', () => {
     } finally {
       if (saved !== undefined) process.env.PUBLIC_API_URL = saved
     }
+  })
+
+  it('알림 순서 = 기록 순서(리뷰 Low-3): 겹친 올리기 확인과 지우기, 정리가 늦게 끝나도 마지막 알림은 마지막으로 쓴 값', async () => {
+    const mem = memoryStorage('avatars', { publicBase: 'https://cdn.test' })
+    const events: string[] = []
+    const name = (url: string | null) => (url === null ? 'null' : 'K')
+    // 저장소 정리(list)를 붙잡는다: complete의 두 번째 list(= 기록 뒤 정리)부터 멈춘다
+    let lists = 0
+    let holdCleanup = false
+    const cleanupGate: (() => void)[] = []
+    const storage: StorageAdapter = {
+      ...mem.adapter,
+      async list(prefix) {
+        const n = ++lists
+        if (holdCleanup && n >= 2) await new Promise<void>(r => cleanupGate.push(r))
+        return mem.adapter.list(prefix)
+      },
+    }
+    // 기록 쓰기도 붙잡을 수 있다(GoTrue 왕복)
+    const writeGate: (() => void)[] = []
+    let holdWrites = false
+    const meta: ProfilePhotoMetadata = {
+      async set(_userId, url) {
+        events.push(`write-start:${name(url)}`)
+        if (holdWrites) await new Promise<void>(r => writeGate.push(r))
+        events.push(`write-done:${name(url)}`)
+      },
+    }
+    const http = await h.listenHttp(createApp({
+      supabase: null, verifyToken: async (t: string) => verified(t.slice(4)), avatarStorage: storage, imageStorage: null, rateLimits: false,
+      profilePhotoMetadata: meta,
+      onProfilePhotoChanged: (userId, url) => { assert.equal(userId, UID); events.push(`notify:${name(url)}`) },
+    }))
+    const call = (path: string, body: unknown, method = 'POST') =>
+      fetch(`${http}/api/storage/avatars${path}`, { method, headers: { 'Content-Type': 'application/json', ...bearer(UID) }, body: body === undefined ? undefined : JSON.stringify(body) })
+    const upload = async () => {
+      await sleep(3)
+      const { key } = await (await call('/upload-url', { contentType: 'image/png', size: PNG.length })).json() as { key: string }
+      await mem.adapter.put(`pending/${key}`, PNG, { contentType: 'image/png' })
+      return key
+    }
+    const until = async (pred: () => boolean) => { for (let i = 0; i < 400 && !pred(); i++) await sleep(5); assert.ok(pred(), events.join(' ')) }
+
+    // (가) 리뷰의 순서: complete가 기록을 쓰고 정리에서 멈춘 사이 DELETE가 끝난다 → 알림은 K, null 순(마지막 = 마지막으로 쓴 null)
+    holdCleanup = true
+    const complete = call('/complete', { key: await upload() })
+    await until(() => cleanupGate.length === 1)
+    assert.deepEqual(events, ['write-start:K', 'write-done:K', 'notify:K'], '정리 전에, 방금 쓴 값으로 알린다')
+    holdCleanup = false
+    assert.equal((await call('', undefined, 'DELETE')).status, 200)
+    cleanupGate[0]() // complete의 정리가 이제야 끝난다
+    assert.equal((await complete).status, 200)
+    assert.deepEqual(events, ['write-start:K', 'write-done:K', 'notify:K', 'write-start:null', 'write-done:null', 'notify:null'])
+
+    // (나) 기록 쓰기 자체가 겹친다: 먼저 시작한 쓰기가 끝나기 전에는 다음 쓰기를 시작하지 않는다(사용자별 한 줄)
+    events.length = 0
+    holdWrites = true
+    const slow = call('/complete', { key: await upload() })
+    await until(() => writeGate.length === 1)
+    const del = call('', undefined, 'DELETE')
+    await sleep(60)
+    assert.deepEqual(events, ['write-start:K'], '지우기의 쓰기는 줄을 선다')
+    holdWrites = false
+    writeGate[0]()
+    assert.deepEqual([(await slow).status, (await del).status], [200, 200])
+    assert.deepEqual(events, ['write-start:K', 'write-done:K', 'notify:K', 'write-start:null', 'write-done:null', 'notify:null'])
+
+    // (다) 쓰기가 던지면 알리지 않고 500, 그 뒤의 쓰기는 막히지 않는다
+    events.length = 0
+    const failing = await h.listenHttp(createApp({
+      supabase: null, verifyToken: async (t: string) => verified(t.slice(4)), avatarStorage: mem.adapter, imageStorage: null, rateLimits: false,
+      profilePhotoMetadata: { async set(_u, url) { if (url === null && !events.includes('failed')) { events.push('failed'); throw new Error('gotrue down') } events.push(`write:${name(url)}`) } },
+      onProfilePhotoChanged: (_u, url) => { events.push(`notify:${name(url)}`) },
+    }))
+    const del2 = () => fetch(`${failing}/api/storage/avatars`, { method: 'DELETE', headers: bearer(UID) })
+    assert.equal((await del2()).status, 500)
+    assert.equal((await del2()).status, 200)
+    assert.deepEqual(events, ['failed', 'write:null', 'notify:null'])
   })
 
   it('알림이 던져도 응답은 성공이고, 알림 콜백이 없어도 동작한다', async () => {

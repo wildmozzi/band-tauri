@@ -185,6 +185,11 @@ export interface WsOptions {
   relaySender?: (packet: Buffer) => void
   /** 관객 PA 테이블 재확인 간격(paTableRecheckMs)을 재는 시계 (테스트 주입용, 기본 Date.now). 테스트가 벽시계 창에 기대지 않게 */
   paMixClock?: () => number
+  /**
+   * 프로필 사진 주소의 허용 앞부분(P2-32, lib/avatarStorage.avatarUrlBases) — index.ts가 저장소 공개 주소·PUBLIC_API_URL에서 얻어 넘긴다.
+   * 있으면 방에 내보내는 주소가 그중 하나 바로 뒤의 `<userId>/<파일>`이어야 한다. 없으면(시험·저장소 미설정) 호스트는 보지 않는다
+   */
+  avatarUrlBases?: readonly string[]
   /** rooms.current_participants 갱신 여부 (기본 true). 주 서버가 아니면 false — index.ts가 shouldRunMaintenance로 정한다 */
   writeParticipantCounts?: boolean
 }
