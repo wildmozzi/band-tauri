@@ -234,7 +234,7 @@ function PaChannelStrip({
   const instrument = instrumentInfo(info.instrument).name
   const marks = (
     <PerformerMarks isHost={info.isHost} broadcast={receiving ? '관객 PA를 받아 방송하는 연주자' : null}>
-      <Avatar name={name} size="sm" />
+      <Avatar name={name} src={info.avatarUrl} size="sm" />
     </PerformerMarks>
   )
   // 서버가 아직 이 연주자의 채널을 주지 않았다(방금 들어왔다): 이름만

@@ -210,6 +210,24 @@ describe('PerformerCards', () => {
     expect(seoyeon.textContent).toContain('베이스')
   })
 
+  it('프로필 사진(P2-32): 사진이 있는 연주자는 사진, 없으면 이름 첫 글자, 못 불러오면 첫 글자로 돌아간다', () => {
+    const photo = 'https://cdn.example/avatars/user-s/1-x.webp'
+    store.update((s) => ({ roster: { ...s.roster, seoyeon: { ...s.roster.seoyeon, avatarUrl: photo } } }))
+    cards(false)
+    const [doyun, seoyeon] = screen.getAllByRole('listitem')
+    expect(doyun.querySelector('img')).toBeNull()
+    expect(doyun.firstElementChild?.textContent).toBe('도')
+    const img = seoyeon.querySelector('img')!
+    expect(img.getAttribute('src')).toBe(photo)
+    expect(img.getAttribute('referrerpolicy')).toBe('no-referrer')
+    fireEvent.error(img)
+    expect(seoyeon.querySelector('img')).toBeNull()
+    expect(seoyeon.firstElementChild?.textContent).toBe('서')
+    // 사진이 바뀌면(participant-updated) 새 주소로 다시 그린다
+    act(() => store.update((s) => ({ roster: { ...s.roster, seoyeon: { ...s.roster.seoyeon, avatarUrl: `${photo}?2` } } })))
+    expect(screen.getAllByRole('listitem')[1].querySelector('img')?.getAttribute('src')).toBe(`${photo}?2`)
+  })
+
   it('연주자가 없으면 안내만', () => {
     store.update({ roster: {} })
     cards(true)

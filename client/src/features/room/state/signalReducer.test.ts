@@ -320,3 +320,74 @@ describe('reduceRoomSignal — 관객 PA (P2-30)', () => {
     expect(reduceRoomSignal(initialRoomState(), roomState, ctx()).effects).toEqual([])
   })
 })
+
+describe('reduceRoomSignal — 프로필 사진 (P2-32)', () => {
+  const PHOTO = 'https://cdn.example/avatars/user-a/1700000000000-ab12.webp'
+  const NEXT = 'https://cdn.example/avatars/user-a/1700000009999-cd34.webp'
+  const withPhoto: PeerInstrument = { ...guitar, avatarUrl: PHOTO }
+  const BAD: unknown[] = ['javascript:alert(1)', 'data:image/png;base64,AAAA', '/api/storage/avatars/u/x.webp', 'ftp://cdn.example/x.webp', 'https://cdn.example/a b.webp', `https://cdn.example/${'a'.repeat(500)}`, 42, null, {}, '']
+
+  it('room-state·participant-joined: 연주자에 실린 avatarUrl을 붙이고, 없으면 필드가 없다', () => {
+    const r = reduceRoomSignal(inRoom(), {
+      type: 'room-state',
+      peerIds: ['me', 'a', 'b'],
+      participants: [
+        { oderId: 'a', nickname: 'A', instrument: 'guitar', isPerforming: true, avatarUrl: PHOTO },
+        { oderId: 'b', nickname: 'B', instrument: 'bass', isPerforming: true },
+      ],
+    }, ctx())
+    expect(r.patch?.roster).toEqual({ a: withPhoto, b: { peerId: 'b', instrument: 'bass', nickname: 'B', isHost: false } })
+    const joined = reduceRoomSignal(inRoom(), { type: 'participant-joined', participant: { oderId: 'c', nickname: 'C', instrument: 'keys', isPerforming: true, avatarUrl: PHOTO } }, ctx())
+    expect(joined.patch?.roster?.c.avatarUrl).toBe(PHOTO)
+  })
+
+  it('잘못된 값(http·https가 아님, 상대 경로, 공백, 513자 이상, 문자열 아님)은 버리고 이름 첫 글자로 둔다', () => {
+    expect(`https://cdn.example/${'a'.repeat(500)}`.length).toBeGreaterThan(512)
+    for (const avatarUrl of BAD) {
+      const r = reduceRoomSignal(inRoom(), { type: 'room-state', peerIds: ['a'], participants: [{ oderId: 'a', nickname: 'A', instrument: 'guitar', isPerforming: true, avatarUrl }] }, ctx())
+      expect(r.patch?.roster).toEqual({ a: guitar })
+      const on = reduceRoomSignal(inRoom(), { type: 'performer-updated', oderId: 'a', nickname: 'A', isPerforming: true, instrument: 'guitar', avatarUrl }, ctx())
+      expect(on.patch?.roster).toEqual({ a: guitar })
+    }
+    // 로컬 개발 서버의 http 주소와 512자 주소는 받는다
+    const ok = [`http://localhost:3001/api/storage/avatars/u/1-x.webp`, `https://cdn.example/${'a'.repeat(492)}`]
+    expect(ok[1]).toHaveLength(512)
+    for (const avatarUrl of ok) {
+      const r = reduceRoomSignal(inRoom(), { type: 'performer-updated', oderId: 'a', nickname: 'A', isPerforming: true, instrument: 'guitar', avatarUrl }, ctx())
+      expect(r.patch?.roster?.a.avatarUrl).toBe(avatarUrl)
+    }
+  })
+
+  it('performer-updated: 연주를 시작하는 순간 사진이 같이 붙고, 중단하면 그 사람의 사진도 버린다(다시 시작할 때 사진이 없으면 없음)', () => {
+    const on = reduceRoomSignal(inRoom(), { type: 'performer-updated', oderId: 'a', nickname: 'A', isPerforming: true, instrument: 'guitar', avatarUrl: PHOTO }, ctx())
+    expect(on.patch?.roster).toEqual({ a: withPhoto })
+    const off = reduceRoomSignal(inRoom({ roster: { a: withPhoto } }), { type: 'performer-updated', oderId: 'a', nickname: 'A', isPerforming: false }, ctx())
+    expect(off.patch?.roster).toEqual({})
+    const again = reduceRoomSignal(inRoom({ roster: off.patch!.roster! }), { type: 'performer-updated', oderId: 'a', nickname: 'A', isPerforming: true, instrument: 'guitar' }, ctx())
+    expect(again.patch?.roster).toEqual({ a: guitar })
+  })
+
+  it('participant-updated: 연주 중인 사람의 사진을 바꾸고(주소), 지운다(null) — 다른 값·효과는 그대로', () => {
+    const s = inRoom({ roster: { a: withPhoto, b: { ...guitar, peerId: 'b' } } })
+    const changed = reduceRoomSignal(s, { type: 'participant-updated', oderId: 'a', avatarUrl: NEXT }, ctx())
+    expect(changed).toEqual({ handled: true, patch: { roster: { a: { ...guitar, avatarUrl: NEXT }, b: s.roster.b } }, effects: [] })
+    expect(changed.patch!.roster!.b).toBe(s.roster.b)
+    const removed = reduceRoomSignal(s, { type: 'participant-updated', oderId: 'a', avatarUrl: null }, ctx())
+    expect(removed.patch?.roster?.a).toEqual(guitar)
+    expect('avatarUrl' in removed.patch!.roster!.a).toBe(false)
+    // 사진이 없던 사람에게 새로 생김
+    expect(reduceRoomSignal(s, { type: 'participant-updated', oderId: 'b', avatarUrl: PHOTO }, ctx()).patch?.roster?.b.avatarUrl).toBe(PHOTO)
+    // 잘못된 값은 사진 없음
+    expect(reduceRoomSignal(s, { type: 'participant-updated', oderId: 'a', avatarUrl: 'javascript:alert(1)' }, ctx()).patch?.roster?.a).toEqual(guitar)
+  })
+
+  it('participant-updated: 모르는 사람·관람자·나·같은 값·형식이 틀린 메시지는 처리한 것으로 보고 아무것도 바꾸지 않는다', () => {
+    const s = inRoom({ roster: { a: withPhoto } })
+    const nothing = { handled: true, patch: null, effects: [] }
+    expect(reduceRoomSignal(s, { type: 'participant-updated', oderId: 'stranger', avatarUrl: PHOTO }, ctx())).toEqual(nothing)
+    expect(reduceRoomSignal(s, { type: 'participant-updated', oderId: 'me', avatarUrl: PHOTO }, ctx())).toEqual(nothing)
+    expect(reduceRoomSignal(s, { type: 'participant-updated', oderId: 'a', avatarUrl: PHOTO }, ctx())).toEqual(nothing)
+    expect(reduceRoomSignal(s, { type: 'participant-updated', oderId: 'a' }, ctx())).toEqual(nothing)
+    expect(reduceRoomSignal(s, { type: 'participant-updated', avatarUrl: PHOTO }, ctx())).toEqual(nothing)
+  })
+})

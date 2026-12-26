@@ -27,7 +27,19 @@ export function Avatar({ name, src, size = 'md', label, className }: AvatarProps
       aria-hidden={label ? undefined : true}
     >
       {photo ? (
-        <img className={styles.photo} src={photo} alt="" draggable={false} onError={() => setFailedSrc(photo)} />
+        <img
+          className={styles.photo}
+          // 아래 셋은 src보다 먼저 적는다: React는 적힌 순서로 속성을 넣고, WebKit은 src가 들어가는 순간 요청을 시작한다 —
+          // 뒤에 두면 그 요청에 보던 화면 주소(Referer)가 실리고 lazy도 듣지 않는다(e2e web-viewer가 본다)
+          loading="lazy"
+          decoding="async"
+          // 사진 저장소 로그에 보던 화면 주소(방 주소)가 남지 않게
+          referrerPolicy="no-referrer"
+          src={photo}
+          alt=""
+          draggable={false}
+          onError={() => setFailedSrc(photo)}
+        />
       ) : (
         (Array.from(name.trim())[0] ?? '?').toUpperCase()
       )}

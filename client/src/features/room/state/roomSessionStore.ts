@@ -36,6 +36,8 @@ export interface ConnectionSlice {
   /** 서버가 판정한 내 방장 여부 (구 서버면 joinRoom 인자) */
   isRoomHost: boolean
   nickname: string
+  /** 내 프로필 사진(P2-32) — 서버 값을 기다리지 않고 내 로그인 정보에서 읽는다. 없으면 '' */
+  avatarUrl: string
 }
 
 export interface RequestsSlice {
@@ -179,6 +181,7 @@ export function initialRoomState(over: Partial<RoomState> = {}): RoomState {
       joinError: null,
       isRoomHost: false,
       nickname: '',
+      avatarUrl: '',
     },
     roster: {},
     perform: IDLE_PERFORM,
@@ -228,8 +231,8 @@ function memoLast<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) =
 /** 스토어마다 따로 갖는 파생 계산기. 입력이 같으면 같은 참조를 돌려준다 */
 function createDeriver(): (s: RoomState) => RoomDerived {
   const peerInstrumentsOf = memoLast(
-    (roster: Record<string, PeerInstrument>, id: string | null, instrument: string | null, running: boolean, nickname: string, isHost: boolean) =>
-      mergeSelfPerformer(roster, { id, instrument, running, nickname, isHost }),
+    (roster: Record<string, PeerInstrument>, id: string | null, instrument: string | null, running: boolean, nickname: string, isHost: boolean, avatarUrl: string) =>
+      mergeSelfPerformer(roster, { id, instrument, running, nickname, isHost, avatarUrl: avatarUrl || undefined }),
   )
   const broadcasterOf = memoLast((peerInstruments: Record<string, PeerInstrument>) =>
     selectBroadcaster(Object.values(peerInstruments).map((pi) => ({ id: pi.peerId, isHost: pi.isHost }))),
@@ -264,7 +267,7 @@ function createDeriver(): (s: RoomState) => RoomDerived {
     const starting = perf.phase === 'starting'
     // 엔진만 다시 여는 중(장치 분실 등): 서버는 계속 연주자로 안다 → 내 연주자 항목·악기는 유지하고, 엔진에 묶인 것(방송·레벨)은 꺼 둔다 (#208 리뷰 M-1)
     const restarting = perf.phase === 'restarting'
-    const peerInstruments = peerInstrumentsOf(s.roster, conn.clientId, perf.instrument, running || restarting, conn.nickname, conn.isRoomHost)
+    const peerInstruments = peerInstrumentsOf(s.roster, conn.clientId, perf.instrument, running || restarting, conn.nickname, conn.isRoomHost, conn.avatarUrl)
     const broadcasterId = broadcasterOf(peerInstruments)
     const performError = s.local.localError ?? perf.error
     return {

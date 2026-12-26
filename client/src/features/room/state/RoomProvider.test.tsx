@@ -15,10 +15,17 @@ const h = await vi.hoisted(async () => {
     setInRoom: vi.fn(),
     /** RoomProvider 본문이 실행된 횟수 (useAudioSettings는 Provider만 부른다) */
     providerRenders: 0,
+    /** 로그인 사용자(기본은 게스트) */
+    user: null as null | { id: string; app_metadata?: Record<string, unknown>; user_metadata?: Record<string, unknown> },
   }
 })
 
-vi.mock('../../auth', () => ({ useAuth: () => ({ user: null }), isSigningOutHere: () => false }))
+vi.mock('../../auth', () => ({
+  useAuth: () => ({ user: h.user }),
+  isSigningOutHere: () => false,
+  // 진짜 함수처럼 app_metadata만 읽는다(걸러 내는 규칙은 auth/profilePhoto.test.ts)
+  profilePhotoOf: (user: typeof h.user) => (typeof user?.app_metadata?.profile_photo_url === 'string' ? user.app_metadata.profile_photo_url : ''),
+}))
 vi.mock('../../settings', () => {
   const settings = { setEngineInUse: () => {}, issues: [], stopTest: async () => {}, config: {} }
   return {
@@ -141,6 +148,7 @@ const message = (p: SignalPayload) => act(() => h.signaling.handlers!.onMessage(
 beforeEach(() => {
   Object.assign(renders, { chat: 0, mini: 0, detail: 0, stats: 0, levels: 0, connection: 0, banner: 0, metro: 0, rec: 0, peerStats: 0 })
   h.providerRenders = 0
+  h.user = null
   h.signaling.send.mockClear()
   h.setInRoom.mockClear()
   h.session.set({ phase: 'idle', instrument: null, stats: null })
@@ -303,6 +311,37 @@ describe('RoomProvider', () => {
     act(() => joinRoom('r1'))
     act(() => actions.demotePerformer('a'))
     expect(h.signaling.send).toHaveBeenLastCalledWith({ type: 'demote-performer', targetId: 'a' })
+  })
+
+  it('내 프로필 사진(P2-32)은 내 로그인 정보(app_metadata)에서 읽어 내 연주자 항목에 붙인다(profilePhotoOf) — 서버가 보낸 내 값은 쓰지 않는다', () => {
+    const mine = 'https://api.example/api/storage/avatars/u1/1-x.webp'
+    cleanup()
+    h.user = { id: 'u1', app_metadata: { profile_photo_url: mine }, user_metadata: { nickname: '도윤', profile_photo_url: 'https://evil.example/x.png' } }
+    render(
+      <MemoryRouter>
+        <RoomProvider>
+          <StoreGrab />
+        </RoomProvider>
+      </MemoryRouter>,
+      { wrapper: createQueryWrapper().wrapper },
+    )
+    expect(store.getSnapshot().connection.avatarUrl).toBe(mine)
+    act(() => actions.joinRoom('r1'))
+    act(() => store.patch('connection', { clientId: 'me' }))
+    act(() => h.session.set({ phase: 'running', instrument: 'drums' }))
+    message({ type: 'room-state', peerIds: ['me'], participants: [{ oderId: 'me', instrument: 'drums', isPerforming: true, avatarUrl: 'https://cdn.example/avatars/other/9-z.webp' }] })
+    expect(store.getSnapshot().derived.peerInstruments.me).toEqual({ peerId: 'me', instrument: 'drums', nickname: '도윤', isHost: false, avatarUrl: mine })
+    // 내 사진이 바뀌었다는 알림도 내 항목을 건드리지 않는다(로그인 정보가 바뀌면 그때 따라간다)
+    message({ type: 'participant-updated', oderId: 'me', avatarUrl: null })
+    expect(store.getSnapshot().derived.peerInstruments.me.avatarUrl).toBe(mine)
+  })
+
+  it('게스트는 사진이 없다(내 연주자 항목에 avatarUrl 필드가 없다)', () => {
+    expect(store.getSnapshot().connection.avatarUrl).toBe('')
+    act(() => joinRoom('r1'))
+    act(() => store.patch('connection', { clientId: 'me' }))
+    act(() => h.session.set({ phase: 'running', instrument: 'drums' }))
+    expect('avatarUrl' in store.getSnapshot().derived.peerInstruments.me).toBe(false)
   })
 
   it('room-state 메시지가 스토어를 거쳐 화면에 반영된다', () => {

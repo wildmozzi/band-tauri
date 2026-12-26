@@ -24,6 +24,8 @@ npm run e2e:typecheck
 ## 웹 관람 화면 (UI 개편 2단계 B)
 `spectator-room.e2e.ts`: 새 웹 관람 화면의 기준 이미지(PC 1200×700 다크·라이트, 휴대폰 390×780 다크·라이트, 1024×600)와 배치(PC는 채팅이 오른쪽 칸에서 화면 아래까지,
 휴대폰은 방송 카드 → 연주자 한 줄 → 채팅). 미리보기 `/dev/room?view=web|web-host&theme=dark|light`를 찍는다. 실제 방 동작은 `web-viewer`·`room-entry`·`host-demote`·`mobile-layout`·`mini-player`가 본다.
+연주자 프로필 사진(P2-32): 미리보기에 `&photo=some`을 붙이면 사진 있는 연주자·없는 연주자·못 불러오는 주소(이름 첫 글자로 돌아간다)가 섞여 나온다 — 웹 관람(`web-room-photo-*`), 앱 믹서(`desktop-room-photo-*`), 관객 PA 탭(`audience-pa-photo-light`)의 기준 이미지.
+실제 방에서 사진이 붙고(`room-state`) 바뀌고(`participant-updated`) 사라지는 흐름과 사진 요청에 `Referer`가 없는 것은 `web-viewer`가 본다.
 
 ## 합주실 대화상자·미니 플레이어 (UI 개편 2단계 C)
 `room-dialogs.e2e.ts`: 방 정보·방 설정·녹음 목록·악기 선택·악기 변경 요청 대화상자와 미니 플레이어, 비밀번호 입장 카드의 기준 이미지(PC 다크, 휴대폰 라이트 등 14장),

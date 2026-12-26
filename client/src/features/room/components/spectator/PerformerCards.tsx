@@ -6,7 +6,7 @@ import styles from './PerformerCards.module.css'
 
 /**
  * 연주자 카드 목록(PC는 격자, 휴대폰은 한 줄). 방장에게는 다른 연주자를 관람자로 내리는 메뉴가 붙는다(P2-9).
- * 카드 색은 테마 안에서 하나다. 사진 주소(photoUrl)와 연주자별 레벨 막대는 방 시그널링에 실리면 여기에 넣는다(P2-32).
+ * 카드 색은 테마 안에서 하나다. 사진은 서버가 연주 중인 사람에게 붙인 주소다(P2-32 — 없거나 못 불러오면 이름 첫 글자). 연주자별 레벨 막대는 C2에서 넣는다.
  */
 export function PerformerCards({ isHost }: { isHost: boolean }) {
   const { peerInstruments, broadcasterId } = useRoomPerform()
@@ -37,21 +37,18 @@ export function PerformerCards({ isHost }: { isHost: boolean }) {
 function PerformerCard({
   performer,
   isBroadcaster,
-  photoUrl,
   onDemote,
 }: {
   performer: PeerInstrument
   /** 관람자에게 믹스를 보내는 방송 담당인가 */
   isBroadcaster: boolean
-  /** 프로필 사진(아직 넘기는 곳이 없다 — 없으면 이름 첫 글자) */
-  photoUrl?: string | null
   /** 방장 화면에서만: 이 연주자를 관람자로 내린다 */
   onDemote?: () => void
 }) {
   const name = performerName(performer.nickname, performer.peerId)
   return (
     <li className={styles.card}>
-      <Avatar name={name} src={photoUrl} />
+      <Avatar name={name} src={performer.avatarUrl} />
       <div className={styles.who}>
         <span className={styles.name}>
           <span className={styles.nameText}>{name}</span>

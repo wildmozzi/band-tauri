@@ -17,7 +17,7 @@ import { useRoomSettingsForm } from '../hooks/useRoomSettingsForm'
 import { DEFAULT_MIX, instrumentUsage } from '../roomDetailModel'
 import { RoomRuntimeContext, useRoomPerform, type RoomActions, type RoomRuntime } from '../state/roomHooks'
 import { RoomSessionStore } from '../state/roomSessionStore'
-import { PREVIEW_PA, PREVIEW_RECORDINGS, PREVIEW_ROOM, PREVIEW_VIEWS, isMiniView, isWebView, previewPa, previewRoomState, type PreviewView } from './previewState'
+import { PREVIEW_PA, PREVIEW_PHOTO, PREVIEW_RECORDINGS, PREVIEW_ROOM, PREVIEW_VIEWS, isMiniView, isWebView, previewPa, previewRoomState, type PreviewView } from './previewState'
 import styles from './RoomPreview.module.css'
 
 /**
@@ -72,7 +72,7 @@ const DIALOGS = ['info', 'settings', 'recordings', 'instrument', 'instrument-cha
 const RECORDING_FLAG = ['1'] as const
 /** ?latency=none — 지연 값이 없는 모습 */
 const LATENCY_FLAG = ['none'] as const
-const QUERY_KEYS = ['view', 'theme', 'dialog', 'ended', 'recording', 'backing', 'latency', 'pa'] as const
+const QUERY_KEYS = ['view', 'theme', 'dialog', 'ended', 'recording', 'backing', 'latency', 'pa', 'photo'] as const
 type PreviewDialog = (typeof DIALOGS)[number]
 
 // 악기 대화상자는 앱에서는 합주실 화면 묶음에 들어 있다 — 여기서 정적으로 import하면 그 묶음이 갈라지므로 따로 받는다
@@ -131,6 +131,7 @@ function DialogPreview({ dialog, isHost }: { dialog: PreviewDialog; isHost: bool
  * 로그인이 끝나 나옴 안내(P2-34 ⑤): ?ended=signed-out | switched — 빈 바탕 위에 그 안내만 그린다
  * 관객 PA(P2-30, 앱 화면만): ?pa=tab(관객 PA 탭) | listening(관객 소리 듣기 켬) | empty(연주자 없음) | undelivered(전달 안 됨 안내) | closed(권한이 없어져 탭이 닫힘)
  *   — 없으면 조절 권한이 없는 사람의 화면이다(탭 없음). view=performer는 연주 중인 권한자, view=viewer는 연주하지 않는 권한자("방송으로 듣는 중")
+ * 프로필 사진(P2-32): ?photo=some — 나·서연·하린은 사진, 유나·도윤은 이름 첫 글자, 민재는 못 불러오는 주소(첫 글자) — 없으면 모두 첫 글자
  * 출력 지연 보정(P2-3c, 연주 화면만): ?latency=none이면 보정 없음(클릭 소리 단추 표시·팝업의 측정 안내) — 없으면 드라이버 보고
  * ?theme=dark(기본) | light — 테마는 이 화면의 바깥 컨테이너에만 건다(웹 화면 위아래의 사이트 머리글·바닥글은 실제 테마를 따른다).
  */
@@ -145,11 +146,12 @@ export function RoomPreview() {
   const backing = pickOptional(PREVIEW_BACKINGS, 'backing')
   const latencyNone = pickOptional(LATENCY_FLAG, 'latency') !== null
   const pa = pickOptional(PREVIEW_PA, 'pa')
+  const photos = pickOptional(PREVIEW_PHOTO, 'photo') !== null
   const qc = useQueryClient()
   const runtime = useMemo<RoomRuntime>(() => {
     // 미니 플레이어의 방 이름은 방 상세 캐시에서 온다
     qc.setQueryData(roomKeys.detail(PREVIEW_ROOM.id), PREVIEW_ROOM)
-    const state = previewRoomState(view)
+    const state = previewRoomState(view, photos)
     const store = new RoomSessionStore(ended ? { ...state, local: { ...state.local, sessionEnded: ended } } : state)
     // 로그아웃 전 확인: 녹음 둘(하나는 이미 내려받음)
     if (dialog === 'signout') store.patch('recording', { recordings: [PREVIEW_RECORDINGS[0], { ...PREVIEW_RECORDINGS[1], downloaded: true }], isRecording: recordingNow })
@@ -170,7 +172,7 @@ export function RoomPreview() {
       store.update({ pa: previewPa(store.getSnapshot(), pa) })
     }
     return { store, actions: previewActions(store, backing ? previewBackingCommands(store) : null) }
-  }, [view, ended, dialog, recordingNow, backing, latencyNone, pa, qc])
+  }, [view, ended, dialog, recordingNow, backing, latencyNone, pa, photos, qc])
 
   return (
     <div data-theme={theme} data-testid="room-preview">

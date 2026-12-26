@@ -20,7 +20,7 @@ export function MyStrip({ info }: { info: PeerInstrument }) {
       tone="raised"
       avatar={
         <PerformerMarks isHost={info.isHost} broadcast={isBroadcaster ? `관람자 ${broadcastViewerCount}명에게 믹스 송출 중` : null}>
-          <Avatar name={info.nickname} size="sm" />
+          <Avatar name={info.nickname} src={info.avatarUrl} size="sm" />
         </PerformerMarks>
       }
       name={info.nickname}

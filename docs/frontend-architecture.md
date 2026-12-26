@@ -190,7 +190,7 @@ client/src/
 | `state/useRoomSelector.ts` | `useSyncExternalStore`(React 18 내장, 의존 추가 없음) + 얕은 비교. 선택 결과가 그대로면 그 컴포넌트는 다시 그리지 않는다 |
 | `state/roomHooks.ts` | 아래 얇은 선택자 훅들 |
 
-스냅샷 슬라이스: `connection`(시그널링 상태·clientId·피어·현재 방·입장 결과·방장 여부·닉네임) · `roster`(원격 연주자) · `perform`(엔진 세션 스냅샷 미러) · `chat` · `requests` · `viewer`(관람 수신) · `mixer`(개인 믹서 설정) · `levels`(레벨 미터) · `recording` · `local`(모니터·메트로놈 볼륨·방송 관람자 수·안내 오류) · `miniPlayer`.
+스냅샷 슬라이스: `connection`(시그널링 상태·clientId·피어·현재 방·입장 결과·방장 여부·닉네임·내 프로필 사진 `avatarUrl` — 로그인 정보에서 읽는다) · `roster`(원격 연주자 — 서버가 붙인 프로필 사진 `avatarUrl` 포함, P2-32) · `perform`(엔진 세션 스냅샷 미러) · `chat` · `requests` · `viewer`(관람 수신) · `mixer`(개인 믹서 설정) · `levels`(레벨 미터) · `recording` · `local`(모니터·메트로놈 볼륨·방송 관람자 수·안내 오류) · `miniPlayer`.
 
 | 선택자 훅 | 고르는 것 | 다시 그리는 때 |
 |---|---|---|

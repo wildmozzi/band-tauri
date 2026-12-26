@@ -64,7 +64,7 @@ export function PeerStrip({
         label={`${name} 채널`}
         avatar={
           <PerformerMarks isHost={info.isHost} broadcast={isBroadcaster ? '관람자에게 믹스를 송출하는 연주자' : null}>
-            <Avatar name={name} size="sm" />
+            <Avatar name={name} src={info.avatarUrl} size="sm" />
           </PerformerMarks>
         }
         corner={

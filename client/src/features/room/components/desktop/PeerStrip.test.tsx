@@ -35,12 +35,12 @@ const peer = (over: Partial<PeerStats> = {}): PeerStats =>
   ...over,
   })
 
-function renderStrip(opts: { stats?: PeerStats; mixable?: boolean; onDemote?: () => void; engine?: Partial<EngineStats> | null } = {}) {
-  const { stats, mixable = true, onDemote, engine = { devicePeriodMs: 2.7 } } = opts
+function renderStrip(opts: { stats?: PeerStats; mixable?: boolean; onDemote?: () => void; engine?: Partial<EngineStats> | null; avatarUrl?: string } = {}) {
+  const { stats, mixable = true, onDemote, engine = { devicePeriodMs: 2.7 }, avatarUrl } = opts
   return render(
     <PeerStrip
       peerId="bob"
-      info={{ peerId: 'bob', instrument: 'bass', nickname: '밥', isHost: false }}
+      info={{ peerId: 'bob', instrument: 'bass', nickname: '밥', isHost: false, ...(avatarUrl ? { avatarUrl } : {}) }}
       mixable={mixable}
       isBroadcaster={false}
       stats={stats}
@@ -103,6 +103,22 @@ describe('PeerStrip 입→귀 추정 지연 (P2-8)', () => {
     cleanup()
     renderStrip({ stats: peer({ playoutMs: 12 }) })
     expect(screen.queryByRole('img', { name: /손실|서버 경유/ })).toBeNull()
+  })
+})
+
+describe('PeerStrip 프로필 사진 (P2-32)', () => {
+  it('사진이 있으면 사진을, 없거나 못 불러오면 이름 첫 글자를 보인다 — 관람 중(mixable=false)에도 같다', () => {
+    for (const mixable of [true, false]) {
+      const none = renderStrip({ mixable })
+      expect(none.container.querySelector('img')).toBeNull()
+      none.unmount()
+      const { container, unmount } = renderStrip({ mixable, avatarUrl: 'https://cdn.example/avatars/bob/1-x.webp' })
+      const img = container.querySelector('img')!
+      expect(img.getAttribute('src')).toBe('https://cdn.example/avatars/bob/1-x.webp')
+      fireEvent.error(img)
+      expect(container.querySelector('img')).toBeNull()
+      unmount()
+    }
   })
 })
 

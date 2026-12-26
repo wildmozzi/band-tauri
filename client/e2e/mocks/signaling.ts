@@ -40,6 +40,8 @@ export interface Participant {
   instrument?: string
   isPerforming?: boolean
   isHost?: boolean
+  /** 프로필 사진(P2-32) — 서버는 연주 중인 사람에게만 붙인다 */
+  avatarUrl?: string
 }
 
 export interface FakeRoomConfig {

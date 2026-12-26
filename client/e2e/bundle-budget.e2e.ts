@@ -40,6 +40,8 @@ import { expect, test } from './test'
  *   `rolldown-runtime-*.js`(CJS/ESM 맞춤 도우미, gzip 0.54 kB)가 첫 화면의 modulepreload에 새로 나온다(#358 리뷰 L3) — 어느 쪽이든
  *   요청 1개·0.5 kB 안팎이고 해롭지 않다. 지연 묶음이 shared/lib/preloadable을 import하면 그것도 쪼개져 0.45 kB 더 는다 —
  *   노래방 탭 경계는 그래서 제 것을 쓴다). 남은 여유 2.5 kB
+ * → 182.86 kB(develop, #373 뒤) → 183.11 kB(P2-32 C1: 연주자 프로필 사진 — 리듀서의 `participant-updated` 분기·주소 거르기·사진 필드,
+ *   RoomProvider가 내 사진을 로그인 정보에서 읽는 자리, Avatar의 `<img>` 속성). 남은 여유 1.9 kB
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 

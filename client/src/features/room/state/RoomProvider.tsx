@@ -17,7 +17,7 @@
  * 결정사항(docs/overhaul/native-engine-design.md): 연주자는 앱 전용, 웹은 관람만. 앱 연주자끼리는 WebRTC를 쓰지 않는다.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { isSigningOutHere, useAuth } from '../../auth'
+import { isSigningOutHere, profilePhotoOf, useAuth } from '../../auth'
 import { useAudioSettings } from '../../settings'
 import { forgetAllRoomPasswords, forgetRoomPassword } from '../../rooms'
 import { useNativeSession } from '../../../native/useNativeSession'
@@ -83,16 +83,18 @@ export function RoomProvider({ children }: { children: ReactNode }) {
   // 게스트 닉네임은 세션 동안 고정
   const [guestSuffix] = useState(() => Math.random().toString(36).slice(2, 6))
   const nickname: string = user?.user_metadata?.nickname || `Guest${guestSuffix}`
+  // 내 프로필 사진(P2-32): 서버가 방에 알려 주는 값은 다른 연주자 것만 쓰고, 내 것은 로그인 정보에서 바로 읽는다
+  const avatarUrl = profilePhotoOf(user)
 
   // 클릭 볼륨·뮤트·소리·첫 박 강조는 사용자별로 로컬에 저장해 방을 다시 들어와도 유지한다(PR #36 L5, P2-31). 기본값으로 시작하고
   // 데스크톱 앱에서만 아래 시작 효과가 저장값을 지연 모듈(metronomePrefs)로 읽어 맞춘다(첫 화면 JS, PR #296 리뷰 M-1)
   const [store] = useState(() => {
     const base = initialRoomState()
-    return new RoomSessionStore({ ...base, connection: { ...base.connection, nickname } })
+    return new RoomSessionStore({ ...base, connection: { ...base.connection, nickname, avatarUrl } })
   })
   useLayoutEffect(() => {
-    store.patch('connection', { nickname })
-  }, [store, nickname])
+    store.patch('connection', { nickname, avatarUrl })
+  }, [store, nickname, avatarUrl])
 
   /** 녹음이 엔진 믹스를 쓰는 중인지 (엔진 정지 시 녹음도 멈춘다: M4) */
   const recordingFromEngineRef = useRef(false)

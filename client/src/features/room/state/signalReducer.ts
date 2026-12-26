@@ -16,7 +16,7 @@ import {
   performRequestReducer,
 } from './performRequestState'
 import type { RoomPatch, RoomState } from './roomSessionStore'
-import { withPeer, type PeerInstrument } from './roomState'
+import { safeAvatarUrl, withAvatar, withPeer, type PeerInstrument } from './roomState'
 import type { SignalPayload } from './useSignaling'
 
 export type RoomEffect =
@@ -102,6 +102,8 @@ interface ParticipantPayload {
   instrument?: string
   isPerforming?: boolean
   isHost?: boolean
+  /** 프로필 사진(P2-32): 서버가 연주 중인 사람에게만 붙인다. 쓰기 전에 safeAvatarUrl로 거른다 */
+  avatarUrl?: unknown
 }
 
 function isParticipant(v: unknown): v is ParticipantPayload {
@@ -109,7 +111,8 @@ function isParticipant(v: unknown): v is ParticipantPayload {
 }
 
 function performerOf(p: ParticipantPayload & { instrument: string }): PeerInstrument {
-  return { peerId: p.oderId, instrument: p.instrument, nickname: p.nickname || `User ${p.oderId.slice(0, 4)}`, isHost: p.isHost === true }
+  const performer: PeerInstrument = { peerId: p.oderId, instrument: p.instrument, nickname: p.nickname || `User ${p.oderId.slice(0, 4)}`, isHost: p.isHost === true }
+  return withAvatar(performer, safeAvatarUrl(p.avatarUrl))
 }
 
 function withoutKey<T>(obj: Record<string, T>, key: string): Record<string, T> {
@@ -359,12 +362,21 @@ function reduceParticipants(s: RoomState, p: SignalPayload, ctx: SignalContext):
       const patch: RoomPatch = { ...ensurePeer(id) }
       if (p.isPerforming === true && typeof p.instrument === 'string') {
         if (id !== self) {
-          patch.roster = { ...s.roster, [id]: performerOf({ oderId: id, nickname: p.nickname as string | undefined, instrument: p.instrument, isHost: p.isHost === true }) }
+          patch.roster = { ...s.roster, [id]: performerOf({ oderId: id, nickname: p.nickname as string | undefined, instrument: p.instrument, isHost: p.isHost === true, avatarUrl: p.avatarUrl }) }
         }
         return { handled: true, patch, effects: [{ type: 'performer-appeared', peerId: id }] }
       }
       patch.roster = withoutKey(s.roster, id)
       return { handled: true, patch, effects: [{ type: 'peer-gone', peerId: id }, { type: 'close-viewer', peerId: id }] }
+    }
+
+    case 'participant-updated': {
+      // 연주 중인 사람의 프로필 사진이 바뀌었다(P2-32). 명단에 없는 사람(관람자·모르는 사람)과 나(내 사진은 로그인 정보에서 읽는다)는 흘려보낸다
+      const prev = typeof p.oderId === 'string' && p.oderId !== self ? s.roster[p.oderId] : undefined
+      if (!prev || !('avatarUrl' in p)) return { handled: true, patch: null, effects: [] }
+      const avatarUrl = safeAvatarUrl(p.avatarUrl)
+      if (avatarUrl === prev.avatarUrl) return { handled: true, patch: null, effects: [] }
+      return { handled: true, patch: { roster: { ...s.roster, [prev.peerId]: withAvatar(prev, avatarUrl) } }, effects: [] }
     }
 
     case 'offer': {

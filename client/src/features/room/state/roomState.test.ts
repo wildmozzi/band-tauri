@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mergeSelfPerformer, withPeer, type PeerInstrument } from './roomState'
+import { mergeSelfPerformer, safeAvatarUrl, withAvatar, withPeer, type PeerInstrument } from './roomState'
 import { makeChatId } from './chatModel'
 
 const p = (id: string, isHost = false): PeerInstrument => ({ peerId: id, instrument: 'guitar', nickname: id, isHost })
@@ -21,6 +21,27 @@ describe('mergeSelfPerformer (H3)', () => {
   it('원격 목록에 내 id가 섞여 와도 세션 상태가 기준', () => {
     const m = mergeSelfPerformer({ ...remote, a: p('a') }, { id: 'a', instrument: null, running: false, nickname: 'me', isHost: false })
     expect('a' in m).toBe(false)
+  })
+})
+
+describe('프로필 사진 (P2-32)', () => {
+  it('mergeSelfPerformer: 내 사진이 있으면 내 항목에 붙고 없으면 필드가 없다', () => {
+    const self = { id: 'a', instrument: 'drums', running: true, nickname: 'me', isHost: false }
+    expect(mergeSelfPerformer({}, { ...self, avatarUrl: 'https://x.example/a.webp' }).a.avatarUrl).toBe('https://x.example/a.webp')
+    expect('avatarUrl' in mergeSelfPerformer({}, self).a).toBe(false)
+  })
+  it('safeAvatarUrl: http(s) 주소 문자열(512자 이하)만 통과', () => {
+    expect(safeAvatarUrl('https://x.example/a.webp')).toBe('https://x.example/a.webp')
+    expect(safeAvatarUrl('HTTP://localhost:3001/a.webp')).toBe('HTTP://localhost:3001/a.webp')
+    for (const bad of ['javascript:alert(1)', 'data:image/png;base64,AAAA', '//x.example/a.webp', '/a.webp', 'https://', 'https://x.example/a b', ' https://x.example/a', `https://x.example/${'a'.repeat(512)}`, 1, null, undefined, {}]) {
+      expect(safeAvatarUrl(bad)).toBeUndefined()
+    }
+  })
+  it('withAvatar: 원본을 바꾸지 않고, 사진이 없으면 필드를 뺀다', () => {
+    const base = p('b')
+    const withPhoto = withAvatar(base, 'https://x.example/a.webp')
+    expect(base).toEqual(p('b'))
+    expect(withAvatar(withPhoto, undefined)).toEqual(base)
   })
 })
 
