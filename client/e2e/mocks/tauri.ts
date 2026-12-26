@@ -26,6 +26,18 @@ export async function installFakeTauri(page: Page, responses: FakeTauriResponses
     w.__e2eTauriCallArgs = callArgs
     // 테스트가 실행 중에 응답을 바꿀 수 있게(setTauriResponse — 예: 엔진 통계를 장치 분실로)
     w.__e2eTauriResponses = canned
+    // 엔진이 Channel 인자로 보내는 메시지 흉내(emitTauriChannel): 그 커맨드의 마지막 호출이 넘긴 채널에 순서 번호를 붙여 전한다
+    const channelIndex = new Map<number, number>()
+    w.__e2eTauriEmit = (cmd: string, arg: string, message: unknown): boolean => {
+      const call = [...callArgs].reverse().find((c) => c.cmd === cmd)
+      const id = (call?.args as Record<string, { id?: number } | undefined> | undefined)?.[arg]?.id
+      const cb = id === undefined ? undefined : callbacks.get(id)
+      if (id === undefined || !cb) return false
+      const index = channelIndex.get(id) ?? 0
+      channelIndex.set(id, index + 1)
+      cb({ index, message })
+      return true
+    }
     w.isTauri = true
     w.__TAURI_INTERNALS__ = {
       invoke: async (cmd: string, args?: unknown) => {
@@ -68,5 +80,16 @@ export function tauriCallArgs(page: Page, cmd: string): Promise<unknown[]> {
   return page.evaluate(
     (c) => ((window as unknown as { __e2eTauriCallArgs?: { cmd: string; args: unknown }[] }).__e2eTauriCallArgs ?? []).filter((x) => x.cmd === c).map((x) => x.args),
     cmd,
+  )
+}
+
+/**
+ * 엔진이 커맨드의 Channel 인자로 보내는 메시지를 흉내 낸다(예: `engine_subscribe_mix`의 `onLevels` — 연주자별 레벨 묶음, P2-32).
+ * 앱이 그 커맨드를 그 인자와 함께 부른 적이 없으면 false
+ */
+export function emitTauriChannel(page: Page, cmd: string, arg: string, message: unknown): Promise<boolean> {
+  return page.evaluate(
+    ([c, a, m]) => (window as unknown as { __e2eTauriEmit: (cmd: string, arg: string, message: unknown) => boolean }).__e2eTauriEmit(c as string, a as string, m),
+    [cmd, arg, message] as const,
   )
 }

@@ -3,7 +3,7 @@
 // "없다"를 보는 시험은 그 조각을 먼저 받아 둔 뒤에 본다(받기 전이라 없는 것과 구별 — #272 리뷰 M-4)
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { RoomRuntimeContext, type RoomActions } from '../../state/roomHooks'
 import { RoomSessionStore, initialRoomState } from '../../state/roomSessionStore'
@@ -208,6 +208,56 @@ describe('PerformerCards', () => {
     expect(within(doyun).getByRole('img', { name: '관람자에게 믹스를 송출하는 연주자' })).toBeTruthy()
     expect(within(seoyeon).queryByRole('img')).toBeNull()
     expect(seoyeon.textContent).toContain('베이스')
+  })
+
+  describe('연주자별 레벨 막대(P2-32, 설계 2.5절)', () => {
+    const bar = (card: HTMLElement) => card.querySelector<HTMLElement>('[data-orientation="horizontal"]')
+    const fill = (card: HTMLElement) => bar(card)?.querySelector<HTMLElement>('[data-part="fill"]')?.style.transform
+    const setLevels = (performerLevels: Record<string, number> | null) => act(() => store.patch('levels', { performerLevels }))
+
+    it('레벨이 오지 않으면(연결 없음·옛 방송 담당 앱) 막대 자리를 그리지 않는다', async () => {
+      cards(false)
+      await act(async () => {})
+      for (const card of screen.getAllByRole('listitem')) expect(bar(card)).toBeNull()
+    })
+
+    it('레벨이 오면 카드마다 막대가 움직인다 — 장식이라 읽어 주지 않는다', async () => {
+      cards(false)
+      setLevels({ doyun: 1, seoyeon: 10 ** (-30 / 20) })
+      await waitFor(() => expect(bar(screen.getAllByRole('listitem')[0])).not.toBeNull())
+      const [doyun, seoyeon] = screen.getAllByRole('listitem')
+      expect(bar(doyun)!.getAttribute('aria-hidden')).toBe('true')
+      expect(bar(doyun)!.getAttribute('role')).toBeNull()
+      expect(fill(doyun)).toBe('translateX(-0.00%)') // 0 dB: 가득
+      expect(fill(seoyeon)).toBe('translateX(-50.00%)') // −30 dB: 절반(dB 눈금)
+      // 오를 때는 바로
+      setLevels({ doyun: 1, seoyeon: 1 })
+      expect(fill(seoyeon)).toBe('translateX(-0.00%)')
+    })
+
+    it('방송 담당 카드의 막대는 그 사람 악기의 레벨이다 — 믹서가 쓰는 방송 전체 레벨(audioLevels)과 다른 값을 그린다', async () => {
+      cards(false)
+      // 웹 믹서: 방송 담당(도윤) ID를 키로 방송 전체 레벨 90
+      act(() => store.patch('levels', { audioLevels: { doyun: 90 }, masterLevel: 90 }))
+      setLevels({ doyun: 10 ** (-30 / 20), seoyeon: 0 })
+      await waitFor(() => expect(bar(screen.getAllByRole('listitem')[0])).not.toBeNull())
+      expect(fill(screen.getAllByRole('listitem')[0])).toBe('translateX(-50.00%)')
+      // 믹서 틱이 audioLevels를 갈아 끼워도 막대는 그대로
+      act(() => store.patch('levels', { audioLevels: { doyun: 10 }, masterLevel: 10 }))
+      expect(fill(screen.getAllByRole('listitem')[0])).toBe('translateX(-50.00%)')
+    })
+
+    it('방송 담당이 바뀌는 사이(빈 값)에는 0으로 내려간 막대가 자리를 지키고, 레벨이 없어지면(null) 자리도 뺀다', async () => {
+      cards(false)
+      setLevels({ doyun: 1 })
+      await waitFor(() => expect(bar(screen.getAllByRole('listitem')[0])).not.toBeNull())
+      // 관객 PA에서 음소거됐거나 틀에 없는 연주자는 0 — 따로 표시하지 않는다
+      expect(fill(screen.getAllByRole('listitem')[1])).toBe('translateX(-100.00%)')
+      setLevels({})
+      for (const card of screen.getAllByRole('listitem')) expect(bar(card)).not.toBeNull()
+      setLevels(null)
+      for (const card of screen.getAllByRole('listitem')) expect(bar(card)).toBeNull()
+    })
   })
 
   it('프로필 사진(P2-32): 사진이 있는 연주자는 사진, 없으면 이름 첫 글자, 못 불러오면 첫 글자로 돌아간다', () => {

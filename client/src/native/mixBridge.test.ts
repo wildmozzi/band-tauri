@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MixLevels } from './engineApi'
+import { LEVELS_CHANNEL, parseLevelFrame, peerTag } from './levelFrame'
 import {
+  LEVELS_HINT_MS,
+  LEVELS_MAX_BUFFERED_BYTES,
   MixBroadcaster,
   MixSource,
   buildWorkletSource,
   createMixRing,
+  levelFrameSender,
   type MixGraph,
   type MixSourceDeps,
   type PeerConnectionLike,
@@ -118,6 +123,8 @@ class FakeGraphDeps implements MixSourceDeps {
   unsubscribes = 0
   holdGraph = false
   graphFail = false
+  /** 마지막 구독이 넘긴 레벨 콜백(엔진이 100 ms마다 부르는 자리) */
+  onLevels: ((levels: MixLevels) => void) | null = null
   private releaseGraph: (() => void) | null = null
   finishGraph() {
     this.releaseGraph?.()
@@ -134,8 +141,9 @@ class FakeGraphDeps implements MixSourceDeps {
       close: async () => { g.closed = true },
     }
   }
-  async subscribe() {
+  async subscribe(_onChunk: (samples: Float32Array) => void, onLevels?: (levels: MixLevels) => void) {
     this.subscribes++
+    this.onLevels = onLevels ?? null
   }
   async unsubscribe() {
     this.unsubscribes++
@@ -198,21 +206,51 @@ describe('MixSource', () => {
   })
 })
 
+class FakeLevelsChannel {
+  readyState: RTCDataChannelState = 'connecting'
+  bufferedAmount = 0
+  sent: Uint8Array[] = []
+  closed = false
+  constructor(readonly label: string, readonly init: RTCDataChannelInit | undefined) {}
+  send(data: Uint8Array) {
+    if (this.readyState !== 'open') throw new Error('InvalidStateError')
+    this.sent.push(data)
+  }
+  close() {
+    this.closed = true
+    this.readyState = 'closed'
+  }
+}
+
 class FakePc {
   static all: FakePc[] = []
+  /** createDataChannel이 실패하는 환경 흉내 */
+  static noDataChannel = false
   connectionState: RTCPeerConnectionState = 'new'
   signalingState: RTCSignalingState = 'stable'
   remoteDescription: RTCSessionDescription | null = null
   closed = false
+  /** 부른 순서(채널이 offer보다 먼저인지) */
+  calls: string[] = []
+  channels: FakeLevelsChannel[] = []
   onicecandidate: PeerConnectionLike['onicecandidate'] = null
   onconnectionstatechange: (() => void) | null = null
   constructor() {
     FakePc.all.push(this)
   }
   addTransceiver() {
+    this.calls.push('addTransceiver')
     return {} as RTCRtpTransceiver
   }
+  createDataChannel(label: string, init?: RTCDataChannelInit) {
+    this.calls.push('createDataChannel')
+    if (FakePc.noDataChannel) throw new Error('NotSupportedError')
+    const channel = new FakeLevelsChannel(label, init)
+    this.channels.push(channel)
+    return channel as unknown as RTCDataChannel
+  }
   async createOffer() {
+    this.calls.push('createOffer')
     return { type: 'offer' as const, sdp: 'v=0\r\n' }
   }
   async setLocalDescription() {
@@ -511,6 +549,176 @@ describe('MixBroadcaster 재offer 대상(#215 리뷰 M2)', () => {
     }
     await flush()
     expect(sent.filter((m) => m.type === 'offer')).toHaveLength(2)
+    b.stop()
+  })
+})
+
+describe('MixSource 연주자별 레벨(P2-32)', () => {
+  it('누가 먼저 열었든(녹음·방송) 레벨도 같이 구독하고, 받을 곳이 있으면 넘긴다', async () => {
+    const deps = new FakeGraphDeps()
+    const src = new MixSource(deps)
+    const lease = await src.acquire() // 녹음이 먼저 열었다 — 받을 곳이 아직 없다
+    expect(deps.onLevels).not.toBeNull()
+    expect(() => deps.onLevels!({ seq: 0, levels: [] })).not.toThrow()
+    const got: MixLevels[] = []
+    src.onLevels = (l) => got.push(l)
+    deps.onLevels!({ seq: 1, levels: [{ peerId: null, level: 0.5 }] })
+    expect(got).toEqual([{ seq: 1, levels: [{ peerId: null, level: 0.5 }] }])
+    lease.release()
+  })
+})
+
+describe('levelFrameSender: 엔진 레벨 묶음 → 틀(P2-32)', () => {
+  const ME = 'aaaaaaaa-0000-4000-8000-00000000000a'
+  const NEW_ME = 'bbbbbbbb-0000-4000-8000-00000000000b'
+  const PEER = 'cccccccc-0000-4000-8000-00000000000c'
+
+  function sender(initial: string | null) {
+    let self = initial
+    const frames: Uint8Array[] = []
+    const push = levelFrameSender(() => self, (f) => frames.push(f))
+    const last = () => parseLevelFrame(frames[frames.length - 1])!
+    return { push, last, frames, setSelf: (id: string | null) => { self = id } }
+  }
+
+  it('내 입력(peerId null)에는 내 clientId의 표식을, 피어에는 그 피어의 표식을 싣는다. seq는 아래 16비트, 힌트는 45 ms', () => {
+    const { push, last } = sender(ME)
+    push({ seq: 65536 + 3, levels: [{ peerId: null, level: 1 }, { peerId: PEER, level: 0.5 }] })
+    const frame = last()
+    expect(frame.seq).toBe(3)
+    expect(LEVELS_HINT_MS).toBe(45)
+    expect(frame.hintMs).toBe(44) // 4 ms 단위
+    expect(frame.entries.map((e) => e.tag)).toEqual([peerTag(ME), peerTag(PEER)])
+    expect(frame.entries[0].level).toBe(1)
+  })
+
+  it('시그널링이 끊겨 clientId가 비어 있는 동안(방송 유지)에는 잡아 둔 내 표식을 쓴다', () => {
+    const { push, last, setSelf } = sender(ME)
+    push({ seq: 0, levels: [{ peerId: null, level: 1 }] })
+    setSelf(null)
+    push({ seq: 1, levels: [{ peerId: null, level: 1 }] })
+    expect(last().entries.map((e) => e.tag)).toEqual([peerTag(ME)])
+  })
+
+  it('새 clientId로 다시 들어오면(세션 재개 실패) 그 값으로 갱신한다', () => {
+    const { push, last, setSelf } = sender(ME)
+    push({ seq: 0, levels: [{ peerId: null, level: 1 }] })
+    setSelf(null)
+    push({ seq: 1, levels: [{ peerId: null, level: 1 }] })
+    setSelf(NEW_ME)
+    push({ seq: 2, levels: [{ peerId: null, level: 1 }] })
+    expect(last().entries.map((e) => e.tag)).toEqual([peerTag(NEW_ME)])
+  })
+
+  it('내 clientId를 한 번도 몰랐으면 내 입력은 싣지 않는다(피어는 싣는다)', () => {
+    const { push, last } = sender(null)
+    push({ seq: 0, levels: [{ peerId: null, level: 1 }, { peerId: PEER, level: 0.5 }] })
+    expect(last().entries.map((e) => e.tag)).toEqual([peerTag(PEER)])
+  })
+})
+
+describe('MixBroadcaster 레벨 데이터 채널(P2-32)', () => {
+  useFakeClock()
+  afterEach(() => {
+    FakePc.noDataChannel = false
+  })
+  const frame = new Uint8Array([1, 0, 0, 1, 11, 0])
+
+  it("offer 전에 'levels' 채널을 만든다 — 순서·재전송 없이", async () => {
+    const { b } = broadcaster()
+    await b.start(['v1'])
+    await flush()
+    const pc = FakePc.all[0]
+    expect(pc.calls).toEqual(['addTransceiver', 'createDataChannel', 'createOffer'])
+    expect(pc.channels[0].label).toBe(LEVELS_CHANNEL)
+    expect(pc.channels[0].init).toEqual({ ordered: false, maxRetransmits: 0 })
+    b.stop()
+  })
+
+  it('열린 채널에만 보낸다(아직 여는 중·닫힌 채널은 건너뛴다)', async () => {
+    const { b } = broadcaster()
+    await b.start(['v1', 'v2', 'v3'])
+    await flush()
+    const [c1, c2, c3] = FakePc.all.map((pc) => pc.channels[0])
+    c1.readyState = 'open'
+    c3.readyState = 'closing'
+    b.pushLevels(frame)
+    expect(c1.sent).toEqual([frame])
+    expect(c2.sent).toEqual([])
+    expect(c3.sent).toEqual([])
+    b.stop()
+  })
+
+  it('bufferedAmount가 1 kB를 넘는 채널은 그 틀을 건너뛴다(다음 틀은 다시 본다)', async () => {
+    const { b } = broadcaster()
+    await b.start(['slow', 'ok'])
+    await flush()
+    const [slow, ok] = FakePc.all.map((pc) => pc.channels[0])
+    slow.readyState = ok.readyState = 'open'
+    slow.bufferedAmount = LEVELS_MAX_BUFFERED_BYTES + 1
+    b.pushLevels(frame)
+    expect(slow.sent).toHaveLength(0)
+    expect(ok.sent).toHaveLength(1)
+    slow.bufferedAmount = LEVELS_MAX_BUFFERED_BYTES // 딱 1 kB는 보낸다
+    b.pushLevels(frame)
+    expect(slow.sent).toHaveLength(1)
+    expect(ok.sent).toHaveLength(2)
+    b.stop()
+  })
+
+  it('관람자가 빠지거나 방송을 멈추면 채널을 닫고 더 보내지 않는다', async () => {
+    const { b } = broadcaster()
+    await b.start(['v1', 'v2'])
+    await flush()
+    const [c1, c2] = FakePc.all.map((pc) => pc.channels[0])
+    c1.readyState = c2.readyState = 'open'
+    b.syncViewers(['v2'])
+    expect(c1.closed).toBe(true)
+    b.pushLevels(frame)
+    expect(c1.sent).toHaveLength(0)
+    expect(c2.sent).toHaveLength(1)
+    b.stop()
+    expect(c2.closed).toBe(true)
+    b.pushLevels(frame)
+    expect(c2.sent).toHaveLength(1)
+  })
+
+  it('send가 던져도(닫히는 중) 다른 관람자에게는 간다', async () => {
+    const { b } = broadcaster()
+    await b.start(['v1', 'v2'])
+    await flush()
+    const [c1, c2] = FakePc.all.map((pc) => pc.channels[0])
+    c1.readyState = c2.readyState = 'open'
+    c1.send = () => { throw new Error('closing') }
+    expect(() => b.pushLevels(frame)).not.toThrow()
+    expect(c2.sent).toHaveLength(1)
+    b.stop()
+  })
+
+  it('채널을 만들지 못해도 offer는 보낸다(소리만)', async () => {
+    FakePc.noDataChannel = true
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { b, sent } = broadcaster()
+    await b.start(['v1'])
+    await flush()
+    expect(sent.filter((m) => m.type === 'offer')).toHaveLength(1)
+    expect(() => b.pushLevels(frame)).not.toThrow()
+    b.stop()
+    warn.mockRestore()
+  })
+
+  it('엔진 레벨 묶음이 틀이 되어 열린 관람자 채널로 나간다(믹스 소스 → 틀 → 채널, 스토어 없음)', async () => {
+    const { b, src, deps } = broadcaster()
+    src.onLevels = levelFrameSender(() => 'aaaaaaaa-0000-4000-8000-00000000000a', (f) => b.pushLevels(f))
+    await b.start(['v1'])
+    await flush()
+    const channel = FakePc.all[0].channels[0]
+    channel.readyState = 'open'
+    deps.onLevels!({ seq: 7, levels: [{ peerId: null, level: 0.25 }] })
+    const parsed = parseLevelFrame(channel.sent[0])!
+    expect(parsed.seq).toBe(7)
+    expect(parsed.entries).toHaveLength(1)
+    expect(parsed.entries[0].tag).toBe(0xaaaaaaaa)
     b.stop()
   })
 })

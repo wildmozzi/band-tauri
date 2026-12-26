@@ -173,6 +173,7 @@ client/src/
 - **엔진 세션**(앱 연주자): `PerformSession`이 엔진 시작·descriptor 교환·피어 추가/제거·릴레이 토큰·재연결을 소유한다. 연주자끼리는 WebRTC를 쓰지 않는다.
 - **관람 방송**: 연주자 중 한 명(`selectBroadcaster`)의 앱이 엔진 믹스를 관람자에게 WebRTC로 보낸다. 관람자(웹·앱)는 offer에 answer만 한다(`useViewerAudio`).
 - **녹음**: 연주 중이면 엔진 믹스(`MixSource` lease), 관람 중이면 웹 믹서 출력. 엔진 파일 녹음(멀티트랙)은 `hooks/useEngineRecording`(화면 `desktop/EngineRecording`)이 엔진 커맨드로 직접.
+- **연주자별 레벨**(P2-32, [performer-display-design](overhaul/performer-display-design.md) 2절): 방송 담당 앱은 엔진의 레벨 묶음(`engineSubscribeMix`의 `onLevels`)을 `native/levelFrame`의 이진 틀로 바꿔 관람자마다 데이터 채널 `levels`로 보낸다(`MixSource.onLevels` → `levelFrameSender` → `MixBroadcaster.pushLevels` — **스토어·React를 거치지 않는다**. 채널은 offer 전에 만들고 관람자 연결과 함께 닫는다). 관람자는 `useViewerAudio`가 그 채널을 받아 `state/viewerLevels`(`ViewerLevels` — React 없음)에 넘기고, 이 객체가 순서(`seq`)·소리와 맞춘 지연·끊김·인계를 맡아 스토어 `levels.performerLevels`를 쓴다(`null` = 막대 자리 없음, 객체 = 연주자 ID → 0..1). **틀에서 신원을 얻지 않는다**: 틀의 표식은 서버 명단(`roster.remotePeers` 중 연주 중인 사람)에서 찾을 때만 쓰고, 모르는 표식은 버린다. 화면은 `components/PerformerLevelMeter`(웹 연주자 카드, 연주하지 않는 권한자의 관객 PA 채널). **묶음**: `levelFrame`·`viewerLevels`·`PerformerLevelMeter`는 첫 화면 JS에 없다 — `useViewerAudio`가 레벨 채널을 받을 때, 카드가 막대를 그릴 때 받는다(`spectator/lazyParts`). 첫 화면 묶음의 코드(`useViewerAudio`·`roomHooks`·`PerformerCards`)에서 이 셋을 값으로 import하지 않는다.
 
 ### 방 상태: React 밖 스토어 + 선택 구독 (P3-2 ②)
 
@@ -190,7 +191,7 @@ client/src/
 | `state/useRoomSelector.ts` | `useSyncExternalStore`(React 18 내장, 의존 추가 없음) + 얕은 비교. 선택 결과가 그대로면 그 컴포넌트는 다시 그리지 않는다 |
 | `state/roomHooks.ts` | 아래 얇은 선택자 훅들 |
 
-스냅샷 슬라이스: `connection`(시그널링 상태·clientId·피어·현재 방·입장 결과·방장 여부·닉네임·내 프로필 사진 `avatarUrl` — 로그인 정보에서 읽는다) · `roster`(원격 연주자 — 서버가 붙인 프로필 사진 `avatarUrl` 포함, P2-32) · `perform`(엔진 세션 스냅샷 미러) · `chat` · `requests` · `viewer`(관람 수신) · `mixer`(개인 믹서 설정) · `levels`(레벨 미터) · `recording` · `local`(모니터·메트로놈 볼륨·방송 관람자 수·안내 오류) · `miniPlayer`.
+스냅샷 슬라이스: `connection`(시그널링 상태·clientId·피어·현재 방·입장 결과·방장 여부·닉네임·내 프로필 사진 `avatarUrl` — 로그인 정보에서 읽는다) · `roster`(원격 연주자 — 서버가 붙인 프로필 사진 `avatarUrl` 포함, P2-32) · `perform`(엔진 세션 스냅샷 미러) · `chat` · `requests` · `viewer`(관람 수신) · `mixer`(개인 믹서 설정) · `levels`(레벨 미터 — `audioLevels`·`masterLevel`은 엔진 통계나 웹 믹서가, `performerLevels`는 관람 연결의 연주자별 레벨이 채운다: 아래 "연주자별 레벨") · `recording` · `local`(모니터·메트로놈 볼륨·방송 관람자 수·안내 오류) · `miniPlayer`.
 
 | 선택자 훅 | 고르는 것 | 다시 그리는 때 |
 |---|---|---|
@@ -209,6 +210,7 @@ client/src/
 | `useRoomRecordings`·`useUndownloadedRecordingCount` | 녹음 목록만 / 아직 내려받지 않은 녹음 수(나갈 때 확인용) | 목록 변경 |
 | `useMiniPlayer` | 미니 플레이어 모드 + 진입/복귀/종료 | 화면 이동 |
 | `useRoomLevel(peerId, paint)` | 그 연주자(null이면 전체 출력)의 레벨이 바뀔 때마다 `paint`를 부른다 — 구독만 하고 React 상태를 거치지 않는다(kit `Meter`의 `ref.set`에 잇는다) | 다시 그리지 않는다 |
+| `useRoomPerformerLevel(peerId, paint)` · `useHasPerformerLevels()` | 관람 연결로 받은 그 연주자의 레벨(P2-32)이 바뀔 때마다 `paint`를 부른다(`useRoomLevel`과 같은 방식) · 레벨이 오고 있는지(막대 자리를 그릴지) | 앞의 것은 다시 그리지 않는다 · 뒤의 것은 오기 시작할 때·끊길 때만 |
 | `useReconnectBanner` | 재연결 안내 띠 종류(`none`·`reconnecting`·`gave-up`·`replaced`, 순수 선택자 `selectReconnectBanner`)와 엔진 오디오 유지 여부 + 다시 입장 | 방 안에서 끊김·복구·포기 |
 
 `useRoom()`(전부 한 객체)은 없앤다 — 다시 생기면 전체 리렌더가 돌아온다.

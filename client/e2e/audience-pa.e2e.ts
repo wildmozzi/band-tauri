@@ -49,6 +49,9 @@ test.describe('모양 (미리보기)', () => {
     ]),
     // 연주하지 않는 권한자(앱에서 관람 중): 스위치 대신 "방송으로 듣는 중"
     { name: 'audience-pa-viewer-dark', query: 'view=viewer&pa=tab&theme=dark', width: 960, height: 600 },
+    // 연주하지 않는 권한자가 관람 연결로 연주자별 레벨을 받는다(P2-32): 채널 막대가 다시 그려진다(민재는 음소거 — 0)
+    { name: 'audience-pa-viewer-levels-dark', query: 'view=viewer&pa=tab&theme=dark&levels=still', width: 960, height: 600 },
+    { name: 'audience-pa-viewer-levels-light', query: 'view=viewer&pa=tab&theme=light&levels=still', width: 960, height: 600 },
     // 안내 한 줄(전달되지 않아 되돌림) — 가장 작은 창
     { name: 'audience-pa-undelivered-light-800x450', query: 'view=performer&pa=undelivered&theme=light', width: 800, height: 450 },
     // 권한이 없어져 탭이 닫힘(내 모니터 탭의 안내)
@@ -208,8 +211,14 @@ test.describe('배치·동작 (미리보기)', () => {
     await expect(page.getByText('방송으로 듣는 중')).toBeVisible()
     await expect(listenSwitch(page)).toHaveCount(0)
     await expect(page.getByTestId('pa-broadcaster')).toHaveText('방송 담당: 도윤')
-    // 관람 중에는 연주자별 레벨을 모른다 — 채널 막대 없이 방송 레벨만
+    // 연주자별 레벨이 오지 않으면(옛 방송 담당 앱) 채널 막대 없이 방송 레벨만
     await expect(page.getByRole('meter', { name: /관객 레벨$/ })).toHaveCount(0)
+    await expect(page.getByRole('meter', { name: '방송 레벨' })).toBeVisible()
+    // 관람 연결로 연주자별 레벨이 오면(P2-32) 채널마다 막대 — 방송 담당 엔진이 PA 게인까지 곱해 보낸 값 그대로(도윤 0.2 → 20)
+    await openPreview(page, 'view=viewer&pa=tab&levels=still')
+    await expect(page.getByRole('meter', { name: /관객 레벨$/ })).toHaveCount(5)
+    await expect(page.getByRole('meter', { name: '도윤 관객 레벨' })).toHaveAttribute('aria-valuenow', '20')
+    await expect(page.getByRole('meter', { name: '민재 관객 레벨' })).toHaveAttribute('aria-valuenow', '0')
     await expect(page.getByRole('meter', { name: '방송 레벨' })).toBeVisible()
     await openPreview(page, 'view=viewer&pa=empty')
     await expect(page.getByTestId('pa-broadcaster')).toContainText('연주자가 없습니다')

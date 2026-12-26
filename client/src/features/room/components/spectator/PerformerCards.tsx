@@ -1,17 +1,20 @@
 import { Avatar, Icon } from '../../../../shared/ui/kit/core'
-import { useRoomPerform, useRoomRequests, type PeerInstrument } from '../../state/roomHooks'
+import { useHasPerformerLevels, useRoomPerform, useRoomRequests, type PeerInstrument } from '../../state/roomHooks'
 import { instrumentInfo, performerName } from '../../roomDetailModel'
-import { PerformerMenu } from './lazyParts'
+import { PerformerLevelMeter, PerformerMenu } from './lazyParts'
 import styles from './PerformerCards.module.css'
 
 /**
  * 연주자 카드 목록(PC는 격자, 휴대폰은 한 줄). 방장에게는 다른 연주자를 관람자로 내리는 메뉴가 붙는다(P2-9).
- * 카드 색은 테마 안에서 하나다. 사진은 서버가 연주 중인 사람에게 붙인 주소다(P2-32 — 없거나 못 불러오면 이름 첫 글자). 연주자별 레벨 막대는 C2에서 넣는다.
+ * 카드 색은 테마 안에서 하나다. 사진은 서버가 연주 중인 사람에게 붙인 주소다(P2-32 — 없거나 못 불러오면 이름 첫 글자).
+ * 연주자별 레벨 막대(P2-32, 설계 2.5절): 방송 담당이 관람 연결로 보낸 값 — 관객에게 들리는 크기다. 레벨이 오고 있으면 움직이고,
+ * 오지 않으면(옛 방송 담당 앱·연결 없음) 막대 자리를 그리지 않는다(전과 같은 모습). 방송 담당이 바뀌는 사이에는 0으로 내려가 2초까지 자리를 지킨다.
  */
 export function PerformerCards({ isHost }: { isHost: boolean }) {
   const { peerInstruments, broadcasterId } = useRoomPerform()
   const { demotePerformer } = useRoomRequests()
   const performers = Object.values(peerInstruments)
+  const hasLevels = useHasPerformerLevels()
 
   return (
     <section className={styles.performers} aria-label="연주자">
@@ -25,6 +28,7 @@ export function PerformerCards({ isHost }: { isHost: boolean }) {
               key={p.peerId}
               performer={p}
               isBroadcaster={broadcasterId === p.peerId}
+              metered={hasLevels}
               onDemote={isHost && !p.isHost ? () => demotePerformer(p.peerId) : undefined}
             />
           ))}
@@ -37,11 +41,14 @@ export function PerformerCards({ isHost }: { isHost: boolean }) {
 function PerformerCard({
   performer,
   isBroadcaster,
+  metered,
   onDemote,
 }: {
   performer: PeerInstrument
   /** 관람자에게 믹스를 보내는 방송 담당인가 */
   isBroadcaster: boolean
+  /** 연주자별 레벨이 오고 있다 — 막대를 그린다 */
+  metered: boolean
   /** 방장 화면에서만: 이 연주자를 관람자로 내린다 */
   onDemote?: () => void
 }) {
@@ -56,6 +63,7 @@ function PerformerCard({
           {isBroadcaster && <Icon name="broadcast" label="관람자에게 믹스를 송출하는 연주자" className={styles.mark} />}
         </span>
         <span className={styles.instrument}>{instrumentInfo(performer.instrument).name}</span>
+        {metered && <PerformerLevelMeter peerId={performer.peerId} className={styles.level} />}
       </div>
       {onDemote && (
         <span className={styles.menu}>

@@ -2,6 +2,10 @@
  * 관람자 브릿지의 관람자 PC 관리(설계 6절, 모아 보기: mixBridge.ts). 송신 전용이고 offer는 방송 담당만 보낸다(Glare 없음).
  */
 import { ICE_SERVERS, tuneOpusSdp } from '../shared/lib/webrtcAudio'
+import type { MixLevels } from './engineApi'
+import { buildLevelFrame, LEVELS_CHANNEL, peerTag, type LevelEntry } from './levelFrame'
+import { RING_PREBUFFER_FRAMES } from './mixRing'
+import { ENGINE_SAMPLE_RATE } from './engineEnv'
 import { MixSourceReleasedError, type MixLease, type MixSource } from './mixSource'
 
 // ============================================================================
@@ -12,7 +16,7 @@ type SendFn = (payload: Record<string, unknown> & { type: string }) => void
 
 /** 테스트에서 가짜 PC를 넣을 수 있게 필요한 부분만 */
 export type PeerConnectionLike = Pick<RTCPeerConnection,
-  'addTransceiver' | 'createOffer' | 'setLocalDescription' | 'setRemoteDescription' | 'addIceCandidate' | 'close'
+  'addTransceiver' | 'createDataChannel' | 'createOffer' | 'setLocalDescription' | 'setRemoteDescription' | 'addIceCandidate' | 'close'
   | 'connectionState' | 'signalingState' | 'remoteDescription'> & {
   onicecandidate: ((e: { candidate: { toJSON(): RTCIceCandidateInit } | null }) => void) | null
   onconnectionstatechange: (() => void) | null
@@ -43,6 +47,37 @@ interface ViewerPeer {
   timer: ReturnType<typeof setTimeout> | null
   /** offer를 실제로 서버에 보낸 시각(ms). 줄에서 아직 나가지 않았으면 null (#215 리뷰 M2) */
   offerSentAt: number | null
+  /** 연주자별 레벨 데이터 채널(P2-32). 만들지 못했으면 null(소리만 간다) */
+  levels: LevelsChannel | null
+}
+
+type LevelsChannel = Pick<RTCDataChannel, 'readyState' | 'bufferedAmount' | 'send' | 'close'>
+
+/** 이만큼 넘게 밀린 채널에는 그 틀을 보내지 않는다(막힌 관람자 몫이 쌓이지 않게 — 설계 2.3절) */
+export const LEVELS_MAX_BUFFERED_BYTES = 1024
+
+/**
+ * 방송 담당 쪽 지연 힌트(설계 2.4절): 소리가 레벨보다 늦게 나가는 만큼 — 워크릿 링 미리 채움 + Opus 인코드 약 25 ms − 창 가운데 50 ms + 여유 10 ms.
+ * 링 크기를 바꾸면 따라 바뀌고 관람자 코드는 그대로다
+ */
+export const LEVELS_HINT_MS = Math.round((RING_PREBUFFER_FRAMES / ENGINE_SAMPLE_RATE) * 1000) + 25 - 50 + 10
+
+/**
+ * 엔진 레벨 묶음 → 틀 → `push`(MixBroadcaster.pushLevels). 내 입력(`peerId: null`)에는 **마지막으로 알던 내 clientId**를 붙인다:
+ * `selfId()`가 비어 있지 않은 값을 주면 그 값으로 바꾸고, 비어 있는 동안(시그널링 끊김 — 방송은 유지된다)은 잡아 둔 값을 쓴다.
+ * 한 번도 몰랐으면 내 입력은 싣지 않는다. 틀의 seq는 엔진 seq(u32)의 아래 16비트다
+ */
+export function levelFrameSender(selfId: () => string | null, push: (frame: Uint8Array<ArrayBuffer>) => void): (levels: MixLevels) => void {
+  let self: string | null = null
+  return ({ seq, levels }) => {
+    self = selfId() || self
+    const entries: LevelEntry[] = []
+    for (const { peerId, level } of levels) {
+      const id = peerId ?? self
+      if (id) entries.push({ tag: peerTag(id), level })
+    }
+    push(buildLevelFrame(seq, LEVELS_HINT_MS, entries))
+  }
 }
 
 export class MixBroadcaster {
@@ -173,15 +208,37 @@ export class MixBroadcaster {
     await peer.pc.addIceCandidate(candidate).catch(() => {})
   }
 
+  /**
+   * 연주자별 레벨 틀(P2-32)을 열려 있는 관람자 채널에 보낸다. 버려도 되는 값이라 밀린 채널(`bufferedAmount` 1 kB 초과)은 건너뛴다.
+   * 엔진 채널 콜백에서 바로 불린다 — 스토어·React를 거치지 않는다
+   */
+  pushLevels(frame: Uint8Array<ArrayBuffer>): void {
+    this.peers.forEach(({ levels }) => {
+      if (!levels || levels.readyState !== 'open' || levels.bufferedAmount > LEVELS_MAX_BUFFERED_BYTES) return
+      try {
+        levels.send(frame)
+      } catch {
+        // 닫히는 중: 이 틀만 버린다
+      }
+    })
+  }
+
   private async offerTo(viewerId: string): Promise<void> {
     const stream = this.lease?.stream
     if (!stream) return
     const pc = this.createPc()
-    const peer: ViewerPeer = { pc, pendingCandidates: [], timer: null, offerSentAt: null }
+    const peer: ViewerPeer = { pc, pendingCandidates: [], timer: null, offerSentAt: null, levels: null }
     this.peers.set(viewerId, peer)
 
     for (const track of stream.getAudioTracks()) {
       pc.addTransceiver(track, { direction: 'sendonly', streams: [stream] })
+    }
+    // 레벨 채널은 offer 전에 만든다(SDP에 m=application 구역이 실린다). 재전송·순서 없이 — 늦은 값은 쓸모가 없다.
+    // 만들지 못해도 소리는 보낸다(관람자는 막대 없이 본다)
+    try {
+      peer.levels = pc.createDataChannel(LEVELS_CHANNEL, { ordered: false, maxRetransmits: 0 })
+    } catch (err) {
+      console.warn('[MixBridge] 레벨 채널 생성 실패:', viewerId.slice(0, 8), err)
     }
     pc.onicecandidate = (e) => {
       if (e.candidate) this.sendRelay({ type: 'ice-candidate', to: viewerId, candidate: e.candidate.toJSON() })
@@ -283,6 +340,12 @@ export class MixBroadcaster {
     if (peer.timer) clearTimeout(peer.timer)
     peer.pc.onicecandidate = null
     peer.pc.onconnectionstatechange = null
+    try {
+      peer.levels?.close()
+    } catch {
+      // 이미 닫힘
+    }
+    peer.levels = null
     peer.pc.close()
     this.reportCount()
   }

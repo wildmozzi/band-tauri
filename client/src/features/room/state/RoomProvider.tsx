@@ -196,6 +196,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     send,
     isAllowedSender: (peerId) => peerId in store.getSnapshot().roster,
     store,
+    outputLatency: () => deps().mixer.outputLatency(),
   })
   const mixer = useWebAudioMixer(store)
 
@@ -205,6 +206,7 @@ export function RoomProvider({ children }: { children: ReactNode }) {
     createMixBridge(send, (n) => store.patch('local', { broadcastViewerCount: n }), {
       onStart: () => pa()?.broadcastStarted(),
       onStop: () => pa()?.broadcastStopped(),
+      selfId: () => store.getSnapshot().connection.clientId,
     }),
   )
 

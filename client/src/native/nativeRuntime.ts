@@ -6,7 +6,7 @@
 import { engineAddPeer, engineRemovePeer, engineResetPa, engineSetPaGain, engineSetPaMaster, engineSetPaMonitor, engineSetInputMuted, engineSetMasterGain, engineSetMetronome, engineSetMonitor, engineSetPeerGain, engineSetRelay, engineStart, engineStats, engineStop } from './engineApi'
 import { tauriBackingEngine } from './backingEngine'
 import { reapplyLoopbackOffsetInBackground } from './loopbackOffsetStore'
-import { MixBroadcaster, MixSource } from './mixBridge'
+import { levelFrameSender, MixBroadcaster, MixSource } from './mixBridge'
 import { PaSession, type PaHost } from './paSession'
 import { PerformSession, type EngineBackend, type SessionEnv } from './performSession'
 
@@ -34,14 +34,20 @@ export function createPerformSession(env: SessionEnv): PerformSession {
   return new PerformSession(tauriEngineBackend, env)
 }
 
-/** `hooks`: 실제 방송 시작·정지에 걸 일(관객 PA 구독·해제 — MixBroadcasterOptions.onStart·onStop) */
+/**
+ * `hooks`: 실제 방송 시작·정지에 걸 일(관객 PA 구독·해제 — MixBroadcasterOptions.onStart·onStop),
+ * `selfId`: 지금 내 clientId(끊겨 있으면 null) — 연주자별 레벨 틀(P2-32)에서 내 입력의 표식이 된다
+ */
 export function createMixBridge(
   send: (payload: Record<string, unknown> & { type: string }) => void,
   onViewerCountChange: (connected: number) => void,
-  hooks: { onStart?: () => Promise<unknown> | void; onStop?: () => void } = {},
+  hooks: { onStart?: () => Promise<unknown> | void; onStop?: () => void; selfId?: () => string | null } = {},
 ) {
   const mixSource = new MixSource()
-  return { mixSource, broadcaster: new MixBroadcaster(mixSource, send, onViewerCountChange, hooks) }
+  const broadcaster = new MixBroadcaster(mixSource, send, onViewerCountChange, hooks)
+  // 엔진 레벨 묶음 → 틀 → 관람자 데이터 채널. 스토어·React를 거치지 않는다
+  mixSource.onLevels = levelFrameSender(hooks.selfId ?? (() => null), (frame) => broadcaster.pushLevels(frame))
+  return { mixSource, broadcaster }
 }
 
 /** 관객 PA 세션(P2-30) */

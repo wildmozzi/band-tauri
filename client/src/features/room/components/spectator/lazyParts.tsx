@@ -13,7 +13,7 @@ import { reloadApp } from '../../../../native/reloadApp'
 import { preloadableModule, preloadErrorText, type PreloadErrorContext } from '../../../../shared/lib/preloadable'
 import { IconButton, LoadFailedNotice, Notice } from '../../../../shared/ui/kit/core'
 import { cx } from '../../../../shared/ui/cx'
-import { importPerformerMenu, importRecordingsModal, importRequestsPopover, importRoomInfoModal, importRoomSettingsModal } from './lazyImports'
+import { importPerformerLevelMeter, importPerformerMenu, importRecordingsModal, importRequestsPopover, importRoomInfoModal, importRoomSettingsModal } from './lazyImports'
 import styles from './lazyParts.module.css'
 
 const roomInfo = preloadableModule(importRoomInfoModal)
@@ -21,6 +21,7 @@ const roomSettings = preloadableModule(importRoomSettingsModal)
 const recordings = preloadableModule(importRecordingsModal)
 const requests = preloadableModule(importRequestsPopover)
 const performerMenu = preloadableModule(importPerformerMenu)
+const performerLevelMeter = preloadableModule(importPerformerLevelMeter)
 
 /** 대화상자를 못 받았을 때: 화면 아래에 뜨는 안내(다시 시도 · 닫기). close는 그 대화상자의 닫기 동작을 props에서 꺼낸다 */
 function dialogFailed<P>(message: string, close: (props: P) => () => void) {
@@ -71,6 +72,12 @@ function toolFailed(what: (props: object) => string) {
 }
 export const RequestsPopover = requests.component('RequestsPopover', { renderError: toolFailed(() => '참여 요청을') })
 export const PerformerMenu = performerMenu.component('PerformerMenu', { renderError: toolFailed((props) => `${(props as { name: string }).name} 메뉴를`) })
+
+/**
+ * 연주자별 레벨 막대(P2-32): 레벨이 오기 시작할 때 받는다(옛 방송 담당 앱이면 받지 않는다). 장식이라 못 받으면 아무것도 그리지 않는다 —
+ * 카드는 막대 없는 모습 그대로다
+ */
+export const PerformerLevelMeter = performerLevelMeter.component('PerformerLevelMeter', { renderError: () => null })
 
 /** 대화상자 조각을 미리 받아 둔다(실패해도 조용히 — 누를 때 다시 받고, 그때 실패하면 안내가 뜬다) */
 export function preloadDialogs(isHost: boolean): void {

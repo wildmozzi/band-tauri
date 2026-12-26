@@ -5,6 +5,8 @@
  *   engine_subscribe_mix (20ms, 48kHz stereo f32 인터리브)
  *     → AudioWorklet 링버퍼 → MediaStreamAudioDestinationNode
  *     → 관람자별 RTCPeerConnection(sendonly)
+ *   engine_subscribe_mix의 onLevels (100ms, 연주자별 레벨 — P2-32)
+ *     → levelFrameSender(틀 만들기) → MixBroadcaster.pushLevels → 관람자별 데이터 채널 'levels'
  *
  * - createMixRing: 링버퍼 로직(순수). 워크릿 안에 그대로 넣어 쓰고, 테스트에서도 같은 코드를 쓴다.
  * - MixSource: 믹스 구독 + 오디오 그래프. acquire()가 주는 lease로 참조를 센다(방송과 녹음이 공유).
@@ -31,4 +33,4 @@ export {
   type MixLease,
   type MixSourceDeps,
 } from './mixSource'
-export { MixBroadcaster, type MixBroadcasterOptions, type PeerConnectionLike } from './mixBroadcaster'
+export { levelFrameSender, LEVELS_HINT_MS, LEVELS_MAX_BUFFERED_BYTES, MixBroadcaster, type MixBroadcasterOptions, type PeerConnectionLike } from './mixBroadcaster'

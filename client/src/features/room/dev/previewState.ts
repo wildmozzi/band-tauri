@@ -111,6 +111,25 @@ const photo = (fill: string) =>
 const MY_PHOTO = photo('#c66')
 const PHOTOS: Record<string, string> = { seoyeon: photo('#7a8'), harin: photo('#68b'), minjae: 'data:image/png;base64,AAAA' }
 
+/**
+ * ?levels= — 연주자별 레벨 막대(P2-32, 관람 화면과 연주하지 않는 권한자의 관객 PA 탭): still = 고정 값(기준 이미지), move = 움직인다(눈으로 볼 때),
+ * zero = 방송 담당이 바뀌는 사이(0으로 내려가 자리만 남은 모습). 없으면 레벨이 오지 않는 모습(막대 없음)
+ */
+export const PREVIEW_LEVELS = ['still', 'move', 'zero'] as const
+export type PreviewLevels = (typeof PREVIEW_LEVELS)[number]
+
+/** 고정 값: 민재는 관객 PA에서 음소거된 연주자(막대가 멈춰 있다 — 관객 PA 탭 미리보기의 음소거 채널과 같은 사람) */
+const STILL_LEVELS: Record<string, number> = { doyun: 0.2, seoyeon: 0.06, minjae: 0, harin: 0.4, yuna: 0.02 }
+
+/** 미리보기의 연주자별 레벨. `tick`은 move에서 100 ms마다 1씩 느는 수 — 사람마다 다른 빠르기로 오르내린다 */
+export function previewPerformerLevels(mode: PreviewLevels, tick = 0): Record<string, number> {
+  if (mode === 'zero') return {}
+  if (mode === 'still') return STILL_LEVELS
+  return Object.fromEntries(
+    Object.entries(STILL_LEVELS).map(([id, base], i) => [id, base === 0 ? 0 : Math.min(1, base * (0.15 + 1.6 * Math.abs(Math.sin(tick * (0.21 + i * 0.07) + i))))]),
+  )
+}
+
 /** 미리보기 상태. 연주자 다섯(나 포함)과 관람자 열둘이 있는 방 */
 const REQUEST = { oderId: 'viewer-2', nickname: '지호', instrument: 'vocal', timestamp: 0 }
 
@@ -179,7 +198,7 @@ export function previewRoomState(shown: PreviewView, photos = false): RoomState 
       masterMuted: false,
       masterPan: 0,
     },
-    levels: performing ? initialRoomState().levels : { audioLevels: { [remote[0].peerId]: 55 }, masterLevel: 62 },
+    levels: performing ? initialRoomState().levels : { audioLevels: { [remote[0].peerId]: 55 }, masterLevel: 62, performerLevels: null },
     local: { ...initialRoomState().local, isMonitoringEnabled: true },
     miniPlayer: { active: isMiniView(shown) },
   })

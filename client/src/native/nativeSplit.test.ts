@@ -16,7 +16,8 @@ const RUNTIME_ONLY: Record<string, string[]> = {
   performSession: ['native/nativeRuntime.ts'],
   mixBridge: ['native/nativeRuntime.ts'],
   // 관람 방송의 세 부분(#308 L5): mixBridge가 다시 내보내고, 소스는 링을, 방송은 소스를 쓴다
-  mixRing: ['native/mixBridge.ts', 'native/mixSource.ts'],
+  // 방송도 링의 미리 채움 길이를 읽는다(레벨 틀의 지연 힌트, P2-32)
+  mixRing: ['native/mixBridge.ts', 'native/mixSource.ts', 'native/mixBroadcaster.ts'],
   mixSource: ['native/mixBridge.ts', 'native/mixBroadcaster.ts'],
   mixBroadcaster: ['native/mixBridge.ts'],
   sessionLogic: ['native/performSession.ts'],

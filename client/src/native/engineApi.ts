@@ -18,6 +18,7 @@ import type {
   EngineStats,
   LocalDescriptor,
   LoopbackReport,
+  MixLevels,
   MetronomeClickSound,
   MetronomeConfig,
   MetronomePlan,
@@ -246,13 +247,23 @@ export function engineCancelMeasure(): Promise<null> {
   return invoke<null>('engine_cancel_measure')
 }
 
-export async function engineSubscribeMix(onChunk: (samples: Float32Array) => void): Promise<void> {
+/**
+ * 믹스 구독. `onLevels`(P2-32)를 주면 연주자별 관객 PA 뒤 레벨 묶음도 100 ms마다 받는다(없으면 엔진이 레벨을 계산하지 않는다).
+ * 구독 해제(`engineUnsubscribeMix`)에서 둘 다 끝난다
+ */
+export async function engineSubscribeMix(onChunk: (samples: Float32Array) => void, onLevels?: (levels: MixLevels) => void): Promise<void> {
   const channel = new Channel<ArrayBuffer | number[]>()
   channel.onmessage = (data) => {
     const samples = toFloat32(data)
     if (samples) onChunk(samples)
   }
-  await invoke<null>('engine_subscribe_mix', { onChunk: channel })
+  if (!onLevels) {
+    await invoke<null>('engine_subscribe_mix', { onChunk: channel })
+    return
+  }
+  const levels = new Channel<MixLevels>()
+  levels.onmessage = onLevels
+  await invoke<null>('engine_subscribe_mix', { onChunk: channel, onLevels: levels })
 }
 
 export function engineUnsubscribeMix(): Promise<null> {

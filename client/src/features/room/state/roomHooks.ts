@@ -362,6 +362,32 @@ export function useRoomLevel(peerId: string | null, paint: (level: number) => vo
   }, [store, peerId, paint])
 }
 
+const selectHasPerformerLevels = (s: RoomSnapshot) => s.levels.performerLevels !== null
+
+/** 관람 연결로 연주자별 레벨(P2-32)이 오고 있는가 — 아니면 막대 자리를 그리지 않는다 */
+export function useHasPerformerLevels(): boolean {
+  return useRoomSelector(useRoomRuntime().store, selectHasPerformerLevels)
+}
+
+/**
+ * 연주자별 레벨 막대용(P2-32): 관람 연결로 받은 그 연주자의 레벨(0~1, 관객에게 들리는 크기)이 바뀔 때마다 paint를 부른다.
+ * `useRoomLevel`과 같은 방식이다(리렌더 없음). 값이 없으면 0
+ */
+export function useRoomPerformerLevel(peerId: string, paint: (level: number) => void): void {
+  const { store } = useRoomRuntime()
+  useEffect(() => {
+    let last: number | null = null
+    const apply = () => {
+      const level = store.getSnapshot().levels.performerLevels?.[peerId] ?? 0
+      if (level === last) return
+      last = level
+      paint(level)
+    }
+    apply()
+    return store.subscribe(apply)
+  }, [store, peerId, paint])
+}
+
 /**
  * 엔진 통계(500ms)에서 필요한 조각만 구독한다. 고른 값이 얕은 비교로 같으면(예: 녹음 안 할 때 recording=null,
  * 메트로놈 동기·지연 보정값) 통계 틱이 와도 다시 그리지 않는다. pick은 모듈 수준 함수처럼 고정된 참조를 넘긴다.

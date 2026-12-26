@@ -3,9 +3,10 @@ import { Avatar, Checkbox, Dialog, Icon, Meter, Notice, Slider, Switch, Tag, UiB
 import { MAX_PERFORMERS } from '../../../../native/engineEnv'
 import type { EngineStats } from '../../../../native/engineApi'
 import type { PaChannel } from '../../../../native/paView'
-import { useRoomConnection, useRoomEngineStats, useRoomLevel, useRoomMixer, useRoomPa, useRoomPerform } from '../../state/roomHooks'
+import { useHasPerformerLevels, useRoomConnection, useRoomEngineStats, useRoomLevel, useRoomMixer, useRoomPa, useRoomPerform } from '../../state/roomHooks'
 import { instrumentInfo, performerName } from '../../roomDetailModel'
 import { LevelMeter } from '../LevelMeter'
+import { PerformerLevelMeter } from '../PerformerLevelMeter'
 import { ChannelStrip } from './ChannelStrip'
 import { PerformerMarks } from './PerformerMarks'
 import { StripPan, StripToggle } from './StripParts'
@@ -198,6 +199,9 @@ export function PaStrips({ id }: { id?: string }) {
   const { clientId } = useRoomConnection()
   const { isPerforming, peerInstruments } = useRoomPerform()
   const connected = usePaConnected()
+  // 연주하지 않는 권한자: 관람 연결로 받은 연주자별 레벨(P2-32)로 채널 막대를 그린다. 오지 않으면(옛 방송 담당 앱) 막대 없음
+  const viewerLevels = useHasPerformerLevels()
+  const meters = isPerforming ? 'engine' : viewerLevels ? 'viewer' : null
   const set = useCallback((target: string, patch: Partial<PaChannel>) => commands()?.set(target, patch) ?? false, [commands])
 
   return (
@@ -206,7 +210,7 @@ export function PaStrips({ id }: { id?: string }) {
         seat.kind === 'empty' ? (
           <ChannelStrip key={seat.key} label="빈자리" sub="빈자리" />
         ) : (
-          <PaChannelStrip key={seat.peerId} seat={seat} receiving={pa.broadcaster === seat.peerId} metered={isPerforming} disabled={!connected} onSet={set} />
+          <PaChannelStrip key={seat.peerId} seat={seat} receiving={pa.broadcaster === seat.peerId} meters={meters} disabled={!connected} onSet={set} />
         ),
       )}
       <PaMasterStrip gain={pa.master} listening={pa.listening} disabled={!connected} onGain={(gain) => set(PA_MASTER_TARGET, { gain })} />
@@ -217,15 +221,18 @@ export function PaStrips({ id }: { id?: string }) {
 function PaChannelStrip({
   seat,
   receiving,
-  metered,
+  meters,
   disabled,
   onSet,
 }: {
   seat: Extract<PaSeat, { kind: 'channel' }>
   /** 이 연주자의 앱이 관객 PA 값을 받아 방송에 적용하고 있다 */
   receiving: boolean
-  /** 연주자별 레벨을 아는가(연주 중 — 엔진이 준다). 관람 중에는 방송 스트림 하나의 레벨뿐이라 채널 막대를 그리지 않는다 */
-  metered: boolean
+  /**
+   * 연주자별 레벨을 어디서 아는가: `engine` = 연주 중(내 엔진의 소스 레벨 × PA 게인), `viewer` = 연주하지 않는 권한자가 관람 연결로 받은
+   * 값(P2-32 — 방송 담당 엔진이 PA 게인까지 곱해 보낸다), null = 모른다(막대를 그리지 않는다)
+   */
+  meters: 'engine' | 'viewer' | null
   disabled: boolean
   onSet: (peerId: string, patch: Partial<PaChannel>) => boolean
 }) {
@@ -249,7 +256,13 @@ function PaChannelStrip({
       sub={isMe ? `${instrument}, 나` : instrument}
       fader={
         <PaFader
-          meter={metered ? <PaLevelMeter peerId={peerId} scale={paMeterScale(channel)} label={`${name} 관객 레벨`} /> : null}
+          meter={
+            meters === 'engine' ? (
+              <PaLevelMeter peerId={peerId} scale={paMeterScale(channel)} label={`${name} 관객 레벨`} />
+            ) : meters === 'viewer' ? (
+              <PerformerLevelMeter peerId={peerId} orientation="vertical" label={`${name} 관객 레벨`} />
+            ) : null
+          }
           label={`${name} 관객 음량`}
           gain={channel.gain}
           onGain={(gain) => onSet(peerId, { gain })}

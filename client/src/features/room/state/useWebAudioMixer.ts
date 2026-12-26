@@ -238,6 +238,8 @@ export function useWebAudioMixer(store: RoomSessionStore) {
   }, [disconnect, setMixSettingsMap])
 
   return {
+    /** 재생 컨텍스트의 출력 지연(초) — 연주자별 레벨을 소리에 맞춰 늦춰 그리는 데 쓴다(P2-32) */
+    outputLatency: () => ctxRef.current?.outputLatency,
     setMixVolume,
     setMixPan,
     setMixMuted,
