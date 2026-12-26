@@ -216,6 +216,17 @@ const CLIP_KNEE: f32 = 0.8;
 
 /// 부드러운 클리핑: |x| ≤ 0.8은 그대로, 그 위는 tanh로 1.0에 점근.
 #[inline]
+/// 소스 하나의 **관객 PA 뒤 레벨**(P2-32): 게인 전 스테레오 RMS × PA 게인(좌우 제곱평균) × PA 전체 음량, 0..1로 자른다.
+/// 좌우가 같은 소스에는 정확한 식이다(`√((pa_l² + pa_r²) / 2)`). 버스 전체의 soft clip은 반영하지 않는다. 수가 아니면 0.
+pub fn post_pa_level(rms: f32, pa_l: f32, pa_r: f32, pa_master: f32) -> f32 {
+    let v = rms * ((pa_l * pa_l + pa_r * pa_r) * 0.5).sqrt() * pa_master;
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 pub fn soft_clip(x: f32) -> f32 {
     let a = x.abs();
     if a <= CLIP_KNEE {
@@ -239,6 +250,24 @@ pub(crate) fn rms(buf: &[f32]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn post_pa_level_follows_pa_gain_master_and_pan() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
+        assert!(near(post_pa_level(0.5, 1.0, 1.0, 1.0), 0.5), "기본값이면 게인 전 레벨 그대로");
+        assert!(near(post_pa_level(0.5, 0.5, 0.5, 1.0), 0.25), "PA 게인 0.5");
+        assert!(near(post_pa_level(0.5, 0.5, 0.5, 0.5), 0.125), "PA 전체 음량");
+        assert_eq!(post_pa_level(0.5, 0.0, 0.0, 1.0), 0.0, "PA 음소거");
+        assert_eq!(post_pa_level(0.5, 1.0, 1.0, 0.0), 0.0);
+        // 좌우 치우침: 등전력 팬은 어느 자리에서나 같은 레벨(좌우 제곱평균)
+        for pan in [-1.0, -0.4, 0.3, 1.0] {
+            let (l, r) = lr_from(0.5, false, pan);
+            assert!((post_pa_level(0.5, l, r, 1.0) - 0.25).abs() < 1e-4, "pan {pan}: {l} {r}");
+        }
+        assert_eq!(post_pa_level(0.9, 4.0, 4.0, 4.0), 1.0, "0..1로 자른다");
+        assert_eq!(post_pa_level(f32::NAN, 1.0, 1.0, 1.0), 0.0);
+        assert_eq!(post_pa_level(0.5, f32::INFINITY, 1.0, 1.0), 0.0);
+    }
 
     #[test]
     fn soft_clip_properties() {

@@ -5,7 +5,8 @@
 //! 프로세스 전역 원자값이라, 같은 바이너리의 다른 시험(`counting_allocator_detects_allocation` 등)이 병렬 스레드에서
 //! 자기 표시 구간 안에 할당하면 그 수가 이 구간의 전후 차이에 섞여 거짓 실패했다(로컬 6회 중 1회).
 //!`rt.rs`의 `InputRt`/`OutputRt::process`를 주요 분기가 모두 돌게(소스 8개 활성, 언더런·DRAIN,
-//! 측정 녹음·자극·출력 대체, 메트로놈 클릭, 믹스 탭 가득 참, 실행시간 기록, 음원 링 소비 — 제때·늦음·언더런·epoch 변경)
+//! 측정 녹음·자극·출력 대체, 메트로놈 클릭, 믹스 탭 가득 참, 실행시간 기록, 음원 링 소비 — 제때·늦음·언더런·epoch 변경,
+//! 연주자별 레벨 구독 중(P2-32 — 다른 스레드가 슬롯별 누적 레벨을 계속 읽는 동안))
 //! 여러 번 부르고 할당 0을 단언한다.
 //! 범위는 `process`까지다. 백엔드 쪽(cpal 데이터 콜백 클로저, 자체 WASAPI 루프의 `GetBuffer`↔`process` 사이 포맷 변환,
 //! 가짜 장치)은 들어 있지 않다.
@@ -140,6 +141,27 @@ fn rt_callbacks_do_not_allocate() {
         sh.state.store(SLOT_ACTIVE, Ordering::Release);
     }
 
+    // 연주자별 레벨 구독(P2-32): 믹스 탭 스레드처럼 다른 스레드가 슬롯별 누적 레벨을 읽어 창 RMS를 내는 동안 콜백을 돌린다.
+    // 콜백 쪽은 구독과 무관하게 슬롯마다 원자값을 더할 뿐이다 — 읽는 쪽이 붙어도 할당 0이고 값이 쌓이는지 본다.
+    let level_start: Vec<_> = feed.bank.slots.iter().map(|sh| sh.level_acc.mark()).collect();
+    let level_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let level_reader = {
+        let (bank, stop) = (feed.bank.clone(), level_stop.clone());
+        std::thread::spawn(move || {
+            let mut marks: Vec<_> = bank.slots.iter().map(|sh| sh.level_acc.mark()).collect();
+            let mut loud = 0u64;
+            while !stop.load(Ordering::Relaxed) {
+                for (sh, from) in bank.slots.iter().zip(marks.iter_mut()) {
+                    let now = sh.level_acc.mark();
+                    loud += u64::from(from.rms_until(&now) > 0.0);
+                    *from = now;
+                }
+                std::thread::yield_now();
+            }
+            loud
+        })
+    };
+
     let in_buf: Vec<f32> = (0..4 * 480).map(|i| ((i as f32) * 0.01).sin() * 0.3).collect();
     let in_i16: Vec<i16> = vec![1000; 4 * 480];
     let mut out_f32 = vec![0f32; 2 * 600]; // 600프레임 > 내부 청크(256)
@@ -227,6 +249,12 @@ fn rt_callbacks_do_not_allocate() {
     recorder.reclaim();
     std::fs::remove_dir_all(&rec_dir).ok();
     assert_eq!(total, 0, "RT 콜백 경로에서 할당 {total}회");
+    // 레벨 누적 경로: 읽는 스레드가 소리 있는 창을 봤고, 처음부터 끝까지의 창에도 모든 슬롯에 값이 쌓였다
+    level_stop.store(true, Ordering::Relaxed);
+    assert!(level_reader.join().unwrap() > 0, "레벨 읽는 쪽이 소리 있는 창을 한 번도 못 봤다");
+    for (s, (sh, from)) in feed.bank.slots.iter().zip(&level_start).enumerate() {
+        assert!(from.rms_until(&sh.level_acc.mark()) > 0.01, "슬롯 {s}의 누적 레벨이 쌓이지 않았다");
+    }
     // 녹음 경로가 실제로 돌았다(두 번 모두 트랙이 생기고 길이가 있음, 버림 없음)
     assert_eq!(recs.len(), 2);
     for r in &recs {
@@ -490,4 +518,25 @@ fn callback_cost_with_mix_track_recording() {
         );
     }
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// 측정 도구(P2-32): 출력 콜백 끝에 더한 슬롯별 누적 레벨(`LevelAcc::add` × `MAX_SOURCES`)의 값 — 콜백 한 번에 몇 ns인가.
+/// 콜백 전체 실행시간(위 `callback_cost_with_mix_track_recording`의 "녹음 안 함")은 측정 잡음이 이 값보다 커서 따로 잰다.
+/// 실행: `cargo test --release -p band-engine --test rt_alloc callback_cost_level -- --ignored --nocapture`.
+#[test]
+#[ignore = "측정 도구: release로 직접 돌린다"]
+fn callback_cost_level_acc() {
+    use std::time::Instant;
+    const CALLBACKS: u32 = 5_000_000;
+    let (_output, feed) = rt::output_path(Arc::new(AudioCounters::default()), Arc::new(MixControls::default()));
+    println!("슬롯 {MAX_SOURCES}개 누적 레벨 더하기 — 콜백 {CALLBACKS}번씩, 3회 반복");
+    for rep in 0..3 {
+        let t = Instant::now();
+        for k in 0..CALLBACKS {
+            for sh in feed.bank.slots.iter() {
+                sh.level_acc.add(std::hint::black_box(k as f32 * 1e-9), std::hint::black_box(128));
+            }
+        }
+        println!("  {rep}: 콜백당 {:.1} ns", t.elapsed().as_nanos() as f64 / f64::from(CALLBACKS));
+    }
 }

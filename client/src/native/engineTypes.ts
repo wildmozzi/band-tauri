@@ -201,6 +201,21 @@ export interface PeerPa {
   pan?: number
 }
 
+/** 연주자 하나의 레벨 — engine_subscribe_mix의 `onLevels` 묶음 원소(P2-32) */
+export interface MixLevel {
+  /** 피어 ID. 내 입력이면 null */
+  peerId: string | null
+  /** 관객 PA 뒤 레벨(관객이 듣는 크기): 지난 약 100 ms 창의 0..1 선형 RMS × PA 게인 × PA 전체 음량 */
+  level: number
+}
+
+/** engine_subscribe_mix의 `onLevels` 채널로 100 ms마다 오는 연주자별 레벨 묶음(P2-32). 지금 섞이는 연주자만 실린다 */
+export interface MixLevels {
+  /** 구독마다 0부터 1씩 는다(엔진이 다시 열려 다시 구독해도 0부터) */
+  seq: number
+  levels: MixLevel[]
+}
+
 /** engine_set_relay 인자: 서버 relay-token 메시지의 addr/token/expiresIn */
 export interface RelayConfig {
   /** 릴레이 host:port */

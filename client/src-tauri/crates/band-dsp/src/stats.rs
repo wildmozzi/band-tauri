@@ -35,6 +35,65 @@ impl AtomicF32 {
     }
 }
 
+/// f64를 비트로 저장하는 원자값(`AtomicF32`의 f64 판, 처음 값 0). `load`·`store`뿐이다 — 더하기는 쓰는 쪽이 하나일 때만
+/// `load` → `store`로 한다(`LevelAcc::add`).
+#[derive(Debug, Default)]
+pub(crate) struct AtomicF64(AtomicU64);
+
+impl AtomicF64 {
+    #[inline]
+    pub(crate) fn load(&self) -> f64 {
+        f64::from_bits(self.0.load(Ordering::Relaxed))
+    }
+    #[inline]
+    pub(crate) fn store(&self, v: f64) {
+        self.0.store(v.to_bits(), Ordering::Relaxed)
+    }
+}
+
+/// 소스 하나의 누적 레벨(P2-32): 지금까지의 스테레오 제곱합과 프레임 수. 쓰는 쪽은 **하나**(출력 콜백)이고 콜백마다 한 번
+/// 더한다. 읽는 쪽은 값을 비우지 않고 두 시점의 차이([`LevelMark::rms_until`])로 그 창의 RMS를 낸다 — 창 길이는 읽는 쪽이
+/// 정하므로 콜백 크기(장치 버퍼)와 무관하고, 읽는 쪽이 값을 건드리지 않아 경합으로 잃거나 두 번 세지 않는다.
+/// f64 누적이라 오래 돌려도 정밀도가 남는다(가득 찬 신호로 12일을 돌린 뒤에도 −40 dB 창이 1% 안 — 시험). 엔진이 다시 열리면 0부터다.
+#[derive(Debug, Default)]
+pub struct LevelAcc {
+    sum: AtomicF64,
+    frames: AtomicU64,
+}
+
+impl LevelAcc {
+    /// RT: 콜백 한 번의 제곱합(L² + R²의 합)과 프레임 수를 더한다. 원자값 읽기 2·쓰기 2, CAS 없음(쓰는 쪽이 하나여야 한다).
+    #[inline]
+    pub fn add(&self, sum_sq: f32, frames: usize) {
+        self.sum.store(self.sum.load() + f64::from(sum_sq));
+        self.frames.store(self.frames.load(Ordering::Relaxed) + frames as u64, Ordering::Relaxed);
+    }
+
+    /// 지금의 누적 값. 두 값을 읽는 사이에 콜백이 끼면 콜백 한 번 몫이 어긋나지만 다음 창에서 상쇄된다(누적 값이라 잃지 않는다).
+    pub fn mark(&self) -> LevelMark {
+        LevelMark { sum: self.sum.load(), frames: self.frames.load(Ordering::Relaxed) }
+    }
+}
+
+/// [`LevelAcc`]를 읽은 한 시점.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LevelMark {
+    sum: f64,
+    frames: u64,
+}
+
+impl LevelMark {
+    /// 이 시점부터 `now`까지 창의 스테레오 RMS(0..1 선형): `√(Δsum / (2 × Δframes))`. 창에 프레임이 없으면(콜백이 멎음) 0.
+    pub fn rms_until(&self, now: &LevelMark) -> f32 {
+        let frames = now.frames.saturating_sub(self.frames);
+        if frames == 0 {
+            return 0.0;
+        }
+        let mean = (now.sum - self.sum).max(0.0) / (2.0 * frames as f64);
+        (mean.sqrt() as f32).min(1.0)
+    }
+}
+
 /// RT 콜백과 워커가 공유하는 오디오 카운터.
 #[derive(Debug, Default)]
 pub struct AudioCounters {
@@ -177,6 +236,39 @@ mod tests {
 
     #[test]
     fn atomic_f32_roundtrip() {
+        // 누적 레벨(P2-32): 콜백마다 더하고, 두 시점의 차이로 창 RMS를 낸다
+        let acc = LevelAcc::default();
+        let m0 = acc.mark();
+        assert_eq!(m0.rms_until(&acc.mark()), 0.0, "창에 프레임이 없으면 0");
+        acc.add(2.0 * 128.0 * 0.25, 128); // 0.5 직류 128프레임(L² + R² = 0.5)
+        let m1 = acc.mark();
+        assert!((m0.rms_until(&m1) - 0.5).abs() < 1e-6);
+        acc.add(2.0 * 384.0 * 0.0625, 384); // 0.25 직류 384프레임
+        let m2 = acc.mark();
+        assert!((m1.rms_until(&m2) - 0.25).abs() < 1e-6, "읽는 쪽은 비우지 않는다 — 차이가 그 창의 값");
+        assert!((m0.rms_until(&m2) - ((0.25 * 128.0 + 0.0625 * 384.0) / 512.0f32).sqrt()).abs() < 1e-6, "창 길이는 읽는 쪽이 정한다");
+        acc.add(0.0, 256);
+        assert_eq!(m2.rms_until(&acc.mark()), 0.0, "무음");
+        acc.add(4.0 * 2.0 * 128.0, 128);
+        assert_eq!(acc.mark().rms_until(&m2), 0.0, "거꾸로 된 창은 0");
+        let m3 = acc.mark();
+        acc.add(8.0 * 128.0, 128);
+        assert_eq!(m3.rms_until(&acc.mark()), 1.0, "0..1로 자른다");
+        // 오래 돌린 뒤의 정밀도: 가득 찬 신호 12일분(≈ 1e11)을 쌓은 뒤에도 −40 dB 창(128프레임 × 38번)이 1% 안
+        let long = LevelAcc::default();
+        long.sum.store(1e11);
+        let before = long.mark();
+        for _ in 0..38 {
+            long.add(2.0 * 128.0 * 1e-4, 128);
+        }
+        let quiet = before.rms_until(&long.mark());
+        assert!((quiet / 0.01 - 1.0).abs() < 0.01, "{quiet}");
+        let d = AtomicF64::default();
+        assert_eq!(d.load(), 0.0);
+        d.store(0.1);
+        assert_eq!(d.load(), 0.1);
+        d.store(-1e300);
+        assert_eq!(d.load(), -1e300);
         let a = AtomicF32::new(0.25);
         assert_eq!(a.load(), 0.25);
         a.store(-1.5);

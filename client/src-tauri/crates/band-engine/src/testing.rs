@@ -81,6 +81,9 @@ pub mod engine {
     pub mod record {
         pub use crate::engine::record::{record_port, MarkSink, RecordAlign, RecordOptions, Recorder, TrackKind};
     }
+    pub mod levels {
+        pub use crate::engine::levels::MixLevels;
+    }
     pub mod report {
         pub use crate::engine::report::{EngineSnapshot, EngineStats, PeerStats, WorkerLockWaits};
     }

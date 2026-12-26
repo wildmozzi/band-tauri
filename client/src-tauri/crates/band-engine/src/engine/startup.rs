@@ -71,6 +71,8 @@ pub(super) struct FeederPorts {
 pub(super) struct ControlPorts {
     /// 믹스 탭 링의 소비자(구독 중에는 탭 스레드가 가진다).
     pub(super) tap: HeapCons<rt::TapSample>,
+    /// 소스 슬롯 공유 상태(워커와 같은 것). 믹스 탭 스레드가 슬롯별 누적 레벨·PA 게인·주인을 읽는다(P2-32).
+    pub(super) bank: Arc<rt::SourceBank>,
     /// 지연 측정(P1-1): RT 끝점 제어와 측정 스레드 쪽 링 끝점.
     pub(super) measure_sh: Arc<rt::MeasureShared>,
     pub(super) measure_ends: rt::MeasureEnds,
@@ -108,6 +110,8 @@ impl RtPorts {
         let (backing_sync, backing_map) = backing.sync_port();
         let (echo, echo_rt) = measure::echo_port();
         let (media, media_rt) = media_port();
+        // 슬롯 공유 상태(`feed.bank`)는 제어 쪽에 사본을 먼저 주고 아래에서 워커로 옮긴다.
+        let control = ControlPorts { tap: feed.tap, bank: feed.bank.clone(), measure_sh, measure_ends, echo, metronome, record: rec_ctl, media };
         Self {
             callback: CallbackPorts { input, output },
             worker: WorkerPorts {
@@ -120,7 +124,7 @@ impl RtPorts {
                 media_port: media_rt,
             },
             feeder: FeederPorts { prod: backing_prod, map: backing_map },
-            control: ControlPorts { tap: feed.tap, measure_sh, measure_ends, echo, metronome, record: rec_ctl, media },
+            control,
         }
     }
 }

@@ -65,6 +65,9 @@ const NODES: &[(&str, u8)] = &[
     ("engine::wasapi::format", 1),
     // 2 E 장치 I/O·RT
     ("engine::rt", 2),
+    // 연주자별 레벨 묶음(P2-32): 믹스 탭 스레드가 소스 슬롯(`engine::rt`)의 누적 레벨을 읽어 100 ms 묶음을 만든다. 계약 DTO
+    // (`MixLevels`)도 여기 있어 어댑터가 쓴다. `engine`(파사드)·net을 모른다(ssrc → 피어 ID는 넘겨받은 함수).
+    ("engine::levels", 2),
     // 녹음 파일 쓰기(파일 I/O·벽시계, 녹음 쓰기 스레드 전용). ⑩-0에서 계층 1에서 올림(`engine-stage5-10-scope.md` 7.1절).
     ("engine::wav", 2),
     ("engine::flac", 2),

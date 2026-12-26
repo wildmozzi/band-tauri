@@ -63,6 +63,7 @@
 - 믹스 청크 채널(raw f32)은 건드리지 않는다. 두 채널 사이의 순서는 보장하지 않아도 된다(2.4절의 정렬은 ms 단위 어림이다).
 - 패킷 포맷·`engine_stats`는 바뀌지 않는다.
 - E1이 먼저 확인할 것: Tauri 커맨드가 `Option<Channel<..>>` 인자를 받을 수 있는지. 안 되면 같은 수명의 커맨드 한 쌍(`engine_subscribe_levels`)으로 바꾸고 `MixSource`가 믹스 구독과 묶어 부른다.
+- **E1 확인 결과(구현됨)**: `Option<Channel<..>>`는 받을 수 없다(tauri 2.12 — `Channel`은 `Deserialize`가 아니라 `CommandArg`가 `Channel<T>` 자신에만 있다). 커맨드를 나누지 않고 **채널 ID(`JavaScriptChannelId`, `Deserialize`)를 선택 인자로 받아 부른 웹뷰에 붙인다** — 프론트에서 보면 표의 `onLevels?: Channel<MixLevels>` 그대로다(IPC 시험 `subscribe_mix_takes_optional_levels_channel`). 구현하며 정한 것 셋: ① 슬롯 주인이 창 사이에 바뀌었거나 새로 켜진 슬롯은 그 창을 싣지 않는다(두 구간이 섞인 값을 내지 않는다) ② 탭 스레드가 밀려 한 번에 청크 10개 넘게 냈으면 묶음은 하나만 낸다(같은 순간에 길이 0인 창을 또 내지 않는다) ③ 피어 표에 없는 주인은 싣지 않는다. 계약은 native-engine-design 4절 "연주자별 레벨".
 
 ### 1.3 RT 규칙
 
