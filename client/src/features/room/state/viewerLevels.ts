@@ -22,9 +22,14 @@ export const LEVELS_STALL_MS = SEQ_RESET_MS
 /** 연결이 닫힌 뒤 막대 자리를 남겨 두는 시간(방송 담당이 바뀌는 사이 카드가 들썩이지 않게) */
 export const LEVELS_HOLD_MS = 2000
 const STATS_INTERVAL_MS = 2000
+/**
+ * 그릴 차례를 기다리는 틀의 상한. 정상이면 초당 10개 × 최대 지연 1초 = 10개 안팎이다 — 넘으면 가장 오래된 것부터 버린다
+ * (틀을 쏟아 보내는 방송 담당이 관람자의 메모리·그리기를 붙잡지 못하게: 막대 높이 말고는 아무것도 바꾸지 못한다)
+ */
+export const LEVELS_MAX_QUEUE = 32
 
 type LevelsPc = Pick<RTCPeerConnection, 'getStats'>
-type LevelsChannel = Pick<RTCDataChannel, 'binaryType' | 'onmessage' | 'close'>
+type LevelsChannel = Pick<RTCDataChannel, 'binaryType' | 'onmessage'>
 
 interface Link {
   pc: LevelsPc
@@ -34,6 +39,8 @@ interface Link {
   jitterBufferMs: number | null
   /** 직전 측정의 누적값 */
   measured: { delay: number; count: number }
+  /** getStats가 돌고 있다 — 겹쳐 재지 않는다(늦게 끝난 옛 측정이 새 값을 덮지 않게) */
+  measuring: boolean
   statsTimer: ReturnType<typeof setInterval>
 }
 
@@ -82,6 +89,7 @@ export class ViewerLevels {
       accept: createSeqGate(),
       jitterBufferMs: null,
       measured: { delay: 0, count: 0 },
+      measuring: false,
       statsTimer: setInterval(() => void this.measure(link), STATS_INTERVAL_MS),
     }
     this.link = link
@@ -126,6 +134,7 @@ export class ViewerLevels {
     // 지연 추정이 줄어도 앞 틀보다 먼저 그리지 않는다
     const at = Math.max(now + levelDelayMs(frame.hintMs, link.jitterBufferMs, this.outputLatency()), this.queue[this.queue.length - 1]?.at ?? 0)
     this.queue.push({ at, entries: frame.entries })
+    if (this.queue.length > LEVELS_MAX_QUEUE) this.queue.shift()
     this.scheduleDraw()
   }
 
@@ -162,6 +171,8 @@ export class ViewerLevels {
   }
 
   private async measure(link: Link): Promise<void> {
+    if (link.measuring) return
+    link.measuring = true
     try {
       const report = await link.pc.getStats()
       if (this.link !== link) return
@@ -173,6 +184,8 @@ export class ViewerLevels {
       })
     } catch {
       // 닫히는 중: 다음 측정에서
+    } finally {
+      link.measuring = false
     }
   }
 }

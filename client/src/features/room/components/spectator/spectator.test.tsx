@@ -252,7 +252,7 @@ describe('PerformerCards', () => {
       setLevels({ doyun: 1 })
       await waitFor(() => expect(bar(screen.getAllByRole('listitem')[0])).not.toBeNull())
       // 관객 PA에서 음소거됐거나 틀에 없는 연주자는 0 — 따로 표시하지 않는다
-      expect(fill(screen.getAllByRole('listitem')[1])).toBe('translateX(-100.00%)')
+      expect(fill(screen.getAllByRole('listitem')[1])).toBe('translateX(-101%)')
       setLevels({})
       for (const card of screen.getAllByRole('listitem')) expect(bar(card)).not.toBeNull()
       setLevels(null)

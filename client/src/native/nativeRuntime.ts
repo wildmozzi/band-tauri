@@ -45,8 +45,8 @@ export function createMixBridge(
 ) {
   const mixSource = new MixSource()
   const broadcaster = new MixBroadcaster(mixSource, send, onViewerCountChange, hooks)
-  // 엔진 레벨 묶음 → 틀 → 관람자 데이터 채널. 스토어·React를 거치지 않는다
-  mixSource.onLevels = levelFrameSender(hooks.selfId ?? (() => null), (frame) => broadcaster.pushLevels(frame))
+  // 엔진 레벨 묶음 → 틀 → 관람자 데이터 채널. 스토어·React를 거치지 않는다. 레벨 채널이 열린 관람자가 없으면 틀을 만들지 않는다
+  mixSource.onLevels = levelFrameSender(hooks.selfId ?? (() => null), (frame) => broadcaster.pushLevels(frame), () => broadcaster.hasLevelViewers())
   return { mixSource, broadcaster }
 }
 

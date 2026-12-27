@@ -51,14 +51,18 @@ export function useViewerAudio(opts: {
   const pcsRef = useRef<Map<string, Incoming>>(new Map())
 
   const { store } = opts
-  // 연주자별 레벨 수신(P2-32)은 지연 묶음에 있다. 한 번 받아 만든 뒤 일을 차례대로 넘긴다(받지 못했으면 막대 없이 본다 — 다음 offer에서 다시 받는다)
+  // 연주자별 레벨 수신(P2-32)은 지연 묶음에 있다. 한 번 받아 만든 뒤 일을 차례대로 넘긴다. 묶음을 받지 못했으면(회선이 잠깐 끊김)
+  // 3초 뒤 한 번 더 받아 그 일을 다시 한다 — 같은 연결에서는 채널이 다시 오지 않으므로. 그래도 못 받으면 막대 없이 본다(다음 offer에서 다시)
   const levelsRef = useRef<Promise<ViewerLevels | null> | null>(null)
   const withLevels = useCallback((run: (levels: ViewerLevels) => void) => {
-    levelsRef.current ??= import('./viewerLevels').then(
-      (m) => new m.ViewerLevels(store, () => optsRef.current.outputLatency?.()),
-      () => (levelsRef.current = null),
-    )
-    void levelsRef.current.then((levels) => levels && run(levels))
+    const attempt = (retry: boolean) => {
+      levelsRef.current ??= import('./viewerLevels').then(
+        (m) => new m.ViewerLevels(store, () => optsRef.current.outputLatency?.()),
+        () => (levelsRef.current = null),
+      )
+      void levelsRef.current.then((levels) => (levels ? run(levels) : retry && setTimeout(attempt, 3000, false)))
+    }
+    attempt(true)
   }, [store])
   const { setRemoteAudioMap, setStatus, setError, setNetworkStats } = useMemo(() => ({
     setRemoteAudioMap: store.fieldSetter('viewer', 'remoteAudioMap'),
@@ -144,7 +148,8 @@ export function useViewerAudio(opts: {
     }
     // 레벨 채널(이름은 native/levelFrame의 LEVELS_CHANNEL — 첫 화면 묶음이라 글자로 둔다). 다른 이름의 채널은 받지 않는다
     pc.ondatachannel = (event) => {
-      if (event.channel.label === 'levels') withLevels((levels) => levels.attach(pc, event.channel))
+      // 묶음을 늦게 받았을 때(다시 시도) 그 사이 닫힌 연결에는 붙이지 않는다
+      if (event.channel.label === 'levels') withLevels((levels) => pcsRef.current.get(from)?.pc === pc && levels.attach(pc, event.channel))
     }
     withLevels(() => {}) // 채널이 열리기 전에 묶음을 받아 둔다
     pc.onconnectionstatechange = () => {

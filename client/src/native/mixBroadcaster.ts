@@ -53,8 +53,11 @@ interface ViewerPeer {
 
 type LevelsChannel = Pick<RTCDataChannel, 'readyState' | 'bufferedAmount' | 'send' | 'close'>
 
-/** 이만큼 넘게 밀린 채널에는 그 틀을 보내지 않는다(막힌 관람자 몫이 쌓이지 않게 — 설계 2.3절) */
-export const LEVELS_MAX_BUFFERED_BYTES = 1024
+/**
+ * 이만큼 넘게 밀린 채널에는 그 틀을 보내지 않는다(막힌 관람자 몫이 쌓이지 않게 — 설계 2.3절): 틀 셋(연주자 6명 36 B × 3 = 108 B).
+ * 늦은 값은 쓸모가 없으니 혼잡한 관람자에게 묵은 틀이 많아야 서넛(약 0.4초치)만 몰려 가게 한다
+ */
+export const LEVELS_MAX_BUFFERED_BYTES = 108
 
 /**
  * 방송 담당 쪽 지연 힌트(설계 2.4절): 소리가 레벨보다 늦게 나가는 만큼 — 워크릿 링 미리 채움 + Opus 인코드 약 25 ms − 창 가운데 50 ms + 여유 10 ms.
@@ -65,12 +68,18 @@ export const LEVELS_HINT_MS = Math.round((RING_PREBUFFER_FRAMES / ENGINE_SAMPLE_
 /**
  * 엔진 레벨 묶음 → 틀 → `push`(MixBroadcaster.pushLevels). 내 입력(`peerId: null`)에는 **마지막으로 알던 내 clientId**를 붙인다:
  * `selfId()`가 비어 있지 않은 값을 주면 그 값으로 바꾸고, 비어 있는 동안(시그널링 끊김 — 방송은 유지된다)은 잡아 둔 값을 쓴다.
- * 한 번도 몰랐으면 내 입력은 싣지 않는다. 틀의 seq는 엔진 seq(u32)의 아래 16비트다
+ * 한 번도 몰랐으면 내 입력은 싣지 않는다. 틀의 seq는 엔진 seq(u32)의 아래 16비트다.
+ * `wanted`가 false를 주면(받을 관람자가 없다 — 녹음만 하는 중) 틀을 만들지 않는다. 내 clientId는 그동안에도 잡아 둔다
  */
-export function levelFrameSender(selfId: () => string | null, push: (frame: Uint8Array<ArrayBuffer>) => void): (levels: MixLevels) => void {
+export function levelFrameSender(
+  selfId: () => string | null,
+  push: (frame: Uint8Array<ArrayBuffer>) => void,
+  wanted: () => boolean = () => true,
+): (levels: MixLevels) => void {
   let self: string | null = null
   return ({ seq, levels }) => {
     self = selfId() || self
+    if (!wanted()) return
     const entries: LevelEntry[] = []
     for (const { peerId, level } of levels) {
       const id = peerId ?? self
@@ -209,9 +218,15 @@ export class MixBroadcaster {
   }
 
   /**
-   * 연주자별 레벨 틀(P2-32)을 열려 있는 관람자 채널에 보낸다. 버려도 되는 값이라 밀린 채널(`bufferedAmount` 1 kB 초과)은 건너뛴다.
+   * 연주자별 레벨 틀(P2-32)을 열려 있는 관람자 채널에 보낸다. 버려도 되는 값이라 밀린 채널(`bufferedAmount`가 틀 셋 초과)은 건너뛴다.
    * 엔진 채널 콜백에서 바로 불린다 — 스토어·React를 거치지 않는다
    */
+  /** 레벨 채널이 열린 관람자가 있는가 — 없으면 틀을 만들 필요가 없다(levelFrameSender의 `wanted`) */
+  hasLevelViewers(): boolean {
+    for (const { levels } of this.peers.values()) if (levels?.readyState === 'open') return true
+    return false
+  }
+
   pushLevels(frame: Uint8Array<ArrayBuffer>): void {
     this.peers.forEach(({ levels }) => {
       if (!levels || levels.readyState !== 'open' || levels.bufferedAmount > LEVELS_MAX_BUFFERED_BYTES) return

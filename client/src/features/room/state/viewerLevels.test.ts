@@ -4,7 +4,7 @@ import { buildLevelFrame, peerTag } from '../../../native/levelFrame'
 import { RoomSessionStore, initialRoomState } from './roomSessionStore'
 import type { PeerInstrument } from './roomState'
 import { levelsPatch } from './useWebAudioMixer'
-import { DEFAULT_JITTER_BUFFER_MS, DEFAULT_OUTPUT_LATENCY_MS, levelDelayMs, LEVELS_HOLD_MS, LEVELS_STALL_MS, recentJitterBufferMs, ViewerLevels } from './viewerLevels'
+import { DEFAULT_JITTER_BUFFER_MS, DEFAULT_OUTPUT_LATENCY_MS, levelDelayMs, LEVELS_HOLD_MS, LEVELS_MAX_QUEUE, LEVELS_STALL_MS, recentJitterBufferMs, ViewerLevels } from './viewerLevels'
 
 const HOST = '11111111-0000-4000-8000-000000000001'
 const BASS = '22222222-0000-4000-8000-000000000002'
@@ -23,9 +23,13 @@ class FakeChannel {
 class FakePc {
   report = new Map<string, unknown>()
   calls = 0
+  /** 주면 getStats가 이 약속을 기다린다(느린 측정) */
+  gate: Promise<void> | null = null
   async getStats() {
     this.calls++
-    return this.report as unknown as RTCStatsReport
+    const report = this.report
+    await this.gate
+    return report as unknown as RTCStatsReport
   }
   jitter(delaySec: number, count: number) {
     this.report = new Map([['in', { type: 'inbound-rtp', kind: 'audio', jitterBufferDelay: delaySec, jitterBufferEmittedCount: count }]])
@@ -157,6 +161,39 @@ describe('ViewerLevels: 받기 → 늦춰 그리기', () => {
     channel.push(2, { [HOST]: 0.5 })
     vi.advanceTimersByTime(BASE_DELAY + 1)
     expect(listener).not.toHaveBeenCalled()
+  })
+})
+
+describe('ViewerLevels: 버티기(#376 리뷰)', () => {
+  it('대기 줄은 32개까지: 틀을 쏟아 보내도 줄이 자라지 않고, 오래된 것부터 버려 마지막 값이 그려진다 (L1)', () => {
+    const { levels, channel } = setup()
+    const sets = vi.spyOn(store, 'patch')
+    for (let seq = 1; seq <= 5000; seq++) channel.push(seq, { [HOST]: seq === 5000 ? 1 : 0.1 })
+    expect((levels as unknown as { queue: unknown[] }).queue).toHaveLength(LEVELS_MAX_QUEUE)
+    vi.advanceTimersByTime(BASE_DELAY + 1)
+    near(shown()?.[HOST], 1)
+    // 같은 시각에 몰린 틀은 한 번에 그린다 — 스토어를 틀마다 깨우지 않는다
+    expect(sets).toHaveBeenCalledTimes(1)
+  })
+
+  it('getStats가 2초 넘게 걸리면 겹쳐 재지 않는다 — 늦게 끝난 옛 측정이 새 값을 덮지 않는다 (L3)', async () => {
+    const { channel, pc } = setup()
+    let open!: () => void
+    pc.gate = new Promise<void>((r) => { open = r })
+    pc.jitter(30, 100) // 느린 첫 측정이 볼 값: 300 ms
+    await vi.advanceTimersByTimeAsync(2000)
+    pc.jitter(36, 200)
+    await vi.advanceTimersByTimeAsync(4000) // 그사이 두 번의 주기는 건너뛴다
+    expect(pc.calls).toBe(1)
+    pc.gate = null
+    open()
+    await vi.advanceTimersByTimeAsync(2000) // 첫 측정이 끝난 뒤의 주기: 100개에 6초 = 60 ms
+    expect(pc.calls).toBe(2)
+    channel.push(1, { [HOST]: 0.5 })
+    vi.advanceTimersByTime(60 + 20 - 2)
+    expect(shown()).toBeNull()
+    vi.advanceTimersByTime(3)
+    near(shown()?.[HOST], 0.5)
   })
 })
 

@@ -31,7 +31,7 @@ export function PerformerLevelMeter({
       s.target = levelToBar(level, scale)
       if (s.frame) return // 내려가는 중: 다음 프레임이 새 목표를 본다
       const step = (now: number) => {
-        s.shown = fallToward(s.shown, s.target, now - s.at)
+        s.shown = fallToward(s.shown, s.target, Math.max(0, now - s.at)) // rAF 시각이 직전 performance.now()보다 이를 수 있다
         s.at = now
         meter.current?.set(s.shown)
         s.frame = s.shown > s.target ? requestAnimationFrame(step) : 0

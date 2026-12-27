@@ -568,6 +568,23 @@ describe('MixSource 연주자별 레벨(P2-32)', () => {
   })
 })
 
+describe('levelFrameSender: 받을 관람자가 없으면 틀을 만들지 않는다 (#376 리뷰 L5)', () => {
+  const ME = 'aaaaaaaa-0000-4000-8000-00000000000a'
+  it('wanted가 false인 동안은 push하지 않고, 그동안에도 내 clientId는 잡아 둔다', () => {
+    let self: string | null = ME
+    let wanted = false
+    const frames: Uint8Array[] = []
+    const push = levelFrameSender(() => self, (f) => frames.push(f), () => wanted)
+    push({ seq: 1, levels: [{ peerId: null, level: 1 }] })
+    expect(frames).toHaveLength(0)
+    self = null // 시그널링 끊김
+    wanted = true
+    push({ seq: 2, levels: [{ peerId: null, level: 1 }] })
+    expect(frames).toHaveLength(1)
+    expect(parseLevelFrame(frames[0])!.entries.map((e) => e.tag)).toEqual([peerTag(ME)])
+  })
+})
+
 describe('levelFrameSender: 엔진 레벨 묶음 → 틀(P2-32)', () => {
   const ME = 'aaaaaaaa-0000-4000-8000-00000000000a'
   const NEW_ME = 'bbbbbbbb-0000-4000-8000-00000000000b'
@@ -649,7 +666,20 @@ describe('MixBroadcaster 레벨 데이터 채널(P2-32)', () => {
     b.stop()
   })
 
-  it('bufferedAmount가 1 kB를 넘는 채널은 그 틀을 건너뛴다(다음 틀은 다시 본다)', async () => {
+  it('hasLevelViewers: 레벨 채널이 열린 관람자가 있을 때만 true', async () => {
+    const { b } = broadcaster()
+    expect(b.hasLevelViewers()).toBe(false)
+    await b.start(['v1'])
+    await flush()
+    const channel = FakePc.all[0].channels[0]
+    expect(b.hasLevelViewers()).toBe(false) // 아직 열리지 않음
+    channel.readyState = 'open'
+    expect(b.hasLevelViewers()).toBe(true)
+    b.stop()
+    expect(b.hasLevelViewers()).toBe(false)
+  })
+
+  it('bufferedAmount가 틀 셋(108 B)을 넘는 채널은 그 틀을 건너뛴다(다음 틀은 다시 본다)', async () => {
     const { b } = broadcaster()
     await b.start(['slow', 'ok'])
     await flush()
@@ -659,7 +689,7 @@ describe('MixBroadcaster 레벨 데이터 채널(P2-32)', () => {
     b.pushLevels(frame)
     expect(slow.sent).toHaveLength(0)
     expect(ok.sent).toHaveLength(1)
-    slow.bufferedAmount = LEVELS_MAX_BUFFERED_BYTES // 딱 1 kB는 보낸다
+    slow.bufferedAmount = LEVELS_MAX_BUFFERED_BYTES // 딱 그 값은 보낸다
     b.pushLevels(frame)
     expect(slow.sent).toHaveLength(1)
     expect(ok.sent).toHaveLength(2)
