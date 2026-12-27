@@ -2,6 +2,7 @@
 // 관람 수신(useViewerAudio)의 경합: 협상 중 새 offer·퇴장, 통계 측정 중 닫힘
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildLevelFrame, LEVELS_CHANNEL, peerTag } from '../../../native/levelFrame'
 import { RoomSessionStore } from './roomSessionStore'
 import { useViewerAudio } from './useViewerAudio'
 
@@ -21,6 +22,7 @@ class FakePc {
   statsCalls = 0
   ontrack: unknown = null
   onicecandidate: unknown = null
+  ondatachannel: ((e: { channel: FakeChannel }) => void) | null = null
   onconnectionstatechange: (() => void) | null = null
   constructor() {
     FakePc.all.push(this)
@@ -49,6 +51,17 @@ class FakePc {
   }
   close() {
     this.closed = true
+  }
+}
+
+/** 방송 담당이 단 데이터 채널 흉내 */
+class FakeChannel {
+  binaryType = 'blob'
+  onmessage: ((e: { data: unknown }) => void) | null = null
+  constructor(readonly label: string) {}
+  close() {}
+  push(seq: number, levels: Record<string, number>) {
+    this.onmessage?.({ data: buildLevelFrame(seq, 0, Object.entries(levels).map(([id, level]) => ({ tag: peerTag(id), level }))).buffer })
   }
 }
 
@@ -223,5 +236,130 @@ describe('useViewerAudio', () => {
       vi.advanceTimersByTime(2000)
     })
     expect(pc.statsCalls).toBe(2)
+  })
+})
+
+describe('useViewerAudio 연주자별 레벨(P2-32)', () => {
+  const HOST = '11111111-0000-4000-8000-000000000001'
+  const NEXT = '22222222-0000-4000-8000-000000000002'
+  /** 지터 버퍼 기본 80 + 출력 지연 기본 20 (힌트 0) */
+  const DELAY = 100
+  const levelsOf = (store: RoomSessionStore) => store.getSnapshot().levels.performerLevels
+  const performer = (peerId: string) => ({ peerId, nickname: peerId.slice(0, 4), instrument: 'guitar', isHost: false })
+
+  /** offer를 받아 협상을 끝내고, 방송 담당이 단 채널이 열린 것처럼 알린다. 레벨 묶음(지연 조각)을 받을 때까지 기다린다 */
+  async function connect(viewer: () => ReturnType<typeof useViewerAudio>, from: string, label = LEVELS_CHANNEL) {
+    const before = FakePc.all.length
+    let p!: Promise<void>
+    act(() => {
+      p = viewer().handleOffer(from, offer)
+    })
+    const pc = FakePc.all[before]
+    await act(async () => {
+      pc.remoteSdp!.resolve()
+      await p
+    })
+    const channel = new FakeChannel(label)
+    await act(async () => {
+      pc.ondatachannel?.({ channel })
+      await vi.dynamicImportSettled()
+    })
+    return { pc, channel }
+  }
+
+  function levelSetup() {
+    vi.useFakeTimers()
+    const s = setup()
+    s.store.update({ roster: { [HOST]: performer(HOST), [NEXT]: performer(NEXT) } })
+    return s
+  }
+
+  it("이름이 'levels'인 채널만 받는다 — 받은 틀은 지연 뒤에 스토어 performerLevels에 들어간다(audioLevels는 건드리지 않는다)", async () => {
+    const { store, viewer } = levelSetup()
+    const other = await connect(viewer, HOST, 'chat')
+    expect(other.channel.onmessage).toBeNull()
+    other.pc.ondatachannel?.({ channel: new FakeChannel('LEVELS') })
+
+    const { channel } = await connect(viewer, HOST)
+    expect(channel.onmessage).not.toBeNull()
+    expect(channel.binaryType).toBe('arraybuffer')
+    act(() => {
+      channel.push(1, { [HOST]: 0.5 })
+      vi.advanceTimersByTime(DELAY + 1)
+    })
+    expect(levelsOf(store)?.[HOST]).toBeGreaterThan(0.45)
+    expect(store.getSnapshot().levels.audioLevels).toEqual({})
+  })
+
+  it('방송 담당 교체(다른 연주자의 offer): 옛 연결의 대기 틀은 그려지지 않고 0 → 새 연결의 값', async () => {
+    const { store, viewer } = levelSetup()
+    const old = await connect(viewer, HOST)
+    act(() => {
+      old.channel.push(1, { [HOST]: 0.5 })
+      vi.advanceTimersByTime(DELAY + 1)
+      old.channel.push(2, { [HOST]: 1 }) // 그릴 차례를 기다리는 중에 인계
+    })
+    const next = await connect(viewer, NEXT)
+    expect(old.pc.closed).toBe(true)
+    expect(old.pc.ondatachannel).toBeNull()
+    expect(levelsOf(store)).toEqual({})
+    act(() => {
+      vi.advanceTimersByTime(DELAY + 50)
+    })
+    expect(levelsOf(store)).toEqual({})
+    act(() => {
+      next.channel.push(0, { [NEXT]: 0.25 })
+      vi.advanceTimersByTime(DELAY + 1)
+    })
+    expect(levelsOf(store)?.[NEXT]).toBeGreaterThan(0.22)
+    expect(levelsOf(store)?.[HOST]).toBeUndefined()
+  })
+
+  it('연결이 닫히면(closeFrom) 0으로 내려가 2초 뒤 비고, 관람을 그만두면(closeAll) 바로 비운다', async () => {
+    const { store, viewer } = levelSetup()
+    const { channel } = await connect(viewer, HOST)
+    act(() => {
+      channel.push(1, { [HOST]: 0.5 })
+      vi.advanceTimersByTime(DELAY + 1)
+    })
+    await act(async () => {
+      viewer().closeFrom(HOST)
+      await vi.dynamicImportSettled()
+    })
+    expect(levelsOf(store)).toEqual({})
+    act(() => {
+      vi.advanceTimersByTime(2100)
+    })
+    expect(levelsOf(store)).toBeNull()
+
+    const again = await connect(viewer, HOST)
+    act(() => {
+      again.channel.push(1, { [HOST]: 0.5 })
+      vi.advanceTimersByTime(DELAY + 1)
+    })
+    expect(levelsOf(store)).not.toBeNull()
+    await act(async () => {
+      viewer().closeAll()
+      await vi.dynamicImportSettled()
+    })
+    expect(levelsOf(store)).toBeNull()
+  })
+
+  it('레벨 채널이 없는 방송 담당(옛 앱)이면 performerLevels는 null 그대로 — 소리 수신은 그대로', async () => {
+    const { store, viewer } = levelSetup()
+    let p!: Promise<void>
+    act(() => {
+      p = viewer().handleOffer(HOST, offer)
+    })
+    await act(async () => {
+      FakePc.all[0].remoteSdp!.resolve()
+      await p
+      await vi.dynamicImportSettled()
+    })
+    act(() => {
+      vi.advanceTimersByTime(3000)
+    })
+    expect(levelsOf(store)).toBeNull()
+    expect(viewer().hasPeer(HOST)).toBe(true)
   })
 })

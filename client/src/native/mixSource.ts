@@ -3,7 +3,7 @@
  * 믹스 구독 + 오디오 그래프. acquire()가 주는 lease로 참조를 센다(방송과 녹음이 공유).
  * 엔진이 정지하면 invalidate()로 구독을 끊고, 다음 acquire에서 새로 구독한다.
  */
-import { ENGINE_SAMPLE_RATE, engineErrorMessage, engineSubscribeMix, engineUnsubscribeMix } from './engineApi'
+import { ENGINE_SAMPLE_RATE, engineErrorMessage, engineSubscribeMix, engineUnsubscribeMix, type MixLevels } from './engineApi'
 import { buildWorkletSource, RING_CAPACITY_FRAMES, RING_DRIFT_FRAMES, RING_HIGH_WATER_FRAMES, RING_PREBUFFER_FRAMES } from './mixRing'
 
 // ============================================================================
@@ -19,7 +19,8 @@ export interface MixGraph {
 
 export interface MixSourceDeps {
   createGraph(): Promise<MixGraph>
-  subscribe(onChunk: (samples: Float32Array) => void): Promise<void>
+  /** `onLevels`: 연주자별 레벨 묶음(P2-32, 100 ms마다) — 구독과 수명이 같다 */
+  subscribe(onChunk: (samples: Float32Array) => void, onLevels?: (levels: MixLevels) => void): Promise<void>
   unsubscribe(): Promise<unknown>
 }
 
@@ -112,6 +113,11 @@ export class MixSource {
   /** invalidate마다 증가. 이전 세대의 lease/열기 결과는 버린다 */
   private epoch = 0
   private opening: Promise<MixGraph> | null = null
+  /**
+   * 연주자별 레벨 묶음을 받을 곳(P2-32 — 관람 방송이 관람자에게 보낸다). 구독은 방송과 녹음이 함께 쓰므로 누가 먼저 열었든
+   * 늘 레벨도 같이 구독하고, 받을 곳이 없으면 버린다. 스토어·React를 거치지 않는다
+   */
+  onLevels: ((levels: MixLevels) => void) | null = null
 
   constructor(private readonly deps: MixSourceDeps = defaultMixSourceDeps) {}
 
@@ -171,7 +177,7 @@ export class MixSource {
     }
     this.graph = graph
     try {
-      await this.deps.subscribe((samples) => graph.push(samples))
+      await this.deps.subscribe((samples) => graph.push(samples), (levels) => this.onLevels?.(levels))
       this.subscribed = true
     } catch (err) {
       if (this.graph === graph) this.graph = null

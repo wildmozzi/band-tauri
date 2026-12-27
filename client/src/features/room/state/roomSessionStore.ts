@@ -66,6 +66,11 @@ export interface MixerSlice {
 export interface LevelsSlice {
   audioLevels: Record<string, number>
   masterLevel: number
+  /**
+   * 관람자가 방송 담당에게서 받은 연주자별 레벨(P2-32, 0..1 — 관객 PA 뒤). null이면 레벨이 없다(막대 자리를 그리지 않는다),
+   * 객체면 막대를 그린다(없는 연주자는 0). 쓰는 곳은 state/viewerLevels뿐 — 웹 믹서가 갈아 끼우는 `audioLevels`와 따로다
+   */
+  performerLevels: Record<string, number> | null
 }
 
 export interface RecordingSlice {
@@ -195,7 +200,7 @@ export function initialRoomState(over: Partial<RoomState> = {}): RoomState {
     },
     viewer: { remoteAudioMap: {}, status: 'idle', error: null, networkStats: {} },
     mixer: { mixSettingsMap: {}, masterVolume: 1, masterMuted: false, masterPan: 0 },
-    levels: { audioLevels: {}, masterLevel: 0 },
+    levels: { audioLevels: {}, masterLevel: 0, performerLevels: null },
     recording: { isRecording: false, recordings: [], recordingDuration: 0 },
     local: {
       localError: null,

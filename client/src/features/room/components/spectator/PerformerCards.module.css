@@ -72,6 +72,13 @@
   white-space: nowrap;
 }
 
+/* 연주자별 레벨 막대(P2-32): 이름·악기 아래 가로 한 줄 */
+.who > .level {
+  --ui-meter-size: 4px;
+
+  margin-top: 5px;
+}
+
 .menu {
   display: flex;
   flex: none;
@@ -108,5 +115,11 @@
   .instrument {
     max-width: 100%;
     font-size: 12px;
+  }
+
+  .who > .level {
+    width: 44px;
+    max-width: 100%;
+    margin-top: 3px;
   }
 }

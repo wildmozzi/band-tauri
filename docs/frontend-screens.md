@@ -31,13 +31,14 @@ RoomHeader      방 이름 · "연주자 n/6, 관람 m명" · (방장) RequestsP
   - **듣는 중**: 켜면 머리줄과 `방송 전체` 채널에 `듣는 중` 꼬리표. **관객 PA 탭을 떠나면 꺼진다**(탭 전환·권한 잃음·화면 나감 — `useMixerTab`). 모니터링을 꺼 둔 사람이 켜면 먼저 하울링 안내 대화상자(확인/취소, `다시 보지 않기`는 이 기기 `band_pa_listen_notice_v1`).
   - **끊긴 동안**(`signalStatus`가 `connected`가 아님): 페이더·좌우·음소거·기본값으로를 끄고 "연결이 끊겨 조절할 수 없습니다." — `관객 소리 듣기`는 그대로 쓴다.
   - 미리보기 `/dev/room?view=performer|viewer&pa=tab|listening|empty|undelivered|closed`(`pa`가 없으면 권한 없는 사람의 화면), 기준 이미지·동작 `e2e/audience-pa`.
+  - 연주자별 레벨(P2-32): 미리보기에 `&levels=still|move|zero`를 붙이면 연주하지 않는 화면(`view=web|web-host|viewer`)에 관람 연결의 연주자별 레벨이 온 것처럼 그린다(`still` 고정 값 — 기준 이미지용, `move` 100 ms마다 움직임 — 눈으로 볼 때, `zero` 인계 중). 연주하지 않는 권한자의 관객 PA 채널 막대는 이 값으로 그린다(`PaMixer`의 `meters: 'viewer'`) — 연주 중 권한자는 지금처럼 엔진 통계(`'engine'`), 레벨이 오지 않으면 막대 없음(`null`).
 - **업데이트 알림**(화면 아래 가운데, `settings/UpdateNotice`)이 떠 있으면 그 높이(`--ui-bottom-notice`)만큼 화면 아래를 비운다 — 상태 줄과 믹서가 가리지 않는다.
 
 ### 웹 관람 화면 (`features/room/components/spectator`, UI 개편 2단계 B)
 
 웹(브라우저)은 관람 전용이라 `RoomDetail`이 `isNativeApp()`이 아니면 이 화면을 그린다. 사이트 머리글·바닥글은 앱 틀이 그린다(아래 "앱 틀").
 
-- **조각**: `SpectatorRoom`(배치·머리글·대화상자 여닫기) → `BroadcastCard`(듣는 상태·레벨·음소거·음량·녹음) · `PerformerCards`(연주자 카드, 방장에게는 내리기 메뉴) · `RoomChat`. 글과 상태 판정은 `spectatorModel`(순수 함수).
+- **조각**: `SpectatorRoom`(배치·머리글·대화상자 여닫기) → `BroadcastCard`(듣는 상태·레벨·음소거·음량·녹음) · `PerformerCards`(연주자 카드, 방장에게는 내리기 메뉴. 관람 연결로 연주자별 레벨이 오면 이름 아래에 가로 막대 `PerformerLevelMeter` — 장식(`aria-hidden`), 레벨이 오지 않으면 자리 없음, 방송 담당이 바뀌는 2초 동안은 0으로 자리만. P2-32) · `RoomChat`. 글과 상태 판정은 `spectatorModel`(순수 함수).
 - **배치**(`SpectatorRoom.module.css`): 폭 769px 이상은 사이트 머리글 아래 남은 높이(`100dvh - var(--ui-nav-height)`, 머리글이 실제 높이로 채운다)에 맞춘 두 칸 — 왼쪽 내용(길면 그 칸만 스크롤), 오른쪽 채팅 360px(1024px 이하 300px). 폭 768px 이하와 높이 540px 이하(가로로 든 휴대폰)는 세로로 쌓고 페이지가 스크롤된다: 채팅 칸은 남은 높이를 쓰되 300px~화면 높이의 70% 안에 묶여 글이 많아도 칸 안에서 스크롤된다(새 글과 입력창이 한 화면). 연주자 한 줄은 폭 768px 이하에서만.
 - **소리 조절은 전체 음량·음소거 하나**(`useRoomMixer`의 master — 미니 플레이어와 같은 값). 방송은 방송 담당 연주자의 믹스 하나라 연주자별 조절이 없다.
 - **듣는 상태**는 `data-testid="broadcast-status"`의 `data-status`(idle·connecting·live·error)로도 드러난다(e2e가 본다).

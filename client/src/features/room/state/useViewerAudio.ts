@@ -5,11 +5,13 @@
  * - offer는 서버가 붙인 `from`이 현재 연주자일 때만 받는다(아무나 관람자에게 소리를 밀어 넣지 못하게).
  * - 방송 담당은 한 명이므로 다른 연주자의 offer가 오면(인계) 이전 연결을 닫는다.
  * - 수신 스트림·상태·회선 통계는 스토어의 viewer 슬라이스에 쓴다(화면은 선택자로 읽는다).
+ * - 연주자별 레벨(P2-32): 방송 담당이 같은 연결에 단 데이터 채널 `levels`를 받아 지연 묶음(viewerLevels)에 넘긴다 — 이 파일에는 넘기는 자리만 있다.
  */
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { ICE_SERVERS, tuneOpusSdp } from '../../../shared/lib/webrtcAudio'
 import type { RoomSessionStore } from './roomSessionStore'
 import type { SignalPayload } from './useSignaling'
+import type { ViewerLevels } from './viewerLevels'
 
 export type RtcStatus = 'idle' | 'connecting' | 'live' | 'error'
 
@@ -41,12 +43,27 @@ export function useViewerAudio(opts: {
   /** offer를 받아도 되는 발신자인지 (현재 연주자) */
   isAllowedSender: (peerId: string) => boolean
   store: RoomSessionStore
+  /** 재생에 쓰는 AudioContext의 출력 지연(초) — 연주자별 레벨을 그만큼 늦춰 그린다 */
+  outputLatency?: () => number | undefined
 }) {
   const optsRef = useRef(opts)
   optsRef.current = opts
   const pcsRef = useRef<Map<string, Incoming>>(new Map())
 
   const { store } = opts
+  // 연주자별 레벨 수신(P2-32)은 지연 묶음에 있다. 한 번 받아 만든 뒤 일을 차례대로 넘긴다. 묶음을 받지 못했으면(회선이 잠깐 끊김)
+  // 3초 뒤 한 번 더 받아 그 일을 다시 한다 — 같은 연결에서는 채널이 다시 오지 않으므로. 그래도 못 받으면 막대 없이 본다(다음 offer에서 다시)
+  const levelsRef = useRef<Promise<ViewerLevels | null> | null>(null)
+  const withLevels = useCallback((run: (levels: ViewerLevels) => void) => {
+    const attempt = (retry: boolean) => {
+      levelsRef.current ??= import('./viewerLevels').then(
+        (m) => new m.ViewerLevels(store, () => optsRef.current.outputLatency?.()),
+        () => (levelsRef.current = null),
+      )
+      void levelsRef.current.then((levels) => (levels ? run(levels) : retry && setTimeout(attempt, 3000, false)))
+    }
+    attempt(true)
+  }, [store])
   const { setRemoteAudioMap, setStatus, setError, setNetworkStats } = useMemo(() => ({
     setRemoteAudioMap: store.fieldSetter('viewer', 'remoteAudioMap'),
     setStatus: store.fieldSetter('viewer', 'status'),
@@ -68,7 +85,10 @@ export function useViewerAudio(opts: {
       incoming.pc.ontrack = null
       incoming.pc.onicecandidate = null
       incoming.pc.onconnectionstatechange = null
+      incoming.pc.ondatachannel = null
       incoming.pc.close()
+      // 방송 담당 교체: 옛 연결에서 받아 그릴 차례를 기다리던 레벨을 버린다
+      if (levelsRef.current) withLevels((levels) => levels.detach(incoming.pc))
     }
     setRemoteAudioMap((prev) => {
       if (!(peerId in prev)) return prev
@@ -83,7 +103,7 @@ export function useViewerAudio(opts: {
       return next
     })
     refreshStatus()
-  }, [refreshStatus, setRemoteAudioMap, setNetworkStats])
+  }, [refreshStatus, setRemoteAudioMap, setNetworkStats, withLevels])
 
   const closeAll = useCallback(() => {
     for (const id of [...pcsRef.current.keys()]) closeFrom(id)
@@ -92,7 +112,8 @@ export function useViewerAudio(opts: {
     setStatus('idle')
     // 닫은 연결의 실패 안내를 남기지 않는다(퇴장 뒤 다른 방·연주 시작 뒤에 옛 안내가 보이지 않게)
     setError(null)
-  }, [closeFrom, setRemoteAudioMap, setNetworkStats, setStatus, setError])
+    if (levelsRef.current) withLevels((levels) => levels.clear())
+  }, [closeFrom, setRemoteAudioMap, setNetworkStats, setStatus, setError, withLevels])
 
   const hasPeer = useCallback((peerId: string) => pcsRef.current.has(peerId), [])
 
@@ -125,6 +146,12 @@ export function useViewerAudio(opts: {
     pc.onicecandidate = (event) => {
       if (event.candidate) optsRef.current.send({ type: 'ice-candidate', to: from, candidate: event.candidate.toJSON() })
     }
+    // 레벨 채널(이름은 native/levelFrame의 LEVELS_CHANNEL — 첫 화면 묶음이라 글자로 둔다). 다른 이름의 채널은 받지 않는다
+    pc.ondatachannel = (event) => {
+      // 묶음을 늦게 받았을 때(다시 시도) 그 사이 닫힌 연결에는 붙이지 않는다
+      if (event.channel.label === 'levels') withLevels((levels) => pcsRef.current.get(from)?.pc === pc && levels.attach(pc, event.channel))
+    }
+    withLevels(() => {}) // 채널이 열리기 전에 묶음을 받아 둔다
     pc.onconnectionstatechange = () => {
       if (pcsRef.current.get(from)?.pc !== pc) return
       if (pc.connectionState === 'failed') {
@@ -160,7 +187,7 @@ export function useViewerAudio(opts: {
       closeFrom(from)
       setStatus('error')
     }
-  }, [closeFrom, refreshStatus, setStatus, setError, setRemoteAudioMap])
+  }, [closeFrom, refreshStatus, setStatus, setError, setRemoteAudioMap, withLevels])
 
   const handleCandidate = useCallback(async (from: string, candidate: RTCIceCandidateInit) => {
     const incoming = pcsRef.current.get(from)
@@ -245,8 +272,9 @@ export function useViewerAudio(opts: {
     return () => {
       pcs.forEach(({ pc }) => pc.close())
       pcs.clear()
+      if (levelsRef.current) withLevels((levels) => levels.clear())
     }
-  }, [])
+  }, [withLevels])
 
   return { handleOffer, handleCandidate, closeFrom, closeAll, closeExcept, hasAny, hasPeer }
 }

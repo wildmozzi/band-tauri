@@ -43,6 +43,9 @@ import { expect, test } from './test'
  * → 182.86 kB(develop, #373 뒤) → 183.11 kB(P2-32 C1: 연주자 프로필 사진 — 리듀서의 `participant-updated` 분기·주소 거르기·사진 필드,
  *   RoomProvider가 내 사진을 로그인 정보에서 읽는 자리, Avatar의 `<img>` 속성)
  * → 183.19 kB(#375 리뷰: 사진을 받는 동안 첫 글자 깔기, 나에게 온 `participant-updated` 반영). 남은 여유 1.8 kB
+ * → 183.62 kB(P2-32 C2: 연주자별 레벨 — 첫 묶음에는 `levels` 채널을 받아 넘기는 자리(useViewerAudio)·읽는 훅 둘(roomHooks)·
+ *   카드의 막대 자리만. 틀·순서·지연·그리기(levelFrame·viewerLevels·PerformerLevelMeter)는 레벨이 올 때 받는 조각이다). 남은 여유 1.4 kB
+ * → 183.64 kB(#376 리뷰: 레벨 조각을 못 받으면 3초 뒤 한 번 더, 닫힌 연결에는 붙이지 않기, Meter의 0은 -101%)
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 

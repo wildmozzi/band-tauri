@@ -217,6 +217,26 @@ describe('채널과 조작', () => {
     expect(slider('도윤 관객 음량').disabled).toBe(false)
   })
 
+  it('연주하지 않는 권한자: 관람 연결로 연주자별 레벨이 오면(P2-32) 채널 막대를 그 값으로 그린다 — 없어지면 다시 뺀다', () => {
+    store.update({ perform: initialRoomState().perform })
+    renderMixer('pa')
+    expect(screen.queryByRole('meter', { name: /관객 레벨$/ })).toBeNull()
+    // 방송 담당 엔진이 PA 게인까지 곱해 보낸 값(0..1) — 여기서 다시 곱하지 않는다(도윤의 PA 게인 0.5)
+    act(() => store.patch('levels', { performerLevels: { doyun: 0.4 } }))
+    expect(screen.getByRole('meter', { name: '도윤 관객 레벨' }).getAttribute('aria-valuenow')).toBe('40')
+    // 틀에 없는 연주자(음소거 등)는 0
+    expect(screen.getByRole('meter', { name: '서연 관객 레벨' }).getAttribute('aria-valuenow')).toBe('0')
+    expect(screen.getByRole('meter', { name: '방송 레벨' })).toBeTruthy()
+    act(() => store.patch('levels', { performerLevels: null }))
+    expect(screen.queryByRole('meter', { name: /관객 레벨$/ })).toBeNull()
+  })
+
+  it('연주 중인 권한자의 채널 막대는 관람 레벨이 아니라 내 엔진 값이다', () => {
+    act(() => store.patch('levels', { performerLevels: { doyun: 0.9 } }))
+    renderMixer('pa')
+    expect(screen.getByRole('meter', { name: '도윤 관객 레벨' }).getAttribute('aria-valuenow')).toBe('0')
+  })
+
   it('기본값으로: 한 번 확인한 뒤에만 reset을 부른다', () => {
     renderMixer('pa')
     fireEvent.click(screen.getByRole('button', { name: '기본값으로' }))

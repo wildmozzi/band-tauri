@@ -319,7 +319,8 @@ describe('Meter', () => {
   it('0~1 밖과 NaN을 자른다', () => {
     const ref = createRef<MeterHandle>()
     const { container } = render(<Meter ref={ref} />)
-    for (const [v, expected] of [[2, '0.00'], [-1, '100.00'], [NaN, '100.00']] as const) {
+    // 0은 조금 더 민다(-101% — 소수 px 자리에서 끝에 1px이 남지 않게)
+    for (const [v, expected] of [[2, '0.00'], [-1, '101'], [NaN, '101']] as const) {
       ref.current!.set(v)
       expect(fills(container)).toEqual([`translateX(-${expected}%)`])
     }

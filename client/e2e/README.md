@@ -13,7 +13,7 @@ npm run e2e:typecheck
 ```
 
 ## WebKit (사파리 엔진, P3-24)
-- `npx playwright test --project=webkit` — 관람 경로 스펙만(web-viewer·mobile-layout·rooms·room-entry·reconnect·web-followup·community·home-auth·web-polish·ui-modal). `webkit-iphone`(iPhone 13 흉내: isMobile·hasTouch)은 mobile-layout만.
+- `npx playwright test --project=webkit` — 관람 경로 스펙만(web-viewer·performer-levels·mobile-layout·rooms·room-entry·reconnect·web-followup·community·home-auth·web-polish·ui-modal). `webkit-iphone`(iPhone 13 흉내: isMobile·hasTouch)은 mobile-layout만.
 - **Windows용 Playwright WebKit에는 WebRTC·AudioContext가 없다**. 그래서 로컬(Windows)에서는 web-viewer의 협상 테스트가 이유와 함께 건너뛰어지고, CI(Linux) WebKit에서 실제로 돈다. Windows 밖에서 RTCPeerConnection이 없으면 건너뛰지 않고 실패한다.
 - 나머지 스펙을 WebKit에서 돌리지 않는 이유: 시각 회귀 기준 이미지는 chromium 것뿐, 데스크톱 앱 mock(Tauri)·결제는 관람과 무관. 노래방(데모)은 `karaoke-audio.e2e.ts`만 WebKit(`webkit`·`webkit-iphone`)에서 돈다: 화면을 여는 것만으로는 AudioContext·Worker를 만들지 않는지(소리 엔진 Tone.js는 스템·MIDI를 올릴 때 받는다), Web Audio가 없는 브라우저에서도 화면이 뜨고 이유를 알리는지, Web Audio가 있으면 기록에서 불러와 재생되는지(이 재생 시험만 chromium에서만 돈다: Windows WebKit에는 Web Audio가 없고, Linux(CI) WebKit은 Tone.js를 받아 AudioContext를 여는 순간 페이지가 가끔 멈춘다 — CI 실행 51652680150, 예전에 노래방 조각을 받은 직후 페이지가 닫히던 것과 같은 모양. 예전의 `param must be an AudioParam` 빈 화면은 Tone.js가 Web Audio 없는 빌드에서 가짜 컨텍스트로 떨어진 것, P2-41 ①②). 실제 Safari·iPhone의 소리는 [사람] 확인. ui-modal은 포커스 복귀를 보려고 키보드로 연다(Safari는 클릭으로 버튼에 포커스를 주지 않음).
 - 실제 iOS Safari의 자동재생·오디오 잠금 해제·실 네트워크는 대신하지 못한다 — docs/HUMAN-CHECKS.md E [사람].
@@ -26,6 +26,9 @@ npm run e2e:typecheck
 휴대폰은 방송 카드 → 연주자 한 줄 → 채팅). 미리보기 `/dev/room?view=web|web-host&theme=dark|light`를 찍는다. 실제 방 동작은 `web-viewer`·`room-entry`·`host-demote`·`mobile-layout`·`mini-player`가 본다.
 연주자 프로필 사진(P2-32): 미리보기에 `&photo=some`을 붙이면 사진 있는 연주자·없는 연주자·못 불러오는 주소(이름 첫 글자로 돌아간다)가 섞여 나온다 — 웹 관람(`web-room-photo-*`), 앱 믹서(`desktop-room-photo-*`), 관객 PA 탭(`audience-pa-photo-light`)의 기준 이미지.
 실제 방에서 사진이 붙고(`room-state`) 바뀌고(`participant-updated`) 사라지는 흐름과 사진 요청에 `Referer`가 없는 것은 `web-viewer`가 본다.
+연주자별 레벨 막대(P2-32): 미리보기에 `&levels=still`(고정 값)·`zero`(인계 중 — 0으로 자리만)를 붙여 찍는다 — 웹 관람(`web-room-levels-*`), 연주하지 않는 권한자의 관객 PA 탭(`audience-pa-viewer-levels-*`). `&levels=move`는 눈으로 볼 때 쓴다(100 ms마다 바뀐다 — 기준 이미지에 쓰지 않는다).
+
+`performer-levels.e2e.ts`: 연주자별 레벨의 실제 흐름. ① 웹 관람 — 연주자 흉내 PC(`mocks/viewerRtc`의 `performerOffer`가 offer 전에 데이터 채널 `levels`를 만든다, `startLevels`·`stopLevels`·`levelFrame`)가 틀을 보내면 카드 막대가 생겨 움직이고, 500 ms 넘게 끊기면 사라지고, 다시 오면(seq 0부터) 다시 그린다. 틀에 실린 모르는 사람은 아무것도 만들지 못한다. ② 방송 담당 앱(가짜 Tauri, chromium만) — 실제 `MixBroadcaster`가 만든 채널(`ordered: false, maxRetransmits: 0`)로 관람자 흉내 PC가 틀을 받는다. 엔진의 레벨 묶음은 `mocks/tauri`의 `emitTauriChannel(page, 'engine_subscribe_mix', 'onLevels', …)`로 흉내 낸다. ③ 전송량 실측(관람자 1·5명, 연주자 6명, 초당 10번, `getStats`) — 숫자는 annotation `levels-bitrate`에 남는다(`--reporter=json`으로 본다). 회선이 루프백이라 실제 회선의 값이 아니다.
 
 ## 합주실 대화상자·미니 플레이어 (UI 개편 2단계 C)
 `room-dialogs.e2e.ts`: 방 정보·방 설정·녹음 목록·악기 선택·악기 변경 요청 대화상자와 미니 플레이어, 비밀번호 입장 카드의 기준 이미지(PC 다크, 휴대폰 라이트 등 14장),

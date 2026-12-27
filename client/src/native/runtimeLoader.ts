@@ -134,8 +134,8 @@ export class DeferredPerformSession implements PerformSessionApi {
 }
 
 type MixBridge = { mixSource: MixSourceApi; broadcaster: MixBroadcasterApi }
-/** 실제 방송 시작·정지에 걸 일(관객 PA 구독·해제) */
-type BroadcastHooks = { onStart?: () => Promise<unknown> | void; onStop?: () => void }
+/** 실제 방송 시작·정지에 걸 일(관객 PA 구독·해제)과 지금 내 clientId(연주자별 레벨 틀에서 내 입력의 표식, P2-32) */
+type BroadcastHooks = { onStart?: () => Promise<unknown> | void; onStop?: () => void; selfId?: () => string | null }
 
 /** 관람 방송(연주 중인 방송 담당 → 관람자). 엔진 런타임이 없으면 열리지 않는 빈 방송 */
 export function createMixBridge(send: (payload: SignalOut) => void, onViewerCountChange: (connected: number) => void, hooks?: BroadcastHooks): MixBridge {

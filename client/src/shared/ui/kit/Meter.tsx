@@ -68,7 +68,8 @@ function paint(root: HTMLElement | null, left: number, right: number = left) {
   for (let i = 0; i < root.children.length; i++) {
     const level = levels[i]
     peak = Math.max(peak, level)
-    const off = ((1 - level) * 100).toFixed(2)
+    // 0이면 조금 더 민다: 막대 위치가 소수 px일 때 -100%가 반올림되어 끝에 1px이 남는다
+    const off = level > 0 ? ((1 - level) * 100).toFixed(2) : '101'
     const fill = root.children[i].firstElementChild as HTMLElement
     fill.style.transform = vertical ? `translateY(${off}%)` : `translateX(-${off}%)`
     // 넘침 여부가 바뀔 때만 속성을 건드린다(매 프레임 스타일 재계산을 피한다)

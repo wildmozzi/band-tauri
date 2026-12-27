@@ -19,7 +19,7 @@ describe('levelsPatch', () => {
 
     tick({ a: 12, b: 0 }, 12)
     expect(listener).toHaveBeenCalledTimes(2)
-    expect(store.getSnapshot().levels).toEqual({ audioLevels: { a: 12, b: 0 }, masterLevel: 12 })
+    expect(store.getSnapshot().levels).toEqual({ audioLevels: { a: 12, b: 0 }, masterLevel: 12, performerLevels: null })
   })
 })
 

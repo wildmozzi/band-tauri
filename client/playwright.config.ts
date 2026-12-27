@@ -55,6 +55,7 @@ export default defineConfig({
       use: { ...devices['Desktop Safari'] },
       testMatch: [
         '**/web-viewer.e2e.ts',
+        '**/performer-levels.e2e.ts',
         '**/mobile-layout.e2e.ts',
         '**/web-followup.e2e.ts',
         '**/rooms.e2e.ts',

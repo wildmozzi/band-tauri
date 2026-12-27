@@ -3,6 +3,7 @@
  * web-viewer(관람 화면)와 mini-player(화면 이동 중 수신 유지)가 함께 쓴다.
  */
 import { expect, test, type Page } from '@playwright/test'
+import { buildLevelFrame, LEVELS_CHANNEL, peerTag } from '../../src/native/levelFrame'
 import { REMOTE_PERFORMER, ROCK_ROOM } from '../fixtures'
 import type { MockBackend } from '.'
 
@@ -10,10 +11,13 @@ declare global {
   interface Window {
     __e2ePerf?: RTCPeerConnection
     __e2ePerfCands?: RTCIceCandidateInit[]
+    /** 연주자 흉내 PC가 offer 전에 만든 연주자별 레벨 데이터 채널(P2-32) — 실제 방송 담당 앱(MixBroadcaster)과 같은 설정 */
+    __e2ePerfLevels?: RTCDataChannel
+    __e2ePerfLevelsTimer?: ReturnType<typeof setInterval>
   }
 }
 
-/** 페이지 안에 연주자 흉내 PC를 만들고 오디오 트랙 하나짜리 offer를 돌려준다 */
+/** 페이지 안에 연주자 흉내 PC를 만들고 오디오 트랙 하나 + 레벨 데이터 채널짜리 offer를 돌려준다 */
 export async function performerOffer(page: Page): Promise<{ type: 'offer'; sdp: string }> {
   // Playwright의 Windows용 WebKit 빌드에는 WebRTC가 없다(RTCPeerConnection 미정의). 브라우저 호환 문제가 아니라 테스트 환경 한계라
   // 협상이 필요한 테스트만 건너뛴다 — Linux(CI)의 WebKit·실제 Safari에는 있다 (P3-24)
@@ -23,7 +27,8 @@ export async function performerOffer(page: Page): Promise<{ type: 'offer'; sdp: 
     test.skip(process.platform === 'win32', '이 WebKit 빌드(Windows)에는 WebRTC가 없음 — CI(Linux) WebKit에서 검사')
     throw new Error('이 브라우저에 RTCPeerConnection이 없다 — 관람 협상 e2e를 돌릴 수 없음(Windows 밖에서는 건너뛰지 않는다)')
   }
-  return page.evaluate(async () => {
+  return page.evaluate(async (levelsLabel) => {
+    clearInterval(window.__e2ePerfLevelsTimer)
     window.__e2ePerf?.close()
     const pc = new RTCPeerConnection()
     const ctx = new AudioContext()
@@ -35,10 +40,41 @@ export async function performerOffer(page: Page): Promise<{ type: 'offer'; sdp: 
     window.__e2ePerfCands = []
     pc.onicecandidate = (e) => { if (e.candidate) window.__e2ePerfCands!.push(e.candidate.toJSON()) }
     window.__e2ePerf = pc
+    // 방송 담당 앱처럼 offer 전에 레벨 채널을 만든다(SDP에 m=application 구역이 실린다)
+    window.__e2ePerfLevels = pc.createDataChannel(levelsLabel, { ordered: false, maxRetransmits: 0 })
     const offer = await pc.createOffer()
     await pc.setLocalDescription(offer)
     return { type: 'offer' as const, sdp: offer.sdp ?? '' }
-  })
+  }, LEVELS_CHANNEL)
+}
+
+/** 연주자별 레벨 틀 하나(바이트 배열). `levels`: 연주자 ID → 0..1 선형 레벨. 힌트는 실제 앱과 같은 45 ms */
+export function levelFrame(seq: number, levels: Record<string, number>): number[] {
+  return [...buildLevelFrame(seq, 45, Object.entries(levels).map(([id, level]) => ({ tag: peerTag(id), level })))]
+}
+
+/**
+ * 연주자 흉내 PC가 레벨 틀을 100 ms마다 보낸다: `frames`를 차례로 돌려 쓰고 seq(바이트 2·3)는 보낼 때마다 1씩 올린다.
+ * 채널이 아직 열리지 않았으면 열린 뒤부터 나간다
+ */
+export function startLevels(page: Page, frames: number[][], fromSeq = 0): Promise<void> {
+  return page.evaluate(([list, start]) => {
+    clearInterval(window.__e2ePerfLevelsTimer)
+    let seq = start as number
+    window.__e2ePerfLevelsTimer = setInterval(() => {
+      const channel = window.__e2ePerfLevels
+      if (channel?.readyState !== 'open') return
+      const bytes = new Uint8Array((list as number[][])[seq % (list as number[][]).length])
+      bytes[2] = (seq >> 8) & 0xff
+      bytes[3] = seq & 0xff
+      seq++
+      channel.send(bytes)
+    }, 100)
+  }, [frames, fromSeq] as const)
+}
+
+export function stopLevels(page: Page): Promise<void> {
+  return page.evaluate(() => clearInterval(window.__e2ePerfLevelsTimer))
 }
 
 /**

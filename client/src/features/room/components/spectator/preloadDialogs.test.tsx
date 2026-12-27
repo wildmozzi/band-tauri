@@ -24,6 +24,8 @@ vi.mock('./lazyImports', () => ({
     if (h.fail) throw chunkError()
     return { RequestsPopover: () => <button type="button">참여 요청 1</button> }
   },
+  // 레벨 막대 조각(P2-32)은 레벨이 올 때만 받는다 — 이 시험들에서는 오지 않는다
+  importPerformerLevelMeter: async () => ({ PerformerLevelMeter: () => null }),
   importPerformerMenu: async () => {
     h.loads.menu++
     if (h.fail) throw chunkError()

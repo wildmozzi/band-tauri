@@ -44,6 +44,13 @@ test.describe('모양 (미리보기)', () => {
     { name: 'web-room-photo-dark', query: 'view=web&theme=dark&photo=some', ...PC },
     { name: 'web-room-photo-light', query: 'view=web&theme=light&photo=some', ...PC },
     { name: 'web-room-photo-phone-light', query: 'view=web&theme=light&photo=some', ...PHONE },
+    // 연주자별 레벨 막대(P2-32): 사진 없음·있음 × 다크·라이트, 휴대폰. 민재는 관객 PA에서 음소거(막대 0). 막대가 없는 모습은 위의 기준 이미지들이다
+    { name: 'web-room-levels-dark', query: 'view=web&theme=dark&levels=still', ...PC },
+    { name: 'web-room-levels-photo-light', query: 'view=web&theme=light&photo=some&levels=still', ...PC },
+    { name: 'web-room-levels-phone-dark', query: 'view=web&theme=dark&levels=still', ...PHONE },
+    { name: 'web-room-levels-photo-phone-light', query: 'view=web&theme=light&photo=some&levels=still', ...PHONE },
+    // 방송 담당이 바뀌는 사이: 막대가 0으로 내려가 자리만 남는다(카드가 들썩이지 않는다)
+    { name: 'web-room-levels-zero-dark', query: 'view=web&theme=dark&levels=zero', ...PC },
   ]
   for (const shot of SHOTS) {
     test(`${shot.name} (${shot.width}×${shot.height})`, async ({ page }) => {
@@ -53,6 +60,8 @@ test.describe('모양 (미리보기)', () => {
       // 사진 둘이 그려지고, 못 불러오는 주소는 첫 글자로 돌아간 뒤에 찍는다
       if (shot.query.includes('photo=')) await expect.poll(() => performers(page).locator('img').evaluateAll((imgs) => imgs.filter((i) => (i as HTMLImageElement).naturalWidth > 0).length)).toBe(2)
       if (shot.query.includes('photo=')) await expect(performers(page).locator('img')).toHaveCount(2)
+      // 막대는 레벨이 올 때 받는 조각이다 — 카드 다섯에 다 그려진 뒤에 찍는다
+      if (shot.query.includes('levels=')) await expect(performers(page).locator('[data-orientation="horizontal"]')).toHaveCount(5)
       await expect(page).toHaveScreenshot(`${shot.name}.png`, SHOT)
     })
   }
