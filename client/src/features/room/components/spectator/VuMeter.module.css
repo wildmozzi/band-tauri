@@ -1,0 +1,81 @@
+/* VU 눈금판(208×124). 표시창(유리)은 방송 카드가 그린다 — 이 조각을 받기 전에도 자리가 그대로다 */
+.dial {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 208px;
+  height: 124px;
+}
+
+.scale {
+  display: block;
+}
+
+.arc,
+.arcHot,
+.tick,
+.tickHot {
+  fill: none;
+  stroke: var(--ui-lit);
+  stroke-width: 1.5;
+}
+
+.arcHot {
+  stroke: var(--ui-hot);
+  stroke-width: 4;
+}
+
+.tickHot {
+  stroke: var(--ui-hot);
+}
+
+.num,
+.numHot,
+.unit {
+  fill: var(--ui-lit-dim);
+  font-family: var(--ui-font-num);
+  font-size: 10px;
+  font-weight: var(--ui-weight-bold);
+}
+
+.numHot {
+  fill: var(--ui-vu-hot-text);
+}
+
+.unit {
+  font-size: 11px;
+}
+
+/* 바늘: 축은 판 아래 밖(104, 138). 도는 것은 이 요소 하나의 transform뿐이다(겹 합치기만) */
+.needle {
+  position: absolute;
+  top: 30px;
+  left: 103px;
+  width: 2px;
+  height: 108px;
+  border-radius: 1px;
+  background: var(--ui-vu-needle);
+  transform: rotate(-50deg); /* 쉬는 자리. 값이 오면 VuMeter가 인라인으로 쓰고 움직임도 거기서 건다(CSS transition은 쓰지 않는다 — kit glide) */
+  transform-origin: 50% 100%;
+  will-change: transform;
+}
+
+/* 축 덮개 */
+.hub {
+  position: absolute;
+  bottom: -1px;
+  left: 74px;
+  box-sizing: border-box;
+  width: 60px;
+  height: 30px;
+  border: 1px solid var(--ui-cap-edge);
+  border-bottom: 0;
+  border-radius: 30px 30px 0 0;
+  background: var(--ui-vu-hub);
+}
+
+@media (forced-colors: active) {
+  .needle {
+    background: CanvasText;
+  }
+}

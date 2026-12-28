@@ -134,6 +134,16 @@ async function measure(browser, { query, throttle, viewport }) {
   const cdp = await context.newCDPSession(page)
   if (throttle > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle })
   await page.waitForTimeout(2000) // 글꼴·지연 조각이 다 온 뒤부터
+  // 합성 레이어 수(리뷰 #377 M3): 레이어 트리를 한 번 받아 세고 바로 끈다(켜 둔 채로는 바뀔 때마다 알림이 와 측정을 흐린다)
+  const layers = await new Promise((done) => {
+    const timer = setTimeout(() => done(null), 3000)
+    cdp.once('LayerTree.layerTreeDidChange', (e) => {
+      clearTimeout(timer)
+      done(e.layers ? e.layers.length : null)
+    })
+    cdp.send('LayerTree.enable').catch(() => done(null))
+  })
+  await cdp.send('LayerTree.disable').catch(() => undefined)
   await page.evaluate(() => {
     window.__long = 0
     new PerformanceObserver((list) => (window.__long += list.getEntries().length)).observe({ entryTypes: ['longtask'] })
@@ -159,6 +169,7 @@ async function measure(browser, { query, throttle, viewport }) {
     mainFramesPerS: perSec(s.mainFrames),
     longTasksTrace: s.longTasks,
     longTasksObserver: long,
+    layers,
   }
 }
 

@@ -1,13 +1,29 @@
+/* 안내 줄(UI A+): 올라온 면 한 줄. 왼쪽 가장자리의 띠가 종류를 알린다(색만이 아니라 아이콘 모양도 같이 바뀐다) */
 .notice {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   padding: 7px 12px;
-  border-bottom: 1px solid var(--ui-line);
+  border-bottom: 1px solid var(--ui-key-border);
   background: var(--ui-raised);
+  box-shadow:
+    inset 3px 0 0 var(--ui-edge-strong),
+    inset 0 1px 0 var(--ui-edge-hi);
   color: var(--ui-text);
   font-size: var(--ui-fs-md);
   line-height: 1.4;
+}
+
+.warn {
+  box-shadow:
+    inset 3px 0 0 var(--ui-warn),
+    inset 0 1px 0 var(--ui-edge-hi);
+}
+
+.bad {
+  box-shadow:
+    inset 3px 0 0 var(--ui-bad),
+    inset 0 1px 0 var(--ui-edge-hi);
 }
 
 .icon {

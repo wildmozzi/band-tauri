@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { IconButton, UiButton } from '../../../../shared/ui/kit'
+import { cx } from '../../../../shared/ui/cx'
 import { MAX_PERFORMERS } from '../../../../native/engineEnv'
 import styles from './RoomHeader.module.css'
 
@@ -36,6 +37,11 @@ export function RoomHeader({
       <IconButton size="sm" icon="back" aria-label="합주실 목록으로" onClick={onBack} />
       <h1 className={styles.title}>{title}</h1>
       <span className={styles.count}>
+        <span className={styles.seats} aria-hidden="true">
+          {Array.from({ length: MAX_PERFORMERS }, (_, i) => (
+            <span key={i} className={cx(styles.seat, i < performerCount && styles.seatOn)} />
+          ))}
+        </span>
         연주자 {performerCount}/{MAX_PERFORMERS}, 관람 {viewerCount}명
       </span>
       <div className={styles.actions}>

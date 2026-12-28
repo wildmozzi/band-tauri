@@ -136,7 +136,8 @@ test.describe('배치 (미리보기)', () => {
       expect(await overflowX(page), `가로 넘침 ${width}`).toBeLessThanOrEqual(0)
       await expectTouchTargets(pressables(page), '누르는 것')
       await expectTouchTargets(board(page).getByRole('listitem'), '글의 줄')
-      const tops = await page.getByRole('group', { name: '악기' }).getByRole('button').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)))
+      // 배치의 자리(offsetTop)로 본다 — 고른 단추는 눌린 모양으로 1px 내려가 그려진다(transform)
+      const tops = await page.getByRole('group', { name: '악기' }).getByRole('button').evaluateAll((els) => els.map((el) => (el as HTMLElement).offsetTop))
       expect(new Set(tops).size, '악기 버튼 줄 수').toBe(1)
     }
     await board(page).getByRole('button', { name: '#장비' }).click()

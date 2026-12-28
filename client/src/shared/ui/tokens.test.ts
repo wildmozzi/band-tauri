@@ -45,6 +45,17 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05)
 }
 
+/** 반투명 덧칠(rgba)을 불투명한 면 위에 겹친 색 */
+function over(overlay: string, surface: string): string {
+  const m = overlay.match(/^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/)
+  if (!m) throw new Error(`rgba()가 아님: ${overlay}`)
+  const alpha = Number(m[4])
+  const mixed = [1, 2, 3].map((i) => Math.round(Number(m[i]) * alpha + parseInt(surface.slice(i * 2 - 1, i * 2 + 1), 16) * (1 - alpha)))
+  return '#' + mixed.map((v) => v.toString(16).padStart(2, '0')).join('')
+}
+/** 그라디언트 값 안의 색(#rrggbb)들 */
+const gradientStops = (value: string): string[] => value.match(/#[0-9a-f]{6}\b/gi) ?? []
+
 /** 글자로 쓰는 조합 — 본문·보조·상태 글자는 세 면 모두 */
 const TEXT_PAIRS: [ink: string, surface: string][] = [
   ...['text', 'text-sub', 'text-faint', 'ok-text', 'warn', 'bad'].flatMap((ink) => ['bg', 'panel', 'raised'].map((s): [string, string] => [ink, s])),
@@ -92,6 +103,40 @@ describe.each(['dark', 'light'] as const)('--ui 토큰 (%s)', (name) => {
 
   it('포커스·강조색은 세 면과 3:1 이상(글자 아닌 표시)', () => {
     for (const surface of ['bg', 'panel', 'raised']) expect(contrast(theme.accent, theme[surface])).toBeGreaterThanOrEqual(3)
+  })
+
+  /**
+   * 올리거나 누른 면(면 + --ui-hover·--ui-active 덧칠)과 고른 면(sel-bg) 위에 쓰는 글자색(리뷰 #377 L1).
+   * 흐린 글자·경고·실패색은 이 면들 위에서 4.5:1에 못 미치는 조합이 있어(라이트 faint/bg+hover 4.33, bad/bg+active 3.82 등) 쓰지 않는다 —
+   * 올린 줄 안의 흐린 글자는 보조 글자색으로 바꾼다(RoomRow·PostRow). 실제 화면은 e2e/contrast가 올려 보고 잰다
+   */
+  it('올린·누른·고른 면 위의 글자(본문·보조·선택 글자색)는 4.5:1 이상', () => {
+    for (const surface of ['bg', 'panel', 'raised']) {
+      for (const overlay of ['hover', 'active']) {
+        const lifted = over(theme[overlay], theme[surface])
+        for (const ink of ['text', 'text-sub']) expect(contrast(theme[ink], lifted), `${ink}/${surface}+${overlay}`).toBeGreaterThanOrEqual(4.5)
+      }
+      // 신호색을 옅게 깐 면(납작한 단추의 hover, 관객 PA 줄)
+      const washed = over(theme.wash, theme[surface])
+      for (const ink of ['text', 'text-sub']) expect(contrast(theme[ink], washed), `${ink}/${surface}+wash`).toBeGreaterThanOrEqual(4.5)
+    }
+    for (const ink of ['text', 'text-sub', 'sel-ink']) expect(contrast(theme[ink], theme['sel-bg']), `${ink}/sel-bg`).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('단추 면(볼록한 키의 위·아래 색, 눌린 면) 위의 글자는 4.5:1 이상', () => {
+    const raised = gradientStops(theme.key)
+    expect(raised).toHaveLength(2)
+    // 기본 글자, 눌린 토글의 글자(눌린 면에서는 이 색만 쓴다), 보조 글자
+    for (const face of [...raised, theme['key-press']]) {
+      for (const ink of ['text', 'sel-ink', 'text-sub']) expect(contrast(theme[ink], face), `${ink}/${face}`).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('파인 홈의 가는 테(groove-edge)는 놓이는 세 면과 3:1 이상, 입력칸 바닥 위의 글자는 4.5:1 이상', () => {
+    for (const surface of ['bg', 'panel', 'raised']) expect(contrast(theme['groove-edge'], theme[surface]), `groove-edge/${surface}`).toBeGreaterThanOrEqual(3)
+    for (const ink of ['text', 'text-sub', 'text-faint', 'bad']) expect(contrast(theme[ink], theme['field-bg']), `${ink}/field-bg`).toBeGreaterThanOrEqual(4.5)
+    // 켜진 체크 칸: 신호색 네모와 그 바닥
+    expect(contrast(theme.lit, theme['well-lit'])).toBeGreaterThanOrEqual(3)
   })
 })
 

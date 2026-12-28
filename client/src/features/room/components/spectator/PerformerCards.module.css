@@ -32,9 +32,15 @@
   gap: 10px;
   min-width: 0;
   padding: 10px 12px;
-  border: 1px solid var(--ui-line);
-  border-radius: 8px;
+  border: 1px solid var(--ui-key-border);
+  border-radius: 7px;
   background: var(--ui-panel);
+  box-shadow: inset 0 1px 0 var(--ui-edge-hi);
+}
+
+/* 사진 고리(3px)가 카드 여백을 넘지 않게 그만큼 띄운다 */
+.ring {
+  margin: 3px;
 }
 
 .who {
@@ -102,6 +108,7 @@
     padding: 0;
     border: 0;
     background: transparent;
+    box-shadow: none;
     text-align: center;
   }
 

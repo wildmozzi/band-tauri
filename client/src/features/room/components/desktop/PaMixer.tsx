@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Avatar, Checkbox, Dialog, Icon, Meter, Notice, Slider, Switch, Tag, UiButton, type MeterHandle } from '../../../../shared/ui/kit'
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Avatar, Checkbox, Dialog, Icon, LevelRing, Meter, Notice, Slider, Switch, Tag, UiButton, paintLevelRing, type MeterHandle } from '../../../../shared/ui/kit'
 import { MAX_PERFORMERS } from '../../../../native/engineEnv'
 import type { EngineStats } from '../../../../native/engineApi'
 import type { PaChannel } from '../../../../native/paView'
@@ -239,9 +239,13 @@ function PaChannelStrip({
   const { peerId, info, isMe, channel } = seat
   const name = isMe ? info.nickname : performerName(info.nickname, peerId)
   const instrument = instrumentInfo(info.instrument).name
+  // 관객에게 들리는 크기로 밝아지는 사진 고리 — 채널 막대가 그릴 때 같이 쓴다
+  const ring = useRef<HTMLSpanElement>(null)
   const marks = (
     <PerformerMarks isHost={info.isHost} broadcast={receiving ? '관객 PA를 받아 방송하는 연주자' : null}>
-      <Avatar name={name} src={info.avatarUrl} size="sm" />
+      <LevelRing litRef={ring}>
+        <Avatar name={name} src={info.avatarUrl} size="sm" />
+      </LevelRing>
     </PerformerMarks>
   )
   // 서버가 아직 이 연주자의 채널을 주지 않았다(방금 들어왔다): 이름만
@@ -258,9 +262,9 @@ function PaChannelStrip({
         <PaFader
           meter={
             meters === 'engine' ? (
-              <PaLevelMeter peerId={peerId} scale={paMeterScale(channel)} label={`${name} 관객 레벨`} />
+              <PaLevelMeter peerId={peerId} scale={paMeterScale(channel)} label={`${name} 관객 레벨`} ringRef={ring} />
             ) : meters === 'viewer' ? (
-              <PerformerLevelMeter peerId={peerId} orientation="vertical" label={`${name} 관객 레벨`} />
+              <PerformerLevelMeter peerId={peerId} orientation="vertical" label={`${name} 관객 레벨`} ringRef={ring} />
             ) : null
           }
           label={`${name} 관객 음량`}
@@ -337,9 +341,16 @@ function PaPan({ name, pan, onPan, disabled }: { name: string; pan: number; onPa
 }
 
 /** 채널 레벨: 그 연주자의 소스 레벨(게인 전)에 PA 게인을 곱해 그린다(리렌더 없음) */
-function PaLevelMeter({ peerId, scale, label }: { peerId: string; scale: number; label: string }) {
+function PaLevelMeter({ peerId, scale, label, ringRef }: { peerId: string; scale: number; label: string; ringRef: RefObject<HTMLElement | null> }) {
   const meter = useRef<MeterHandle>(null)
-  const paint = useCallback((level: number) => meter.current?.set(Math.min(1, level * scale)), [scale])
+  const paint = useCallback(
+    (level: number) => {
+      const shown = Math.min(1, level * scale)
+      meter.current?.set(shown)
+      paintLevelRing(ringRef.current, shown)
+    },
+    [scale, ringRef],
+  )
   useRoomLevel(peerId, paint)
   return <Meter ref={meter} orientation="vertical" label={label} />
 }

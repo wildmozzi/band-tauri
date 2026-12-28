@@ -4,8 +4,24 @@
   flex-direction: column;
   gap: 6px;
   min-width: 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--ui-line);
+}
+
+/* 새긴 구획 이름과 줄이 위 칸(메트로놈)과 가른다 */
+.cap {
+  flex: none;
+  margin-bottom: 2px;
+}
+
+/* 낮은 창(높이 520px 이하): 구획 이름을 빼고 줄만 남긴다(전과 같은 높이) */
+@media (max-height: 520px) {
+  .backing {
+    padding-top: 10px;
+    border-top: 1px solid var(--ui-line);
+  }
+
+  .backing > .cap {
+    display: none;
+  }
 }
 
 .line {

@@ -184,12 +184,12 @@ export function RoomPreview() {
     if (levels !== 'move') return
     let tick = 0
     if (store.getSnapshot().perform.phase === 'running') {
-      // 연주 중인 화면: 엔진 통계의 레벨(내 입력·피어·전체 출력)을 100 ms마다 바꾼다 — 채널 스트립 막대가 움직인다(성능 측정 e2e/tools/meter-perf)
+      // 연주 중인 화면: 엔진 통계의 레벨(내 입력·피어·전체 출력·방송 믹스)을 100 ms마다 바꾼다 — 채널 스트립과 관객 PA 탭의 방송 레벨 막대가 움직인다(성능 측정 e2e/tools/meter-perf)
       const wave = (i: number) => 0.12 + 0.86 * Math.abs(Math.sin(tick * (0.21 + i * 0.07) + i))
       const timer = setInterval(() => {
         tick++
         store.patch('perform', (cur) =>
-          cur.stats ? { stats: { ...cur.stats, inputLevel: wave(0), outputLevel: wave(6), peers: cur.stats.peers.map((p, i) => ({ ...p, level: wave(i + 1) })) } } : {},
+          cur.stats ? { stats: { ...cur.stats, inputLevel: wave(0), outputLevel: wave(6), paLevel: wave(7), peers: cur.stats.peers.map((p, i) => ({ ...p, level: wave(i + 1) })) } } : {},
         )
       }, 100)
       return () => clearInterval(timer)

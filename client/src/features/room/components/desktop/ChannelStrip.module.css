@@ -1,3 +1,7 @@
+/*
+ * 채널 스트립(UI A+): 믹서 본체에 나란히 끼운 채널 판 — 위가 밝은 면, 어두운 테, 왼쪽·위 가장자리의 빛.
+ * 판끼리는 테 하나를 같이 쓴다(왼쪽 테 없음, 첫 판만 있다). 줄 높이의 합은 줄이지 않았다 — 믹서가 가장 낮을 때(258px)도 페이더가 48px 남는다
+ */
 .strip {
   position: relative;
   display: flex;
@@ -5,25 +9,61 @@
   flex-direction: column;
   align-items: center;
   min-width: 0;
-  padding: 10px 3px 8px;
-  border-right: 1px solid var(--ui-line);
+  padding: 7px 2px 4px;
+  border: 1px solid var(--ui-key-border);
+  border-left-width: 0;
+  background: var(--ui-surface) var(--ui-panel);
+  box-shadow:
+    inset 1px 0 0 var(--ui-edge-hi),
+    inset 0 1px 0 var(--ui-edge-hi);
   text-align: center;
 }
 
+.strip:first-child {
+  border-left-width: 1px;
+  border-radius: var(--ui-radius-md) 0 0 var(--ui-radius-md);
+}
+
+/* 전체 채널: 다른 판과 떨어져 있고 한 단계 낮은 면이다 */
+.strip:last-child {
+  margin-left: 6px;
+  border-left-width: 1px;
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-lo) var(--ui-panel);
+}
+
+/* 전체 채널 앞의 판이 줄의 오른쪽 끝이다 */
+.strip:nth-last-child(2) {
+  border-radius: 0 var(--ui-radius-md) var(--ui-radius-md) 0;
+}
+
+.strip:first-child:nth-last-child(2) {
+  border-radius: var(--ui-radius-md);
+}
+
+/* 내 채널: 위 가장자리에 신호색 줄 */
 .raised {
-  background: var(--ui-panel);
+  box-shadow:
+    inset 1px 0 0 var(--ui-edge-hi),
+    inset 0 2px 0 var(--ui-accent);
+}
+
+.strip.raised:last-child {
+  box-shadow:
+    inset 1px 0 0 var(--ui-edge-hi),
+    inset 0 1px 0 var(--ui-edge-hi);
 }
 
 .avatar {
   flex: none;
   height: 24px;
-  margin-bottom: 4px;
+  margin-bottom: 5px;
 }
 
 .corner {
   position: absolute;
-  top: 4px;
-  right: 2px;
+  top: 3px;
+  right: 1px;
 }
 
 .name,
@@ -40,12 +80,14 @@
 .name {
   height: 18px;
   font-weight: var(--ui-weight-bold);
+  text-shadow: var(--ui-engrave);
 }
 
 .sub {
-  height: 17px;
+  height: 16px;
   color: var(--ui-text-sub);
   font-size: var(--ui-fs-sm);
+  line-height: 16px;
 }
 
 /* 남는 높이는 모두 페이더가 갖는다 — 창이 낮아지면 이 줄만 줄어든다 */
@@ -54,17 +96,20 @@
   flex: 1;
   gap: 8px;
   min-height: 0;
-  margin: 10px 0;
+  margin: 7px 0 6px;
 }
 
 .value {
-  height: 18px;
+  height: 16px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 16px;
 }
 
-/* 값(dB·ms)은 숫자 글꼴로 — 한글("내 입력")은 본문 글꼴로 그려진다 */
+/* 값(dB·ms)은 숫자 글꼴·같은 폭 숫자로 — 값이 바뀌어도 자리가 흔들리지 않는다. 한글("내 입력")은 본문 글꼴로 그려진다 */
 .value,
 .footer {
   font-family: var(--ui-font-num);
+  font-variant-numeric: tabular-nums;
 }
 
 .pan {
@@ -74,8 +119,7 @@
   align-items: center;
   justify-content: flex-end;
   width: 100%;
-  max-width: 72px;
-  height: 41px;
+  height: 49px;
   color: var(--ui-text-sub);
   font-size: var(--ui-fs-sm);
 }
@@ -87,12 +131,13 @@
   justify-content: center;
   max-width: 100%;
   height: 24px;
-  margin-top: 2px;
+  margin-top: 3px;
 }
 
 .footer {
-  height: 17px;
-  margin-top: 5px;
+  height: 16px;
+  margin-top: 3px;
   color: var(--ui-text-sub);
   font-size: var(--ui-fs-sm);
+  line-height: 16px;
 }

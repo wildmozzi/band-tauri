@@ -4,7 +4,7 @@
  *   consoleErrors 페이지 console.error·처리 안 된 예외 수집. 끝날 때 0이어야 한다
  *                 (의도한 실패 응답은 consoleErrors.allow(/패턴/)로 그 테스트에서만 허용)
  */
-import { test as base, expect, type ConsoleMessage } from '@playwright/test'
+import { test as base, expect as strictExpect, type ConsoleMessage } from '@playwright/test'
 import { installMocks, type MockBackend } from './mocks'
 
 export interface ConsoleErrors {
@@ -12,6 +12,24 @@ export interface ConsoleErrors {
   allow(pattern: RegExp): void
   readonly errors: string[]
 }
+
+/**
+ * expect — 기준 이미지 비교(`toHaveScreenshot`)만 "무른" 단정으로 돌린다: 다르면 그 시험은 똑같이 실패하지만 멈추지 않고 끝까지 가서,
+ * 한 시험 안의 다른 이미지들도 한 번의 실행에서 모두 비교되고 `-actual`이 남는다(화면 모양을 바꾼 PR이 CI를 여러 번 돌리지 않고
+ * linux 기준 이미지를 한 번에 모으게). 허용 오차·기준은 그대로다. 나머지 단정은 전처럼 그 자리에서 멈춘다
+ */
+export const expect: typeof strictExpect = new Proxy(strictExpect, {
+  apply(target, _this, args: Parameters<typeof strictExpect>) {
+    const strict = target(...args) as object
+    return new Proxy(strict, {
+      get(matchers, name, receiver) {
+        if (name !== 'toHaveScreenshot') return Reflect.get(matchers, name, receiver) as unknown
+        const soft = target.soft(...args) as unknown as { toHaveScreenshot: (...a: unknown[]) => Promise<void> }
+        return (...a: unknown[]) => soft.toHaveScreenshot(...a)
+      },
+    })
+  },
+})
 
 export const test = base.extend<{ mock: MockBackend; consoleErrors: ConsoleErrors }>({
   mock: [
@@ -47,5 +65,3 @@ export const test = base.extend<{ mock: MockBackend; consoleErrors: ConsoleError
     { auto: true },
   ],
 })
-
-export { expect }

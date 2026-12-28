@@ -1,10 +1,14 @@
-/* 입력칸 모양 — TextInput·NumberField가 같이 쓴다. 크기는 md·sm 중 하나를 고른다 */
+/*
+ * 입력칸 모양(UI A+: 파인 홈) — TextInput·TextArea·NumberField·Select가 같이 쓴다. 크기는 md·sm 중 하나를 고른다.
+ * 바닥은 면보다 들어가 보이고(안쪽 위에 그늘, 아래에 빛), 둘레의 테는 놓인 면과 3:1이다(조작 요소의 경계)
+ */
 .field {
   min-width: 0;
   margin: 0;
   border: 1px solid var(--ui-edge-strong);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-bg);
+  border-radius: var(--ui-radius-md);
+  background-color: var(--ui-field-bg);
+  box-shadow: var(--ui-well-shadow);
   color: var(--ui-text);
   font-size: var(--ui-fs-md);
   line-height: 1.4;

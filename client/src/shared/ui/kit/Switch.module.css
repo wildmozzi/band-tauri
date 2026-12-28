@@ -1,3 +1,4 @@
+/* 스위치(UI A+): 파인 홈 안에서 금속 손잡이가 오간다. 켜지면 홈이 신호색으로 찬다 */
 .root {
   min-width: 0;
   color: var(--ui-text);
@@ -16,32 +17,36 @@
 .input {
   top: calc(50% - 8px);
   left: 0;
-  width: 28px;
+  width: 30px;
   height: 16px;
   cursor: inherit;
 }
 
-/* 손잡이 색은 글자색을 따른다 */
+/* 홈: 둘레의 가는 테가 놓인 면과 3:1(조작 요소의 경계) */
 .track {
   flex: none;
   box-sizing: border-box;
-  width: 28px;
+  width: 30px;
   height: 16px;
-  padding: 2px;
+  padding: 1px;
   border: 1px solid var(--ui-edge-strong);
   border-radius: 8px;
   background: var(--ui-track);
-  color: var(--ui-text-sub);
+  box-shadow: var(--ui-well-shadow);
   pointer-events: none;
   transition: background-color 0.12s ease, border-color 0.12s ease;
 }
 
+/* 손잡이: 페이더 손잡이와 같은 금속 면. 어두운 테가 있어 신호색 홈 위에서도 자리가 보인다 */
 .thumb {
   display: block;
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
-  background: currentColor;
+  background: var(--ui-cap) var(--ui-cap-face);
+  box-shadow:
+    0 0 0 1px var(--ui-cap-edge),
+    0 1px 2px var(--ui-edge-lo);
   transition: transform 0.12s ease;
 }
 
@@ -52,17 +57,16 @@
 .input:checked ~ .track {
   border-color: var(--ui-accent);
   background: var(--ui-accent);
-  color: var(--ui-accent-ink);
 }
 
 .input:checked ~ .track > .thumb {
-  transform: translateX(12px);
+  transform: translateX(14px);
 }
 
-/* 이름과 왼쪽을 맞춘다(스위치 28 + 간격 8) */
+/* 이름과 왼쪽을 맞춘다(스위치 30 + 간격 8) */
 .description {
   margin: 0;
-  padding-left: 36px;
+  padding-left: 38px;
   color: var(--ui-text-sub);
   font-size: var(--ui-fs-sm);
 }
@@ -81,19 +85,31 @@
     forced-color-adjust: none;
     border-color: CanvasText;
     background: Canvas;
-    color: CanvasText;
+    box-shadow: none;
+  }
+
+  .thumb {
+    forced-color-adjust: none;
+    background: CanvasText;
+    box-shadow: none;
   }
 
   .input:checked ~ .track {
     border-color: Highlight;
     background: Highlight;
-    color: HighlightText;
+  }
+
+  .input:checked ~ .track > .thumb {
+    background: HighlightText;
   }
 
   .input:disabled ~ .track {
     border-color: GrayText;
     background: Canvas;
-    color: GrayText;
+  }
+
+  .input:disabled ~ .track > .thumb {
+    background: GrayText;
   }
 }
 

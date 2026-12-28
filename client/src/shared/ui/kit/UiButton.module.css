@@ -1,3 +1,8 @@
+/*
+ * 단추(UI A+): 장비의 볼록한 키 — 위쪽 가장자리에 빛, 아래에 그늘. 누르면 1px 가라앉는다.
+ * secondary = 기본 키, primary = 신호색 키(다크에서만 은은한 빛), ghost = 면이 없는 납작한 단추, accent = 신호색을 옅게 깐 키, danger = 빨간 키.
+ * 눌린 토글·팝업을 연 단추(aria-pressed·aria-expanded)는 가라앉은 채로 있고 글자가 신호색이 된다 — 색만이 아니라 모양(가라앉음·굵은 글자)으로도 가른다.
+ */
 .button {
   display: inline-flex;
   align-items: center;
@@ -5,14 +10,14 @@
   gap: 7px;
   min-height: var(--ui-control-md);
   padding: 0 14px;
-  border: 1px solid transparent;
-  background: transparent;
+  border: 1px solid var(--ui-key-border);
+  background: var(--ui-key-press) var(--ui-key);
   color: var(--ui-text);
   font-size: var(--ui-fs-md);
   font-weight: var(--ui-weight-bold);
   text-align: center;
   text-decoration: none; /* 링크에 걸었을 때(uiButtonClass) */
-  box-shadow: none;
+  box-shadow: var(--ui-key-shadow);
 }
 
 .sm {
@@ -29,34 +34,34 @@
   font-size: var(--ui-fs-sm);
 }
 
+.button:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
 .primary {
+  border-color: transparent;
   background: var(--ui-primary);
   color: var(--ui-primary-ink);
+  box-shadow: var(--ui-key-go-shadow);
 }
 
 .primary:hover:not(:disabled) {
-  background: var(--ui-primary-hover);
+  filter: brightness(1.1);
 }
 
-.secondary {
-  border-color: var(--ui-edge-strong);
-  font-weight: var(--ui-weight-regular);
-}
-
+/* 납작한 단추: 면·테가 없고, 올리면 신호색이 옅게 깔린다 */
 .ghost {
+  border-color: transparent;
+  background: transparent;
   color: var(--ui-text-sub);
   font-weight: var(--ui-weight-regular);
+  box-shadow: none;
 }
 
-.secondary:hover:not(:disabled),
 .ghost:hover:not(:disabled) {
-  background: var(--ui-hover);
+  background: var(--ui-wash);
   color: var(--ui-text);
-}
-
-.secondary:active:not(:disabled),
-.ghost:active:not(:disabled) {
-  background: var(--ui-active);
+  filter: none;
 }
 
 .accent {
@@ -64,17 +69,37 @@
   color: var(--ui-sel-ink);
 }
 
-.accent:hover:not(:disabled) {
-  border-color: var(--ui-sel-ink);
-}
-
 .danger {
+  border-color: transparent;
   background: var(--ui-bad);
   color: var(--ui-bad-ink);
+  box-shadow: var(--ui-key-fill-shadow);
 }
 
-.danger:hover:not(:disabled) {
-  background: var(--ui-bad-hover);
+/* 누르는 동안, 눌린 토글, 팝업을 연 단추: 가라앉는다 */
+.button:active:not(:disabled),
+.button[aria-pressed='true'],
+.button[aria-expanded='true'] {
+  box-shadow: var(--ui-key-press-shadow);
+  transform: translateY(1px);
+}
+
+.button[aria-pressed='true'],
+.button[aria-expanded='true'],
+.ghost:active:not(:disabled) {
+  background: var(--ui-key-press);
+  color: var(--ui-sel-ink);
+  font-weight: var(--ui-weight-bold);
+}
+
+.button[aria-pressed='true']:hover:not(:disabled),
+.button[aria-expanded='true']:hover:not(:disabled) {
+  background: var(--ui-key-press);
+  color: var(--ui-sel-ink);
+}
+
+.secondary:active:not(:disabled) {
+  background: var(--ui-key-press);
 }
 
 .iconOnly {
@@ -88,6 +113,61 @@
 
 .iconOnly.xs {
   width: 20px;
+}
+
+/*
+ * 단추 안의 작은 표시등(KeyLed). 꺼져 있으면 파인 자리만 보이고, 단추가 눌리면(aria-pressed) 또는 lit이면 켜진다.
+ * 호박색 = 켜 둔 것(음소거·모니터링), 빨강 = 녹음
+ */
+.led {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ui-led-off);
+  box-shadow: inset 0 1px 1px var(--ui-edge-lo);
+}
+
+.led[data-lit],
+.button[aria-pressed='true'] .led {
+  background: var(--ui-amber);
+  box-shadow: var(--ui-led-amber-glow);
+}
+
+.ledRec[data-lit],
+.button[aria-pressed='true'] .ledRec {
+  background: var(--ui-rec);
+  box-shadow: var(--ui-led-rec-glow);
+}
+
+/* 고대비 모드(Windows): 면·그늘이 사라지므로 테두리와 시스템 색으로 가른다 */
+@media (forced-colors: active) {
+  .button {
+    border-color: ButtonText;
+  }
+
+  .button[aria-pressed='true'],
+  .button[aria-pressed='true']:hover:not(:disabled),
+  .button[aria-expanded='true'],
+  .button[aria-expanded='true']:hover:not(:disabled) {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .led {
+    forced-color-adjust: none;
+    border: 1px solid ButtonText;
+    background: Canvas;
+    box-shadow: none;
+  }
+
+  .led[data-lit],
+  .button[aria-pressed='true'] .led {
+    background: HighlightText;
+    box-shadow: none;
+  }
 }
 
 /* 좁은 화면에서는 손가락으로 누른다 — 크기 변형보다 뒤에 적어 어느 크기든 44px이 된다 */

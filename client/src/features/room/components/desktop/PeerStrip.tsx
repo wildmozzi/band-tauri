@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Avatar, StatusDot } from '../../../../shared/ui/kit'
+import { useRef, useState } from 'react'
+import { Avatar, LevelRing, StatusDot } from '../../../../shared/ui/kit'
 import type { EngineStats, PeerState, PeerStats } from '../../../../native/engineApi'
 import { peerPathHint } from '../../../../native/relayLogic'
 import { EchoMeasureDialog } from '../../../settings'
@@ -49,6 +49,8 @@ export function PeerStrip({
 }) {
   const { mixSettingsMap, setMixVolume, setMixPan, setMixMuted } = useRoomMixer()
   const [echoOpen, setEchoOpen] = useState(false)
+  // 이 연주자의 레벨로 밝아지는 사진 고리 — 레벨 막대가 그릴 때 같이 쓴다(관람 중에는 막대가 없어 꺼진 채다)
+  const ring = useRef<HTMLSpanElement>(null)
   const name = performerName(info.nickname, peerId)
   const mix = mixSettingsMap[peerId] ?? DEFAULT_MIX
   const state: PeerState = stats?.state ?? 'connecting'
@@ -64,7 +66,9 @@ export function PeerStrip({
         label={`${name} 채널`}
         avatar={
           <PerformerMarks isHost={info.isHost} broadcast={isBroadcaster ? '관람자에게 믹스를 송출하는 연주자' : null}>
-            <Avatar name={name} src={info.avatarUrl} size="sm" />
+            <LevelRing litRef={ring}>
+              <Avatar name={name} src={info.avatarUrl} size="sm" />
+            </LevelRing>
           </PerformerMarks>
         }
         corner={
@@ -90,6 +94,7 @@ export function PeerStrip({
               volume={mix.volume}
               onVolume={(v) => setMixVolume(peerId, v)}
               disabled={mix.muted}
+              ringRef={ring}
             />
           )
         }

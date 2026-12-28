@@ -17,6 +17,12 @@
   background: var(--ui-hover);
 }
 
+/* 올린 줄(밝아진 면) 위에서는 흐린 글자가 4.5:1에 못 미친다(라이트 바탕 4.33) — 보조 글자색으로 올린다(리뷰 #377 L1) */
+.row:hover .meta,
+.row:hover .comments {
+  color: var(--ui-text-sub);
+}
+
 .meta {
   display: flex;
   flex-wrap: wrap;

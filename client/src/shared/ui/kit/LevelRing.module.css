@@ -1,0 +1,41 @@
+/*
+ * 소리에 반응하는 사진 고리. 바닥 고리(어두운 테)는 그대로 있고, 그 위의 신호색 원판(.lit)만 opacity로 밝아진다.
+ * .lit은 사진보다 고리 폭만큼 크고 사진 뒤에 놓인다 — 사진 밖으로 나온 테두리만 보인다
+ */
+.ring {
+  --ui-ring-w: 2px;
+
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  border-radius: 50%;
+  /* 꺼진 고리: 사진 둘레의 어두운 테 */
+  box-shadow: 0 0 0 var(--ui-ring-w) var(--ui-track);
+  isolation: isolate; /* .lit(z-index -1)이 고리 밖 바탕 뒤로 숨지 않게 */
+}
+
+.lg {
+  --ui-ring-w: 3px;
+}
+
+.lit {
+  position: absolute;
+  z-index: -1;
+  inset: calc(-1 * var(--ui-ring-w));
+  border-radius: 50%;
+  background: var(--ui-accent);
+  box-shadow: var(--ui-ring-glow-sm);
+  opacity: 0; /* paintLevelRing()이 인라인으로 쓴다. 움직임(transition)은 걸지 않는다 — 시작 비용이 크다(paintLevelRing.ts) */
+  will-change: opacity;
+  pointer-events: none;
+}
+
+.lg > .lit {
+  box-shadow: var(--ui-ring-glow);
+}
+
+@media (forced-colors: active) {
+  .lit {
+    display: none;
+  }
+}

@@ -1,8 +1,29 @@
+/* 방송 카드(UI A+): 올라온 장비 판. PC는 왼쪽에 VU 표시창, 오른쪽에 상태·레벨·조작. 휴대폰은 표시창이 위에 놓인다 */
 .card {
-  display: flex;
+  display: grid;
   flex: none;
+  grid-template-columns: 232px minmax(0, 1fr);
+}
+
+/* VU 표시창(어두운 유리, 라이트 테마에서도 어둡다). 바늘 조각을 받기 전에도 이 자리는 그대로다 */
+.vu {
+  display: flex;
+  justify-content: center;
+  height: 124px;
+  margin: 12px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--ui-glass) var(--ui-glass-face);
+  box-shadow: var(--ui-glass-shadow);
+}
+
+.body {
+  display: flex;
   flex-direction: column;
-  gap: 16px;
+  justify-content: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 14px 18px 14px 6px;
 }
 
 .head {
@@ -25,22 +46,29 @@
 .controls {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
 }
 
 .volume {
   flex: 1;
 }
 
+/* 음량 숫자: 작은 표시창 */
 .percent {
   flex: none;
-  width: 40px;
-  color: var(--ui-text-sub);
+  box-sizing: border-box;
+  min-width: 52px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--ui-glass) var(--ui-glass-face);
+  box-shadow: var(--ui-glass-shadow);
+  color: var(--ui-lit);
+  font-family: var(--ui-font-dot);
+  font-size: 15px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.2;
   text-align: right;
-}
-
-.recordIcon {
-  color: var(--ui-bad);
+  white-space: nowrap;
 }
 
 .recording {
@@ -54,11 +82,29 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  font-family: var(--ui-font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 좁은 PC 창(채팅 칸 옆 내용 칸이 좁다): 표시창을 위로 */
+@media (max-width: 900px) {
+  .card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .vu {
+    height: 108px;
+    margin: 10px 10px 0;
+  }
+
+  .body {
+    padding: 12px 14px 14px;
+  }
 }
 
 /* 휴대폰: 여백을 줄이고, 음량 숫자는 뺀다(슬라이더가 좁아지지 않게) */
 @media (max-width: 768px) {
-  .card {
+  .body {
     gap: 12px;
   }
 
@@ -68,5 +114,23 @@
 
   .percent {
     display: none;
+  }
+}
+
+/*
+ * 휴대폰(세로 900px 미만): 표시창을 두지 않는다. 시안은 휴대폰에도 108px 표시창을 두지만, 그만큼 채팅 입력란이 첫 화면 밖으로 밀린다
+ * (390×780에서 관람자 28px, 방장 + 긴 소개 80px — e2e/mobile-layout "휴대폰 첫 화면"이 지키는 배치). 배치를 바꾸지 않는 쪽을 골랐다.
+ * 세로가 넉넉한 화면(태블릿 세로, 좁은 PC 창)에서는 위의 규칙대로 보인다
+ */
+@media (max-width: 768px) and (max-height: 899px) {
+  .vu {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .vu,
+  .percent {
+    border: 1px solid CanvasText;
   }
 }

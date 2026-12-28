@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { Checkbox, Icon, IconButton, NumberField, Popover, Select, Slider, UiButton, type SelectOption } from '../../../../shared/ui/kit'
+import { Checkbox, Icon, IconButton, NumberField, Popover, RuleLabel, Select, Slider, UiButton, type SelectOption } from '../../../../shared/ui/kit'
 import { cx } from '../../../../shared/ui/cx'
 import { METRONOME_MAX_BEATS } from '../../../../native/metronomeLogic'
 import { COMMON_METERS, meterLabel } from '../../../../native/metronomeMeter'
@@ -47,20 +47,27 @@ export function MetronomeSection({ isHost }: { isHost: boolean }) {
 
   return (
     <section className={styles.metronome} aria-label="공유 메트로놈">
-      <p className={styles.tempo} title="각자 지연을 보정한 클릭을 로컬에서 들려줍니다. 관람 방송·녹음에는 들어가지 않습니다.">
-        <span className={styles.bpm}>{m.shownBpm}</span>
-        <span className={styles.unit}>
-          BPM, {meterLabel(m.shownBeats, m.shownBeatUnit)}
-          {m.shownBars ? `, ${m.shownBars}마디만` : ''}
-        </span>
-      </p>
+      {/* 새긴 구획 이름(장식 — 구획 이름은 aria-label이 알린다). 낮은 창에서는 뺀다 */}
+      <RuleLabel className={styles.cap} aria-hidden="true">
+        메트로놈
+      </RuleLabel>
+      {/* 표시창(어두운 유리): 점 글꼴 숫자와 박 표시등 */}
+      <div className={styles.display}>
+        <p className={styles.tempo} title="각자 지연을 보정한 클릭을 로컬에서 들려줍니다. 관람 방송·녹음에는 들어가지 않습니다.">
+          <span className={styles.bpm}>{m.shownBpm}</span>
+          <span className={styles.unit}>
+            BPM, {meterLabel(m.shownBeats, m.shownBeatUnit)}
+            {m.shownBars ? `, ${m.shownBars}마디만` : ''}
+          </span>
+        </p>
 
-      {/* 박 수만큼의 칸. 강조하는 박(마디 첫 박, /8 묶음 첫 박)을 칠한다 — 정지 중에는 옅게(고르기 전에 묶음 모양을 본다).
-          지금 몇 번째 박인지는 표시하지 않는다 */}
-      <div className={cx(styles.beats, !m.running && styles.idle)} aria-hidden="true" data-testid="metronome-beats" data-running={m.running}>
-        {m.shownLevels.map((level, i) => (
-          <span key={i} className={cx(styles.beat, LEVEL_CLASS[level])} data-level={level} />
-        ))}
+        {/* 박 수만큼의 표시등. 강조하는 박(마디 첫 박은 호박색, /8 묶음 첫 박은 신호색)을 켠다 — 정지 중에는 옅게(고르기 전에 묶음 모양을 본다).
+            지금 몇 번째 박인지는 표시하지 않는다 */}
+        <div className={cx(styles.beats, !m.running && styles.idle)} aria-hidden="true" data-testid="metronome-beats" data-running={m.running}>
+          {m.shownLevels.map((level, i) => (
+            <span key={i} className={cx(styles.beat, LEVEL_CLASS[level])} data-level={level} />
+          ))}
+        </div>
       </div>
 
       {isHost ? (

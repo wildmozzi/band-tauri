@@ -5,22 +5,51 @@
   min-width: 0;
 }
 
+/* 새긴 구획 이름 — 배치는 RuleLabel 그대로(낮은 창에서 빼려고 이름만 둔다) */
+.cap {
+  flex: none;
+}
+
+/* 표시창(UI A+): 어두운 유리 안에 점 글꼴 숫자와 박 표시등. 라이트 테마에서도 유리는 어둡다(실제 장비처럼) */
+.display {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 11px 9px;
+  border-radius: 6px;
+  background: var(--ui-glass) var(--ui-glass-face);
+  box-shadow: var(--ui-glass-shadow);
+  color: var(--ui-lit);
+}
+
 .tempo {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
   margin: 0;
 }
 
+/* 점 글꼴(Doto) 숫자. 글꼴 파일은 굵기 하나(900)뿐이라 굵게로 부른다 */
 .bpm {
-  font-size: 40px;
+  flex: none;
+  font-family: var(--ui-font-dot);
+  font-size: 44px;
   font-weight: var(--ui-weight-bold);
-  line-height: 1;
-  letter-spacing: -0.02em;
+  line-height: 0.9;
+  letter-spacing: 0.02em;
+  text-shadow: var(--ui-text-glow);
 }
 
 .unit {
-  color: var(--ui-text-sub);
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-lit-dim);
+  font-family: var(--ui-font-num);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-weight-bold);
+  line-height: 1.25;
+  text-overflow: ellipsis;
 }
 
 .beats {
@@ -28,31 +57,32 @@
   gap: 4px;
 }
 
+/* 박 표시등: 꺼진 칸 */
 .beat {
   flex: 1;
   min-width: 0;
-  height: 12px;
-  border-radius: 2px;
-  background: var(--ui-track);
+  height: 6px;
+  border-radius: 1px;
+  background: var(--ui-seg-off);
 }
 
+/* 마디 첫 박: 호박색 */
 .downbeat {
-  background: var(--ui-accent);
+  background: var(--ui-amber);
+  box-shadow: var(--ui-led-amber-glow);
 }
 
-/* /8 박자의 묶음 첫 박(6/8의 4박 등): 마디 첫 박보다 옅게 */
+/* /8 박자의 묶음 첫 박(6/8의 4박 등): 신호색 */
 .group {
-  background: var(--ui-accent);
-  opacity: 0.45;
+  background: var(--ui-lit);
+  box-shadow: var(--ui-lit-glow);
 }
 
 /* 정지 중: 고른 박자의 강조 자리를 옅게 미리 보인다(PR #296 리뷰 L-4 — /8 묶음 모양을 시작 전에 본다) */
-.idle .downbeat {
-  opacity: 0.45;
-}
-
+.idle .downbeat,
 .idle .group {
-  opacity: 0.22;
+  box-shadow: none;
+  opacity: 0.4;
 }
 
 /* 팝업 안: 내 클릭 소리 고르기와 첫 박 강조 */
@@ -160,12 +190,21 @@
     gap: 4px;
   }
 
+  .metronome > .cap {
+    display: none;
+  }
+
+  .display {
+    gap: 4px;
+    padding: 4px 9px 5px;
+  }
+
   .bpm {
     font-size: 26px;
   }
 
   .beat {
-    height: 8px;
+    height: 5px;
   }
 
   .settings {
@@ -194,13 +233,19 @@
 @media (forced-colors: active) {
   .beat {
     box-sizing: border-box;
+    height: 10px;
     border: 1px solid CanvasText;
   }
 
   /* 시스템 색은 두 가지뿐이라 옅기 대신 모양으로 나눈다: 마디 첫 박은 채우고, 묶음 첫 박은 테두리만(PR #296 리뷰 L-3) */
+  .display {
+    border: 1px solid CanvasText;
+  }
+
   .downbeat,
   .group {
     forced-color-adjust: none;
+    box-shadow: none;
     opacity: 1;
   }
 

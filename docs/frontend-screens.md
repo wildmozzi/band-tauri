@@ -38,7 +38,7 @@ RoomHeader      방 이름 · "연주자 n/6, 관람 m명" · (방장) RequestsP
 
 웹(브라우저)은 관람 전용이라 `RoomDetail`이 `isNativeApp()`이 아니면 이 화면을 그린다. 사이트 머리글·바닥글은 앱 틀이 그린다(아래 "앱 틀").
 
-- **조각**: `SpectatorRoom`(배치·머리글·대화상자 여닫기) → `BroadcastCard`(듣는 상태·레벨·음소거·음량·녹음) · `PerformerCards`(연주자 카드, 방장에게는 내리기 메뉴. 관람 연결로 연주자별 레벨이 오면 이름 아래에 가로 막대 `PerformerLevelMeter` — 장식(`aria-hidden`), 레벨이 오지 않으면 자리 없음, 방송 담당이 바뀌는 2초 동안은 0으로 자리만. P2-32) · `RoomChat`. 글과 상태 판정은 `spectatorModel`(순수 함수).
+- **조각**: `SpectatorRoom`(배치·머리글·대화상자 여닫기) → `BroadcastCard`(듣는 상태·레벨·음소거·음량·녹음. 왼쪽 표시창의 VU 바늘 `VuMeter`는 방송 레벨 막대가 그려질 때 같이 움직이는 장식(`aria-hidden`)이고 지연 조각이라 첫 화면 JS에 들지 않는다 — 못 받으면 빈 표시창) · 연주자 카드의 사진 고리(`LevelRing`)는 그 연주자의 레벨 막대가 그려질 때 같이 밝아진다 · `PerformerCards`(연주자 카드, 방장에게는 내리기 메뉴. 관람 연결로 연주자별 레벨이 오면 이름 아래에 가로 막대 `PerformerLevelMeter` — 장식(`aria-hidden`), 레벨이 오지 않으면 자리 없음, 방송 담당이 바뀌는 2초 동안은 0으로 자리만. P2-32) · `RoomChat`. 글과 상태 판정은 `spectatorModel`(순수 함수).
 - **배치**(`SpectatorRoom.module.css`): 폭 769px 이상은 사이트 머리글 아래 남은 높이(`100dvh - var(--ui-nav-height)`, 머리글이 실제 높이로 채운다)에 맞춘 두 칸 — 왼쪽 내용(길면 그 칸만 스크롤), 오른쪽 채팅 360px(1024px 이하 300px). 폭 768px 이하와 높이 540px 이하(가로로 든 휴대폰)는 세로로 쌓고 페이지가 스크롤된다: 채팅 칸은 남은 높이를 쓰되 300px~화면 높이의 70% 안에 묶여 글이 많아도 칸 안에서 스크롤된다(새 글과 입력창이 한 화면). 연주자 한 줄은 폭 768px 이하에서만.
 - **소리 조절은 전체 음량·음소거 하나**(`useRoomMixer`의 master — 미니 플레이어와 같은 값). 방송은 방송 담당 연주자의 믹스 하나라 연주자별 조절이 없다.
 - **듣는 상태**는 `data-testid="broadcast-status"`의 `data-status`(idle·connecting·live·error)로도 드러난다(e2e가 본다).

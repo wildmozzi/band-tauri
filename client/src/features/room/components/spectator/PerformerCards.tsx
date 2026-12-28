@@ -1,4 +1,5 @@
-import { Avatar, Icon } from '../../../../shared/ui/kit/core'
+import { useRef } from 'react'
+import { Avatar, Icon, LevelRing } from '../../../../shared/ui/kit/core'
 import { useHasPerformerLevels, useRoomPerform, useRoomRequests, type PeerInstrument } from '../../state/roomHooks'
 import { instrumentInfo, performerName } from '../../roomDetailModel'
 import { PerformerLevelMeter, PerformerMenu } from './lazyParts'
@@ -53,9 +54,13 @@ function PerformerCard({
   onDemote?: () => void
 }) {
   const name = performerName(performer.nickname, performer.peerId)
+  // 들리는 크기로 밝아지는 사진 고리 — 레벨 막대(나중에 받는 조각)가 그릴 때 같이 쓴다. 레벨이 오지 않으면 꺼진 채다
+  const ring = useRef<HTMLSpanElement>(null)
   return (
     <li className={styles.card}>
-      <Avatar name={name} src={performer.avatarUrl} />
+      <LevelRing size="lg" litRef={ring} className={styles.ring}>
+        <Avatar name={name} src={performer.avatarUrl} />
+      </LevelRing>
       <div className={styles.who}>
         <span className={styles.name}>
           <span className={styles.nameText}>{name}</span>
@@ -63,7 +68,7 @@ function PerformerCard({
           {isBroadcaster && <Icon name="broadcast" label="관람자에게 믹스를 송출하는 연주자" className={styles.mark} />}
         </span>
         <span className={styles.instrument}>{instrumentInfo(performer.instrument).name}</span>
-        {metered && <PerformerLevelMeter peerId={performer.peerId} className={styles.level} />}
+        {metered && <PerformerLevelMeter peerId={performer.peerId} className={styles.level} ringRef={ring} />}
       </div>
       {onDemote && (
         <span className={styles.menu}>

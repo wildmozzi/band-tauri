@@ -1,0 +1,97 @@
+/*
+ * 돌리는 손잡이(UI A+): 볼록한 원판과 신호색 표시 줄, 둘레의 눈금 셋(왼쪽 끝·가운데·오른쪽 끝).
+ * 도는 것은 표시 줄을 담은 겹 하나의 transform뿐이다. 누르는 자리는 부품 전체(28px, 좁은 채널 스트립에 들어가는 크기)
+ */
+.knob {
+  --ui-knob-turn: 0deg; /* 컴포넌트가 인라인으로 준다 */
+
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: 4px;
+  border-radius: 50%;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 투명한 네이티브 range: 키보드와 읽어 주기만 맡는다(끌기는 부품이 받는다) */
+.input {
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  pointer-events: none;
+}
+
+.input:disabled ~ .body {
+  cursor: not-allowed;
+}
+
+/* 눈금: 손잡이 바깥 4px 고리에 가는 선 셋(−135°·0°·+135°) */
+.ticks {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 225deg,
+    var(--ui-text-faint) 0 2deg,
+    transparent 2deg 134deg,
+    var(--ui-text-faint) 134deg 136deg,
+    transparent 136deg 268deg,
+    var(--ui-text-faint) 268deg 270deg,
+    transparent 270deg
+  );
+  -webkit-mask: radial-gradient(circle, transparent 15.5px, var(--ui-mask) 16px);
+  mask: radial-gradient(circle, transparent 15.5px, var(--ui-mask) 16px);
+  pointer-events: none;
+}
+
+.body {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--ui-bg) radial-gradient(circle at 50% 30%, var(--ui-raised), var(--ui-bg));
+  box-shadow:
+    0 0 0 1px var(--ui-key-border),
+    0 3px 4px var(--ui-edge-lo),
+    inset 0 1px 0 var(--ui-edge-hi);
+}
+
+.pointer {
+  position: absolute;
+  inset: 0;
+  transform: rotate(var(--ui-knob-turn));
+}
+
+.pointer::after {
+  position: absolute;
+  top: 3px;
+  left: calc(50% - 1px);
+  width: 2px;
+  height: 9px;
+  border-radius: 1px;
+  background: var(--ui-accent);
+  content: '';
+}
+
+@media (forced-colors: active) {
+  .ticks {
+    display: none;
+  }
+
+  .body {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+    background: Canvas;
+    box-shadow: none;
+  }
+
+  .pointer::after {
+    background: CanvasText;
+  }
+}

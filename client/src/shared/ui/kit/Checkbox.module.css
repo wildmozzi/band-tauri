@@ -1,3 +1,4 @@
+/* 체크박스(UI A+): 파인 칸 안에 켜진 네모. 켜지면 칸 바닥이 어두워지고(라이트도) 신호색 네모가 빛난다 */
 .checkbox {
   position: relative;
   display: inline-flex;
@@ -10,27 +11,43 @@
 }
 
 .input {
-  top: calc(50% - 7px);
+  top: calc(50% - 8px);
   left: 0;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   cursor: inherit;
 }
 
+/* 둘레의 가는 테가 놓인 면과 3:1(조작 요소의 경계) */
 .box {
   display: flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
   border: 1px solid var(--ui-edge-strong);
   border-radius: 3px;
+  background: var(--ui-track);
+  box-shadow: var(--ui-well-shadow);
   pointer-events: none;
 }
 
+/* 켜진 네모 */
+.box::after {
+  width: 8px;
+  height: 8px;
+  border-radius: 1.5px;
+  background: var(--ui-lit);
+  box-shadow: var(--ui-lit-glow);
+  content: '';
+  visibility: hidden;
+}
+
+/* 체크 표시는 고대비 모드에서만 쓴다(거기서는 빛나는 네모가 보이지 않는다) */
 .box > .check {
-  visibility: hidden; /* 색으로 숨기면 고대비 모드에서 보인다 */
+  display: none;
   width: 12px;
   height: 12px;
 }
@@ -40,21 +57,36 @@
 }
 
 .input:checked ~ .box {
-  border-color: var(--ui-accent);
-  background: var(--ui-accent);
-  color: var(--ui-accent-ink);
+  background: var(--ui-well-lit);
 }
 
-.input:checked ~ .box > .check {
+.input:checked ~ .box::after {
   visibility: visible;
 }
 
 @media (forced-colors: active) {
+  .box {
+    box-shadow: none;
+  }
+
+  .box::after {
+    display: none;
+  }
+
+  .box > .check {
+    display: block;
+    visibility: hidden; /* 색으로 숨기면 고대비 모드에서 보인다 */
+  }
+
   .input:checked ~ .box {
     forced-color-adjust: none;
     border-color: Highlight;
     background: Highlight;
     color: HighlightText;
+  }
+
+  .input:checked ~ .box > .check {
+    visibility: visible;
   }
 
   .input:disabled:checked ~ .box {
