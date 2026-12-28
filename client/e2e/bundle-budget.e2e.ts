@@ -46,6 +46,7 @@ import { expect, test } from './test'
  * → 183.62 kB(P2-32 C2: 연주자별 레벨 — 첫 묶음에는 `levels` 채널을 받아 넘기는 자리(useViewerAudio)·읽는 훅 둘(roomHooks)·
  *   카드의 막대 자리만. 틀·순서·지연·그리기(levelFrame·viewerLevels·PerformerLevelMeter)는 레벨이 올 때 받는 조각이다). 남은 여유 1.4 kB
  * → 183.64 kB(#376 리뷰: 레벨 조각을 못 받으면 3초 뒤 한 번 더, 닫힌 연결에는 붙이지 않기, Meter의 0은 -101%)
+ * → 183.81 kB(P2-44 UI A+ 1단계: Meter의 칸·빛 구조와 내릴 때 움직임 표시. 움직임 자체는 CSS라 JS가 없다). 남은 여유 1.2 kB
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 
