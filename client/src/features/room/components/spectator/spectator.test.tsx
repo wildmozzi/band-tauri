@@ -213,7 +213,10 @@ describe('PerformerCards', () => {
   describe('연주자별 레벨 막대(P2-32, 설계 2.5절)', () => {
     const bar = (card: HTMLElement) => card.querySelector<HTMLElement>('[data-orientation="horizontal"]')
     // 켜진 칸을 가리는 양(%) — 0이면 가득, 102면 꺼짐(kit Meter)
-    const fill = (card: HTMLElement) => bar(card)?.querySelector<HTMLElement>('[data-part="bar"]')?.style.getPropertyValue('--ui-meter-shift')
+    const fill = (card: HTMLElement) => {
+      const n = Math.abs(Number(/translateX\((-?[\d.]+)%\)/.exec(bar(card)?.querySelector<HTMLElement>('[data-part="window"]')?.style.transform ?? '')?.[1]))
+      return n === 102 ? '102' : n.toFixed(2)
+    }
     const setLevels = (performerLevels: Record<string, number> | null) => act(() => store.patch('levels', { performerLevels }))
 
     it('레벨이 오지 않으면(연결 없음·옛 방송 담당 앱) 막대 자리를 그리지 않는다', async () => {

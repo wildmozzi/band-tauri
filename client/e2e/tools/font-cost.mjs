@@ -1,7 +1,9 @@
 /**
  * 한글 글꼴 후보의 내려받기 비용을 잰다 (UI A+ 1단계의 글꼴 결정용, CI 밖의 수동 도구).
  *
- *   npm run e2e:build && node e2e/tools/font-cost.mjs @fontsource/ibm-plex-sans-kr @fontsource/gothic-a1
+ *   npm run e2e:build && node e2e/tools/font-cost.mjs @fontsource/gothic-a1 <비교할 꾸러미…>
+ *
+ * 비교할 꾸러미는 먼저 설치해 둔다(`npm i --no-save <꾸러미>`). 1단계에서는 @fontsource/ibm-plex-sans-kr(전에 쓰던 글꼴)과 견줬다.
  *
  * 미리보기 화면을 열어 실제로 그려진 글자를 굵기별(보통 400 / 굵게 600)로 모으고, 각 글꼴 꾸러미의 @font-face(unicode-range)에서
  * 그 글자가 걸리는 조각 파일의 크기를 더한다 — 브라우저가 받는 양과 같은 계산이다(조각은 쓰인 글자가 있을 때만 받는다).

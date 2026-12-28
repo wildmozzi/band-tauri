@@ -134,7 +134,7 @@ describe('LevelMeter (useRoomLevel)', () => {
     expect(bob.getAttribute('aria-valuenow')).toBe('80')
     expect(master.getAttribute('aria-valuenow')).toBe('64')
     // 켜진 칸도 그 높이까지다(가리는 양 20% — kit Meter)
-    expect((bob.querySelector('[data-part="bar"]') as HTMLElement).style.getPropertyValue('--ui-meter-shift')).toBe('20.00')
+    expect((bob.querySelector('[data-part="window"]') as HTMLElement).style.transform).toBe('translateY(20%)')
     // 목록에 없는 연주자는 0
     store.patch('levels', { audioLevels: {} })
     expect(bob.getAttribute('aria-valuenow')).toBe('0')

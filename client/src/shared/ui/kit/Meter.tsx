@@ -25,24 +25,42 @@ const ORIENTATION = { horizontal: styles.horizontal, vertical: styles.vertical }
 
 const clamp01 = (n: number) => (n > 0 ? Math.min(n, 1) : 0) // NaN·음수는 0
 
-/** 막대마다 마지막으로 그린 레벨(오르는지 내리는지 가린다) */
-const shown = new WeakMap<HTMLElement, number>()
+/** 다 꺼진 막대의 가리는 양(%): 100보다 조금 더 민다 — 막대 위치가 소수 px일 때 끝에 1px이 남는다 */
+const OFF = 102
+
+/** 내려오는 데 걸리는 시간 — Meter.module.css의 transition과 같은 값(곡선은 linear) */
+const FALL_MS = 380
 
 /**
- * 막대 하나를 그 레벨로 그린다: 켜진 칸을 가리는 양(%)만 바꾼다 — 가리개와 칸이 transform으로 움직여 배치·그리기를 다시 하지 않는다.
- * move면 오를 때는 바로, 내릴 때는 천천히 내려온다(Meter.module.css의 transition). 프레임마다 값을 쓰지 않는다 — 그렇게 하면 프레임마다
- * 스타일을 다시 계산한다(측정값은 docs/overhaul/ui-aplus-design.md)
+ * 막대마다 마지막으로 그린 것: 가는 값(shift — 켜진 칸을 가리는 양 %, 0 = 다 켜짐)과 방향.
+ * 내려오는 중이면 어디서(from) 언제(at) 출발했는지도 — 지금 화면에 보이는 값을 어림하는 데 쓴다
  */
-function draw(bar: HTMLElement, level: number, move: boolean) {
-  const from = shown.get(bar) ?? 0
-  shown.set(bar, level)
-  const how = move && level < from ? 'down' : undefined
-  if (bar.dataset.move !== how) {
-    if (how) bar.dataset.move = how
-    else delete bar.dataset.move
-  }
-  // 0이면 조금 더 민다: 막대 위치가 소수 px일 때 끝에 1px이 남는다
-  bar.style.setProperty('--ui-meter-shift', level > 0 ? ((1 - level) * 100).toFixed(2) : '102')
+const shown = new WeakMap<HTMLElement, { shift: number; vertical: boolean; from: number; at: number }>()
+
+/**
+ * 막대 하나를 그 레벨로 그린다: 창(win)과 그 안의 그림(inner) 둘의 transform만 바꾼다 — 배치·그리기를 다시 하지 않는다.
+ * - 가리는 양은 0.5% 단위로 맞추고, 전과 같으면 아무것도 쓰지 않는다(멈춰 있는 막대·음소거된 막대는 DOM을 건드리지 않는다).
+ * - move면 오를 때는 바로, 내릴 때는 천천히 내려온다(Meter.module.css의 transition). 프레임마다 값을 쓰지 않는다 — 그렇게 하면 프레임마다
+ *   스타일을 다시 계산한다(측정값은 docs/overhaul/ui-aplus-design.md)
+ * - 오르내림은 **지금 화면에 보이는 값**과 견준다: 내려오는 도중에 전 목표보다 조금 높은 값이 와도, 보이는 값보다 낮으면 계속 내려온다
+ *   (목표와 견주면 그때 막대가 한 프레임에 뚝 떨어진다)
+ */
+function draw(bar: HTMLElement, level: number, move: boolean, vertical: boolean) {
+  const shift = level > 0 ? Math.round((1 - level) * 200) / 2 : OFF
+  const last = shown.get(bar)
+  if (last && last.shift === shift && last.vertical === vertical) return
+  const now = move ? performance.now() : 0
+  // 지금 보이는 값: 내려오는 중이면 출발한 값과 가는 값 사이(시간에 비례 — transition이 linear다)
+  const seen = !last || last.vertical !== vertical ? undefined : last.shift + (last.from - last.shift) * Math.min(1, Math.max(0, 1 - (now - last.at) / FALL_MS))
+  const fall = move && seen !== undefined && shift > seen
+  shown.set(bar, { shift, vertical, from: fall ? seen : shift, at: now })
+  if (bar.hasAttribute('data-move') !== fall) bar.toggleAttribute('data-move', fall)
+  if (bar.hasAttribute('data-off') !== (shift === OFF)) bar.toggleAttribute('data-off', shift === OFF)
+  const win = bar.firstElementChild!.firstElementChild as HTMLElement
+  const inner = win.firstElementChild as HTMLElement
+  // 가로는 왼쪽부터, 세로는 아래부터 켜진다: 창은 꺼지는 쪽으로, 그림은 그만큼 반대로
+  win.style.transform = vertical ? `translateY(${shift}%)` : `translateX(${-shift}%)`
+  inner.style.transform = vertical ? `translateY(${-shift}%)` : `translateX(${shift}%)`
 }
 
 /**
@@ -66,14 +84,12 @@ export const Meter = forwardRef<MeterHandle, MeterProps>(function Meter(
 
   const bar = (
     <span className={styles.bar} data-part="bar">
-      <span className={styles.glowBox} data-part="glow">
-        <span className={styles.glow}>
-          <span className={styles.glowInk} />
-        </span>
-      </span>
-      <span className={styles.well}>
-        <span className={styles.lit}>
-          <span className={styles.ink} data-part="fill" />
+      <span className={styles.frame}>
+        <span className={styles.win} data-part="window">
+          <span className={styles.inner}>
+            <span className={styles.glowInk} data-part="glow" />
+            <span className={styles.ink} data-part="fill" />
+          </span>
         </span>
       </span>
     </span>
@@ -101,6 +117,7 @@ function paint(root: HTMLElement | null, left: number, right: number = left, mov
   if (!root) return
   const levels = [clamp01(left), clamp01(right)]
   const clipAt = root.dataset.clipAt === undefined ? Infinity : Number(root.dataset.clipAt)
+  const vertical = root.dataset.orientation === 'vertical'
   let peak = 0
   for (let i = 0; i < root.children.length; i++) {
     const level = levels[i]
@@ -108,7 +125,7 @@ function paint(root: HTMLElement | null, left: number, right: number = left, mov
     const bar = root.children[i] as HTMLElement
     // 넘침 여부가 바뀔 때만 속성을 건드린다(매번 스타일을 다시 계산하지 않게)
     if (bar.hasAttribute('data-clip') !== level > clipAt) bar.toggleAttribute('data-clip', level > clipAt)
-    draw(bar, level, move)
+    draw(bar, level, move, vertical)
   }
   if (root.getAttribute('role') === 'meter') {
     const now = String(Math.round(peak * 100))

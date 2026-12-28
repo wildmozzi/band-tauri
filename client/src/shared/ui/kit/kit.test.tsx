@@ -296,8 +296,13 @@ describe('Avatar', () => {
 })
 
 describe('Meter', () => {
-  // 막대마다 켜진 칸을 가리는 양(%) — 0이면 다 켜짐. 칸과 가리개는 이 값으로 transform만 바뀐다(Meter.module.css)
-  const fills = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('[data-part="bar"]')].map((el) => el.style.getPropertyValue('--ui-meter-shift'))
+  // 막대마다 켜진 칸을 가리는 양(%) — 0이면 다 켜짐, 102면 다 꺼짐. 창과 그 안의 그림 둘의 transform만 바뀐다(Meter.module.css)
+  const shiftOf = (el: HTMLElement) => {
+    const n = Math.abs(Number(/translate[XY]\((-?[\d.]+)%\)/.exec(el.style.transform)?.[1]))
+    return n === 102 ? '102' : n.toFixed(2)
+  }
+  const windows = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('[data-part="window"]')]
+  const fills = (c: HTMLElement) => windows(c).map(shiftOf)
 
   it('ref.set()은 리렌더 없이 그리고, 값이 그대로인 리렌더는 그 레벨을 지우지 않는다', () => {
     const ref = createRef<MeterHandle>()
@@ -331,18 +336,74 @@ describe('Meter', () => {
     const ref = createRef<MeterHandle>()
     const { container, rerender } = render(<Meter ref={ref} value={0.5} />)
     const bar = container.querySelector<HTMLElement>('[data-part="bar"]')!
-    expect(bar.dataset.move).toBeUndefined()
+    const moving = () => bar.hasAttribute('data-move')
+    expect(moving()).toBe(false)
     ref.current!.set(0.8)
-    expect(bar.dataset.move).toBeUndefined()
+    expect(moving()).toBe(false)
     ref.current!.set(0.3)
-    expect(bar.dataset.move).toBe('down')
-    ref.current!.set(0.3) // 같은 값은 오르는 쪽으로 친다
-    expect(bar.dataset.move).toBeUndefined()
+    expect(moving()).toBe(true)
+    ref.current!.set(0.95) // 보이는 값(내려오기 시작한 0.8 언저리)보다 높다
+    expect(moving()).toBe(false)
     ref.current!.set(0.1)
-    expect(bar.dataset.move).toBe('down')
+    expect(moving()).toBe(true)
+    expect(bar.hasAttribute('data-off')).toBe(false)
     rerender(<Meter ref={ref} value={0} />)
-    expect(bar.dataset.move).toBeUndefined()
+    expect(moving()).toBe(false)
     expect(fills(container)).toEqual(['102'])
+    expect(bar.hasAttribute('data-off')).toBe(true) // 다 꺼지면 창을 숨긴다
+    ref.current!.set(0.4)
+    expect(bar.hasAttribute('data-off')).toBe(false)
+  })
+
+  it('오르내림은 지금 보이는 값과 견준다 — 내려오는 도중의 작은 오름은 계속 내려오고(뚝 떨어지지 않는다), 보이는 값보다 높을 때만 바로 오른다', () => {
+    const clock = vi.spyOn(performance, 'now')
+    try {
+      const ref = createRef<MeterHandle>()
+      clock.mockReturnValue(1000)
+      const { container } = render(<Meter ref={ref} value={1} />)
+      const bar = container.querySelector<HTMLElement>('[data-part="bar"]')!
+      const moving = () => bar.hasAttribute('data-move')
+      ref.current!.set(0.2) // 1 → 0.2로 내려오기 시작(380 ms)
+      expect(moving()).toBe(true)
+      clock.mockReturnValue(1100) // 100 ms 뒤: 화면에는 0.79쯤이 보인다
+      ref.current!.set(0.3) // 전 목표(0.2)보다는 높지만 보이는 값보다 낮다
+      expect(moving()).toBe(true)
+      expect(fills(container)).toEqual(['70.00'])
+      clock.mockReturnValue(1200) // 다시 100 ms 뒤: 0.79 → 0.3의 100/380 — 0.66쯤
+      ref.current!.set(0.7) // 보이는 값보다 높다: 바로 오른다
+      expect(moving()).toBe(false)
+      clock.mockReturnValue(1300)
+      ref.current!.set(0.65) // 멈춰 있는 0.7에서 내려간다
+      expect(moving()).toBe(true)
+      clock.mockReturnValue(1300 + 380) // 다 내려온 뒤의 같은 높이·높은 값은 오름이다
+      ref.current!.set(0.66)
+      expect(moving()).toBe(false)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('가리는 양을 0.5% 단위로 맞추고, 그 값이 전과 같으면 DOM에 아무것도 쓰지 않는다', () => {
+    const ref = createRef<MeterHandle>()
+    const { container } = render(<Meter ref={ref} stereo />)
+    const [left, right] = windows(container)
+    ref.current!.set(0.5, 0.25)
+    const writes: string[] = []
+    const observer = new MutationObserver((records) => writes.push(...records.map((r) => `${r.attributeName}`)))
+    observer.observe(container, { attributes: true, subtree: true })
+    ref.current!.set(0.501, 0.2512) // 49.9% → 50%, 74.88% → 75%: 그대로
+    ref.current!.set(0.5, 0.25)
+    expect(observer.takeRecords()).toEqual([])
+    expect(writes).toEqual([])
+    ref.current!.set(0.5, 0.26) // 오른쪽만 바뀐다
+    const changed = new Set(observer.takeRecords().map((r) => r.target))
+    observer.disconnect()
+    expect(changed.has(left)).toBe(false)
+    expect(changed.has(right)).toBe(true)
+    expect([shiftOf(left), shiftOf(right)]).toEqual(['50.00', '74.00'])
+    // 창과 그 안의 그림은 같은 양만큼 반대로 움직인다(그림은 제자리)
+    expect(left.style.transform).toBe('translateX(-50%)')
+    expect((left.firstElementChild as HTMLElement).style.transform).toBe('translateX(50%)')
   })
 
   it('스테레오는 두 줄(오른쪽을 안 주면 같은 값), 세로는 아래에서 위로', () => {

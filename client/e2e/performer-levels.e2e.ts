@@ -23,9 +23,9 @@ const BASS = BASSIST.oderId
 
 const cards = (page: Page) => page.getByRole('region', { name: '연주자' }).getByRole('listitem')
 const bar = (page: Page, name: string) => cards(page).filter({ hasText: name }).locator('[data-orientation="horizontal"]')
-/** 막대 길이(0~100): 켜진 칸을 가리는 양(--ui-meter-shift, %)에서 — 지금 화면에 그려진 길이다(새 값까지 프레임마다 옮겨 간다) */
+/** 막대 길이(0~100): 켜진 칸을 가리는 창의 translateX(-N%)에서 — 막대가 가는 값이다(내려갈 때 화면은 그 값까지 천천히 내려온다) */
 const barLength = (page: Page, name: string) =>
-  bar(page, name).locator('[data-part="bar"]').evaluate((el) => Math.max(0, 100 - Number((el as HTMLElement).style.getPropertyValue('--ui-meter-shift') || 100)))
+  bar(page, name).locator('[data-part="window"]').evaluate((el) => Math.max(0, 100 - Math.abs(Number(/translateX\((-?[\d.]+)%\)/.exec((el as HTMLElement).style.transform)?.[1] ?? 100))))
 
 test.describe('웹 관람: 연주자별 레벨 막대', () => {
   test('레벨 틀이 오면 연주자 카드에 막대가 생겨 움직이고, 끊기면 막대 자리가 사라진다', async ({ page, mock }) => {

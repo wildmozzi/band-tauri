@@ -344,9 +344,6 @@ function PaLevelMeter({ peerId, scale, label }: { peerId: string; scale: number;
   return <Meter ref={meter} orientation="vertical" label={label} />
 }
 
-/** 방송 레벨 막대가 새 값까지 가는 시간 — 엔진 통계 간격(500 ms)보다 조금 짧게 */
-const PA_LEVEL_GLIDE_MS = 400
-
 const pickPaLevel = (stats: EngineStats | null) => stats?.paLevel ?? null
 
 /** 방송 레벨: 연주 중이면 엔진의 방송 믹스 레벨(`engine_stats.paLevel`), 관람 중이면 받고 있는 방송의 레벨 */
@@ -354,28 +351,9 @@ function BroadcastLevelMeter() {
   const paLevel = useRoomEngineStats(pickPaLevel)
   const { remoteAudioMap } = useRoomMixer()
   const meter = useRef<MeterHandle>(null)
-  // 엔진 통계는 500 ms마다 온다 — 옆의 채널 막대(수십 ms)처럼 보이게 그 사이를 이어 그린다(값 자체는 더 자주 오지 않는다)
-  const drawn = useRef<number | null>(null)
+  // 엔진 통계는 500 ms마다 온다. 옆의 채널 막대처럼 오를 때는 바로, 내릴 때는 천천히 — kit Meter가 한다(여기서 프레임마다 그리지 않는다)
   useEffect(() => {
-    if (paLevel === null) {
-      drawn.current = null
-      return
-    }
-    const to = Math.min(1, paLevel)
-    const from = drawn.current
-    if (from === null) {
-      drawn.current = to
-      meter.current?.set(to)
-      return
-    }
-    const startedAt = performance.now()
-    let frame = requestAnimationFrame(function step(now) {
-      const t = Math.min(1, Math.max(0, (now - startedAt) / PA_LEVEL_GLIDE_MS))
-      drawn.current = from + (to - from) * t
-      meter.current?.set(drawn.current)
-      if (t < 1) frame = requestAnimationFrame(step)
-    })
-    return () => cancelAnimationFrame(frame)
+    if (paLevel !== null) meter.current?.set(Math.min(1, paLevel))
   }, [paLevel])
   const senderId = Object.keys(remoteAudioMap)[0]
   if (paLevel === null && senderId) return <LevelMeter peerId={senderId} label="방송 레벨" />
