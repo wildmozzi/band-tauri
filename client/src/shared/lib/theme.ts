@@ -15,7 +15,7 @@ export const DEFAULT_THEME_PREFERENCE: ThemePreference = 'system'
 export const SYSTEM_LIGHT_QUERY = '(prefers-color-scheme: light)'
 
 /** 브라우저 주소창·작업 전환 화면의 색(<meta name="theme-color">) = 그 테마의 바탕 --ui-bg (tokens.test.ts가 대조한다) */
-export const THEME_COLOR: Record<ResolvedTheme, string> = { dark: '#0e0f11', light: '#f6f6fa' }
+export const THEME_COLOR: Record<ResolvedTheme, string> = { dark: '#141619', light: '#dad9d3' }
 
 export function parseThemePreference(raw: string | null | undefined): ThemePreference {
   return THEME_PREFERENCES.find((p) => p === raw) ?? DEFAULT_THEME_PREFERENCE

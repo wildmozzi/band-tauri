@@ -76,7 +76,7 @@ test('버튼은 부품이 정한 모양 그대로다(그라디언트·hover 이�
     })
     const label = (await b.textContent()) || (await b.getAttribute('aria-label'))
     expect(s, label ?? '').toMatchObject({ image: 'none', transform: 'none', radius: '4px', padTop: '0px' })
-    expect(s.font).toContain('IBM Plex Sans KR')
+    expect(s.font).toContain('Gothic A1')
   }
   // 직접 그린 부품의 네이티브 input은 꺼져 있어도 투명이다(모양은 형제 요소가 그린다)
   await expect(page.getByRole('slider', { name: '꺼진 슬라이더' })).toHaveCSS('opacity', '0')
@@ -275,5 +275,5 @@ test('글꼴: 자체 호스팅 woff2만, 화면에 쓰인 조각만 받는다. �
   // 홈은 부품 미리보기보다 적은 글자를 쓴다 — 쓰인 글자의 조각만 받는다
   expect(home).toBeLessThan(fonts.length)
   expect(fonts.length).toBeLessThan(150) // 전체 282개
-  expect(await page.evaluate(() => document.fonts.check("500 13px 'IBM Plex Sans KR'", '메트로놈'))).toBe(true)
+  expect(await page.evaluate(() => document.fonts.check("400 13px 'Gothic A1'", '메트로놈'))).toBe(true)
 })

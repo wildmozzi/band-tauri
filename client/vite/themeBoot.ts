@@ -13,7 +13,7 @@ export const THEME_BOOT_SCRIPT =
   `(function(){var p;try{p=localStorage.getItem('band.theme')}catch(e){}` +
   `var l=p==='light'||(p!=='dark'&&typeof matchMedia==='function'&&matchMedia('(prefers-color-scheme: light)').matches);` +
   `document.documentElement.setAttribute('data-theme',l?'light':'dark');` +
-  `var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',l?'#f6f6fa':'#0e0f11')})()`
+  `var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',l?'#dad9d3':'#141619')})()`
 
 const THEME_COLOR_META = /<meta name="theme-color"[^>]*>/g
 

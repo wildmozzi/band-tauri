@@ -223,7 +223,7 @@ export function UiPreview() {
         <Section title="레벨 막대">
           <Meter label="방송 소리" value={0.62} right={0.55} stereo />
           <div className={styles.row}>
-            <div style={{ width: 120, '--ui-meter-size': '4px' } as React.CSSProperties}>
+            <div style={{ width: 120, '--ui-meter-size': '8px' } as React.CSSProperties}>
               <Meter ref={meterRef} label="연주자 레벨" value={0.3} />
             </div>
             <UiButton size="sm" onClick={() => meterRef.current?.set(0.9)}>

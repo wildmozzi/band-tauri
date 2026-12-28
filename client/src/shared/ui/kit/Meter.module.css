@@ -1,4 +1,11 @@
-/* 굵기: --ui-meter-size (쓰는 쪽이 준다. 기본 가로 8px·세로 6px) */
+/*
+ * 레벨 막대(UI A+): 어두운 표시창(bar) 안에 꺼진 칸(::before), 켜진 칸(lit > ink), 빛 번짐(glowBox > glow > glowInk).
+ * 굵기: --ui-meter-size (쓰는 쪽이 준다. 기본 10px — 표시창 테 2px씩을 뺀 안쪽이 칸이다. 6px 아래로는 주지 않는다)
+ *
+ * 움직임은 transform뿐이다: 칸과 빛은 끝까지 다 그려 둔 채 가만히 있고(ink·glowInk), 그것을 가리는 창(lit·glow)이 레벨만큼 움직인다.
+ * 창은 한쪽으로, 안의 그림은 그만큼 반대로 옮겨 그림은 제자리에 있다 — 값이 바뀌어도 배치·그리기를 다시 하지 않는다(합성만).
+ * 빛 번짐도 같은 방식이다: 흐림(blur)은 가만히 있는 그림에 한 번만 걸린다. 크기가 프레임마다 바뀌는 요소에 blur를 걸면 프레임마다 다시 흐린다.
+ */
 .meter {
   display: flex;
   gap: 4px;
@@ -11,56 +18,150 @@
 
 .vertical {
   flex-direction: row;
-  gap: 2px;
+  gap: 3px;
   height: 100%;
 }
 
 .bar {
+  --ui-meter-shift: 102; /* 켜진 칸을 가리는 양(%) — 컴포넌트가 인라인으로 준다(0 = 다 켜짐, 102 = 다 꺼짐) */
+
+  position: relative;
   display: block;
   flex: none;
-  overflow: hidden;
-  border-radius: 2px;
-  background: var(--ui-track);
+  border-radius: 2.5px;
+  background: var(--ui-glass);
+  box-shadow: var(--ui-glass-well), 0 1px 0 var(--ui-edge-hi);
+  isolation: isolate;
 }
 
 .horizontal > .bar {
   width: 100%;
-  height: var(--ui-meter-size, 8px);
+  height: var(--ui-meter-size, 10px);
 }
 
 .vertical > .bar {
-  width: var(--ui-meter-size, 6px);
+  width: var(--ui-meter-size, 10px);
   height: 100%;
 }
 
-.fill {
+/* 꺼진 칸 */
+.bar::before {
+  position: absolute;
+  inset: 2px;
+  background: repeating-linear-gradient(to right, var(--ui-seg-off) 0 4px, transparent 4px 6px);
+  content: '';
+}
+
+.vertical > .bar::before {
+  background: repeating-linear-gradient(to top, var(--ui-seg-off) 0 3px, transparent 3px 5px);
+}
+
+/* 움직이는 창 */
+.lit,
+.glow {
+  position: absolute;
+  overflow: hidden;
+  transform: translateX(calc(var(--ui-meter-shift) * -1%));
+  will-change: transform;
+}
+
+.lit {
+  inset: 2px;
+}
+
+/* 가만히 있는 그림 */
+.ink,
+.glowInk {
   display: block;
-  width: 100%;
   height: 100%;
-  border-radius: 2px;
-  background: var(--ui-ok);
-  transform: translateX(-100%);
+  background: var(--ui-lit) linear-gradient(to right, var(--ui-lit) 0 74%, var(--ui-amber) 74% 90%, var(--ui-hot) 90%);
+  transform: translateX(calc(var(--ui-meter-shift) * 1%));
+  will-change: transform;
 }
 
-.fill[data-clip] {
-  background: var(--ui-bad);
+.ink {
+  -webkit-mask-image: repeating-linear-gradient(to right, var(--ui-mask) 0 4px, transparent 4px 6px);
+  mask-image: repeating-linear-gradient(to right, var(--ui-mask) 0 4px, transparent 4px 6px);
 }
 
-.vertical .fill {
-  transform: translateY(100%);
+.vertical .lit,
+.vertical .glow {
+  transform: translateY(calc(var(--ui-meter-shift) * 1%));
+}
+
+.vertical .ink,
+.vertical .glowInk {
+  background: var(--ui-lit) linear-gradient(to top, var(--ui-lit) 0 74%, var(--ui-amber) 74% 90%, var(--ui-hot) 90%);
+  transform: translateY(calc(var(--ui-meter-shift) * -1%));
+}
+
+.vertical .ink {
+  -webkit-mask-image: repeating-linear-gradient(to top, var(--ui-mask) 0 3px, transparent 3px 5px);
+  mask-image: repeating-linear-gradient(to top, var(--ui-mask) 0 3px, transparent 3px 5px);
+}
+
+/* 넘침(clipAt): 켜진 칸 전체가 빨강 */
+.bar[data-clip] .ink,
+.bar[data-clip] .glowInk {
+  background: var(--ui-hot);
+}
+
+/*
+ * 빛 번짐: 칸 아래(표시창 바닥 위)에 흐리게 깔린다. 다크는 표시창 밖으로 --ui-glow-spill만큼 번지고, 라이트는 표시창 안에서만 보인다(0px).
+ * 세기는 사용자가 정한 값(흐림 4px, 불투명도 0.36) — 더 세게 하지 않는다
+ */
+.glowBox {
+  position: absolute;
+  z-index: -1;
+  inset: calc(var(--ui-glow-spill) * -1);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* 창의 움직이는 쪽 끝은 흐리게 끊는다(빛이 레벨 끝에서 스르르 사라진다) — 가리개(mask)는 창과 같이 움직일 뿐 다시 그려지지 않는다 */
+.glow {
+  inset: 0 calc(var(--ui-glow-spill) + 2px);
+  -webkit-mask-image: linear-gradient(to left, transparent, var(--ui-mask) 8px);
+  mask-image: linear-gradient(to left, transparent, var(--ui-mask) 8px);
+}
+
+/* 빛은 표시창보다 2px씩 넓다(시안과 같다). 번질 자리(--ui-glow-spill)가 흐림보다 넓어야 옆이 잘리지 않는다 */
+.glowInk {
+  height: calc(100% - (var(--ui-glow-spill) - 2px) * 2);
+  margin: calc(var(--ui-glow-spill) - 2px) 0;
+  opacity: calc(0.36 * var(--ui-glow-k));
+  filter: blur(4px);
+}
+
+.vertical .glow {
+  inset: calc(var(--ui-glow-spill) + 2px) 0;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, var(--ui-mask) 8px);
+  mask-image: linear-gradient(to bottom, transparent, var(--ui-mask) 8px);
+}
+
+.vertical .glowInk {
+  height: 100%;
+  margin: 0 calc(var(--ui-glow-spill) - 2px);
 }
 
 @media (forced-colors: active) {
   .bar {
     border: 1px solid CanvasText;
+    background: Canvas;
   }
 
-  .fill {
+  .bar::before,
+  .glowBox {
+    display: none;
+  }
+
+  .ink,
+  .vertical .ink {
     forced-color-adjust: none;
     background: Highlight;
   }
 
-  .fill[data-clip] {
+  .bar[data-clip] .ink {
     background: Mark;
   }
 }

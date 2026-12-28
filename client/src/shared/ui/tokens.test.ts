@@ -14,17 +14,23 @@ function block(selector: RegExp): Record<string, string> {
 const SELECTORS = { dark: /:root,\s*\[data-theme='dark'\]/, light: /\[data-theme='light'\]/ }
 const THEMES = { dark: block(SELECTORS.dark), light: block(SELECTORS.light) }
 
-/** 사용자와 정한 값(시안, 2026-12-01 라이트 ok는 3:1로 진하게) */
+/**
+ * 사용자와 정한 값(UI A+ 시안, 2026-12-28 — docs/overhaul/ui-aplus-design.md). 신호색은 청록 하나(다크 #63e8d3, 라이트 #0a6f66).
+ * 시안과 다른 곳은 글자 대비(AA) 때문이다: 라이트의 text-faint(시안 #5f636a)·warn(시안 #8a5a00)을 진하게
+ */
 const DECIDED = {
   dark: {
-    bg: '#0e0f11', panel: '#151619', raised: '#1d1f23', line: '#272a2f', edge: '#3a3e45', text: '#e7e8eb', 'text-sub': '#a3a6ad',
-    'text-faint': '#868a92', primary: '#f0a43a', 'primary-ink': '#1a1204', accent: '#f0a43a', 'sel-bg': '#2b2416', 'sel-ink': '#f2c47e',
-    ok: '#3fcf8e', warn: '#f0c04a', bad: '#ff7378', track: '#2a2d33', cap: '#d5d7db', 'cap-edge': '#0e0f11',
+    bg: '#141619', panel: '#1b1e22', raised: '#252a2f', line: '#30353b', text: '#ede9e0', 'text-sub': '#aab0b8',
+    'text-faint': '#8d939c', primary: '#63e8d3', 'primary-ink': '#03211d', accent: '#63e8d3',
+    ok: '#63e8d3', warn: '#f4b740', bad: '#ff7a6b', track: '#0a0b0d',
+    glass: '#060b0b', lit: '#63e8d3', 'seg-off': '#16211f', amber: '#f4b740', hot: '#ff5a4a', rec: '#ff4d4d',
   },
   light: {
-    bg: '#f6f6fa', panel: '#ffffff', raised: '#ffffff', line: '#e3e3ec', edge: '#c3c4d2', text: '#1b1c22', 'text-sub': '#545766',
-    'text-faint': '#686b7b', primary: '#1b1c22', 'primary-ink': '#ffffff', accent: '#6c5ce0', 'sel-bg': '#e7e3ff', 'sel-ink': '#4436b5',
-    ok: '#269161', warn: '#96610c', bad: '#c2333a', track: '#e4e4ee', cap: '#ffffff', 'cap-edge': '#8b8da0',
+    bg: '#dad9d3', panel: '#e9e6de', raised: '#f5f3ec', line: '#bdbbb3', text: '#1b1d20', 'text-sub': '#4c5057',
+    'text-faint': '#575b62', primary: '#0a6f66', 'primary-ink': '#ffffff', accent: '#0a6f66',
+    ok: '#0a6f66', warn: '#7a4f00', bad: '#b3261e', track: '#c9c7c0',
+    // 표시창(유리)과 켜진 칸은 라이트에서도 어둡고 밝다 — 실제 장비처럼
+    glass: '#060b0b', lit: '#63e8d3', 'seg-off': '#16211f', amber: '#f4b740', hot: '#ff5a4a', rec: '#ff4d4d',
   },
 } as const
 
@@ -47,6 +53,11 @@ const TEXT_PAIRS: [ink: string, surface: string][] = [
   ['bad-ink', 'bad-hover'],
   ['accent-ink', 'accent'],
   ['sel-ink', 'sel-bg'],
+  // 표시창(유리) 위의 글자
+  ['lit', 'glass'],
+  ['lit', 'glass-hi'],
+  ['lit-dim', 'glass'],
+  ['lit-dim', 'glass-hi'],
 ]
 
 describe.each(['dark', 'light'] as const)('--ui 토큰 (%s)', (name) => {
@@ -68,6 +79,13 @@ describe.each(['dark', 'light'] as const)('--ui 토큰 (%s)', (name) => {
       expect(Math.max(contrast(theme.cap, theme[surface]), contrast(theme['cap-edge'], theme[surface])), `cap/${surface}`).toBeGreaterThanOrEqual(3)
     }
     for (const fill of ['accent', 'text-faint', 'ok']) expect(contrast(theme[fill], theme.track), `${fill}/track`).toBeGreaterThanOrEqual(3)
+  })
+
+  it('레벨 막대: 켜진 칸(신호색·호박색·빨강)은 표시창과 3:1 이상, 꺼진 칸은 표시창과 구분된다', () => {
+    for (const seg of ['lit', 'amber', 'hot', 'rec']) expect(contrast(theme[seg], theme.glass), `${seg}/glass`).toBeGreaterThanOrEqual(3)
+    // 꺼진 칸은 정보가 아니라 자리 표시다 — 보이기만 하면 된다
+    expect(contrast(theme['seg-off'], theme.glass)).toBeGreaterThan(1.1)
+    expect(contrast(theme.lit, theme['seg-off'])).toBeGreaterThanOrEqual(3)
   })
 
   it('포커스·강조색은 세 면과 3:1 이상(글자 아닌 표시)', () => {

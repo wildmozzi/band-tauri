@@ -74,7 +74,7 @@
 
 /* 연주자별 레벨 막대(P2-32): 이름·악기 아래 가로 한 줄 */
 .who > .level {
-  --ui-meter-size: 4px;
+  --ui-meter-size: 8px;
 
   margin-top: 5px;
 }

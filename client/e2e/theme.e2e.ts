@@ -13,7 +13,7 @@ import { expect, test } from './test'
 
 const BG = { dark: 'rgb(14, 15, 17)', light: 'rgb(246, 246, 250)' } as const
 const INK = { dark: 'rgb(231, 232, 235)', light: 'rgb(27, 28, 34)' } as const
-const THEME_COLOR = { dark: '#0e0f11', light: '#f6f6fa' } as const
+const THEME_COLOR = { dark: '#141619', light: '#dad9d3' } as const
 type Theme = keyof typeof BG
 const STORAGE_KEY = 'band.theme'
 
@@ -93,9 +93,9 @@ test.describe('첫 그리기 — 앱 묶음이 돌기 전에 테마가 정해져
     await page.emulateMedia({ colorScheme: 'light' })
     await page.goto('/')
     const meta = page.locator('meta[name="theme-color"]')
-    await expect(meta).toHaveAttribute('content', '#f6f6fa')
+    await expect(meta).toHaveAttribute('content', '#dad9d3')
     await page.emulateMedia({ colorScheme: 'dark' })
-    await expect(meta).toHaveAttribute('content', '#0e0f11')
+    await expect(meta).toHaveAttribute('content', '#141619')
   })
 })
 

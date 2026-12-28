@@ -296,7 +296,8 @@ describe('Avatar', () => {
 })
 
 describe('Meter', () => {
-  const fills = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('[data-part="fill"]')].map((el) => el.style.transform)
+  // 막대마다 켜진 칸을 가리는 양(%) — 0이면 다 켜짐. 칸과 가리개는 이 값으로 transform만 바뀐다(Meter.module.css)
+  const fills = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('[data-part="bar"]')].map((el) => el.style.getPropertyValue('--ui-meter-shift'))
 
   it('ref.set()은 리렌더 없이 그리고, 값이 그대로인 리렌더는 그 레벨을 지우지 않는다', () => {
     const ref = createRef<MeterHandle>()
@@ -306,32 +307,32 @@ describe('Meter', () => {
       return <Meter ref={ref} label={`레벨`} value={0.25} className={`n${n}`} />
     }
     const { container, rerender } = render(<Host n={1} />)
-    expect(fills(container)).toEqual(['translateX(-75.00%)'])
+    expect(fills(container)).toEqual(['75.00'])
     ref.current!.set(0.9)
     expect(renders).toBe(1)
-    expect(fills(container)).toEqual(['translateX(-10.00%)'])
+    expect(fills(container)).toEqual(['10.00'])
     expect(screen.getByRole('meter', { name: '레벨' }).getAttribute('aria-valuenow')).toBe('90')
     rerender(<Host n={2} />)
-    expect(fills(container)).toEqual(['translateX(-10.00%)'])
+    expect(fills(container)).toEqual(['10.00'])
     expect(screen.getByRole('meter').getAttribute('aria-valuenow')).toBe('90')
   })
 
   it('0~1 밖과 NaN을 자른다', () => {
     const ref = createRef<MeterHandle>()
     const { container } = render(<Meter ref={ref} />)
-    // 0은 조금 더 민다(-101% — 소수 px 자리에서 끝에 1px이 남지 않게)
-    for (const [v, expected] of [[2, '0.00'], [-1, '101'], [NaN, '101']] as const) {
+    // 0은 조금 더 민다(102% — 소수 px 자리에서 끝에 1px이 남지 않게)
+    for (const [v, expected] of [[2, '0.00'], [-1, '102'], [NaN, '102']] as const) {
       ref.current!.set(v)
-      expect(fills(container)).toEqual([`translateX(-${expected}%)`])
+      expect(fills(container)).toEqual([expected])
     }
   })
 
   it('스테레오는 두 줄(오른쪽을 안 주면 같은 값), 세로는 아래에서 위로', () => {
     const ref = createRef<MeterHandle>()
     const { container } = render(<Meter ref={ref} stereo orientation="vertical" value={0.5} right={0.25} />)
-    expect(fills(container)).toEqual(['translateY(50.00%)', 'translateY(75.00%)'])
+    expect(fills(container)).toEqual(['50.00', '75.00'])
     ref.current!.set(1)
-    expect(fills(container)).toEqual(['translateY(0.00%)', 'translateY(0.00%)'])
+    expect(fills(container)).toEqual(['0.00', '0.00'])
   })
 
   it('이름이 없으면 장식, unmount 뒤 set은 조용히 무시', () => {
@@ -2009,7 +2010,7 @@ describe('설정 화면에서 쓰는 변형 (UI 개편 3단계 d)', () => {
   it('Meter clipAt: 그 값을 넘는 동안만 막대에 넘침 표시가 붙는다(넘지 않으면 속성을 건드리지 않는다)', () => {
     const ref = createRef<MeterHandle>()
     const { container } = render(<Meter ref={ref} label="레벨" clipAt={0.9} />)
-    const fill = container.querySelector<HTMLElement>('[data-part="fill"]')!
+    const fill = container.querySelector<HTMLElement>('[data-part="bar"]')!
     ref.current!.set(0.9)
     expect(fill.hasAttribute('data-clip')).toBe(false)
     ref.current!.set(0.91)
