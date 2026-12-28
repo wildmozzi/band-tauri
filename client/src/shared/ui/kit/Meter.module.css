@@ -1,5 +1,6 @@
 /*
- * 레벨 막대(UI A+): 어두운 표시창(bar) 안에 꺼진 칸(::before), 켜진 칸(lit > ink), 빛 번짐(glowBox > glow > glowInk).
+ * 레벨 막대(UI A+): 어두운 표시창(bar) 안에 꺼진 칸(::before), 켜진 칸(well > lit > ink), 빛 번짐(glowBox > glow > glowInk).
+ * well·glowBox는 가만히 있는 테두리다: 밀려난 창이 밖으로 나가 보이거나 페이지를 늘리지(스크롤) 않게 자른다.
  * 굵기: --ui-meter-size (쓰는 쪽이 준다. 기본 10px — 표시창 테 2px씩을 뺀 안쪽이 칸이다. 6px 아래로는 주지 않는다)
  *
  * 움직임은 transform뿐이다: 칸과 빛은 끝까지 다 그려 둔 채 가만히 있고(ink·glowInk), 그것을 가리는 창(lit·glow)이 레벨만큼 움직인다.
@@ -65,8 +66,14 @@
   will-change: transform;
 }
 
-.lit {
+.well {
+  position: absolute;
   inset: 2px;
+  overflow: hidden;
+}
+
+.lit {
+  inset: 0;
 }
 
 /* 가만히 있는 그림 */

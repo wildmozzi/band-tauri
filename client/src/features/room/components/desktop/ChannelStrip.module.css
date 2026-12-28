@@ -61,6 +61,12 @@
   height: 18px;
 }
 
+/* 값(dB·ms)은 숫자 글꼴로 — 한글("내 입력")은 본문 글꼴로 그려진다 */
+.value,
+.footer {
+  font-family: var(--ui-font-num);
+}
+
 .pan {
   display: flex;
   flex: none;

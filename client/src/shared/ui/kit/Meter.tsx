@@ -78,8 +78,10 @@ export const Meter = forwardRef<MeterHandle, MeterProps>(function Meter(
           <span className={styles.glowInk} />
         </span>
       </span>
-      <span className={styles.lit}>
-        <span className={styles.ink} data-part="fill" />
+      <span className={styles.well}>
+        <span className={styles.lit}>
+          <span className={styles.ink} data-part="fill" />
+        </span>
       </span>
     </span>
   )

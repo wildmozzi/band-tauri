@@ -83,7 +83,11 @@
   --ui-glass-well: inset 0 0 0 1px #000, inset 0 2px 4px #000; /* 표시창이 파인 그늘 */
   --ui-cap-shadow: 0 2px 3px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.45); /* 손잡이가 떠 있는 그늘 */
   --ui-lamp-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 0 7px -1px currentColor; /* 표시등 둘레(다크는 빛, 라이트는 어두운 테) */
-  --ui-lamp-pulse: infinite; /* 켜짐 표시등이 퍼지는 횟수(라이트는 0 — 퍼지지 않는다) */
+  /*
+   * 켜짐 표시등의 빛이 퍼지는 횟수. 시안은 다크에서 끝없이 퍼지지만(infinite) 지금은 꺼 둔다(0): 끝없는 움직임은 화면이 가만히 있어도
+   * 프레임을 계속 만들게 한다 — 측정값과 켤지 말지는 docs/overhaul/ui-aplus-design.md "열린 질문". 켜려면 다크만 infinite로 바꾼다
+   */
+  --ui-lamp-pulse: 0;
   --ui-glow-primary: 0 0 14px -2px rgba(99, 232, 211, 0.45); /* 주 버튼 둘레의 은은한 빛 */
 
   /* 사용자 강조색 파생 비율(아래 data-accent='custom') */
