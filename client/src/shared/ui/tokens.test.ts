@@ -23,12 +23,14 @@ const DECIDED = {
     bg: '#141619', panel: '#1b1e22', raised: '#252a2f', line: '#30353b', text: '#ede9e0', 'text-sub': '#aab0b8',
     'text-faint': '#8d939c', primary: '#63e8d3', 'primary-ink': '#03211d', accent: '#63e8d3',
     ok: '#63e8d3', warn: '#f4b740', bad: '#ff7a6b', track: '#0a0b0d',
+    edge: '#3c424a', 'sel-bg': '#253a3b', 'sel-ink': '#8ff0e0', cap: '#d5d8db', 'cap-edge': '#0b0c0e',
     glass: '#060b0b', lit: '#63e8d3', 'seg-off': '#16211f', amber: '#f4b740', hot: '#ff5a4a', rec: '#ff4d4d',
   },
   light: {
     bg: '#dad9d3', panel: '#e9e6de', raised: '#f5f3ec', line: '#bdbbb3', text: '#1b1d20', 'text-sub': '#4c5057',
     'text-faint': '#575b62', primary: '#0a6f66', 'primary-ink': '#ffffff', accent: '#0a6f66',
     ok: '#0a6f66', warn: '#7a4f00', bad: '#b3261e', track: '#c9c7c0',
+    edge: '#a9a79f', 'sel-bg': '#cad5cd', 'sel-ink': '#07544d', cap: '#2a2d31', 'cap-edge': '#17191c',
     // 표시창(유리)과 켜진 칸은 라이트에서도 어둡고 밝다 — 실제 장비처럼
     glass: '#060b0b', lit: '#63e8d3', 'seg-off': '#16211f', amber: '#f4b740', hot: '#ff5a4a', rec: '#ff4d4d',
   },
