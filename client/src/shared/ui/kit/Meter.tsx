@@ -1,10 +1,9 @@
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef } from 'react'
 import { cx } from '../cx'
-import type { MeterMotion } from './meterMotion'
 import styles from './Meter.module.css'
 
 export interface MeterHandle {
-  /** 레벨(0~1)을 리렌더 없이 그린다 — 그 값까지 프레임마다 부드럽게 옮긴다. 스테레오면 두 번째 값이 오른쪽(없으면 왼쪽과 같다) */
+  /** 레벨(0~1)을 리렌더 없이 그린다 — 오를 때는 바로, 내릴 때는 천천히 내려온다. 스테레오면 두 번째 값이 오른쪽(없으면 왼쪽과 같다) */
   set: (level: number, right?: number) => void
 }
 
@@ -26,27 +25,24 @@ const ORIENTATION = { horizontal: styles.horizontal, vertical: styles.vertical }
 
 const clamp01 = (n: number) => (n > 0 ? Math.min(n, 1) : 0) // NaN·음수는 0
 
-/** 막대마다 지금 그려져 있는 레벨 */
+/** 막대마다 마지막으로 그린 레벨(오르는지 내리는지 가린다) */
 const shown = new WeakMap<HTMLElement, number>()
 
-/** 막대 하나를 그 레벨로 그린다: 켜진 칸을 가리는 양(%)만 바꾼다 — 가리개와 칸이 transform으로 움직여 배치·그리기를 다시 하지 않는다 */
-function draw(bar: HTMLElement, level: number) {
+/**
+ * 막대 하나를 그 레벨로 그린다: 켜진 칸을 가리는 양(%)만 바꾼다 — 가리개와 칸이 transform으로 움직여 배치·그리기를 다시 하지 않는다.
+ * move면 오를 때는 바로, 내릴 때는 천천히 내려온다(Meter.module.css의 transition). 프레임마다 값을 쓰지 않는다 — 그렇게 하면 프레임마다
+ * 스타일을 다시 계산한다(측정값은 docs/overhaul/ui-aplus-design.md)
+ */
+function draw(bar: HTMLElement, level: number, move: boolean) {
+  const from = shown.get(bar) ?? 0
   shown.set(bar, level)
+  const how = move && level < from ? 'down' : undefined
+  if (bar.dataset.move !== how) {
+    if (how) bar.dataset.move = how
+    else delete bar.dataset.move
+  }
   // 0이면 조금 더 민다: 막대 위치가 소수 px일 때 끝에 1px이 남는다
   bar.style.setProperty('--ui-meter-shift', level > 0 ? ((1 - level) * 100).toFixed(2) : '102')
-}
-
-/** 부드럽게 옮기는 조각(meterMotion)은 처음 set() 때 받는다 — 첫 화면 JS에 싣지 않는다. 받기 전과 못 받았을 때는 바로 그린다 */
-let motion: MeterMotion | undefined
-let motionWanted = false
-function wantMotion() {
-  motionWanted = true
-  void import('./meterMotion').then(
-    (m) => {
-      motion = m.createMeterMotion(draw, (bar) => shown.get(bar) ?? 0)
-    },
-    () => {},
-  )
 }
 
 /**
@@ -62,14 +58,11 @@ export const Meter = forwardRef<MeterHandle, MeterProps>(function Meter(
   useImperativeHandle(
     ref,
     () => ({
-      set: (l, r) => {
-        if (!motionWanted) wantMotion()
-        paint(rootRef.current, l, r, motion)
-      },
+      set: (l, r) => paint(rootRef.current, l, r, true),
     }),
     [],
   )
-  useLayoutEffect(() => paint(rootRef.current, value, right), [value, right, stereo, orientation, clipAt, label])
+  useLayoutEffect(() => paint(rootRef.current, value, right, false), [value, right, stereo, orientation, clipAt, label])
 
   const bar = (
     <span className={styles.bar} data-part="bar">
@@ -103,8 +96,8 @@ export const Meter = forwardRef<MeterHandle, MeterProps>(function Meter(
   )
 })
 
-/** move가 있으면 그 값까지 부드럽게, 없으면 바로. 읽어 주는 값(aria)과 넘침 표시는 늘 새 값으로 바로 바꾼다 */
-function paint(root: HTMLElement | null, left: number, right: number = left, move?: MeterMotion) {
+/** move면 내릴 때 천천히, 아니면 바로. 읽어 주는 값(aria)과 넘침 표시는 늘 새 값으로 바로 바꾼다 */
+function paint(root: HTMLElement | null, left: number, right: number = left, move: boolean) {
   if (!root) return
   const levels = [clamp01(left), clamp01(right)]
   const clipAt = root.dataset.clipAt === undefined ? Infinity : Number(root.dataset.clipAt)
@@ -115,11 +108,7 @@ function paint(root: HTMLElement | null, left: number, right: number = left, mov
     const bar = root.children[i] as HTMLElement
     // 넘침 여부가 바뀔 때만 속성을 건드린다(매번 스타일을 다시 계산하지 않게)
     if (bar.hasAttribute('data-clip') !== level > clipAt) bar.toggleAttribute('data-clip', level > clipAt)
-    if (move) move.to(bar, level)
-    else {
-      motion?.drop(bar)
-      draw(bar, level)
-    }
+    draw(bar, level, move)
   }
   if (root.getAttribute('role') === 'meter') {
     const now = String(Math.round(peak * 100))

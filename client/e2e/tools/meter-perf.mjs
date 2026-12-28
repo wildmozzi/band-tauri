@@ -2,7 +2,7 @@
  * 레벨 막대가 움직이는 합주실 화면의 메인 스레드 비용을 잰다 (UI A+ 1단계, CI 밖의 수동 도구).
  *
  *   npm run e2e:build
- *   node e2e/tools/meter-perf.mjs --dist e2e/.dist --label after [--seconds 30] [--runs 3] [--css "<끼울 CSS>"] [--out result.json]
+ *   node e2e/tools/meter-perf.mjs --dist e2e/.dist --label after [--seconds 30] [--runs 3] [--css "<끼울 CSS>"] [--out result.json] [--browser edge-gpu]
  *
  * e2e 빌드(가짜 주소)를 직접 띄워 /dev/room?view=performer&levels=move(연주자 5명 + 전체, 960×600, 다크)와 관객 PA 탭을
  * 보통 속도와 CPU 4배 느리게로 연다. 한 번에 seconds초를 trace로 기록해 렌더러 메인 스레드 시간을 종류별(스크립트 / 스타일+배치 / 그리기 / 합성 준비)로
@@ -131,7 +131,11 @@ const CASES = [
   { name: 'pa 1x', query: 'view=performer&theme=dark&levels=move&pa=tab', throttle: 1 },
   { name: 'pa 4x', query: 'view=performer&theme=dark&levels=move&pa=tab', throttle: 4 },
 ]
-const browser = await chromium.launch()
+// --browser edge-gpu: 실제 창(headed) Edge + 하드웨어 GPU로 잰다 — WebView2와 같은 엔진이고, 합성 단계에서 도는 움직임(transform transition)이
+// 메인 스레드를 쓰지 않는지는 이쪽에서만 보인다(headless는 움직임을 모두 메인 스레드에서 돌린다)
+const browser = arg('browser', 'headless') === 'edge-gpu'
+  ? await chromium.launch({ channel: 'msedge', headless: false, args: ['--ignore-gpu-blocklist', '--enable-gpu-rasterization'] })
+  : await chromium.launch()
 const result = {}
 for (const c of CASES) {
   const samples = []

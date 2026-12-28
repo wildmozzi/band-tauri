@@ -327,6 +327,24 @@ describe('Meter', () => {
     }
   })
 
+  it('set()은 내릴 때만 천천히 내려온다는 표시(data-move)를 붙인다 — 오를 때와 value 속성은 바로 그린다', () => {
+    const ref = createRef<MeterHandle>()
+    const { container, rerender } = render(<Meter ref={ref} value={0.5} />)
+    const bar = container.querySelector<HTMLElement>('[data-part="bar"]')!
+    expect(bar.dataset.move).toBeUndefined()
+    ref.current!.set(0.8)
+    expect(bar.dataset.move).toBeUndefined()
+    ref.current!.set(0.3)
+    expect(bar.dataset.move).toBe('down')
+    ref.current!.set(0.3) // 같은 값은 오르는 쪽으로 친다
+    expect(bar.dataset.move).toBeUndefined()
+    ref.current!.set(0.1)
+    expect(bar.dataset.move).toBe('down')
+    rerender(<Meter ref={ref} value={0} />)
+    expect(bar.dataset.move).toBeUndefined()
+    expect(fills(container)).toEqual(['102'])
+  })
+
   it('스테레오는 두 줄(오른쪽을 안 주면 같은 값), 세로는 아래에서 위로', () => {
     const ref = createRef<MeterHandle>()
     const { container } = render(<Meter ref={ref} stereo orientation="vertical" value={0.5} right={0.25} />)
