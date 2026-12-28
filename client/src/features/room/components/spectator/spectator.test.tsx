@@ -212,7 +212,11 @@ describe('PerformerCards', () => {
 
   describe('연주자별 레벨 막대(P2-32, 설계 2.5절)', () => {
     const bar = (card: HTMLElement) => card.querySelector<HTMLElement>('[data-orientation="horizontal"]')
-    const fill = (card: HTMLElement) => bar(card)?.querySelector<HTMLElement>('[data-part="fill"]')?.style.transform
+    // 켜진 칸을 가리는 양(%) — 0이면 가득, 102면 꺼짐(kit Meter)
+    const fill = (card: HTMLElement) => {
+      const n = Math.abs(Number(/translateX\((-?[\d.]+)%\)/.exec(bar(card)?.querySelector<HTMLElement>('[data-part="window"]')?.style.transform ?? '')?.[1]))
+      return n === 102 ? '102' : n.toFixed(2)
+    }
     const setLevels = (performerLevels: Record<string, number> | null) => act(() => store.patch('levels', { performerLevels }))
 
     it('레벨이 오지 않으면(연결 없음·옛 방송 담당 앱) 막대 자리를 그리지 않는다', async () => {
@@ -228,11 +232,11 @@ describe('PerformerCards', () => {
       const [doyun, seoyeon] = screen.getAllByRole('listitem')
       expect(bar(doyun)!.getAttribute('aria-hidden')).toBe('true')
       expect(bar(doyun)!.getAttribute('role')).toBeNull()
-      expect(fill(doyun)).toBe('translateX(-0.00%)') // 0 dB: 가득
-      expect(fill(seoyeon)).toBe('translateX(-50.00%)') // −30 dB: 절반(dB 눈금)
+      expect(fill(doyun)).toBe('0.00') // 0 dB: 가득
+      expect(fill(seoyeon)).toBe('50.00') // −30 dB: 절반(dB 눈금)
       // 오를 때는 바로
       setLevels({ doyun: 1, seoyeon: 1 })
-      expect(fill(seoyeon)).toBe('translateX(-0.00%)')
+      expect(fill(seoyeon)).toBe('0.00')
     })
 
     it('방송 담당 카드의 막대는 그 사람 악기의 레벨이다 — 믹서가 쓰는 방송 전체 레벨(audioLevels)과 다른 값을 그린다', async () => {
@@ -241,10 +245,10 @@ describe('PerformerCards', () => {
       act(() => store.patch('levels', { audioLevels: { doyun: 90 }, masterLevel: 90 }))
       setLevels({ doyun: 10 ** (-30 / 20), seoyeon: 0 })
       await waitFor(() => expect(bar(screen.getAllByRole('listitem')[0])).not.toBeNull())
-      expect(fill(screen.getAllByRole('listitem')[0])).toBe('translateX(-50.00%)')
+      expect(fill(screen.getAllByRole('listitem')[0])).toBe('50.00')
       // 믹서 틱이 audioLevels를 갈아 끼워도 막대는 그대로
       act(() => store.patch('levels', { audioLevels: { doyun: 10 }, masterLevel: 10 }))
-      expect(fill(screen.getAllByRole('listitem')[0])).toBe('translateX(-50.00%)')
+      expect(fill(screen.getAllByRole('listitem')[0])).toBe('50.00')
     })
 
     it('방송 담당이 바뀌는 사이(빈 값)에는 0으로 내려간 막대가 자리를 지키고, 레벨이 없어지면(null) 자리도 뺀다', async () => {
@@ -252,7 +256,7 @@ describe('PerformerCards', () => {
       setLevels({ doyun: 1 })
       await waitFor(() => expect(bar(screen.getAllByRole('listitem')[0])).not.toBeNull())
       // 관객 PA에서 음소거됐거나 틀에 없는 연주자는 0 — 따로 표시하지 않는다
-      expect(fill(screen.getAllByRole('listitem')[1])).toBe('translateX(-101%)')
+      expect(fill(screen.getAllByRole('listitem')[1])).toBe('102')
       setLevels({})
       for (const card of screen.getAllByRole('listitem')) expect(bar(card)).not.toBeNull()
       setLevels(null)

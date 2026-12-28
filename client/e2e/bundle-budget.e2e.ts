@@ -46,6 +46,7 @@ import { expect, test } from './test'
  * → 183.62 kB(P2-32 C2: 연주자별 레벨 — 첫 묶음에는 `levels` 채널을 받아 넘기는 자리(useViewerAudio)·읽는 훅 둘(roomHooks)·
  *   카드의 막대 자리만. 틀·순서·지연·그리기(levelFrame·viewerLevels·PerformerLevelMeter)는 레벨이 올 때 받는 조각이다). 남은 여유 1.4 kB
  * → 183.64 kB(#376 리뷰: 레벨 조각을 못 받으면 3초 뒤 한 번 더, 닫힌 연결에는 붙이지 않기, Meter의 0은 -101%)
+ * → 183.81 kB(P2-44 UI A+ 1단계: Meter의 칸·빛 구조와 내릴 때 움직임 표시. 움직임 자체는 CSS라 JS가 없다). 남은 여유 1.2 kB
  */
 const FIRST_LOAD_JS_GZIP_KB = 185
 
@@ -276,10 +277,15 @@ test('글꼴 선언은 첫 화면 CSS에 없고, 산출물은 woff2 조각뿐이
   expect(faces).toHaveLength(1)
   const css = read('assets/' + faces[0])
   expect(css.includes('data:'), '작은 조각이 base64로 실림').toBe(false)
-  // 굵기는 tokens.css의 --ui-weight-regular·bold 둘뿐이다(굵기마다 한글 조각을 따로 받으므로 늘리면 화면마다 받는 양이 는다)
-  expect([...new Set([...css.matchAll(/font-weight:\s*(\d+)/g)].map(m => m[1]))].sort()).toEqual(['400', '600'])
+  // 한글 글꼴(Gothic A1)의 굵기는 tokens.css의 --ui-weight-regular·bold 둘뿐이다(굵기마다 한글 조각을 따로 받으므로 늘리면 화면마다 받는 양이 는다).
+  // 숫자 글꼴(Barlow Semi Condensed 500·600)과 표시창 숫자(Doto 900)는 라틴 한 조각씩이다
+  const weights = (family: string) => new Set(assets.filter(f => f.startsWith(family) && f.endsWith('.woff2')).map(f => f.match(/-(\d{3})-normal/)?.[1]))
+  expect([...new Set([...css.matchAll(/font-weight:\s*(\d+)/g)].map(m => m[1]))].sort()).toEqual(['400', '500', '600', '900'])
   const woff2 = assets.filter(f => f.endsWith('.woff2'))
   expect(woff2.length).toBeGreaterThan(150)
-  expect(new Set(woff2.map(f => f.match(/-(\d{3})-normal/)?.[1]))).toEqual(new Set(['400', '600']))
+  expect(weights('gothic-a1-')).toEqual(new Set(['400', '600']))
+  expect(weights('barlow-semi-condensed-')).toEqual(new Set(['500', '600']))
+  expect(weights('doto-')).toEqual(new Set(['900']))
+  expect(woff2.filter(f => !/^(gothic-a1|barlow-semi-condensed|doto)-/.test(f))).toEqual([])
   expect(assets.filter(f => f.endsWith('.woff'))).toEqual([])
 })

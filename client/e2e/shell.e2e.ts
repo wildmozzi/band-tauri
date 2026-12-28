@@ -28,8 +28,8 @@ const PC = { width: 1200, height: 700 }
 const PHONE = { width: 390, height: 780 }
 const PHONE_SMALL = { width: 320, height: 568 }
 const THEMES = [
-  { id: 'dark', bg: 'rgb(14, 15, 17)' },
-  { id: 'light', bg: 'rgb(246, 246, 250)' },
+  { id: 'dark', bg: 'rgb(20, 22, 25)' },
+  { id: 'light', bg: 'rgb(218, 217, 211)' },
 ] as const
 const SHOT = { maxDiffPixelRatio: 0.001 } as const
 

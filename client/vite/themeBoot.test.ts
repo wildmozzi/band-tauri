@@ -80,7 +80,7 @@ describe('첫 그리기 전 테마 스크립트', () => {
 
   it('theme-color meta가 없거나 여럿이면 빌드를 멈춘다', () => {
     expect(() => injectThemeBoot('<head><title>x</title></head>')).toThrow(/하나 있어야/)
-    const meta = '<meta name="theme-color" content="#0e0f11" />'
+    const meta = '<meta name="theme-color" content="#141619" />'
     expect(() => injectThemeBoot(`<head>${meta}${meta}</head>`)).toThrow(/지금 2개/)
   })
 

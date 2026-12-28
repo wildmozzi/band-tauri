@@ -1,8 +1,11 @@
-/* 손잡이 크기(--ui-cap-w × --ui-cap-h)는 그림과 네이티브 손잡이가 같이 쓴다 */
+/*
+ * 슬라이더·페이더(UI A+): 파인 홈과 금속 손잡이. 세로(페이더)는 손잡이 가운데 줄과 옆의 눈금이 있다.
+ * 손잡이 크기(--ui-cap-w × --ui-cap-h)는 그림과 네이티브 손잡이가 같이 쓴다. 누르는 자리는 input이 덮는 부품 전체다
+ */
 .slider {
   --ui-slider-ratio: 0; /* 값의 위치(0~1) — 컴포넌트가 인라인으로 준다 */
-  --ui-cap-w: 18px;
-  --ui-cap-h: 18px;
+  --ui-cap-w: 12px;
+  --ui-cap-h: 20px;
 
   position: relative;
   display: block;
@@ -15,8 +18,8 @@
 }
 
 .barCap {
-  --ui-cap-w: 6px;
-  --ui-cap-h: 14px;
+  --ui-cap-w: 8px;
+  --ui-cap-h: 16px;
 }
 
 /* 좁은 화면의 손가락 조작(가로) — 손잡이 크기 변형(barCap)보다 뒤에 적는다 */
@@ -31,12 +34,24 @@
 }
 
 .vertical {
-  --ui-cap-w: 20px;
-  --ui-cap-h: 12px;
+  --ui-cap-w: 26px;
+  --ui-cap-h: 24px;
 
-  width: 24px;
+  width: 28px;
   height: 100%;
   min-height: 48px;
+}
+
+/* 페이더 눈금: 손잡이 가운데가 오가는 구간을 여덟 칸으로 */
+.vertical::after {
+  position: absolute;
+  top: calc(var(--ui-cap-h) / 2);
+  right: -1px;
+  bottom: calc(var(--ui-cap-h) / 2);
+  width: 5px;
+  background: repeating-linear-gradient(to bottom, var(--ui-text-faint) 0 1px, transparent 1px 12.5%);
+  opacity: 0.55;
+  content: '';
 }
 
 .input {
@@ -105,11 +120,11 @@
   left: 0;
   overflow: hidden;
   width: 100%;
-  height: 6px;
-  margin-top: -3px;
-  border: 1px solid var(--ui-edge-strong); /* 안은 track 그대로 — 채움과의 대비를 지킨다 */
+  height: 5px;
+  margin-top: -2.5px;
   border-radius: 3px;
   background: var(--ui-track);
+  box-shadow: inset 0 1px 2px var(--ui-edge-lo), 0 1px 0 var(--ui-edge-hi);
 }
 
 .fill {
@@ -129,24 +144,20 @@
   left: calc(var(--ui-slider-ratio) * (100% - var(--ui-cap-w)));
   width: var(--ui-cap-w);
   height: var(--ui-cap-h);
-  border: 1px solid var(--ui-cap-edge);
-  border-radius: 50%;
-  background: var(--ui-cap);
-}
-
-.barCap > .cap {
-  border-radius: 2px;
+  border-radius: 2.5px;
+  background: var(--ui-cap) var(--ui-cap-face);
+  box-shadow: var(--ui-cap-shadow);
 }
 
 .vertical > .track {
-  top: 0;
-  left: calc(50% - 1px);
-  width: 2px;
-  height: 100%;
+  top: 6px;
+  bottom: 6px;
+  left: calc(50% - 2px);
+  width: 4px;
+  height: auto;
   margin-top: 0;
-  border: 0;
-  border-radius: 0;
-  background: var(--ui-edge-strong);
+  border-radius: 2px;
+  box-shadow: inset 0 1px 3px var(--ui-edge-lo), 0 1px 0 var(--ui-edge-hi), 1px 0 0 var(--ui-edge-hi);
 }
 
 .vertical > .track > .fill {
@@ -157,6 +168,17 @@
   top: calc((1 - var(--ui-slider-ratio)) * (100% - var(--ui-cap-h)));
   left: calc(50% - var(--ui-cap-w) / 2);
   border-radius: 3px;
+}
+
+/* 손잡이 가운데 줄 */
+.vertical > .cap::after {
+  position: absolute;
+  top: calc(50% - 1px);
+  right: 2px;
+  left: 2px;
+  height: 2px;
+  background: var(--ui-cap-line);
+  content: '';
 }
 
 @media (forced-colors: active) {
@@ -179,9 +201,17 @@
     background: CanvasText;
   }
 
+  .vertical::after {
+    display: none;
+  }
+
   .cap {
     forced-color-adjust: none;
-    border-color: CanvasText;
+    border: 1px solid CanvasText;
     background: Canvas;
+  }
+
+  .vertical > .cap::after {
+    background: CanvasText;
   }
 }

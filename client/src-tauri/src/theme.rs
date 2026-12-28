@@ -12,10 +12,10 @@ use tauri::Theme;
 /// 앱 설정 폴더 안의 파일 이름
 pub const THEME_FILE: &str = "theme.json";
 
-/// 다크 바탕 `#0e0f11`
-pub const DARK_BG: Color = Color(0x0e, 0x0f, 0x11, 0xff);
-/// 라이트 바탕 `#f6f6fa`
-pub const LIGHT_BG: Color = Color(0xf6, 0xf6, 0xfa, 0xff);
+/// 다크 바탕 `#141619`
+pub const DARK_BG: Color = Color(0x14, 0x16, 0x19, 0xff);
+/// 라이트 바탕 `#dad9d3`
+pub const LIGHT_BG: Color = Color(0xda, 0xd9, 0xd3, 0xff);
 
 /// 고른 값. 저장 파일·커맨드 인자 모두 이 세 낱말이다
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

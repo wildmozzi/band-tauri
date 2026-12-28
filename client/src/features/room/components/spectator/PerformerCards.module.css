@@ -74,7 +74,11 @@
 
 /* 연주자별 레벨 막대(P2-32): 이름·악기 아래 가로 한 줄 */
 .who > .level {
-  --ui-meter-size: 4px;
+  --ui-meter-size: 8px;
+
+  /* 이 막대는 dB 눈금(−60..0 dB)이다: 호박색은 −6 dB(90%), 빨강은 −1 dB(98.3%)부터 — 기본 자리(74%·90%)면 −15.6 dB·−6 dB에 켜진다 */
+  --ui-meter-amber-at: 90%;
+  --ui-meter-hot-at: 98.3%;
 
   margin-top: 5px;
 }

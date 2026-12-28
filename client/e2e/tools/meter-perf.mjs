@@ -1,0 +1,198 @@
+/**
+ * 레벨 막대가 움직이는 합주실 화면의 비용을 잰다 (UI A+ 1단계, CI 밖의 수동 도구).
+ *
+ *   npm run e2e:build
+ *   node e2e/tools/meter-perf.mjs --dist e2e/.dist --label after [--seconds 30] [--runs 3] [--css "<끼울 CSS>"] [--out result.json]
+ *                                 [--browser edge-gpu] [--only "room 1x,web phone 4x"]
+ *
+ * e2e 빌드(가짜 주소)를 직접 띄워 레벨이 100 ms마다 바뀌는 미리보기(`levels=move`, 다크)를 연다:
+ *   room — 앱 합주실(연주자 5명 + 전체, 960×600), pa — 그 화면의 관객 PA 탭, viewer pa — 연주하지 않는 권한자의 관객 PA 탭,
+ *   web pc — 웹 관람(1200×700), web phone — 웹 관람 휴대폰(390×780). 1x는 보통 속도, 4x는 CPU 4배 느리게.
+ * 한 번에 seconds초를 trace로 기록해
+ *   - 렌더러 메인 스레드 시간(ms/초)을 종류별(스크립트 / 스타일+배치 / 그리기 / 합성 준비 / 그 밖)로 나누고,
+ *   - 합성(Compositor)·래스터(CompositorTileWorker)·GPU(CrGpuMain, VizCompositorThread) 스레드가 일한 시간(ms/초)을 더하고,
+ *   - 그려진 프레임 수(DrawFrame)와 메인 스레드 프레임 수(BeginMainThreadFrame), 50 ms 넘는 작업을 센다.
+ * runs번 재서 가운데 값을 내고, 메인 스레드 합계는 최소~최대도 같이 찍는다.
+ *
+ * 페이지 안에서 아무것도 돌리지 않는다(프레임을 세려고 rAF를 돌리면 매 프레임 메인 스레드 프레임이 강제돼, 합성 단계에서만 도는 움직임의
+ * 이득이 보이지 않는다). 그래서 화면이 가만히 있으면 프레임 수는 0에 가깝다 — "초당 프레임"은 매끄러움이 아니라 그린 횟수다.
+ * 한계: 미리보기의 관객 PA 방송 레벨 막대는 움직이지 않는다(엔진 통계의 paLevel을 바꾸지 않는다). 실제 WebView2·실제 신호는 보지 못한다.
+ */
+import { createServer } from 'node:http'
+import { readFile, writeFile } from 'node:fs/promises'
+import { extname, join, resolve } from 'node:path'
+import { chromium } from '@playwright/test'
+
+const arg = (name, fallback) => {
+  const i = process.argv.indexOf(`--${name}`)
+  return i > 0 ? process.argv[i + 1] : fallback
+}
+const dist = resolve(arg('dist', 'e2e/.dist'))
+const label = arg('label', 'run')
+const seconds = Number(arg('seconds', '30'))
+const runs = Number(arg('runs', '3'))
+const css = arg('css', '')
+const out = arg('out', '')
+const only = arg('only', '')
+
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.map': 'application/json' }
+const server = createServer(async (req, res) => {
+  const path = decodeURIComponent(new URL(req.url, 'http://x').pathname)
+  const file = extname(path) ? join(dist, path) : join(dist, 'index.html') // 화면 주소는 모두 index.html
+  try {
+    const body = await readFile(file)
+    res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' })
+    res.end(body)
+  } catch {
+    res.writeHead(404).end()
+  }
+})
+await new Promise((done) => server.listen(0, '127.0.0.1', done))
+const base = `http://127.0.0.1:${server.address().port}`
+
+const KIND = {
+  script: ['FunctionCall', 'EvaluateScript', 'TimerFire', 'FireAnimationFrame', 'EventDispatch', 'RunMicrotasks', 'MinorGC', 'MajorGC', 'V8.GC_SCAVENGER', 'V8.GC_MARK_COMPACTOR', 'v8.compile', 'v8.run'],
+  style: ['UpdateLayoutTree', 'RecalculateStyles', 'Layout', 'ParseAuthorStyleSheet', 'IntersectionObserverController::computeIntersections'],
+  paint: ['PrePaint', 'Paint', 'PaintImage', 'Decode Image'],
+  composite: ['Layerize', 'Commit', 'UpdateLayer', 'UpdateLayerTree', 'CompositeLayers'],
+}
+const kindOf = new Map(Object.entries(KIND).flatMap(([kind, names]) => names.map((n) => [n, kind])))
+
+/** 메인 스레드 밖에서 화면을 만드는 스레드(이름의 앞부분) → 묶음 */
+const OFF_MAIN = [
+  ['Compositor', 'compositor'], // 렌더러의 합성 스레드(CompositorTileWorker보다 뒤에서 걸러지지 않게 아래에서 정확히 견준다)
+  ['CompositorTileWorker', 'raster'],
+  ['CrGpuMain', 'gpu'],
+  ['VizCompositorThread', 'gpu'],
+]
+
+/** trace → 메인 스레드의 종류별 자기 시간(ms), 다른 스레드가 일한 시간(ms), 프레임 수, 50 ms 넘는 작업 수 */
+function summarize(trace) {
+  const events = trace.traceEvents
+  const threadName = new Map(events.filter((e) => e.ph === 'M' && e.name === 'thread_name').map((e) => [`${e.pid}:${e.tid}`, e.args?.name ?? '']))
+  const key = (e) => `${e.pid}:${e.tid}`
+  const counts = new Map()
+  for (const e of events) if (e.ph === 'X') counts.set(key(e), (counts.get(key(e)) ?? 0) + 1)
+  // 렌더러가 여럿이면(확장·빈 탭) 일이 가장 많은 메인 스레드가 이 페이지다
+  const main = [...threadName].filter(([, name]) => name === 'CrRendererMain').map(([k]) => k).sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0))[0]
+  const mainPid = main.split(':')[0]
+
+  const xs = events.filter((e) => e.ph === 'X' && key(e) === main && e.dur !== undefined).sort((a, b) => a.ts - b.ts || b.dur - a.dur)
+  const total = { script: 0, style: 0, paint: 0, composite: 0, other: 0 }
+  let longTasks = 0
+  let busy = 0
+  const stack = [] // { end, dur, kind, child }
+  const close = (until) => {
+    while (stack.length && stack[stack.length - 1].end <= until) {
+      const done = stack.pop()
+      total[done.kind] += (done.dur - done.child) / 1000
+      if (stack.length) stack[stack.length - 1].child += done.dur
+    }
+  }
+  for (const e of xs) {
+    close(e.ts)
+    const parent = stack[stack.length - 1]
+    if (!parent) {
+      busy += e.dur / 1000
+      if (e.dur > 50_000) longTasks++
+    }
+    stack.push({ end: e.ts + e.dur, dur: e.dur, child: 0, kind: kindOf.get(e.name) ?? parent?.kind ?? 'other' })
+  }
+  close(Infinity)
+
+  // 다른 스레드: 겹치지 않는 맨 위 작업의 길이만 더한다. 렌더러의 합성·래스터는 이 페이지의 프로세스 것만, GPU는 프로세스가 하나다
+  const offMain = { compositor: 0, raster: 0, gpu: 0 }
+  const groupOf = (name) => (name === 'Compositor' ? 'compositor' : OFF_MAIN.find(([prefix]) => prefix !== 'Compositor' && name.startsWith(prefix))?.[1])
+  const byThread = new Map()
+  for (const e of events) {
+    if (e.ph !== 'X' || e.dur === undefined) continue
+    const group = groupOf(threadName.get(key(e)) ?? '')
+    if (!group || (group !== 'gpu' && String(e.pid) !== mainPid)) continue
+    if (!byThread.has(key(e))) byThread.set(key(e), { group, list: [] })
+    byThread.get(key(e)).list.push(e)
+  }
+  for (const { group, list } of byThread.values()) {
+    let end = -Infinity
+    for (const e of list.sort((a, b) => a.ts - b.ts || b.dur - a.dur)) {
+      if (e.ts < end) continue // 안쪽 작업
+      offMain[group] += e.dur / 1000
+      end = e.ts + e.dur
+    }
+  }
+
+  const count = (name) => events.filter((e) => e.name === name && String(e.pid) === mainPid).length
+  return { ...total, busy, longTasks, offMain, drawFrames: count('DrawFrame'), mainFrames: count('BeginMainThreadFrame') }
+}
+
+async function measure(browser, { query, throttle, viewport }) {
+  const context = await browser.newContext({ viewport, colorScheme: 'dark', deviceScaleFactor: 1 })
+  await context.route((url) => !url.href.startsWith(base), (route) => route.abort()) // 가짜 주소로 나가는 요청은 끊는다
+  const page = await context.newPage()
+  await page.goto(`${base}/dev/room?${query}`)
+  await page.locator('[data-part="fill"]').first().waitFor({ state: 'attached' })
+  if (css) await page.addStyleTag({ content: css })
+  const cdp = await context.newCDPSession(page)
+  if (throttle > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle })
+  await page.waitForTimeout(2000) // 글꼴·지연 조각이 다 온 뒤부터
+  await page.evaluate(() => {
+    window.__long = 0
+    new PerformanceObserver((list) => (window.__long += list.getEntries().length)).observe({ entryTypes: ['longtask'] })
+  })
+  await browser.startTracing(page, { categories: ['toplevel', 'devtools.timeline', 'devtools.timeline.frame', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.frame', 'blink.user_timing'] })
+  await page.waitForTimeout(seconds * 1000)
+  const trace = JSON.parse((await browser.stopTracing()).toString())
+  const long = await page.evaluate(() => window.__long)
+  await context.close()
+  const s = summarize(trace)
+  const perSec = (value) => Math.round((value / seconds) * 100) / 100
+  return {
+    mainBusyMsPerS: perSec(s.busy),
+    scriptMsPerS: perSec(s.script),
+    styleLayoutMsPerS: perSec(s.style),
+    paintMsPerS: perSec(s.paint),
+    compositeMsPerS: perSec(s.composite),
+    otherMsPerS: perSec(s.other),
+    compositorThreadMsPerS: perSec(s.offMain.compositor),
+    rasterThreadsMsPerS: perSec(s.offMain.raster),
+    gpuThreadsMsPerS: perSec(s.offMain.gpu),
+    drawnFramesPerS: perSec(s.drawFrames),
+    mainFramesPerS: perSec(s.mainFrames),
+    longTasksTrace: s.longTasks,
+    longTasksObserver: long,
+  }
+}
+
+const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]
+const APP = { width: 960, height: 600 }
+const PC = { width: 1200, height: 700 }
+const PHONE = { width: 390, height: 780 }
+const CASES = [
+  { name: 'room 1x', query: 'view=performer&theme=dark&levels=move', throttle: 1, viewport: APP },
+  { name: 'room 4x', query: 'view=performer&theme=dark&levels=move', throttle: 4, viewport: APP },
+  { name: 'pa 1x', query: 'view=performer&theme=dark&levels=move&pa=tab', throttle: 1, viewport: APP },
+  { name: 'pa 4x', query: 'view=performer&theme=dark&levels=move&pa=tab', throttle: 4, viewport: APP },
+  { name: 'viewer pa 1x', query: 'view=viewer&theme=dark&levels=move&pa=tab', throttle: 1, viewport: APP },
+  { name: 'web pc 1x', query: 'view=web&theme=dark&levels=move', throttle: 1, viewport: PC },
+  { name: 'web phone 1x', query: 'view=web&theme=dark&levels=move', throttle: 1, viewport: PHONE },
+  { name: 'web phone 4x', query: 'view=web&theme=dark&levels=move', throttle: 4, viewport: PHONE },
+].filter((c) => !only || only.split(',').map((n) => n.trim()).includes(c.name))
+
+// --browser edge-gpu: 실제 창(headed) Edge + 하드웨어 GPU로 잰다 — WebView2와 같은 엔진이다
+const browser = arg('browser', 'headless') === 'edge-gpu'
+  ? await chromium.launch({ channel: 'msedge', headless: false, args: ['--ignore-gpu-blocklist', '--enable-gpu-rasterization'] })
+  : await chromium.launch()
+const result = {}
+for (const c of CASES) {
+  const samples = []
+  for (let i = 0; i < runs; i++) samples.push(await measure(browser, c))
+  const busy = samples.map((s) => s.mainBusyMsPerS)
+  result[c.name] = {
+    ...Object.fromEntries(Object.keys(samples[0]).map((k) => [k, median(samples.map((s) => s[k]))])),
+    mainBusyMin: Math.min(...busy),
+    mainBusyMax: Math.max(...busy),
+  }
+  console.log(label, c.name, JSON.stringify(result[c.name]))
+}
+await browser.close()
+server.close()
+if (out) await writeFile(out, JSON.stringify({ label, seconds, runs, css, result }, null, 2))

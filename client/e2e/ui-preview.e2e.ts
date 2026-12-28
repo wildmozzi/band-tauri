@@ -7,8 +7,8 @@ import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './test'
 
 const THEMES = [
-  { id: 'dark', name: '다크', bg: 'rgb(14, 15, 17)' },
-  { id: 'light', name: '라이트', bg: 'rgb(246, 246, 250)' },
+  { id: 'dark', name: '다크', bg: 'rgb(20, 22, 25)' },
+  { id: 'light', name: '라이트', bg: 'rgb(218, 217, 211)' },
 ] as const
 
 const preview = (page: Page) => page.getByTestId('ui-preview')
@@ -75,8 +75,8 @@ test('버튼은 부품이 정한 모양 그대로다(그라디언트·hover 이�
       return { image: c.backgroundImage, transform: c.transform, radius: c.borderTopLeftRadius, font: c.fontFamily, padTop: c.paddingTop }
     })
     const label = (await b.textContent()) || (await b.getAttribute('aria-label'))
-    expect(s, label ?? '').toMatchObject({ image: 'none', transform: 'none', radius: '4px', padTop: '0px' })
-    expect(s.font).toContain('IBM Plex Sans KR')
+    expect(s, label ?? '').toMatchObject({ image: 'none', transform: 'none', radius: '3px', padTop: '0px' })
+    expect(s.font).toContain('Gothic A1')
   }
   // 직접 그린 부품의 네이티브 input은 꺼져 있어도 투명이다(모양은 형제 요소가 그린다)
   await expect(page.getByRole('slider', { name: '꺼진 슬라이더' })).toHaveCSS('opacity', '0')
@@ -97,7 +97,9 @@ test('세로 페이더: 위쪽을 누르면 크게, 손잡이 그림이 네이�
     await page.mouse.click(box.x + box.width / 2, y)
     const c = (await cap.boundingBox())!
     expect(Math.abs(c.y + c.height / 2 - y), `손잡이 중심 ${at}`).toBeLessThanOrEqual(3)
-    expect(Math.abs((await value()) - (1 - at)), `값 ${at}`).toBeLessThan(0.06)
+    // 값은 손잡이 가운데가 오갈 수 있는 구간(높이 − 손잡이 높이)에서의 자리다
+    const expected = 1 - (y - box.y - c.height / 2) / (box.height - c.height)
+    expect(Math.abs((await value()) - Math.min(1, Math.max(0, expected))), `값 ${at}`).toBeLessThan(0.06)
   }
 
   // 끌기
@@ -241,13 +243,13 @@ test('고대비(forced-colors): 체크·탭·토글·막대·상태 점이 구�
 test('사용자 강조색: data-accent=custom과 --ui-accent만 주면 선택 배경·글자가 따라온다', async ({ page }) => {
   await open(page)
   const selected = page.getByRole('tab', { name: '내 모니터' })
-  await expect(selected).toHaveCSS('background-color', 'rgb(43, 36, 22)') // 기본은 정한 값 그대로
+  await expect(selected).toHaveCSS('background-color', 'rgb(37, 58, 59)') // 기본은 정한 값 그대로
   await preview(page).evaluate((el) => {
     el.setAttribute('data-accent', 'custom')
     el.style.setProperty('--ui-accent', '#00c8ff')
   })
-  await expect(selected).not.toHaveCSS('background-color', 'rgb(43, 36, 22)')
-  await expect(selected).not.toHaveCSS('color', 'rgb(242, 196, 126)')
+  await expect(selected).not.toHaveCSS('background-color', 'rgb(37, 58, 59)')
+  await expect(selected).not.toHaveCSS('color', 'rgb(143, 240, 224)')
 })
 
 test('글꼴: 자체 호스팅 woff2만, 화면에 쓰인 조각만 받는다. 글꼴 선언은 첫 화면 CSS와 따로 받는다', async ({ page }) => {
@@ -275,5 +277,5 @@ test('글꼴: 자체 호스팅 woff2만, 화면에 쓰인 조각만 받는다. �
   // 홈은 부품 미리보기보다 적은 글자를 쓴다 — 쓰인 글자의 조각만 받는다
   expect(home).toBeLessThan(fonts.length)
   expect(fonts.length).toBeLessThan(150) // 전체 282개
-  expect(await page.evaluate(() => document.fonts.check("500 13px 'IBM Plex Sans KR'", '메트로놈'))).toBe(true)
+  expect(await page.evaluate(() => document.fonts.check("400 13px 'Gothic A1'", '메트로놈'))).toBe(true)
 })

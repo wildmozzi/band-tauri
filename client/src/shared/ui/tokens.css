@@ -12,49 +12,83 @@
 [data-theme='dark'] {
   color-scheme: dark;
 
-  /* 면 */
-  --ui-bg: #0e0f11;
-  --ui-panel: #151619;
-  --ui-raised: #1d1f23;
-  --ui-line: #272a2f;
-  --ui-edge: #3a3e45;
-  --ui-edge-strong: #6b6f78; /* 조작하는 것(입력칸·버튼·체크박스·슬라이더)의 테두리 — 세 면과 3:1 이상 */
+  /* 면 — 무광 차콜. bg는 화면 바탕(시안의 panel-lo), panel은 칸, raised는 올라온 면(시안의 panel-hi) */
+  --ui-bg: #141619;
+  --ui-panel: #1b1e22;
+  --ui-raised: #252a2f;
+  --ui-line: #30353b;
+  --ui-edge: #3c424a;
+  --ui-edge-strong: #7c828b; /* 조작하는 것(입력칸·버튼·체크박스·슬라이더)의 테두리 — 세 면과 3:1 이상 */
 
   /* 글자 (--ui-text-faint는 bg·panel·raised 위에서만 AA — track 위에 쓰지 않는다) */
-  --ui-text: #e7e8eb;
-  --ui-text-sub: #a3a6ad;
-  --ui-text-faint: #868a92;
+  --ui-text: #ede9e0;
+  --ui-text-sub: #aab0b8;
+  --ui-text-faint: #8d939c;
 
-  /* 주 버튼 */
-  --ui-primary: #f0a43a;
-  --ui-primary-ink: #1a1204;
-  --ui-primary-hover: #f5b559;
+  /* 주 버튼 — 신호색(청록) 하나 */
+  --ui-primary: #63e8d3;
+  --ui-primary-ink: #03211d;
+  --ui-primary-hover: #84eedd;
 
   /* 강조(슬라이더 채움·선택·포커스) */
-  --ui-accent: #f0a43a;
-  --ui-accent-ink: #1a1204; /* 강조색을 채운 면 위의 표시(체크 등) */
-  --ui-sel-bg: #2b2416;
-  --ui-sel-ink: #f2c47e;
+  --ui-accent: #63e8d3;
+  --ui-accent-ink: #03211d; /* 강조색을 채운 면 위의 표시(체크 등) */
+  --ui-sel-bg: #253a3b;
+  --ui-sel-ink: #8ff0e0;
   --ui-focus: var(--ui-accent);
 
-  /* 상태 */
-  --ui-ok: #3fcf8e;
-  --ui-ok-text: #3fcf8e; /* 글자로 쓰는 ok(적용됨·정상 값) — 라이트에서는 --ui-ok보다 진하다 */
-  --ui-warn: #f0c04a;
-  --ui-bad: #ff7378;
+  /* 상태 — 정상은 신호색, 주의는 호박색, 녹음·넘침·오류는 빨강 */
+  --ui-ok: #63e8d3;
+  --ui-ok-text: #63e8d3; /* 글자로 쓰는 ok(적용됨·정상 값) — 라이트에서는 --ui-ok보다 진하다 */
+  --ui-warn: #f4b740;
+  --ui-bad: #ff7a6b;
   --ui-bad-ink: #2a0608; /* --ui-bad를 채운 면 위의 글자 */
-  --ui-bad-hover: #ff8b8f;
+  --ui-bad-hover: #ff9486;
 
   /* 슬라이더·미터 */
-  --ui-track: #2a2d33;
-  --ui-cap: #d5d7db;
-  --ui-cap-edge: #0e0f11;
+  --ui-track: #0a0b0d; /* 파인 홈 */
+  --ui-cap: #d5d8db;
+  --ui-cap-edge: #0b0c0e;
 
   /* 덧칠·그림자 */
   --ui-hover: rgba(255, 255, 255, 0.06);
   --ui-active: rgba(255, 255, 255, 0.1);
   --ui-overlay: rgba(0, 0, 0, 0.6);
-  --ui-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --ui-shadow: 0 14px 32px -10px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(0, 0, 0, 0.6);
+
+  /*
+   * 장비 모양(A+, docs/overhaul/ui-aplus-design.md). 표시창(유리)·켜진 칸의 색은 두 테마에서 같다 — 실제 장비처럼 라이트에서도 어둡다.
+   * glass 위의 글자·표시는 --ui-lit·--ui-lit-dim만 쓴다(--ui-text는 라이트에서 어두워 보이지 않는다)
+   */
+  --ui-glass: #060b0b;
+  --ui-glass-hi: #0e1716;
+  --ui-lit: #63e8d3; /* 켜진 칸·표시창 글자 */
+  --ui-lit-dim: #8fcfc5; /* 표시창의 보조 글자 */
+  --ui-seg-off: #16211f; /* 꺼진 칸 */
+  --ui-amber: #f4b740; /* 미터의 주의 구간(74%~) */
+  --ui-hot: #ff5a4a; /* 미터의 넘침 구간(90%~) */
+  --ui-rec: #ff4d4d; /* 녹음 표시등 */
+  --ui-edge-hi: rgba(255, 255, 255, 0.08); /* 볼록한 면의 위쪽 빛 */
+  --ui-edge-lo: rgba(0, 0, 0, 0.65); /* 아래쪽 그늘 */
+  --ui-key: linear-gradient(#2c3137, #22262b); /* 누르는 단추의 면 */
+  --ui-key-press: #181b1e;
+  --ui-key-border: #0b0c0e;
+  --ui-cap-face: linear-gradient(#e8eaec, #b9bec3 45%, #8f959b 55%, #c9cdd1); /* 페이더 손잡이 */
+  --ui-cap-line: #0e6b62; /* 손잡이 가운데 줄 */
+  --ui-engrave: 0 -1px 0 rgba(0, 0, 0, 0.7); /* 새긴 글자(text-shadow) */
+  --ui-grain: none; /* 알루미늄 결(라이트만) */
+  --ui-glow: rgba(99, 232, 211, 0.6); /* 빛 번짐 색 */
+  --ui-glow-k: 1; /* 미터 빛 번짐 세기(0.36에 곱한다 — 사용자가 정한 값보다 세게 하지 않는다) */
+  --ui-glow-spill: 12px; /* 미터 빛이 표시창 밖으로 번질 수 있는 자리(흐림 4px의 세 배) */
+  --ui-glass-well: inset 0 0 0 1px #000, inset 0 2px 4px #000; /* 표시창이 파인 그늘 */
+  --ui-cap-shadow: 0 2px 3px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.45); /* 손잡이가 떠 있는 그늘 */
+  --ui-lamp-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 0 7px -1px currentColor; /* 표시등 둘레(다크는 빛, 라이트는 어두운 테) */
+  /*
+   * 켜짐 표시등의 빛이 퍼지는 횟수. 시안은 다크에서 끝없이 퍼지지만(infinite) 지금은 꺼 둔다(0): 끝없는 움직임은 화면이 가만히 있어도
+   * 프레임을 계속 만들게 한다 — 측정값과 켤지 말지는 docs/overhaul/ui-aplus-design.md "열린 질문". 켜려면 다크만 infinite로 바꾼다
+   */
+  --ui-lamp-pulse: 0;
+  --ui-glow-primary: 0 0 14px -2px rgba(99, 232, 211, 0.45); /* 주 버튼 둘레의 은은한 빛 */
 
   /* 사용자 강조색 파생 비율(아래 data-accent='custom') */
   --ui-sel-base: var(--ui-bg);
@@ -66,42 +100,69 @@
 [data-theme='light'] {
   color-scheme: light;
 
-  --ui-bg: #f6f6fa;
-  --ui-panel: #ffffff;
-  --ui-raised: #ffffff; /* 패널과 같은 색 — 테두리·그림자로 구분 */
-  --ui-line: #e3e3ec;
-  --ui-edge: #c3c4d2;
-  --ui-edge-strong: #85879a;
+  /* 면 — 크림 패널 */
+  --ui-bg: #dad9d3;
+  --ui-panel: #e9e6de;
+  --ui-raised: #f5f3ec;
+  --ui-line: #bdbbb3;
+  --ui-edge: #a9a79f;
+  --ui-edge-strong: #6f6d66;
 
-  --ui-text: #1b1c22;
-  --ui-text-sub: #545766;
-  --ui-text-faint: #686b7b;
+  --ui-text: #1b1d20;
+  --ui-text-sub: #4c5057;
+  --ui-text-faint: #575b62; /* 시안의 #5f636a는 bg 위에서 4.27:1이라 진하게 */
 
-  --ui-primary: #1b1c22;
+  --ui-primary: #0a6f66;
   --ui-primary-ink: #ffffff;
-  --ui-primary-hover: #35363f;
+  --ui-primary-hover: #085f57;
 
-  --ui-accent: #6c5ce0;
+  --ui-accent: #0a6f66;
   --ui-accent-ink: #ffffff;
-  --ui-sel-bg: #e7e3ff;
-  --ui-sel-ink: #4436b5;
+  --ui-sel-bg: #cad5cd;
+  --ui-sel-ink: #07544d;
   --ui-focus: var(--ui-accent);
 
-  --ui-ok: #269161; /* 세 면·track과 3:1 이상이지만 4.5 미만 — 막대·점·아이콘에만 쓰고 글자는 --ui-ok-text */
-  --ui-ok-text: #1f7d53;
-  --ui-warn: #96610c;
-  --ui-bad: #c2333a;
+  --ui-ok: #0a6f66; /* 세 면·track과 3:1 이상이지만 bg 위에서 4.5 미만 — 막대·점·아이콘에만 쓰고 글자는 --ui-ok-text */
+  --ui-ok-text: #075e56;
+  --ui-warn: #7a4f00; /* 시안의 #8a5a00은 bg 위에서 4.19:1이라 진하게 */
+  --ui-bad: #b3261e;
   --ui-bad-ink: #ffffff;
-  --ui-bad-hover: #a9282f;
+  --ui-bad-hover: #96201a;
 
-  --ui-track: #e4e4ee;
-  --ui-cap: #ffffff;
-  --ui-cap-edge: #8b8da0;
+  --ui-track: #c9c7c0;
+  --ui-cap: #2a2d31;
+  --ui-cap-edge: #17191c;
 
-  --ui-hover: rgba(27, 28, 34, 0.05);
-  --ui-active: rgba(27, 28, 34, 0.09);
-  --ui-overlay: rgba(27, 28, 34, 0.4);
-  --ui-shadow: 0 8px 24px rgba(40, 40, 80, 0.16);
+  --ui-hover: rgba(27, 29, 32, 0.06);
+  --ui-active: rgba(27, 29, 32, 0.1);
+  --ui-overlay: rgba(27, 29, 32, 0.45);
+  --ui-shadow: 0 14px 28px -12px rgba(40, 38, 30, 0.55), 0 0 0 1px rgba(60, 58, 50, 0.28);
+
+  --ui-glass: #060b0b;
+  --ui-glass-hi: #0e1716;
+  --ui-lit: #63e8d3;
+  --ui-lit-dim: #8fcfc5;
+  --ui-seg-off: #16211f;
+  --ui-amber: #f4b740;
+  --ui-hot: #ff5a4a;
+  --ui-rec: #ff4d4d;
+  --ui-edge-hi: rgba(255, 255, 255, 0.85);
+  --ui-edge-lo: rgba(60, 58, 50, 0.28);
+  --ui-key: linear-gradient(#fbfaf6, #e4e1d9);
+  --ui-key-press: #d5d2ca;
+  --ui-key-border: #a9a79f;
+  --ui-cap-face: linear-gradient(#4a4f55, #2a2d31 45%, #17191c 55%, #34383d);
+  --ui-cap-line: #63e8d3;
+  --ui-engrave: 0 1px 0 rgba(255, 255, 255, 0.9);
+  --ui-grain: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.22) 0 1px, transparent 1px 3px);
+  --ui-glow: rgba(10, 111, 102, 0); /* 라이트는 표시창 밖으로 빛이 번지지 않는다 */
+  --ui-glow-k: 0.85;
+  --ui-glow-spill: 0px;
+  --ui-glass-well: inset 0 0 0 1px #000, inset 0 2px 4px #000;
+  --ui-cap-shadow: 0 2px 3px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  --ui-lamp-shadow: 0 0 0 2px #1d2023;
+  --ui-lamp-pulse: 0;
+  --ui-glow-primary: 0 0 0 0 transparent;
 
   --ui-sel-base: #ffffff;
   --ui-sel-mix: 16%;
@@ -123,7 +184,11 @@
 
 /* 테마와 무관한 크기 */
 :root {
-  --ui-font: 'IBM Plex Sans KR', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --ui-font: 'Gothic A1', system-ui, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Segoe UI', sans-serif;
+  /* 숫자·영문 라벨(dB·ms·BPM). 파일은 500·600뿐이라 regular(400)는 500으로 그려진다(의도 — 좁은 글꼴이라 한 단계 굵게) */
+  --ui-font-num: 'Barlow Semi Condensed', 'Gothic A1', system-ui, 'Malgun Gothic', sans-serif;
+  /* 표시창의 도트 숫자. 파일은 900 하나라 어떤 굵기로 적어도 그것으로 그려진다 */
+  --ui-font-dot: 'Doto', 'Barlow Semi Condensed', ui-monospace, monospace;
   /*
    * 글자 굵기는 둘뿐이다 — 내려받는 글꼴 파일(kit/uiFontFaces.ts)도 이 둘이다(굵기마다 한글 조각을 따로 받는다).
    * regular: 본문·보조 글(설명, 값, 라벨, 열 머리). bold: 강조가 필요한 것(제목, 항목 이름, 채운 버튼, 고른·지금 항목, 글 속 행동 링크).
@@ -133,9 +198,9 @@
   --ui-weight-bold: 600;
   --ui-fs-sm: 12px;
   --ui-fs-md: 13px;
-  --ui-radius-sm: 4px;
-  --ui-radius-md: 6px;
-  --ui-radius-lg: 10px;
+  --ui-radius-sm: 3px;
+  --ui-radius-md: 5px;
+  --ui-radius-lg: 8px;
   /* 조작 부품 높이. 휴대폰 화면은 자기 컨테이너에서 44px 등으로 덮어쓴다 */
   --ui-control-sm: 24px;
   --ui-control-md: 32px;

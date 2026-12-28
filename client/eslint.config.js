@@ -153,6 +153,11 @@ export default defineConfig([
     languageOptions: { globals: { ...globals.node } },
   },
   {
+    // 수동 측정 도구: page.evaluate 안의 코드는 브라우저에서 돈다
+    files: ['e2e/tools/*.mjs'],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
+  },
+  {
     files: ['src/**/*.ts', 'src/**/*.tsx'],
     rules: {
       'import-x/no-restricted-paths': ['error', { zones: boundaryZones }],
