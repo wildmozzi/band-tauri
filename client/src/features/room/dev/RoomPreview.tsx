@@ -181,8 +181,20 @@ export function RoomPreview() {
   // ?levels=move: 방송 담당이 보내는 것처럼 100 ms마다 값을 바꾼다
   useEffect(() => {
     const { store } = runtime
-    if (levels !== 'move' || store.getSnapshot().levels.performerLevels === null) return
+    if (levels !== 'move') return
     let tick = 0
+    if (store.getSnapshot().perform.phase === 'running') {
+      // 연주 중인 화면: 엔진 통계의 레벨(내 입력·피어·전체 출력)을 100 ms마다 바꾼다 — 채널 스트립 막대가 움직인다(성능 측정 e2e/tools/meter-perf)
+      const wave = (i: number) => 0.12 + 0.86 * Math.abs(Math.sin(tick * (0.21 + i * 0.07) + i))
+      const timer = setInterval(() => {
+        tick++
+        store.patch('perform', (cur) =>
+          cur.stats ? { stats: { ...cur.stats, inputLevel: wave(0), outputLevel: wave(6), peers: cur.stats.peers.map((p, i) => ({ ...p, level: wave(i + 1) })) } } : {},
+        )
+      }, 100)
+      return () => clearInterval(timer)
+    }
+    if (store.getSnapshot().levels.performerLevels === null) return
     const timer = setInterval(() => store.patch('levels', { performerLevels: previewPerformerLevels('move', ++tick) }), 100)
     return () => clearInterval(timer)
   }, [runtime, levels])
