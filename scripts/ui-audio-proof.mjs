@@ -25,10 +25,13 @@
 // 사용(먼저 `cd client && npm run e2e:build`, `cd client/src-tauri && cargo build --release -p band-engine --example ui_load_probe --example xrun_probe`):
 //   node scripts/ui-audio-proof.mjs --rounds 3 --seconds 120 --conditions none,ui,heavy --out <폴더>
 //   node scripts/ui-audio-proof.mjs --conditions none,old,move --old-dist <A+ 이전 e2e 빌드 폴더> --rounds 2
+//   node scripts/ui-audio-proof.mjs --engines 2 --affinity-mask 0x3 --device-driver none --conditions none,room,tauri,none+awake,room+awake --app-exe <band.exe>
+//       # 제품 모양(엔진 2개 + 창 하나)을 코어 2개에 묶어서. <조건>+awake = 같은 조건에 코어 깨워 두기(잠든 코어 탓인지 가른다)
 //   node scripts/ui-audio-proof.mjs --dry-run            # 계획과 예상 시간만
 //   node scripts/ui-audio-proof.mjs ... --out <같은 폴더> --resume   # 끝난 실행은 건너뛰고 빠진 실행만(멈췄거나 화면을 못 띄운 실행)
 // 인자: --probe-dir <ui_load_probe.exe·xrun_probe.exe가 있는 폴더(기본: cargo metadata의 target/release/examples)> --dist client/e2e/.dist
 //       --engines 6 --preset balanced|ultraLow --device-driver wasapi-shared|wasapi-exclusive|asio|none --cooldown-s 5 --heavy-rooms 6
+//       --witness(프로브에 진단용 증인 스레드를 같이 돌린다 — 늦음이 우선순위 탓인지 타이머 탓인지 가른다)
 //       --affinity-mask 0xF(이 스크립트와 그 자식 — 브라우저·앱·프로브 — 을 그 논리 프로세서들에만 묶는다: 코어가 모자란 PC 흉내. Windows)
 //       --window headed|headless --screen x,y,너비,높이(창을 늘어놓을 영역 — 기본: 가장 넓은 모니터의 작업 영역) --app-exe <band.exe>(tauri 조건)
 import { spawn, spawnSync } from 'node:child_process'
@@ -43,12 +46,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const ROOM = { width: 960, height: 600 }
 const WEB = { width: 1200, height: 700 }
+/** 제품 모양(창 하나)의 크기 — 실제 앱 창의 기본 크기와 같다 */
+const APP = { width: 1280, height: 800 }
 const page = (view, levels, viewport) => ({ query: `view=${view}&theme=dark&levels=${levels}`, viewport })
 
 /** 조건 → 무엇을 띄우나. `pages`가 없으면 화면 없음. */
 export function conditionSpec(name, { heavyRooms = 6 } = {}) {
   const live = [page('performer', 'live', ROOM), page('web', 'live', WEB)]
   const move = [page('performer', 'move', ROOM), page('web', 'move', WEB)]
+  // `<조건>+awake`: 같은 조건에 "코어 깨워 두기"를 더한다(묶인 코어마다 가장 낮은 우선순위로 헛도는 프로세스 하나 —
+  // 엔진·화면의 CPU를 뺏지 않고 코어가 잠들지만 않게 한다). 화면 없음이 화면 있음보다 늦는 까닭이 잠든 코어인지 가른다
+  if (name.endsWith('+awake')) return { ...conditionSpec(name.slice(0, -'+awake'.length), { heavyRooms }), name, keepAwake: true }
   switch (name) {
     case 'none':
       return { name, pages: null }
@@ -66,8 +74,21 @@ export function conditionSpec(name, { heavyRooms = 6 } = {}) {
       return { name, pages: live, browser: 'msedge', dist: 'new', throttle: 1 }
     case 'tauri':
       return { name, pages: [live[0]], browser: 'tauri', dist: 'new', throttle: 1 }
+    // 제품 모양: 합주실 창 하나(1280×800). 뒤에 붙는 말로 한 가지씩만 바꾼다
+    case 'room':
+      return { name, pages: [page('performer', 'live', APP)], browser: 'chromium', dist: 'new', throttle: 1 }
+    case 'roomold': // A+ 이전 빌드의 같은 화면·같은 레벨 공급·같은 크기(--old-dist는 레벨 공급을 맞춘 빌드여야 한다 — MEASURE.md 10절)
+      return { name, pages: [page('performer', 'live', APP)], browser: 'chromium', dist: 'old', throttle: 1 }
+    case 'roomrm': // 움직임 줄이기(prefers-reduced-motion): 막대가 계단으로 가고 다른 움직임도 꺼진다 — 3단계 자동 낮춤(계단)을 켠 것보다 조금 더 덜 그린다
+      return { name, pages: [page('performer', 'live', APP)], browser: 'chromium', dist: 'new', throttle: 1, reducedMotion: true }
+    case 'roommin': // 창을 최소화
+      return { name, pages: [page('performer', 'live', APP)], browser: 'chromium', dist: 'new', throttle: 1, minimized: true }
+    case 'roomlow': // 브라우저 프로세스 전부를 "보통보다 낮음" 우선순위로
+      return { name, pages: [page('performer', 'live', APP)], browser: 'chromium', dist: 'new', throttle: 1, lowPriority: true }
+    case 'taurilow':
+      return { name, pages: [live[0]], browser: 'tauri', dist: 'new', throttle: 1, lowPriority: true }
     default:
-      throw new Error(`모르는 조건: ${name} (가능: none,ui,heavy,ui4x,move,old,edge,tauri)`)
+      throw new Error(`모르는 조건: ${name} (가능: none,ui,heavy,ui4x,move,old,edge,tauri,room,roomold,roomrm,roommin,roomlow,taurilow — 뒤에 +awake를 붙일 수 있다)`)
   }
 }
 
@@ -78,7 +99,7 @@ export function roundOrder(names, r) {
 }
 
 export function parseArgs(argv) {
-  const o = { rounds: 3, seconds: 120, conditions: ['none', 'ui', 'heavy'], engines: 6, preset: 'balanced', deviceDriver: 'wasapi-shared', cooldownS: 5, heavyRooms: 6, dist: join(ROOT, 'client/e2e/.dist'), oldDist: null, probeDir: null, out: null, dryRun: false, window: 'headed', screen: null, appExe: null, resume: false, affinityMask: null }
+  const o = { rounds: 3, seconds: 120, conditions: ['none', 'ui', 'heavy'], engines: 6, preset: 'balanced', deviceDriver: 'wasapi-shared', cooldownS: 5, heavyRooms: 6, dist: join(ROOT, 'client/e2e/.dist'), oldDist: null, probeDir: null, out: null, dryRun: false, window: 'headed', screen: null, appExe: null, resume: false, affinityMask: null, witness: false }
   const num = (k, v) => {
     const n = Number(v)
     if (!Number.isFinite(n) || n <= 0) throw new Error(`${k}: 0보다 큰 숫자여야 한다 — ${v}`)
@@ -86,8 +107,8 @@ export function parseArgs(argv) {
   }
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]
-    if (k === '--dry-run' || k === '--resume') {
-      o[k === '--resume' ? 'resume' : 'dryRun'] = true
+    if (k === '--dry-run' || k === '--resume' || k === '--witness') {
+      o[{ '--resume': 'resume', '--dry-run': 'dryRun', '--witness': 'witness' }[k]] = true
       continue
     }
     const v = argv[++i]
@@ -137,7 +158,7 @@ export function maskCpus(mask) {
 
 /** --resume으로 이어 붙여도 되는가: 옛 실행과 지금 인자의 재는 조건이 같아야 한다(다르면 한 표에 섞이면 안 된다). 다른 항목 이름을 돌려준다. */
 export function resumeMismatch(saved, now) {
-  return ['seconds', 'engines', 'preset', 'deviceDriver', 'window', 'affinityMask', 'heavyRooms'].filter((k) => (saved?.[k] ?? null) !== (now[k] ?? null))
+  return ['seconds', 'engines', 'preset', 'deviceDriver', 'window', 'affinityMask', 'heavyRooms', 'witness'].filter((k) => (saved?.[k] ?? null) !== (now[k] ?? null))
 }
 
 /** 실행 하나의 예상 시간(초): 프로브 예열 8초·5초 + 브라우저 준비 약 10초 + 쉬는 시간. */
@@ -222,6 +243,7 @@ export const METRICS = [
   ['mainMsPerS', '페이지 메인 스레드 ms/초(합)', 1],
   ['drawnFps', '그린 프레임/초(첫 장, 재고 난 직후 3초 trace)', 1],
   ['systemCpuPct', 'PC 전체 CPU %(전 코어=100)', 1],
+  ['cpuBeforePct', '재기 직전 PC 전체 CPU %', 1],
 ]
 
 const maxOf = (rows, key) => (rows?.length ? Math.max(...rows.map((r) => r[key] ?? 0)) : null)
@@ -262,6 +284,7 @@ export function flatten(run) {
     mainMsPerS: load?.mainMsPerS ?? (run.condition === 'none' ? 0 : null),
     drawnFps: load?.drawnFps ?? (run.condition === 'none' ? 0 : null),
     systemCpuPct: run.systemCpuPct ?? null,
+    cpuBeforePct: run.cpuBeforePct ?? null,
   }
 }
 
@@ -452,7 +475,7 @@ async function startLoad(spec, { chromium, bases, opts, out }) {
         pg = context.pages()[0] ?? (await context.waitForEvent('page'))
       } else {
         // headed는 창 크기가 곧 화면 크기(화면 배율도 그 모니터의 것), headless는 뷰포트를 정해 준다
-        context = await browser.newContext(headed ? { viewport: null, colorScheme: 'dark' } : { viewport: p.viewport, colorScheme: 'dark', deviceScaleFactor: 1 })
+        context = await browser.newContext({ ...(headed ? { viewport: null } : { viewport: p.viewport, deviceScaleFactor: 1 }), colorScheme: 'dark', reducedMotion: spec.reducedMotion ? 'reduce' : 'no-preference' })
         await context.route((url) => !url.href.startsWith(base), (route) => route.abort()) // 가짜 주소로 나가는 요청은 끊는다
         pg = await context.newPage()
       }
@@ -477,16 +500,16 @@ async function startLoad(spec, { chromium, bases, opts, out }) {
       }
       await cdp.send('Performance.enable')
       if (spec.throttle > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: spec.throttle })
-      pages.push({ query: p.query, pg, cdp })
+      pages.push({ query: p.query, pg, cdp, minimize: spec.minimized && bounds[i] ? async () => cdp.send('Browser.setWindowBounds', { windowId: (await cdp.send('Browser.getWindowForTarget')).windowId, bounds: { windowState: 'minimized' } }) : null })
     }
     await sleep(spec.throttle > 1 ? 5000 : 2500) // 글꼴·지연 조각, 느린 기기 판단이 끝난 뒤부터
     // 움직이는가: 화면의 인라인 style 전체가 0.7초 사이에 달라지는지(레벨 막대는 style로 값을 받는다). 보이는가: visibilityState
-    const look = (pg) => pg.evaluate(() => ({ style: [...document.querySelectorAll('[style]')].map((e) => e.getAttribute('style')).join('|'), visible: document.visibilityState === 'visible', width: innerWidth, height: innerHeight, dpr: devicePixelRatio }))
+    const look = (pg) => pg.evaluate(() => ({ style: [...document.querySelectorAll('[style]')].map((e) => e.getAttribute('style')).join('|'), visible: document.visibilityState === 'visible', width: innerWidth, height: innerHeight, dpr: devicePixelRatio, stepped: document.documentElement.hasAttribute('data-level-motion') }))
     const check = async () => {
       const before = await Promise.all(pages.map((p) => look(p.pg)))
       await sleep(700)
       const after = await Promise.all(pages.map((p) => look(p.pg)))
-      return pages.map((_, i) => ({ moving: before[i].style !== after[i].style, visible: after[i].visible, width: after[i].width, height: after[i].height, dpr: after[i].dpr }))
+      return pages.map((_, i) => ({ moving: before[i].style !== after[i].style, visible: after[i].visible, width: after[i].width, height: after[i].height, dpr: after[i].dpr, stepped: after[i].stepped }))
     }
     // 프레임이 실제로 그려지는가: 재고 난 직후 첫 장을 3초 trace해 DrawFrame을 센다(재는 동안에는 켜지 않는다 — trace도 부하다)
     let state = null
@@ -501,7 +524,12 @@ async function startLoad(spec, { chromium, bases, opts, out }) {
       return drawnPerSecond(trace.traceEvents, 3)
     }
     debug('pages up')
-    state = { gpu, pid, pages, fpsLayers: null, checkStart: await check(), checkEnd: null, fpsEnd: null }
+    state = { gpu, pid, pages, fpsLayers: null, checkStart: await check(), checkEnd: null, fpsEnd: null, priority: null }
+    // 처음 확인(움직이고 보이는가)을 한 뒤에 최소화·우선순위를 바꾼다 — 재는 동안의 상태는 checkEnd가 말한다
+    for (const p of pages) await p.minimize?.()
+    const pids = (await admin.send('SystemInfo.getProcessInfo')).processInfo.map((p) => p.id)
+    state.priority = processPriority(pids, spec.lowPriority ? 'BelowNormal' : null)
+    if (spec.minimized || spec.lowPriority) await sleep(1500)
     debug('ready')
     state.sample = async () => {
       const procs = (await admin.send('SystemInfo.getProcessInfo')).processInfo
@@ -521,6 +549,54 @@ async function startLoad(spec, { chromium, bases, opts, out }) {
   }
 }
 
+/** 프로세스들의 우선순위 등급을 읽는다(`set`이면 먼저 그 등급으로 바꾼다 — 이 스크립트가 띄운 브라우저의 PID만 넘긴다). {등급: 프로세스 수} */
+function processPriority(pids, set) {
+  if (process.platform !== 'win32' || !pids.length) return null
+  const ps = `$p = Get-Process -Id ${pids.join(',')} -ErrorAction SilentlyContinue; ${set ? `$p | ForEach-Object { try { $_.PriorityClass = '${set}' } catch {} }; ` : ''}$p | ForEach-Object { $_.Refresh(); [string]$_.PriorityClass } | Group-Object | ForEach-Object { "$($_.Name)=$($_.Count)" }`
+  const r = spawnSync('powershell', ['-NoProfile', '-Command', ps], { encoding: 'utf8', windowsHide: true })
+  return Object.fromEntries(r.stdout.split(/\r?\n/).filter((l) => l.includes('=')).map((l) => [l.split('=')[0], Number(l.split('=')[1])]))
+}
+
+/**
+ * 코어마다의 누적 OS 카운터(원값): DPC·인터럽트·커널·바쁜 시간과 코어 파킹 상태. 재기 전·후에 한 번씩 읽어 그 사이의 평균을 낸다
+ * (재는 동안에는 아무것도 돌리지 않는다). 이름이 OS 언어와 무관한 WMI 원값 클래스를 쓴다.
+ */
+/** 코어 깨워 두기: 가장 낮은 우선순위(Idle)로 헛도는 프로세스 n개. 이 스크립트의 코어 제한을 물려받는다. */
+function startSpinners(n) {
+  const kids = Array.from({ length: n }, () => spawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore', windowsHide: true }))
+  for (const k of kids) {
+    try {
+      os.setPriority(k.pid, os.constants.priority.PRIORITY_LOW)
+    } catch {
+      // 우선순위를 못 낮추면 엔진의 CPU를 뺏는다 — 돌리지 않는다
+      kids.forEach((x) => x.kill())
+      throw new Error('코어 깨워 두기: 헛도는 프로세스의 우선순위를 낮추지 못했다')
+    }
+  }
+  return { pids: kids.map((k) => k.pid), stop: () => kids.forEach((k) => k.kill()) }
+}
+
+function osCounters() {
+  if (process.platform !== 'win32') return null
+  const ps = "Get-CimInstance Win32_PerfRawData_Counters_ProcessorInformation | Where-Object { $_.Name -notmatch '_Total' } | ForEach-Object { \"$($_.Name)|$($_.PercentDPCTime)|$($_.PercentInterruptTime)|$($_.PercentPrivilegedTime)|$($_.PercentProcessorTime)|$($_.ParkingStatus)|$($_.Timestamp_Sys100NS)\" }"
+  const r = spawnSync('powershell', ['-NoProfile', '-Command', ps], { encoding: 'utf8', windowsHide: true })
+  const rows = r.stdout.split(/\r?\n/).filter((l) => l.includes('|')).map((l) => l.split('|'))
+  return rows.length ? Object.fromEntries(rows.map(([name, dpc, irq, priv, idle, parked, ts]) => [Number(name.split(',')[1]), { dpc: Number(dpc), irq: Number(irq), priv: Number(priv), idle: Number(idle), parked: Number(parked), ts: Number(ts) }])) : null
+}
+
+/** 두 `osCounters()` 사이의 코어별 평균 %(DPC·인터럽트·커널·바쁨)와 파킹 상태(앞·뒤 순간값). `cpus`가 있으면 그 코어만. */
+export function osCounterDelta(a, b, cpus) {
+  if (!a || !b) return null
+  const out = {}
+  for (const cpu of Object.keys(b).map(Number).filter((c) => a[c] && (!cpus || cpus.includes(c)))) {
+    const dt = b[cpu].ts - a[cpu].ts
+    if (dt <= 0) continue
+    const pct = (k) => Math.round(((b[cpu][k] - a[cpu][k]) / dt) * 1000) / 10
+    out[cpu] = { dpcPct: pct('dpc'), irqPct: pct('irq'), kernelPct: pct('priv'), busyPct: Math.round((1 - (b[cpu].idle - a[cpu].idle) / dt) * 1000) / 10, parked: [a[cpu].parked, b[cpu].parked] }
+  }
+  return out
+}
+
 /** 두 표본 사이의 부하. `finish()` 뒤에 부르면 재기 전·후 확인이 함께 실린다. */
 function loadBetween(a, b, load) {
   const wall = (b.at - a.at) / 1000
@@ -532,6 +608,7 @@ function loadBetween(a, b, load) {
     drawnFps: load.fpsEnd,
     drawnFpsPerLayer: load.fpsLayers,
     checkError: load.checkError ?? null,
+    priority: load.priority,
     pages: load.pages.map((p, i) => ({
       query: p.query,
       moving: load.checkStart[i].moving && end[i].moving,
@@ -539,6 +616,7 @@ function loadBetween(a, b, load) {
       width: end[i].width,
       height: end[i].height,
       dpr: end[i].dpr,
+      stepped: end[i].stepped,
       mainMsPerS: ((b.task[i] - a.task[i]) / wall) * 1000,
     })),
   }
@@ -629,7 +707,9 @@ async function main(o) {
     writeFileSync(join(out, 'results.md'), renderMarkdown({ opts: o, runs, summary, env }))
   }
   let active = null
+  let spinners = null
   const stop = async () => {
+    spinners?.stop()
     await active?.close().catch(() => undefined)
     servers.forEach((s) => s.close())
   }
@@ -651,10 +731,21 @@ async function main(o) {
           continue
         }
         if (active) env.browsers[spec.browser] = active.gpu
+        // 재기 직전 3초의 PC 전체 CPU(화면은 떠 있고 프로브는 아직 — 다른 프로그램이 PC를 쓰고 있는지 본다)
+        const pre0 = cpuTimes()
+        await sleep(3000)
+        const pre1 = cpuTimes()
+        run.cpuBeforePct = (1 - (pre1.idle - pre0.idle) / (pre1.total - pre0.total)) * 100
+        spinners = spec.keepAwake ? startSpinners(o.affinityMask ? maskCpus(o.affinityMask).length : os.cpus().length) : null
+        if (spinners) run.keepAwake = spinners.pids.length
+        const os0 = osCounters()
         const sys0 = cpuTimes()
         const l0 = await active?.sample()
         const meshOut = join(out, `${tag}-mesh.json`)
-        const mesh = await runProbe(meshExe, ['--engines', String(o.engines), '--preset', o.preset, '--seconds', String(o.seconds), '--label', tag, '--out', meshOut])
+        const mesh = await runProbe(meshExe, ['--engines', String(o.engines), '--preset', o.preset, '--seconds', String(o.seconds), '--label', tag, '--out', meshOut, ...(o.witness ? ['--witness'] : [])])
+        run.osCounters = osCounterDelta(os0, osCounters(), o.affinityMask ? maskCpus(o.affinityMask) : null)
+        spinners?.stop()
+        spinners = null
         const l1 = await active?.sample()
         run.mesh = readJson(meshOut)
         if (mesh.code !== 0 || !run.mesh) run.meshError = `끝 코드 ${mesh.code}: ${mesh.err}`

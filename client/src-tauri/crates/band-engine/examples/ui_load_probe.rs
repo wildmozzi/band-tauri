@@ -45,7 +45,7 @@ use band_engine::testing::sys::cpu::{cycle_pct, process_cycles, tsc_now};
 use band_engine::testing::sys::prio::promote_current_thread;
 use serde_json::{json, Value};
 
-const HELP: &str = "ui_load_probe [--engines 6] [--seconds 120] [--warmup-s 8] [--preset balanced|ultraLow] [--label 이름] [--out 파일.json]\n가짜 장치 엔진 풀메시를 돌려 콜백 늦음·xrun·은닉률·버퍼 지연·엔진 CPU·레벨 묶음 간격을 JSON으로 낸다(판정 없음)";
+const HELP: &str = "ui_load_probe [--engines 6] [--seconds 120] [--warmup-s 8] [--preset balanced|ultraLow] [--label 이름] [--out 파일.json] [--witness]\n가짜 장치 엔진 풀메시를 돌려 콜백 늦음·xrun·은닉률·버퍼 지연·엔진 CPU·레벨 묶음 간격을 JSON으로 낸다(판정 없음)";
 const RATE: u32 = 48_000;
 /// 히스토그램 칸 너비(µs)와 칸 수: 20µs × 5000 = 100ms까지(넘으면 마지막 칸 — 최대는 따로 든다).
 const BIN_US: u64 = 20;
@@ -59,6 +59,8 @@ struct Opts {
     preset: &'static str,
     label: String,
     out: Option<PathBuf>,
+    /// 진단용 증인 스레드를 같이 돌린다(같은 타이머 잠을 우선순위만 바꿔 — 늦음이 어디서 오는지 가른다).
+    witness: bool,
     help: bool,
 }
 
@@ -66,7 +68,7 @@ struct Opts {
 const PRESETS: [(&str, u32, f32, CodecKind, f32, f32); 2] = [("balanced", 128, 5.0, CodecKind::Opus, 80.0, 0.5), ("ultraLow", 64, 2.5, CodecKind::Pcm16, 40.0, 0.0)];
 
 fn parse_opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
-    let mut o = Opts { engines: 6, seconds: 120.0, warmup_s: 8.0, preset: "balanced", label: String::new(), out: None, help: false };
+    let mut o = Opts { engines: 6, seconds: 120.0, warmup_s: 8.0, preset: "balanced", label: String::new(), out: None, witness: false, help: false };
     let mut it = args.into_iter();
     while let Some(k) = it.next() {
         let mut val = || it.next().ok_or_else(|| format!("{k}: 값이 없다"));
@@ -81,6 +83,7 @@ fn parse_opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
             }
             "--label" => o.label = val()?,
             "--out" => o.out = Some(PathBuf::from(val()?)),
+            "--witness" => o.witness = true,
             "--help" | "-h" => o.help = true,
             other => return Err(format!("모르는 인자: {other}\n{HELP}")),
         }
@@ -175,6 +178,86 @@ struct CallbackClock {
     dev: Hist,
     /// 이 콜백 스레드의 OS 우선순위(`GetThreadPriority`), 예열 중 첫 콜백에서 한 번 읽는다. `PRIO_UNKNOWN`이면 아직·읽지 못함.
     os_priority: AtomicI32,
+    /// `--witness`: 측정 구간의 콜백마다 읽은 OS 우선순위 값의 분포(MMCSS가 우선순위를 내린 순간이 있는지).
+    prio: Option<PrioCounts>,
+}
+
+/// OS 우선순위 값(−15..31)별 횟수. 원자 칸만 쓴다.
+struct PrioCounts([AtomicU32; 48]);
+
+impl PrioCounts {
+    fn new() -> Self {
+        Self(std::array::from_fn(|_| AtomicU32::new(0)))
+    }
+
+    fn sample(&self) {
+        if let Some(p) = current_thread_priority() {
+            self.0[(p + 16).clamp(0, 47) as usize].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// {"우선순위 값": 횟수} — 0인 칸은 뺀다.
+    fn json(&self) -> Value {
+        Value::Object(self.0.iter().enumerate().map(|(i, c)| (i as i32 - 16, c.load(Ordering::Relaxed))).filter(|(_, c)| *c > 0).map(|(p, c)| (p.to_string(), json!(c))).collect())
+    }
+}
+
+/// 증인 스레드의 종류: 가짜 장치와 같은 격자·같은 타이머 잠을 우선순위만 바꿔 돈다(엔진 일은 하지 않는다).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum WitnessKind {
+    /// 가짜 장치·실제 스트림 스레드와 같은 승격(`promote_current_thread` — MMCSS "Pro Audio").
+    Mmcss,
+    /// MMCSS 없이 `THREAD_PRIORITY_TIME_CRITICAL`.
+    TimeCritical,
+    /// 보통 우선순위(승격 없음).
+    Normal,
+    /// MMCSS + 격자 0.5ms 앞에서 깨어 바쁘게 기다린다: 타이머가 늦게 깨우는 몫을 빼고 "돌던 스레드가 밀려나는가"만 본다.
+    MmcssSpin,
+}
+
+const WITNESS_KINDS: [(WitnessKind, &str); 4] = [(WitnessKind::Mmcss, "mmcss"), (WitnessKind::TimeCritical, "timeCritical"), (WitnessKind::Normal, "normal"), (WitnessKind::MmcssSpin, "mmcssSpin")];
+const SPIN_LEAD: Duration = Duration::from_micros(500);
+
+struct Witness {
+    late: Hist,
+    prio: PrioCounts,
+}
+
+/// 증인 하나를 돌린다: `period`마다 `t0 + offset + k·period`에 깨어 늦은 양을 적는다(`armed`인 동안만).
+fn spawn_witness(kind: WitnessKind, t0: Instant, period: Duration, offset: Duration, armed: Arc<AtomicBool>, stop: Arc<AtomicBool>) -> (Arc<Witness>, std::thread::JoinHandle<()>) {
+    let w = Arc::new(Witness { late: Hist::new(), prio: PrioCounts::new() });
+    let out = w.clone();
+    let h = std::thread::Builder::new()
+        .name(format!("witness-{kind:?}"))
+        .spawn(move || {
+            let _guard = matches!(kind, WitnessKind::Mmcss | WitnessKind::MmcssSpin).then(promote_current_thread);
+            #[cfg(windows)]
+            if kind == WitnessKind::TimeCritical {
+                use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+                // SAFETY: 현재 스레드의 우선순위만 바꾼다.
+                unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
+            }
+            let mut k = (t0.elapsed().as_secs_f64() / period.as_secs_f64()) as u32 + 2;
+            while !stop.load(Ordering::Relaxed) {
+                let due = t0 + offset + period * k;
+                k += 1;
+                let lead = if kind == WitnessKind::MmcssSpin { SPIN_LEAD } else { Duration::ZERO };
+                let now = Instant::now();
+                if due > now + lead {
+                    std::thread::sleep(due - now - lead);
+                }
+                while Instant::now() < due && kind == WitnessKind::MmcssSpin {
+                    std::hint::spin_loop();
+                }
+                let now = Instant::now();
+                if armed.load(Ordering::Relaxed) {
+                    w.late.record(now.saturating_duration_since(due).as_micros() as u64);
+                    w.prio.sample();
+                }
+            }
+        })
+        .expect("증인 스레드");
+    (out, h)
 }
 
 /// `os_priority`의 "모름" 값(실제 값은 −15..15).
@@ -195,7 +278,13 @@ fn current_thread_priority() -> Option<i32> {
 
 impl CallbackClock {
     fn new(t0: Instant, frame_s: f64, armed: Arc<AtomicBool>) -> Self {
-        Self { t0, frame_s, armed, last_ns: AtomicU64::new(0), late: Hist::new(), dev: Hist::new(), os_priority: AtomicI32::new(PRIO_UNKNOWN) }
+        Self { t0, frame_s, armed, last_ns: AtomicU64::new(0), late: Hist::new(), dev: Hist::new(), os_priority: AtomicI32::new(PRIO_UNKNOWN), prio: None }
+    }
+
+    /// 측정 구간의 콜백마다 우선순위도 읽는다(진단용 — 콜백마다 시스템 호출이 하나 든다).
+    fn with_priority_sampling(mut self) -> Self {
+        self.prio = Some(PrioCounts::new());
+        self
     }
 
     /// 입력 콜백 안에서 부른다: 블록 `[start, start + frames)`의 콜백은 격자 `t0 + (start + frames) × frame_s`에 불려야 한다
@@ -212,6 +301,9 @@ impl CallbackClock {
         }
         let grid_ns = ((start + frames as u64) as f64 * self.frame_s * 1e9) as u64;
         self.late.record(now_ns.saturating_sub(grid_ns) / 1000);
+        if let Some(p) = &self.prio {
+            p.sample();
+        }
         if prev > 0 {
             let period_ns = (frames as f64 * self.frame_s * 1e9) as u64;
             self.dev.record(now_ns.saturating_sub(prev).abs_diff(period_ns) / 1000);
@@ -388,7 +480,8 @@ fn main() {
     let t0 = Instant::now();
     let clocks: Vec<Arc<CallbackClock>> = (0..n)
         .map(|i| {
-            Arc::new(CallbackClock::new(t0, 1.0 / RATE as f64 / (1.0 + drift_ppm(i, n) * 1e-6), armed.clone()))
+            let c = CallbackClock::new(t0, 1.0 / RATE as f64 / (1.0 + drift_ppm(i, n) * 1e-6), armed.clone());
+            Arc::new(if o.witness { c.with_priority_sampling() } else { c })
         })
         .collect();
     let mut engines: Vec<Engine> = (0..n)
@@ -440,6 +533,14 @@ fn main() {
     let x0: u64 = s0.iter().map(|s| s.xruns).sum();
     let conc0: u64 = s0.iter().flat_map(|s| s.peers.iter().map(|p| p.concealed)).sum();
     let late0: u64 = s0.iter().flat_map(|s| s.peers.iter().map(|p| p.late)).sum();
+    // 증인: 콜백과 같은 주기, 서로·콜백과 어긋난 자리(주기의 1/8씩)에서 깬다
+    let witness_stop = Arc::new(AtomicBool::new(false));
+    let witness_period = Duration::from_secs_f64(cfg.buffer_size as f64 / RATE as f64);
+    let witnesses: Vec<_> = if o.witness {
+        WITNESS_KINDS.iter().enumerate().map(|(i, (kind, name))| (*name, spawn_witness(*kind, t0, witness_period, witness_period * (2 * i as u32 + 1) / 8, armed.clone(), witness_stop.clone()))).collect()
+    } else {
+        Vec::new()
+    };
     armed.store(true, Ordering::SeqCst);
     let (pc0, tsc0) = (process_cycles(), tsc_now());
     let m0 = Instant::now();
@@ -461,6 +562,18 @@ fn main() {
     }
     armed.store(false, Ordering::SeqCst);
     let elapsed_s = m0.elapsed().as_secs_f64();
+    witness_stop.store(true, Ordering::SeqCst);
+    let witness_json: Value = Value::Object(
+        witnesses
+            .into_iter()
+            .map(|(name, (w, h))| {
+                let _ = h.join();
+                let counts = w.late.counts();
+                let max = w.late.max_us.load(Ordering::Relaxed);
+                (name.to_string(), json!({ "latenessUs": quant_json(quantiles(&counts, max)), "lateOver1ms": count_at_least(&counts, 1000), "priority": w.prio.json() }))
+            })
+            .collect(),
+    );
     // 엔진 스레드가 도는 지금, 같은 승격 경로(가짜 장치·실제 스트림 스레드와 같은 `promote_current_thread`)가 MMCSS에 등록되는가
     let probe_mmcss = std::thread::spawn(|| promote_current_thread().is_mmcss()).join().ok();
     let (pc1, tsc1) = (process_cycles(), tsc_now());
@@ -532,7 +645,9 @@ fn main() {
             "engines": last.iter().map(|s| serde_json::to_value(s.thread_priority).unwrap_or(Value::Null)).collect::<Vec<_>>(),
             "callbackThreadOsPriority": clocks.iter().map(|c| Some(c.os_priority.load(Ordering::Relaxed)).filter(|p| *p > PRIO_UNKNOWN + 1)).collect::<Vec<_>>(),
             "probeThreadMmcss": probe_mmcss,
+            "callbackThreadPrioritySamples": clocks.iter().map(|c| c.prio.as_ref().map(PrioCounts::json)).collect::<Vec<_>>(),
         },
+        "witness": if o.witness { witness_json } else { Value::Null },
         "levels": {
             "bundles": lv.bundles,
             "mixChunks": mix_chunks.load(Ordering::Relaxed),
@@ -592,6 +707,25 @@ mod tests {
             assert!(parse_opts(args(bad)).is_err(), "{bad}");
         }
         assert!(parse_opts(args("--help")).unwrap().help);
+    }
+
+    /// 증인 스레드: 격자에 맞춰 깨어 늦음과 우선순위를 적고, 멈추라면 멈춘다.
+    #[test]
+    fn witness_records_lateness_and_priority_while_armed() {
+        let armed = Arc::new(AtomicBool::new(true));
+        let stop = Arc::new(AtomicBool::new(false));
+        let t0 = Instant::now();
+        let spawned: Vec<_> = WITNESS_KINDS.iter().map(|(k, _)| spawn_witness(*k, t0, Duration::from_millis(3), Duration::from_millis(1), armed.clone(), stop.clone())).collect();
+        std::thread::sleep(Duration::from_millis(300));
+        stop.store(true, Ordering::SeqCst);
+        for (w, h) in spawned {
+            h.join().unwrap();
+            let q = quantiles(&w.late.counts(), w.late.max_us.load(Ordering::Relaxed));
+            assert!(q.count > 20, "0.3초에 3ms마다: {q:?}");
+            #[cfg(windows)]
+            assert!(!w.prio.json().as_object().unwrap().is_empty(), "우선순위를 적는다");
+        }
+        assert!(parse_opts(args("--witness")).unwrap().witness);
     }
 
     #[test]

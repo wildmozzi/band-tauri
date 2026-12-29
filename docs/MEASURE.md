@@ -177,6 +177,12 @@ node scripts/ui-audio-proof.mjs --conditions none,heavy --affinity-mask 0xF --de
 | `ui4x` | `ui`와 같되 페이지마다 CPU 4배 느리게(CDP) |
 | `old` / `move` | A+ 이전 커밋의 e2e 빌드(`--old-dist`) / 지금 빌드를 같은 주소(`levels=move`)로 — "화면이 있다"와 "A+ 화면이다"를 가른다. A+ 이전 미리보기는 앱 합주실의 막대를 움직이지 못한다(웹 관람 장만 움직인다) |
 | `edge` | `ui`를 Edge(WebView2와 같은 엔진)로 |
+| `room` | **제품 모양**: 합주실 창 하나(1280×800 — 실제 앱 창의 기본 크기). 코어를 묶어 재는 측정의 기준 조건 |
+| `roomold` | A+ 이전 커밋의 같은 화면·같은 레벨 공급·같은 크기. `--old-dist`에는 **레벨 공급을 맞춘 빌드**를 준다: A+ 이전 커밋(`c15dc885`)을 따로 꺼내 `git apply scripts/ui-audio-proof-old-feed.patch`(미리보기의 레벨 공급만 지금 빌드와 같게 — 화면 코드는 건드리지 않는다) 뒤 `npm run e2e:build` |
+| `roomrm` | `room`에 움직임 줄이기(`prefers-reduced-motion`) — 막대가 계단으로 간다. 3단계 자동 낮춤을 강제로 켜는 스위치가 없어 대신 쓴다(다른 움직임도 꺼지므로 조금 더 덜 그린다) |
+| `roommin` | `room` 창을 최소화 |
+| `roomlow` / `taurilow` | `room` / `tauri`의 브라우저 프로세스 전부를 "보통보다 낮음" 우선순위로 |
+| `<조건>+awake` | 같은 조건에 **코어 깨워 두기** — 묶인 코어마다 가장 낮은 우선순위로 헛도는 프로세스 하나. 엔진·화면의 CPU를 뺏지 않고 코어가 잠들지만 않게 한다. 화면 없음이 화면 있음보다 늦는 까닭(잠든 코어)을 걷어내고 견줄 때 쓴다. PC 전체 CPU가 그만큼 오른다 |
 | `tauri` | **실제 데스크톱 앱**(`--app-exe <band.exe>` — `cargo build -p band`의 `debug/band.exe`)을 띄워 그 창(Tauri + WebView2)에 합주실 미리보기 1장을 그린다. 로그인·서버·방이 없어도 된다: WebView2의 원격 디버깅 포트로 창을 미리보기 주소로 보낸다. 프로필은 결과 폴더 안에 따로 둔다(실제 앱 데이터와 섞이지 않는다). 앱 안의 엔진은 돌지 않는다 — 재는 엔진은 따로 도는 프로브다 |
 
 실행 하나 = 조건 하나를 켠 채 ① **가짜 장치 풀메시 프로브**(`ui_load_probe` — 엔진 6개, 실제 시계·실제 UDP, 균형 프리셋, `--seconds`) ② **실제 장치 프로브**(9절의 `xrun_probe`, `--device-driver` — 기본 WASAPI 공유. `wasapi-exclusive`는 도는 동안 그 장치의 다른 소리가 멈춘다, `none`이면 건너뛴다)를 차례로 돌린 것이다. 라운드마다 조건 순서를 한 칸씩 돌린다(A B C → B C A → C A B) — 다른 프로그램의 부하나 열이 한 조건에 몰리지 않게.
@@ -196,6 +202,10 @@ node scripts/ui-audio-proof.mjs --conditions none,heavy --affinity-mask 0xF --de
 | 레벨 묶음 간격 p99·최대, seq 건너뜀 | 엔진 0의 방송 탭(앱과 같은 `subscribe_mix_with_levels`). 기대 100ms, 500ms를 넘으면 관람자 막대가 빠진다 |
 
 화면 쪽 값: 브라우저 전체 CPU(코어 1개 = 100)와 그중 GPU 프로세스, 페이지 메인 스레드 시간(ms/초, `TaskDuration` — trace로 잰 `meter-perf.mjs`의 값과 정의가 달라 더 크게 나온다), PC 전체 CPU(다른 프로그램 몫이 들어 있다 — 실행 사이에 크게 다르면 그 실행은 시끄러웠다).
+
+**코어가 모자란 PC 흉내와 원인 가르기**(2026-12-30 추가): `--engines 2`(나 + 상대 1명)에 `--affinity-mask 0x3`·`0xF`가 제품 모양이다. `--witness`는 프로브 안에 **증인 스레드** 넷을 같이 돌린다 — 콜백과 같은 주기·같은 타이머 잠으로 깨되 우선순위만 다른 스레드(MMCSS · TIME_CRITICAL · 보통)와, 0.5ms 일찍 깨어 헛돌며 기다리는 MMCSS 스레드. 넷의 늦음을 견주면 콜백 늦음이 우선순위 탓인지(MMCSS ≠ TIME_CRITICAL), 타이머 굵기 탓인지(헛도는 증인만 빠르다), 화면이 보통 우선순위 일을 미는지(보통 증인만 느리다) 갈린다. 콜백 스레드의 OS 우선순위도 깰 때마다 표본으로 남는다(`threadPriority.callbackThreadPrioritySamples` — 17이 MMCSS가 올린 값). 증인은 그 자체가 부하라 증인을 켠 실행의 엔진 값을 다른 실행과 견주지 않는다. 실행마다 재기 직전 3초의 PC 전체 CPU(`cpuBeforePct` — 다른 프로그램이 PC를 쓰고 있었는지), 묶인 코어별 사용률·DPC·인터럽트 시간·코어 주차 상태(`osCounters`), 브라우저 프로세스의 우선순위 분포(`load.priority`), 자동 낮춤이 켜졌는지(`pages[].stepped`)가 `results.json`에 남는다.
+
+**가짜 장치의 콜백 늦음·xrun은 화면이 엔진을 미는지의 증거로 쓰지 않는다.** 2026-12-30 측정([ui-audio-contention-2026-12-30](overhaul/ui-audio-contention-2026-12-30.md))에서 이 값은 윈도우 타이머가 깨워 주는 굵기(p50 약 0.3ms)와 잠든 코어를 깨우는 시간(p99에 약 0.4ms)이 정했다 — 화면이 코어를 깨워 두면 오히려 좋아진다. 화면 조건을 견줄 때는 은닉률·버퍼 지연과, `+awake`를 붙인 짝, 증인의 조건 간 차이를 본다.
 
 결과 폴더: `results.md`(표) · `results.json`(요약 + 실행별 원값) · `runs.jsonl`(실행이 끝날 때마다 한 줄) · 실행별 프로브 JSON.
 
