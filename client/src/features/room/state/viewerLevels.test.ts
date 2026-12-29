@@ -110,11 +110,87 @@ describe('ViewerLevels: 받기 → 늦춰 그리기', () => {
     await vi.advanceTimersByTimeAsync(2000)
     pc.jitter(36, 200) // 다음 구간: 100개에 6초 = 60 ms (누적 평균은 180 ms)
     await vi.advanceTimersByTimeAsync(2000)
-    expect(pc.calls).toBe(2)
+    expect(pc.calls).toBe(3) // 붙을 때 한 번(아직 통계 없음) + 2초마다 두 번
     channel.push(1, { [HOST]: 0.5 })
     vi.advanceTimersByTime(60 + 20 - 2)
     expect(shown()).toBeNull()
     vi.advanceTimersByTime(3)
+    near(shown()?.[HOST], 0.5)
+  })
+
+  it('붙을 때 바로 한 번 잰다: 이미 소리가 나오던 연결이면 첫 2초도 그때까지의 평균으로 그린다(#381 L1)', async () => {
+    const levels = new ViewerLevels(store, () => outputLatency)
+    const pc = new FakePc()
+    const channel = new FakeChannel()
+    pc.jitter(3, 100) // 붙기 전까지 100개에 3초 = 30 ms
+    levels.attach(pc, channel as unknown as RTCDataChannel)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(pc.calls).toBe(1)
+    channel.push(1, { [HOST]: 0.5 })
+    vi.advanceTimersByTime(30 + 20 - 2)
+    expect(shown()).toBeNull()
+    vi.advanceTimersByTime(3)
+    near(shown()?.[HOST], 0.5)
+  })
+
+  it('붙을 때 아직 나온 샘플이 없으면 80으로 두고, 모르는 동안 50 ms부터 두 배씩(2초까지) 다시 잰다', async () => {
+    const t0 = Date.now()
+    const { pc } = setup() // 통계가 계속 비어 있다(통계를 주지 않는 브라우저)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(pc.calls).toBe(1)
+    // 50 · 100 · 200 · 400 · 800 · 1600 · 2000 · 2000 ms 간격 → 누적 50 · 150 · 350 · 750 · 1550 · 3150 · 5150 · 7150
+    for (const [at, calls] of [[49, 1], [50, 2], [150, 3], [350, 4], [750, 5], [1550, 6], [3150, 7], [5149, 7], [5150, 8], [7150, 9]] as const) {
+      await vi.advanceTimersByTimeAsync(t0 + at - Date.now())
+      expect(pc.calls, `${at} ms`).toBe(calls)
+    }
+  })
+
+  it('알게 되면 2초 주기로 돌아가고, 80으로 어림해 기다리던 틀도 잰 값으로 다시 셈한다', async () => {
+    const { channel, pc } = setup()
+    await vi.advanceTimersByTimeAsync(0)
+    channel.push(1, { [HOST]: 0.5 }) // 지금(0 ms)은 80으로 어림 → 100 ms 뒤
+    pc.jitter(0.3, 10) // 50 ms의 재측정이 볼 값: 30 ms
+    await vi.advanceTimersByTimeAsync(49)
+    expect(shown()).toBeNull()
+    await vi.advanceTimersByTimeAsync(2) // 51 ms: 다시 셈한 때(0 + 30 + 20 = 50 ms)가 지났다
+    near(shown()?.[HOST], 0.5)
+    const calls = pc.calls
+    await vi.advanceTimersByTimeAsync(1998) // 2049 ms
+    expect(pc.calls).toBe(calls) // 다음 측정은 2초 뒤
+    await vi.advanceTimersByTimeAsync(1)
+    expect(pc.calls).toBe(calls + 1)
+  })
+
+  it('한 번 안 뒤 샘플이 없던 2초 구간(Δcount 0)이 와도 마지막 값을 지키고 2초 주기 그대로 간다(짧은 재측정·다시 셈 없음, #383 L1)', async () => {
+    const t0 = Date.now()
+    const { channel, pc } = setup()
+    pc.jitter(0.3, 10) // 50 ms의 재측정: 30 ms
+    await vi.advanceTimersByTimeAsync(50)
+    const calls = pc.calls
+    // 소리가 멈춘다: 통계가 그대로(Δcount 0) — 2050 ms·4050 ms 측정은 "모름"을 내지만 30 ms를 지킨다
+    await vi.advanceTimersByTimeAsync(t0 + 6000 - Date.now())
+    expect(pc.calls).toBe(calls + 2) // 2050 · 4050 ms뿐(50 ms 연속 재측정이 다시 돌았으면 더 많다)
+    channel.push(1, { [HOST]: 0.5 })
+    await vi.advanceTimersByTimeAsync(30 + 20 - 2)
+    expect(shown()).toBeNull()
+    await vi.advanceTimersByTimeAsync(3) // 80으로 돌아갔으면 100 ms 뒤에 그린다
+    near(shown()?.[HOST], 0.5)
+    expect(pc.calls).toBe(calls + 3) // 6051 ms: 다음 측정도 2초 뒤(6050 ms)의 한 번뿐
+  })
+
+  it('첫 틀을 받을 때 아직 모르면 재측정 간격을 50 ms로 되돌린다(소리가 붙고 한참 뒤에 시작하는 연결)', async () => {
+    const t0 = Date.now()
+    const { channel, pc } = setup()
+    await vi.advanceTimersByTimeAsync(4000) // 간격이 2초까지 늘었다(마지막 측정 3150 ms)
+    const calls = pc.calls
+    pc.jitter(2, 10) // 이제 소리가 나온다: 200 ms
+    channel.push(1, { [HOST]: 0.5 })
+    await vi.advanceTimersByTimeAsync(50)
+    expect(pc.calls).toBe(calls + 1)
+    // 4000 + 200 + 20 = 4220 ms에 그린다(80으로 어림했으면 4100)
+    await vi.advanceTimersByTimeAsync(t0 + 4218 - Date.now())
+    expect(shown()).toBeNull()
+    await vi.advanceTimersByTimeAsync(3)
     near(shown()?.[HOST], 0.5)
   })
 
@@ -184,11 +260,11 @@ describe('ViewerLevels: 버티기(#376 리뷰)', () => {
     await vi.advanceTimersByTimeAsync(2000)
     pc.jitter(36, 200)
     await vi.advanceTimersByTimeAsync(4000) // 그사이 두 번의 주기는 건너뛴다
-    expect(pc.calls).toBe(1)
+    expect(pc.calls).toBe(2) // 붙을 때 한 번 + 느린 측정 하나
     pc.gate = null
     open()
     await vi.advanceTimersByTimeAsync(2000) // 첫 측정이 끝난 뒤의 주기: 100개에 6초 = 60 ms
-    expect(pc.calls).toBe(2)
+    expect(pc.calls).toBe(3)
     channel.push(1, { [HOST]: 0.5 })
     vi.advanceTimersByTime(60 + 20 - 2)
     expect(shown()).toBeNull()
@@ -284,7 +360,7 @@ describe('ViewerLevels: 상태 넷(설계 2.5절)', () => {
     expect(shown()).toBeNull()
     await vi.advanceTimersByTimeAsync(5000)
     expect(shown()).toBeNull()
-    expect(pc.calls).toBe(0)
+    expect(pc.calls).toBe(1) // 붙을 때의 한 번뿐 — clear 뒤에는 재지 않는다
     expect(channel.onmessage).toBeNull()
   })
 })

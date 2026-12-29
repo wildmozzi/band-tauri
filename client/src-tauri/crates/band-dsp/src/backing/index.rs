@@ -250,10 +250,13 @@ fn scan(data: &[u8], max_frames: u64) -> Result<Scan, OggError> {
     }
     // 머리 칸 규칙은 엔진의 파일 변환과 같은 `OpusHead::parse` 하나다(#309 L4). 저장 스템은 버전 1만: 서버 검사기
     // (`server/src/lib/backingOgg.ts`)와 공용 fixture(`head-version-2.ogg` → opus-head)가 같은 규칙이고, 스템은 늘 우리 인코더·ffmpeg가 쓴다.
-    let ogg::OpusHead { version, channels, pre_skip, gain_q8 } = ogg::OpusHead::parse(head.body)?;
-    if version != 1 {
+    // 버전은 채널·매핑·이득보다 **먼저** 본다(설계 1.5절 A-5·fixture README 2의 순서 = 서버 검사 순서). `parse` 뒤에 보면 버전 2 + 채널 3이
+    // `channels`가 되어 서버(`opus-head`)와 사유가 갈렸다(차등 퍼징 `tests/ogg_differential.rs`가 찾음 — `bad/head-version-2-channels-3.ogg`).
+    // 짧은 본문·매직이 틀린 본문도 여기서 `OpusHead`다 — `parse`가 낼 사유와 같다.
+    if head.body.get(8) != Some(&1) {
         return Err(OggError::OpusHead);
     }
+    let ogg::OpusHead { channels, pre_skip, gain_q8, .. } = ogg::OpusHead::parse(head.body)?;
     if head.granule != 0 {
         return Err(OggError::HeaderGranule);
     }
