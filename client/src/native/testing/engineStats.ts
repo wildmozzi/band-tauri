@@ -49,6 +49,8 @@ export function peerStatsFixture(over: Partial<PeerStats> = {}): PeerStats {
     firstAudioMs: null,
     remoteFrameMs: null,
     remoteInputBufferMs: null,
+    // 시험은 대개 지금 버전끼리의 값을 본다 — 입력 값을 넣으면 그 값은 입력 단계 전체다(엔진은 값이 없을 때 false를 준다)
+    remoteInputIncludesResampler: true,
     remoteCodecDelayMs: null,
     rxDupDropped: 0,
     rxStaleDropped: 0,

@@ -204,7 +204,7 @@ client/src/
 | `useDeviceNotice`·`useAudioFallbackNotice`·`useSessionEndedNotice` | 장치 분실·재시작 안내, 기본 장치로 넘어간 안내, 세션 종료 안내(안내 띠용) | 그 안내가 바뀔 때 |
 | `useRoomTelemetry(...keys)` | 엔진 통계·피어 통계, 레벨 미터, 관람 회선 통계. 쓰는 키만 넘기면 그 값이 바뀔 때만 다시 그린다 | 주기적(수십 ms~2s) — 표시하는 컴포넌트만 |
 | `useRoomEngineStats(select)` | 엔진 통계에서 고른 값 하나(얕은 비교) | 고른 값이 바뀔 때만 |
-| `useRoomPeerStats(peerId, pick)` | 한 연주자의 엔진 통계에서 고른 조각(얕은 비교). pick은 그 연주자의 통계와 내 엔진 값(`PeerEngineContext` — 릴레이 상태·송신 프레임·출력 리샘플러 지연)을 받는다 | 고른 값이 바뀔 때만 — 화면에 보이는 글자를 고르면 그 글자가 바뀔 때만 |
+| `useRoomPeerStats(peerId, pick)` | 한 연주자의 엔진 통계에서 고른 조각(얕은 비교). pick은 그 연주자의 통계와 내 엔진 값(`PeerEngineContext` — 릴레이 상태·송신 프레임·출력 리샘플러 지연)을 받는다. 그 둘이 앞과 같으면(통계와 무관한 스토어 변경) pick을 다시 부르지 않는다 | 고른 값이 바뀔 때만 — 화면에 보이는 글자를 고르면 그 글자가 바뀔 때만 |
 | `useRoomMixer` | 표시용 연결 상태·오류, 수신 스트림, 개인 믹서 설정·마스터 + 오디오 컨텍스트 재개 | 사용자 조작, 수신 연결 변화 |
 | `useRoomChat` | 채팅 메시지 + 보내기 | 메시지 |
 | `useRoomRequests` | 연주 참여·악기 변경 요청 + 승인/거절/요청/취소 | 요청 |

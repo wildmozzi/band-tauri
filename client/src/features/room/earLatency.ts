@@ -2,7 +2,7 @@
 import type { PeerStats } from '../../native/engineApi'
 
 /** 추정에 쓰는 피어 통계 칸 */
-export type EarLatencyPeer = Pick<PeerStats, 'rttMs' | 'playoutMs' | 'remoteInputBufferMs' | 'remoteFrameMs' | 'remoteCodecDelayMs' | 'peerEchoing'>
+export type EarLatencyPeer = Pick<PeerStats, 'rttMs' | 'playoutMs' | 'remoteInputBufferMs' | 'remoteInputIncludesResampler' | 'remoteFrameMs' | 'remoteCodecDelayMs' | 'peerEchoing'>
 
 /**
  * 색 구간 — GOAL 1절 "입→귀 총 지연" 목표: 같은 도시 ≤ 25ms, 국내 원거리 ≤ 40ms.
@@ -16,12 +16,17 @@ export interface EarLatencyEstimate {
   /** 추정 입→귀(ms). RTT를 모르거나 아직 재생 전(`playoutMs` = 0)이면 null */
   totalMs: number | null
   /**
-   * 빠지거나 하한인 항(상대 입력 버퍼·상대 프레임 중 하나라도 모름, 상대 입력 버퍼 포화, 에코 측정 중)이 있어
+   * 빠지거나 하한인 항(상대 입력 버퍼·상대 프레임 중 하나라도 모름, 상대 입력 버퍼 포화, 옛 상대의 리샘플러 몫 모름, 에코 측정 중)이 있어
    * 실제보다 작게 나올 수 있는 근사 — "≈"로 표시
    */
   approx: boolean
   /** 상대 입력 단계 보고가 u16 µs 상한(65.535ms)에 포화 — 실제는 그 이상(하한값) */
   remoteInputSaturated: boolean
+  /**
+   * 상대 입력 값이 장치 버퍼뿐(`remoteInputIncludesResampler` 아님 — 표식을 싣지 않는 옛 앱): 그쪽 입력 장치가 48kHz가 아니면
+   * 입력 리샘플러 몫(44.1kHz 고음질 약 1.44ms)이 빠져 있다. 받는 쪽은 그쪽 장치 레이트를 모르므로 하한으로 다룬다
+   */
+  remoteInputPartial: boolean
   /** 내가 이 피어로 에코 측정 중(`peerEchoing`) — 받는 오디오가 되돌아오는 내 소리라 `remoteFrameMs`는 상대 몫이 아니다(생략) */
   echoMeasuring: boolean
   /** 이 피어 소리를 재생 중(`playoutMs` > 0) */
@@ -74,6 +79,8 @@ const nonNegative = (v: number | null | undefined): number | null => (finite(v) 
  *
  * "≈"를 다시 붙이는 경우(값이 하한일 뿐이라):
  * - 상대 입력 버퍼가 포화값(65.535ms, 계약: u16 µs 포화 = "그 이상") — 더하되 근사로 둔다.
+ * - 상대가 입력 단계 표식을 싣지 않는 옛 앱(`remoteInputIncludesResampler` = false) — 값이 장치 버퍼뿐이라 입력 리샘플러 몫이
+ *   빠졌을 수 있다(44.1kHz 장치·고음질이면 약 1.44ms). 더하되 근사로 둔다.
  * - 내가 이 피어로 에코 측정 중(`peerEchoing`) — 받는 오디오가 되돌아오는 내 소리라 `remoteFrameMs`·`remoteCodecDelayMs`는 내 것이다. 생략한다.
  *
  * `outResampleDelayMs`는 내 엔진의 출력 리샘플러 지연(`EngineStats.resampler?.outDelayMs ?? 0`)이다.
@@ -84,7 +91,8 @@ export function estimateEarLatencyMs(ps: EarLatencyPeer, outResampleDelayMs = 0)
   const codec = echoMeasuring ? null : nonNegative(ps.remoteCodecDelayMs)
   const input = positive(ps.remoteInputBufferMs)
   const remoteInputSaturated = input !== null && input >= REMOTE_INPUT_SATURATED_MS
-  const approx = frame === null || codec === null || input === null || remoteInputSaturated
+  const remoteInputPartial = input !== null && ps.remoteInputIncludesResampler !== true
+  const approx = frame === null || codec === null || input === null || remoteInputSaturated || remoteInputPartial
   const outResample = nonNegative(outResampleDelayMs) ?? 0
   // 엔진 계약: playoutMs는 재생 전에 0 — 그때는 내 재생 지연을 모르므로 추정하지 않는다(RTT/2만으로 과소 표시 방지)
   const playout = finite(ps.playoutMs) ? ps.playoutMs : 0
@@ -95,6 +103,7 @@ export function estimateEarLatencyMs(ps: EarLatencyPeer, outResampleDelayMs = 0)
     totalMs,
     approx,
     remoteInputSaturated,
+    remoteInputPartial,
     echoMeasuring,
     playing,
     oneWayMs: oneWay,
@@ -127,7 +136,7 @@ export function earLatencyTitleLines(est: EarLatencyEstimate): string[] {
   return [
     `입→귀 추정: ${est.totalMs !== null ? `${est.approx ? '≈ ' : ''}${ms1(est.totalMs)}` : est.oneWayMs === null ? '— (RTT 없음)' : '— (재생 전)'}`,
     `  편도(RTT/2): ${est.oneWayMs === null ? '--' : ms1(est.oneWayMs)}`,
-    `  상대 입력(버퍼+리샘플러): ${est.remoteInputMs === null ? '모름(생략)' : `${ms1(est.remoteInputMs)}${est.remoteInputSaturated ? ' 이상(보고 상한)' : ''}`}`,
+    `  상대 입력(버퍼+리샘플러): ${est.remoteInputMs === null ? '모름(생략)' : `${ms1(est.remoteInputMs)}${est.remoteInputSaturated ? ' 이상(보고 상한)' : est.remoteInputPartial ? ' 이상(옛 버전 — 리샘플러 몫 모름)' : ''}`}`,
     `  상대 프레임: ${est.echoMeasuring ? '에코 측정 중(생략)' : est.remoteFrameMs === null ? '모름(생략)' : ms1(est.remoteFrameMs)}`,
     `  상대 코덱: ${est.echoMeasuring ? '에코 측정 중(생략)' : est.codecDelayMs === null ? '모름(생략)' : ms1(est.codecDelayMs)}`,
     `  내 재생(지터 버퍼+출력): ${ms1(est.playoutMs)}`,

@@ -437,18 +437,32 @@ const peerEngineContextOf = (s: RoomSnapshot): PeerEngineContext => ({
   outResampleDelayMs: s.perform.stats?.resampler?.outDelayMs ?? 0,
 })
 
+const sameEngineContext = (a: PeerEngineContext, b: PeerEngineContext) =>
+  a.relay === b.relay && a.relayError === b.relayError && a.txFrameMs === b.txFrameMs && a.outResampleDelayMs === b.outResampleDelayMs
+
 /**
  * 한 연주자의 엔진 통계(500ms)에서 필요한 조각만 구독한다. 고른 값이 얕은 비교로 같으면 통계 틱이 와도 다시 그리지 않는다 —
  * 화면에 보이는 글자처럼 표시 그대로의 값을 고르면 그 글자가 바뀔 때만 다시 그린다. pick은 모듈 수준 함수처럼 고정된 참조를 넘긴다.
  * peerId가 null이면(연주 중이 아니라 그 연주자의 통계를 쓰지 않을 때) 통계 없이(undefined) 고른다.
+ *
+ * 스토어는 통계와 무관한 일(채팅·메트로놈 등)로도 바뀐다. 그 연주자의 통계와 내 엔진 값이 앞과 같으면 pick을 다시 부르지 않고
+ * 앞 결과를 돌려준다(한 칸 메모 — 리뷰 #384 L3).
  */
 export function useRoomPeerStats<T>(peerId: string | null, pick: (stats: PeerStats | undefined, engine: PeerEngineContext) => T): T {
   const { store } = useRoomRuntime()
-  const selector = useMemo(
-    () => (s: RoomSnapshot) => pick(peerId === null ? undefined : s.derived.peerEngineStats[peerId], peerEngineContextOf(s)),
-    [peerId, pick],
-  )
+  const selector = useMemo(() => peerStatsSelector(peerId, pick), [peerId, pick])
   return useRoomSelector(store, selector)
+}
+
+/** `useRoomPeerStats`의 선택자: 그 연주자의 통계·내 엔진 값이 앞과 같으면 앞 결과를 돌려준다(한 칸 메모) */
+function peerStatsSelector<T>(peerId: string | null, pick: (stats: PeerStats | undefined, engine: PeerEngineContext) => T) {
+  let last: { stats: PeerStats | undefined; engine: PeerEngineContext; picked: T } | null = null
+  return (s: RoomSnapshot): T => {
+    const stats = peerId === null ? undefined : s.derived.peerEngineStats[peerId]
+    const engine = peerEngineContextOf(s)
+    if (last === null || last.stats !== stats || !sameEngineContext(last.engine, engine)) last = { stats, engine, picked: pick(stats, engine) }
+    return last.picked
+  }
 }
 
 /** 관람 수신·개인 믹서: 표시용 연결 상태, 수신 스트림, 믹서 설정·마스터 */

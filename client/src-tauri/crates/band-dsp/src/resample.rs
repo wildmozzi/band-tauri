@@ -266,6 +266,47 @@ mod tests {
         }
     }
 
+    /// 리샘플러의 필터 지연은 워커의 **샘플 수 세기에 잡히지 않는다**(리뷰 #384의 의문 — 수신 버퍼 지연 `wall_buffer_ms`가 출력 리샘플러
+    /// 지연을 이미 품고 있어 입→귀 식이 두 번 세는가). 워커는 재생 위치를 "지터 버퍼에서 꺼냈지만 아직 재생되지 않은 샘플 수"
+    /// (`peer_feed`의 `ahead` = 출력 링에 실제로 든 양 + `pending_input`)로 센다. 리샘플러 안 필터에 머무는 몫은 그 셈에 없다:
+    /// - 나온 프레임 수가 (변환된 입력 × 비율)보다 모자란 만큼(sinc — 앞쪽을 잘라 내용은 제자리)과
+    /// - 나온 소리가 제자리보다 늦은 만큼(다항식 — 수는 거의 맞고 내용이 늦다)
+    ///
+    /// 을 더한 것이 "세기에 안 잡히는 지연"이고, 그것이 `filter_delay_ms`다(저지연 다항식은 0.14ms쯤 더 있다 — 표시 오차 안).
+    /// 그래서 `wall_buffer_ms`·`playoutMs`에는 출력 리샘플러 지연이 없고, `estLatencyMs`·입→귀 식이 `rs_out`을 따로 더하는 것이 맞다.
+    #[test]
+    fn filter_delay_is_invisible_to_sample_counting() {
+        for q in [ResampleQuality::LowLatency, ResampleQuality::HighQuality] {
+            for (from, to) in [(48_000u32, 44_100u32), (44_100, 48_000)] {
+                let mut r = StreamResampler::new(from, to, 1, q).unwrap();
+                const AT: usize = 4_800;
+                let n_in = 9_607; // CHUNK의 배수가 아니다 — 묵는 입력이 남는다(그 몫은 `pending_input`으로 세기에 잡힌다)
+                let input: Vec<f32> = (0..n_in).map(|i| if i == AT { 1.0 } else { 0.0 }).collect();
+                let mut out = vec![0f32; n_in * 2];
+                let mut n = 0;
+                for c in input.chunks(100) {
+                    r.push(c);
+                    n += r.pop(&mut out[n..]);
+                }
+                let ratio = to as f64 / from as f64;
+                let ms = |frames: f64| frames * 1000.0 / to as f64;
+                // 세기에 잡히는 것: 링에 나온 n 프레임 + 묵는 입력. 잡히지 않는 것: 모자란 프레임 + 내용이 늦은 만큼
+                let short = (n_in - r.pending_input()) as f64 * ratio - n as f64;
+                let peak = (0..n).max_by(|&a, &b| out[a].abs().total_cmp(&out[b].abs())).unwrap();
+                let late = peak as f64 - AT as f64 * ratio;
+                let uncounted_ms = ms(short + late);
+                let want = filter_delay_ms(from, to, q) as f64;
+                assert!(want > 0.0 && short >= 0.0 && late >= -0.5, "{q:?} {from}→{to}: 모자람 {short}, 늦음 {late}");
+                assert!(
+                    uncounted_ms >= want - ms(1.0) && uncounted_ms <= want + 0.15,
+                    "{q:?} {from}→{to}: 세기에 안 잡히는 지연 {uncounted_ms:.3}ms(모자람 {:.3} + 늦음 {:.3}), 필터 지연 {want:.3}ms",
+                    ms(short),
+                    ms(late)
+                );
+            }
+        }
+    }
+
     #[test]
     fn unresolved_auto_is_sinc() {
         let auto = StreamResampler::new(44_100, 48_000, 2, ResampleQuality::Auto).unwrap().delay_ms();

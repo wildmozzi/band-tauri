@@ -358,11 +358,19 @@ function PaLevelMeter({ peerId, scale, label, ringRef }: { peerId: string; scale
 function BroadcastLevelMeter() {
   const fromEngine = useHasRoomPaLevel()
   const { remoteAudioMap } = useRoomMixer()
-  const meter = useRef<MeterHandle>(null)
-  // 엔진 통계는 500 ms마다 온다. 옆의 채널 막대처럼 스토어에서 바로 받아 그린다(리렌더 없음) — 오를 때는 바로, 내릴 때는 천천히는 kit Meter가 한다
-  const paint = useCallback((level: number) => meter.current?.set(level), [])
-  useRoomPaLevel(paint)
   const senderId = Object.keys(remoteAudioMap)[0]
   if (!fromEngine && senderId) return <LevelMeter peerId={senderId} label="방송 레벨" />
+  return <EngineBroadcastMeter />
+}
+
+/**
+ * 엔진의 방송 믹스 레벨을 그리는 막대. 엔진 통계는 500 ms마다 온다 — 옆의 채널 막대처럼 스토어에서 바로 받아 그린다(리렌더 없음).
+ * 오를 때는 바로, 내릴 때는 천천히는 kit Meter가 한다. 막대와 구독이 한 컴포넌트라, 관람 → 연주로 넘어가며 이 막대가 갈아 끼워질 때
+ * 구독이 새로 시작해 그때의 값을 바로 그린다(리뷰 #384 L4 — 구독이 밖에 있으면 아직 없는 막대에 그린 값을 "그렸다"고 기억한다)
+ */
+function EngineBroadcastMeter() {
+  const meter = useRef<MeterHandle>(null)
+  const paint = useCallback((level: number) => meter.current?.set(level), [])
+  useRoomPaLevel(paint)
   return <Meter ref={meter} orientation="vertical" label="방송 레벨" />
 }

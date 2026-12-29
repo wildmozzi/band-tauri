@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { EngineStats, PeerStats } from '../../../../native/engineApi'
 
-import { RoomRuntimeContext, type RoomActions } from '../../state/roomHooks'
+import { RoomRuntimeContext, useRoomPeerStats, type RoomActions } from '../../state/roomHooks'
 import { IDLE_PERFORM, RoomSessionStore, initialRoomState } from '../../state/roomSessionStore'
 
 // 에코 측정 대화상자는 이 테스트 대상이 아니다(열렸는지만 본다)
@@ -163,14 +163,45 @@ describe('PeerStrip 엔진 통계 틱마다 다시 그리는 범위', () => {
 
   it('코덱·리샘플러 지연이 입→귀에 들어간다: Opus 2.5ms + 내 출력 리샘플러', () => {
     const stats = peer({ rttMs: 10, playoutMs: 12, remoteFrameMs: 5, remoteInputBufferMs: 2.5, remoteCodecDelayMs: 2.5 })
-    renderStrip({ stats, engine: { resampler: { quality: 'highQuality', inDelayMs: 1.375, outDelayMs: 1.375 } } })
-    // 5 + 2.5 + 5 + 2.5 + 12 + 1.375 = 28.375
+    // 내 장치 44.1kHz·고음질 리샘플러: 입력 69/48 = 1.44, 출력 58/44.1 = 1.32
+    renderStrip({ stats, engine: { resampler: { quality: 'highQuality', inDelayMs: 69 / 48, outDelayMs: 58 / 44.1 } } })
+    // 5 + 2.5 + 5 + 2.5 + 12 + 1.32 = 28.32
     const ear = screen.getByTestId('ear-latency')
     expect(ear.textContent).toBe('28 ms')
     expect(ear.dataset.level).toBe('fair')
     const title = ear.parentElement?.getAttribute('title') ?? ''
     expect(title).toContain('상대 코덱: 2.5ms')
-    expect(title).toContain('내 출력 리샘플러: 1.4ms')
+    expect(title).toContain('내 출력 리샘플러: 1.3ms')
+  })
+
+  it('옛 버전 상대(입력 값이 장치 버퍼뿐)는 "≈"로 보인다 — 지금 버전으로 바뀌면 뗀다', () => {
+    const old = peer({ rttMs: 10, playoutMs: 12, remoteFrameMs: 5, remoteInputBufferMs: 10, remoteCodecDelayMs: 2.5, remoteInputIncludesResampler: false })
+    renderStrip({ stats: old })
+    const ear = screen.getByTestId('ear-latency')
+    expect(ear.textContent).toBe('≈ 35 ms')
+    expect(ear.parentElement?.getAttribute('title')).toContain('이상(옛 버전 — 리샘플러 몫 모름)')
+    tick({ ...old, remoteInputBufferMs: 10 + 69 / 48, remoteInputIncludesResampler: true })
+    expect(screen.getByTestId('ear-latency').textContent).toBe('36 ms')
+  })
+
+  it('통계와 무관한 스토어 변경에는 고르는 함수를 다시 부르지 않는다 — 통계가 바뀌면 한 번 부른다(리뷰 #384 L3)', () => {
+    const pick = vi.fn((stats: PeerStats | undefined) => stats?.rttMs ?? null)
+    const Probe = () => <output>{String(useRoomPeerStats('bob', pick))}</output>
+    renderStrip({ stats: peer({ rttMs: 10 }) })
+    render(<RoomRuntimeContext.Provider value={{ store, actions }}><Probe /></RoomRuntimeContext.Provider>)
+    const picked = pick.mock.calls.length
+    expect(picked).toBeGreaterThan(0)
+    // 레벨·채팅 같은 다른 조각이 바뀐다: 통계는 그대로
+    act(() => store.patch('levels', { masterLevel: 41 }))
+    act(() => store.patch('levels', { masterLevel: 12 }))
+    expect(pick).toHaveBeenCalledTimes(picked)
+    tick(peer({ rttMs: 22 }))
+    expect(pick).toHaveBeenCalledTimes(picked + 1)
+    expect(screen.getByText('22')).toBeTruthy()
+    // 내 엔진 값(출력 리샘플러)만 바뀌어도 다시 고른다
+    const same = store.getSnapshot().perform.stats!
+    act(() => store.patch('perform', { stats: { ...same, resampler: { quality: 'highQuality', inDelayMs: 69 / 48, outDelayMs: 58 / 44.1 } } }))
+    expect(pick.mock.calls.length).toBeGreaterThan(picked + 1)
   })
 })
 

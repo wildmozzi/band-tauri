@@ -108,6 +108,14 @@ fn rows() -> Vec<Row> {
     ]
 }
 
+/// 항마다 못 박은 행(RTT 10ms): (label 앞부분, [RTT/2, 입력 버퍼, 입력 리샘플러, 프레임, 코덱, 벽시계 버퍼, 출력 버퍼, 출력 리샘플러], 합 = 모델 밖 포함 값).
+/// 화면(`estimateEarLatencyMs`)이 더하는 항과 하나씩 짝이다: RTT/2 · `remoteInputBufferMs`(입력 버퍼 + 입력 리샘플러) · `remoteFrameMs` ·
+/// `remoteCodecDelayMs` · `playoutMs`(벽시계 버퍼 + 출력 버퍼) · `resampler.outDelayMs`. 44.1kHz 고음질 리샘플러는 입력 69/48 = 1.44, 출력 58/44.1 = 1.32ms.
+const PINNED: [(&str, [f32; 8], f32); 2] = [
+    ("균형(기본 프리셋) · ASIO 128 / 5ms", [5.0, 2.67, 0.0, 5.0, 2.5, 6.08, 2.67, 0.0], 23.92),
+    ("균형 · cpal 공유 폴백 44.1k 10ms(441) / 5ms", [5.0, 10.0, 1.44, 5.0, 2.5, 8.90, 10.0, 1.32], 44.15),
+];
+
 /// 참고 행의 지금 값(RTT 10ms의 앱 표시 값, ms)과 충족/초과("모델 밖 포함" 값 기준) — 표를 처음 낸 2026-12-29 값. 순서는 `rows()`의 `known(..)` 순서.
 const KNOWN: [f32; 9] = [21.42, 22.00, 21.42, 38.31, 38.90, 38.90, 46.12, 54.88, 54.88];
 const OVER: [[bool; 2]; 9] = [[false, false], [false, false], [false, false], [true, true], [true, true], [true, true], [true, true], [true, true], [true, true]];
@@ -177,6 +185,22 @@ fn ear_latency_budget_table() {
         let ears = BUDGETS.map(|(rtt, _)| o.ear_ms(&r, rtt));
         let totals = ears.map(|e| e + o.outside_ms());
         let over = [totals[0] > BUDGETS[0].1, totals[1] > BUDGETS[1].1];
+        // 화면 계산과 같은 정의인지 항마다 못 박은 행(리뷰 #384 L2): 클라이언트 `earLatency.test.ts`가 같은 숫자를 항별로 넣어
+        // 같은 합(23.92 / 44.15)을 확인한다. 여기 값이 바뀌면 그 시험의 숫자도 같이 고친다.
+        if let Some((_, want_terms, want_total)) = PINNED.iter().find(|(label, ..)| r.label.starts_with(label)) {
+            let q = if r.frame_ms < 3.0 { ResampleQuality::LowLatency } else { ResampleQuality::HighQuality };
+            let terms = [BUDGETS[0].0 / 2.0, o.in_ms, filter_delay_ms(r.rate, 48_000, q), r.frame_ms, o.codec_ms, o.wall_ms, o.out_ms, filter_delay_ms(48_000, r.rate, q)];
+            let cents = |v: f32| (v * 100.0).round() as i32;
+            if terms.map(cents) != want_terms.map(cents) || cents(totals[0]) != cents(*want_total) {
+                fails.push(format!(
+                    "{}: 못 박은 항이 바뀜 — [RTT/2, 입력 버퍼, 입력 리샘플러, 프레임, 코덱, 벽시계 버퍼, 출력 버퍼, 출력 리샘플러] 지금 {terms:.2?} 합 {:.2}, 적힌 값 {want_terms:.2?} 합 {want_total:.2}. `PINNED`와 client `earLatency.test.ts`를 같이 고칠 것",
+                    r.label, totals[0]
+                ));
+            }
+            if (terms.iter().sum::<f32>() - totals[0]).abs() > 0.001 {
+                fails.push(format!("{}: 항의 합 {:.3} ≠ 모델 밖 포함 값 {:.3} — 표가 세는 항이 바뀜", r.label, terms.iter().sum::<f32>(), totals[0]));
+            }
+        }
         let cell = |i: usize| {
             let margin = BUDGETS[i].1 - totals[i];
             format!("**{:.2}** ({})", totals[i], if over[i] { format!("{:.2} 초과", -margin) } else { format!("여유 {margin:.2}") })

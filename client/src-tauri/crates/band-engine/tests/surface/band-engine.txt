@@ -457,6 +457,7 @@ engine/report.rs	field	relay
 engine/report.rs	field	remote_codec_delay_ms
 engine/report.rs	field	remote_frame_ms
 engine/report.rs	field	remote_input_buffer_ms
+engine/report.rs	field	remote_input_includes_resampler
 engine/report.rs	field	remote_loss_pct
 engine/report.rs	field	resampler
 engine/report.rs	field	rtt_ms

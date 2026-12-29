@@ -257,6 +257,19 @@ describe('채널과 조작', () => {
     expect(screen.getByRole('meter', { name: '방송 레벨' })).toBe(meter)
   })
 
+  it('관람 → 연주로 넘어가며 막대가 갈아 끼워질 때 첫 값을 바로 그린다(리뷰 #384 L4)', () => {
+    // 관람 중: 받고 있는 방송(보내는 사람 doyun)의 레벨 막대
+    store.update({ perform: initialRoomState().perform })
+    store.patch('viewer', { remoteAudioMap: { doyun: {} as MediaStream } })
+    renderMixer('pa')
+    const before = screen.getByRole('meter', { name: '방송 레벨' })
+    // 연주를 시작하며 첫 엔진 통계가 온다 — 그 뒤 통계가 더 오지 않아도 막대는 그 값이다
+    act(() => store.update({ perform: { ...initialRoomState().perform, phase: 'running', instrument: 'vocal', sessionId: 'me', stats: engineStatsFixture({ running: true, paLevel: 0.58 }) } }))
+    const meter = screen.getByRole('meter', { name: '방송 레벨' })
+    expect(meter).not.toBe(before)
+    expect(meter.getAttribute('aria-valuenow')).toBe('58')
+  })
+
   it('연주 중인 권한자의 채널 막대는 관람 레벨이 아니라 내 엔진 값이다', () => {
     act(() => store.patch('levels', { performerLevels: { doyun: 0.9 } }))
     renderMixer('pa')

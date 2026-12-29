@@ -666,6 +666,7 @@ pub(crate) mod fixture {
             first_audio_ms: Some(180.5),
             remote_frame_ms: Some(5.0),
             remote_input_buffer_ms: Some(2.67),
+            remote_input_includes_resampler: true,
             remote_codec_delay_ms: Some(0.0),
             rx_dup_dropped: 4,
             rx_stale_dropped: 1,

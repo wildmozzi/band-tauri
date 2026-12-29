@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, MutexGuard};
 
+/// `Peer::remote_in_buf`의 맨 위 비트: 상대가 알린 값이 입력 단계 전체(장치 버퍼 + 입력 리샘플러)다.
+const REMOTE_IN_FULL: u64 = 1 << 63;
+
 use super::crypto::{KeyPair, PacketCipher, KEY_BYTES};
 use crate::error::Code;
 use band_dsp::media_link::{LossCell, MediaTx, PeerKey};
@@ -234,7 +237,8 @@ pub struct Peer {
     clock_wanted: AtomicU64,
     /// 이 피어가 Ping으로 알려 온, 내 소리의 수신 손실 보고와 받은 시각(P1-4e). 손실 피드백 Opus 전환의 입력.
     remote_loss: RemoteLossCell,
-    /// 이 피어가 Ping으로 알려 온 그쪽 입력 장치 버퍼(P2-8b): 0 = 없음, 아니면 `(받은 ms(born 기준) + 1) << 16 | µs`.
+    /// 이 피어가 Ping으로 알려 온 그쪽 입력 단계 지연(P2-8b): 0 = 없음, 아니면 `(받은 ms(born 기준) + 1) << 16 | µs`,
+    /// 맨 위 비트(`REMOTE_IN_FULL`) = 값이 입력 단계 전체(상대가 표식을 실음).
     /// 쓰는 쪽은 수신 스레드 하나, 읽는 쪽(통계)은 락 없이 한 번에 읽는다.
     remote_in_buf: AtomicU64,
     /// 이 피어에게서 마지막으로 받은 Audio 헤더 `frame_code`(0 = 아직 없음). 상대 송신 프레임(P2-8b).
@@ -266,6 +270,8 @@ pub(crate) struct PeerNetStats {
     pub(crate) connect_ms: Option<f32>,
     /// 이 피어가 Ping으로 알려 온 그쪽 입력 장치 버퍼(µs)와 받은 시각(P2-8b). 옛 엔진이면 None.
     pub(crate) remote_in_buf: Option<(u16, Instant)>,
+    /// `remote_in_buf`가 입력 단계 전체(장치 버퍼 + 입력 리샘플러)인가. 옛 엔진의 보고면 false(리샘플러 몫이 빠졌을 수 있다).
+    pub(crate) remote_in_full: bool,
     /// 이 피어에게서 마지막으로 받은 Audio 헤더 `frame_code`(0 = 아직 없음, P2-8b).
     pub(crate) rx_frame_code: u8,
     /// 그 Audio가 Opus였는가(`rx_frame_code`가 0이면 뜻 없음).
@@ -386,6 +392,7 @@ impl Peer {
             remote_loss: self.remote_loss(),
             connect_ms,
             remote_in_buf: self.remote_input_buffer(),
+            remote_in_full: self.remote_input_full(),
             rx_frame_code: self.rx_frame_code.load(Ordering::Relaxed),
             rx_opus: self.rx_opus.load(Ordering::Relaxed),
             rx_dup_dropped,
@@ -473,17 +480,23 @@ impl Peer {
         w.lock(&self.clock, site).unsupported()
     }
 
-    /// 이 피어가 Ping으로 알려 온 그쪽 입력 장치 버퍼(µs)와 받은 시각(P2-8b, 락 없음).
+    /// 이 피어가 Ping으로 알려 온 그쪽 입력 단계 지연(µs)과 받은 시각(P2-8b, 락 없음).
     pub(crate) fn remote_input_buffer(&self) -> Option<(u16, Instant)> {
-        match self.remote_in_buf.load(Ordering::Relaxed) {
+        match self.remote_in_buf.load(Ordering::Relaxed) & !REMOTE_IN_FULL {
             0 => None,
             v => Some((v as u16, self.born + Duration::from_millis((v >> 16) - 1))),
         }
     }
 
-    pub(super) fn set_remote_input_buffer(&self, us: u16, at: Instant) {
-        let ms = (at.saturating_duration_since(self.born).as_millis() as u64).min((1u64 << 47) - 2);
-        self.remote_in_buf.store(((ms + 1) << 16) | us as u64, Ordering::Relaxed);
+    /// 위 값이 입력 단계 전체(장치 버퍼 + 입력 리샘플러)인가 — 상대가 표식(`INSTAGE_TAG`)을 실었는가. 옛 엔진이면 false.
+    pub(crate) fn remote_input_full(&self) -> bool {
+        self.remote_in_buf.load(Ordering::Relaxed) & REMOTE_IN_FULL != 0
+    }
+
+    pub(super) fn set_remote_input_buffer(&self, us: u16, full: bool, at: Instant) {
+        let ms = (at.saturating_duration_since(self.born).as_millis() as u64).min((1u64 << 46) - 2);
+        let flag = if full { REMOTE_IN_FULL } else { 0 };
+        self.remote_in_buf.store(flag | ((ms + 1) << 16) | us as u64, Ordering::Relaxed);
     }
 
     pub(super) fn set_remote_loss(&self, r: LossReport, at: Instant) {
@@ -1189,9 +1202,13 @@ mod tests {
         for (e, l) in [(None, None), (Some(echo), None), (None, Some(rep)), (Some(echo), Some(rep))] {
             let n0 = ping_plain(e, l, &mut buf);
             let n = append_input_buffer(&mut buf, n0, 2667);
-            assert_eq!(n, n0 + INBUF_BYTES);
+            assert_eq!(n, n0 + INBUF_BYTES + INSTAGE_BYTES);
             assert!(n <= PING_PLAIN_MAX);
-            assert_eq!(parse_ping_input_buffer(&buf[..n]), Some(2667), "{e:?} {l:?}");
+            // 새 엔진은 값 뒤에 "입력 단계 전체" 표식을 싣는다. 옛 파서는 `[INBUF_TAG, a, b, ..]`만 보므로 값은 같다
+            assert_eq!(parse_ping_input_buffer(&buf[..n]), Some((2667, true)), "{e:?} {l:?}");
+            assert_eq!(buf[n - INSTAGE_BYTES - INBUF_BYTES..n - INSTAGE_BYTES], [INBUF_TAG, 0x0A, 0x6B]);
+            // 옛 엔진이 보낸 블록(표식 없음): 값은 읽되 전체가 아니다
+            assert_eq!(parse_ping_input_buffer(&buf[..n - INSTAGE_BYTES]), Some((2667, false)), "{e:?} {l:?}");
             // (2) 옛 손실 파서: 블록 뒤 바이트 무시, 손실 블록 없으면 None
             assert_eq!(LossReport::parse_ping(&buf[..n]), l);
             // (2) 옛 에코 파서: 에코 블록이 없으면 첫 바이트가 INBUF_TAG라 빈 평문(flags 0)과 같다
@@ -1204,14 +1221,16 @@ mod tests {
         assert_eq!(append_input_buffer(&mut buf, n0, 0), n0);
         // (3) 포화: 65535µs 넘으면 65535, 받을 때 0은 None
         let n = append_input_buffer(&mut buf, 0, 200_000);
-        assert_eq!(parse_ping_input_buffer(&buf[..n]), Some(u16::MAX));
+        assert_eq!(parse_ping_input_buffer(&buf[..n]), Some((u16::MAX, true)));
         let n = append_input_buffer(&mut buf, 0, u32::MAX);
-        assert_eq!(parse_ping_input_buffer(&buf[..n]), Some(u16::MAX));
+        assert_eq!(parse_ping_input_buffer(&buf[..n]), Some((u16::MAX, true)));
+        assert_eq!(parse_ping_input_buffer(&[INBUF_TAG, 0, 0, INSTAGE_TAG]), None);
         assert_eq!(parse_ping_input_buffer(&[INBUF_TAG, 0, 0]), None);
         // 잘린 블록·모르는 태그·확장 바이트
         assert_eq!(parse_ping_input_buffer(&[INBUF_TAG, 1]), None);
         assert_eq!(parse_ping_input_buffer(&[0x55, 1, 2]), None);
-        assert_eq!(parse_ping_input_buffer(&[INBUF_TAG, 0x0A, 0x6B, 0xAA, 0xBB]), Some(2667));
+        assert_eq!(parse_ping_input_buffer(&[INBUF_TAG, 0x0A, 0x6B, 0xAA, 0xBB]), Some((2667, false)));
+        assert_eq!(parse_ping_input_buffer(&[INBUF_TAG, 0x0A, 0x6B, INSTAGE_TAG, 0xBB]), Some((2667, true)));
         // 잘린 손실 블록 뒤라면 손실 블록으로 보지 않고 태그를 그대로 본다(INBUF가 아니므로 None)
         assert_eq!(parse_ping_input_buffer(&[LOSS_TAG, 0, 1]), None);
         // 가득 찬 평문에는 더 붙이지 않는다
@@ -1221,6 +1240,7 @@ mod tests {
         assert_eq!(append_input_buffer(&mut buf, n, 1000), n);
         // 태그가 다른 블록·예약 태그와 겹치지 않는다(에코 0xEC, 손실 0x4C, Pong 시계 0xC1)
         assert!(![ECHO_TAG, LOSS_TAG, 0xC1].contains(&INBUF_TAG));
+        assert!(![ECHO_TAG, LOSS_TAG, 0xC1, INBUF_TAG].contains(&INSTAGE_TAG));
     }
 
     #[test]
@@ -1228,11 +1248,16 @@ mod tests {
         let p = test_peer();
         let born = p.born;
         let ns = p.net_stats(born);
-        assert_eq!((ns.remote_in_buf, ns.rx_frame_code, ns.rx_opus), (None, 0, false));
+        assert_eq!((ns.remote_in_buf, ns.remote_in_full, ns.rx_frame_code, ns.rx_opus), (None, false, 0, false));
         let at = born + Duration::from_millis(1234);
-        p.set_remote_input_buffer(2667, at);
-        assert_eq!(p.remote_input_buffer(), Some((2667, at)));
-        p.set_remote_input_buffer(u16::MAX, born);
-        assert_eq!(p.remote_input_buffer(), Some((u16::MAX, born)));
+        p.set_remote_input_buffer(2667, false, at);
+        assert_eq!((p.remote_input_buffer(), p.remote_input_full()), (Some((2667, at)), false));
+        // 표식은 값·시각과 섞이지 않는다
+        p.set_remote_input_buffer(2667, true, at);
+        assert_eq!((p.remote_input_buffer(), p.remote_input_full()), (Some((2667, at)), true));
+        p.set_remote_input_buffer(u16::MAX, true, born);
+        assert_eq!((p.remote_input_buffer(), p.remote_input_full()), (Some((u16::MAX, born)), true));
+        p.set_remote_input_buffer(u16::MAX, false, born);
+        assert_eq!((p.remote_input_buffer(), p.remote_input_full()), (Some((u16::MAX, born)), false));
     }
 }

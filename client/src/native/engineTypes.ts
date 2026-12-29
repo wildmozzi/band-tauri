@@ -276,6 +276,11 @@ export interface PeerStats {
    * 그쪽이 옛 앱이거나 보고가 3초 넘게 없으면 null
    */
   remoteInputBufferMs: number | null
+  /**
+   * `remoteInputBufferMs`가 입력 단계 전체(장치 버퍼 + 입력 리샘플러)인가. 표식을 싣지 않는 옛 앱이 알려 온 값이면 false —
+   * 그쪽 입력 장치가 48kHz가 아니면 리샘플러 몫(44.1kHz 고음질 약 1.44ms)이 빠진 하한값이다. 값이 없으면 false
+   */
+  remoteInputIncludesResampler: boolean
   /** 상대 코덱 지연(ms): 이 피어에게서 마지막으로 받은 Audio가 Opus면 인코더 lookahead(2.5), PCM16이면 0. 아직 못 받았으면 null */
   remoteCodecDelayMs: number | null
   /** net 재전송 창에서 버린 이 피어의 수신 패킷(누적, 이 피어 항목 동안). Dup = 이미 받은 seq의 사본·재전송(망 중복·경로 전환 중 두 경로 수신·재생 공격), Stale = Audio seq 창(1024패킷)보다 옛 패킷. 수신 큐 전에 버려 late·lossPct에 없다. */
