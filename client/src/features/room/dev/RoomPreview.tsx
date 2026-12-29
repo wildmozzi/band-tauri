@@ -178,29 +178,69 @@ export function RoomPreview() {
     return { store, actions: previewActions(store, backing ? previewBackingCommands(store) : null) }
   }, [view, ended, dialog, recordingNow, backing, latencyNone, pa, photos, levels, qc])
 
-  // ?levels=move: 방송 담당이 보내는 것처럼 100 ms마다 값을 바꾼다
+  // 다른 권한자가 관객 PA 패닝을 바꾼 것처럼: e2e가 window에 'preview-pa-remote' 이벤트({ peerId, pan })를 쏜다 — 잡고 있는 손잡이가 덮이지 않는지 본다
+  useEffect(() => {
+    const onRemote = (e: Event) => {
+      const { peerId, pan } = (e as CustomEvent<{ peerId: string; pan: number }>).detail
+      runtime.store.patch('pa', (v) => (v.channels[peerId] ? { channels: { ...v.channels, [peerId]: { ...v.channels[peerId], pan } } } : {}))
+    }
+    window.addEventListener('preview-pa-remote', onRemote)
+    return () => window.removeEventListener('preview-pa-remote', onRemote)
+  }, [runtime])
+
+  // 레벨을 정한 값으로: e2e가 window에 'preview-levels' 이벤트({ level: 0~1 })를 쏜다 — 막대·바늘이 그 값으로 가는 모습을 본다(잦아들다 0, 바늘의 방향)
   useEffect(() => {
     const { store } = runtime
-    if (levels !== 'move') return
+    const onLevels = (e: Event) => {
+      const { level } = (e as CustomEvent<{ level: number }>).detail
+      if (store.getSnapshot().perform.phase === 'running') {
+        store.patch('perform', (cur) =>
+          cur.stats ? { stats: { ...cur.stats, inputLevel: level, outputLevel: level, paLevel: level, peers: cur.stats.peers.map((p) => ({ ...p, level })) } } : {},
+        )
+        return
+      }
+      store.patch('levels', (cur) => ({
+        masterLevel: Math.round(level * 100),
+        performerLevels: cur.performerLevels ? Object.fromEntries(Object.keys(cur.performerLevels).map((id) => [id, level])) : cur.performerLevels,
+      }))
+    }
+    window.addEventListener('preview-levels', onLevels)
+    return () => window.removeEventListener('preview-levels', onLevels)
+  }, [runtime])
+
+  // ?levels=move: 100 ms마다 값을 한꺼번에 바꾼다(성능 측정의 기준 — 단계마다 같은 조건으로 견준다)
+  // ?levels=live: 실제 앱이 값을 받는 빠르기 — 연주 중인 화면은 엔진 통계 500 ms, 관람 화면은 전체 레벨 66 ms와 연주자별 레벨 100 ms가 따로 온다
+  useEffect(() => {
+    const { store } = runtime
+    if (levels !== 'move' && levels !== 'live') return
+    const live = levels === 'live'
     let tick = 0
     if (store.getSnapshot().perform.phase === 'running') {
-      // 연주 중인 화면: 엔진 통계의 레벨(내 입력·피어·전체 출력·방송 믹스)을 100 ms마다 바꾼다 — 채널 스트립과 관객 PA 탭의 방송 레벨 막대가 움직인다(성능 측정 e2e/tools/meter-perf)
+      // 연주 중인 화면: 엔진 통계의 레벨(내 입력·피어·전체 출력·방송 믹스)을 바꾼다 — 채널 스트립과 관객 PA 탭의 방송 레벨 막대가 움직인다(성능 측정 e2e/tools/meter-perf)
+      const step = live ? 5 : 1
       const wave = (i: number) => 0.12 + 0.86 * Math.abs(Math.sin(tick * (0.21 + i * 0.07) + i))
       const timer = setInterval(() => {
-        tick++
+        tick += step
         store.patch('perform', (cur) =>
           cur.stats ? { stats: { ...cur.stats, inputLevel: wave(0), outputLevel: wave(6), paLevel: wave(7), peers: cur.stats.peers.map((p, i) => ({ ...p, level: wave(i + 1) })) } } : {},
         )
-      }, 100)
+      }, 100 * step)
       return () => clearInterval(timer)
     }
     if (store.getSnapshot().levels.performerLevels === null) return
     // 관람 화면: 연주자별 레벨과 함께 방송 전체 레벨도 움직인다 — 방송 카드의 레벨 막대와 VU 바늘이 돈다(리뷰 #378 M3: 전에는 바늘이 측정에 들어가지 않았다)
-    const timer = setInterval(() => {
-      tick++
-      store.patch('levels', { performerLevels: previewPerformerLevels('move', tick), masterLevel: Math.round(12 + 86 * Math.abs(Math.sin(tick * 0.63 + 6))) })
-    }, 100)
-    return () => clearInterval(timer)
+    const master = (t: number) => Math.round(12 + 86 * Math.abs(Math.sin(t * 0.63 + 6)))
+    const timers = [
+      setInterval(() => {
+        tick++
+        store.patch('levels', live ? { performerLevels: previewPerformerLevels('move', tick) } : { performerLevels: previewPerformerLevels('move', tick), masterLevel: master(tick) })
+      }, 100),
+    ]
+    if (live) {
+      let masterTick = 0
+      timers.push(setInterval(() => store.patch('levels', { masterLevel: master((masterTick += 0.66)) }), 66))
+    }
+    return () => timers.forEach(clearInterval)
   }, [runtime, levels])
 
   return (

@@ -69,19 +69,22 @@ export function HomeView({ plan }: { plan?: ReactNode }) {
           </Link>
           <AppDownloadButton />
         </div>
-        <ul className={styles.facts} aria-label="한눈에 보기">
-          {FACTS.map((fact) => (
-            <li key={fact.title} className={styles.fact}>
-              <strong className={styles.factTitle}>{fact.title}</strong>
-              <span className={styles.factDetail}>{fact.detail}</span>
-            </li>
-          ))}
-        </ul>
+        {/* 한눈에 보기는 장비의 표시창처럼: 어두운 유리 안에 켜진 값 셋 */}
+        <Panel tone="glass" padding="none" className={styles.factsGlass}>
+          <ul className={styles.facts} aria-label="한눈에 보기">
+            {FACTS.map((fact) => (
+              <li key={fact.title} className={styles.fact}>
+                <strong className={styles.factTitle}>{fact.title}</strong>
+                <span className={styles.factDetail}>{fact.detail}</span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
       </section>
 
       <section className={styles.features} aria-label="핵심 기능">
         {FEATURES.map((feature) => (
-          <Panel as="article" key={feature.title} className={styles.feature}>
+          <Panel as="article" key={feature.title} tone="raised" className={styles.feature}>
             <Tag>{feature.badge}</Tag>
             <h2 className={styles.featureTitle}>{feature.title}</h2>
             <p className={styles.featureText}>{feature.description}</p>

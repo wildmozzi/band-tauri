@@ -10,27 +10,30 @@
   scroll-margin-top: 12px;
 }
 
-/* 창 안: 면 없이 가는 줄로 가른다 */
+/* 창 안: 면 없이 파인 홈(줄 아래에 빛)으로 가른다 */
 .inDialog {
   padding: 16px 0;
   border-top: 1px solid var(--ui-line);
+  box-shadow: inset 0 1px 0 var(--ui-edge-hi);
 }
 
 .inDialog:first-child {
   padding-top: 0;
   border-top: 0;
+  box-shadow: none;
 }
 
 .inDialog:last-child {
   padding-bottom: 0;
 }
 
-/* 화면: 절마다 면 하나 */
+/* 화면: 절마다 장비의 판 하나(kit Panel과 같은 면 — 어두운 테, 위 가장자리의 빛) */
 .onPage {
   padding: 18px 20px;
-  border: 1px solid var(--ui-line);
+  border: 1px solid var(--ui-key-border);
   border-radius: var(--ui-radius-lg);
   background: var(--ui-panel);
+  box-shadow: inset 0 1px 0 var(--ui-edge-hi);
 }
 
 .head {
@@ -39,12 +42,14 @@
   gap: 8px;
 }
 
+/* 절 이름은 판에 새긴 글자 */
 .title {
   margin: 0;
   color: var(--ui-text);
   font-size: var(--ui-fs-md);
   font-weight: var(--ui-weight-bold);
   line-height: 1.4;
+  text-shadow: var(--ui-engrave);
 }
 
 @media (max-width: 480px) {

@@ -10,6 +10,7 @@
   font-size: 16px;
   font-weight: var(--ui-weight-bold);
   line-height: 1.4;
+  text-shadow: var(--ui-engrave);
 }
 
 .position {
@@ -34,6 +35,7 @@
   overflow: hidden;
   border-radius: 3px;
   background: var(--ui-track);
+  box-shadow: var(--ui-well-shadow); /* 파인 홈 */
 }
 
 .fill {
@@ -47,11 +49,13 @@
   height: 8px;
 }
 
+/* 시간은 장비의 숫자 글꼴로 */
 .times {
   display: flex;
   justify-content: space-between;
   color: var(--ui-text-sub);
-  font-size: var(--ui-fs-sm);
+  font-family: var(--ui-font-num);
+  font-size: var(--ui-fs-md);
 }
 
 @media (max-width: 768px) {

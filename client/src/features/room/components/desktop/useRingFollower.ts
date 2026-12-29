@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { paintLevelRing } from '../../../../shared/ui/kit'
 import type { LevelFollower } from '../LevelMeter'
 
@@ -8,7 +8,9 @@ import type { LevelFollower } from '../LevelMeter'
  */
 export function useRingFollower(ringRef: RefObject<HTMLElement | null> | undefined): RefObject<LevelFollower | null> {
   const followerRef = useRef<LevelFollower | null>(null)
-  useEffect(() => {
+  // useLayoutEffect: 막대의 첫 그리기(useRoomLevel의 useEffect — 자식이라 부모의 useEffect보다 먼저 돈다)보다 앞서 이어 둔다.
+  // useEffect였을 때는 첫 값이 고리 없이 그려져, 레벨이 다시 바뀔 때까지(또는 그리기가 미뤄진 회차에만) 고리가 꺼져 있었다
+  useLayoutEffect(() => {
     followerRef.current = ringRef ? { set: (level) => paintLevelRing(ringRef.current, level) } : null
     return () => {
       followerRef.current = null

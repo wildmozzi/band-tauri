@@ -6,15 +6,17 @@
   gap: 4px;
   padding: 14px 16px;
   border-bottom: 1px solid var(--ui-line);
+  box-shadow: 0 1px 0 var(--ui-edge-hi); /* 파인 홈: 줄 아래에 빛 */
   transition: background-color 0.12s ease;
 }
 
 .row:last-child {
   border-bottom: 0;
+  box-shadow: none;
 }
 
 .row:hover {
-  background: var(--ui-hover);
+  background: var(--ui-wash);
 }
 
 /* 올린 줄(밝아진 면) 위에서는 흐린 글자가 4.5:1에 못 미친다(라이트 바탕 4.33) — 보조 글자색으로 올린다(리뷰 #377 L1) */

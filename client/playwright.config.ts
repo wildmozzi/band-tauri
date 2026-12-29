@@ -28,7 +28,8 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   workers: process.env.CI ? 2 : undefined,
   reporter: process.env.CI
-    ? [['list'], ['html', { outputFolder: './e2e/.report', open: 'never' }], ['github']]
+    ? // CI는 두 조각으로 나눠 돈다(ci.yml e2e-shard) — 조각마다 보고서 조각(blob)을 남기고 `e2e` 잡이 HTML 하나로 합친다
+      [['list'], ['blob', { outputDir: './e2e/.blob' }], ['github']]
     : [['list'], ['html', { outputFolder: './e2e/.report', open: 'never' }]],
   use: {
     baseURL: E2E_BASE_URL,

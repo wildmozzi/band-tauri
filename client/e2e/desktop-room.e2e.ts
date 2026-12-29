@@ -11,6 +11,7 @@ import type { DeviceInfo, EngineStats, PeerStats } from '../src/native/engineApi
 import { ALICE, BOB, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
 import type { MockBackend } from './mocks'
 import { installFakeTauri, setTauriResponse, tauriCallArgs } from './mocks/tauri'
+import { relayout } from './relayout'
 import { expect, test } from './test'
 import { engineStatsFixture, peerStatsFixture } from '../src/native/testing/engineStats'
 
@@ -44,6 +45,8 @@ async function openPreview(page: Page, query: string) {
   await expect(page.getByRole('button', { name: /녹음/ }).last()).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
   await page.waitForLoadState('networkidle')
+  // 굵은 글자(스트립의 단추)가 글꼴 조각이 오기 전의 모양으로 남는 회차가 있다 — 다 받은 글꼴로 다시 배치한다(#382 리뷰 L4)
+  await relayout(page)
 }
 
 /** 데스크톱 앱 흉내로 방에 들어간다 */
@@ -85,7 +88,12 @@ test.describe('모양 (미리보기)', () => {
     test(`${shot.name} (${shot.width}×${shot.height})`, async ({ page }) => {
       await page.setViewportSize({ width: shot.width, height: shot.height })
       await openPreview(page, shot.query)
-      if ('popup' in shot) await page.getByRole('button', { name: '클릭 소리 (나만)' }).click()
+      if ('popup' in shot) {
+        await page.getByRole('button', { name: '클릭 소리 (나만)' }).click()
+        // 팝업의 글자가 한글 글꼴의 다른 조각을 부른다 — 그 조각이 오기 전에 찍으면 글자 모양이 회차마다 달라진다(#382 리뷰 L4)
+        await page.waitForLoadState('networkidle')
+        await page.evaluate(() => document.fonts.ready)
+      }
       if ('photos' in shot && shot.photos) {
         // 사진이 다 그려지고, 못 불러오는 주소가 첫 글자로 돌아간 뒤에 찍는다
         const photos = mixer(page).locator('img')

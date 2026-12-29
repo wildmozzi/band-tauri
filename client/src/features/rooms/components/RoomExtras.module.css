@@ -18,7 +18,8 @@
   gap: 2px 10px;
   margin: 0 0 0 6px;
   padding: 0;
-  color: var(--ui-text-faint);
+  /* 놓인 줄이 색을 바꿔 줄 수 있다(마우스를 올린 줄의 옅은 신호색 위에서는 한 단계 진하게 — RoomRow) */
+  color: var(--ui-room-extras-ink, var(--ui-text-faint));
   font-size: var(--ui-fs-sm);
   list-style: none;
 }

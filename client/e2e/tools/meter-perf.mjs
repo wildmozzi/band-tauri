@@ -134,7 +134,8 @@ async function measure(browser, { query, throttle, viewport }) {
   if (css) await page.addStyleTag({ content: css })
   const cdp = await context.newCDPSession(page)
   if (throttle > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle })
-  await page.waitForTimeout(2000) // 글꼴·지연 조각이 다 온 뒤부터
+  // 글꼴·지연 조각이 다 온 뒤부터. 느리게 한 경우는 "느린 기기면 계단으로" 판단(약 2초)이 끝난 뒤부터 잰다
+  await page.waitForTimeout(throttle > 1 ? 5000 : 2000)
   // 재려는 것이 실제로 움직이는가(리뷰 #378 M3: 웹 미리보기가 방송 전체 레벨을 움직이지 않아 VU 바늘이 측정에서 빠져 있었다).
   // 바늘이 있는 화면(웹 PC)에서 0.6초 사이에 바늘 각도가 그대로면 잰 값이 뜻이 없으므로 멈춘다. 재는 동안에는 페이지 안에서 아무것도 돌리지 않는다
   const needleAngle = () => page.evaluate(() => document.querySelector('[data-part="needle"]')?.style.transform ?? null)
@@ -160,6 +161,8 @@ async function measure(browser, { query, throttle, viewport }) {
   await page.waitForTimeout(seconds * 1000)
   const trace = JSON.parse((await browser.stopTracing()).toString())
   const long = await page.evaluate(() => window.__long)
+  // 내려오는 움직임이 꺼져 있는가(느린 기기로 판단해 계단으로 바꿨다 — UI A+ 3단계, kit levelPaint)
+  const steps = await page.evaluate(() => document.documentElement.hasAttribute('data-level-motion'))
   await context.close()
   const s = summarize(trace)
   const perSec = (value) => Math.round((value / seconds) * 100) / 100
@@ -179,6 +182,7 @@ async function measure(browser, { query, throttle, viewport }) {
     longTasksObserver: long,
     layers,
     needles, // 움직이는 VU 바늘 수(웹 PC 1, 낮은 휴대폰·앱 0)
+    steps: steps ? 1 : 0, // 1이면 재는 끝에 계단(움직임 없음)이었다
   }
 }
 
@@ -195,6 +199,10 @@ const CASES = [
   { name: 'web pc 1x', query: 'view=web&theme=dark&levels=move', throttle: 1, viewport: PC },
   { name: 'web phone 1x', query: 'view=web&theme=dark&levels=move', throttle: 1, viewport: PHONE },
   { name: 'web phone 4x', query: 'view=web&theme=dark&levels=move', throttle: 4, viewport: PHONE },
+  // 실제 앱이 값을 받는 빠르기(levels=live, UI A+ 3단계부터): 앱 합주실은 엔진 통계 500 ms, 웹은 전체 레벨 66 ms + 연주자별 레벨 100 ms가 따로
+  { name: 'room live 1x', query: 'view=performer&theme=dark&levels=live', throttle: 1, viewport: APP },
+  { name: 'room live 4x', query: 'view=performer&theme=dark&levels=live', throttle: 4, viewport: APP },
+  { name: 'web pc live 1x', query: 'view=web&theme=dark&levels=live', throttle: 1, viewport: PC },
 ].filter((c) => !only || only.split(',').map((n) => n.trim()).includes(c.name))
 
 // --browser edge-gpu: 실제 창(headed) Edge + 하드웨어 GPU로 잰다 — WebView2와 같은 엔진이다

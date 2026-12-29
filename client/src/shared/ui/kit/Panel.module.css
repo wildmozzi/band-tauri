@@ -18,6 +18,17 @@
   background: var(--ui-bg);
 }
 
+/*
+ * 표시창: 어두운 유리 — 두 테마에서 같다(실제 장비처럼). 안의 글자는 --ui-lit(값)·--ui-lit-dim(이름·단위)만 쓴다 —
+ * --ui-text 계열은 라이트에서 어두워 유리 위에서 보이지 않는다
+ */
+.glass {
+  border-color: var(--ui-glass);
+  background: var(--ui-glass-face);
+  box-shadow: var(--ui-glass-shadow);
+  color: var(--ui-lit);
+}
+
 .rounded {
   border-radius: var(--ui-radius-lg);
 }

@@ -50,8 +50,14 @@ import { expect, test } from './test'
  * → 184.95 kB(P2-44 UI A+ 2단계: KeyLed·LevelRing 틀·방송 카드의 표시창 자리와 따라 그리기 자리. 고리 그리기·VU 바늘·노브는 지연 조각.
  *   리뷰 #378: 바늘이 붙을 때 지금 레벨을 읽는 것은 조각 안에서, 낮은 휴대폰에서 바늘을 그리지 않는 판정은 구독 없이 한 줄로 —
  *   훅·이어 주는 모듈을 첫 화면에 두면 185.10 kB로 넘는다). 남은 여유 0.05 kB — 3단계에서 첫 화면에 더하려면 먼저 덜어야 한다
+ * → 168.05 kB(P2-44 UI A+ 3단계). 같은 e2e 빌드에서 차례로 잰 값:
+ *   186.47(3단계의 레벨 그리기 모으기·내려오는 움직임을 첫 화면에 둔 채) → 185.61(supabase 관리자 API를 로그아웃이 쓰는 signOut만 남기고 뺌)
+ *   → 183.67(지연 조각의 "미리 받을 목록"에서 첫 화면 묶음 이름을 뺌 — vite/preloadDeps.ts) → 182.97(Realtime presence 뺌)
+ *   → 182.49(내려오는 움직임·느린 기기 살피기를 레벨이 올 때 받는 조각 levelMotion으로) → 167.98(첫 화면 모듈을 묶음 둘로 모음 —
+ *   FIRST_LOAD_CHUNKS: 흩어진 작은 묶음 33개가 3개로. 코드는 같고 압축이 잘 될 뿐이다) → 168.05(화면 새 모양의 표시창·숫자 칸).
+ *   **상한을 185 → 172로 내렸다**(잰 값 + 약 2.3%) — 묶음이 다시 흩어지거나 큰 것이 실리면 바로 걸린다. 남은 여유 3.9 kB
  */
-const FIRST_LOAD_JS_GZIP_KB = 185
+const FIRST_LOAD_JS_GZIP_KB = 172
 
 /** 데스크톱 앱 합주실 화면(DesktopRoom)과 연주자 전용 UI(performerUi·EchoMeasure 지연 묶음)의 고유 문자열 — 첫 화면 JS에 없어야 한다 */
 const PERFORMER_UI_MARKERS: [chunk: RegExp, marker: string][] = [
@@ -135,12 +141,34 @@ test('첫 화면 JS gzip 크기가 예산 안이다', () => {
   expect(gzipKb, `첫 화면 JS gzip ${gzipKb.toFixed(2)} kB`).toBeLessThanOrEqual(FIRST_LOAD_JS_GZIP_KB)
 })
 
+test('첫 화면 JS는 묶음 몇 개로 모여 있다 (작은 공용 묶음이 다시 흩어지면 그만큼 는다)', () => {
+  // vite/preloadDeps.ts의 FIRST_LOAD_CHUNKS: 엔트리 + 라이브러리(vendor) + 번들러 런타임. 흩어져 있을 때는 33개였다(같은 코드가 gzip 14 kB 더 컸다)
+  const scripts = firstLoadScripts()
+  expect(scripts.some((f) => /^assets\/vendor-/.test(f)), 'vendor 묶음').toBe(true)
+  expect(scripts.length, scripts.join(', ')).toBeLessThanOrEqual(5)
+})
+
+test('지연 조각의 미리 받을 목록에 첫 화면 묶음이 다시 적히지 않는다', () => {
+  // vite/preloadDeps.ts의 slimPreloadDeps: 첫 화면이 이미 받은 묶음은 목록(__vite__mapDeps)에서 뺀다. index.html의 modulepreload는 그대로다
+  const scripts = firstLoadScripts()
+  expect(read('index.html')).toMatch(/rel="modulepreload"[^>]+href="\/assets\/vendor-/)
+  const names = scripts.map((f) => f.replace(/^assets\//, ''))
+  for (const file of readdirSync(dist + 'assets').filter((f) => f.endsWith('.js'))) {
+    const list = read('assets/' + file).match(/__vite__mapDeps=\([^\]]*\]/)?.[0] ?? ''
+    for (const name of names) expect(list.includes(name), `${file}의 목록에 ${name}`).toBe(false)
+  }
+  // 양성 대조: 목록 자체는 있다(지연 조각만의 안쪽 묶음·CSS)
+  expect(read(scripts[0])).toContain('__vite__mapDeps')
+})
+
 /** 클라이언트가 쓰지 않아 뺀 supabase-js 부분(vite/supabaseSlim.ts)의 고유 문자열 — 다시 실리면(별칭 빠짐 등) 실패 */
 const SUPABASE_EXCLUDED_MARKERS = ['object/upload/sign', 'object/list', 'iceberg', 'Failed to send a request to the Edge Function',
   // auth-js 안쪽 모듈(supabaseSlimModules): 패스키 MFA, 지갑 로그인
-  'Browser does not support WebAuthn', 'wants you to sign in with your Ethereum account']
+  'Browser does not support WebAuthn', 'wants you to sign in with your Ethereum account',
+  // 관리자 API(로그아웃이 쓰는 signOut만 남김)와 Realtime presence(UI A+ 3단계)
+  'admin/generate_link', 'presence_diff']
 
-test('supabase-js의 storage·functions·패스키·지갑 로그인은 어느 JS 묶음에도 없다', () => {
+test('supabase-js의 storage·functions·패스키·지갑 로그인·관리자 API·presence는 어느 JS 묶음에도 없다', () => {
   const all = readdirSync(dist + 'assets').filter(f => f.endsWith('.js')).map(f => read('assets/' + f)).join('\n')
   expect(all.includes('auth/v1'), '양성 대조: supabase auth가 번들에 있어야 함').toBe(true)
   for (const marker of SUPABASE_EXCLUDED_MARKERS) expect(all.includes(marker), `${marker}가 번들에 실림`).toBe(false)

@@ -9,11 +9,20 @@
   text-align: center;
 }
 
+/* 오류 번호는 장비의 표시창에: 어두운 유리 안의 도트 숫자(메트로놈 표시창과 같은 글꼴 — 두 테마에서 같다) */
 .code {
-  margin: 0 0 8px;
-  color: var(--ui-text-faint);
-  font-size: var(--ui-fs-md);
-  font-weight: var(--ui-weight-regular);
+  display: inline-block;
+  margin: 0 0 20px;
+  padding: 8px 16px 6px;
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-glass-face);
+  box-shadow: var(--ui-glass-shadow);
+  color: var(--ui-lit);
+  font-family: var(--ui-font-dot);
+  font-size: 36px;
+  font-weight: var(--ui-weight-bold);
+  line-height: 1;
+  text-shadow: var(--ui-text-glow);
 }
 
 .title {

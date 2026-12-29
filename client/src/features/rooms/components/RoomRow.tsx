@@ -70,7 +70,7 @@ export function RoomRow({ room, signedIn, tagsExpanded, onToggleTags }: RoomRowP
         <span className={styles.cell}>
           <span className={styles.cellLabel}>인원</span>
           <span>
-            <span>
+            <span className={styles.count}>
               {room.musicians}/{room.capacity}
             </span>
             <span className={styles.unit}>명</span>

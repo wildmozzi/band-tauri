@@ -7,6 +7,7 @@
  */
 import type { Page } from '@playwright/test'
 import { BOB } from './fixtures'
+import { relayout } from './relayout'
 import { expect, test } from './test'
 
 const SHOT = { maxDiffPixelRatio: 0.001 } as const
@@ -22,6 +23,8 @@ async function openPreview(page: Page, query: string) {
   await expect(page.getByRole('button', { name: /녹음/ }).last()).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
   await page.waitForLoadState('networkidle')
+  // 굵은 글자(스트립의 단추)가 글꼴 조각이 오기 전의 모양으로 남는 회차가 있다 — 다 받은 글꼴로 다시 배치한다(#382 리뷰 L4)
+  await relayout(page)
 }
 
 test.beforeEach(async ({ mock }) => {
@@ -227,6 +230,33 @@ test.describe('배치·동작 (미리보기)', () => {
     await expect(listenSwitch(page)).toHaveCount(0)
     await expect(paMixer(page).getByRole('group', { name: '빈자리' })).toHaveCount(6)
     await expect(page.getByRole('slider', { name: '방송 전체 음량' })).toBeEnabled()
+  })
+
+  test('패닝 손잡이를 실제 포인터로 잡고 있는 동안에는 다른 권한자의 값으로 덮이지 않고, 놓으면 따른다 (#378 리뷰 M1)', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await openPreview(page, 'view=performer&pa=tab')
+    const pan = page.getByRole('slider', { name: '서연 관객 패닝' })
+    const remote = (value: number) => page.evaluate((v) => window.dispatchEvent(new CustomEvent('preview-pa-remote', { detail: { peerId: 'seoyeon', pan: v } })), value)
+    // 잡지 않았을 때는 다른 권한자의 값이 그대로 보인다
+    await remote(0.5)
+    await expect(pan).toHaveAttribute('aria-valuetext', '오 50')
+
+    // 손잡이 몸통(range가 아니라 그 위의 그림 — 포인터는 여기로 온다)을 누르고 끈다
+    const box = (await pan.locator('xpath=..').boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x, y + 30, { steps: 4 })
+    const dragged = await pan.getAttribute('aria-valuetext')
+    expect(dragged).not.toBe('오 50')
+    // 누르고 있는 동안 다른 권한자가 바꿔도 내 손 밑의 값은 그대로다
+    await remote(-1)
+    await page.waitForTimeout(150)
+    await expect(pan).toHaveAttribute('aria-valuetext', dragged!)
+    // 놓으면 세션의 값(나중에 온 것)을 따른다
+    await page.mouse.up()
+    await expect(pan).toHaveAttribute('aria-valuetext', '왼 100')
   })
 
   test('권한이 없어져 탭이 닫히면 내 모니터에 이유가 뜨고, 닫을 수 있다', async ({ page }) => {

@@ -63,12 +63,25 @@
   font-size: 16px;
   font-weight: var(--ui-weight-bold);
   line-height: 1.4;
+  text-shadow: var(--ui-engrave);
 }
 
-/* 넓은 화면은 여러 줄로 감싼다 */
+/* 넓은 화면은 여러 줄로 감싼다. 합주실 목록의 장르 줄과 같은 모양: 파인 홈 안의 단추, 고른 것만 올라와 있다 */
 .instruments {
   flex-wrap: wrap;
   gap: 2px;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: calc(var(--ui-radius-md) + 2px);
+  background: var(--ui-track);
+  box-shadow: var(--ui-well-shadow);
+}
+
+.instruments .instrument[aria-pressed='true'] {
+  background: var(--ui-key);
+  box-shadow: var(--ui-key-shadow);
+  color: var(--ui-text);
 }
 
 /* 좁은 화면에서 옆으로 미는 줄이라 버튼은 줄지 않는다(합주실 목록 장르 버튼과 같다, P2-40 ①) */

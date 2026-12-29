@@ -74,9 +74,10 @@
   height: 96px;
   padding: 6px 8px;
   overflow: hidden;
-  border: 1px solid var(--ui-line);
+  /* 파형은 표시창 안에: 어두운 유리와 켜진 막대(두 테마에서 같다) */
   border-radius: var(--ui-radius-md);
-  background: var(--ui-bg);
+  background: var(--ui-glass-face);
+  box-shadow: var(--ui-glass-shadow);
 }
 
 .bar {
@@ -86,7 +87,7 @@
   min-width: 1px;
   height: calc(var(--ui-wave-height) * 1px);
   border-radius: 1px;
-  background: var(--ui-accent);
+  background: var(--ui-lit);
 }
 
 .preview {
@@ -94,9 +95,11 @@
   flex-direction: column;
   gap: 12px;
   padding: 14px;
-  border: 1px solid var(--ui-edge);
+  /* 한 단 올라온 판 */
+  border: 1px solid var(--ui-key-border);
   border-radius: var(--ui-radius-md);
-  background: var(--ui-raised);
+  background: var(--ui-surface) var(--ui-raised);
+  box-shadow: inset 0 1px 0 var(--ui-edge-hi);
 }
 
 .previewTitle {

@@ -11,8 +11,10 @@
   flex: none;
   box-sizing: border-box;
   height: 52px;
-  border-bottom: 1px solid var(--ui-line);
-  background: var(--ui-panel);
+  /* 장비의 머리판(UI A+): 올라온 면(라이트는 알루미늄 결), 위 가장자리의 빛, 아래는 어두운 테 */
+  border-bottom: 1px solid var(--ui-key-border);
+  background: var(--ui-surface) var(--ui-raised);
+  box-shadow: inset 0 1px 0 var(--ui-edge-hi);
   color: var(--ui-text);
   font-size: 14px;
   line-height: 1.45;
@@ -37,28 +39,32 @@
   gap: 8px;
   border-radius: var(--ui-radius-sm);
   color: var(--ui-text);
-  font-size: 15px;
+  /* 이름은 장비에 새긴 상표처럼: 숫자·라틴 글꼴(Barlow), 새긴 글자 */
+  font-family: var(--ui-font-num);
+  font-size: 16px;
   font-weight: var(--ui-weight-bold);
-  letter-spacing: -0.01em;
   text-decoration: none;
+  text-shadow: var(--ui-engrave);
 }
 
+/* 마크는 작은 표시창: 어두운 유리 안에 켜진 막대 넷 — 두 테마에서 같다 */
 .mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--ui-radius-md);
-  background: var(--ui-primary);
-  color: var(--ui-primary-ink);
+  background: var(--ui-glass-face);
+  box-shadow: var(--ui-glass-shadow);
+  color: var(--ui-lit);
 }
 
 .edition {
-  color: var(--ui-text-faint);
+  color: var(--ui-text-sub);
   font-size: var(--ui-fs-sm);
   font-weight: var(--ui-weight-regular);
-  letter-spacing: 0;
+  text-shadow: none;
 }
 
 /* 넓은 머리글의 주 메뉴: 남는 폭을 쓴다(901px부터 계정 항목까지 한 줄에 들어간다 — e2e shell) */
@@ -73,6 +79,7 @@
 }
 
 .link {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -81,18 +88,28 @@
   border-radius: var(--ui-radius-md);
   color: var(--ui-text-sub);
   text-decoration: none;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition: color 0.12s ease;
 }
 
 .link:hover {
-  background: var(--ui-hover);
   color: var(--ui-text);
 }
 
 .link[aria-current='page'] {
-  background: var(--ui-hover);
   color: var(--ui-text);
   font-weight: var(--ui-weight-bold);
+}
+
+/* 지금 화면: 머리판 아래 끝에 붙은 신호색 줄(면을 칠하지 않는다) */
+.link[aria-current='page']::after {
+  position: absolute;
+  right: 10px;
+  bottom: calc((var(--ui-control-md) - 52px) / 2 + 1px);
+  left: 10px;
+  height: 3px;
+  border-radius: 2px 2px 0 0;
+  background: var(--ui-accent);
+  content: '';
 }
 
 .actions {
@@ -192,7 +209,9 @@
   gap: 2px;
   margin-top: 6px;
   padding-top: 6px;
+  /* 파인 홈: 줄 아래에 빛 */
   border-top: 1px solid var(--ui-line);
+  box-shadow: inset 0 1px 0 var(--ui-edge-hi);
 }
 
 /* 패널의 한 줄(메뉴 링크·오디오 설정·프로필): 손가락 자리 44px, 줄 전체가 눌린다 */
@@ -220,8 +239,10 @@
   color: var(--ui-text);
 }
 
+/* 지금 화면: 신호색을 옅게 깐 면과 왼쪽의 신호색 줄 */
 .menuItem[aria-current='page'] {
-  background: var(--ui-hover);
+  background: var(--ui-wash);
+  box-shadow: inset 3px 0 0 var(--ui-accent);
   color: var(--ui-text);
   font-weight: var(--ui-weight-bold);
 }
@@ -295,16 +316,21 @@
   }
 }
 
-/* 고대비 모드: 배경색으로만 가르던 지금 화면 표시를 밑줄로, 마크는 글자색으로 */
+/* 고대비 모드: 색으로만 가르던 지금 화면 표시를 밑줄로, 마크는 글자색으로 */
 @media (forced-colors: active) {
   .link[aria-current='page'],
   .menuItem[aria-current='page'] {
     text-decoration: underline;
   }
 
+  .link[aria-current='page']::after {
+    display: none;
+  }
+
   .mark {
     forced-color-adjust: none;
     background: CanvasText;
+    box-shadow: none;
     color: Canvas;
   }
 }

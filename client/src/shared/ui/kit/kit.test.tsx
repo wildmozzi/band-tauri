@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
 import { createRef, StrictMode, useRef, useState } from 'react'
 import { PRESS_SETTLE_MS } from './useRowScroll'
+import { resetReducedMotion } from './glide'
+import { installLevelMotion, resetLevelMotion } from './levelMotion'
 import {
   Avatar,
   Checkbox,
@@ -332,55 +334,251 @@ describe('Meter', () => {
     }
   })
 
-  it('set()은 내릴 때만 천천히 내려온다는 표시(data-move)를 붙인다 — 오를 때와 value 속성은 바로 그린다', () => {
-    const ref = createRef<MeterHandle>()
-    const { container, rerender } = render(<Meter ref={ref} value={0.5} />)
-    const bar = container.querySelector<HTMLElement>('[data-part="bar"]')!
-    const moving = () => bar.hasAttribute('data-move')
-    expect(moving()).toBe(false)
-    ref.current!.set(0.8)
-    expect(moving()).toBe(false)
-    ref.current!.set(0.3)
-    expect(moving()).toBe(true)
-    ref.current!.set(0.95) // 보이는 값(내려오기 시작한 0.8 언저리)보다 높다
-    expect(moving()).toBe(false)
-    ref.current!.set(0.1)
-    expect(moving()).toBe(true)
-    expect(bar.hasAttribute('data-off')).toBe(false)
-    rerender(<Meter ref={ref} value={0} />)
-    expect(moving()).toBe(false)
-    expect(fills(container)).toEqual(['102'])
-    expect(bar.hasAttribute('data-off')).toBe(true) // 다 꺼지면 창을 숨긴다
-    ref.current!.set(0.4)
-    expect(bar.hasAttribute('data-off')).toBe(false)
+  describe('내려오는 움직임 (Web Animations — jsdom에는 없어 가짜를 건다)', () => {
+    interface Fake {
+      el: HTMLElement
+      frames: Keyframe[]
+      timing: KeyframeAnimationOptions
+      cancel: ReturnType<typeof vi.fn>
+      onfinish: (() => void) | null
+    }
+    let started: Fake[] = []
+    let clock: { mockReturnValue(value: number): unknown; mockRestore(): void }
+    beforeEach(() => {
+      started = []
+      vi.useFakeTimers()
+      clock = vi.spyOn(performance, 'now').mockReturnValue(1000)
+      installLevelMotion() // 앱에서는 레벨이 처음 올 때 받는 조각이다
+      HTMLElement.prototype.animate = function (this: HTMLElement, frames: Keyframe[], timing: KeyframeAnimationOptions) {
+        const fake: Fake = { el: this, frames, timing, cancel: vi.fn(), onfinish: null }
+        started.push(fake)
+        return fake as unknown as Animation
+      } as unknown as HTMLElement['animate']
+    })
+    afterEach(() => {
+      delete (HTMLElement.prototype as { animate?: unknown }).animate
+      resetLevelMotion()
+      clock.mockRestore()
+      vi.useRealTimers()
+    })
+    const setup = (value: number) => {
+      const ref = createRef<MeterHandle>()
+      const view = render(<Meter ref={ref} value={value} />)
+      const bar = view.container.querySelector<HTMLElement>('[data-part="bar"]')!
+      return { set: (level: number) => ref.current!.set(level), bar, ...view }
+    }
+    /** 마지막으로 건 움직임 한 쌍(창, 그 안의 그림)의 창 쪽 */
+    const lastFall = () => started[started.length - 2]
+
+    it('오를 때와 value 속성은 바로 그린다. 내릴 때만 창과 그림 둘에 같은 움직임을 건다', () => {
+      const { set, container, rerender, bar } = setup(0.5)
+      set(0.8)
+      expect(started).toEqual([])
+      expect(fills(container)).toEqual(['20.00'])
+      clock.mockReturnValue(1100)
+      set(0.75) // 가까운 값: 그 값에서 멈춘다(다음 값이 오기 전에 끝나지 않게 0.22초에 걸쳐)
+      expect(started.map((a) => a.frames.map((f) => f.transform))).toEqual([
+        ['translateX(-20%)', 'translateX(-25%)'],
+        ['translateX(20%)', 'translateX(25%)'],
+      ])
+      expect(lastFall().timing).toMatchObject({ easing: 'linear', fill: 'none' })
+      expect(lastFall().timing.duration).toBeCloseTo(220)
+      expect(fills(container)).toEqual(['25.00'])
+      set(0.95) // 보이는 값보다 높다: 움직임을 거두고 바로 오른다
+      expect(started.every((a) => a.cancel.mock.calls.length === 1)).toBe(true)
+      expect(started).toHaveLength(2)
+      expect(fills(container)).toEqual(['5.00'])
+      rerender(<Meter value={0} />)
+      expect(started).toHaveLength(2)
+      expect(fills(container)).toEqual(['102'])
+      expect(bar.hasAttribute('data-off')).toBe(true) // 다 꺼지면 창을 숨긴다
+    })
+
+    it('많이 내려가야 하면 바닥까지 가는 움직임을 한 번만 건다 — 그 뒤의 더 낮은 값은 아무것도 쓰지 않고, 닿을 때가 되면 그 값에서 멈춘다', () => {
+      const { set, container } = setup(0.5)
+      clock.mockReturnValue(900)
+      set(1)
+      clock.mockReturnValue(1000) // 값이 0.1초마다 온다
+      set(0.2) // 80% 아래: 초당 80%로 1초 — 값이 오는 간격보다 훨씬 멀다
+      expect(started).toHaveLength(2)
+      expect(lastFall().frames.map((f) => f.transform)).toEqual(['translateX(0%)', 'translateX(-102%)'])
+      expect(lastFall().timing).toEqual({ duration: 1275, easing: 'linear', fill: 'forwards' })
+      const writes: string[] = []
+      const observer = new MutationObserver((records) => writes.push(...records.map((r) => `${r.attributeName}`)))
+      observer.observe(container, { attributes: true, subtree: true })
+      clock.mockReturnValue(1100) // 보이는 값 8%
+      set(0.3)
+      clock.mockReturnValue(1200) // 16%
+      set(0.25)
+      expect(observer.takeRecords()).toEqual([])
+      expect(started).toHaveLength(2)
+      clock.mockReturnValue(1300) // 24%: 0.7(30%)까지 75 ms — 다음 값이 오기 전에 닿는다
+      set(0.7)
+      observer.disconnect()
+      expect(started).toHaveLength(4)
+      expect(started[0].cancel).toHaveBeenCalledTimes(1)
+      expect(lastFall().frames.map((f) => f.transform)).toEqual(['translateX(-24%)', 'translateX(-30%)'])
+      expect(fills(container)).toEqual(['30.00'])
+    })
+
+    it('오르내림은 지금 보이는 값과 견준다 — 내려오는 도중에 온 값이 보이는 값보다 낮으면 계속 내려오고, 높을 때만 바로 오른다', () => {
+      const { set, container } = setup(1)
+      set(0.2)
+      clock.mockReturnValue(1500) // 보이는 값 40%(레벨 0.6)
+      set(0.5) // 전 값(0.2)보다 높지만 보이는 값보다 낮다: 뚝 떨어지지도 튀어 오르지도 않는다
+      expect(lastFall().frames[0].transform).toBe('translateX(-40%)')
+      clock.mockReturnValue(1550)
+      set(0.9)
+      expect(fills(container)).toEqual(['10.00'])
+      expect(started.every((a) => a.cancel.mock.calls.length === 1)).toBe(true)
+    })
+
+    it('바닥까지 내려가는 중에 값이 끊기면 마지막 값에 닿을 때 멈춘다', () => {
+      const { set, container } = setup(0.5)
+      clock.mockReturnValue(900)
+      set(1)
+      clock.mockReturnValue(1000)
+      set(0.4) // 60%까지 750 ms
+      expect(lastFall().timing.fill).toBe('forwards')
+      expect(fills(container)).toEqual(['60.00'])
+      clock.mockReturnValue(1750)
+      vi.advanceTimersByTime(750)
+      expect(started.every((a) => a.cancel.mock.calls.length === 1)).toBe(true)
+      expect(fills(container)).toEqual(['60.00'])
+      set(0.4) // 멈춰 있다: 같은 값은 아무것도 하지 않는다
+      expect(started).toHaveLength(2)
+    })
+
+    it('0으로 내려갈 때는 다 내려온 뒤에 창을 숨기고, 다시 소리가 나면 보인다', () => {
+      const { set, bar } = setup(0.4)
+      set(0)
+      expect(bar.hasAttribute('data-off')).toBe(false)
+      lastFall().onfinish!()
+      expect(bar.hasAttribute('data-off')).toBe(true)
+      set(0.4)
+      expect(bar.hasAttribute('data-off')).toBe(false)
+    })
+
+    it('값이 드물게 와도(초당 2번) 가까운 값에는 0.26초 안에 닿는다', () => {
+      const { set } = setup(0.5)
+      set(0.8)
+      clock.mockReturnValue(1500)
+      set(0.75)
+      expect(lastFall().timing.duration).toBe(260)
+      clock.mockReturnValue(2000)
+      set(0.5) // 25% 아래: 제 빠르기로 0.31초
+      expect(lastFall().timing.duration).toBeCloseTo(312.5)
+    })
+
+    /** 값을 gap ms 간격으로 차례로 넣고, 3초 뒤(타이머가 다 돌고 살아 있는 움직임이 끝난 뒤)의 모습을 본다 */
+    const play = (levels: number[], gap: number) => {
+      const view = setup(levels[0])
+      let at = 1000
+      for (const level of levels.slice(1)) {
+        at += gap
+        clock.mockReturnValue(at)
+        vi.advanceTimersByTime(gap)
+        view.set(level)
+      }
+      clock.mockReturnValue(at + 3000)
+      vi.advanceTimersByTime(3000)
+      for (const a of [...started]) if (a.cancel.mock.calls.length === 0) a.onfinish?.()
+      return view
+    }
+
+    // 이 둘은 고치기 전 코드(가던 목표와 같은 값이 오면 아무것도 적지 않고 돌아감)로 돌리면 실패한다(확인함 — #382 재리뷰 N3)
+    it.each([
+      ['웹 관람: 0.1초마다 0.9 → 0.5 → 0.2 → 0.05 → 0', [0.9, 0.5, 0.2, 0.05, 0], 100],
+      ['바닥으로 가던 중에 0이 두 번', [1, 0.9, 0.1, 0.05, 0, 0], 100],
+    ] as const)('바닥으로 가던 중에 0이 오면 막대가 앞 값에 멈추지 않고 꺼진다 — %s (#382 리뷰 H1)', (_name, levels, gap) => {
+      const { container, bar } = play([...levels], gap)
+      expect(fills(container)).toEqual(['102'])
+      expect(bar.hasAttribute('data-off')).toBe(true)
+    })
+
+    // 아래 여섯은 고치기 전에도 통과하던 순서다 — H1을 잡는 시험이 아니라, 고친 것이 다른 순서를 망가뜨리지 않는지 본다
+    it.each([
+      ['앱 합주실: 0.5초마다 1.0 → 0.3 → 0', [1, 0.3, 0], 500],
+      ['웹 관람: 0.1초마다 0.9 → 0.4 → 0', [0.9, 0.4, 0], 100],
+      ['한 번에 0.9 → 0', [0.9, 0], 100],
+    ] as const)('0으로 끝나는 다른 순서에서도 막대가 꺼진다 — %s', (_name, levels, gap) => {
+      const { container, bar } = play([...levels], gap)
+      expect(fills(container)).toEqual(['102'])
+      expect(bar.hasAttribute('data-off')).toBe(true)
+    })
+
+    it.each([
+      ['멈추려던 값보다 높은 값으로 갈아탄 뒤 그 값이 다시 온다', [1, 0.95, 0.2, 0.6, 0.2], 100, '80.00'],
+      ['가까운 값 → 더 높은 값 → 다시 그 값', [1, 0.9, 0.8, 0.85, 0.8], 100, '20.00'],
+      ['내려오다 조금 오른 값에서 끝난다', [1, 0.2, 0.1, 0.4], 100, '60.00'],
+    ] as const)('끝난 뒤에는 마지막 값이 보인다 — %s', (_name, levels, gap, shown) => {
+      const { container, bar } = play([...levels], gap)
+      expect(fills(container)).toEqual([shown])
+      expect(bar.hasAttribute('data-off')).toBe(false)
+    })
+
+    it('가던 목표와 같은 값이 다시 오면(0이 아니어도) 움직임을 새로 걸지 않고 그 값에서 끝난다 (#382 재리뷰 N3)', () => {
+      const { set, container, bar } = setup(1)
+      const at = (ms: number) => {
+        clock.mockReturnValue(1000 + ms)
+        vi.advanceTimersByTime(60)
+      }
+      at(100)
+      set(0.88) // 가까운 값: 그 값(12%)에서 멈추는 움직임
+      const running = started.length
+      at(160)
+      set(0.89) // 조금 높은 값: 가던 움직임을 그대로 두고 11%에서 멈출 타이머만 건다
+      at(220)
+      set(0.88) // 가던 목표와 같은 값: 새로 걸지 않고, 11%에서 멈추려던 타이머를 푼다
+      expect(started).toHaveLength(running)
+      clock.mockReturnValue(5000)
+      vi.advanceTimersByTime(3000)
+      for (const a of [...started]) if (a.cancel.mock.calls.length === 0) a.onfinish?.()
+      expect(fills(container)).toEqual(['12.00'])
+      expect(bar.hasAttribute('data-off')).toBe(false)
+    })
+
+    it('"움직임 줄이기" 설정이면 내릴 때도 움직임을 걸지 않고 바로 그린다 (#382 리뷰 L5)', () => {
+      vi.stubGlobal('matchMedia', () => ({ matches: true }))
+      resetReducedMotion()
+      try {
+        const { set, container } = setup(1)
+        clock.mockReturnValue(1100)
+        set(0.2)
+        expect(started).toEqual([])
+        expect(fills(container)).toEqual(['80.00'])
+      } finally {
+        vi.unstubAllGlobals()
+        resetReducedMotion()
+      }
+    })
   })
 
-  it('오르내림은 지금 보이는 값과 견준다 — 내려오는 도중의 작은 오름은 계속 내려오고(뚝 떨어지지 않는다), 보이는 값보다 높을 때만 바로 오른다', () => {
-    const clock = vi.spyOn(performance, 'now')
+  it('움직임 조각을 받기 전에는 내릴 때도 바로 그린다 — 받은 뒤라도 Web Animations가 없으면(jsdom) 같다', () => {
+    const before = createRef<MeterHandle>()
+    const first = render(<Meter ref={before} value={0.9} />)
+    before.current!.set(0.2)
+    expect(fills(first.container)).toEqual(['80.00'])
+    first.unmount()
+    installLevelMotion()
     try {
-      const ref = createRef<MeterHandle>()
-      clock.mockReturnValue(1000)
-      const { container } = render(<Meter ref={ref} value={1} />)
-      const bar = container.querySelector<HTMLElement>('[data-part="bar"]')!
-      const moving = () => bar.hasAttribute('data-move')
-      ref.current!.set(0.2) // 1 → 0.2로 내려오기 시작(380 ms)
-      expect(moving()).toBe(true)
-      clock.mockReturnValue(1100) // 100 ms 뒤: 화면에는 0.79쯤이 보인다
-      ref.current!.set(0.3) // 전 목표(0.2)보다는 높지만 보이는 값보다 낮다
-      expect(moving()).toBe(true)
-      expect(fills(container)).toEqual(['70.00'])
-      clock.mockReturnValue(1200) // 다시 100 ms 뒤: 0.79 → 0.3의 100/380 — 0.66쯤
-      ref.current!.set(0.7) // 보이는 값보다 높다: 바로 오른다
-      expect(moving()).toBe(false)
-      clock.mockReturnValue(1300)
-      ref.current!.set(0.65) // 멈춰 있는 0.7에서 내려간다
-      expect(moving()).toBe(true)
-      clock.mockReturnValue(1300 + 380) // 다 내려온 뒤의 같은 높이·높은 값은 오름이다
-      ref.current!.set(0.66)
-      expect(moving()).toBe(false)
+      const after = createRef<MeterHandle>()
+      const second = render(<Meter ref={after} value={0.9} />)
+      after.current!.set(0.2)
+      expect(fills(second.container)).toEqual(['80.00'])
+      second.unmount()
     } finally {
-      clock.mockRestore()
+      resetLevelMotion()
     }
+  })
+
+  it('0이 되면 창을 숨긴다(움직임 없이 바로 그릴 때)', () => {
+    const ref = createRef<MeterHandle>()
+    const { container } = render(<Meter ref={ref} value={0.9} />)
+    ref.current!.set(0.2)
+    expect(fills(container)).toEqual(['80.00'])
+    ref.current!.set(0)
+    expect(container.querySelector('[data-part="bar"]')!.hasAttribute('data-off')).toBe(true)
   })
 
   it('가리는 양을 0.5% 단위로 맞추고, 그 값이 전과 같으면 DOM에 아무것도 쓰지 않는다', () => {
@@ -697,6 +895,14 @@ describe('Panel · StatusDot', () => {
     expect(panel.tagName).toBe('ASIDE')
     expect([...panel.classList]).toEqual(expect.arrayContaining([panelStyles.panel, panelStyles.raised, panelStyles.padSm]))
     expect(panel.classList.contains(panelStyles.rounded)).toBe(false)
+  })
+
+  it('Panel tone="glass"는 표시창(어두운 유리) 면이다 — 다른 면 클래스와 같이 붙지 않는다', () => {
+    const { container } = render(<Panel tone="glass" padding="none" />)
+    const panel = container.firstElementChild!
+    expect(panel.classList.contains(panelStyles.glass)).toBe(true)
+    expect(panel.classList.contains(panelStyles.raised)).toBe(false)
+    expect(panel.classList.contains(panelStyles.bg)).toBe(false)
   })
 
   it('StatusDot은 글자나 이름으로 뜻을 전한다', () => {

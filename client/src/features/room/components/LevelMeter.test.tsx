@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
-import { createRef } from 'react'
+import { createRef, useEffect, type RefObject } from 'react'
 
 /** 레벨 구독이 넘겨받은 그리기 함수(스토어가 레벨이 바뀔 때 부른다) */
 const h = vi.hoisted(() => ({ paints: [] as ((level: number) => void)[], subscriptions: 0 }))
@@ -52,6 +52,23 @@ describe('LevelMeter — 고리·바늘은 레벨 막대와 같은 자리에서 
     expect(screen.getByRole('meter', { name: '방송 소리 레벨' }).getAttribute('aria-valuenow')).toBe('25')
     expect(ring.current.style.opacity).toBe('0.5')
     expect(set).toHaveBeenCalledWith(0.25)
+  })
+
+  it('막대의 첫 그리기(자식의 useEffect)에도 고리가 이어져 있다 — 첫 값부터 고리가 켜진다', () => {
+    const ring = { current: document.createElement('span') }
+    // 실제 useRoomLevel처럼 자식의 useEffect 안에서 첫 값을 그린다(부모의 useEffect보다 먼저 돈다)
+    function FirstPaint({ followerRef }: { followerRef: RefObject<LevelFollower | null> }) {
+      useEffect(() => {
+        followerRef.current?.set(0.25)
+      }, [followerRef])
+      return null
+    }
+    function Strip() {
+      const followerRef = useRingFollower(ring)
+      return <FirstPaint followerRef={followerRef} />
+    }
+    render(<Strip />)
+    expect(ring.current.style.opacity).toBe('0.5')
   })
 
   it('고리·바늘이 아직 붙지 않았어도(나중에 받는 조각) 막대는 그린다', () => {
