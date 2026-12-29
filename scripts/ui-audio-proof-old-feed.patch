@@ -1,0 +1,51 @@
+--- a/client/src/features/room/dev/RoomPreview.tsx
++++ b/client/src/features/room/dev/RoomPreview.tsx
+@@ -181,10 +181,34 @@
+   // ?levels=move: 방송 담당이 보내는 것처럼 100 ms마다 값을 바꾼다
+   useEffect(() => {
+     const { store } = runtime
+-    if (levels !== 'move' || store.getSnapshot().levels.performerLevels === null) return
++    // [ui-audio-proof] 레벨 공급을 지금 빌드(RoomPreview.tsx의 levels=move·live)와 같게 맞춘 것 — 화면 코드는 건드리지 않는다
++    if (levels !== 'move' && levels !== 'live') return
++    const live = levels === 'live'
+     let tick = 0
+-    const timer = setInterval(() => store.patch('levels', { performerLevels: previewPerformerLevels('move', ++tick) }), 100)
+-    return () => clearInterval(timer)
++    if (store.getSnapshot().perform.phase === 'running') {
++      const step = live ? 5 : 1
++      const wave = (i: number) => 0.12 + 0.86 * Math.abs(Math.sin(tick * (0.21 + i * 0.07) + i))
++      const timer = setInterval(() => {
++        tick += step
++        store.patch('perform', (cur) =>
++          cur.stats ? { stats: { ...cur.stats, inputLevel: wave(0), outputLevel: wave(6), paLevel: wave(7), peers: cur.stats.peers.map((p, i) => ({ ...p, level: wave(i + 1) })) } } : {},
++        )
++      }, 100 * step)
++      return () => clearInterval(timer)
++    }
++    if (store.getSnapshot().levels.performerLevels === null) return
++    const master = (t: number) => Math.round(12 + 86 * Math.abs(Math.sin(t * 0.63 + 6)))
++    const timers = [
++      setInterval(() => {
++        tick++
++        store.patch('levels', live ? { performerLevels: previewPerformerLevels('move', tick) } : { performerLevels: previewPerformerLevels('move', tick), masterLevel: master(tick) })
++      }, 100),
++    ]
++    if (live) {
++      let masterTick = 0
++      timers.push(setInterval(() => store.patch('levels', { masterLevel: master((masterTick += 0.66)) }), 66))
++    }
++    return () => timers.forEach(clearInterval)
+   }, [runtime, levels])
+ 
+   return (
+--- a/client/src/features/room/dev/previewState.ts
++++ b/client/src/features/room/dev/previewState.ts
+@@ -115,7 +115,7 @@
+  * ?levels= — 연주자별 레벨 막대(P2-32, 관람 화면과 연주하지 않는 권한자의 관객 PA 탭): still = 고정 값(기준 이미지), move = 움직인다(눈으로 볼 때),
+  * zero = 방송 담당이 바뀌는 사이(0으로 내려가 자리만 남은 모습). 없으면 레벨이 오지 않는 모습(막대 없음)
+  */
+-export const PREVIEW_LEVELS = ['still', 'move', 'zero'] as const
++export const PREVIEW_LEVELS = ['still', 'move', 'live', 'zero'] as const
+ export type PreviewLevels = (typeof PREVIEW_LEVELS)[number]
+ 
+ /** 고정 값: 민재는 관객 PA에서 음소거된 연주자(막대가 멈춰 있다 — 관객 PA 탭 미리보기의 음소거 채널과 같은 사람) */

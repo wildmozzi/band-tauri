@@ -1,7 +1,8 @@
 // node --test scripts/
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CHROME, METRICS, conditionSpec, drawnPerLayer, drawnPerSecond, maskCpus, resumeMismatch, flatten, layout, median, parseArgs, powerPlanName, renderMarkdown, roundOrder, runSeconds, summarize } from './ui-audio-proof.mjs'
+import { spawnSync } from 'node:child_process'
+import { CHROME, METRICS, SPINNER_CODE, conditionSpec, drawnPerLayer, drawnPerSecond, maskCpus, osCounterDelta, resumeMismatch, flatten, layout, median, parseArgs, powerPlanName, renderMarkdown, roundOrder, runSeconds, summarize } from './ui-audio-proof.mjs'
 
 const mesh = (over = {}) => ({
   xruns: 1,
@@ -148,4 +149,75 @@ test('코어 제한 마스크와 --resume 조건 맞춤', () => {
   // 옛 결과에 없던 항목(코어 제한 이전 버전)은 "없음"으로 본다
   const { affinityMask: _, ...old } = now
   assert.deepEqual(resumeMismatch(old, now), [])
+})
+
+test('제품 모양 조건: 창 하나, 한 가지씩만 다르다', () => {
+  const room = conditionSpec('room')
+  assert.equal(room.pages.length, 1)
+  assert.deepEqual(room.pages[0].viewport, { width: 1280, height: 800 })
+  for (const [name, key] of [['roomrm', 'reducedMotion'], ['roommin', 'minimized'], ['roomlow', 'lowPriority']]) {
+    const s = conditionSpec(name)
+    assert.equal(s[key], true)
+    assert.deepEqual(s.pages, room.pages, `${name}: 같은 화면·같은 크기`)
+  }
+  assert.equal(conditionSpec('roomold').dist, 'old')
+  assert.deepEqual(conditionSpec('roomold').pages, room.pages, 'A+ 이전: 같은 화면·같은 레벨 공급·같은 크기')
+  assert.equal(conditionSpec('taurilow').browser, 'tauri')
+  assert.equal(parseArgs(['--witness']).witness, true)
+})
+
+test('OS 카운터: 두 원값 사이의 코어별 평균', () => {
+  const at = (ts, dpc, idle, parked) => ({ dpc, irq: 0, priv: dpc * 2, idle, parked, ts })
+  const a = { 0: at(0, 0, 0, 0), 1: at(0, 0, 0, 1), 5: at(0, 0, 0, 0) }
+  const b = { 0: at(1000, 50, 600, 0), 1: at(1000, 0, 1000, 1), 5: at(1000, 10, 0, 0) }
+  const d = osCounterDelta(a, b, [0, 1])
+  assert.deepEqual(Object.keys(d), ['0', '1'], '묶은 코어만')
+  assert.deepEqual(d[0], { dpcPct: 5, irqPct: 0, kernelPct: 10, busyPct: 40, parked: [0, 0] })
+  assert.equal(d[1].busyPct, 0)
+  assert.deepEqual(d[1].parked, [1, 1])
+  assert.equal(osCounterDelta(null, b), null)
+})
+
+test('+awake: 같은 조건에 코어 깨워 두기만 더한다', () => {
+  const { name: _n, ...heavy } = conditionSpec('heavy', { heavyRooms: 3 })
+  const { name, keepAwake, ...rest } = conditionSpec('heavy+awake', { heavyRooms: 3 })
+  assert.equal(name, 'heavy+awake')
+  assert.equal(keepAwake, true)
+  assert.deepEqual(rest, heavy)
+  assert.equal(conditionSpec('none+awake').pages, null)
+  assert.equal(conditionSpec('none').keepAwake, undefined)
+  assert.throws(() => conditionSpec('nope+awake'), /모르는 조건/)
+})
+
+test('+load: 같은 조건에 보통 우선순위 부하만 더한다', () => {
+  const { name: _n, ...room } = conditionSpec('room')
+  const { name, bgLoad, ...rest } = conditionSpec('room+load')
+  assert.equal(name, 'room+load')
+  assert.equal(bgLoad, true)
+  assert.deepEqual(rest, room)
+  assert.equal(conditionSpec('none+load').keepAwake, undefined)
+})
+
+test('헛도는 프로세스는 정한 시간이 지나면 스스로 끝난다', () => {
+  const t = Date.now()
+  const r = spawnSync(process.execPath, ['-e', SPINNER_CODE, '0.3'], { timeout: 20000 })
+  assert.equal(r.status, 0)
+  assert.ok(Date.now() - t < 15000)
+})
+
+test('CSV: 머리줄과 줄의 칸 수가 같고, 증인 우선순위·은닉 건수·간격 시각이 들어간다', async () => {
+  const { HEADER, row } = await import('./ui-audio-proof-csv.mjs')
+  const results = { opts: { engines: 2, witness: true }, env: { affinityCpus: [0, 1], logicalCpus: 14 } }
+  const witness = Object.fromEntries(['mmcss', 'timeCritical', 'normal', 'mmcssSpin'].map((k, i) => [k, { latenessUs: { p50: 20, p99: 60, max: 900 }, lateOver1ms: 0, priority: { [[17, 15, 0, 17][i]]: 100 } }]))
+  const m = mesh({ witness, conceal: { allPct: 0.0042, winMaxPct: 0.1, concealedFrames: 2 }, levels: { gapMsP99: 105.8, gapMsMax: 327.5, seqBreaks: 0, gapMaxAtS: 55.17, gapsOver200ms: 4, gapsOver500ms: 0 }, threadPriority: { callbackThreadPrioritySamples: [{ 17: 5 }, null] } })
+  const cells = row('l2', results, { round: 1, condition: 'heavy+load', startedAt: 't', mesh: m, load, bgLoad: 2, systemCpuPct: 18 })
+  assert.equal(cells.length, HEADER.length)
+  const get = (k) => cells[HEADER.indexOf(k)]
+  assert.deepEqual([get('set'), get('round'), get('cpusAllowed'), get('bgLoadProcs'), get('concealedFrames')], ['l2', 2, 2, 2, 2])
+  assert.deepEqual([get('levelGapMaxAtS'), get('levelGapsOver200ms'), get('levelGapsOver500ms')], ['55.2', 4, 0])
+  assert.deepEqual([get('callbackPrioritySamples'), get('w_mmcss_priority'), get('w_timeCritical_priority'), get('w_normal_priority')], ['17', '17', '15', '0'])
+  // 예전 프로브 JSON(간격 시각·증인 없음)은 빈 칸
+  const old = row('p2', { opts: { engines: 2 }, env: { logicalCpus: 14 } }, { round: 0, condition: 'none', mesh: mesh() })
+  assert.equal(old.length, HEADER.length)
+  assert.deepEqual([old[HEADER.indexOf('cpusAllowed')], old[HEADER.indexOf('levelGapMaxAtS')], old[HEADER.indexOf('w_mmcss_priority')]], [14, '', ''])
 })
