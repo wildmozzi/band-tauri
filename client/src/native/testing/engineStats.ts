@@ -49,6 +49,7 @@ export function peerStatsFixture(over: Partial<PeerStats> = {}): PeerStats {
     firstAudioMs: null,
     remoteFrameMs: null,
     remoteInputBufferMs: null,
+    remoteCodecDelayMs: null,
     rxDupDropped: 0,
     rxStaleDropped: 0,
     lossShape: lossShapeFixture(),

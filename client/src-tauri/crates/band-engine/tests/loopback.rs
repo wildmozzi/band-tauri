@@ -1574,10 +1574,12 @@ fn remote_frame_and_input_buffer_reported() {
     b.add_peer("alice".into(), &with_candidate(a.descriptor().unwrap(), addr_a)).unwrap();
     assert!(wait_connected(&a, HANG) && wait_connected(&b, HANG), "연결 실패");
     let mut got = [(None, None); 2];
+    let mut codec = [None; 2];
     let ok = wait_until(HANG, || {
         for (i, e) in [&a, &b].into_iter().enumerate() {
             let s = e.stats();
             got[i] = s.peers.first().map_or((None, None), |p| (p.remote_frame_ms, p.remote_input_buffer_ms));
+            codec[i] = s.peers.first().and_then(|p| p.remote_codec_delay_ms);
         }
         got.iter().all(|g| g.0.is_some() && g.1.is_some())
     });
@@ -1588,6 +1590,8 @@ fn remote_frame_and_input_buffer_reported() {
     assert!(close(got[1].1, 256.0 / 48.0), "B가 보는 A 입력 버퍼: {got:?}");
     assert_eq!(got[0].0, Some(2.5), "A가 보는 B 프레임: {got:?}");
     assert!(close(got[0].1, 128.0 / 48.0), "A가 보는 B 입력 버퍼: {got:?}");
+    // 둘 다 Opus로 보낸다(`config`): 받은 Audio의 코덱 지연 = 인코더 lookahead. 프레임과 함께 선다
+    assert_eq!(codec, [Some(band_dsp::codec::OPUS_DELAY_MS); 2], "상대 코덱 지연");
 }
 
 /// GOAL 3-6의 로컬 몫: 루프백 직접 연결에서 add_peer → 첫 소리 ≤ 1초.

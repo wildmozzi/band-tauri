@@ -12,7 +12,7 @@ pub use descriptor::*;
 pub use ping::*;
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -239,6 +239,8 @@ pub struct Peer {
     remote_in_buf: AtomicU64,
     /// 이 피어에게서 마지막으로 받은 Audio 헤더 `frame_code`(0 = 아직 없음). 상대 송신 프레임(P2-8b).
     rx_frame_code: AtomicU8,
+    /// 그 Audio 헤더의 Opus 표시(flags bit0). `rx_frame_code`가 0이 아닐 때만 뜻이 있다 — 상대 코덱 지연(입→귀 추정).
+    rx_opus: AtomicBool,
 }
 
 /// `Peer::tx_codec` 비트: 보낸 적 있음 / Opus / 릴레이 대역 때문에 자동 전환한 Opus(P1-4c) /
@@ -266,6 +268,8 @@ pub(crate) struct PeerNetStats {
     pub(crate) remote_in_buf: Option<(u16, Instant)>,
     /// 이 피어에게서 마지막으로 받은 Audio 헤더 `frame_code`(0 = 아직 없음, P2-8b).
     pub(crate) rx_frame_code: u8,
+    /// 그 Audio가 Opus였는가(`rx_frame_code`가 0이면 뜻 없음).
+    pub(crate) rx_opus: bool,
     /// 재전송 창에서 버린 수신 패킷(누적, #193 리뷰 L1).
     pub(crate) rx_dup_dropped: u64,
     pub(crate) rx_stale_dropped: u64,
@@ -314,6 +318,7 @@ impl Peer {
             remote_loss: RemoteLossCell::default(),
             remote_in_buf: AtomicU64::new(0),
             rx_frame_code: AtomicU8::new(0),
+            rx_opus: AtomicBool::new(false),
         })
     }
 
@@ -382,6 +387,7 @@ impl Peer {
             connect_ms,
             remote_in_buf: self.remote_input_buffer(),
             rx_frame_code: self.rx_frame_code.load(Ordering::Relaxed),
+            rx_opus: self.rx_opus.load(Ordering::Relaxed),
             rx_dup_dropped,
             rx_stale_dropped,
         }
@@ -398,6 +404,10 @@ impl Peer {
         // 프레임은 거의 바뀌지 않는다 — 같으면 쓰지 않아 패킷마다 캐시라인을 더럽히지 않는다(P2-8b 리뷰 Low-3)
         if self.rx_frame_code.load(Ordering::Relaxed) != hdr.frame_code {
             self.rx_frame_code.store(hdr.frame_code, Ordering::Relaxed);
+        }
+        let opus = hdr.flags & band_dsp::packet::FLAG_OPUS != 0;
+        if self.rx_opus.load(Ordering::Relaxed) != opus {
+            self.rx_opus.store(opus, Ordering::Relaxed);
         }
         self.media.lock().push(hdr, payload, arrival_us);
     }
@@ -1218,7 +1228,7 @@ mod tests {
         let p = test_peer();
         let born = p.born;
         let ns = p.net_stats(born);
-        assert_eq!((ns.remote_in_buf, ns.rx_frame_code), (None, 0));
+        assert_eq!((ns.remote_in_buf, ns.rx_frame_code, ns.rx_opus), (None, 0, false));
         let at = born + Duration::from_millis(1234);
         p.set_remote_input_buffer(2667, at);
         assert_eq!(p.remote_input_buffer(), Some((2667, at)));

@@ -5,7 +5,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo } from 'react'
 import { isNativeApp } from '../../../native/engineEnv'
-import type { EngineStats, MetronomeBeatUnit, MetronomeClickSound, PeerStats } from '../../../native/engineApi'
+import type { EngineStats, MetronomeBeatUnit, MetronomeClickSound, PeerStats, RelayStats } from '../../../native/engineApi'
 import type { BackingCommands } from '../../../native/backingSession'
 import type { PaCommands } from '../../../native/paSession'
 import type { FirstAudioSummary } from '../../../native/firstAudio'
@@ -344,17 +344,16 @@ export function useRoomTelemetry<K extends keyof RoomTelemetry>(...keys: K[]): P
 }
 
 /**
- * 레벨 미터용: 그 연주자(peerId — null이면 전체 출력)의 레벨(0~1)이 바뀔 때마다 paint를 부른다. React 상태를 거치지 않으므로
- * 레벨이 바뀌어도 아무것도 다시 그리지 않는다(kit Meter의 ref.set에 잇는다). paint는 useCallback 등으로 고정한 함수를 넘긴다.
+ * 스토어의 레벨 값 하나(read — 0~1, 없으면 null)가 바뀔 때마다 paint를 부른다. React 상태를 거치지 않으므로 레벨이 바뀌어도
+ * 아무것도 다시 그리지 않는다. 값이 null인 동안은 그리지 않는다. read·paint는 참조가 고정된 함수여야 한다.
  */
-export function useRoomLevel(peerId: string | null, paint: (level: number) => void): void {
+function useLevelPaint(read: (s: RoomSnapshot) => number | null, paint: (level: number) => void): void {
   const { store } = useRoomRuntime()
   useEffect(() => {
     let last: number | null = null
     const apply = () => {
-      const { derived } = store.getSnapshot()
-      const level = (peerId === null ? derived.masterLevel : (derived.audioLevels[peerId] ?? 0)) / 100
-      if (level === last) return
+      const level = read(store.getSnapshot())
+      if (level === null || level === last) return
       const rise = last !== null && level > last // 오른 값은 모으지 않고 바로 그린다
       last = level
       queueLevelPaint(apply, () => paint(level), rise)
@@ -365,7 +364,32 @@ export function useRoomLevel(peerId: string | null, paint: (level: number) => vo
       unsubscribe()
       dropLevelPaint(apply)
     }
-  }, [store, peerId, paint])
+  }, [store, read, paint])
+}
+
+/**
+ * 레벨 미터용: 그 연주자(peerId — null이면 전체 출력)의 레벨(0~1)이 바뀔 때마다 paint를 부른다. React 상태를 거치지 않으므로
+ * 레벨이 바뀌어도 아무것도 다시 그리지 않는다(kit Meter의 ref.set에 잇는다). paint는 useCallback 등으로 고정한 함수를 넘긴다.
+ */
+export function useRoomLevel(peerId: string | null, paint: (level: number) => void): void {
+  const read = useCallback(
+    ({ derived }: RoomSnapshot) => (peerId === null ? derived.masterLevel : (derived.audioLevels[peerId] ?? 0)) / 100,
+    [peerId],
+  )
+  useLevelPaint(read, paint)
+}
+
+const selectHasPaLevel = (s: RoomSnapshot) => s.perform.stats != null
+const readPaLevel = (s: RoomSnapshot) => (s.perform.stats ? Math.min(1, s.perform.stats.paLevel) : null)
+
+/** 엔진이 방송 믹스 레벨(`EngineStats.paLevel`)을 주고 있는가(연주 중) — 값이 바뀌어도 다시 그리지 않는다 */
+export function useHasRoomPaLevel(): boolean {
+  return useRoomSelector(useRoomRuntime().store, selectHasPaLevel)
+}
+
+/** 관객 PA 탭의 방송 레벨 막대용: 엔진의 방송 믹스 레벨(0~1)이 바뀔 때마다 paint를 부른다(`useRoomLevel`과 같은 방식 — 리렌더 없음) */
+export function useRoomPaLevel(paint: (level: number) => void): void {
+  useLevelPaint(readPaLevel, paint)
 }
 
 const selectHasPerformerLevels = (s: RoomSnapshot) => s.levels.performerLevels !== null
@@ -380,23 +404,8 @@ export function useHasPerformerLevels(): boolean {
  * `useRoomLevel`과 같은 방식이다(리렌더 없음). 값이 없으면 0
  */
 export function useRoomPerformerLevel(peerId: string, paint: (level: number) => void): void {
-  const { store } = useRoomRuntime()
-  useEffect(() => {
-    let last: number | null = null
-    const apply = () => {
-      const level = store.getSnapshot().levels.performerLevels?.[peerId] ?? 0
-      if (level === last) return
-      const rise = last !== null && level > last // 오른 값은 모으지 않고 바로 그린다
-      last = level
-      queueLevelPaint(apply, () => paint(level), rise)
-    }
-    apply()
-    const unsubscribe = store.subscribe(apply)
-    return () => {
-      unsubscribe()
-      dropLevelPaint(apply)
-    }
-  }, [store, peerId, paint])
+  const read = useCallback((s: RoomSnapshot) => s.levels.performerLevels?.[peerId] ?? 0, [peerId])
+  useLevelPaint(read, paint)
 }
 
 /**
@@ -406,6 +415,39 @@ export function useRoomPerformerLevel(peerId: string, paint: (level: number) => 
 export function useRoomEngineStats<T>(pick: (stats: EngineStats | null) => T): T {
   const { store } = useRoomRuntime()
   const selector = useMemo(() => (s: RoomSnapshot) => pick(s.perform.stats), [pick])
+  return useRoomSelector(store, selector)
+}
+
+/** 한 연주자의 통계를 고를 때 같이 보는 내 엔진 값(그 연주자와의 연결 표시에 드는 것만) */
+export interface PeerEngineContext {
+  /** 릴레이 등록 상태(서버 경유 안내) */
+  relay: RelayStats | null
+  /** 마지막 engine_set_relay 실패 사유(없으면 null) */
+  relayError: string | null
+  /** 내 송신 프레임(ms). 통계가 아직 없으면 null */
+  txFrameMs: number | null
+  /** 내 출력 리샘플러 지연(ms, 입→귀 추정의 한 항). 출력 장치가 48kHz면 0 */
+  outResampleDelayMs: number
+}
+
+const peerEngineContextOf = (s: RoomSnapshot): PeerEngineContext => ({
+  relay: s.perform.stats?.relay ?? null,
+  relayError: s.derived.relayError,
+  txFrameMs: s.perform.stats?.txFrameMs ?? null,
+  outResampleDelayMs: s.perform.stats?.resampler?.outDelayMs ?? 0,
+})
+
+/**
+ * 한 연주자의 엔진 통계(500ms)에서 필요한 조각만 구독한다. 고른 값이 얕은 비교로 같으면 통계 틱이 와도 다시 그리지 않는다 —
+ * 화면에 보이는 글자처럼 표시 그대로의 값을 고르면 그 글자가 바뀔 때만 다시 그린다. pick은 모듈 수준 함수처럼 고정된 참조를 넘긴다.
+ * peerId가 null이면(연주 중이 아니라 그 연주자의 통계를 쓰지 않을 때) 통계 없이(undefined) 고른다.
+ */
+export function useRoomPeerStats<T>(peerId: string | null, pick: (stats: PeerStats | undefined, engine: PeerEngineContext) => T): T {
+  const { store } = useRoomRuntime()
+  const selector = useMemo(
+    () => (s: RoomSnapshot) => pick(peerId === null ? undefined : s.derived.peerEngineStats[peerId], peerEngineContextOf(s)),
+    [peerId, pick],
+  )
   return useRoomSelector(store, selector)
 }
 

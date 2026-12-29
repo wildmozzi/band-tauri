@@ -454,6 +454,7 @@ engine/report.rs	field	qos
 engine/report.rs	field	quality
 engine/report.rs	field	recording
 engine/report.rs	field	relay
+engine/report.rs	field	remote_codec_delay_ms
 engine/report.rs	field	remote_frame_ms
 engine/report.rs	field	remote_input_buffer_ms
 engine/report.rs	field	remote_loss_pct

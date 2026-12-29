@@ -1,20 +1,33 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { EngineStats, PeerStats } from '../../../../native/engineApi'
 
-const mixer = vi.hoisted(() => ({
-  mixSettingsMap: {} as Record<string, { volume: number; pan: number; muted: boolean }>,
-  setMixVolume: vi.fn(),
-  setMixPan: vi.fn(),
-  setMixMuted: vi.fn(),
-}))
-vi.mock('../../state/roomHooks', () => ({ useRoomMixer: () => mixer, useRoomLevel: () => {} }))
+import { RoomRuntimeContext, type RoomActions } from '../../state/roomHooks'
+import { IDLE_PERFORM, RoomSessionStore, initialRoomState } from '../../state/roomSessionStore'
+
 // 에코 측정 대화상자는 이 테스트 대상이 아니다(열렸는지만 본다)
 vi.mock('../../../settings', () => ({ EchoMeasureDialog: ({ peerName }: { peerName: string }) => <div role="dialog" aria-label={`에코 측정 ${peerName}`} /> }))
+// 채널 틀을 몇 번 그렸는지 센다(통계 틱에 틀을 다시 그리지 않는지)
+const renders = vi.hoisted(() => ({ strip: 0 }))
+vi.mock('./ChannelStrip', async (original) => {
+  const actual = await original<typeof import('./ChannelStrip')>()
+  return {
+    ChannelStrip: (props: import('./ChannelStrip').ChannelStripProps) => {
+      renders.strip++
+      return actual.ChannelStrip(props)
+    },
+  }
+})
 
 import { PeerStrip } from './PeerStrip'
-import { peerStatsFixture } from '../../../../native/testing/engineStats'
+import { engineStatsFixture, peerStatsFixture } from '../../../../native/testing/engineStats'
+
+const mixer = { setMixVolume: vi.fn(), setMixPan: vi.fn(), setMixMuted: vi.fn() }
+const nothing = () => {}
+const actions = new Proxy(mixer as Record<string, () => void>, { get: (target, key: string) => target[key] ?? nothing }) as unknown as RoomActions
+let mixSettingsMap: Record<string, { volume: number; pan: number; muted: boolean }> = {}
+let store: RoomSessionStore
 
 const peer = (over: Partial<PeerStats> = {}): PeerStats =>
   peerStatsFixture({
@@ -35,26 +48,35 @@ const peer = (over: Partial<PeerStats> = {}): PeerStats =>
   ...over,
   })
 
-function renderStrip(opts: { stats?: PeerStats; mixable?: boolean; onDemote?: () => void; engine?: Partial<EngineStats> | null; avatarUrl?: string } = {}) {
-  const { stats, mixable = true, onDemote, engine = { devicePeriodMs: 2.7 }, avatarUrl } = opts
+/** 엔진 통계 틱 하나: 스토어의 연주 세션 통계를 바꾼다 */
+const tick = (stats: PeerStats | undefined, engine: Partial<EngineStats> = {}) =>
+  act(() => store.patch('perform', { stats: engineStatsFixture({ running: true, devicePeriodMs: 2.7, ...engine, peers: stats ? [stats] : [] }) }))
+
+function renderStrip(opts: { stats?: PeerStats; mixable?: boolean; onDemote?: () => void; engine?: Partial<EngineStats>; avatarUrl?: string } = {}) {
+  const { stats, mixable = true, onDemote, engine, avatarUrl } = opts
+  const base = initialRoomState()
+  store = new RoomSessionStore({
+    ...base,
+    perform: { ...IDLE_PERFORM, phase: 'running', instrument: 'guitar', stats: engineStatsFixture({ running: true, devicePeriodMs: 2.7, ...engine, peers: stats ? [stats] : [] }) },
+    mixer: { ...base.mixer, mixSettingsMap },
+  })
   return render(
-    <PeerStrip
-      peerId="bob"
-      info={{ peerId: 'bob', instrument: 'bass', nickname: '밥', isHost: false, ...(avatarUrl ? { avatarUrl } : {}) }}
-      mixable={mixable}
-      isBroadcaster={false}
-      stats={stats}
-      engine={engine as EngineStats | null}
-      relayError={null}
-      onDemote={onDemote}
-    />,
+    <RoomRuntimeContext.Provider value={{ store, actions }}>
+      <PeerStrip
+        peerId="bob"
+        info={{ peerId: 'bob', instrument: 'bass', nickname: '밥', isHost: false, ...(avatarUrl ? { avatarUrl } : {}) }}
+        mixable={mixable}
+        isBroadcaster={false}
+        onDemote={onDemote}
+      />
+    </RoomRuntimeContext.Provider>,
   )
 }
 
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
-  mixer.mixSettingsMap = {}
+  mixSettingsMap = {}
 })
 
 describe('PeerStrip 입→귀 추정 지연 (P2-8)', () => {
@@ -106,6 +128,52 @@ describe('PeerStrip 입→귀 추정 지연 (P2-8)', () => {
   })
 })
 
+describe('PeerStrip 엔진 통계 틱마다 다시 그리는 범위', () => {
+  it('레벨만 바뀐 틱에는 아무것도 다시 그리지 않고, 지연 글자가 바뀌면 맨 아래 줄만 다시 그린다(채널 틀은 그대로)', () => {
+    renderStrip({ stats: peer({ rttMs: 10, playoutMs: 12 }) })
+    const mounted = renders.strip
+    const ear = screen.getByTestId('ear-latency')
+    tick(peer({ rttMs: 10, playoutMs: 12, level: 0.8 }))
+    tick(peer({ rttMs: 10, playoutMs: 12, level: 0.3 }))
+    expect(renders.strip).toBe(mounted)
+    expect(ear.textContent).toBe('≈ 17 ms')
+    // 회선 값이 바뀌면 글자와 도움말이 따라 바뀐다 — 틀(페이더·패닝·메뉴 단추)은 다시 그리지 않는다
+    tick(peer({ rttMs: 30, playoutMs: 12, level: 0.3 }))
+    expect(screen.getByTestId('ear-latency').textContent).toBe('≈ 27 ms')
+    expect(screen.getByTestId('ear-latency').parentElement?.getAttribute('title')).toContain('RTT: 30ms')
+    expect(renders.strip).toBe(mounted)
+  })
+
+  it('연결 상태가 바뀌면 틀도 다시 그린다(에코 측정 단추가 따라 바뀐다)', () => {
+    renderStrip({ stats: peer({ state: 'connecting' }) })
+    const mounted = renders.strip
+    tick(peer({ state: 'connected', playoutMs: 12 }))
+    expect(renders.strip).toBe(mounted + 1)
+    fireEvent.click(screen.getByRole('button', { name: '밥 메뉴' }))
+    expect((screen.getByRole('button', { name: '에코 측정' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('열어 둔 채널 메뉴의 연결 자세히는 틱마다 새 값이다', () => {
+    renderStrip({ stats: peer({ rttMs: 10, playoutMs: 12 }) })
+    fireEvent.click(screen.getByRole('button', { name: '밥 메뉴' }))
+    expect(screen.getByRole('dialog', { name: '밥 메뉴' }).textContent).toContain('RTT: 10ms')
+    tick(peer({ rttMs: 22, playoutMs: 12 }))
+    expect(screen.getByRole('dialog', { name: '밥 메뉴' }).textContent).toContain('RTT: 22ms')
+  })
+
+  it('코덱·리샘플러 지연이 입→귀에 들어간다: Opus 2.5ms + 내 출력 리샘플러', () => {
+    const stats = peer({ rttMs: 10, playoutMs: 12, remoteFrameMs: 5, remoteInputBufferMs: 2.5, remoteCodecDelayMs: 2.5 })
+    renderStrip({ stats, engine: { resampler: { quality: 'highQuality', inDelayMs: 1.375, outDelayMs: 1.375 } } })
+    // 5 + 2.5 + 5 + 2.5 + 12 + 1.375 = 28.375
+    const ear = screen.getByTestId('ear-latency')
+    expect(ear.textContent).toBe('28 ms')
+    expect(ear.dataset.level).toBe('fair')
+    const title = ear.parentElement?.getAttribute('title') ?? ''
+    expect(title).toContain('상대 코덱: 2.5ms')
+    expect(title).toContain('내 출력 리샘플러: 1.4ms')
+  })
+})
+
 describe('PeerStrip 프로필 사진 (P2-32)', () => {
   it('사진이 있으면 사진을, 없거나 못 불러오면 이름 첫 글자를 보인다 — 관람 중(mixable=false)에도 같다', () => {
     for (const mixable of [true, false]) {
@@ -124,7 +192,7 @@ describe('PeerStrip 프로필 사진 (P2-32)', () => {
 
 describe('PeerStrip 믹서 조작', () => {
   it('연주 중이면 음량(dB)·패닝·음소거를 그 연주자에게 보낸다', () => {
-    mixer.mixSettingsMap = { bob: { volume: 0.5, pan: -0.2, muted: false } }
+    mixSettingsMap = { bob: { volume: 0.5, pan: -0.2, muted: false } }
     renderStrip({ stats: peer({ playoutMs: 12 }) })
     const strip = within(screen.getByRole('group', { name: '밥 채널' }))
     expect(strip.getByText('−6 dB')).toBeTruthy()
@@ -138,7 +206,7 @@ describe('PeerStrip 믹서 조작', () => {
   })
 
   it('음소거 중이면 버튼이 눌려 있고 음량·패닝은 꺼진다', () => {
-    mixer.mixSettingsMap = { bob: { volume: 1, pan: 0, muted: true } }
+    mixSettingsMap = { bob: { volume: 1, pan: 0, muted: true } }
     renderStrip({ stats: peer({ playoutMs: 12 }) })
     expect(screen.getByRole('button', { name: '음소거' }).getAttribute('aria-pressed')).toBe('true')
     expect((screen.getByRole('slider', { name: '밥 음량' }) as HTMLInputElement).disabled).toBe(true)

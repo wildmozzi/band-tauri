@@ -99,9 +99,13 @@ pub struct PeerStats {
     /// 상대 송신 프레임(ms, P2-8b): 이 피어에게서 마지막으로 받은 Audio 헤더 `frame_code`(2.5 | 5 | 10). 아직 못 받았으면 null.
     /// 내가 에코 측정 중이면 그 피어가 되돌리는 내 패킷의 프레임이다.
     pub remote_frame_ms: Option<f32>,
-    /// 상대 입력 장치 버퍼(ms, P2-8b): 이 피어가 Ping 입력 버퍼 블록으로 알려 온 그쪽 실측 콜백 크기(65.535ms 포화).
-    /// 옛 엔진이거나 보고가 3초 넘게 없으면 null. 드라이버가 숨긴 입력 지연은 들어 있지 않다.
+    /// 상대 입력 단계 지연(ms, P2-8b): 이 피어가 Ping 입력 버퍼 블록으로 알려 온 그쪽 실측 입력 콜백 크기 + 입력 리샘플러 필터 지연
+    /// (그쪽 입력 장치가 48kHz면 0 — `estLatencyMs`의 입력 몫과 같다. 65.535ms 포화). 옛 엔진이거나 보고가 3초 넘게 없으면 null.
+    /// 리샘플러 몫을 싣지 않던 엔진이 보내면 장치 버퍼뿐이다. 드라이버가 숨긴 입력 지연은 들어 있지 않다.
     pub remote_input_buffer_ms: Option<f32>,
+    /// 상대 코덱 지연(ms): 이 피어에게서 마지막으로 받은 Audio가 Opus면 인코더 lookahead(2.5), PCM16이면 0
+    /// (`band_dsp::codec::codec_delay_ms`). 아직 못 받았으면 null. 입→귀 추정의 한 항이다 — 내가 에코 측정 중이면 되돌아온 내 패킷의 값이다.
+    pub remote_codec_delay_ms: Option<f32>,
     /// net 재전송 창에서 버린 이 피어의 수신 패킷(누적, 이 항목 동안, #193): 이미 받은 seq의 사본·재전송(망 중복, 경로 전환 유예의
     /// 두 경로 수신, 재생 공격 — Audio는 창 1024 안, 제어 패킷은 이전 이하 seq)과, Audio 창보다 1024 이상 옛 패킷(사본이든 아주 늦은
     /// 진짜 패킷이든 재생에 못 씀 — 전에는 지터 `late`로 세던 것). 수신 큐에 들어가지 않으므로 `late`·`lossPct`에는 없다.
@@ -374,6 +378,7 @@ impl Engine {
                             .map(|(us, _)| us as f32 / 1000.0);
                         let remote_frame_ms =
                             config::frame_samples_from_code(ns.rx_frame_code).map(|n| n as f32 / config::INTERNAL_RATE as f32 * 1000.0);
+                        let remote_codec_delay_ms = remote_frame_ms.map(|_| band_dsp::codec::codec_delay_ms(ns.rx_opus));
                         let remote = ns
                             .remote_loss
                             .filter(|(_, at)| now.saturating_duration_since(*at) <= relay_codec::REPORT_STALE)
@@ -411,6 +416,7 @@ impl Engine {
                             first_audio_ms,
                             remote_frame_ms,
                             remote_input_buffer_ms,
+                            remote_codec_delay_ms,
                             rx_dup_dropped: ns.rx_dup_dropped,
                             rx_stale_dropped: ns.rx_stale_dropped,
                             loss_shape: js.shape,
@@ -570,6 +576,7 @@ mod tests {
                 first_audio_ms: None,
                 remote_frame_ms: Some(2.5),
                 remote_input_buffer_ms: None,
+                remote_codec_delay_ms: Some(2.5),
                 rx_dup_dropped: 3,
                 rx_stale_dropped: 0,
                 loss_shape: Default::default(),
@@ -588,7 +595,7 @@ mod tests {
         assert!(j.contains("\"path\":\"lan\""));
         assert!(j.contains("\"rttMs\":null"));
         assert!(j.contains("\"connectMs\":95.5") && j.contains("\"firstAudioMs\":null"), "{j}");
-        assert!(j.contains("\"remoteFrameMs\":2.5") && j.contains("\"remoteInputBufferMs\":null"), "{j}");
+        assert!(j.contains("\"remoteFrameMs\":2.5") && j.contains("\"remoteInputBufferMs\":null") && j.contains("\"remoteCodecDelayMs\":2.5"), "{j}");
         assert!(j.contains("\"relay\":null") && j.contains("\"qos\":null") && j.contains("\"sendQueue\":null"), "{j}");
         assert_eq!(serde_json::to_string(&PathKind::Relay).unwrap(), "\"relay\"");
         assert!(j.contains("\"cpu\":{\"workerPct\":null"), "{j}");

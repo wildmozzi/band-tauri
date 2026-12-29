@@ -66,6 +66,7 @@ const peerStats = (peerId: string, rttMs: number, level: number, over: Partial<P
   playoutMs: 9,
   remoteInputBufferMs: 2.7,
   remoteFrameMs: 2.5,
+  remoteCodecDelayMs: 0, // 프레임 2.5 ms = 초저지연 프리셋(PCM16 — 코덱 지연 없음)
   ...over,
   })
 

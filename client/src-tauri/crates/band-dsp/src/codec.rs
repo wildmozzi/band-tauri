@@ -2,6 +2,19 @@
 
 use crate::config::{CodecKind, INTERNAL_RATE};
 
+/// Opus 코덱 지연(ms): 엔진 인코더(48kHz, `Application::LowDelay` = RESTRICTED_LOWDELAY)의 lookahead 120샘플. 디코더는 지연을
+/// 더하지 않는다. 값은 libopus가 정한다 — 시험 `opus_delay_matches_encoder_lookahead`가 실제 인코더가 알려 주는 값과 견준다.
+pub const OPUS_DELAY_MS: f32 = 2.5;
+
+/// 받은 오디오의 코덱 지연(ms, 입→귀 추정의 한 항 — `PeerStats.remoteCodecDelayMs`): Opus면 인코더 lookahead, PCM16이면 0.
+pub fn codec_delay_ms(opus: bool) -> f32 {
+    if opus {
+        OPUS_DELAY_MS
+    } else {
+        0.0
+    }
+}
+
 pub enum Encoder {
     Opus { enc: opus::Encoder, channels: usize },
     Pcm16 { channels: usize },
@@ -163,6 +176,16 @@ impl Decoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opus_delay_matches_encoder_lookahead() {
+        for ch in [1, 2] {
+            let Encoder::Opus { mut enc, .. } = Encoder::new(CodecKind::Opus, ch, 96_000).unwrap() else { panic!("Opus 인코더가 아님") };
+            let lookahead = enc.get_lookahead().unwrap();
+            assert_eq!(lookahead as f32 * 1000.0 / INTERNAL_RATE as f32, OPUS_DELAY_MS, "채널 {ch}");
+        }
+        assert_eq!((codec_delay_ms(true), codec_delay_ms(false)), (OPUS_DELAY_MS, 0.0));
+    }
 
     fn sine(n: usize, ch: usize, phase0: usize) -> Vec<f32> {
         let mut v = Vec::with_capacity(n * ch);
