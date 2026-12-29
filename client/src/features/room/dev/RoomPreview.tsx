@@ -1,5 +1,6 @@
 import type { BackingCommands } from '../../../native/backingSession'
 import type { PaCommands } from '../../../native/paSession'
+import type { PeerStats } from '../../../native/engineApi'
 import { backingHistoryKey } from '../backingHistoryApi'
 import { PREVIEW_BACKINGS, PREVIEW_BACKING_HISTORY, previewBacking, previewBackingCommands } from './previewBacking'
 import { lazy, Suspense, useEffect, useMemo } from 'react'
@@ -72,7 +73,9 @@ const DIALOGS = ['info', 'settings', 'recordings', 'instrument', 'instrument-cha
 const RECORDING_FLAG = ['1'] as const
 /** ?latency=none — 지연 값이 없는 모습 */
 const LATENCY_FLAG = ['none'] as const
-const QUERY_KEYS = ['view', 'theme', 'dialog', 'ended', 'recording', 'backing', 'latency', 'pa', 'photo', 'levels'] as const
+/** ?stats=jitter — levels=move·live와 함께: 틱마다 연주자별 RTT·지터·버퍼·재생 지연도 조금씩 바뀐다(실제 엔진 통계에 가깝다) */
+const STATS_FLAG = ['jitter'] as const
+const QUERY_KEYS = ['view', 'theme', 'dialog', 'ended', 'recording', 'backing', 'latency', 'pa', 'photo', 'levels', 'stats'] as const
 type PreviewDialog = (typeof DIALOGS)[number]
 
 // 악기 대화상자는 앱에서는 합주실 화면 묶음에 들어 있다 — 여기서 정적으로 import하면 그 묶음이 갈라지므로 따로 받는다
@@ -149,6 +152,7 @@ export function RoomPreview() {
   const pa = pickOptional(PREVIEW_PA, 'pa')
   const photos = pickOptional(PREVIEW_PHOTO, 'photo') !== null
   const levels = pickOptional(PREVIEW_LEVELS, 'levels')
+  const statsJitter = pickOptional(STATS_FLAG, 'stats') !== null
   const qc = useQueryClient()
   const runtime = useMemo<RoomRuntime>(() => {
     // 미니 플레이어의 방 이름은 방 상세 캐시에서 온다
@@ -219,10 +223,25 @@ export function RoomPreview() {
       // 연주 중인 화면: 엔진 통계의 레벨(내 입력·피어·전체 출력·방송 믹스)을 바꾼다 — 채널 스트립과 관객 PA 탭의 방송 레벨 막대가 움직인다(성능 측정 e2e/tools/meter-perf)
       const step = live ? 5 : 1
       const wave = (i: number) => 0.12 + 0.86 * Math.abs(Math.sin(tick * (0.21 + i * 0.07) + i))
+      // ?stats=jitter: 실제 통계처럼 회선 값도 틱마다 조금씩 다르다(처음 값 둘레로 — 화면의 지연 글자가 틱마다 바뀐다)
+      const base = store.getSnapshot().perform.stats?.peers ?? []
+      const sway = (i: number, k: number) => Math.sin(tick * (0.13 + k * 0.05) + i * 1.7 + k)
+      const link = (p: PeerStats, i: number): Partial<PeerStats> => {
+        const b = base[i]
+        if (!statsJitter || !b) return {}
+        return {
+          rttMs: b.rttMs === null ? null : b.rttMs + 1.2 * sway(i, 0),
+          jitterMs: Math.max(0, b.jitterMs + 0.3 * sway(i, 1)),
+          bufferMs: b.bufferMs + 0.8 * sway(i, 2),
+          playoutMs: p.playoutMs > 0 ? b.playoutMs + 0.8 * sway(i, 2) : p.playoutMs,
+        }
+      }
       const timer = setInterval(() => {
         tick += step
         store.patch('perform', (cur) =>
-          cur.stats ? { stats: { ...cur.stats, inputLevel: wave(0), outputLevel: wave(6), paLevel: wave(7), peers: cur.stats.peers.map((p, i) => ({ ...p, level: wave(i + 1) })) } } : {},
+          cur.stats
+            ? { stats: { ...cur.stats, inputLevel: wave(0), outputLevel: wave(6), paLevel: wave(7), peers: cur.stats.peers.map((p, i) => ({ ...p, level: wave(i + 1), ...link(p, i) })) } }
+            : {},
         )
       }, 100 * step)
       return () => clearInterval(timer)
@@ -241,7 +260,7 @@ export function RoomPreview() {
       timers.push(setInterval(() => store.patch('levels', { masterLevel: master((masterTick += 0.66)) }), 66))
     }
     return () => timers.forEach(clearInterval)
-  }, [runtime, levels])
+  }, [runtime, levels, statsJitter])
 
   return (
     <div data-theme={theme} data-testid="room-preview">
