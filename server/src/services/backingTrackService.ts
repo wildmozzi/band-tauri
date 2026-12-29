@@ -49,7 +49,7 @@ export interface BackingTrackOptions {
   env: string | null
   /** 프로세스 id(`newRoomTracksBootId`) */
   bootId: string
-  /** 서버 전체에서 동시에 진행하는 올리기 수(기본 2). 넘으면 503 `backing-busy` */
+  /** 서버 전체에서 동시에 진행하는 올리기 수(기본 `BACKING_MAX_CONCURRENT_UPLOADS` = 1). 넘으면 503 `backing-busy` */
   maxConcurrentUploads?: number
   now?: () => number
 }
@@ -70,8 +70,13 @@ export function backingTitle(raw: unknown): string {
   return truncateCodePoints(clean, MAX_BACKING_TITLE_LENGTH).trim() || DEFAULT_TITLE
 }
 
-/** 서버 전체 동시 올리기 수: 올리기 하나가 저장 직전에 파일 전체(≤ 20 MB)를 메모리에 올리므로 256 MB VM에서 이 수 × 20 MB가 상한이다 */
-export const BACKING_MAX_CONCURRENT_UPLOADS = 2
+/**
+ * 서버 전체 동시 올리기 수(넘으면 503 `backing-busy`). 저장 단계가 파일 크기의 약 3~4배를 잡는다: 우리가 읽은 Buffer 하나 + fetch(undici)가
+ * 본문을 복사하는 몫(fetch 명세의 복사 — Buffer를 받는 `put`으로는 피할 수 없다). 20 MB 파일 하나에 살아 있는 최대 약 64~80 MB, 둘이면
+ * 약 100~115 MB(gc 없이 재면 120 MB까지 — `scripts/measure-backing-upload-memory.ts`). 256 MB VM에서 시그널링과 같이 돌므로 1로 둔다(2였다).
+ * 흘려 보내기는 하나 약 26 MB지만 Supabase Storage가 길이 없는(chunked) 본문을 받는지 스테이징에서 사람이 확인한 뒤에 한다
+ */
+export const BACKING_MAX_CONCURRENT_UPLOADS = 1
 
 /** 올리기를 못 하는 이유(없으면 null) — 시작 로그와 시험용 */
 export type BackingUploadsOff = 'no-env' | 'no-storage' | 'public-storage' | null
@@ -204,9 +209,8 @@ export function createBackingTrackService(opts: BackingTrackOptions) {
   /**
    * 받은 임시 파일을 검사하고 바이트 그대로 저장한 뒤 방에 건다. `beginUpload`로 잡은 자리를 풀기 전에 부른다.
    * 검사는 파일을 조각으로 읽는다(메모리에 조각 하나). 저장할 때만 파일 전체를 올린다(`StorageAdapter.put`이 Buffer를 받는다) —
-   * 검사를 통과한 파일만, 서버 전체 `maxUploads`개까지다. 실제로는 올리기 하나가 파일 크기의 2배 이상을 잡는다(읽은 Buffer + fetch(undici)가
-   * 본문을 한 번 더 복사) — 20 MB 파일 하나에 측정 최대 약 100 MB(arrayBuffers + heap, 아직 거두지 않은 것 포함), 둘이면 약 180~200 MB.
-   * 흘려 보내기(stream)로 바꾸면 하나 약 26 MB였지만 Supabase Storage가 길이 없는(chunked) 본문을 받는지 실서비스로 확인하지 못해 그대로 둔다(P2-38 FZ PR).
+   * 검사를 통과한 파일만, 서버 전체 `maxUploads`개까지다. 우리 쪽 복사는 `readFile` 하나뿐이고(검사는 디스크에서 조각으로 — 검사한 버퍼를 따로
+   * 들고 있지 않다) 나머지는 fetch 안의 복사다 — 메모리 수치는 `BACKING_MAX_CONCURRENT_UPLOADS` 주석.
    * `aborted`(요청이 끊겼는가)는 검사 앞과 저장 앞에서 본다: 끊긴 요청은 거기서 그만둔다(499). 저장을 시작한 뒤에 끊기면
    * 끝까지 마치고 방에 건다(올린 사람은 WS로 `backing-state`를 받는다) — 그동안 자리는 부른 쪽이 계속 잡고 있다
    */
