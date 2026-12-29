@@ -118,6 +118,12 @@ required-features = ["backend-cpal"]
 name = "wasapi_probe"
 required-features = ["backend-cpal", "backend-wasapi"]
 
+# xrun 프로브(GOAL 2-2 사람 확인 도구): 실제 장치를 N분 열어 xrun을 세고 JSON + 판정 한 줄을 낸다. `cargo test`가 인자·판정·
+# 가짜 장치 시험을 돌린다(백엔드 없는 구성에서는 `main`이 빈 함수다 — 시험은 가짜 장치만 쓴다).
+[[example]]
+name = "xrun_probe"
+test = true
+
 # 스레드 정책 × 환경(조용함/경합) 교차 측정(P1-21 3단계 ②). 가짜 장치만 쓴다 — `cargo test`가 인자·요약·표 단위 시험도 돌린다.
 [[example]]
 name = "policy_matrix"

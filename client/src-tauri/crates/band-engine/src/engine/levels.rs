@@ -376,6 +376,100 @@ mod tests {
         assert!(near(level_of(&rig.last(), Some("alice")), 0.2));
     }
 
+    /// 탭 스레드(`subscribe_mix_with_levels`)를 가상 시간으로 흉내 낸 한 실행의 결과.
+    struct Timeline {
+        /// 관람자에게 간 믹스(20 ms 청크를 이어 붙인 것)의 프레임마다 "소리가 있는가".
+        sound: Vec<bool>,
+        /// 묶음마다 (그 묶음이 나올 때까지 나간 믹스 프레임 수, 피어 레벨).
+        bundles: Vec<(usize, f32)>,
+    }
+
+    /// 피어가 `on`프레임 소리(직류 0.5) → `off`프레임 무음을 되풀이하는 `secs`초를 돌린다. 출력 콜백은 `buf`프레임마다, 탭 스레드는
+    /// `poll`프레임(가상 시간)마다 돈다: 탭 링을 비워 960프레임(20 ms) 청크를 내고 낸 수를 `LevelTap::chunks`에 알린다 — 엔진의 탭
+    /// 스레드 반복과 같은 순서다(장치가 48 kHz라 리샘플러는 통과).
+    fn run_timeline(buf: usize, poll: usize, on: usize, off: usize, secs: usize) -> Timeline {
+        const CHUNK: usize = 960;
+        let mut rig = Rig::new();
+        let mut tap = rig.tap();
+        let (mut dev, mut tmp) = (vec![0f32; buf * 2], vec![0f32; 8192]);
+        let silence = vec![0f32; buf * 2];
+        let mut pending: Vec<f32> = Vec::new();
+        let mut out = Timeline { sound: Vec::new(), bundles: Vec::new() };
+        let (mut t, mut next_poll, mut seen) = (0usize, poll, 0usize);
+        while t < secs * 48_000 {
+            let peer: Vec<f32> = (t..t + buf).flat_map(|i| [if i % (on + off) < on { 0.5 } else { 0.0 }; 2]).collect();
+            rig.feed.prods[LOCAL_SOURCE].push_slice(&silence);
+            rig.feed.prods[PEER].push_slice(&peer);
+            rig.rt.process(&mut dev, 2);
+            t += buf;
+            while t >= next_poll {
+                next_poll += poll;
+                loop {
+                    let n = rig.feed.tap.pop_slice(&mut tmp);
+                    if n == 0 {
+                        break;
+                    }
+                    pending.extend_from_slice(&tmp[..n]);
+                }
+                let sent = pending.len() / (CHUNK * 2);
+                out.sound.extend(pending.drain(..sent * CHUNK * 2).step_by(2).map(|l| l.abs() > 0.05));
+                tap.chunks(sent);
+                let got = rig.got.lock();
+                for l in &got[seen..] {
+                    out.bundles.push((out.sound.len(), level_of(l, Some("alice"))));
+                }
+                seen = got.len();
+            }
+        }
+        out
+    }
+
+    /// 묶음이 말하는 소리가 같이 나간 믹스에서 얼마나 앞(+)·뒤(−)에 있는가(ms)와 그렇게 맞췄을 때 남는 레벨 오차(최대).
+    /// 묶음 하나는 "나올 때까지 나간 믹스의 마지막 100 ms"를 말한다고 보고(계약: 지난 창 약 100 ms), 그 창을 −150..150 ms로 밀어
+    /// 가며 믹스에서 직접 센 값(0.5 × √소리 있는 비율)과 가장 잘 맞는 자리를 찾는다.
+    fn level_offset_ms(t: &Timeline) -> (i32, f32) {
+        const WIN: usize = 4800;
+        let mut on_before = vec![0u32; t.sound.len() + 1];
+        for (i, s) in t.sound.iter().enumerate() {
+            on_before[i + 1] = on_before[i] + *s as u32;
+        }
+        let want = |end: usize| 0.5 * ((on_before[end] - on_before[end - WIN]) as f32 / WIN as f32).sqrt();
+        // 밀어도 창이 믹스 안에 드는 묶음만(처음·끝 몇 개 제외) — 모든 자리에서 같은 묶음으로 견준다
+        let reach = 150 * 48;
+        let used: Vec<(usize, f32)> = t.bundles.iter().copied().filter(|(end, _)| *end >= WIN + reach && end + reach <= t.sound.len()).collect();
+        assert!(used.len() >= 30, "견줄 묶음이 모자라다: {}", used.len());
+        let fit = |shift_ms: i32| {
+            let at = |end: usize| (end as i64 + shift_ms as i64 * 48) as usize;
+            let sq: f32 = used.iter().map(|(end, level)| (level - want(at(*end))).powi(2)).sum();
+            let worst = used.iter().map(|(end, level)| (level - want(at(*end))).abs()).fold(0.0, f32::max);
+            (sq, worst)
+        };
+        let best = (-150..=150).min_by(|a, b| fit(*a).0.total_cmp(&fit(*b).0)).unwrap();
+        (best, fit(best).1)
+    }
+
+    /// GOAL-COVERAGE "새 빈틈" ⑤(설계 performer-display-design 2.4절 "소리와 맞추기", 기대 ±50 ms): 관람자가 받는 연주자별 레벨
+    /// 묶음은 **같이 나간 믹스 청크의 소리**를 말한다 — 방송 담당 쪽 힌트(45 ms)와 관람자의 늦춰 그리기는 "묶음 = 방금 나간 100 ms"를
+    /// 전제로 한다. 레벨은 출력 콜백의 누적 값에서, 소리는 탭 링 → 20 ms 청크에서 오므로 둘이 어긋날 수 있는 곳은 콜백 크기(탭 링에
+    /// 한 번에 드는 양)·청크로 못 채운 나머지(< 20 ms)·탭 스레드 주기다. 가짜 출력 경로를 가상 시간으로 돌려, 소리를 켰다 껐다 하는
+    /// 피어의 레벨이 믹스의 소리와 ±50 ms 안에서 맞는지 본다(콜백 2.7·10·21 ms, 탭 주기 5·35 ms — 느린 탭 스레드).
+    #[test]
+    fn level_bundles_line_up_with_the_mix_they_travel_with() {
+        // 켬 370 ms · 끔 290 ms: 창(100 ms)·청크(20 ms)·콜백 크기와 맞물리지 않는 주기라 창이 켜짐·꺼짐 경계의 모든 자리를 지난다
+        let (on, off) = (370 * 48, 290 * 48);
+        for (buf, poll_ms) in [(128usize, 5usize), (480, 5), (1024, 5), (128, 35), (1024, 35)] {
+            let t = run_timeline(buf, poll_ms * 48, on, off, 12);
+            assert!(t.bundles.len() >= 100, "콜백 {buf} · 탭 {poll_ms} ms: 묶음 {}개", t.bundles.len());
+            let (shift_ms, worst) = level_offset_ms(&t);
+            println!("LEVEL-SYNC 콜백 {buf}프레임 · 탭 주기 {poll_ms} ms: 레벨이 믹스보다 {shift_ms:+} ms, 맞춘 뒤 레벨 오차 최대 {worst:.3}");
+            assert!(shift_ms.abs() <= 50, "콜백 {buf} · 탭 {poll_ms} ms: 레벨과 소리가 {shift_ms} ms 어긋난다(기대 ±50 ms)");
+            // 묶음 하나하나도 맞아야 한다(전체로는 맞는데 몇 묶음이 크게 틀린 것이 아니다). 남는 오차는 창이 꼭 100 ms가 아니라서다
+            // (콜백·탭 주기만큼 길거나 짧다 — 탭 주기 35 ms면 창이 105·140 ms로 흔들린다). 레벨 오차 e는 켜지는 경계에서 가장 크게
+            // 보이고, 그때 창에 든 소리 길이의 차이는 (e ÷ 0.5)² × 100 ms 이하다 — 50 ms면 e = 0.354.
+            assert!(worst <= 0.354, "콜백 {buf} · 탭 {poll_ms} ms: 맞춘 뒤에도 묶음 하나의 레벨 오차 {worst:.3}(소리 50 ms 몫 0.354 초과)");
+        }
+    }
+
     #[test]
     fn serializes_as_contract_json() {
         let l = MixLevels { seq: 3, levels: vec![MixLevel { peer_id: None, level: 0.5 }, MixLevel { peer_id: Some("p".into()), level: 0.25 }] };

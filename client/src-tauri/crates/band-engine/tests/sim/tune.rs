@@ -105,6 +105,9 @@ pub(super) struct MultiSim {
     /// 지연 민감도(설계 6.4절 (4)): 패킷이 도착하고도 이만큼 더 묵은 뒤에야 수신 큐에 보인다(도착 시각은 그대로).
     /// 실제 설계는 0이다. 0이면 사건 순서가 이 필드가 없을 때와 같다.
     pub rx_hold_us: u64,
+    /// 지터 버퍼 한계(ms, 설정 `jitterMinMs`·`jitterMaxMs`). 기본 0..80(기존 시나리오·fixture 그대로) — 프리셋별 입→귀 표
+    /// (`ear_latency`)만 바꾼다(안정 프리셋 20..150).
+    pub jitter_ms: (f32, f32),
 }
 
 /// 워커 기상 지연 모델(P2-17f).
@@ -148,6 +151,7 @@ impl MultiSim {
             seed: 1,
             peers,
             rx_hold_us: 0,
+            jitter_ms: (0.0, 80.0),
         }
     }
 }
@@ -310,7 +314,7 @@ pub(super) fn run_multi(p: &MultiSim) -> MultiOut {
     // `PeerSources`에 테스트 전용 입구를 내지 말고 그 시나리오만 따로 조립할 것, 설계 5.3절).
     let profile = p.peers[0].profile;
     assert!(p.peers.iter().all(|np| np.profile == profile), "하네스는 한 실행에 프로필 하나만 받는다");
-    let settings = JitterSettings { min_ms: 0.0, max_ms: 80.0, profile };
+    let settings = JitterSettings { min_ms: p.jitter_ms.0, max_ms: p.jitter_ms.1, profile };
     let (port, port_rt) = media_port();
     let mut prods = feed.prods;
     let peer_prods = prods.split_off(1);
