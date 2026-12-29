@@ -114,7 +114,7 @@ interface Case {
   outputMs: number
   /** 방송 담당 워크릿 링의 지연(`ringDelayMs`로 잰 값) */
   ringMs: number
-  /** 레벨 채널이 붙기 전에 소리가 이미 나오고 있던 시간 */
+  /** 레벨 채널이 붙기 전에 소리가 이미 나오고 있던 시간(음수면 붙고 나서 그만큼 뒤에 소리가 나오기 시작한다) */
   playingBeforeMs: number
   /** 틀을 보내기 전에 기다리는 시간 */
   settleMs: number
@@ -127,7 +127,7 @@ interface Case {
 async function drawErrors(c: Case, frames = 20): Promise<number[]> {
   const levels = new ViewerLevels(store, () => c.outputMs / 1000, () => Date.now())
   const channel = new FakeChannel()
-  await vi.advanceTimersByTimeAsync(c.playingBeforeMs)
+  await vi.advanceTimersByTimeAsync(Math.max(0, c.playingBeforeMs))
   levels.attach(new FakePc(c.jitterAt, Date.now() - c.playingBeforeMs), channel as unknown as RTCDataChannel)
   await vi.advanceTimersByTimeAsync(c.settleMs)
   // 방송 담당 쪽 실제 경로: 엔진 레벨 묶음 → 틀(힌트는 그 코드가 싣는다) → 채널
@@ -232,17 +232,27 @@ describe('레벨 막대와 소리의 시간 맞음(±50 ms, 설계 모델 안에
     expect(Math.abs(high)).toBeLessThanOrEqual(TOLERANCE_MS)
   })
 
-  // 남은 한계(설계 2.4절 "첫 측정 전이나 Δcount가 0이면 80"): 붙는 순간 아직 재생된 샘플이 하나도 없으면 다음 주기(2초)까지 80으로 어림한다.
-  // 실제 지터 버퍼가 80 ms에서 멀면 그동안은 ±50 ms를 벗어난다 — 조용히 통과시키지 않고 값으로 적어 둔다(고치면 이 단언을 바꾼다).
-  it('붙는 순간 재생된 샘플이 없으면 다음 주기까지 80으로 어림한다: 20 ms·200 ms면 ±50 ms를 벗어난다(남은 한계)', async () => {
+  // 붙는 순간 아직 재생된 샘플이 하나도 없으면(설계 2.4절 "첫 측정 전이나 Δcount가 0이면 80") 80으로 어림하되, 모르는 동안 50 ms부터
+  // 짧게 다시 재고 처음 알게 되면 기다리던 틀도 다시 셈한다 — 전(#381)에는 다음 주기(2초)까지 80이라 실제 20 ms면 +69, 200 ms면 −111 ms였다.
+  it('붙는 순간 재생된 샘플이 없어도(지터 버퍼 모름 → 짧게 다시 잰다) 지터 버퍼 20·80·200 ms에서 첫 틀부터 ±50 ms 안', async () => {
     const before = async (jitterMs: number) => worst(await drawErrors({ jitterAt: () => jitterMs, outputMs: 20, ringMs: RING_PREBUFFER_MS, playingBeforeMs: 0, settleMs: 0 }, 5))
-    expect(Math.abs(await before(80))).toBeLessThanOrEqual(TOLERANCE_MS)
-    const low = await before(20) // 80으로 어림 → 막대가 60 ms 더 늦다
-    const high = await before(200) // 80으로 어림 → 막대가 120 ms 덜 늦춰져 이르다
-    console.log(`LEVEL-DRAW 붙는 순간 재생된 샘플 없음(지터 버퍼 모름 → 80): 실제 20 ms면 ${signed(low)} ms, 실제 200 ms면 ${signed(high)} ms`)
-    expect(low).toBeGreaterThan(TOLERANCE_MS)
-    expect(low).toBeLessThanOrEqual(75)
-    expect(high).toBeLessThan(-TOLERANCE_MS)
-    expect(high).toBeGreaterThanOrEqual(-115)
+    const mid = await before(80)
+    const low = await before(20)
+    const high = await before(200)
+    console.log(`LEVEL-DRAW 붙는 순간 재생된 샘플 없음(짧게 다시 잼): 실제 20 ms면 ${signed(low)} ms, 80 ms면 ${signed(mid)} ms, 200 ms면 ${signed(high)} ms`)
+    for (const e of [low, mid, high]) expect(Math.abs(e)).toBeLessThanOrEqual(TOLERANCE_MS)
+  })
+
+  // 소리(와 틀)가 붙고 나서 한참 뒤에 시작하는 연결: 재측정 간격이 이미 늘어 있어도 첫 틀을 받으면 다시 50 ms부터 잰다
+  it('소리와 틀이 붙고 0.7초·3초 뒤에 시작해도 지터 버퍼 20·200 ms에서 첫 틀부터 ±50 ms 안', async () => {
+    const seen: string[] = []
+    for (const lateMs of [700, 3000]) {
+      for (const jitterMs of [20, 200]) {
+        const w = worst(await drawErrors({ jitterAt: () => jitterMs, outputMs: 20, ringMs: RING_PREBUFFER_MS, playingBeforeMs: -lateMs, settleMs: lateMs }, 5))
+        seen.push(`${lateMs} ms 뒤 · 지터 버퍼 ${jitterMs}: ${signed(w)}`)
+        expect(Math.abs(w), `${lateMs} ms 뒤 시작, 지터 버퍼 ${jitterMs} ms: ${w} ms`).toBeLessThanOrEqual(TOLERANCE_MS)
+      }
+    }
+    console.log(`LEVEL-DRAW 붙은 뒤에 소리가 시작 → 어긋남(ms) ${seen.join(' · ')}`)
   })
 })

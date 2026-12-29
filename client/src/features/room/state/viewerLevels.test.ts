@@ -133,19 +133,48 @@ describe('ViewerLevels: 받기 → 늦춰 그리기', () => {
     near(shown()?.[HOST], 0.5)
   })
 
-  it('붙을 때 아직 나온 샘플이 없으면 80으로 두고, 다음 주기(2초)에 잰 값으로 바꾼다', async () => {
-    const { channel, pc } = setup() // 붙을 때의 통계는 비어 있다
+  it('붙을 때 아직 나온 샘플이 없으면 80으로 두고, 모르는 동안 50 ms부터 두 배씩(2초까지) 다시 잰다', async () => {
+    const t0 = Date.now()
+    const { pc } = setup() // 통계가 계속 비어 있다(통계를 주지 않는 브라우저)
     await vi.advanceTimersByTimeAsync(0)
-    channel.push(1, { [HOST]: 0.5 })
-    vi.advanceTimersByTime(BASE_DELAY - 2)
+    expect(pc.calls).toBe(1)
+    // 50 · 100 · 200 · 400 · 800 · 1600 · 2000 · 2000 ms 간격 → 누적 50 · 150 · 350 · 750 · 1550 · 3150 · 5150 · 7150
+    for (const [at, calls] of [[49, 1], [50, 2], [150, 3], [350, 4], [750, 5], [1550, 6], [3150, 7], [5149, 7], [5150, 8], [7150, 9]] as const) {
+      await vi.advanceTimersByTimeAsync(t0 + at - Date.now())
+      expect(pc.calls, `${at} ms`).toBe(calls)
+    }
+  })
+
+  it('알게 되면 2초 주기로 돌아가고, 80으로 어림해 기다리던 틀도 잰 값으로 다시 셈한다', async () => {
+    const { channel, pc } = setup()
+    await vi.advanceTimersByTimeAsync(0)
+    channel.push(1, { [HOST]: 0.5 }) // 지금(0 ms)은 80으로 어림 → 100 ms 뒤
+    pc.jitter(0.3, 10) // 50 ms의 재측정이 볼 값: 30 ms
+    await vi.advanceTimersByTimeAsync(49)
     expect(shown()).toBeNull()
-    vi.advanceTimersByTime(3)
+    await vi.advanceTimersByTimeAsync(2) // 51 ms: 다시 셈한 때(0 + 30 + 20 = 50 ms)가 지났다
     near(shown()?.[HOST], 0.5)
-    pc.jitter(3, 100)
-    await vi.advanceTimersByTimeAsync(2000)
-    channel.push(2, { [HOST]: 0.9 })
-    vi.advanceTimersByTime(30 + 20 + 1)
-    near(shown()?.[HOST], 0.9)
+    const calls = pc.calls
+    await vi.advanceTimersByTimeAsync(1998) // 2049 ms
+    expect(pc.calls).toBe(calls) // 다음 측정은 2초 뒤
+    await vi.advanceTimersByTimeAsync(1)
+    expect(pc.calls).toBe(calls + 1)
+  })
+
+  it('첫 틀을 받을 때 아직 모르면 재측정 간격을 50 ms로 되돌린다(소리가 붙고 한참 뒤에 시작하는 연결)', async () => {
+    const t0 = Date.now()
+    const { channel, pc } = setup()
+    await vi.advanceTimersByTimeAsync(4000) // 간격이 2초까지 늘었다(마지막 측정 3150 ms)
+    const calls = pc.calls
+    pc.jitter(2, 10) // 이제 소리가 나온다: 200 ms
+    channel.push(1, { [HOST]: 0.5 })
+    await vi.advanceTimersByTimeAsync(50)
+    expect(pc.calls).toBe(calls + 1)
+    // 4000 + 200 + 20 = 4220 ms에 그린다(80으로 어림했으면 4100)
+    await vi.advanceTimersByTimeAsync(t0 + 4218 - Date.now())
+    expect(shown()).toBeNull()
+    await vi.advanceTimersByTimeAsync(3)
+    near(shown()?.[HOST], 0.5)
   })
 
   it('틀에서 신원을 얻지 않는다: 서버 명단에 없는 표식은 그리지 않는다', () => {
