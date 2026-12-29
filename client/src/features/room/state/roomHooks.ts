@@ -13,6 +13,7 @@ import type { HostMetronomeTicket } from '../../../native/performSession'
 import { dropLevelPaint, queueLevelPaint } from '../../../shared/ui/kit/levelPaint'
 import type { RoomSessionStore, RoomSnapshot } from './roomSessionStore'
 import { selectReconnectBanner } from './reconnectBanner'
+import { shallowEqual } from './shallowEqual'
 import { useRoomSelector } from './useRoomSelector'
 import type { PeerNetworkStats } from './useViewerAudio'
 
@@ -437,9 +438,6 @@ const peerEngineContextOf = (s: RoomSnapshot): PeerEngineContext => ({
   outResampleDelayMs: s.perform.stats?.resampler?.outDelayMs ?? 0,
 })
 
-const sameEngineContext = (a: PeerEngineContext, b: PeerEngineContext) =>
-  a.relay === b.relay && a.relayError === b.relayError && a.txFrameMs === b.txFrameMs && a.outResampleDelayMs === b.outResampleDelayMs
-
 /**
  * 한 연주자의 엔진 통계(500ms)에서 필요한 조각만 구독한다. 고른 값이 얕은 비교로 같으면 통계 틱이 와도 다시 그리지 않는다 —
  * 화면에 보이는 글자처럼 표시 그대로의 값을 고르면 그 글자가 바뀔 때만 다시 그린다. pick은 모듈 수준 함수처럼 고정된 참조를 넘긴다.
@@ -460,7 +458,7 @@ function peerStatsSelector<T>(peerId: string | null, pick: (stats: PeerStats | u
   return (s: RoomSnapshot): T => {
     const stats = peerId === null ? undefined : s.derived.peerEngineStats[peerId]
     const engine = peerEngineContextOf(s)
-    if (last === null || last.stats !== stats || !sameEngineContext(last.engine, engine)) last = { stats, engine, picked: pick(stats, engine) }
+    if (last === null || last.stats !== stats || !shallowEqual(last.engine, engine)) last = { stats, engine, picked: pick(stats, engine) }
     return last.picked
   }
 }

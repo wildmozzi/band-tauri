@@ -295,6 +295,14 @@ fn ping_like(rng: &mut StdRng) -> Vec<u8> {
     if rng.gen_bool(0.5) {
         v.push(0x49);
         v.extend((0..2).map(|_| rng.gen::<u8>()));
+        // 새 엔진: 값 뒤에 입력 단계 표식(0x53). 그 뒤 바이트(앞으로 붙을 확장)도 파서가 무시해야 한다
+        if rng.gen_bool(0.5) {
+            v.push(0x53);
+        }
+        if rng.gen_bool(0.3) {
+            let extra = rng.gen_range(1..=4);
+            v.extend((0..extra).map(|_| rng.gen::<u8>()));
+        }
     }
     if rng.gen_bool(0.3) {
         let n = rng.gen_range(0..=v.len());
@@ -381,7 +389,10 @@ fn parsers_fuzz(seed: u64, n: usize) {
         if let Some(r) = LossReport::parse_ping(&p) {
             assert!((0.0..=100.0).contains(&r.loss_pct) && (0.0..=100.0).contains(&r.conceal_pct), "{r:?}");
         }
-        let _ = peer::parse_ping_input_buffer(&p);
+        // 입력 버퍼 블록: 0은 "모름"이라 값으로 내지 않는다. 표식·뒤 바이트가 있어도 panic 없이 읽는다
+        if let Some((us, _full)) = peer::parse_ping_input_buffer(&p) {
+            assert!(us > 0, "{p:?}");
+        }
         let _ = parse_clock_payload(&p);
         echo.on_ping(&p, t0);
         let _ = echo.ping_payload(t0);

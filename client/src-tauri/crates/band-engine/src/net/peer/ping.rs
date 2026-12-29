@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 /// 에코 블록 없이 이 블록만 오면 첫 바이트가 `ECHO_TAG`가 아니므로 빈 평문(flags 0)과 같게 처리한다.
 pub(crate) const LOSS_TAG: u8 = 0x4C;
 pub(crate) const LOSS_REPORT_BYTES: usize = 5;
-/// Ping 평문의 입력 버퍼 블록 태그(P2-8b, 설계 2절). 블록 = `[INBUF_TAG, in_buf_us(u16 BE)]`(3바이트): 보낸 쪽 입력 장치
-/// 버퍼(실측 콜백 크기, µs, 65535에서 포화). 에코·손실 블록 **뒤**에 붙는다 — 옛 엔진의 에코·손실 파서는 블록 뒤 바이트를
+/// Ping 평문의 입력 버퍼 블록 태그(P2-8b, 설계 2절). 블록 = `[INBUF_TAG, in_buf_us(u16 BE)]`(3바이트): 보낸 쪽 입력 단계 지연
+/// (실측 입력 콜백 크기 + 입력 리샘플러 필터 지연, µs, 65535에서 포화 — 바로 뒤에 `INSTAGE_TAG`가 없으면 옛 엔진의 값이라
+/// 장치 버퍼뿐이다). 에코·손실 블록 **뒤**에 붙는다 — 옛 엔진의 에코·손실 파서는 블록 뒤 바이트를
 /// 무시하고, 앞 블록 없이 이 블록만 오면 첫 바이트가 그들 태그가 아니므로 빈 평문과 같다. 받는 쪽은 상대 입→귀 추정에 쓴다.
 pub(crate) const INBUF_TAG: u8 = 0x49;
 pub(crate) const INBUF_BYTES: usize = 3;
