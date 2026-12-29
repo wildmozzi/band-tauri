@@ -268,7 +268,8 @@ pub(crate) struct PeerNetStats {
     pub(crate) remote_loss: Option<(LossReport, Instant)>,
     /// add_peer → 처음 Connected(ms, P1-20). 아직 연결 전이면 None.
     pub(crate) connect_ms: Option<f32>,
-    /// 이 피어가 Ping으로 알려 온 그쪽 입력 장치 버퍼(µs)와 받은 시각(P2-8b). 옛 엔진이면 None.
+    /// 이 피어가 Ping으로 알려 온 그쪽 입력 단계 지연(µs — 장치 버퍼 + 입력 리샘플러, `remote_in_full`이 false면 장치 버퍼뿐)과
+    /// 받은 시각(P2-8b). 입력 버퍼 블록을 싣지 않는 옛 엔진이면 None.
     pub(crate) remote_in_buf: Option<(u16, Instant)>,
     /// `remote_in_buf`가 입력 단계 전체(장치 버퍼 + 입력 리샘플러)인가. 옛 엔진의 보고면 false(리샘플러 몫이 빠졌을 수 있다).
     pub(crate) remote_in_full: bool,
@@ -381,6 +382,7 @@ impl Peer {
             let e = self.echo.lock();
             (e.remote_requesting(now) && !e.enabled, e.reflecting(now), e.remote_echoing(now))
         };
+        let (remote_in_buf, remote_in_full) = self.remote_input_buffer();
         PeerNetStats {
             state,
             path,
@@ -391,8 +393,8 @@ impl Peer {
             tx_codec: self.tx_codec.load(Ordering::Relaxed),
             remote_loss: self.remote_loss(),
             connect_ms,
-            remote_in_buf: self.remote_input_buffer(),
-            remote_in_full: self.remote_input_full(),
+            remote_in_buf,
+            remote_in_full,
             rx_frame_code: self.rx_frame_code.load(Ordering::Relaxed),
             rx_opus: self.rx_opus.load(Ordering::Relaxed),
             rx_dup_dropped,
@@ -480,17 +482,15 @@ impl Peer {
         w.lock(&self.clock, site).unsupported()
     }
 
-    /// 이 피어가 Ping으로 알려 온 그쪽 입력 단계 지연(µs)과 받은 시각(P2-8b, 락 없음).
-    pub(crate) fn remote_input_buffer(&self) -> Option<(u16, Instant)> {
-        match self.remote_in_buf.load(Ordering::Relaxed) & !REMOTE_IN_FULL {
-            0 => None,
-            v => Some((v as u16, self.born + Duration::from_millis((v >> 16) - 1))),
+    /// 이 피어가 Ping으로 알려 온 그쪽 입력 단계 지연(µs)·받은 시각과, 그 값이 입력 단계 전체(장치 버퍼 + 입력 리샘플러)인가
+    /// — 상대가 표식(`INSTAGE_TAG`)을 실었는가(옛 엔진이면 false). 원자값을 **한 번** 읽어 둘을 같이 낸다(P2-8b, 락 없음):
+    /// 따로 읽으면 그사이에 온 Ping 때문에 값과 표식이 서로 다른 Ping의 것이 될 수 있다.
+    pub(crate) fn remote_input_buffer(&self) -> (Option<(u16, Instant)>, bool) {
+        let raw = self.remote_in_buf.load(Ordering::Relaxed);
+        match raw & !REMOTE_IN_FULL {
+            0 => (None, false),
+            v => (Some((v as u16, self.born + Duration::from_millis((v >> 16) - 1))), raw & REMOTE_IN_FULL != 0),
         }
-    }
-
-    /// 위 값이 입력 단계 전체(장치 버퍼 + 입력 리샘플러)인가 — 상대가 표식(`INSTAGE_TAG`)을 실었는가. 옛 엔진이면 false.
-    pub(crate) fn remote_input_full(&self) -> bool {
-        self.remote_in_buf.load(Ordering::Relaxed) & REMOTE_IN_FULL != 0
     }
 
     pub(super) fn set_remote_input_buffer(&self, us: u16, full: bool, at: Instant) {
@@ -1251,13 +1251,13 @@ mod tests {
         assert_eq!((ns.remote_in_buf, ns.remote_in_full, ns.rx_frame_code, ns.rx_opus), (None, false, 0, false));
         let at = born + Duration::from_millis(1234);
         p.set_remote_input_buffer(2667, false, at);
-        assert_eq!((p.remote_input_buffer(), p.remote_input_full()), (Some((2667, at)), false));
+        assert_eq!(p.remote_input_buffer(), (Some((2667, at)), false));
         // 표식은 값·시각과 섞이지 않는다
         p.set_remote_input_buffer(2667, true, at);
-        assert_eq!((p.remote_input_buffer(), p.remote_input_full()), (Some((2667, at)), true));
+        assert_eq!(p.remote_input_buffer(), (Some((2667, at)), true));
         p.set_remote_input_buffer(u16::MAX, true, born);
-        assert_eq!((p.remote_input_buffer(), p.remote_input_full()), (Some((u16::MAX, born)), true));
+        assert_eq!(p.remote_input_buffer(), (Some((u16::MAX, born)), true));
         p.set_remote_input_buffer(u16::MAX, false, born);
-        assert_eq!((p.remote_input_buffer(), p.remote_input_full()), (Some((u16::MAX, born)), false));
+        assert_eq!(p.remote_input_buffer(), (Some((u16::MAX, born)), false));
     }
 }
