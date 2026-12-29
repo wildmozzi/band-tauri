@@ -21,10 +21,20 @@
 - `frames`(통과 파일): 곡 길이 = 마지막 granule − pre-skip(48 kHz 프레임). 서버가 잰 길이도 이 값이어야 한다.
 - `rule`(거부 파일): `band-dsp`가 낸 사유 코드. 검사 순서에 따라 다른 사유가 먼저 걸릴 수 있으므로 서버는 `rule`까지 맞출 필요가 없다.
 
+## fuzz/corpus.json — 차등 퍼징
+
+`ok/*` 가운데 20개를 바탕으로 시드 고정 변형기가 만든 사례 4,000개(비트 뒤집기·자르기·쪽 빼기/겹치기/옮기기·세그먼트 표·플래그·granule·머리 칸·
+`OpusHead`/`OpusTags`·TOC 고치기, 끝에 패킷 더하기, 고친 뒤 CRC·granule 다시 맞추기). 사례는 바이트가 아니라 **변형 명령**(바탕 + 명령 목록)과
+엔진이 낸 판정(`r` = 사유 또는 `ok`, 통과면 `fr` = 길이)이다. 엔진 시험(`band-dsp/tests/ogg_differential.rs`)이 만들고 디스크와 같은지 보며,
+서버 시험(`server/test/backing-ogg-fuzz.test.ts`)이 같은 명령으로 바이트를 되살려 서버 판정(사유까지)이 같은지 본다. **이 corpus에서는 사유까지 같아야 한다.**
+명령의 뜻·다시 쓰기·긴 판(사례 수십만 개) 명령은 `ogg_differential.rs` 머리 주석에 있다. 손으로 고치지 않는다. 다시 쓰기:
+`cd client/src-tauri && BAND_BACKING_FIXTURES_BLESS=1 cargo test -p band-dsp --test ogg_differential`(다시 쓴 실행은 실패로 끝난다).
+엔진 규칙을 바꿔 판정이 바뀌면 다시 쓰고 서버 시험도 돌린다 — 서버가 따라오지 않으면 서버 시험이 실패한다.
+
 ## 검사 규칙(요약)
 
 1. 모든 페이지: `OggS`, 버전 0, 플래그는 0x07 안, CRC 일치. serial은 하나. BOS는 첫 페이지에만. **페이지 순번은 보지 않는다**(빠진 페이지는 5가 잡는다).
-2. 첫 페이지 = `OpusHead` 패킷 하나(19바이트 이상, 버전 1, 채널 1~2, 매핑 0), granule 0, continued·EOS 없음. 입력 샘플레이트 칸은 보지 않는다.
+2. 첫 페이지 = `OpusHead` 패킷 하나(19바이트 이상, 버전 1, 채널 1~2, 매핑 0 — 이 순서로 본다: 버전이 틀리면 채널이 틀려도 `opus-head`), granule 0, continued·EOS 없음. 입력 샘플레이트 칸은 보지 않는다.
    **출력 이득(바이트 16~17, 부호 있는 16비트 LE, Q7.8 dB)은 −3072 ~ +3072(±12 dB)만 받는다**(우리 두 출처는 0을 쓴다).
 3. 둘째 페이지 = `OpusTags` 패킷 하나(**한 페이지 안에서 끝남** — 세그먼트는 여럿이어도 된다. RFC 7845는 여러 페이지에 걸친 `OpusTags`를 허용하지만 우리는 거부한다), granule 0, continued 없음.
 4. 오디오 패킷: 빈 패킷 거부, **CELT 전용만 받는다 — `config = TOC >> 3`이 16 미만(SILK 0~11·하이브리드 12~15)이면 거부**(`opus-mode`. 우리 두 출처는 CELT만 내고, SILK·하이브리드는 seek 뒤 오차 한도를 못 지킨다 — 설계 2.1절). 길이는 TOC로 센다(아래 표. 코드 3은 둘째 바이트의 아래 6비트가 프레임 수 — 1 이상, 합계 120 ms 이하. 위 두 비트(VBR 0x80·패딩 0x40)는 길이와 무관하다). 패킷 안쪽은 보지 않는다. TOC 한 바이트뿐인 코드 0 패킷은 통과한다.
@@ -127,6 +137,7 @@ TOC 길이 표(RFC 6716 3.1절): `config = TOC >> 3`, 프레임 수 코드 = `TO
 | `head-vorbis.ogg` | 첫 패킷이 Vorbis 식별 머리 | opus-head |
 | `head-short.ogg` | `OpusHead` 18바이트 | opus-head |
 | `head-version-2.ogg` | `OpusHead` 버전 2 | opus-head |
+| `head-version-2-channels-3.ogg` | `OpusHead` 버전 2 + 채널 3 — **버전을 채널·매핑·이득보다 먼저 본다**(차등 퍼징이 찾은 사유 어긋남: 엔진 `channels`, 서버 `opus-head`였다) | opus-head |
 | `head-channels-0.ogg` | 채널 0 | channels |
 | `head-channels-3.ogg` | 채널 3 | channels |
 | `head-mapping-1.ogg` | 채널 매핑 1 | mapping |

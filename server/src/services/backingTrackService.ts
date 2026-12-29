@@ -204,7 +204,9 @@ export function createBackingTrackService(opts: BackingTrackOptions) {
   /**
    * 받은 임시 파일을 검사하고 바이트 그대로 저장한 뒤 방에 건다. `beginUpload`로 잡은 자리를 풀기 전에 부른다.
    * 검사는 파일을 조각으로 읽는다(메모리에 조각 하나). 저장할 때만 파일 전체를 올린다(`StorageAdapter.put`이 Buffer를 받는다) —
-   * 검사를 통과한 파일만, 서버 전체 `maxUploads`개까지라 상한은 `maxUploads × 20 MB`다.
+   * 검사를 통과한 파일만, 서버 전체 `maxUploads`개까지다. 실제로는 올리기 하나가 파일 크기의 2배 이상을 잡는다(읽은 Buffer + fetch(undici)가
+   * 본문을 한 번 더 복사) — 20 MB 파일 하나에 측정 최대 약 100 MB(arrayBuffers + heap, 아직 거두지 않은 것 포함), 둘이면 약 180~200 MB.
+   * 흘려 보내기(stream)로 바꾸면 하나 약 26 MB였지만 Supabase Storage가 길이 없는(chunked) 본문을 받는지 실서비스로 확인하지 못해 그대로 둔다(P2-38 FZ PR).
    * `aborted`(요청이 끊겼는가)는 검사 앞과 저장 앞에서 본다: 끊긴 요청은 거기서 그만둔다(499). 저장을 시작한 뒤에 끊기면
    * 끝까지 마치고 방에 건다(올린 사람은 WS로 `backing-state`를 받는다) — 그동안 자리는 부른 쪽이 계속 잡고 있다
    */

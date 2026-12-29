@@ -1179,6 +1179,8 @@ interface BackingState {
 
 **검사기 대조 결과**: `fixtures/backing-ogg/manifest.json`의 102개(통과 23·거부 79) 전부에서 판정·길이·채널·pre-skip이 맞고, 거부 사유(`rule`)도 전부 `band-dsp`와 같다(검사 순서를 그대로 옮겼다). 서버와 엔진이 갈리는 것은 설계대로 길이 한도뿐이다(`ok/long-600_6s.ogg` — 서버 `too-long`). manifest와 Rust 구현 사이의 불일치는 찾지 못했다.
 
+**차등 퍼징**(P2-38 남은 일, 2026-12-29): 통과 fixture 20개를 바탕으로 시드 고정 변형기(비트 뒤집기·자르기·쪽 빼기/겹치기/옮기기·세그먼트 표·플래그·granule·머리 칸·TOC 고치기, 고친 뒤 CRC·granule 다시 맞추기)가 만든 사례를 두 검사기에 먹여 판정·사유·길이를 견준다. 사례는 변형 명령으로 `fixtures/backing-ogg/fuzz/corpus.json`(4,000개, CI)에 적고 엔진 시험(`band-dsp/tests/ogg_differential.rs`)이 만들어 대조, 서버 시험(`server/test/backing-ogg-fuzz.test.ts`)이 되살려 대조한다(서버는 동기·조각 단위·파일 세 판이 서로도 같아야 한다). 긴 판(손으로) 명령은 `ogg_differential.rs` 머리 주석. 찾은 불일치 하나: **`OpusHead` 버전이 틀리면서 채널·매핑·이득도 틀린 파일**에서 엔진은 `channels`·`mapping`·`output-gain`, 서버는 `opus-head`(통과/거부·판정은 같고 사유만 갈렸다). 위 규칙(버전 → 채널 → 매핑 → 이득)과 fixture README의 순서를 어긴 쪽은 엔진이다 — 공용 `OpusHead::parse`(파일 변환 입력은 버전 1~15를 받는다) 뒤에 저장 규칙(버전 1만)을 봤다. 엔진 색인이 버전을 먼저 보게 고치고 `bad/head-version-2-channels-3.ogg`(→ `opus-head`)를 더했다(거부 80개). 고친 뒤 CI 4,000개 + 긴 판 50만 개(시드 7·11)에서 불일치 0, panic·예외 0, 사례당 최대 엔진 3.8 ms(릴리스)·서버 17 ms, 엔진 검사 중 할당 최대 2,304바이트(입력의 22% 이하 — 색인).
+
 ### 3.8 C1 구현 노트 (프런트 연결, 화면 없음)
 
 **모듈**(모두 데스크톱 지연 묶음): `native/backingSession`(컨트롤러 — 상태 적용·적재·조작·올리기, `PerformSession.backing`), `backingLoader`(내려받아 엔진에 싣기 — 재시도·내가 올린 바이트 지름길, 세션의 하위 객체), `backingLogic`(순수 해석·비교), `backingConvert`(파일 변환), `backingEngine`(커맨드 래퍼), `backingMessages`(code → 문구), `backingPrefs`(내 음량), `features/room/backingApi`(HTTP, `RoomProvider`가 동적 import로 넣어 준다). 화면(C2)은 `hooks/useBackingControls`만 본다.

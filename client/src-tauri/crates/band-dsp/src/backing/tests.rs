@@ -558,6 +558,15 @@ fn table() -> Vec<Fx> {
     t.push(bad("bad/head-vorbis.ogg", head_with(&|h| *h = b"\x01vorbis\0\0\0\0\x02\x80\xbb\0\0\0\0\0\0\0\0\0\0\0\0\0\0\xb8\x01".to_vec()), "opus-head"));
     t.push(bad("bad/head-short.ogg", head_with(&|h| h.truncate(18)), "opus-head"));
     t.push(bad("bad/head-version-2.ogg", head_with(&|h| h[8] = 2), "opus-head"));
+    // 버전을 채널보다 먼저 본다(차등 퍼징이 찾은 사유 어긋남 — 엔진이 `channels`, 서버가 `opus-head`였다)
+    t.push(bad(
+        "bad/head-version-2-channels-3.ogg",
+        head_with(&|h| {
+            h[8] = 2;
+            h[9] = 3;
+        }),
+        "opus-head",
+    ));
     t.push(bad("bad/head-channels-0.ogg", head_with(&|h| h[9] = 0), "channels"));
     t.push(bad("bad/head-channels-3.ogg", head_with(&|h| h[9] = 3), "channels"));
     t.push(bad("bad/head-mapping-1.ogg", head_with(&|h| h[18] = 1), "mapping"));
