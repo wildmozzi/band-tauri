@@ -7,6 +7,7 @@ import type { PaView } from '../../../../native/paView'
 import { EMPTY_PA, PA_RATE_LIMITED_NOTICE } from '../../../../native/paView'
 import { RoomRuntimeContext, useRoomPa, type RoomActions } from '../../state/roomHooks'
 import { RoomSessionStore, initialRoomState } from '../../state/roomSessionStore'
+import { engineStatsFixture } from '../../../../native/testing/engineStats'
 
 vi.mock('./performerUiLoader', () => ({ MyStrip: () => <div role="group" aria-label="내 채널" /> }))
 vi.mock('../../../settings', () => ({ EchoConsent: () => null, EchoMeasureDialog: () => null }))
@@ -240,6 +241,20 @@ describe('채널과 조작', () => {
     expect(screen.getByRole('meter', { name: '방송 레벨' })).toBeTruthy()
     act(() => store.patch('levels', { performerLevels: null }))
     expect(screen.queryByRole('meter', { name: /관객 레벨$/ })).toBeNull()
+  })
+
+  it('연주 중: 방송 레벨 막대는 엔진의 방송 믹스 레벨(paLevel)을 통계 틱마다 따라간다 — 1을 넘는 값은 1로', () => {
+    const tick = (paLevel: number) => act(() => store.patch('perform', { stats: engineStatsFixture({ running: true, paLevel }) }))
+    renderMixer('pa')
+    const meter = screen.getByRole('meter', { name: '방송 레벨' })
+    tick(0.58)
+    expect(meter.getAttribute('aria-valuenow')).toBe('58')
+    tick(0.2)
+    expect(meter.getAttribute('aria-valuenow')).toBe('20')
+    tick(1.4)
+    expect(meter.getAttribute('aria-valuenow')).toBe('100')
+    // 같은 막대 그대로다(통계가 생겨도 다른 막대로 갈아 끼우지 않는다)
+    expect(screen.getByRole('meter', { name: '방송 레벨' })).toBe(meter)
   })
 
   it('연주 중인 권한자의 채널 막대는 관람 레벨이 아니라 내 엔진 값이다', () => {
