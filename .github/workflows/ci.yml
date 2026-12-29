@@ -280,6 +280,43 @@ jobs:
         run: cargo test -p band-engine --no-default-features --features test-support
         env:
           SIM_REPORT_DIR: ${{ runner.temp }}/sim-report
+      # 웹 관람 끝에서 끝을 **실제 엔진 피드**로 한 번 돈다(P3-22b ⑧, client/e2e/README.md "웹 관람 끝에서 끝"): 엔진 예제 `viewer_feed`
+      # (엔진 둘, 가짜 장치, 실제 UDP 127.0.0.1)가 `subscribe_mix_with_levels`로 낸 믹스 청크·레벨 묶음을 실제 방송 담당 화면 →
+      # 실제 시그널링 서버 프로세스 → 실제 WebRTC → 실제 관람자 화면(헤드리스 chromium)으로 보낸다. 운영 서비스·비밀값은 쓰지 않는다.
+      # 같은 스펙이 `Web E2E` 조각에서는 계산한 피드로 돈다(엔진을 빌드하지 않는 잡). 여기는 엔진이 내는 바이트·묶음 모양이
+      # 앱·브라우저와 실제로 맞물리는지 본다. 위 시험과 같은 피처로 빌드해 산출물을 다시 쓴다.
+      - name: Build viewer_feed (웹 관람 끝에서 끝의 실제 엔진 피드)
+        timeout-minutes: 10
+        run: cargo build -p band-engine --no-default-features --features test-support --example viewer_feed
+      - uses: actions/setup-node@v4
+        timeout-minutes: 5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        timeout-minutes: 8
+        working-directory: .
+      - name: Install chromium (+ OS deps)
+        timeout-minutes: 10
+        working-directory: client
+        run: npx playwright install --with-deps chromium
+      - name: 웹 관람 끝에서 끝 (실제 엔진 피드)
+        timeout-minutes: 10
+        working-directory: client
+        run: npm run e2e:build && npx playwright test e2e/real-viewer.e2e.ts --project=chromium
+        env:
+          VIEWER_FEED_BIN: ${{ github.workspace }}/client/src-tauri/target/debug/examples/viewer_feed
+      - name: Upload viewer E2E report
+        if: failure()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewer-e2e-engine-report
+          path: client/e2e/.results/
+          if-no-files-found: ignore
+          retention-days: 7
+          # 결과 디렉터리 이름이 '.'으로 시작한다 — v4.4부터 숨김 파일은 기본 제외
+          include-hidden-files: true
 
   loom:
     # SeqCell(band-dsp stats.rs) seqlock의 메모리 순서를 loom으로 모든 인터리빙에 걸쳐 검사한다(#173, #141 리뷰 L-2).

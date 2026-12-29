@@ -36,6 +36,34 @@ npm run e2e:typecheck
 
 `performer-levels.e2e.ts`: 연주자별 레벨의 실제 흐름. ① 웹 관람 — 연주자 흉내 PC(`mocks/viewerRtc`의 `performerOffer`가 offer 전에 데이터 채널 `levels`를 만든다, `startLevels`·`stopLevels`·`levelFrame`)가 틀을 보내면 카드 막대가 생겨 움직이고, 500 ms 넘게 끊기면 사라지고, 다시 오면(seq 0부터) 다시 그린다. 틀에 실린 모르는 사람은 아무것도 만들지 못한다. ② 방송 담당 앱(가짜 Tauri, chromium만) — 실제 `MixBroadcaster`가 만든 채널(`ordered: false, maxRetransmits: 0`)로 관람자 흉내 PC가 틀을 받는다. 엔진의 레벨 묶음은 `mocks/tauri`의 `emitTauriChannel(page, 'engine_subscribe_mix', 'onLevels', …)`로 흉내 낸다. ③ 전송량 실측(관람자 1·5명, 연주자 6명, 초당 10번, `getStats`) — 숫자는 annotation `levels-bitrate`에 남는다(`--reporter=json`으로 본다). 회선이 루프백이라 실제 회선의 값이 아니다.
 
+## 웹 관람 끝에서 끝 — 실제 서버·실제 WebRTC (P3-22b ⑧)
+`real-viewer.e2e.ts`(chromium만, 시험 5개 — 한 워커에서 차례로): 다른 스펙이 가짜로 바꾸는 **시그널링 서버와 방송 상대를 진짜로** 둔다.
+
+| 구간 | 실제 / 가짜 |
+|---|---|
+| 시그널링 서버 | **실제** — 따로 띄운 Node 프로세스(`server/test/e2e/signalingProcess.ts`)가 운영과 같은 `initializeWebSocket` + `signaling/*`을 돈다. 브라우저 WebSocket이 직접 붙는다(Chromium 실행 인자 `--host-resolver-rules`로 `signaling.e2e.test` → 127.0.0.1:빈 포트). 시험마다 새 프로세스 |
+| 서버의 로그인 확인·방 정보 | **가짜** — 토큰 검증은 e2e 가짜 토큰(`mocks/supabase` `fakeAccessToken`)의 `sub`만 읽는 시험용 검증기, 방 정보는 표(DB 없음). 운영 서비스·비밀값을 쓰지 않는다 |
+| 방송 담당(연주자 앱) | **실제 앱 화면**(다른 브라우저 컨텍스트): 연주 세션 → `MixSource` → AudioWorklet 링 → `MixBroadcaster` → `RTCPeerConnection`(Opus) + 레벨 데이터 채널. **Tauri IPC는 가짜**(`mocks/tauri`) |
+| 엔진(믹스 청크·레벨 묶음) | 기본은 **계산한 값**(`real/feed.ts` `SynthFeed`). `VIEWER_FEED_BIN`을 주면 **실제 엔진** 예제 `viewer_feed`(band-engine 둘, 가짜 장치·실제 스레드·Opus·실제 UDP 127.0.0.1)가 `subscribe_mix_with_levels`로 낸 바이트를 옮긴다 — CI `Rust engine (Linux)` 잡 |
+| 관람자 | **실제 앱 화면**: `useViewerAudio` → 재생 그래프, `ViewerLevels` → 연주자 카드 막대, 채팅 |
+| WebRTC | **실제** ICE·DTLS·SRTP·SCTP — 단 한 기계의 루프백(손실·지터·NAT 없음) |
+| 원격 연주자·신원을 속이는 사람 | **실제 WebSocket**(시험 프로세스가 서버에 직접 연다, `real/signalBot.ts`) — 엔진은 없다 |
+| Supabase·서버 HTTP API | **가짜**(다른 스펙과 같은 브라우저 안 가로채기) |
+| 소리 장치 | **없음**(헤드리스). 소리는 받은 트랙에 건 시험 분석기(`real/viewerProbe.ts`)로 잰다 — 스피커 청취는 [사람] |
+
+보는 것: ① 무음일 때 RMS < 0.002, 소리를 내면 RMS > 0.008·가장 센 주파수 440 Hz ± 15·소리 패킷이 계속 온다, 소리를 낸 연주자의 막대만 움직인다,
+막대와 소리의 어긋남 ≤ ±50 ms(`viewerLevelsTiming.test.ts`가 고정한 값 — 4초 동안 막대 변화와 100 ms 창 소리 크기의 상관이 가장 큰 시간차에서 앱이 더한 출력 지연을 뺀다.
+시험이 묶음을 페이지로 옮기는 길이 그 구간에 밀렸으면(묶음 간격 > 180 ms) 그 구간은 버리고 다시 잰다 — 여섯 번까지, 결과는 `level-sync` 주석에 남는다), 채팅.
+② 나가기 → 다시 들어오기 → 새로고침. ③ 서버 프로세스를 죽였다 다시 띄우기(재연결 배너 → 스스로 복구, 새 clientId). ④ 엔진 → 앱이 멎음(무음, 막대 자리 사라짐 → 돌아옴)과
+방송 담당 앱이 닫혔다 다시 뜸. ⑤ 신원 속이기: 메시지에 실은 `userId`·`isHost`·`from`·`nickname`을 서버가 읽지 않는다(방장 아님·방장 전용 조작 거부·offer 중계 안 됨·채팅은 서버가 다시 만든다·익명은 익명).
+
+```
+npx playwright test e2e/real-viewer.e2e.ts --project=chromium                 # 계산한 피드
+cd src-tauri && cargo build -p band-engine --example viewer_feed              # 실제 엔진 피드
+VIEWER_FEED_BIN=<target>/debug/examples/viewer_feed npx playwright test e2e/real-viewer.e2e.ts --project=chromium
+```
+서버 프로세스는 `node --import tsx`로 TypeScript를 바로 돈다(루트 `npm ci`가 server 워크스페이스의 tsx를 깐다). 화면에 창을 띄우지 않는다(헤드리스).
+
 ## 합주실 대화상자·미니 플레이어 (UI 개편 2단계 C)
 `room-dialogs.e2e.ts`: 방 정보·방 설정·녹음 목록·악기 선택·악기 변경 요청 대화상자와 미니 플레이어, 비밀번호 입장 카드의 기준 이미지(PC 다크, 휴대폰 라이트 등 14장),
 휴대폰에서 대화상자가 화면 안에 들어오고 누르는 자리가 44px 이상인지·닫기 버튼이 가려지지 않는지, 미니 플레이어 버튼 44px과 화면 아래 알림(`--ui-bottom-notice`) 위로 올라가는지.
