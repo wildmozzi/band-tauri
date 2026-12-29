@@ -85,7 +85,12 @@ test.describe('모양 (미리보기)', () => {
     test(`${shot.name} (${shot.width}×${shot.height})`, async ({ page }) => {
       await page.setViewportSize({ width: shot.width, height: shot.height })
       await openPreview(page, shot.query)
-      if ('popup' in shot) await page.getByRole('button', { name: '클릭 소리 (나만)' }).click()
+      if ('popup' in shot) {
+        await page.getByRole('button', { name: '클릭 소리 (나만)' }).click()
+        // 팝업의 글자가 한글 글꼴의 다른 조각을 부른다 — 그 조각이 오기 전에 찍으면 글자 모양이 회차마다 달라진다(#382 리뷰 L4)
+        await page.waitForLoadState('networkidle')
+        await page.evaluate(() => document.fonts.ready)
+      }
       if ('photos' in shot && shot.photos) {
         // 사진이 다 그려지고, 못 불러오는 주소가 첫 글자로 돌아간 뒤에 찍는다
         const photos = mixer(page).locator('img')
