@@ -405,7 +405,8 @@ test.describe('좁은 화면: 합주실 목록', () => {
     })
     // 장르 버튼은 한 줄에 두고 옆으로 민다 — 끝의 장르도 밀어서 누를 수 있다
     await page.setViewportSize(PHONES[1])
-    const genres = await page.getByRole('group', { name: '장르' }).getByRole('button').evaluateAll(els => els.map(el => Math.round(el.getBoundingClientRect().top)))
+    // 배치의 자리(offsetTop)로 본다 — 고른 단추는 눌린 모양으로 1px 내려가 그려진다(transform)
+    const genres = await page.getByRole('group', { name: '장르' }).getByRole('button').evaluateAll(els => els.map(el => (el as HTMLElement).offsetTop))
     expect(new Set(genres).size, '장르 버튼 줄 수').toBe(1)
     await genreButton(page, '기타').click()
     await expect(genreButton(page, '기타')).toHaveAttribute('aria-pressed', 'true')

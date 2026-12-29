@@ -1,4 +1,5 @@
-import { Avatar, IconButton } from '../../../../shared/ui/kit'
+import { useRef } from 'react'
+import { Avatar, IconButton, LevelRing } from '../../../../shared/ui/kit'
 import { useRoomConnection, useRoomPerform, type PeerInstrument } from '../../state/roomHooks'
 import { instrumentInfo } from '../../roomDetailModel'
 import { ChannelStrip } from './ChannelStrip'
@@ -13,6 +14,8 @@ import { formatGainDb } from './mixerModel'
 export function MyStrip({ info }: { info: PeerInstrument }) {
   const { clientId } = useRoomConnection()
   const { isBroadcaster, broadcastViewerCount, inputMuted, toggleInputMuted, isMonitoringEnabled, monitorGain, setMonitor } = useRoomPerform()
+  // 내 입력 레벨로 밝아지는 사진 고리 — 레벨 막대가 그릴 때 같이 쓴다
+  const ring = useRef<HTMLSpanElement>(null)
 
   return (
     <ChannelStrip
@@ -20,7 +23,9 @@ export function MyStrip({ info }: { info: PeerInstrument }) {
       tone="raised"
       avatar={
         <PerformerMarks isHost={info.isHost} broadcast={isBroadcaster ? `관람자 ${broadcastViewerCount}명에게 믹스 송출 중` : null}>
-          <Avatar name={info.nickname} src={info.avatarUrl} size="sm" />
+          <LevelRing litRef={ring}>
+            <Avatar name={info.nickname} src={info.avatarUrl} size="sm" />
+          </LevelRing>
         </PerformerMarks>
       }
       name={info.nickname}
@@ -33,6 +38,7 @@ export function MyStrip({ info }: { info: PeerInstrument }) {
           volume={monitorGain}
           onVolume={(gain) => setMonitor(true, gain)}
           disabled={!isMonitoringEnabled}
+          ringRef={ring}
         />
       }
       value={isMonitoringEnabled ? formatGainDb(monitorGain) : '꺼짐'}

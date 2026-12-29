@@ -8,11 +8,15 @@ import {
   Icon,
   ICON_NAMES,
   IconButton,
+  KeyLed,
+  Knob,
+  LevelRing,
   Meter,
   Notice,
   NumberField,
   Panel,
   Popover,
+  RuleLabel,
   ScrollRow,
   Select,
   Slider,
@@ -24,6 +28,7 @@ import {
   TextArea,
   TextInput,
   UiButton,
+  paintLevelRing,
   uiButtonClass,
   uiText,
   type MeterHandle,
@@ -49,6 +54,8 @@ const SWATCHES = [
   'bg', 'panel', 'raised', 'line', 'edge', 'edge-strong', 'text', 'text-sub', 'text-faint', 'primary', 'primary-ink', 'accent', 'accent-ink',
   'sel-bg', 'sel-ink', 'ok', 'warn', 'bad', 'bad-ink', 'track', 'cap', 'cap-edge', 'hover', 'active',
 ]
+const RING_LEVELS = [0, 0.1, 0.8]
+const panText = (pan: number) => (pan === 0 ? '가운데' : `${pan < 0 ? '왼쪽' : '오른쪽'} ${Math.round(Math.abs(pan) * 100)}`)
 const GENRES = ['전체', '록', '재즈', '블루스', '클래식', '팝', '힙합', '일렉트로닉', '포크']
 const STRIPS = [
   { name: '도윤', db: '0 dB', value: 0.78, level: 0.64 },
@@ -86,6 +93,8 @@ export function UiPreview() {
   const [format, setFormat] = useState<(typeof FORMATS)[number]['value']>('wav24')
   const [busy, setBusy] = useState(false)
   const [removed, setRemoved] = useState(false)
+  const [pan, setPan] = useState(-0.3)
+  const [ledOn, setLedOn] = useState(false)
   const meterRef = useRef<MeterHandle>(null)
 
   return (
@@ -217,6 +226,45 @@ export function UiPreview() {
             ))}
             <Avatar name="error" src="data:image/png;base64,AAAA" label="error (사진 실패)" />
             <Avatar name=" " label="이름 없음" />
+          </div>
+          {/* 소리에 반응하는 사진 고리: 꺼짐·작은 소리·큰 소리(작은 것은 채널 스트립, 큰 것은 웹 연주자 카드) */}
+          <div className={styles.row} data-testid="level-rings">
+            {RING_LEVELS.map((level) => (
+              <LevelRing key={`sm${level}`} litRef={(el) => paintLevelRing(el, level)}>
+                <Avatar name="도윤" size="sm" />
+              </LevelRing>
+            ))}
+            {RING_LEVELS.map((level) => (
+              <LevelRing key={`lg${level}`} size="lg" litRef={(el) => paintLevelRing(el, level)}>
+                <Avatar name="서연" src={PHOTO} />
+              </LevelRing>
+            ))}
+          </div>
+        </Section>
+
+        <Section title="손잡이·구획 이름·단추 표시등">
+          <RuleLabel>메트로놈</RuleLabel>
+          <div className={styles.row}>
+            <Knob label="패닝" min={-1} max={1} value={pan} onChange={setPan} valueText={panText(pan)} />
+            <span data-testid="knob-value">{panText(pan)}</span>
+            <Knob label="왼쪽 끝" min={-1} max={1} value={-1} onChange={() => {}} />
+            <Knob label="오른쪽 끝" min={-1} max={1} value={1} onChange={() => {}} />
+            <Knob label="꺼진 손잡이" min={-1} max={1} value={0.4} onChange={() => {}} disabled />
+          </div>
+          <RuleLabel as="h3" tools={<IconButton icon="settings" size="xs" aria-label="녹음 설정" />}>
+            녹음
+          </RuleLabel>
+          <div className={styles.row}>
+            <UiButton size="sm" icon={<KeyLed />} pressed={ledOn} onClick={() => setLedOn(!ledOn)}>
+              음소거
+            </UiButton>
+            <UiButton size="sm" icon={<KeyLed />} pressed>
+              모니터링
+            </UiButton>
+            <UiButton icon={<KeyLed tone="rec" lit />}>녹음</UiButton>
+            <UiButton icon={<KeyLed />} disabled>
+              꺼진 단추
+            </UiButton>
           </div>
         </Section>
 

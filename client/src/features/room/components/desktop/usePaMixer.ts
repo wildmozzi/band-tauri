@@ -54,7 +54,8 @@ export function useHeldValue(value: number): { shown: number; hold: (next: numbe
   useEffect(() => () => release.current?.(), [])
 
   const onPointerDownCapture = (e: PointerEvent) => {
-    if (holding.current || (e.target as HTMLElement).tagName !== 'INPUT') return
+    // 슬라이더는 네이티브 range가, 노브는 몸통(range는 포인터를 받지 않는다)이 포인터를 받는다
+    if (holding.current || !(e.target as HTMLElement).closest('input, [data-held-control]')) return
     holding.current = true
     setHeld(value)
     const done = () => {

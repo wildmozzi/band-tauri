@@ -1,14 +1,27 @@
+/*
+ * 탭(UI A+): 파인 홈(레일) 안에 탭이 놓이고, 고른 탭은 올라온 키 + 켜진 작은 표시등이다.
+ * 고른 것은 색만이 아니라 올라온 면·굵은 글자·표시등으로도 가른다
+ */
 .list {
   display: flex;
   align-items: center;
-  gap: 4px;
-  min-width: 0;
+  gap: 2px;
+  /* 레일은 탭만큼만 차지한다(세로로 쌓는 자리에서 줄 전체로 늘어나지 않게). 옆으로 미는 줄(ScrollRow) 안에서는 탭 전부의 너비 그대로다 */
+  width: fit-content;
+  padding: 3px;
+  border-radius: 7px;
+  background: var(--ui-track);
+  box-shadow: var(--ui-well-shadow);
 }
 
 .tab {
+  display: inline-flex;
   flex: none;
-  min-height: 26px;
-  padding: 0 10px;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  /* 표시등이 더해진 만큼 옆 여백을 줄여 탭 줄의 너비를 전과 비슷하게 둔다(좁은 화면에서 옆으로 미는 줄이 더 길어지지 않게) */
+  padding: 0 7px;
   border: 0;
   background: transparent;
   color: var(--ui-text-sub);
@@ -16,9 +29,48 @@
   font-weight: var(--ui-weight-regular);
 }
 
+/* 표시등: 꺼진 탭은 흐린 점, 고른 탭은 신호색(다크는 빛) */
+.tab::before {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ui-text-faint);
+  opacity: 0.5;
+  content: '';
+}
+
 .tab:hover:not(:disabled) {
-  background: var(--ui-hover);
   color: var(--ui-text);
+}
+
+.tab[aria-selected='true'] {
+  background: var(--ui-key-press) var(--ui-key);
+  color: var(--ui-text);
+  font-weight: var(--ui-weight-bold);
+  box-shadow: 0 1px 2px var(--ui-edge-lo), inset 0 1px 0 var(--ui-edge-hi);
+}
+
+.tab[aria-selected='true']::before {
+  background: var(--ui-accent);
+  opacity: 1;
+  box-shadow: var(--ui-lamp-glow);
+}
+
+@media (forced-colors: active) {
+  .list {
+    border: 1px solid CanvasText;
+  }
+
+  .tab[aria-selected='true'] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .tab::before {
+    display: none;
+  }
 }
 
 /* 휴대폰·태블릿 세로와 가로로 든 휴대폰(높이 540px 이하 — 데스크톱 앱 창은 600px 아래로 줄지 않는다, P2-36 ⑥) */
@@ -26,6 +78,6 @@
   .touch {
     min-width: var(--ui-control-touch);
     min-height: var(--ui-control-touch);
-    padding: 0 14px;
+    padding: 0 8px;
   }
 }

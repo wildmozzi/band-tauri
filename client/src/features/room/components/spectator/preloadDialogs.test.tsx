@@ -26,6 +26,8 @@ vi.mock('./lazyImports', () => ({
   },
   // 레벨 막대 조각(P2-32)은 레벨이 올 때만 받는다 — 이 시험들에서는 오지 않는다
   importPerformerLevelMeter: async () => ({ PerformerLevelMeter: () => null }),
+  // VU 바늘(장식)은 이 시험들이 보지 않는다
+  importVuMeter: async () => ({ VuMeter: () => null }),
   importPerformerMenu: async () => {
     h.loads.menu++
     if (h.fail) throw chunkError()

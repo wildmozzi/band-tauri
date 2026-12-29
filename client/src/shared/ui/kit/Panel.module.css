@@ -1,13 +1,17 @@
+/* 면(UI A+): 장비의 판 — 어두운 테와 위쪽 가장자리의 빛. raised는 한 단계 올라온 면(위가 밝다, 라이트는 알루미늄 결) */
 .panel {
-  border: 1px solid var(--ui-line);
+  border: 1px solid var(--ui-key-border);
   background: var(--ui-panel);
+  box-shadow: inset 0 1px 0 var(--ui-edge-hi);
   color: var(--ui-text);
   font-size: var(--ui-fs-md);
 }
 
 .raised {
-  border-color: var(--ui-edge);
-  background: var(--ui-raised);
+  background: var(--ui-surface) var(--ui-raised); /* 색은 맨 아래 겹(그러데이션을 못 그리는 곳의 바탕) */
+  box-shadow:
+    inset 0 1px 0 var(--ui-edge-hi),
+    0 2px 6px -2px var(--ui-edge-lo);
 }
 
 .bg {
@@ -24,4 +28,10 @@
 
 .padMd {
   padding: 18px 20px;
+}
+
+@media (forced-colors: active) {
+  .panel {
+    border-color: CanvasText;
+  }
 }

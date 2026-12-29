@@ -1,5 +1,5 @@
-import { useCallback, useRef } from 'react'
-import { Meter, type MeterHandle } from '../../../shared/ui/kit/core'
+import { useCallback, useRef, type RefObject } from 'react'
+import { Meter, paintLevelRing, type MeterHandle } from '../../../shared/ui/kit/core'
 import { useRoomPerformerLevel } from '../state/roomHooks'
 import { levelToBar } from './performerLevelModel'
 
@@ -15,6 +15,7 @@ export function PerformerLevelMeter({
   scale = orientation === 'horizontal' ? 'db' : 'linear',
   label,
   className,
+  ringRef,
 }: {
   peerId: string
   orientation?: 'horizontal' | 'vertical'
@@ -22,9 +23,18 @@ export function PerformerLevelMeter({
   /** 주면 role=meter로 읽힌다(관객 PA 채널). 없으면 장식 */
   label?: string
   className?: string
+  /** 같은 레벨로 밝아지는 사진 고리(kit LevelRing의 litRef) — 막대와 같은 자리에서 쓴다 */
+  ringRef?: RefObject<HTMLElement | null>
 }) {
   const meter = useRef<MeterHandle>(null)
-  const paint = useCallback((level: number) => meter.current?.set(levelToBar(level, scale)), [scale])
+  const paint = useCallback(
+    (level: number) => {
+      meter.current?.set(levelToBar(level, scale))
+      // 고리는 막대 눈금(dB)이 아니라 레벨 그대로 밝힌다 — 앱 채널 스트립의 고리와 같은 밝기 곡선(paintLevelRing)
+      if (ringRef) paintLevelRing(ringRef.current, level)
+    },
+    [scale, ringRef],
+  )
   useRoomPerformerLevel(peerId, paint)
 
   return <Meter ref={meter} orientation={orientation} label={label} className={className} />

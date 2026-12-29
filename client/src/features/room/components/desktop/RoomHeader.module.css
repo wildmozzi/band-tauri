@@ -6,7 +6,9 @@
   gap: 12px;
   height: 40px;
   padding: 0 16px 0 8px;
-  border-bottom: 1px solid var(--ui-line);
+  border-bottom: 1px solid var(--ui-key-border);
+  background: var(--ui-surface) var(--ui-panel); /* 장비의 머리판 */
+  box-shadow: inset 0 1px 0 var(--ui-edge-hi);
   white-space: nowrap;
 }
 
@@ -18,11 +20,40 @@
   font-weight: var(--ui-weight-bold);
   line-height: 1.4;
   text-overflow: ellipsis;
+  text-shadow: var(--ui-engrave);
 }
 
 .count {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  gap: 8px;
   color: var(--ui-text-sub);
+}
+
+/* 연주자 자리 표시등(장식 — 수는 옆 글자가 알린다): 찬 자리는 신호색 */
+.seats {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.seat {
+  width: 5px;
+  height: 9px;
+  border-radius: 1px;
+  background: var(--ui-track);
+  box-shadow: inset 0 1px 1px var(--ui-edge-lo);
+}
+
+.seatOn {
+  background: var(--ui-accent);
+  box-shadow: none;
+}
+
+@media (forced-colors: active) {
+  .seats {
+    display: none;
+  }
 }
 
 .actions {

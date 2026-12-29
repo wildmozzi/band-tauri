@@ -61,7 +61,7 @@ for (const width of [360, 390, 960, 1280]) {
   })
 }
 
-test('버튼은 부품이 정한 모양 그대로다(그라디언트·hover 이동 없음, 모서리·글꼴)', async ({ page, browserName }) => {
+test('버튼은 부품이 정한 모양 그대로다(단추 면·hover 이동 없음·눌린 것만 1px 내려감, 모서리·글꼴)', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'CSS 우선순위는 엔진과 무관 — 버튼마다 hover라 webkit에서는 오래 걸린다')
   await open(page)
   const buttons = preview(page).locator('button')
@@ -72,10 +72,15 @@ test('버튼은 부품이 정한 모양 그대로다(그라디언트·hover 이�
     if (await b.isEnabled()) await b.hover()
     const s = await b.evaluate((el) => {
       const c = getComputedStyle(el)
-      return { image: c.backgroundImage, transform: c.transform, radius: c.borderTopLeftRadius, font: c.fontFamily, padTop: c.paddingTop }
+      const down = el.getAttribute('aria-pressed') === 'true' || el.getAttribute('aria-expanded') === 'true'
+      return { image: c.backgroundImage, transform: c.transform, radius: c.borderTopLeftRadius, font: c.fontFamily, padTop: c.paddingTop, down }
     })
     const label = (await b.textContent()) || (await b.getAttribute('aria-label'))
-    expect(s, label ?? '').toMatchObject({ image: 'none', transform: 'none', radius: '3px', padTop: '0px' })
+    // 면은 볼록한 단추 면(--ui-key)이거나 납작하다(없음). 다른 그라디언트(브라우저·옛 전역 스타일)는 없다
+    expect(['none', 'linear-gradient(rgb(44, 49, 55), rgb(34, 38, 43))'], label ?? '').toContain(s.image)
+    // 올려도 움직이지 않는다. 눌린 채인 것(켜진 토글·열린 메뉴 단추)만 1px 내려가 있다
+    expect(s.transform, label ?? '').toBe(s.down && s.image === 'none' ? 'matrix(1, 0, 0, 1, 0, 1)' : 'none')
+    expect(s, label ?? '').toMatchObject({ radius: '5px', padTop: '0px' })
     expect(s.font).toContain('Gothic A1')
   }
   // 직접 그린 부품의 네이티브 input은 꺼져 있어도 투명이다(모양은 형제 요소가 그린다)
@@ -242,14 +247,20 @@ test('고대비(forced-colors): 체크·탭·토글·막대·상태 점이 구�
 
 test('사용자 강조색: data-accent=custom과 --ui-accent만 주면 선택 배경·글자가 따라온다', async ({ page }) => {
   await open(page)
-  const selected = page.getByRole('tab', { name: '내 모니터' })
+  // UI A+ 2단계: 고른 탭은 올라온 단추 면이라 선택 배경을 칠하지 않는다 — 선택 배경(--ui-sel-bg)을 실제로 칠하는 accent 단추의
+  // **그려진** 배경색과 글자색, 그리고 눌린 토글의 글자색(--ui-sel-ink)을 본다
+  const selected = preview(page).getByRole('button', { name: 'accent md', exact: true })
+  const pressed = preview(page).locator('button[aria-pressed="true"]:enabled').first()
   await expect(selected).toHaveCSS('background-color', 'rgb(37, 58, 59)') // 기본은 정한 값 그대로
+  await expect(selected).toHaveCSS('color', 'rgb(143, 240, 224)')
+  await expect(pressed).toHaveCSS('color', 'rgb(143, 240, 224)')
   await preview(page).evaluate((el) => {
     el.setAttribute('data-accent', 'custom')
     el.style.setProperty('--ui-accent', '#00c8ff')
   })
   await expect(selected).not.toHaveCSS('background-color', 'rgb(37, 58, 59)')
   await expect(selected).not.toHaveCSS('color', 'rgb(143, 240, 224)')
+  await expect(pressed).not.toHaveCSS('color', 'rgb(143, 240, 224)')
 })
 
 test('글꼴: 자체 호스팅 woff2만, 화면에 쓰인 조각만 받는다. 글꼴 선언은 첫 화면 CSS와 따로 받는다', async ({ page }) => {

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Icon, IconButton, Notice, UiButton } from '../../../../shared/ui/kit'
+import { Icon, IconButton, Notice, RuleLabel, UiButton } from '../../../../shared/ui/kit'
 import { cx } from '../../../../shared/ui/cx'
 import { useBackingControls } from '../../hooks/useBackingControls'
 import { useRoomEngineStats } from '../../state/roomHooks'
@@ -31,6 +31,9 @@ export function BackingSection() {
 
   return (
     <section className={styles.backing} aria-label="음원" data-testid="backing-section" data-status={b.status}>
+      <RuleLabel className={styles.cap} aria-hidden="true">
+        음원
+      </RuleLabel>
       {b.track ? (
         <div className={styles.line}>
           <IconButton

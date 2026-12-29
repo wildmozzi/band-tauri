@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Checkbox, Icon, IconButton, NumberField, Popover, Select, StatusDot, UiButton } from '../../../../shared/ui/kit'
+import { Checkbox, Icon, IconButton, NumberField, Popover, RuleLabel, Select, StatusDot, UiButton } from '../../../../shared/ui/kit'
 import { RECORD_FORMATS } from '../../../../native/recordLogic'
 import { useEngineRecording, type RecordingPeer } from '../../hooks/useEngineRecording'
 import { tailPath } from './mixerModel'
@@ -17,6 +17,10 @@ export function EngineRecording({ peers, roomTitle, isHost = false, userId = nul
 
   return (
     <section className={styles.recording} aria-label="합주 녹음">
+      {/* 새긴 구획 이름(장식 — 구획 이름은 aria-label이 알린다). 낮은 창에서는 줄만 남는다 */}
+      <RuleLabel className={styles.cap} aria-hidden="true">
+        녹음
+      </RuleLabel>
       <div className={styles.options}>
         <Checkbox checked={r.includeMix} onChange={r.setIncludeMix} disabled={r.optionsLocked}>
           <span title="내가 듣는 믹스(볼륨·패닝 반영)도 한 파일로 저장합니다">믹스도 저장</span>

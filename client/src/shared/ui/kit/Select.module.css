@@ -1,8 +1,33 @@
+/* 목록 고르기: 입력칸과 같은 홈에 직접 그린 화살표(브라우저마다 다른 화살표를 없앤다 — 펼친 목록은 브라우저 것 그대로) */
 .select {
   max-width: 100%;
+  background-image: var(--ui-select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 8px center;
   cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+/* 화살표 자리. 입력칸의 크기 변형(field.module.css의 md·sm·touch)이 padding을 정하므로 그보다 센 선택자로 오른쪽만 덮는다(묶음 순서에 기대지 않는다) */
+.select:enabled,
+.select:disabled {
+  padding-right: 24px;
 }
 
 .select:disabled {
   cursor: not-allowed;
+}
+
+@media (forced-colors: active) {
+  .select:enabled,
+  .select:disabled {
+    padding-right: 10px;
+  }
+
+  .select {
+    background-image: none;
+    appearance: auto;
+    -webkit-appearance: menulist;
+  }
 }

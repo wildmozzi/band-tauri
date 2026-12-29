@@ -23,7 +23,7 @@
   box-sizing: border-box;
   width: 100%;
   max-height: 100%;
-  border: 1px solid var(--ui-edge);
+  border: 1px solid var(--ui-key-border);
   border-radius: var(--ui-radius-lg);
   outline: none;
   background: var(--ui-raised);
@@ -51,7 +51,11 @@
   align-items: flex-start;
   gap: 12px;
   padding: 12px 12px 12px 16px;
-  border-bottom: 1px solid var(--ui-line);
+  border-bottom: 1px solid var(--ui-key-border);
+  /* 바깥 모서리(테 1px 안쪽)에 맞춘다 — 창 전체를 자르지(overflow) 않아 안의 포커스 선·팝업이 잘리지 않는다 */
+  border-radius: calc(var(--ui-radius-lg) - 1px) calc(var(--ui-radius-lg) - 1px) 0 0;
+  background: var(--ui-surface) var(--ui-raised); /* 장비의 머리판: 위가 밝은 면(라이트는 알루미늄 결) */
+  box-shadow: inset 0 1px 0 var(--ui-edge-hi);
 }
 
 .heading {
@@ -65,6 +69,7 @@
   font-size: 15px;
   font-weight: var(--ui-weight-bold);
   line-height: 1.4;
+  text-shadow: var(--ui-engrave);
   overflow-wrap: anywhere;
 }
 
@@ -90,6 +95,9 @@
   gap: 8px;
   padding: 12px 16px;
   border-top: 1px solid var(--ui-line);
+  border-radius: 0 0 calc(var(--ui-radius-lg) - 1px) calc(var(--ui-radius-lg) - 1px);
+  background: var(--ui-panel);
+  box-shadow: inset 0 1px 0 var(--ui-edge-hi);
 }
 
 /* 휴대폰·태블릿 세로와 가로로 든 휴대폰(높이 540px 이하 — 데스크톱 앱 창은 600px 아래로 줄지 않는다, P2-36 ⑥) */

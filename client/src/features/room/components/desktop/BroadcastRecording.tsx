@@ -1,4 +1,4 @@
-import { Icon, StatusDot, UiButton } from '../../../../shared/ui/kit'
+import { Icon, RuleLabel, StatusDot, UiButton } from '../../../../shared/ui/kit'
 import { useRoomRecording } from '../../state/roomHooks'
 import { formatDuration } from '../../roomDetailModel'
 import styles from './RecordingSection.module.css'
@@ -9,6 +9,9 @@ export function BroadcastRecording({ onOpenRecordings }: { onOpenRecordings: () 
 
   return (
     <section className={styles.recording} aria-label="방송 녹음">
+      <RuleLabel className={styles.cap} aria-hidden="true">
+        녹음
+      </RuleLabel>
       {recordings.length > 0 && (
         <UiButton size="sm" variant="ghost" icon={<Icon name="folder" />} onClick={onOpenRecordings}>
           녹음 목록 ({recordings.length})

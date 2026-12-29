@@ -1,3 +1,23 @@
+/* 스트립의 켜고 끄는 단추: 좁은 스트립(창 폭 800px에서 약 60px)에 "모니터링"과 표시등이 같이 들어가게 여백·글자를 조금 줄인다 */
 .toggle {
   max-width: 100%;
+  min-height: 22px;
+  padding: 0 5px;
+  overflow: hidden;
+  font-size: 11.5px;
+}
+
+/* 손잡이: 둘레 눈금(4px)까지 패닝 줄 안에 들어가게 위아래 여백을 맞춘다 */
+.knob {
+  margin: 4px 0 3px;
+}
+
+.panText {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  font-family: var(--ui-font-num);
+  line-height: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

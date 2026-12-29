@@ -2,7 +2,7 @@
  * 색 대비 (UI 개편 5단계): 미리보기 화면(/dev/ui · /dev/shell · /dev/room)에 실제로 그려진 글자·아이콘·레벨 막대가
  * 다크·라이트 모두에서 WCAG AA에 닿는지 잰다(글자 4.5:1, 큰 글자·아이콘·막대 채움 3:1). 재는 법과 빼는 것은 contrast.ts.
  * 기준 이미지는 "지난번과 같은가"만 본다 — 바탕과 같은 색의 아이콘은 여기서 걸린다.
- * 눌러야 나오는 상태(hover·focus)는 보지 않는다. 토큰 값끼리의 대비는 shared/ui/tokens.test.ts.
+ * 마우스를 올린 상태는 맨 아래의 시험이 몇 화면에서 따로 본다(focus는 보지 않는다). 토큰 값끼리의 대비는 shared/ui/tokens.test.ts.
  */
 import type { Page } from '@playwright/test'
 import { describeFindings, measureContrast } from './contrast'
@@ -226,25 +226,33 @@ async function audit(page: Page, requests: Requests, url: string, scope: string,
   problems.push(...failures.map((line) => `${url}: ${line}`), ...unknown.map((what) => `${url}: 바탕을 알 수 없음 — ${what}`))
 }
 
-function auditAll(name: string, urls: (theme: Theme) => string[], scope: string, viewport: { width: number; height: number }) {
+/**
+ * 화면 목록을 parts개의 시험으로 나눠 잰다. 화면 하나에 1초쯤 걸려(이동 + 지연 조각 + 다 그릴 때까지) 60여 개를 한 시험에 두면
+ * 60초 안팎 — 느려진 시험의 한도(90초)에 가깝고 CI가 바쁘면 넘었다(리뷰 #377 L6). 나누면 시험마다 30초 안팎이고 워커가 나눠 돈다
+ */
+function auditAll(name: string, urls: (theme: Theme) => string[], scope: string, viewport: { width: number; height: number }, parts = 1) {
   for (const theme of THEMES) {
-    test(`${name} (${theme})`, async ({ page }, testInfo) => {
-      test.slow()
-      await page.setViewportSize(viewport)
-      const requests = await trackRequests(page)
-      const problems: string[] = []
-      const totals = { checked: 0, disabled: 0 }
-      for (const url of urls(theme)) await audit(page, requests, url, scope, problems, totals)
-      testInfo.annotations.push({ type: 'contrast', description: `${totals.checked}개를 쟀고 꺼진 것 ${totals.disabled}개는 뺐다` })
-      expect(problems, '색 대비 미달(WCAG AA)').toEqual([])
-    })
+    const all = urls(theme)
+    const size = Math.ceil(all.length / parts)
+    for (let part = 0; part < parts; part++) {
+      test(`${name} (${theme}${parts > 1 ? `, ${part + 1}/${parts}` : ''})`, async ({ page }, testInfo) => {
+        test.slow()
+        await page.setViewportSize(viewport)
+        const requests = await trackRequests(page)
+        const problems: string[] = []
+        const totals = { checked: 0, disabled: 0 }
+        for (const url of all.slice(part * size, (part + 1) * size)) await audit(page, requests, url, scope, problems, totals)
+        testInfo.annotations.push({ type: 'contrast', description: `${totals.checked}개를 쟀고 꺼진 것 ${totals.disabled}개는 뺐다` })
+        expect(problems, '색 대비 미달(WCAG AA)').toEqual([])
+      })
+    }
   }
 }
 
 test.beforeEach(({ browserName }) => test.skip(browserName !== 'chromium', '색은 엔진과 무관 — chromium으로만 잰다'))
 
-auditAll('앱 틀과 화면 /dev/shell — PC', (theme) => SHELL.map((q) => `/dev/shell?${q}&theme=${theme}`), 'shell-preview', { width: 1280, height: 800 })
-auditAll('앱 틀과 화면 /dev/shell — 휴대폰', (theme) => SHELL.map((q) => `/dev/shell?${q}&theme=${theme}`), 'shell-preview', { width: 390, height: 780 })
+auditAll('앱 틀과 화면 /dev/shell — PC', (theme) => SHELL.map((q) => `/dev/shell?${q}&theme=${theme}`), 'shell-preview', { width: 1280, height: 800 }, 2)
+auditAll('앱 틀과 화면 /dev/shell — 휴대폰', (theme) => SHELL.map((q) => `/dev/shell?${q}&theme=${theme}`), 'shell-preview', { width: 390, height: 780 }, 2)
 auditAll('합주실 /dev/room — 앱 창', (theme) => ROOM.map((q) => `/dev/room?${q}&theme=${theme}`), 'room-preview', { width: 960, height: 600 })
 auditAll('합주실 /dev/room — 휴대폰', (theme) => ROOM.map((q) => `/dev/room?${q}&theme=${theme}`), 'room-preview', { width: 390, height: 780 })
 
@@ -295,7 +303,14 @@ const FIXTURE = [
   '<div style="background:#000000"><div style="background:rgba(255,255,255,0.5);color:#808080">반투명 면 위 미달</div></div>',
   '<div style="background:#ffffff"><div style="opacity:0.5;color:#000000">흐려진 글자 미달</div></div>',
   '<div style="background:#ffffff"><button disabled style="color:#eeeeee;background:#ffffff">꺼진 버튼</button></div>',
-  '<div style="background-image:linear-gradient(#000,#fff);color:#888888">그림 위</div>',
+  '<div style="background-image:linear-gradient(#000,#fff);color:#888888">그라디언트 위 미달</div>',
+  '<div style="background-image:linear-gradient(#ffffff,#eeeeee);color:#595959">그라디언트 위 통과</div>',
+  '<div style="background:#000000"><div style="background-image:linear-gradient(rgba(255,255,255,0.5),transparent);color:#808080">반투명 그라디언트 위 미달</div></div>',
+  '<div style="background-image:url(data:image/gif;base64,R0lGODlhAQABAAAAACw=);color:#888888">그림 위</div>',
+  // 읽지 못하는 색 표기가 멈춤에 있으면 그 멈춤만 빼고 재지 않는다(나머지 멈춤 흰색으로는 통과였을 것) — 알 수 없음으로 실패
+  '<div style="background-image:linear-gradient(oklch(0.2 0 0),#ffffff 60%);color:#000000">읽지 못하는 색 위</div>',
+  '<div style="background-image:linear-gradient(to right,#ffffff,50%,#eeeeee 80%);color:#000000">방향·자리 표시가 있는 그라디언트</div>',
+  '<div style="background-image:url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)"><div style="background:#ffffff;color:#000000">그림을 덮은 면 위</div></div>',
   '<div style="background:#ffffff;color:#ffffff"><svg width="20" height="20" stroke="currentColor" fill="none" aria-label="안 보이는 아이콘"><path d="M2 2h16"/></svg></div>',
   '<div style="background:#eeeeee"><span data-part="bar" style="display:block;width:40px;height:8px;background:#dddddd"><span data-part="fill" aria-label="옅은 막대" style="display:block;width:20px;height:8px;background:#cccccc"></span></span></div>',
 ]
@@ -313,10 +328,46 @@ test('재는 법 자체: 미달·통과·겹친 반투명·흐림·꺼진 것·�
     'text 미달 4.48 4.48',
     'text 반투명 면 위 미달 1.01',
     'text 흐려진 글자 미달 3.98',
+    'text 그라디언트 위 미달 3.54', // 색 멈춤 가운데 가장 낮은 쪽(흰색)으로 판정한다
+    'text 반투명 그라디언트 위 미달 1.01',
     'fill 채움 옅은 막대 1.18',
     'icon 아이콘 안 보이는 아이콘 1',
   ])
   expect(report.disabled).toBe(1)
-  expect(report.unknown).toEqual(['text 그림 위'])
-  expect(report.checked).toEqual({ text: 5, icon: 1, fill: 1 })
+  // 그라디언트가 아닌 그림(url) 위와, 읽지 못하는 색이 섞인 그라디언트 위는 알 수 없다(실패). 불투명한 면이 덮으면 잰다
+  expect(report.unknown).toEqual(['text 그림 위', 'text 읽지 못하는 색 위'])
+  expect(report.checked).toEqual({ text: 10, icon: 1, fill: 1 })
 })
+
+/**
+ * 올린 면 위의 글자(리뷰 #377 L1): 마우스를 올리면 면이 밝아지는(어두워지는) 줄·단추에서 그 안의 글자가 여전히 4.5:1인지 잰다.
+ * 위의 화면별 검사는 마우스를 화면 밖에 두고 재므로 이 상태를 보지 못한다. 토큰 값끼리의 계산은 shared/ui/tokens.test.ts
+ */
+const HOVERS: { url: string; scope: string; target: (page: Page) => ReturnType<Page['locator']> }[] = [
+  { url: '/dev/shell?screen=rooms', scope: 'shell-preview', target: (page) => page.getByTestId('shell-preview').locator('li[class*="row"]').first() },
+  { url: '/dev/shell?screen=community', scope: 'shell-preview', target: (page) => page.getByTestId('shell-preview').locator('li[class*="row"]').first() },
+  { url: '/dev/shell?screen=profile&user=member&tab=theme', scope: 'shell-preview', target: (page) => page.getByTestId('shell-preview').getByRole('radio').first() },
+  { url: '/dev/room?view=performer', scope: 'room-preview', target: (page) => page.getByTestId('room-preview').getByRole('button', { name: '음소거' }).first() },
+  { url: '/dev/room?view=web', scope: 'room-preview', target: (page) => page.getByTestId('room-preview').getByRole('button').first() },
+]
+
+for (const theme of THEMES) {
+  test(`마우스를 올린 줄·단추 안의 글자 (${theme})`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    const requests = await trackRequests(page)
+    const problems: string[] = []
+    for (const { url, scope, target } of HOVERS) {
+      await page.goto(`${url}&theme=${theme}`)
+      await expect(page.getByTestId(scope)).toBeVisible()
+      await settle(page, requests)
+      const el = target(page)
+      await el.hover()
+      // 올린 색으로 다 바뀐 뒤에 잰다
+      await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))))
+      const report = await measureContrast(el)
+      expect(report.checked.text + report.checked.icon, `${url}: 올린 것 안에 잰 것이 있어야 한다`).toBeGreaterThan(0)
+      problems.push(...describeFindings(report.failures).map((line) => `${url}: ${line}`), ...report.unknown.map((what) => `${url}: 바탕을 알 수 없음 — ${what}`))
+    }
+    expect(problems, '색 대비 미달(WCAG AA)').toEqual([])
+  })
+}

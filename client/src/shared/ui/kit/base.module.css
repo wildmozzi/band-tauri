@@ -16,7 +16,7 @@
 .focusRingInset:focus-visible,
 .nativeInput:focus-visible ~ .focusTarget {
   outline: 2px solid var(--ui-focus);
-  outline-offset: 1px;
+  outline-offset: 2px; /* 신호색 단추 위에서도 고리가 단추와 떨어져 보이게(리뷰 #377 nit) */
 }
 
 /* 테두리 위에 겹쳐 그린다(입력칸) */
@@ -36,27 +36,14 @@
   opacity: 0;
 }
 
-/* ===== 누르는 것(버튼·탭)의 바탕과 선택 모양 ===== */
+/* ===== 누르는 것(버튼·탭)의 바탕 =====
+ * 눌린·고른 모양은 부품이 정한다(UiButton: 가라앉은 키, Tabs: 올라온 키 + 표시등) */
 .pressable {
   margin: 0;
-  border-radius: var(--ui-radius-sm);
+  border-radius: var(--ui-radius-md);
   line-height: 1.4;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
-}
-
-/* 눌린 토글·팝업을 연 버튼·고른 탭 — 어느 종류든 같은 선택 모양 */
-.pressable[aria-pressed='true'],
-.pressable[aria-pressed='true']:hover:not(:disabled),
-.pressable[aria-expanded='true'],
-.pressable[aria-expanded='true']:hover:not(:disabled),
-.pressable[aria-selected='true'],
-.pressable[aria-selected='true']:hover:not(:disabled) {
-  border-color: transparent;
-  background: var(--ui-sel-bg);
-  color: var(--ui-sel-ink);
-  font-weight: var(--ui-weight-bold);
 }
 
 /* ===== 꺼짐 (요소의 disabled, 입력을 감싼 것은 data-disabled) ===== */
@@ -71,26 +58,8 @@
   cursor: not-allowed;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .pressable {
-    transition: none;
-  }
-}
-
-/* 고대비 모드(Windows): 배경·글자색이 시스템 색으로 강제돼 색으로만 가르던 선택·꺼짐이 사라진다 */
+/* 고대비 모드(Windows): 글자색이 시스템 색으로 강제돼 색으로만 가르던 꺼짐이 사라진다 */
 @media (forced-colors: active) {
-  .pressable[aria-pressed='true'],
-  .pressable[aria-pressed='true']:hover:not(:disabled),
-  .pressable[aria-expanded='true'],
-  .pressable[aria-expanded='true']:hover:not(:disabled),
-  .pressable[aria-selected='true'],
-  .pressable[aria-selected='true']:hover:not(:disabled) {
-    forced-color-adjust: none;
-    border-color: Highlight;
-    background: Highlight;
-    color: HighlightText;
-  }
-
   .disableable:disabled,
   .disableable[data-disabled] {
     color: GrayText;

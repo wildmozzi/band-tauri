@@ -16,7 +16,8 @@
  *
  * 페이지 안에서 아무것도 돌리지 않는다(프레임을 세려고 rAF를 돌리면 매 프레임 메인 스레드 프레임이 강제돼, 합성 단계에서만 도는 움직임의
  * 이득이 보이지 않는다). 그래서 화면이 가만히 있으면 프레임 수는 0에 가깝다 — "초당 프레임"은 매끄러움이 아니라 그린 횟수다.
- * 한계: 미리보기의 관객 PA 방송 레벨 막대는 움직이지 않는다(엔진 통계의 paLevel을 바꾸지 않는다). 실제 WebView2·실제 신호는 보지 못한다.
+ * 움직이는 것: 채널 스트립·관객 PA 탭의 방송 레벨 막대(paLevel)·사진 고리, 웹은 연주자 카드와 방송 카드의 레벨 막대·VU 바늘(방송 전체 레벨).
+ * 한계: 실제 WebView2·실제 신호는 보지 못한다.
  */
 import { createServer } from 'node:http'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -134,6 +135,23 @@ async function measure(browser, { query, throttle, viewport }) {
   const cdp = await context.newCDPSession(page)
   if (throttle > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle })
   await page.waitForTimeout(2000) // 글꼴·지연 조각이 다 온 뒤부터
+  // 재려는 것이 실제로 움직이는가(리뷰 #378 M3: 웹 미리보기가 방송 전체 레벨을 움직이지 않아 VU 바늘이 측정에서 빠져 있었다).
+  // 바늘이 있는 화면(웹 PC)에서 0.6초 사이에 바늘 각도가 그대로면 잰 값이 뜻이 없으므로 멈춘다. 재는 동안에는 페이지 안에서 아무것도 돌리지 않는다
+  const needleAngle = () => page.evaluate(() => document.querySelector('[data-part="needle"]')?.style.transform ?? null)
+  const needleBefore = await needleAngle()
+  await page.waitForTimeout(600)
+  const needles = needleBefore === null ? 0 : 1
+  if (needles && needleBefore === (await needleAngle())) throw new Error(`${query}: VU 바늘이 움직이지 않는다 — levels=move가 방송 전체 레벨을 바꾸는지 볼 것`)
+  // 합성 레이어 수(리뷰 #377 M3): 레이어 트리를 한 번 받아 세고 바로 끈다(켜 둔 채로는 바뀔 때마다 알림이 와 측정을 흐린다)
+  const layers = await new Promise((done) => {
+    const timer = setTimeout(() => done(null), 3000)
+    cdp.once('LayerTree.layerTreeDidChange', (e) => {
+      clearTimeout(timer)
+      done(e.layers ? e.layers.length : null)
+    })
+    cdp.send('LayerTree.enable').catch(() => done(null))
+  })
+  await cdp.send('LayerTree.disable').catch(() => undefined)
   await page.evaluate(() => {
     window.__long = 0
     new PerformanceObserver((list) => (window.__long += list.getEntries().length)).observe({ entryTypes: ['longtask'] })
@@ -159,6 +177,8 @@ async function measure(browser, { query, throttle, viewport }) {
     mainFramesPerS: perSec(s.mainFrames),
     longTasksTrace: s.longTasks,
     longTasksObserver: long,
+    layers,
+    needles, // 움직이는 VU 바늘 수(웹 PC 1, 낮은 휴대폰·앱 0)
   }
 }
 

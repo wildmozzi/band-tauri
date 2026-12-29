@@ -16,6 +16,7 @@ vi.mock('./lazyImports', () => ({
   importRequestsPopover: fail,
   importPerformerMenu: fail,
   importPerformerLevelMeter: fail,
+  importVuMeter: fail,
 }))
 
 import * as parts from './lazyParts'
