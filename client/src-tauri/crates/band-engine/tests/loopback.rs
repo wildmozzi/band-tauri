@@ -1594,6 +1594,28 @@ fn remote_frame_and_input_buffer_reported() {
     assert_eq!(codec, [Some(band_dsp::codec::OPUS_DELAY_MS); 2], "상대 코덱 지연");
 }
 
+/// 입력 장치가 48kHz가 아니면 Ping으로 알리는 입력 단계 지연에 입력 리샘플러 필터 지연이 들어 있다(입→귀 표시의 상대 몫 —
+/// `ear_latency_budget_table`의 "모델 밖" 리샘플러 항). 받는 쪽은 그쪽 통계의 `resampler.inDelayMs`를 더한 값을 본다.
+#[test]
+fn remote_input_report_includes_input_resampler_delay() {
+    let _g = RT_LOCK.lock();
+    // A는 44.1kHz 장치(리샘플러 있음), B는 48kHz(없음)
+    let (a, b, _p, _sink) = connect_pair(config(128, 5.0), FakeBackend::new(44_100, sine_source()), sine_backend(), None);
+    let rs_a = a.stats().resampler.expect("44.1kHz 장치인데 리샘플러 통계가 없다");
+    assert!(rs_a.in_delay_ms > 0.5, "입력 리샘플러 지연: {rs_a:?}");
+    assert!(b.stats().resampler.is_none(), "48kHz 장치에는 리샘플러가 없다");
+    let mut got = [None; 2];
+    let ok = wait_until(HANG, || {
+        got = [b.stats().peers.first().and_then(|p| p.remote_input_buffer_ms), a.stats().peers.first().and_then(|p| p.remote_input_buffer_ms)];
+        got.iter().all(|g| g.is_some())
+    });
+    assert!(ok, "상대 입력 보고가 서지 않음: {got:?}");
+    // µs 정수로 내려 보내고 리샘플러 지연은 µs로 반올림한다 → 2µs 안
+    let close = |x: Option<f32>, y: f32| x.is_some_and(|x| (x - y).abs() < 0.003);
+    assert!(close(got[0], 128.0 * 1000.0 / 44_100.0 + rs_a.in_delay_ms), "B가 보는 A 입력 단계(버퍼 + 리샘플러 {}): {got:?}", rs_a.in_delay_ms);
+    assert!(close(got[1], 128.0 / 48.0), "A가 보는 B 입력 단계(리샘플러 없음): {got:?}");
+}
+
 /// GOAL 3-6의 로컬 몫: 루프백 직접 연결에서 add_peer → 첫 소리 ≤ 1초.
 #[test]
 #[ignore = "realtime: 결정적 짝 first_audio_and_connect_ms_reported, net::peer::tests::connected_at_is_first_connect_only, engine::peer_media::tests::first_audio_recorded_once_relative_to_add"]
