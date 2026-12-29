@@ -36,7 +36,7 @@ describe('backing Ogg validator — shared fixtures (fixtures/backing-ogg)', () 
     assert.equal(manifest.version, 1)
     assert.equal(manifest.serverMaxFrames, BACKING_MAX_FRAMES, '서버 길이 한도 = 10분 + 0.5초')
     assert.equal(manifest.fixtures.filter(f => f.verdict === 'ok').length, 23)
-    assert.equal(manifest.fixtures.filter(f => f.verdict !== 'ok').length, 79)
+    assert.equal(manifest.fixtures.filter(f => f.verdict !== 'ok').length, 80)
   })
 
   it('every file on disk is in the manifest and the other way round', () => {

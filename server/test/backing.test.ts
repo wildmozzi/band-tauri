@@ -19,7 +19,7 @@ import { BACKING_MAX_UPLOAD_BYTES } from '../src/lib/backingOgg'
 import { newRoomTracksBootId, resolveRoomTracksEnv } from '../src/lib/roomTracksEnv'
 import { RepositoryError } from '../src/repositories/errors'
 import type { StemSeparationRow } from '../src/repositories/stemSeparationRepository'
-import { BACKING_ORPHAN_AGE_MS, backingTitle, createBackingTrackService, scheduleBackingSweeps } from '../src/services/backingTrackService'
+import { BACKING_MAX_CONCURRENT_UPLOADS, BACKING_ORPHAN_AGE_MS, backingTitle, createBackingTrackService, scheduleBackingSweeps } from '../src/services/backingTrackService'
 import { createStorageAdapter } from '../src/storage/config'
 import { wsBacking, type BackingGate, type RoomMeta } from '../src/services/wsService'
 import type { StorageAdapter } from '../src/storage/types'
@@ -292,8 +292,27 @@ describe('backing track — upload (POST /api/rooms/:roomId/backing-track/upload
     assert.equal((await upload(r, 'bob', ROOM, fixture(OK))).status, 201, '다른 사용자는 따로 센다 — 429가 방의 올리기 자리를 잡고 있지도 않다')
   })
 
-  it('caps uploads in progress across the whole server at 2 (503 backing-busy)', async () => {
+  it('by default only one upload runs on the whole server at a time (503 backing-busy, same message)', async () => {
+    assert.equal(BACKING_MAX_CONCURRENT_UPLOADS, 1, '256 MB VM: 저장 단계가 파일 크기의 3~4배를 잡는다')
     const r = await rig()
+    await performer(r, 'alice', 1)
+    await performer(r, 'olga', 2, ROOM2)
+    const releaseA = r.service.beginUpload(ROOM, 'alice')
+    const busy = await upload(r, 'olga', ROOM2, fixture(OK))
+    assert.equal(busy.status, 503)
+    assert.deepEqual(await busy.json(), { success: false, code: 'backing-busy', error: '지금 서버에서 올리는 곡이 많습니다. 잠시 후 다시 시도해 주세요.' })
+    assert.equal(r.tracks.objects.size, 0)
+    releaseA()
+    assert.equal((await upload(r, 'olga', ROOM2, fixture(OK))).status, 201, '자리가 나면 받는다')
+    // 두 방이 동시에 올려도 한 번에 하나만 통과하고, 끝난 뒤에는 자리가 풀려 있다
+    const both = await Promise.all([upload(r, 'alice', ROOM, fixture(OK)), upload(r, 'olga', ROOM2, fixture(OK))])
+    const statuses = both.map(x => x.status).sort()
+    assert.ok(statuses.every(x => x === 201 || x === 503) && statuses.includes(201), `${statuses}`)
+    for (const [user, room] of [['alice', ROOM], ['olga', ROOM2]]) assert.equal((await upload(r, user, room, fixture(OK))).status, 201)
+  })
+
+  it('caps uploads in progress across the whole server at the configured count (here 2, 503 backing-busy)', async () => {
+    const r = await rig({ maxConcurrentUploads: 2 })
     await performer(r, 'alice', 1)
     await performer(r, 'olga', 2, ROOM2)
     await performer(r, 'pat', 3, ROOM3)

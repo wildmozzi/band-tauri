@@ -284,6 +284,11 @@
       "verdict": "unsupported-format"
     },
     {
+      "file": "bad/head-version-2-channels-3.ogg",
+      "rule": "opus-head",
+      "verdict": "unsupported-format"
+    },
+    {
       "file": "bad/head-channels-0.ogg",
       "rule": "channels",
       "verdict": "unsupported-format"
