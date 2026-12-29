@@ -30,7 +30,8 @@ export function glideSeen(g: Glide, now: number, ms: number): number {
 }
 
 let motionQuery: MediaQueryList | null | undefined
-function reducedMotion(): boolean {
+/** "움직임 줄이기" 설정인가 */
+export function reducedMotion(): boolean {
   if (motionQuery === undefined) motionQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
   return motionQuery?.matches ?? false
 }

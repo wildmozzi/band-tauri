@@ -222,25 +222,6 @@
 }
 
 /*
- * 움직임(ref.set()으로 온 값): 오를 때는 바로, 내릴 때만 천천히 내려온다(레벨 미터의 관례 — 순간 최댓값을 놓치지 않는다).
- * 창과 그 안의 그림이 같은 시간·같은 곡선으로 반대로 움직여 그림은 제자리에 있다. transform의 transition이라 프레임은 합성 단계에서 돌고,
- * 메인 스레드는 값이 내려갈 때 움직임을 시작하는 값만 치른다(측정값과 다른 방법과의 비교는 docs/overhaul/ui-aplus-design.md).
- * 곡선은 linear다: 내려오는 도중의 위치를 컴포넌트가 시간만으로 어림한다(Meter.tsx의 FALL_MS와 같은 값).
- * 0으로 내려갈 때는 다 내려온 뒤에 창을 숨긴다
+ * 움직임(ref.set()으로 온 값)은 CSS가 아니라 컴포넌트가 건다(Meter.tsx — Web Animations, transform만): 오를 때는 바로,
+ * 내릴 때는 일정한 빠르기로 내려온다. 창과 그 안의 그림이 같은 시간·같은 곡선(linear)으로 반대로 움직여 그림은 제자리에 있다.
  */
-.bar[data-move] .win {
-  transition:
-    transform 380ms linear,
-    visibility 0s linear 380ms;
-}
-
-.bar[data-move] .inner {
-  transition: transform 380ms linear;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bar[data-move] .win,
-  .bar[data-move] .inner {
-    transition: none;
-  }
-}

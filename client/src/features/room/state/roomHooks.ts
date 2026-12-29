@@ -10,6 +10,7 @@ import type { BackingCommands } from '../../../native/backingSession'
 import type { PaCommands } from '../../../native/paSession'
 import type { FirstAudioSummary } from '../../../native/firstAudio'
 import type { HostMetronomeTicket } from '../../../native/performSession'
+import { dropLevelPaint, queueLevelPaint } from '../../../shared/ui/kit/levelPaint'
 import type { RoomSessionStore, RoomSnapshot } from './roomSessionStore'
 import { selectReconnectBanner } from './reconnectBanner'
 import { useRoomSelector } from './useRoomSelector'
@@ -355,10 +356,14 @@ export function useRoomLevel(peerId: string | null, paint: (level: number) => vo
       const level = (peerId === null ? derived.masterLevel : (derived.audioLevels[peerId] ?? 0)) / 100
       if (level === last) return
       last = level
-      paint(level)
+      queueLevelPaint(apply, () => paint(level))
     }
     apply()
-    return store.subscribe(apply)
+    const unsubscribe = store.subscribe(apply)
+    return () => {
+      unsubscribe()
+      dropLevelPaint(apply)
+    }
   }, [store, peerId, paint])
 }
 
@@ -381,10 +386,14 @@ export function useRoomPerformerLevel(peerId: string, paint: (level: number) => 
       const level = store.getSnapshot().levels.performerLevels?.[peerId] ?? 0
       if (level === last) return
       last = level
-      paint(level)
+      queueLevelPaint(apply, () => paint(level))
     }
     apply()
-    return store.subscribe(apply)
+    const unsubscribe = store.subscribe(apply)
+    return () => {
+      unsubscribe()
+      dropLevelPaint(apply)
+    }
   }, [store, peerId, paint])
 }
 

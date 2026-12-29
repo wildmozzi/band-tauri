@@ -7,10 +7,12 @@ import { preloadAudioSettingsProvider, preloadSettingsPerformerUi } from './feat
 import { isNativeApp } from './native/engineEnv'
 import { preloadNativeRuntime } from './native/runtimeLoader'
 import { getThemeController } from './shared/lib/theme'
+import { startLevelPaint } from './shared/ui/kit/levelPaint'
 import './app/index.css'
 
 // 테마를 적용하고 시스템 설정·다른 탭의 변경을 따라가기 시작한다. 첫 그리기 전의 적용은 index.html 머리의 스크립트가 이미 했다(vite/themeBoot.ts)
 getThemeController().start()
+startLevelPaint()
 // 데스크톱 앱: 고른 테마를 앱에 알려 창 바탕색(웹뷰가 그리기 전)을 맞춘다(P2-42 ⑥). 지연 묶음이라 웹 첫 화면에는 실리지 않는다
 if (isNativeApp()) {
   void import('./native/windowTheme')

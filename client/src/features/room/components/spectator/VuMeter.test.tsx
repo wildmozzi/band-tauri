@@ -85,17 +85,73 @@ describe('VuMeter', () => {
     expect(screen.getByTestId('vu-meter').querySelector('[data-part="needle"]')!.getAttribute('style')).toBeNull()
   })
 
-  it('set()은 바늘의 transform 하나만 바꾼다. 같은 각도면 쓰지 않는다', () => {
-    const { sink, needle } = setup()
-    expect(needle.getAttribute('style')).toBeNull() // 쉬는 자리는 CSS가 그린다
-    sink.current!.set(level(-6))
-    expect(needle.style.transform).toBe('rotate(22deg)')
-    expect(needle.getAttribute('style')).toBe('transform: rotate(22deg);')
-    const set = vi.spyOn(needle.style, 'transform', 'set')
-    sink.current!.set(level(-6))
-    sink.current!.set(level(-6.01)) // 0.5° 안쪽
-    expect(set).not.toHaveBeenCalled()
-    sink.current!.set(0)
-    expect(needle.style.transform).toBe(`rotate(${VU_REST_ANGLE}deg)`)
+  it('set()은 바늘의 transform 하나만 바꾼다. 같은 각도(1° 안쪽)면 쓰지 않는다', () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    try {
+      const { sink, needle } = setup()
+      expect(needle.getAttribute('style')).toBeNull() // 쉬는 자리는 CSS가 그린다
+      sink.current!.set(level(-6))
+      expect(needle.style.transform).toBe('rotate(22deg)')
+      expect(needle.getAttribute('style')).toBe('transform: rotate(22deg);')
+      const set = vi.spyOn(needle.style, 'transform', 'set')
+      clock.mockReturnValue(2000)
+      sink.current!.set(level(-6))
+      sink.current!.set(level(-6.05)) // 1° 안쪽
+      expect(set).not.toHaveBeenCalled()
+      sink.current!.set(0)
+      expect(needle.style.transform).toBe(`rotate(${VU_REST_ANGLE}deg)`)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('가는 곳은 0.18초에 한 번만 바꾼다 — 그사이 온 값은 마지막 것만 기억했다가 다음 값이 올 때 간다. 값이 끊기면 타이머가 보낸다', () => {
+    vi.useFakeTimers()
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    try {
+      const { sink, needle } = setup()
+      sink.current!.set(level(-6))
+      expect(needle.style.transform).toBe('rotate(22deg)')
+      clock.mockReturnValue(1100) // 값이 오는 간격(100 ms): 아직 이르다
+      sink.current!.set(level(-9))
+      expect(needle.style.transform).toBe('rotate(22deg)')
+      clock.mockReturnValue(1200) // 다음 값과 같이 움직인다 — 마지막 값으로
+      sink.current!.set(level(-16))
+      expect(needle.style.transform).toBe('rotate(-27deg)')
+      // 값이 끊겼다: 기억해 둔 마지막 값으로 타이머가 보낸다
+      clock.mockReturnValue(1250)
+      sink.current!.set(level(-6))
+      expect(needle.style.transform).toBe('rotate(-27deg)')
+      clock.mockReturnValue(1600)
+      vi.advanceTimersByTime(400)
+      expect(needle.style.transform).toBe('rotate(22deg)')
+    } finally {
+      clock.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('표시창이 화면 밖이면 쓰지 않고, 다시 보이면 마지막 값의 자리에 바로 선다', () => {
+    const watchers: ((entries: { isIntersecting: boolean }[]) => void)[] = []
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(cb: (entries: { isIntersecting: boolean }[]) => void) {
+          watchers.push(cb)
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    try {
+      const { sink, needle } = setup()
+      watchers[0]([{ isIntersecting: false }])
+      sink.current!.set(level(-6))
+      expect(needle.getAttribute('style')).toBeNull()
+      watchers[0]([{ isIntersecting: true }])
+      expect(needle.style.transform).toBe('rotate(22deg)')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

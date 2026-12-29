@@ -1,0 +1,150 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { dropLevelPaint, levelFallsOn, queueLevelPaint, resetLevelPaint, startLevelPaint } from './levelPaint'
+
+describe('levelPaint — 레벨 그리기를 한 번에 모은다', () => {
+  let now = 0
+  beforeEach(() => {
+    now = 10_000
+    vi.useFakeTimers()
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+  })
+  afterEach(() => {
+    resetLevelPaint()
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+    document.documentElement.removeAttribute('data-level-motion')
+  })
+  /** ms만큼 시계와 타이머를 같이 민다 */
+  const pass = async (ms: number) => {
+    now += ms
+    await vi.advanceTimersByTimeAsync(ms)
+  }
+
+  it('start() 전에는 모으지 않는다 — 온 그 자리에서 그린다(단위 시험의 기본)', () => {
+    const drawn: string[] = []
+    const a = {}
+    queueLevelPaint(a, () => drawn.push('a1'))
+    queueLevelPaint(a, () => drawn.push('a2'))
+    expect(drawn).toEqual(['a1', 'a2'])
+  })
+
+  it('조용하던 뒤 처음 온 값과, 같은 작업 안에서 이어 온 값은 그 자리에서 그린다', async () => {
+    startLevelPaint()
+    const drawn: string[] = []
+    queueLevelPaint({}, () => drawn.push('a'))
+    queueLevelPaint({}, () => drawn.push('b'))
+    expect(drawn).toEqual(['a', 'b'])
+    await pass(100) // 다음 값(0.1초 뒤)도 간격이 넉넉하다
+    queueLevelPaint({}, () => drawn.push('c'))
+    expect(drawn).toEqual(['a', 'b', 'c'])
+  })
+
+  it('간격(90 ms) 안에 다른 곳에서 온 값은 모았다가 한 번에 그린다 — 받는 것마다 마지막 값만', async () => {
+    startLevelPaint()
+    const drawn: string[] = []
+    const master = {}
+    const card = {}
+    queueLevelPaint(master, () => drawn.push('m0'))
+    await pass(66)
+    queueLevelPaint(master, () => drawn.push('m66'))
+    await pass(14) // 80 ms
+    queueLevelPaint(card, () => drawn.push('c80'))
+    queueLevelPaint(master, () => drawn.push('m80'))
+    expect(drawn).toEqual(['m0'])
+    await pass(10) // 90 ms: 한 번에
+    expect(drawn).toEqual(['m0', 'm80', 'c80'])
+    await pass(20) // 110 ms: 방금 그렸으니 또 모은다
+    queueLevelPaint(card, () => drawn.push('c110'))
+    expect(drawn).toHaveLength(3)
+    await pass(70)
+    expect(drawn).toEqual(['m0', 'm80', 'c80', 'c110'])
+  })
+
+  it('받는 것이 사라지면 맡겨 둔 그리기를 버린다', async () => {
+    startLevelPaint()
+    const drawn: string[] = []
+    const gone = {}
+    queueLevelPaint({}, () => drawn.push('first'))
+    await pass(10)
+    queueLevelPaint(gone, () => drawn.push('gone'))
+    dropLevelPaint(gone)
+    await pass(200)
+    expect(drawn).toEqual(['first'])
+  })
+
+  it('탭이 가려져 있으면 그리지 않고, 다시 보일 때 마지막 값만 그린다', async () => {
+    startLevelPaint()
+    const drawn: string[] = []
+    const bar = {}
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    queueLevelPaint(bar, () => drawn.push('1'))
+    await pass(500)
+    queueLevelPaint(bar, () => drawn.push('2'))
+    await pass(500)
+    expect(drawn).toEqual([])
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(drawn).toEqual(['2'])
+  })
+
+  describe('느린 기기 살피기', () => {
+    /** 0.1초마다 그리고, 그 프레임이 frameMs 걸린 것처럼 시계를 민다 — seconds초 동안 */
+    const run = async (seconds: number, frameMs: number) => {
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+        // 다음 프레임(8 ms 뒤)에 불리고, 프레임의 나머지 일이 frameMs 걸린다
+        setTimeout(() => {
+          cb(now)
+          now += frameMs
+        }, 8)
+        return 1
+      })
+      for (let i = 0; i < seconds * 10; i++) {
+        queueLevelPaint({}, () => undefined)
+        await pass(100)
+      }
+    }
+
+    it('프레임이 싸면(2 ms) 부드러운 그대로다', async () => {
+      startLevelPaint()
+      await run(10, 2)
+      expect(levelFallsOn()).toBe(true)
+      expect(document.documentElement.hasAttribute('data-level-motion')).toBe(false)
+    })
+
+    it('프레임이 계속 비싸면(12 ms × 초당 10번) 몇 초 안에 계단으로 바꾸고 <html>에 표시한다. 다시 싸지면 돌아온다', async () => {
+      startLevelPaint()
+      await run(6, 12)
+      expect(levelFallsOn()).toBe(false)
+      expect(document.documentElement.hasAttribute('data-level-motion')).toBe(true)
+      await run(12, 1)
+      expect(levelFallsOn()).toBe(true)
+      expect(document.documentElement.hasAttribute('data-level-motion')).toBe(false)
+    })
+
+    it('드물게 그리면(초당 2번) 프레임이 비싸도 부담이 아니다', async () => {
+      startLevelPaint()
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+        setTimeout(() => {
+          cb(now)
+          now += 14
+        }, 8)
+        return 1
+      })
+      for (let i = 0; i < 40; i++) {
+        queueLevelPaint({}, () => undefined)
+        await pass(500)
+      }
+      expect(levelFallsOn()).toBe(true)
+    })
+
+    it('레벨이 오지 않으면 아무것도 돌리지 않는다(프레임 콜백 없음)', async () => {
+      startLevelPaint()
+      const raf = vi.fn()
+      vi.stubGlobal('requestAnimationFrame', raf)
+      await pass(5000)
+      expect(raf).not.toHaveBeenCalled()
+    })
+  })
+})
