@@ -98,24 +98,12 @@ const test = base.extend<{ stage: Stage }, { signalingServer: RealSignalingServe
   ],
   // 셋째 인자 이름이 `use`면 린트(react-hooks)가 훅 호출로 본다
   stage: async ({ browser, baseURL, context, page: viewer, signalingServer }, run, testInfo) => {
-    // 시험마다 새 서버 프로세스(앞 시험의 방·유예 상태가 남지 않게)
-    await signalingServer.kill()
-    await signalingServer.start()
-    // 관람자 컨텍스트(기본 page): 가짜 시그널링 대신 실제 서버로 바로 보낸다(나중에 건 라우트가 먼저다)
-    await passSignalingThrough(context)
-    const feed = await createFeed()
-    const contexts: BrowserContext[] = []
-    const bots: SignalBot[] = []
-    const pumps: FeedPump[] = []
-    const hostErrors: string[] = []
-    const allowed: RegExp[] = []
-
-    const connectBot = async () => {
+    async function connectBot() {
       const bot = await SignalBot.connect(signalingServer.url)
       bots.push(bot)
       return bot
     }
-    const openHost = async () => {
+    async function openHost() {
       const { page, context: ctx } = await newAppContext(browser, baseURL!, async (c) => {
         const mock = await installMocks(c)
         await mock.loginAs(ALICE)
@@ -125,8 +113,8 @@ const test = base.extend<{ stage: Stage }, { signalingServer: RealSignalingServe
         if (msg.type() === 'error' && !allowed.some((re) => re.test(msg.text()))) hostErrors.push(msg.text())
       })
       page.on('pageerror', (err) => hostErrors.push(`pageerror: ${err.message}`))
-      await installFakeTauri(page, { engine_start: feed.descriptor, engine_stats: stats })
-      const pump = await pumpFeed(page, feed)
+      await installFakeTauri(page, { engine_start: feed!.descriptor, engine_stats: stats })
+      const pump = await pumpFeed(page, feed!)
       pumps.push(pump)
       await page.goto(`/rooms/${ROCK_ROOM.id}`)
       // 파일의 첫 화면은 브라우저·서버·(있으면) 엔진이 막 뜬 직후라 넉넉히 기다린다
@@ -135,39 +123,55 @@ const test = base.extend<{ stage: Stage }, { signalingServer: RealSignalingServe
       await page.getByRole('button', { name: /연주 참여하기/ }).click()
       await page.getByRole('dialog', { name: '악기 선택' }).getByRole('button', { name: / 자리$/ }).first().click()
       await expect(page.getByRole('button', { name: '관람자로 전환' })).toBeVisible()
-      stage.host = page
-      stage.pump = pump
+      stage!.host = page
+      stage!.pump = pump
       return page
     }
-    const joinDrummer = async () => {
+    async function joinDrummer() {
       const bot = await connectBot()
       await bot.join(ROCK_ROOM.id, DRUMMER, token(BOB))
       bot.send({ type: 'start-performing', instrument: 'drums', nickname: DRUMMER })
       // 연주 시작은 본인에게 답이 없다(다른 사람에게만 performer-updated) — 거부(error)가 없었는지만 본다
       await bot.settled()
       expect(bot.inbox.filter((m) => m.type === 'error'), '원격 연주자의 연주 시작이 거부됐다').toEqual([])
-      feed.setRemotePeer(bot.id)
-      stage.drummer = bot
+      feed!.setRemotePeer(bot.id)
+      stage!.drummer = bot
       return bot
     }
 
-    // host·pump·drummer는 바로 아래 openHost·joinDrummer가 채운다
-    const stage = { signaling: signalingServer, feed, joinDrummer, openHost, connectBot, allowHostError: (re: RegExp) => void allowed.push(re) } as unknown as Stage
-    await openHost()
-    await joinDrummer()
+    const contexts: BrowserContext[] = []
+    const bots: SignalBot[] = []
+    const pumps: FeedPump[] = []
+    const hostErrors: string[] = []
+    const allowed: RegExp[] = []
+    let feed: Feed | null = null
+    let stage: Stage | null = null
+    // 준비(서버·피드·방송 담당 화면·원격 연주자)가 중간에 실패해도 그때까지 연 것을 닫는다
+    try {
+      // 시험마다 새 서버 프로세스(앞 시험의 방·유예 상태가 남지 않게)
+      await signalingServer.kill()
+      await signalingServer.start()
+      // 관람자 컨텍스트(기본 page): 가짜 시그널링 대신 실제 서버로 바로 보낸다(나중에 건 라우트가 먼저다)
+      await passSignalingThrough(context)
+      const live = (feed = await createFeed())
+      // host·pump·drummer는 바로 아래 openHost·joinDrummer가 채운다
+      const staged = (stage = { signaling: signalingServer, feed: live, joinDrummer, openHost, connectBot, allowHostError: (re: RegExp) => void allowed.push(re) } as unknown as Stage)
+      await openHost()
+      await joinDrummer()
 
-    await run(stage)
-
-    if (testInfo.status !== testInfo.expectedStatus) {
-      await testInfo.attach('signaling-server.log', { body: signalingServer.output() || '(없음)', contentType: 'text/plain' })
-      await testInfo.attach('viewer-probe.json', { body: await probeDiagnostics(viewer), contentType: 'application/json' })
-      await testInfo.attach('drummer-inbox.json', { body: JSON.stringify(stage.drummer.inbox, null, 1), contentType: 'application/json' })
+      await run(staged)
+    } finally {
+      if (testInfo.status !== testInfo.expectedStatus) {
+        await testInfo.attach('signaling-server.log', { body: signalingServer.output() || '(없음)', contentType: 'text/plain' })
+        await testInfo.attach('viewer-probe.json', { body: await probeDiagnostics(viewer), contentType: 'application/json' })
+        await testInfo.attach('drummer-inbox.json', { body: JSON.stringify(stage?.drummer?.inbox ?? [], null, 1), contentType: 'application/json' })
+      }
+      for (const bot of bots) bot.close()
+      // 화면을 먼저 닫는다(피드 스트림이 끊겨 페이지가 콘솔 오류를 남기지 않게)
+      for (const ctx of contexts) await ctx.close().catch(() => {})
+      for (const pump of pumps) await pump.stop()
+      await feed?.stop()
     }
-    for (const bot of bots) bot.close()
-    // 화면을 먼저 닫는다(피드 스트림이 끊겨 페이지가 콘솔 오류를 남기지 않게)
-    for (const ctx of contexts) await ctx.close()
-    for (const pump of pumps) await pump.stop()
-    await feed.stop()
     expect(hostErrors, '방송 담당 화면의 콘솔 에러').toEqual([])
   },
 })
@@ -399,6 +403,8 @@ test.describe('웹 관람 끝에서 끝: 실제 서버 · 실제 방송 담당 �
 
     // ③ 연주자가 아닌 사람이 관람자에게 방송을 밀어 넣는다(offer에 방장 clientId를 from으로 실어): 서버가 넘기지 않는다
     mallory.send({ type: 'offer', to: viewerId, from: hostId, userId: ALICE.id, offer: { type: 'offer', sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n' } })
+    // 연주자에게도 보내 본다 — 받는 쪽 받은 편지함을 직접 볼 수 있다(아래)
+    mallory.send({ type: 'offer', to: stage.drummer.id, from: hostId, userId: ALICE.id, offer: { type: 'offer', sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n' } })
     // ④ 채팅에 남의 이름·신원을 실어 보낸다: 서버가 다시 만든다(이름은 입장 때 이름, from은 보낸 연결)
     mallory.send({ type: 'chat', message: '방장인 척하는 채팅', nickname: ALICE.nickname, from: hostId, userId: ALICE.id, isHost: true })
     // 같은 연결로 뒤에 보낸 채팅이 화면에 보이면 앞의 offer도 서버 처리가 끝났다
@@ -410,6 +416,8 @@ test.describe('웹 관람 끝에서 끝: 실제 서버 · 실제 방송 담당 �
     expect(relayed).toMatchObject({ from: mallory.id, nickname: MALLORY.nickname })
     expect(relayed).not.toHaveProperty('userId')
     expect(relayed).not.toHaveProperty('isHost')
+    // 채팅이 원격 연주자에게 닿았으니 그 앞의 offer도 처리가 끝났다: 연주자가 아닌 사람의 offer는 누구에게도 가지 않았다
+    expect(stage.drummer.inbox.filter((m) => m.type === 'offer')).toEqual([])
     // 관람자 화면은 그 offer를 받지 않았다: 받았다면 앱이 "연주자가 아닌 클라이언트의 offer 무시"를 남긴다(앱 쪽 두 번째 방어선) — 서버에서 막혔다
     expect(warnings.filter((w) => w.includes('offer 무시'))).toEqual([])
     expect(await probePeerConnections(page)).toBe(connections)

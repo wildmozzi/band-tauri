@@ -303,7 +303,8 @@ jobs:
       - name: 웹 관람 끝에서 끝 (실제 엔진 피드)
         timeout-minutes: 10
         working-directory: client
-        run: npm run e2e:build && npx playwright test e2e/real-viewer.e2e.ts --project=chromium
+        # --retries=0: CI 기본(retries 1)이면 첫 시도에서 시간 맞음(±50 ms)이 실패해도 재시도로 녹색이 된다 — 여기서는 첫 실패를 그대로 실패로 둔다
+        run: npm run e2e:build && npx playwright test e2e/real-viewer.e2e.ts --project=chromium --retries=0
         env:
           VIEWER_FEED_BIN: ${{ github.workspace }}/client/src-tauri/target/debug/examples/viewer_feed
       - name: Upload viewer E2E report
