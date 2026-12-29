@@ -370,6 +370,8 @@ struct LevelLog {
     last_at: Option<Instant>,
     last_seq: Option<u32>,
     gaps_ms: Vec<f32>,
+    /// 가장 긴 간격과 그것이 끝난 때(그 묶음이 온 때) — 실행의 어느 때 밀렸는지 본다
+    longest: Option<(f32, Instant)>,
     seq_breaks: u64,
     bundles: u64,
 }
@@ -383,7 +385,11 @@ impl LevelLog {
         }
         self.bundles += 1;
         if let Some(at) = prev_at {
-            self.gaps_ms.push(now.duration_since(at).as_secs_f32() * 1000.0);
+            let gap = now.duration_since(at).as_secs_f32() * 1000.0;
+            self.gaps_ms.push(gap);
+            if self.longest.is_none_or(|(g, _)| gap > g) {
+                self.longest = Some((gap, now));
+            }
         }
         if prev_seq.is_some_and(|p| l.seq != p.wrapping_add(1)) {
             self.seq_breaks += 1;
@@ -655,6 +661,10 @@ fn main() {
             "gapMsP50": q(&gaps, 0.5),
             "gapMsP99": q(&gaps, 0.99),
             "gapMsMax": gaps.last(),
+            // 가장 긴 간격이 끝난 때(재기 시작부터 초)와 긴 간격의 수 — 한 번의 일인지 내내 그런지
+            "gapMaxAtS": lv.longest.map(|(_, at)| at.saturating_duration_since(m0).as_secs_f64()),
+            "gapsOver200ms": gaps.iter().filter(|g| **g > 200.0).count(),
+            "gapsOver500ms": gaps.iter().filter(|g| **g > 500.0).count(),
             "seqBreaks": lv.seq_breaks,
         },
     });
@@ -718,12 +728,24 @@ mod tests {
         let spawned: Vec<_> = WITNESS_KINDS.iter().map(|(k, _)| spawn_witness(*k, t0, Duration::from_millis(3), Duration::from_millis(1), armed.clone(), stop.clone())).collect();
         std::thread::sleep(Duration::from_millis(300));
         stop.store(true, Ordering::SeqCst);
-        for (w, h) in spawned {
+        for ((w, h), (kind, name)) in spawned.into_iter().zip(WITNESS_KINDS) {
             h.join().unwrap();
             let q = quantiles(&w.late.counts(), w.late.max_us.load(Ordering::Relaxed));
             assert!(q.count > 20, "0.3초에 3ms마다: {q:?}");
             #[cfg(windows)]
-            assert!(!w.prio.json().as_object().unwrap().is_empty(), "우선순위를 적는다");
+            {
+                let prio = w.prio.json();
+                let seen: Vec<&str> = prio.as_object().unwrap().keys().map(String::as_str).collect();
+                assert!(!seen.is_empty(), "우선순위를 적는다");
+                // 종류가 서로 바뀌지 않았는지: 보통은 0, TIME_CRITICAL은 15뿐이다(MMCSS는 등록에 실패할 수 있어 값을 못 박지 않는다).
+                match kind {
+                    WitnessKind::Normal => assert_eq!(seen, ["0"], "{name}"),
+                    WitnessKind::TimeCritical => assert_eq!(seen, ["15"], "{name}"),
+                    WitnessKind::Mmcss | WitnessKind::MmcssSpin => {}
+                }
+            }
+            #[cfg(not(windows))]
+            let _ = (kind, name);
         }
         assert!(parse_opts(args("--witness")).unwrap().witness);
     }
@@ -786,6 +808,8 @@ mod tests {
         log.add(&l(4), t + Duration::from_millis(450), true);
         assert_eq!((log.bundles, log.seq_breaks), (3, 1));
         assert_eq!(log.gaps_ms.iter().map(|g| g.round() as u32).collect::<Vec<_>>(), [100, 250, 100]);
+        let (longest, at) = log.longest.expect("가장 긴 간격");
+        assert_eq!((longest.round() as u32, at), (250, t + Duration::from_millis(350)));
     }
 
     #[test]

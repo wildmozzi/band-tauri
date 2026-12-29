@@ -27,6 +27,8 @@
 //   node scripts/ui-audio-proof.mjs --conditions none,old,move --old-dist <A+ 이전 e2e 빌드 폴더> --rounds 2
 //   node scripts/ui-audio-proof.mjs --engines 2 --affinity-mask 0x3 --device-driver none --conditions none,room,tauri,none+awake,room+awake --app-exe <band.exe>
 //       # 제품 모양(엔진 2개 + 창 하나)을 코어 2개에 묶어서. <조건>+awake = 같은 조건에 코어 깨워 두기(잠든 코어 탓인지 가른다)
+//   node scripts/ui-audio-proof.mjs --engines 2 --affinity-mask 0x3 --device-driver none --conditions none,none+load,room+load,tauri+load,heavy+load --app-exe <band.exe>
+//       # 다른 프로그램이 코어를 채우고 있을 때. <조건>+load = 같은 조건에 묶인 코어마다 보통 우선순위로 헛도는 프로세스 하나
 //   node scripts/ui-audio-proof.mjs --dry-run            # 계획과 예상 시간만
 //   node scripts/ui-audio-proof.mjs ... --out <같은 폴더> --resume   # 끝난 실행은 건너뛰고 빠진 실행만(멈췄거나 화면을 못 띄운 실행)
 // 인자: --probe-dir <ui_load_probe.exe·xrun_probe.exe가 있는 폴더(기본: cargo metadata의 target/release/examples)> --dist client/e2e/.dist
@@ -57,6 +59,9 @@ export function conditionSpec(name, { heavyRooms = 6 } = {}) {
   // `<조건>+awake`: 같은 조건에 "코어 깨워 두기"를 더한다(묶인 코어마다 가장 낮은 우선순위로 헛도는 프로세스 하나 —
   // 엔진·화면의 CPU를 뺏지 않고 코어가 잠들지만 않게 한다). 화면 없음이 화면 있음보다 늦는 까닭이 잠든 코어인지 가른다
   if (name.endsWith('+awake')) return { ...conditionSpec(name.slice(0, -'+awake'.length), { heavyRooms }), name, keepAwake: true }
+  // `<조건>+load`: 같은 조건에 **보통 우선순위**로 헛도는 프로세스를 묶인 코어마다 하나(그 코어에만 묶는다) — 다른 프로그램이
+  // 코어를 다 쓰고 있는 PC. 화면·엔진의 보통 우선순위 스레드와 CPU를 다툰다(+awake와 달리 CPU를 뺏는다)
+  if (name.endsWith('+load')) return { ...conditionSpec(name.slice(0, -'+load'.length), { heavyRooms }), name, bgLoad: true }
   switch (name) {
     case 'none':
       return { name, pages: null }
@@ -88,7 +93,7 @@ export function conditionSpec(name, { heavyRooms = 6 } = {}) {
     case 'taurilow':
       return { name, pages: [live[0]], browser: 'tauri', dist: 'new', throttle: 1, lowPriority: true }
     default:
-      throw new Error(`모르는 조건: ${name} (가능: none,ui,heavy,ui4x,move,old,edge,tauri,room,roomold,roomrm,roommin,roomlow,taurilow — 뒤에 +awake를 붙일 수 있다)`)
+      throw new Error(`모르는 조건: ${name} (가능: none,ui,heavy,ui4x,move,old,edge,tauri,room,roomold,roomrm,roommin,roomlow,taurilow — 뒤에 +awake·+load를 붙일 수 있다)`)
   }
 }
 
@@ -313,6 +318,7 @@ export function renderMarkdown({ opts, runs, summary, env }) {
     '',
     `- PC: ${env.cpu} · 논리 ${env.logicalCpus}개 · ${env.os} · 전원: ${env.powerPlan}`,
     `- 엔진: 가짜 장치 ${opts.engines}개 풀메시 · ${opts.preset} · 실행마다 ${opts.seconds}초(예열 8초 제외)${opts.deviceDriver === 'none' ? '' : ` + 실제 장치 ${opts.deviceDriver} ${opts.seconds}초(예열 5초 제외)`}`,
+    ...(env.skipped ? [`- **건너뛴 실행 ${env.skipped}번**(화면을 띄우지 못함 — skipped.jsonl)`] : []),
     ...(env.affinityCpus ? [`- **코어 제한**: 스크립트·브라우저·앱·프로브를 논리 프로세서 ${env.affinityCpus.join(',')}(${env.affinityCpus.length}개)에만 묶음`] : []),
     `- 라운드 ${opts.rounds} · 조건 ${conds.join(', ')} · 라운드마다 순서를 한 칸씩 돌림`,
     ...Object.entries(env.browsers ?? {}).map(([name, b]) => `- 화면 ${name}: ${b.version} · ${b.mode} · GPU 합성 ${b.gpuCompositing} · 래스터 ${b.rasterization} · ${b.glRenderer}`),
@@ -561,17 +567,36 @@ function processPriority(pids, set) {
  * 코어마다의 누적 OS 카운터(원값): DPC·인터럽트·커널·바쁜 시간과 코어 파킹 상태. 재기 전·후에 한 번씩 읽어 그 사이의 평균을 낸다
  * (재는 동안에는 아무것도 돌리지 않는다). 이름이 OS 언어와 무관한 WMI 원값 클래스를 쓴다.
  */
-/** 코어 깨워 두기: 가장 낮은 우선순위(Idle)로 헛도는 프로세스 n개. 이 스크립트의 코어 제한을 물려받는다. */
-function startSpinners(n) {
-  const kids = Array.from({ length: n }, () => spawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore', windowsHide: true }))
-  for (const k of kids) {
+/** 헛도는 프로세스의 코드: 부모가 사라지거나 정한 시간이 지나면 스스로 끝난다(스크립트가 강제로 죽어도 남아 돌지 않게). */
+export const SPINNER_CODE = `const end = Date.now() + Number(process.argv[1]) * 1000
+for (;;) {
+  for (let i = 0; i < 2e7; i++);
+  if (Date.now() > end) process.exit(0)
+  try { process.kill(process.ppid, 0) } catch { process.exit(0) }
+}`
+
+/**
+ * 헛도는 프로세스를 코어마다 하나씩 띄워 **그 코어에만** 묶는다.
+ * low = true: 가장 낮은 우선순위(Idle) — 코어 깨워 두기(+awake). false: 보통 우선순위 — 다른 프로그램의 부하(+load).
+ */
+function startSpinners(cpus, { low, seconds }) {
+  const kids = cpus.map(() => spawn(process.execPath, ['-e', SPINNER_CODE, String(seconds)], { stdio: 'ignore', windowsHide: true }))
+  const fail = (why) => {
+    kids.forEach((x) => x.kill())
+    throw new Error(`헛도는 프로세스: ${why}`)
+  }
+  if (low) {
     try {
-      os.setPriority(k.pid, os.constants.priority.PRIORITY_LOW)
+      kids.forEach((k) => os.setPriority(k.pid, os.constants.priority.PRIORITY_LOW))
     } catch {
       // 우선순위를 못 낮추면 엔진의 CPU를 뺏는다 — 돌리지 않는다
-      kids.forEach((x) => x.kill())
-      throw new Error('코어 깨워 두기: 헛도는 프로세스의 우선순위를 낮추지 못했다')
+      fail('우선순위를 낮추지 못했다')
     }
+  }
+  if (process.platform === 'win32') {
+    const cmd = kids.map((k, i) => `(Get-Process -Id ${k.pid}).ProcessorAffinity = [IntPtr]${2 ** cpus[i]}`).join('; ')
+    const r = spawnSync('powershell', ['-NoProfile', '-Command', cmd], { encoding: 'utf8', windowsHide: true })
+    if (r.status !== 0) fail(`코어에 묶지 못했다 — ${r.stderr}`)
   }
   return { pids: kids.map((k) => k.pid), stop: () => kids.forEach((k) => k.kill()) }
 }
@@ -728,6 +753,7 @@ async function main(o) {
           // 화면을 띄우지 못한 실행은 재지 않고 넘어간다(다른 조건을 화면 없이 잰 값으로 채우지 않는다) — --resume으로 다시 돌린다
           console.log(`${tag}: 화면을 띄우지 못해 건너뜀 — ${String(e.message ?? e).split('\n')[0]}`)
           appendFileSync(join(out, 'skipped.jsonl'), `${JSON.stringify({ tag, error: String(e.message ?? e) })}\n`)
+          env.skipped = (env.skipped ?? 0) + 1
           continue
         }
         if (active) env.browsers[spec.browser] = active.gpu
@@ -736,8 +762,8 @@ async function main(o) {
         await sleep(3000)
         const pre1 = cpuTimes()
         run.cpuBeforePct = (1 - (pre1.idle - pre0.idle) / (pre1.total - pre0.total)) * 100
-        spinners = spec.keepAwake ? startSpinners(o.affinityMask ? maskCpus(o.affinityMask).length : os.cpus().length) : null
-        if (spinners) run.keepAwake = spinners.pids.length
+        spinners = spec.keepAwake || spec.bgLoad ? startSpinners(o.affinityMask ? maskCpus(o.affinityMask) : os.cpus().map((_, i) => i), { low: !spec.bgLoad, seconds: runSeconds(o) + 60 }) : null
+        if (spinners) run[spec.bgLoad ? 'bgLoad' : 'keepAwake'] = spinners.pids.length
         const os0 = osCounters()
         const sys0 = cpuTimes()
         const l0 = await active?.sample()
