@@ -29,6 +29,7 @@
 //   node scripts/ui-audio-proof.mjs ... --out <같은 폴더> --resume   # 끝난 실행은 건너뛰고 빠진 실행만(멈췄거나 화면을 못 띄운 실행)
 // 인자: --probe-dir <ui_load_probe.exe·xrun_probe.exe가 있는 폴더(기본: cargo metadata의 target/release/examples)> --dist client/e2e/.dist
 //       --engines 6 --preset balanced|ultraLow --device-driver wasapi-shared|wasapi-exclusive|asio|none --cooldown-s 5 --heavy-rooms 6
+//       --affinity-mask 0xF(이 스크립트와 그 자식 — 브라우저·앱·프로브 — 을 그 논리 프로세서들에만 묶는다: 코어가 모자란 PC 흉내. Windows)
 //       --window headed|headless --screen x,y,너비,높이(창을 늘어놓을 영역 — 기본: 가장 넓은 모니터의 작업 영역) --app-exe <band.exe>(tauri 조건)
 import { spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -77,7 +78,7 @@ export function roundOrder(names, r) {
 }
 
 export function parseArgs(argv) {
-  const o = { rounds: 3, seconds: 120, conditions: ['none', 'ui', 'heavy'], engines: 6, preset: 'balanced', deviceDriver: 'wasapi-shared', cooldownS: 5, heavyRooms: 6, dist: join(ROOT, 'client/e2e/.dist'), oldDist: null, probeDir: null, out: null, dryRun: false, window: 'headed', screen: null, appExe: null, resume: false }
+  const o = { rounds: 3, seconds: 120, conditions: ['none', 'ui', 'heavy'], engines: 6, preset: 'balanced', deviceDriver: 'wasapi-shared', cooldownS: 5, heavyRooms: 6, dist: join(ROOT, 'client/e2e/.dist'), oldDist: null, probeDir: null, out: null, dryRun: false, window: 'headed', screen: null, appExe: null, resume: false, affinityMask: null }
   const num = (k, v) => {
     const n = Number(v)
     if (!Number.isFinite(n) || n <= 0) throw new Error(`${k}: 0보다 큰 숫자여야 한다 — ${v}`)
@@ -104,6 +105,10 @@ export function parseArgs(argv) {
     else if (k === '--probe-dir') o.probeDir = resolve(v)
     else if (k === '--out') o.out = resolve(v)
     else if (k === '--window') o.window = v
+    else if (k === '--affinity-mask') {
+      o.affinityMask = Number(v)
+      if (!Number.isInteger(o.affinityMask) || o.affinityMask <= 0) throw new Error(`--affinity-mask: 0보다 큰 정수(0xF = 논리 프로세서 0~3) — ${v}`)
+    }
     else if (k === '--app-exe') o.appExe = resolve(v)
     else if (k === '--screen') {
       const [left, top, width, height] = v.split(',').map(Number)
@@ -121,6 +126,18 @@ export function parseArgs(argv) {
   if (!['wasapi-shared', 'wasapi-exclusive', 'asio', 'none'].includes(o.deviceDriver)) throw new Error(`--device-driver: wasapi-shared | wasapi-exclusive | asio | none — ${o.deviceDriver}`)
   if (!['balanced', 'ultraLow'].includes(o.preset)) throw new Error(`--preset: balanced | ultraLow — ${o.preset}`)
   return o
+}
+
+/** 마스크에 든 논리 프로세서 번호. */
+export function maskCpus(mask) {
+  const out = []
+  for (let i = 0; i < 53; i++) if (Math.floor(mask / 2 ** i) % 2 === 1) out.push(i)
+  return out
+}
+
+/** --resume으로 이어 붙여도 되는가: 옛 실행과 지금 인자의 재는 조건이 같아야 한다(다르면 한 표에 섞이면 안 된다). 다른 항목 이름을 돌려준다. */
+export function resumeMismatch(saved, now) {
+  return ['seconds', 'engines', 'preset', 'deviceDriver', 'window', 'affinityMask', 'heavyRooms'].filter((k) => (saved?.[k] ?? null) !== (now[k] ?? null))
 }
 
 /** 실행 하나의 예상 시간(초): 프로브 예열 8초·5초 + 브라우저 준비 약 10초 + 쉬는 시간. */
@@ -273,6 +290,7 @@ export function renderMarkdown({ opts, runs, summary, env }) {
     '',
     `- PC: ${env.cpu} · 논리 ${env.logicalCpus}개 · ${env.os} · 전원: ${env.powerPlan}`,
     `- 엔진: 가짜 장치 ${opts.engines}개 풀메시 · ${opts.preset} · 실행마다 ${opts.seconds}초(예열 8초 제외)${opts.deviceDriver === 'none' ? '' : ` + 실제 장치 ${opts.deviceDriver} ${opts.seconds}초(예열 5초 제외)`}`,
+    ...(env.affinityCpus ? [`- **코어 제한**: 스크립트·브라우저·앱·프로브를 논리 프로세서 ${env.affinityCpus.join(',')}(${env.affinityCpus.length}개)에만 묶음`] : []),
     `- 라운드 ${opts.rounds} · 조건 ${conds.join(', ')} · 라운드마다 순서를 한 칸씩 돌림`,
     ...Object.entries(env.browsers ?? {}).map(([name, b]) => `- 화면 ${name}: ${b.version} · ${b.mode} · GPU 합성 ${b.gpuCompositing} · 래스터 ${b.rasterization} · ${b.glRenderer}`),
     '',
@@ -335,13 +353,18 @@ function cpuTimes() {
 
 /** trace의 DrawFrame → 초당 그린 프레임. 창(레이어 트리)마다·프로세스마다 따로 찍히므로 가장 많이 그린 하나의 것을 센다. */
 export function drawnPerSecond(events, seconds) {
+  return Math.max(0, ...drawnPerLayer(events, seconds))
+}
+
+/** 창(프로세스·레이어 트리)마다의 초당 그린 프레임, 큰 것부터 — 여러 장을 띄웠을 때 몇 장이 실제로 그려졌는지 본다. */
+export function drawnPerLayer(events, seconds) {
   const by = new Map()
   for (const e of events) {
     if (e.name !== 'DrawFrame') continue
     const key = `${e.pid}:${e.args?.layerTreeId ?? ''}`
     by.set(key, (by.get(key) ?? 0) + 1)
   }
-  return Math.max(0, ...by.values()) / seconds
+  return [...by.values()].map((n) => Math.round((n / seconds) * 10) / 10).sort((a, b) => b - a)
 }
 
 /** 가장 넓은 모니터의 작업 영역(Windows — 다른 OS나 실패하면 null: 창을 옮기지 않고 브라우저가 놓는 대로 둔다). */
@@ -466,6 +489,7 @@ async function startLoad(spec, { chromium, bases, opts, out }) {
       return pages.map((_, i) => ({ moving: before[i].style !== after[i].style, visible: after[i].visible, width: after[i].width, height: after[i].height, dpr: after[i].dpr }))
     }
     // 프레임이 실제로 그려지는가: 재고 난 직후 첫 장을 3초 trace해 DrawFrame을 센다(재는 동안에는 켜지 않는다 — trace도 부하다)
+    let state = null
     const fps = async () => {
       debug('trace start')
       await within(30_000, 'trace 시작', browser.startTracing(pages[0].pg, { categories: ['devtools.timeline.frame', 'disabled-by-default-devtools.timeline.frame'] }))
@@ -473,10 +497,11 @@ async function startLoad(spec, { chromium, bases, opts, out }) {
       const trace = JSON.parse((await within(60_000, 'trace 끝', browser.stopTracing())).toString())
       debug('trace done', trace.traceEvents.length)
       if (process.env.UI_AUDIO_DEBUG) writeFileSync(join(out, 'last-trace.json'), JSON.stringify(trace.traceEvents.filter((e) => e.name === 'DrawFrame').slice(0, 400)))
+      state.fpsLayers = drawnPerLayer(trace.traceEvents, 3)
       return drawnPerSecond(trace.traceEvents, 3)
     }
     debug('pages up')
-    const state = { gpu, pid, pages, checkStart: await check(), checkEnd: null, fpsEnd: null }
+    state = { gpu, pid, pages, fpsLayers: null, checkStart: await check(), checkEnd: null, fpsEnd: null }
     debug('ready')
     state.sample = async () => {
       const procs = (await admin.send('SystemInfo.getProcessInfo')).processInfo
@@ -505,6 +530,8 @@ function loadBetween(a, b, load) {
     gpuProcCpuPct: ((b.gpuCpu - a.gpuCpu) / wall) * 100,
     mainMsPerS: (b.task.reduce((sum, t, i) => sum + (t - a.task[i]), 0) / wall) * 1000,
     drawnFps: load.fpsEnd,
+    drawnFpsPerLayer: load.fpsLayers,
+    checkError: load.checkError ?? null,
     pages: load.pages.map((p, i) => ({
       query: p.query,
       moving: load.checkStart[i].moving && end[i].moving,
@@ -564,6 +591,12 @@ async function main(o) {
   const needsUi = Object.values(specs).some((s) => s.pages)
   if (needsUi && !existsSync(join(o.dist, 'index.html'))) throw new Error(`e2e 빌드가 없다: ${o.dist} — cd client && npm run e2e:build`)
 
+  if (o.affinityMask) {
+    // 이 프로세스를 묶으면 뒤에 띄우는 자식(브라우저·앱·프로브와 그 자식)이 물려받는다
+    const r = spawnSync('powershell', ['-NoProfile', '-Command', `(Get-Process -Id ${process.pid}).ProcessorAffinity = [IntPtr]${o.affinityMask}`], { encoding: 'utf8', windowsHide: true })
+    if (r.status !== 0) throw new Error(`--affinity-mask를 걸지 못했다: ${r.stderr}`)
+    console.log(`논리 프로세서 ${maskCpus(o.affinityMask).join(',')}에만 묶음(${maskCpus(o.affinityMask).length}개)`)
+  }
   const out = o.out ?? resolve(`ui-audio-proof-${new Date().toISOString().replace(/[:.]/g, '-')}`)
   mkdirSync(out, { recursive: true })
   const servers = []
@@ -579,9 +612,14 @@ async function main(o) {
       bases[key] = s.base
     }
   }
-  const env = { startedAt: new Date().toISOString(), cpu: os.cpus()[0]?.model ?? '?', logicalCpus: os.cpus().length, os: `${os.type()} ${os.release()}`, powerPlan: powerPlan(), browsers: {} }
+  const env = { startedAt: new Date().toISOString(), cpu: os.cpus()[0]?.model ?? '?', logicalCpus: os.cpus().length, os: `${os.type()} ${os.release()}`, powerPlan: powerPlan(), affinityCpus: o.affinityMask ? maskCpus(o.affinityMask) : null, browsers: {} }
   // --resume: 같은 결과 폴더의 끝난 실행(runs.jsonl)은 다시 돌리지 않는다
-  const runs = o.resume && existsSync(join(out, 'runs.jsonl')) ? readFileSync(join(out, 'runs.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []
+  if (o.resume && existsSync(join(out, 'results.json'))) {
+    const diff = resumeMismatch(JSON.parse(readFileSync(join(out, 'results.json'), 'utf8')).opts, o)
+    if (diff.length) throw new Error(`--resume: 이 폴더의 옛 실행과 재는 조건이 다르다(${diff.join(', ')}) — 같은 인자로 돌리거나 다른 --out을 쓴다`)
+  }
+  // 프로브가 실패한 실행은 끝난 것으로 치지 않는다(다시 돈다)
+  const runs = o.resume && existsSync(join(out, 'runs.jsonl')) ? readFileSync(join(out, 'runs.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.mesh && !r.meshError) : []
   const done = new Set(runs.map((r) => `r${r.round + 1}-${r.condition}`))
   runs.forEach((r) => r.gpu && (env.browsers[conditionSpec(r.condition).browser] = r.gpu))
   const save = () => {
@@ -631,7 +669,8 @@ async function main(o) {
         const sys1 = cpuTimes()
         run.systemCpuPct = (1 - (sys1.idle - sys0.idle) / (sys1.total - sys0.total)) * 100
         if (active) {
-          await active.finish()
+          // 재고 난 뒤의 확인이 실패해도 잰 값은 남긴다(확인 못 함으로 적는다)
+          await active.finish().catch((e) => (active.checkError = String(e.message ?? e)))
           run.load = loadBetween(l0, l2, active)
           run.loadDuringMesh = loadBetween(l0, l1, active)
           run.gpu = active.gpu

@@ -1,7 +1,7 @@
 // node --test scripts/
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CHROME, METRICS, conditionSpec, drawnPerSecond, flatten, layout, median, parseArgs, powerPlanName, renderMarkdown, roundOrder, runSeconds, summarize } from './ui-audio-proof.mjs'
+import { CHROME, METRICS, conditionSpec, drawnPerLayer, drawnPerSecond, maskCpus, resumeMismatch, flatten, layout, median, parseArgs, powerPlanName, renderMarkdown, roundOrder, runSeconds, summarize } from './ui-audio-proof.mjs'
 
 const mesh = (over = {}) => ({
   xruns: 1,
@@ -84,6 +84,7 @@ test('그린 프레임: 창·프로세스마다 따로 찍힌 DrawFrame 가운�
   const events = [...Array.from({ length: 180 }, () => ev(1, 2)), ...Array.from({ length: 90 }, () => ev(2, 2)), ...Array.from({ length: 500 }, () => ev(1, 2, 'BeginFrame'))]
   assert.equal(drawnPerSecond(events, 3), 60)
   assert.equal(drawnPerSecond([], 3), 0)
+  assert.deepEqual(drawnPerLayer(events, 3), [60, 30], '창마다 따로 — 덜 그려진 창이 보인다')
 })
 
 test('전원 구성표는 GUID로 읽는다(이름은 OS 언어를 탄다)', () => {
@@ -132,4 +133,19 @@ test('조건별 요약과 표: 가운데 값 [최소~최대], 빈 칸은 —', (
   assert.ok(!md.split('## 실행별')[0].includes('[실제 장치] xrun |'), '아무 조건에도 값이 없는 줄은 요약 표에서 뺀다')
   assert.match(md, /\| 2 \| 1 \| ui \|.*\| 1\/2 \| 960×595@1 1200×695@1 \|/, '실행별 줄: 움직이고 보이는 장 수와 그려진 크기')
   assert.match(md, /\| 5 \| 3 \| none \| — \|/)
+})
+
+test('코어 제한 마스크와 --resume 조건 맞춤', () => {
+  assert.deepEqual(maskCpus(0xf), [0, 1, 2, 3])
+  assert.deepEqual(maskCpus(0b101), [0, 2])
+  assert.equal(parseArgs(['--affinity-mask', '0x3']).affinityMask, 3)
+  assert.throws(() => parseArgs(['--affinity-mask', '0']), /affinity-mask/)
+  assert.throws(() => parseArgs(['--affinity-mask', 'x']), /affinity-mask/)
+  const now = parseArgs(['--seconds', '120'])
+  assert.deepEqual(resumeMismatch({ ...now }, now), [])
+  assert.deepEqual(resumeMismatch({ ...now, seconds: 60, deviceDriver: 'none' }, now), ['seconds', 'deviceDriver'], '길이·드라이버가 다른 실행은 한 표에 섞지 않는다')
+  assert.deepEqual(resumeMismatch({ ...now, affinityMask: 15 }, now), ['affinityMask'])
+  // 옛 결과에 없던 항목(코어 제한 이전 버전)은 "없음"으로 본다
+  const { affinityMask: _, ...old } = now
+  assert.deepEqual(resumeMismatch(old, now), [])
 })

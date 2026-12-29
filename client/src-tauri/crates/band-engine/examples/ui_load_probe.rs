@@ -1,7 +1,7 @@
 //! 화면 부하 프로브(HUMAN-CHECKS A22의 자동 대역, GOAL-COVERAGE "화면이 연주를 방해하는가"): 가짜 장치 엔진 N개를 127.0.0.1
 //! 풀메시로 이어 `--seconds`(기본 120초) 동안 연주시키고, **같은 PC에서 다른 프로세스(브라우저·앱 화면)가 일할 때 엔진이 밀리는지**를
 //! 볼 수 있는 값을 JSON 한 덩이로 낸다. 판정은 없다 — 조건(화면 없음 / 화면 그림 / 무거운 화면)을 번갈아 돌려 서로 견주는 것은
-//! `client/e2e/tools/ui-audio-proof.mjs`가 한다(MEASURE.md 10절).
+//! `scripts/ui-audio-proof.mjs`가 한다(MEASURE.md 10절).
 //!
 //! ```text
 //! cd client/src-tauri
@@ -17,13 +17,18 @@
 //! - 은닉률(전체·5초 창 최대), 지터 버퍼 지연 p50·p99, 이탈 초
 //! - 엔진 CPU: 워커 스레드(코어 1개 = 100), 프로세스 전체 ÷ 엔진 수
 //! - 레벨 묶음(엔진 0의 방송 탭 — 앱과 같은 `subscribe_mix_with_levels`): 묶음 사이 간격 p50·p99·최대(기대 100ms), seq 건너뜀
+//! - 스레드 우선순위 상태(`threadPriority`): 엔진별 워커·수신 스레드가 MMCSS에 등록됐는지(`EngineStats.threadPriority`), 가짜 장치
+//!   콜백 스레드의 OS 우선순위 값(`GetThreadPriority` — 보통 0, `HIGHEST` 2, `TIME_CRITICAL` 15, MMCSS에 등록된 스레드는 그 위의 값: 225H에서 17), 측정 끝에 같은 승격 경로를 탄
+//!   확인 스레드가 MMCSS에 등록됐는지. 승격이 실패해 낮은 우선순위로 잰 값인지 가리는 용도다.
 //!
-//! 한계: 가짜 장치다 — 실제 WASAPI·ASIO 드라이버의 콜백(이벤트 구동)이 화면 부하에 밀리는지는 `xrun_probe`(실제 장치)와
-//! [사람] A22가 본다. 엔진 N개가 한 프로세스에 있어 스레드끼리 스스로 다툰다(제품은 엔진 1개) — `--engines 2`가 제품에 가깝다.
+//! 한계: 가짜 장치는 **타이머 잠(`thread::sleep`)으로 깬다** — 보는 것은 스케줄링·타이머 지연뿐이다. 실제 WASAPI·ASIO 콜백은
+//! 드라이버가 올리는 이벤트로 깨고, 화면이 소리를 끊는 흔한 길인 그래픽 드라이버의 DPC/ISR 지연과 (공유 모드의) `audiodg`는 여기서
+//! 보이지 않는다(`xrun_probe`(실제 장치)와 [사람] A22의 몫). 잠자기의 바닥 때문에 늦음 p50이 어느 조건에서나 0.3ms 언저리라 그보다
+//! 작은 효과도 보이지 않는다. 엔진 N개가 한 프로세스에 있어 스레드끼리 스스로 다툰다(제품은 엔진 1개) — `--engines 2`가 제품에 가깝다.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -37,6 +42,7 @@ use band_engine::testing::engine::Engine;
 use band_engine::testing::net::peer::{Candidate, CandidateKind, LocalDescriptor};
 use band_engine::testing::net::NetOptions;
 use band_engine::testing::sys::cpu::{cycle_pct, process_cycles, tsc_now};
+use band_engine::testing::sys::prio::promote_current_thread;
 use serde_json::{json, Value};
 
 const HELP: &str = "ui_load_probe [--engines 6] [--seconds 120] [--warmup-s 8] [--preset balanced|ultraLow] [--label 이름] [--out 파일.json]\n가짜 장치 엔진 풀메시를 돌려 콜백 늦음·xrun·은닉률·버퍼 지연·엔진 CPU·레벨 묶음 간격을 JSON으로 낸다(판정 없음)";
@@ -167,15 +173,41 @@ struct CallbackClock {
     last_ns: AtomicU64,
     late: Hist,
     dev: Hist,
+    /// 이 콜백 스레드의 OS 우선순위(`GetThreadPriority`), 예열 중 첫 콜백에서 한 번 읽는다. `PRIO_UNKNOWN`이면 아직·읽지 못함.
+    os_priority: AtomicI32,
+}
+
+/// `os_priority`의 "모름" 값(실제 값은 −15..15).
+const PRIO_UNKNOWN: i32 = i32::MIN;
+
+/// 지금 스레드의 OS 우선순위(Windows `GetThreadPriority`). 다른 OS는 None.
+fn current_thread_priority() -> Option<i32> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority};
+        // SAFETY: 현재 스레드의 가짜 핸들로 값을 읽기만 한다.
+        let p = unsafe { GetThreadPriority(GetCurrentThread()) };
+        (p != 0x7fff_ffff).then_some(p)
+    }
+    #[cfg(not(windows))]
+    None
 }
 
 impl CallbackClock {
+    fn new(t0: Instant, frame_s: f64, armed: Arc<AtomicBool>) -> Self {
+        Self { t0, frame_s, armed, last_ns: AtomicU64::new(0), late: Hist::new(), dev: Hist::new(), os_priority: AtomicI32::new(PRIO_UNKNOWN) }
+    }
+
     /// 입력 콜백 안에서 부른다: 블록 `[start, start + frames)`의 콜백은 격자 `t0 + (start + frames) × frame_s`에 불려야 한다
     /// (`engine::device::fake` 입력 루프).
     fn tick(&self, start: u64, frames: usize) {
         let now_ns = self.t0.elapsed().as_nanos() as u64;
         let prev = self.last_ns.swap(now_ns.max(1), Ordering::Relaxed);
         if !self.armed.load(Ordering::Relaxed) {
+            // 예열 중 한 번: 이 스레드가 어떤 우선순위로 도는지(측정 구간에서는 시스템 호출을 하지 않는다)
+            if self.os_priority.load(Ordering::Relaxed) == PRIO_UNKNOWN {
+                self.os_priority.store(current_thread_priority().unwrap_or(PRIO_UNKNOWN + 1), Ordering::Relaxed);
+            }
             return;
         }
         let grid_ns = ((start + frames as u64) as f64 * self.frame_s * 1e9) as u64;
@@ -356,14 +388,7 @@ fn main() {
     let t0 = Instant::now();
     let clocks: Vec<Arc<CallbackClock>> = (0..n)
         .map(|i| {
-            Arc::new(CallbackClock {
-                t0,
-                frame_s: 1.0 / RATE as f64 / (1.0 + drift_ppm(i, n) * 1e-6),
-                armed: armed.clone(),
-                last_ns: AtomicU64::new(0),
-                late: Hist::new(),
-                dev: Hist::new(),
-            })
+            Arc::new(CallbackClock::new(t0, 1.0 / RATE as f64 / (1.0 + drift_ppm(i, n) * 1e-6), armed.clone()))
         })
         .collect();
     let mut engines: Vec<Engine> = (0..n)
@@ -436,6 +461,8 @@ fn main() {
     }
     armed.store(false, Ordering::SeqCst);
     let elapsed_s = m0.elapsed().as_secs_f64();
+    // 엔진 스레드가 도는 지금, 같은 승격 경로(가짜 장치·실제 스트림 스레드와 같은 `promote_current_thread`)가 MMCSS에 등록되는가
+    let probe_mmcss = std::thread::spawn(|| promote_current_thread().is_mmcss()).join().ok();
     let (pc1, tsc1) = (process_cycles(), tsc_now());
 
     let links = n * (n - 1);
@@ -500,6 +527,11 @@ fn main() {
             "workerPctMax": max(&t.worker_pct),
             "callbackLoadPctMean": mean(&t.callback_load_pct),
             "processPctPerEngine": cycle_pct(pc1, pc0, tsc1, tsc0).map(|p| p / n as f32),
+        },
+        "threadPriority": {
+            "engines": last.iter().map(|s| serde_json::to_value(s.thread_priority).unwrap_or(Value::Null)).collect::<Vec<_>>(),
+            "callbackThreadOsPriority": clocks.iter().map(|c| Some(c.os_priority.load(Ordering::Relaxed)).filter(|p| *p > PRIO_UNKNOWN + 1)).collect::<Vec<_>>(),
+            "probeThreadMmcss": probe_mmcss,
         },
         "levels": {
             "bundles": lv.bundles,
@@ -593,9 +625,10 @@ mod tests {
         let armed = Arc::new(AtomicBool::new(false));
         // 원점을 50ms 전으로: 지금은 프레임 2400(=50ms) 언저리다
         let t0 = Instant::now() - Duration::from_millis(50);
-        let c = CallbackClock { t0, frame_s: 1.0 / RATE as f64, armed: armed.clone(), last_ns: AtomicU64::new(0), late: Hist::new(), dev: Hist::new() };
+        let c = CallbackClock::new(t0, 1.0 / RATE as f64, armed.clone());
         c.tick(0, 128);
         assert_eq!(quantiles(&c.late.counts(), 0).count, 0, "예열 중에는 세지 않는다");
+        assert_ne!(c.os_priority.load(Ordering::Relaxed), PRIO_UNKNOWN, "예열 중 첫 콜백에서 우선순위를 읽어 둔다");
         armed.store(true, Ordering::SeqCst);
         // 격자가 10ms 지점인 블록(프레임 352..480)을 50ms 넘어 불렀다 → 40ms 넘게 늦음
         c.tick(352, 128);
@@ -631,12 +664,12 @@ mod tests {
         assert_eq!(drift_ppm(0, 2), -10.0);
     }
 
-    /// 짧은 실제 실행: 2엔진을 2초 돌려 값이 채워지는지(가짜 장치·실제 시계).
+    /// 짧은 실제 실행: 엔진 하나(피어 없음)를 0.6초 돌려 콜백 히스토그램이 채워지는지(가짜 장치·실제 시계).
     #[test]
-    fn two_engines_fill_the_callback_histogram() {
+    fn a_running_engine_fills_the_callback_histogram() {
         let armed = Arc::new(AtomicBool::new(true));
         let t0 = Instant::now();
-        let clock = Arc::new(CallbackClock { t0, frame_s: 1.0 / RATE as f64, armed, last_ns: AtomicU64::new(0), late: Hist::new(), dev: Hist::new() });
+        let clock = Arc::new(CallbackClock::new(t0, 1.0 / RATE as f64, armed));
         let mut b = backend(0, 1, clock.clone());
         b.t0 = Some(t0);
         let cfg = parse_opts(args("")).unwrap().config();
