@@ -181,3 +181,100 @@ test.describe('지연 조각을 받지 못할 때 (#272 리뷰 H-1)', () => {
     expect(mock.signaling.messages('join')).toHaveLength(1)
   })
 })
+
+/**
+ * 레벨이 움직이는 모습(UI A+ 3단계, #382 리뷰 H1·H2) — 단위 시험은 가짜 움직임이라 실제 브라우저의 합성 움직임을 보지 못한다.
+ * 미리보기에 'preview-levels' 이벤트로 값을 차례로 넣고 실제로 그려진 값(getComputedStyle)을 읽는다.
+ */
+test.describe('레벨의 움직임 (미리보기)', () => {
+  /** gap ms 간격으로 값을 차례로 넣는다(페이지 안의 타이머로 — 간격이 시험 쪽 왕복에 흔들리지 않게) */
+  const play = (page: Page, levels: number[], gap: number) =>
+    page.evaluate(
+      ({ levels, gap }) =>
+        new Promise<void>((done) => {
+          let i = 0
+          const next = () => {
+            window.dispatchEvent(new CustomEvent('preview-levels', { detail: { level: levels[i++] } }))
+            if (i < levels.length) setTimeout(next, gap)
+            else done()
+          }
+          next()
+        }),
+      { levels, gap },
+    )
+  const bars = (page: Page) => page.locator('[data-part="bar"]')
+  /** 막대마다 켜진 길이(0~1, 창이 가리지 않은 부분) — 꺼져 숨긴 막대는 0 */
+  const lit = (page: Page) =>
+    bars(page).evaluateAll((els) =>
+      els.map((bar) => {
+        if (bar.hasAttribute('data-off')) return 0
+        const win = bar.firstElementChild!.firstElementChild as HTMLElement
+        const m = new DOMMatrixReadOnly(getComputedStyle(win).transform)
+        const size = win.getBoundingClientRect()
+        const moved = bar.getAttribute('data-orientation') === 'vertical' ? Math.abs(m.m42) / win.offsetHeight : Math.abs(m.m41) / win.offsetWidth
+        return size.width === 0 ? 0 : Math.max(0, Math.round((1 - moved) * 100) / 100)
+      }),
+    )
+
+  for (const sequence of [
+    { name: '웹 관람: 0.1초마다 0.9 → 0.5 → 0.2 → 0.05 → 0', query: 'view=web&levels=still', levels: [0.9, 0.5, 0.2, 0.05, 0], gap: 100, size: PC },
+    { name: '웹 관람: 0.1초마다 0.9 → 0.4 → 0', query: 'view=web&levels=still', levels: [0.9, 0.4, 0], gap: 100, size: PC },
+    { name: '앱 합주실: 0.5초마다 1.0 → 0.3 → 0', query: 'view=performer', levels: [1, 0.3, 0], gap: 500, size: { width: 960, height: 600 } },
+  ]) {
+    test(`잦아들다 0으로 끝나면 막대가 모두 꺼진다 — ${sequence.name}`, async ({ page }) => {
+      await page.setViewportSize(sequence.size)
+      await page.goto(`/dev/room?${sequence.query}`)
+      await expect(bars(page).first()).toBeVisible()
+      // 먼저 한 번 움직여 움직임 조각(levelMotion)을 받게 한다 — 받기 전에는 바로 그리므로 이 시험이 뜻이 없다
+      await play(page, [0.6, 0.5], 100)
+      await page.waitForLoadState('networkidle')
+      await page.waitForTimeout(600)
+      await play(page, sequence.levels, sequence.gap)
+      await expect.poll(async () => Math.max(...(await lit(page))), { timeout: 5000 }).toBe(0)
+      await expect(page.locator('[data-part="bar"]:not([data-off])')).toHaveCount(0)
+    })
+  }
+
+  test('VU 바늘은 새 값 쪽으로만 간다 — 한 프레임에 뛰었다가 되돌아오지 않는다', async ({ page }) => {
+    await page.setViewportSize(PC)
+    await openPreview(page, 'view=web&levels=still')
+    const needle = page.locator('[data-part="needle"]')
+    await expect(needle).toBeVisible()
+    for (const [from, to] of [
+      [0.05, 0.95],
+      [0.95, 0.1],
+    ]) {
+      await play(page, [from], 100)
+      await page.waitForTimeout(900) // 앞 움직임이 끝나고 멈춘 뒤
+      const angles = await page.evaluate(
+        (level) =>
+          new Promise<number[]>((done) => {
+            const el = document.querySelector<HTMLElement>('[data-part="needle"]')!
+            const read = () => {
+              const m = new DOMMatrixReadOnly(getComputedStyle(el).transform)
+              return (Math.atan2(m.b, m.a) * 180) / Math.PI
+            }
+            const out = [read()]
+            window.dispatchEvent(new CustomEvent('preview-levels', { detail: { level } }))
+            const started = performance.now()
+            const frame = () => {
+              out.push(read())
+              if (performance.now() - started < 700) requestAnimationFrame(frame)
+              else done(out)
+            }
+            requestAnimationFrame(frame)
+          }),
+        to,
+      )
+      const start = angles[0]
+      const end = angles[angles.length - 1]
+      const span = end - start
+      expect(Math.abs(span), `${from} → ${to}: 바늘이 움직였다`).toBeGreaterThan(20)
+      // 가는 쪽으로만: 프레임마다 앞 프레임보다 뒤로 가지 않는다(반올림 1° 여유)
+      const progress = angles.map((a) => (a - start) / span)
+      for (let i = 1; i < progress.length; i++) expect(progress[i], `${from} → ${to}: ${i}번째 프레임 ${angles[i].toFixed(1)}° (앞 ${angles[i - 1].toFixed(1)}°)`).toBeGreaterThanOrEqual(progress[i - 1] - 0.03)
+      // 뛰지 않는다: 값이 오고 첫 두 프레임에는 아직 절반도 가지 않았다(0.32초에 걸쳐 간다)
+      expect(progress[2], `${from} → ${to}: 첫 프레임들 ${angles.slice(0, 4).map((a) => a.toFixed(1)).join(', ')}`).toBeLessThan(0.5)
+    }
+  })
+})

@@ -355,8 +355,9 @@ export function useRoomLevel(peerId: string | null, paint: (level: number) => vo
       const { derived } = store.getSnapshot()
       const level = (peerId === null ? derived.masterLevel : (derived.audioLevels[peerId] ?? 0)) / 100
       if (level === last) return
+      const rise = last !== null && level > last // 오른 값은 모으지 않고 바로 그린다
       last = level
-      queueLevelPaint(apply, () => paint(level))
+      queueLevelPaint(apply, () => paint(level), rise)
     }
     apply()
     const unsubscribe = store.subscribe(apply)
@@ -385,8 +386,9 @@ export function useRoomPerformerLevel(peerId: string, paint: (level: number) => 
     const apply = () => {
       const level = store.getSnapshot().levels.performerLevels?.[peerId] ?? 0
       if (level === last) return
+      const rise = last !== null && level > last // 오른 값은 모으지 않고 바로 그린다
       last = level
-      queueLevelPaint(apply, () => paint(level))
+      queueLevelPaint(apply, () => paint(level), rise)
     }
     apply()
     const unsubscribe = store.subscribe(apply)

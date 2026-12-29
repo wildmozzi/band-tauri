@@ -795,7 +795,8 @@ jobs:
     # 잡 이름은 필수 체크 이름이라 바꾸지 않는다.
     name: Web E2E (Playwright, chromium)
     needs: [changes, e2e-shard]
-    if: ${{ !cancelled() && (needs.changes.outputs.client == 'true' || needs.changes.outputs.server == 'true') }}
+    # always(): 조각이 실패해도 돌고, 실행을 취소했을 때도 "건너뜀"(통과처럼 보인다)이 아니라 취소·실패로 남는다(리뷰 #382 L2)
+    if: ${{ always() && (needs.changes.outputs.client == 'true' || needs.changes.outputs.server == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -830,6 +831,8 @@ jobs:
       # trace는 실패한 시도만 남으므로(retain-on-failure) flaky 증거가 이 아티팩트에 남는다.
       # 시각 회귀가 실패하면 실제 스크린샷(*-actual.png)도 여기 남는다 — linux 스냅샷 갱신에 쓴다(두 조각 것이 다 들어 있다).
       - name: Upload Playwright report + traces
+        # 보고서 합치기가 실패해도 -actual·trace는 올린다(리뷰 #382 L3)
+        if: ${{ !cancelled() }}
         timeout-minutes: 5
         uses: actions/upload-artifact@v4
         with:
@@ -842,6 +845,7 @@ jobs:
           # 결과 디렉터리 이름이 '.'으로 시작한다(.results/.report) — v4.4부터 숨김 파일은 기본 제외
           include-hidden-files: true
       - name: 조각 결과
+        if: ${{ always() }}
         timeout-minutes: 1
         run: |
           echo "e2e-shard: ${{ needs.e2e-shard.result }}"

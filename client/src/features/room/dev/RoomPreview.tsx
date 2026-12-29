@@ -188,6 +188,26 @@ export function RoomPreview() {
     return () => window.removeEventListener('preview-pa-remote', onRemote)
   }, [runtime])
 
+  // 레벨을 정한 값으로: e2e가 window에 'preview-levels' 이벤트({ level: 0~1 })를 쏜다 — 막대·바늘이 그 값으로 가는 모습을 본다(잦아들다 0, 바늘의 방향)
+  useEffect(() => {
+    const { store } = runtime
+    const onLevels = (e: Event) => {
+      const { level } = (e as CustomEvent<{ level: number }>).detail
+      if (store.getSnapshot().perform.phase === 'running') {
+        store.patch('perform', (cur) =>
+          cur.stats ? { stats: { ...cur.stats, inputLevel: level, outputLevel: level, paLevel: level, peers: cur.stats.peers.map((p) => ({ ...p, level })) } } : {},
+        )
+        return
+      }
+      store.patch('levels', (cur) => ({
+        masterLevel: Math.round(level * 100),
+        performerLevels: cur.performerLevels ? Object.fromEntries(Object.keys(cur.performerLevels).map((id) => [id, level])) : cur.performerLevels,
+      }))
+    }
+    window.addEventListener('preview-levels', onLevels)
+    return () => window.removeEventListener('preview-levels', onLevels)
+  }, [runtime])
+
   // ?levels=move: 100 ms마다 값을 한꺼번에 바꾼다(성능 측정의 기준 — 단계마다 같은 조건으로 견준다)
   // ?levels=live: 실제 앱이 값을 받는 빠르기 — 연주 중인 화면은 엔진 통계 500 ms, 관람 화면은 전체 레벨 66 ms와 연주자별 레벨 100 ms가 따로 온다
   useEffect(() => {

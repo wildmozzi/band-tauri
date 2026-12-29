@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
 import { createRef, StrictMode, useRef, useState } from 'react'
 import { PRESS_SETTLE_MS } from './useRowScroll'
+import { resetReducedMotion } from './glide'
 import { installLevelMotion, resetLevelMotion } from './levelMotion'
 import {
   Avatar,
@@ -467,6 +468,59 @@ describe('Meter', () => {
       clock.mockReturnValue(2000)
       set(0.5) // 25% 아래: 제 빠르기로 0.31초
       expect(lastFall().timing.duration).toBeCloseTo(312.5)
+    })
+
+    /** 값을 gap ms 간격으로 차례로 넣고, 3초 뒤(타이머가 다 돌고 살아 있는 움직임이 끝난 뒤)의 모습을 본다 */
+    const play = (levels: number[], gap: number) => {
+      const view = setup(levels[0])
+      let at = 1000
+      for (const level of levels.slice(1)) {
+        at += gap
+        clock.mockReturnValue(at)
+        vi.advanceTimersByTime(gap)
+        view.set(level)
+      }
+      clock.mockReturnValue(at + 3000)
+      vi.advanceTimersByTime(3000)
+      for (const a of [...started]) if (a.cancel.mock.calls.length === 0) a.onfinish?.()
+      return view
+    }
+
+    it.each([
+      ['앱 합주실: 0.5초마다 1.0 → 0.3 → 0', [1, 0.3, 0], 500],
+      ['웹 관람: 0.1초마다 0.9 → 0.5 → 0.2 → 0.05 → 0', [0.9, 0.5, 0.2, 0.05, 0], 100],
+      ['웹 관람: 0.1초마다 0.9 → 0.4 → 0', [0.9, 0.4, 0], 100],
+      ['한 번에 0.9 → 0', [0.9, 0], 100],
+      ['바닥으로 가던 중에 0이 두 번', [1, 0.9, 0.1, 0.05, 0, 0], 100],
+    ] as const)('잦아들다 0으로 끝나면 막대가 꺼진다 — %s (#382 리뷰 H1)', (_name, levels, gap) => {
+      const { container, bar } = play([...levels], gap)
+      expect(fills(container)).toEqual(['102'])
+      expect(bar.hasAttribute('data-off')).toBe(true)
+    })
+
+    it.each([
+      ['멈추려던 값보다 높은 값으로 갈아탄 뒤 그 값이 다시 온다', [1, 0.95, 0.2, 0.6, 0.2], 100, '80.00'],
+      ['가까운 값 → 더 높은 값 → 다시 그 값', [1, 0.9, 0.8, 0.85, 0.8], 100, '20.00'],
+      ['내려오다 조금 오른 값에서 끝난다', [1, 0.2, 0.1, 0.4], 100, '60.00'],
+    ] as const)('끝난 뒤에는 마지막 값이 보인다 — %s (#382 리뷰 H1)', (_name, levels, gap, shown) => {
+      const { container, bar } = play([...levels], gap)
+      expect(fills(container)).toEqual([shown])
+      expect(bar.hasAttribute('data-off')).toBe(false)
+    })
+
+    it('"움직임 줄이기" 설정이면 내릴 때도 움직임을 걸지 않고 바로 그린다 (#382 리뷰 L5)', () => {
+      vi.stubGlobal('matchMedia', () => ({ matches: true }))
+      resetReducedMotion()
+      try {
+        const { set, container } = setup(1)
+        clock.mockReturnValue(1100)
+        set(0.2)
+        expect(started).toEqual([])
+        expect(fills(container)).toEqual(['80.00'])
+      } finally {
+        vi.unstubAllGlobals()
+        resetReducedMotion()
+      }
     })
   })
 

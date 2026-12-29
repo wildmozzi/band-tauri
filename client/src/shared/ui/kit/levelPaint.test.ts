@@ -130,6 +130,43 @@ describe('levelPaint — 레벨 그리기를 한 번에 모은다', () => {
       expect(document.documentElement.hasAttribute('data-level-motion')).toBe(false)
     })
 
+    it('화면 주기가 긴 기기(30 Hz — 다음 프레임이 33 ms 뒤)에서는 기다린 시간을 느림으로 치지 않는다 (#382 리뷰 M3)', async () => {
+      startLevelPaint()
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+        setTimeout(() => {
+          cb(now)
+          now += 1
+        }, 33)
+        return 1
+      })
+      for (let i = 0; i < 150; i++) {
+        queueLevelPaint({}, () => undefined)
+        await pass(100)
+      }
+      expect(levelFallsOn()).toBe(true)
+    })
+
+    it('오른 값(rise)은 길어야 60 ms만 기다린다 — 60 ms가 지났으면 바로, 기다리던 값도 같이 그린다 (#382 리뷰 M1)', async () => {
+      startLevelPaint()
+      const drawn: string[] = []
+      const a = {}
+      const b = {}
+      queueLevelPaint(a, () => drawn.push('a1'))
+      await pass(10)
+      queueLevelPaint(b, () => drawn.push('b1')) // 내려가는 값: 90 ms까지 기다린다
+      queueLevelPaint(a, () => drawn.push('a2'), true) // 오른 값: 그린 지 10 ms — 50 ms 더 기다린다
+      await pass(40)
+      expect(drawn).toEqual(['a1'])
+      await pass(11)
+      expect(drawn).toEqual(['a1', 'b1', 'a2'])
+      await pass(70)
+      queueLevelPaint(b, () => drawn.push('b2')) // 그린 지 70 ms: 내려가는 값은 기다린다
+      queueLevelPaint(a, () => drawn.push('a3'), true) // 오른 값은 지금
+      expect(drawn).toEqual(['a1', 'b1', 'a2', 'b2', 'a3'])
+      await pass(200)
+      expect(drawn).toHaveLength(5)
+    })
+
     it('드물게 그리면(초당 2번) 프레임이 비싸도 부담이 아니다', async () => {
       startLevelPaint()
       vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {

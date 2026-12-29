@@ -63,9 +63,16 @@ function fall(bar: HTMLElement, win: HTMLElement, inner: HTMLElement, shift: num
 
   const reach = (shift - seen) / FALL_RATE // 그 값에 닿기까지(ms)
   if (going) {
-    if (going.to === shift) return true
+    if (going.to === shift) {
+      // 가던 움직임이 바로 이 값에서 끝난다: 그대로 두되 "마지막 값"은 이 값으로 적고, 다른 값에서 멈추려던 타이머는 푼다 —
+      // 풀지 않으면 앞 값에서 멈춰 선다(0으로 잦아들 때 막대가 켜진 채 남는다, 리뷰 #382 H1)
+      if (going.land !== null) clearTimeout(going.land)
+      going.land = null
+      last.shift = shift
+      return true
+    }
     if (going.to > shift && reach > interval * RIDE_UNTIL) {
-      // 바닥까지 내려가는 중이고 다음 값이 올 때까지 닿지 않는다: 그대로 둔다(값이 끊기면 타이머가 그 값에서 멈춘다)
+      // 더 낮은 곳으로 가는 중이고 다음 값이 올 때까지 닿지 않는다: 그대로 둔다(값이 끊기면 타이머가 그 값에서 멈춘다)
       if (going.land !== null) clearTimeout(going.land)
       last.shift = shift
       going.land = setTimeout(() => land(bar, last), reach)
@@ -98,12 +105,11 @@ function fall(bar: HTMLElement, win: HTMLElement, inner: HTMLElement, shift: num
   }
   const next: MeterShown = { shift, vertical, off: false, inline: shift, fall: falling }
   if (to !== shift) falling.land = setTimeout(() => land(bar, next), reach)
-  // 0으로 내려갈 때는 다 내려온 뒤에 창을 숨긴다(밀려난 창 끝으로 빛의 꼬리가 비치지 않게)
-  else if (shift === METER_OFF) {
+  // 바닥까지 가는 움직임이 끝났고 마지막 값이 0이면 거기서 멈추고 창을 숨긴다(밀려난 창 끝으로 빛의 꼬리가 비치지 않게).
+  // 처음부터 0으로 가던 것도, 가는 도중에 0이 온 것도 여기로 온다
+  if (to === METER_OFF) {
     anims[0].onfinish = () => {
-      if (meterShown.get(bar) !== next) return
-      next.off = true
-      bar.toggleAttribute('data-off', true)
+      if (next.shift === METER_OFF) land(bar, next)
     }
   }
   meterShown.set(bar, next)
@@ -118,7 +124,9 @@ function land(bar: HTMLElement, s: MeterShown) {
     write(win, win.firstElementChild as HTMLElement, s.vertical, s.shift)
   }
   s.fall.stop()
-  meterShown.set(bar, { ...s, inline: s.shift, fall: null })
+  const off = s.shift === METER_OFF
+  if (off) bar.toggleAttribute('data-off', true)
+  meterShown.set(bar, { ...s, inline: s.shift, fall: null, off })
 }
 
 let budget = MOTION_BUDGET_START
@@ -129,8 +137,16 @@ let lastFlush = -Infinity
 let gapEma = 500
 
 const SAMPLE_EVERY = 4
-/** 그린 뒤 다음 프레임까지 기다리는 시간은 느린 것이 아니다(화면 주기 60 Hz) — 이보다 더 늦은 만큼만 센다 */
-const VSYNC_MS = 17
+/**
+ * 그린 뒤 다음 프레임까지 기다리는 시간은 느린 것이 아니다 — 화면 주기보다 더 늦은 만큼만 센다.
+ * 화면 주기는 기기마다 다르다(60 Hz 17 ms, 저전력·30 Hz 화면 33 ms — 17로 못 박으면 그런 기기는 빨라도 계단에 머문다, 리뷰 #382 M3):
+ * 가끔(PERIOD_EVERY번 잴 때 한 번) 프레임 둘의 간격을 재서 최근 셋 중 가장 짧은 것을 쓴다(바쁠 때 잰 값은 길게 나오므로 짧은 쪽을 믿는다)
+ */
+const PERIOD_EVERY = 16
+const PERIOD_DEFAULT_MS = 17
+let periods: number[] = []
+let samples = 0
+const vsyncMs = () => (periods.length ? Math.min(50, Math.max(4, Math.min(...periods))) + 1 : PERIOD_DEFAULT_MS)
 
 /** 레벨을 한 번 그린 뒤 불린다: 그리는 간격을 적고, 가끔 이 프레임에 메인 스레드가 쓴 시간을 잰다 */
 function flushed() {
@@ -142,6 +158,11 @@ function flushed() {
   sampling = true
   requestAnimationFrame(() => {
     const frame = performance.now()
+    if (samples++ % PERIOD_EVERY === 0) {
+      requestAnimationFrame(() => {
+        periods = [...periods.slice(-2), performance.now() - frame]
+      })
+    }
     // 프레임의 스타일·그리기·넘기기는 rAF 콜백과 같은 작업에서 이어 돈다 — 그 뒤의 작업에서 시각을 본다
     setTimeout(() => {
       sampling = false
@@ -149,7 +170,7 @@ function flushed() {
       const was = budget.smooth
       // (다음 프레임이 화면 주기보다 늦게 시작한 만큼) + (프레임 시작부터 그리기가 끝날 때까지) = 프레임 하나의 값.
       // 거기에 초당 그리는 횟수를 곱하면 레벨을 그리는 데 초당 쓰는 시간이다 — 드물게 그리면(앱 합주실 초당 2번) 프레임이 비싸도 부담이 아니다
-      const frameMs = Math.max(0, frame - wrote - VSYNC_MS) + (now - frame)
+      const frameMs = Math.max(0, frame - wrote - vsyncMs()) + (now - frame)
       budget = nextMotionBudget(budget, (frameMs * 1000) / gapEma, now)
       if (budget.smooth !== was) document.documentElement.toggleAttribute('data-level-motion', !budget.smooth)
     }, 0)
@@ -178,4 +199,6 @@ export function resetLevelMotion(): void {
   flushes = 0
   lastFlush = -Infinity
   gapEma = 500
+  periods = []
+  samples = 0
 }

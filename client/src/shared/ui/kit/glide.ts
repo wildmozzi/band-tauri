@@ -12,8 +12,9 @@
  */
 export function glide(el: HTMLElement, from: Keyframe, ms: number): Animation | null {
   if (typeof el.animate !== 'function' || reducedMotion()) return null
-  // 가는 값은 요소의 제 값이다(끝 키프레임을 비우면 그 값으로 간다)
-  return el.animate([from], { duration: ms, easing: 'linear' })
+  // 가는 값은 요소의 제 값이다(끝 키프레임을 비우면 그 값으로 간다). offset 0을 꼭 적는다 — 키프레임이 하나뿐이면 규격상 그 자리가
+  // 끝(offset 1)이라, 적지 않으면 "제 값에서 from으로" 거꾸로 돌고 끝나면 제 값으로 뛴다(리뷰 #382 H2)
+  return el.animate([{ ...from, offset: 0 }], { duration: ms, easing: 'linear' })
 }
 
 /** 움직이는 값 하나의 기록: 가는 값(to), 출발한 값(from)과 시각(at), 걸어 둔 움직임 */
@@ -34,4 +35,9 @@ let motionQuery: MediaQueryList | null | undefined
 export function reducedMotion(): boolean {
   if (motionQuery === undefined) motionQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
   return motionQuery?.matches ?? false
+}
+
+/** 시험용: 설정을 다시 읽게 한다(matchMedia를 바꿔 끼운 뒤) */
+export function resetReducedMotion(): void {
+  motionQuery = undefined
 }
