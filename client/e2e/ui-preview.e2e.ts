@@ -247,17 +247,20 @@ test('고대비(forced-colors): 체크·탭·토글·막대·상태 점이 구�
 
 test('사용자 강조색: data-accent=custom과 --ui-accent만 주면 선택 배경·글자가 따라온다', async ({ page }) => {
   await open(page)
-  // 눌린 토글의 글자가 선택 글자색이다(UI A+ 2단계 — 고른 탭은 올라온 단추 면에 본문 글자색). 선택 배경(--ui-sel-bg)은 변수 값으로 본다
+  // UI A+ 2단계: 고른 탭은 올라온 단추 면이라 선택 배경을 칠하지 않는다 — 선택 배경(--ui-sel-bg)을 실제로 칠하는 accent 단추의
+  // **그려진** 배경색과 글자색, 그리고 눌린 토글의 글자색(--ui-sel-ink)을 본다
+  const selected = preview(page).getByRole('button', { name: 'accent md', exact: true })
   const pressed = preview(page).locator('button[aria-pressed="true"]:enabled').first()
-  const selBg = () => preview(page).evaluate((el) => getComputedStyle(el).getPropertyValue('--ui-sel-bg').trim())
-  await expect(pressed).toHaveCSS('color', 'rgb(143, 240, 224)') // 기본은 정한 값 그대로
-  expect(await selBg()).toBe('#253a3b')
+  await expect(selected).toHaveCSS('background-color', 'rgb(37, 58, 59)') // 기본은 정한 값 그대로
+  await expect(selected).toHaveCSS('color', 'rgb(143, 240, 224)')
+  await expect(pressed).toHaveCSS('color', 'rgb(143, 240, 224)')
   await preview(page).evaluate((el) => {
     el.setAttribute('data-accent', 'custom')
     el.style.setProperty('--ui-accent', '#00c8ff')
   })
+  await expect(selected).not.toHaveCSS('background-color', 'rgb(37, 58, 59)')
+  await expect(selected).not.toHaveCSS('color', 'rgb(143, 240, 224)')
   await expect(pressed).not.toHaveCSS('color', 'rgb(143, 240, 224)')
-  expect(await selBg()).not.toBe('#253a3b')
 })
 
 test('글꼴: 자체 호스팅 woff2만, 화면에 쓰인 조각만 받는다. 글꼴 선언은 첫 화면 CSS와 따로 받는다', async ({ page }) => {

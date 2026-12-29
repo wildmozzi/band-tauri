@@ -7,7 +7,8 @@
  * 비용(측정: docs/overhaul/ui-aplus-design.md "움직임의 비용"): 움직임을 새로 걸 때마다 합성 스레드가 "시작했다"고 알려 메인 스레드
  * 프레임이 하나 더 생긴다 — CSS transition이든 Web Animations든, 시작 시각을 직접 정하든 같다. 그래서 값이 바뀔 때만 걸고,
  * 움직임이 다음 값이 오기 전에 끝나지 않게 길이를 값이 오는 간격(100 ms)보다 길게 잡는다(끝나는 것도 프레임을 하나 만든다).
- * 레벨 막대가 내려오는 움직임과 같은 프레임에 걸리면 그 프레임을 같이 쓴다 — 바늘이 더하는 프레임은 없다.
+ * 바늘이 실제로 움직이게 하고 재니(리뷰 #378 M3) 웹 PC에서 방송 막대와 바늘이 함께 초당 13~17 ms를 더했다(느린 상태 기준) — 공짜가 아니다.
+ * 보이지 않는 요소(display: none)에 걸면 더 든다 — 숨기는 화면에서는 부르지 않는다.
  */
 export function glide(el: HTMLElement, from: Keyframe, ms: number): Animation | null {
   if (typeof el.animate !== 'function' || reducedMotion()) return null

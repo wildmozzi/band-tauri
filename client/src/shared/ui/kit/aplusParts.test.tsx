@@ -114,6 +114,47 @@ describe('Knob', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
+  it('놓는 것을 못 봐도 끌기가 끝난다: 잡기를 잃음·포커스를 잃음·단추 없이 움직임(리뷰 #378 L1)', () => {
+    const onChange = vi.fn()
+    render(<PanKnob onChange={onChange} />)
+    const down = () => pointer('pointerdown', body(), { button: 0, clientX: 0, clientY: 100, pointerId: 1 })
+    const moveUp = (init: object = {}) => pointer('pointermove', body(), { clientX: 0, clientY: 70, pointerId: 1, ...init })
+
+    down()
+    fireEvent(body(), new Event('lostpointercapture', { bubbles: true }))
+    moveUp()
+    expect(onChange).not.toHaveBeenCalled()
+
+    down()
+    fireEvent.blur(knob())
+    moveUp()
+    expect(onChange).not.toHaveBeenCalled()
+
+    // 마우스: 단추가 눌려 있지 않은 채 움직이면 끝낸다(그 뒤에도 따라가지 않는다)
+    down()
+    const hover = new MouseEvent('pointermove', { bubbles: true, clientX: 0, clientY: 70, buttons: 0 })
+    Object.assign(hover, { pointerType: 'mouse' }) // pointerId는 위의 pointer()처럼 싣지 않는다(MouseEvent)
+    fireEvent(body(), hover)
+    moveUp()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('끌고 있는 포인터만 따른다: 둘째 손가락은 출발점을 바꾸지도, 값을 바꾸지도 않는다', () => {
+    const onChange = vi.fn()
+    render(<PanKnob onChange={onChange} />)
+    const at = (type: 'pointerdown' | 'pointermove', id: number, y: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: 0, clientY: y })
+      Object.assign(event, { pointerId: id })
+      fireEvent(body(), event)
+    }
+    at('pointerdown', 1, 100)
+    at('pointerdown', 2, 40) // 둘째 손가락
+    at('pointermove', 2, 0)
+    expect(onChange).not.toHaveBeenCalled()
+    at('pointermove', 1, 70) // 첫 손가락: 처음 자리(100)에서 위로 30px
+    expect(onChange).toHaveBeenLastCalledWith(0.5)
+  })
+
   it('오른쪽 단추로는 끌지 않는다', () => {
     const onChange = vi.fn()
     render(<PanKnob onChange={onChange} />)

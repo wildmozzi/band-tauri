@@ -1,5 +1,6 @@
-import { useEffect, useRef, type MutableRefObject } from 'react'
+import { useContext, useEffect, useRef, type MutableRefObject } from 'react'
 import { glide, glideSeen, type Glide } from '../../../../shared/ui/kit/glide'
+import { RoomRuntimeContext } from '../../state/roomHooks'
 import type { LevelFollower } from '../LevelMeter'
 import { VU_MARKS, VU_REST_ANGLE, vuAngle } from './vuModel'
 import styles from './VuMeter.module.css'
@@ -33,10 +34,11 @@ const LAST_ANGLE = VU_MARKS[VU_MARKS.length - 1][1]
  */
 export function VuMeter({ sinkRef }: { sinkRef: MutableRefObject<LevelFollower | null> }) {
   const needle = useRef<HTMLSpanElement>(null)
+  const store = useContext(RoomRuntimeContext)?.store
 
   useEffect(() => {
     const shown: Glide = { to: VU_REST_ANGLE, from: VU_REST_ANGLE, at: 0, animation: null }
-    sinkRef.current = {
+    const follower: LevelFollower = {
       set: (level: number) => {
         const angle = vuAngle(level)
         const el = needle.current
@@ -50,10 +52,14 @@ export function VuMeter({ sinkRef }: { sinkRef: MutableRefObject<LevelFollower |
         Object.assign(shown, { to: angle, from: animation ? seen : angle, at: now, animation })
       },
     }
+    sinkRef.current = follower
+    // 레벨 막대는 값이 **바뀔 때만** 그린다 — 이 조각은 막대가 처음 그린 뒤에 붙으므로, 붙는 순간 지금 전체 레벨을 한 번 읽어 그 자리에 선다
+    // (구독이 아니다. 리뷰 #378 M2: 소리가 한동안 같으면 바늘이 쉬는 자리에 서 있었다). 값은 useRoomLevel(null)이 그리는 것과 같다
+    if (store) follower.set(store.getSnapshot().derived.masterLevel / 100)
     return () => {
       sinkRef.current = null
     }
-  }, [sinkRef])
+  }, [sinkRef, store])
 
   return (
     <span className={styles.dial} data-testid="vu-meter">

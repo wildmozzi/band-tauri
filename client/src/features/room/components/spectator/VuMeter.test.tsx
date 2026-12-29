@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { createRef, type MutableRefObject } from 'react'
+import { RoomRuntimeContext, type RoomRuntime } from '../../state/roomHooks'
 import type { LevelFollower } from '../LevelMeter'
 import { VuMeter } from './VuMeter'
 import { VU_MARKS, VU_MAX_ANGLE, VU_REST_ANGLE, vuAngle } from './vuModel'
@@ -58,6 +59,30 @@ describe('VuMeter', () => {
     expect(typeof sink.current?.set).toBe('function')
     unmount()
     expect(sink.current).toBeNull()
+  })
+
+  it('붙는 순간 지금 전체 레벨의 자리에 선다 — 막대가 먼저 그린 값을 놓치지 않는다(리뷰 #378 M2)', () => {
+    // 레벨 막대는 값이 바뀔 때만 그린다: 조각이 붙기 전에 이미 그려진 레벨(−6 dBFS ≈ 50)은 다시 오지 않는다
+    const runtime = { store: { getSnapshot: () => ({ derived: { masterLevel: level(-6) * 100 } }) } } as unknown as RoomRuntime
+    const sink = createRef<LevelFollower | null>() as MutableRefObject<LevelFollower | null>
+    render(
+      <RoomRuntimeContext.Provider value={runtime}>
+        <VuMeter sinkRef={sink} />
+      </RoomRuntimeContext.Provider>,
+    )
+    const needle = screen.getByTestId('vu-meter').querySelector('[data-part="needle"]') as HTMLElement
+    expect(needle.style.transform).toBe('rotate(22deg)')
+  })
+
+  it('전체 레벨이 0이면 붙을 때 쓰지 않는다(쉬는 자리는 CSS)', () => {
+    const runtime = { store: { getSnapshot: () => ({ derived: { masterLevel: 0 } }) } } as unknown as RoomRuntime
+    const sink = createRef<LevelFollower | null>() as MutableRefObject<LevelFollower | null>
+    render(
+      <RoomRuntimeContext.Provider value={runtime}>
+        <VuMeter sinkRef={sink} />
+      </RoomRuntimeContext.Provider>,
+    )
+    expect(screen.getByTestId('vu-meter').querySelector('[data-part="needle"]')!.getAttribute('style')).toBeNull()
   })
 
   it('set()은 바늘의 transform 하나만 바꾼다. 같은 각도면 쓰지 않는다', () => {

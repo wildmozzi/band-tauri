@@ -59,7 +59,10 @@
   background: var(--ui-accent);
 }
 
+/* 켜진 홈(신호색) 위에서는 금속 면이 잘 안 보인다(라이트 2.3:1) — 신호색 위의 글자색으로 칠해 3:1을 넘긴다(tokens.test.ts) */
 .input:checked ~ .track > .thumb {
+  background: var(--ui-accent-ink);
+  box-shadow: 0 1px 2px var(--ui-edge-lo);
   transform: translateX(14px);
 }
 

@@ -307,6 +307,9 @@ const FIXTURE = [
   '<div style="background-image:linear-gradient(#ffffff,#eeeeee);color:#595959">그라디언트 위 통과</div>',
   '<div style="background:#000000"><div style="background-image:linear-gradient(rgba(255,255,255,0.5),transparent);color:#808080">반투명 그라디언트 위 미달</div></div>',
   '<div style="background-image:url(data:image/gif;base64,R0lGODlhAQABAAAAACw=);color:#888888">그림 위</div>',
+  // 읽지 못하는 색 표기가 멈춤에 있으면 그 멈춤만 빼고 재지 않는다(나머지 멈춤 흰색으로는 통과였을 것) — 알 수 없음으로 실패
+  '<div style="background-image:linear-gradient(oklch(0.2 0 0),#ffffff 60%);color:#000000">읽지 못하는 색 위</div>',
+  '<div style="background-image:linear-gradient(to right,#ffffff,50%,#eeeeee 80%);color:#000000">방향·자리 표시가 있는 그라디언트</div>',
   '<div style="background-image:url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)"><div style="background:#ffffff;color:#000000">그림을 덮은 면 위</div></div>',
   '<div style="background:#ffffff;color:#ffffff"><svg width="20" height="20" stroke="currentColor" fill="none" aria-label="안 보이는 아이콘"><path d="M2 2h16"/></svg></div>',
   '<div style="background:#eeeeee"><span data-part="bar" style="display:block;width:40px;height:8px;background:#dddddd"><span data-part="fill" aria-label="옅은 막대" style="display:block;width:20px;height:8px;background:#cccccc"></span></span></div>',
@@ -331,8 +334,9 @@ test('재는 법 자체: 미달·통과·겹친 반투명·흐림·꺼진 것·�
     'icon 아이콘 안 보이는 아이콘 1',
   ])
   expect(report.disabled).toBe(1)
-  expect(report.unknown).toEqual(['text 그림 위']) // 그라디언트가 아닌 그림(url) 위만 알 수 없다. 불투명한 면이 덮으면 잰다
-  expect(report.checked).toEqual({ text: 9, icon: 1, fill: 1 })
+  // 그라디언트가 아닌 그림(url) 위와, 읽지 못하는 색이 섞인 그라디언트 위는 알 수 없다(실패). 불투명한 면이 덮으면 잰다
+  expect(report.unknown).toEqual(['text 그림 위', 'text 읽지 못하는 색 위'])
+  expect(report.checked).toEqual({ text: 10, icon: 1, fill: 1 })
 })
 
 /**

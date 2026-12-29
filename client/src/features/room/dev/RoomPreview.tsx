@@ -195,7 +195,11 @@ export function RoomPreview() {
       return () => clearInterval(timer)
     }
     if (store.getSnapshot().levels.performerLevels === null) return
-    const timer = setInterval(() => store.patch('levels', { performerLevels: previewPerformerLevels('move', ++tick) }), 100)
+    // 관람 화면: 연주자별 레벨과 함께 방송 전체 레벨도 움직인다 — 방송 카드의 레벨 막대와 VU 바늘이 돈다(리뷰 #378 M3: 전에는 바늘이 측정에 들어가지 않았다)
+    const timer = setInterval(() => {
+      tick++
+      store.patch('levels', { performerLevels: previewPerformerLevels('move', tick), masterLevel: Math.round(12 + 86 * Math.abs(Math.sin(tick * 0.63 + 6))) })
+    }, 100)
     return () => clearInterval(timer)
   }, [runtime, levels])
 

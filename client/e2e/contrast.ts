@@ -105,6 +105,19 @@ export function measureContrast(scope: Locator): Promise<ContrastReport> {
           // 그라디언트만이면 색 멈춤을 모두 바탕 후보로 본다. 그림(url)·알 수 없는 것이 하나라도 있으면 바탕을 알 수 없다
           layers = parts.every((p) => /^(repeating-)?(linear|radial|conic)-gradient\(/.test(p)) ? parts.map((p) => (p.match(COLOR) ?? []).map(parse)) : 'picture'
           if (layers !== 'picture' && layers.some((stops) => stops.length === 0)) layers = 'picture'
+          // 읽지 못하는 색 표기(oklch()·lab()·currentcolor·색 이름…)가 멈춤에 있으면 그 멈춤만 조용히 빠지지 않게 "알 수 없음"(→ 실패)으로 둔다:
+          // 그라디언트의 인자는 방향·모양(첫 인자), 색 멈춤(읽은 색이 꼭 하나), 색 없는 자리 표시(50%)뿐이어야 한다
+          if (layers !== 'picture') {
+            const known = parts.every((p) =>
+              splitLayers(p.slice(p.indexOf('(') + 1, -1)).every((arg, i) => {
+                if ((arg.match(COLOR) ?? []).length === 1) return arg.replace(COLOR, '').trim() === '' || /^[\d.\s%pxdeg-]+$/.test(arg.replace(COLOR, '').trim())
+                if (/^[\d.]+(%|px)$/.test(arg)) return true
+                // 방향·모양: "90deg", "to right", "circle at 50% 0px", "120% 90% at 50% 0px", "from 0deg at …" — 수·길이나 정해진 낱말로 시작한다(색 이름은 아니다)
+                return i === 0 && /^(-?[\d.]+(deg|turn|rad|grad|%|px)|(to|from|at|circle|ellipse|closest-side|closest-corner|farthest-side|farthest-corner)\b)[a-z\d\s.%-]*$/.test(arg)
+              }),
+            )
+            if (!known) layers = 'picture'
+          }
           if (parts.length === 0) layers = null
         }
         info = {

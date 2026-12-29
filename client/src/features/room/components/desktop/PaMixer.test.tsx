@@ -192,6 +192,17 @@ describe('채널과 조작', () => {
     expect(slider('도윤 관객 패닝').value).toBe('-1')
   })
 
+  it('패닝 손잡이(노브)는 몸통이 포인터를 받는다 — 몸통을 눌러 잡아도 밖에서 온 값으로 덮지 않는다(리뷰 #378 M1)', () => {
+    renderMixer('pa')
+    // 실제 화면에서 노브의 range는 pointer-events: none이라 눌린 곳은 몸통(span)이다
+    const knobBody = slider('도윤 관객 패닝').parentElement!.querySelector('[data-part="knob"]')!
+    fireEvent.pointerDown(knobBody)
+    setPa({ channels: { me: ch(), doyun: ch(0.2, false, -1), seoyeon: ch(1, true) } })
+    expect(slider('도윤 관객 패닝').value).toBe('0')
+    fireEvent.pointerUp(window)
+    expect(slider('도윤 관객 패닝').value).toBe('-1')
+  })
+
   it('1보다 큰 값이 와 있으면 그 값까지 범위를 넓혀 손잡이와 글자가 맞는다 — 평소 범위는 0~1(줄이기만)(리뷰 L1)', () => {
     setPa({ master: 2, channels: { me: ch(), doyun: ch(2), seoyeon: ch(1, true) } })
     renderMixer('pa')

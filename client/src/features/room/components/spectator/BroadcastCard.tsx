@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { Icon, KeyLed, Panel, Slider, StatusDot, UiButton } from '../../../../shared/ui/kit/core'
 import { useRoomMixer, useRoomRecording, useRoomTelemetry } from '../../state/roomHooks'
 import { formatDuration } from '../../roomDetailModel'
@@ -17,6 +17,9 @@ export function BroadcastCard({ hasAnyPerformer, onOpenRecordings }: { hasAnyPer
   const { peerNetworkStats } = useRoomTelemetry('peerNetworkStats')
   const { isRecording, recordings, recordingDuration, startRecording, stopRecording } = useRoomRecording()
   const vu = useRef<LevelFollower | null>(null)
+  // 낮은 휴대폰에서는 표시창을 숨긴다(BroadcastCard.module.css의 .vu와 같은 조건) — 거기서는 바늘 조각을 받지도, 값마다 움직임을 걸지도 않는다(리뷰 #378 L2).
+  // 들어올 때 한 번만 본다(첫 화면 JS 예산 — 구독하는 훅을 둘 자리가 없다): 그 뒤 창이 커지면 표시창 없이 그대로 있다
+  const [vuShown] = useState(() => !window.matchMedia?.('(max-width: 768px) and (max-height: 899px)').matches)
   // 방송 스트림은 하나(방송 담당 연주자)
   const [senderId] = Object.keys(remoteAudioMap)
   const status = broadcastStatus({ rtcStatus, rtcError, hasAnyPerformer, network: senderId ? peerNetworkStats[senderId] : undefined })
@@ -24,9 +27,9 @@ export function BroadcastCard({ hasAnyPerformer, onOpenRecordings }: { hasAnyPer
 
   return (
     <Panel as="section" tone="raised" padding="none" className={styles.card} aria-label="합주 방송">
-      <div className={styles.vu} aria-hidden="true">
+      {vuShown && <div className={styles.vu} aria-hidden="true">
         <VuMeter sinkRef={vu} />
-      </div>
+      </div>}
 
       <div className={styles.body}>
         <div className={styles.head}>

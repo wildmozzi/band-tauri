@@ -32,7 +32,7 @@ const SWEEP_DEG = 135
 export function Knob({ label, value, onChange, min = 0, max = 1, step = 0.01, resetValue = (min + max) / 2, valueText, disabled, className }: KnobProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   /** 끌기를 시작한 자리와 그때의 값 */
-  const drag = useRef<{ x: number; y: number; from: number } | null>(null)
+  const drag = useRef<{ id: number; x: number; y: number; from: number } | null>(null)
   const safe = Number.isNaN(value) ? min : Math.max(min, Math.min(value, max))
   const ratio = max > min ? (safe - min) / (max - min) : 0.5
 
@@ -47,15 +47,21 @@ export function Knob({ label, value, onChange, min = 0, max = 1, step = 0.01, re
   }
 
   const onPointerDown = (e: PointerEvent<HTMLSpanElement>) => {
-    if (disabled || e.button !== 0) return
+    if (disabled || e.button !== 0 || drag.current) return
     e.preventDefault() // 글자 고르기·네이티브 끌기를 막는다(포커스는 아래에서 준다)
     inputRef.current?.focus()
     if (e.currentTarget.setPointerCapture) e.currentTarget.setPointerCapture(e.pointerId)
-    drag.current = { x: e.clientX, y: e.clientY, from: safe }
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, from: safe }
   }
   const onPointerMove = (e: PointerEvent<HTMLSpanElement>) => {
     const start = drag.current
-    if (!start) return
+    // 끌고 있는 그 포인터만 따른다(둘째 손가락·펜은 무시)
+    if (!start || e.pointerId !== start.id) return
+    // 놓는 것을 못 봤으면(잡기를 잃은 뒤 밖에서 놓음) 여기서 끝낸다 — 단추 없이 올리기만 해도 값이 바뀌지 않게
+    if (e.pointerType === 'mouse' && !(e.buttons & 1)) {
+      drag.current = null
+      return
+    }
     const moved = e.clientX - start.x + (start.y - e.clientY)
     emit(start.from + (moved / DRAG_RANGE_PX) * (max - min))
   }
@@ -71,6 +77,9 @@ export function Knob({ label, value, onChange, min = 0, max = 1, step = 0.01, re
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
+      onBlur={endDrag}
+      data-held-control=""
       onDoubleClick={() => {
         if (!disabled) emit(resetValue)
       }}

@@ -123,6 +123,28 @@ describe.each(['dark', 'light'] as const)('--ui 토큰 (%s)', (name) => {
     for (const ink of ['text', 'text-sub', 'sel-ink']) expect(contrast(theme[ink], theme['sel-bg']), `${ink}/sel-bg`).toBeGreaterThanOrEqual(4.5)
   })
 
+  /**
+   * 사용자가 빛 번짐을 한 번 줄여 달라고 했다: 레벨 막대의 값(흐림 4px · 불투명도 .36)이 상한이고, 2단계에서 더한 빛
+   * (주 단추·고리·표시등·표시창 숫자·켜진 칸)도 시안 값이 더 세더라도 그 안에 둔다
+   */
+  it('새로 더한 빛 번짐은 흐림 4px · 불투명도 .36을 넘지 않는다', () => {
+    for (const name of ['glow-primary', 'lit-glow', 'led-amber-glow', 'led-rec-glow', 'lamp-glow', 'text-glow', 'ring-glow', 'ring-glow-sm']) {
+      const value = theme[name]
+      expect(value, name).toBeDefined()
+      if (/transparent$/.test(value)) continue // 라이트: 빛 없음
+      const m = value.match(/^0 0 (\d+)px rgba\(\d+, \d+, \d+, ([\d.]+)\)$/)
+      expect(m, `${name}: ${value}`).not.toBeNull()
+      expect(Number(m![1]), `${name} 흐림`).toBeLessThanOrEqual(4)
+      expect(Number(m![2]), `${name} 불투명도`).toBeLessThanOrEqual(0.36)
+    }
+    // 상태 표시등(StatusDot)의 빛은 제 색(currentColor)을 쓴다 — 다크만
+    if (name === 'dark') expect(theme['lamp-shadow']).toMatch(/, 0 0 4px color-mix\(in srgb, currentColor 36%, transparent\)$/)
+  })
+
+  it('켜진 스위치의 손잡이(신호색 위의 글자색)는 켜진 홈(신호색)과 3:1 이상', () => {
+    expect(contrast(theme['accent-ink'], theme.accent)).toBeGreaterThanOrEqual(3)
+  })
+
   it('단추 면(볼록한 키의 위·아래 색, 눌린 면) 위의 글자는 4.5:1 이상', () => {
     const raised = gradientStops(theme.key)
     expect(raised).toHaveLength(2)
