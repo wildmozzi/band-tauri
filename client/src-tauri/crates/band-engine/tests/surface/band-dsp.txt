@@ -111,7 +111,9 @@ clock.rs	method	unsupported
 clock.rs	struct	ClockEstimate
 clock.rs	struct	ClockSync
 clock.rs	struct	RuleCounts
+codec.rs	const	OPUS_DELAY_MS
 codec.rs	enum	Encoder
+codec.rs	fn	codec_delay_ms
 codec.rs	fn	opus_decoders_created
 codec.rs	method	encode
 codec.rs	method	is_opus

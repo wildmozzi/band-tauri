@@ -7,6 +7,7 @@ import type { PaView } from '../../../../native/paView'
 import { EMPTY_PA, PA_RATE_LIMITED_NOTICE } from '../../../../native/paView'
 import { RoomRuntimeContext, useRoomPa, type RoomActions } from '../../state/roomHooks'
 import { RoomSessionStore, initialRoomState } from '../../state/roomSessionStore'
+import { engineStatsFixture } from '../../../../native/testing/engineStats'
 
 vi.mock('./performerUiLoader', () => ({ MyStrip: () => <div role="group" aria-label="내 채널" /> }))
 vi.mock('../../../settings', () => ({ EchoConsent: () => null, EchoMeasureDialog: () => null }))
@@ -240,6 +241,33 @@ describe('채널과 조작', () => {
     expect(screen.getByRole('meter', { name: '방송 레벨' })).toBeTruthy()
     act(() => store.patch('levels', { performerLevels: null }))
     expect(screen.queryByRole('meter', { name: /관객 레벨$/ })).toBeNull()
+  })
+
+  it('연주 중: 방송 레벨 막대는 엔진의 방송 믹스 레벨(paLevel)을 통계 틱마다 따라간다 — 1을 넘는 값은 1로', () => {
+    const tick = (paLevel: number) => act(() => store.patch('perform', { stats: engineStatsFixture({ running: true, paLevel }) }))
+    renderMixer('pa')
+    const meter = screen.getByRole('meter', { name: '방송 레벨' })
+    tick(0.58)
+    expect(meter.getAttribute('aria-valuenow')).toBe('58')
+    tick(0.2)
+    expect(meter.getAttribute('aria-valuenow')).toBe('20')
+    tick(1.4)
+    expect(meter.getAttribute('aria-valuenow')).toBe('100')
+    // 같은 막대 그대로다(통계가 생겨도 다른 막대로 갈아 끼우지 않는다)
+    expect(screen.getByRole('meter', { name: '방송 레벨' })).toBe(meter)
+  })
+
+  it('관람 → 연주로 넘어가며 막대가 갈아 끼워질 때 첫 값을 바로 그린다(리뷰 #384 L4)', () => {
+    // 관람 중: 받고 있는 방송(보내는 사람 doyun)의 레벨 막대
+    store.update({ perform: initialRoomState().perform })
+    store.patch('viewer', { remoteAudioMap: { doyun: {} as MediaStream } })
+    renderMixer('pa')
+    const before = screen.getByRole('meter', { name: '방송 레벨' })
+    // 연주를 시작하며 첫 엔진 통계가 온다 — 그 뒤 통계가 더 오지 않아도 막대는 그 값이다
+    act(() => store.update({ perform: { ...initialRoomState().perform, phase: 'running', instrument: 'vocal', sessionId: 'me', stats: engineStatsFixture({ running: true, paLevel: 0.58 }) } }))
+    const meter = screen.getByRole('meter', { name: '방송 레벨' })
+    expect(meter).not.toBe(before)
+    expect(meter.getAttribute('aria-valuenow')).toBe('58')
   })
 
   it('연주 중인 권한자의 채널 막대는 관람 레벨이 아니라 내 엔진 값이다', () => {

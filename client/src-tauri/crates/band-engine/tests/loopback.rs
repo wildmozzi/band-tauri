@@ -849,7 +849,7 @@ fn resample_quality_44k_latency_ab() {
                 let rs = sb.resampler.expect("44.1k 장치면 resampler 통계");
                 assert_eq!(rs.quality, q);
                 println!(
-                    "44.1k 버퍼 {buf} · {frame_ms}ms {q:?}: 종단 평균 {mean:.2}ms (범위 {:.2}..{:.2}, n={}), A est {:.2} B est {:.2}, 필터 지연 입 {:.2} 출 {:.2}ms, B bufferMs {:.2}, 은닉 {}, xruns A {} B {}",
+                    "44.1k 버퍼 {buf} · {frame_ms}ms {q:?}: 종단 평균 {mean:.2}ms (범위 {:.2}..{:.2}, n={}), A est {:.2} B est {:.2}, 필터 지연 입 {:.2} 출 {:.2}ms, B bufferMs {:.2} wallBufferMs {:.2}, 은닉 {}, xruns A {} B {}",
                     lat.iter().cloned().fold(f64::MAX, f64::min),
                     lat.iter().cloned().fold(0.0, f64::max),
                     lat.len(),
@@ -858,6 +858,7 @@ fn resample_quality_44k_latency_ab() {
                     rs.in_delay_ms,
                     rs.out_delay_ms,
                     js.buffer_ms,
+                    js.wall_buffer_ms,
                     js.concealed,
                     sa.xruns,
                     sb.xruns
@@ -1574,10 +1575,12 @@ fn remote_frame_and_input_buffer_reported() {
     b.add_peer("alice".into(), &with_candidate(a.descriptor().unwrap(), addr_a)).unwrap();
     assert!(wait_connected(&a, HANG) && wait_connected(&b, HANG), "연결 실패");
     let mut got = [(None, None); 2];
+    let mut codec = [None; 2];
     let ok = wait_until(HANG, || {
         for (i, e) in [&a, &b].into_iter().enumerate() {
             let s = e.stats();
             got[i] = s.peers.first().map_or((None, None), |p| (p.remote_frame_ms, p.remote_input_buffer_ms));
+            codec[i] = s.peers.first().and_then(|p| p.remote_codec_delay_ms);
         }
         got.iter().all(|g| g.0.is_some() && g.1.is_some())
     });
@@ -1588,6 +1591,60 @@ fn remote_frame_and_input_buffer_reported() {
     assert!(close(got[1].1, 256.0 / 48.0), "B가 보는 A 입력 버퍼: {got:?}");
     assert_eq!(got[0].0, Some(2.5), "A가 보는 B 프레임: {got:?}");
     assert!(close(got[0].1, 128.0 / 48.0), "A가 보는 B 입력 버퍼: {got:?}");
+    // 둘 다 Opus로 보낸다(`config`): 받은 Audio의 코덱 지연 = 인코더 lookahead. 프레임과 함께 선다
+    assert_eq!(codec, [Some(band_dsp::codec::OPUS_DELAY_MS); 2], "상대 코덱 지연");
+    // 새 엔진은 입력 단계 전체(장치 버퍼 + 입력 리샘플러)라는 표식을 싣는다
+    assert!(a.stats().peers[0].remote_input_includes_resampler && b.stats().peers[0].remote_input_includes_resampler, "입력 단계 표식");
+}
+
+/// 상대 코덱 지연은 **받은 Audio의 코덱**을 따른다(리뷰 #384 M1): PCM16으로 보내는 상대는 0, Opus로 보내는 상대는 lookahead(2.5).
+/// 한쪽만 PCM16(GOAL 1-1 초저지연 구성의 코덱)으로 두어 값이 늘 2.5로 붙는 버그를 잡는다. 결정적(값은 설정에서 나온다).
+#[test]
+fn remote_codec_delay_follows_sender_codec() {
+    let _g = RT_LOCK.lock();
+    let pcm = EngineConfig { codec: CodecKind::Pcm16, ..config(128, 2.5) };
+    let a = Engine::start(pcm, Arc::new(sine_backend()), Arc::new(MixControls::default()), Some(("alice".into(), test_net()))).unwrap();
+    let b = Engine::start(config(128, 5.0), Arc::new(sine_backend()), Arc::new(MixControls::default()), Some(("bob".into(), test_net()))).unwrap();
+    let (addr_a, addr_b) = (local_addr(&a), local_addr(&b));
+    a.add_peer("bob".into(), &with_candidate(b.descriptor().unwrap(), addr_b)).unwrap();
+    b.add_peer("alice".into(), &with_candidate(a.descriptor().unwrap(), addr_a)).unwrap();
+    assert!(wait_connected(&a, HANG) && wait_connected(&b, HANG), "연결 실패");
+    // [A가 보는 B(Opus), B가 보는 A(PCM16)]
+    let mut codec = [None; 2];
+    let ok = wait_until(HANG, || {
+        codec = [&a, &b].map(|e| e.stats().peers.first().and_then(|p| p.remote_codec_delay_ms));
+        codec.iter().all(|c| c.is_some())
+    });
+    assert!(ok, "상대 코덱 지연이 서지 않음: {codec:?}");
+    assert_eq!(codec, [Some(band_dsp::codec::OPUS_DELAY_MS), Some(0.0)], "[A가 보는 B(Opus), B가 보는 A(PCM16)]");
+    // A가 실제로 PCM16으로 보내고 있었는지(자동 Opus 전환이 끼지 않았는지)
+    assert_eq!(a.stats().peers[0].tx_codec, Some(CodecKind::Pcm16), "A의 송신 코덱");
+    // 값은 머문다: 오디오가 더 흐른 뒤에도 같다
+    std::thread::sleep(Duration::from_millis(300));
+    let again = [&a, &b].map(|e| e.stats().peers.first().and_then(|p| p.remote_codec_delay_ms));
+    assert_eq!(again, codec, "오디오가 더 흐른 뒤");
+}
+
+/// 입력 장치가 48kHz가 아니면 Ping으로 알리는 입력 단계 지연에 입력 리샘플러 필터 지연이 들어 있다(입→귀 표시의 상대 몫 —
+/// `ear_latency_budget_table`의 "모델 밖" 리샘플러 항). 받는 쪽은 그쪽 통계의 `resampler.inDelayMs`를 더한 값을 본다.
+#[test]
+fn remote_input_report_includes_input_resampler_delay() {
+    let _g = RT_LOCK.lock();
+    // A는 44.1kHz 장치(리샘플러 있음), B는 48kHz(없음)
+    let (a, b, _p, _sink) = connect_pair(config(128, 5.0), FakeBackend::new(44_100, sine_source()), sine_backend(), None);
+    let rs_a = a.stats().resampler.expect("44.1kHz 장치인데 리샘플러 통계가 없다");
+    assert!(rs_a.in_delay_ms > 0.5, "입력 리샘플러 지연: {rs_a:?}");
+    assert!(b.stats().resampler.is_none(), "48kHz 장치에는 리샘플러가 없다");
+    let mut got = [None; 2];
+    let ok = wait_until(HANG, || {
+        got = [b.stats().peers.first().and_then(|p| p.remote_input_buffer_ms), a.stats().peers.first().and_then(|p| p.remote_input_buffer_ms)];
+        got.iter().all(|g| g.is_some())
+    });
+    assert!(ok, "상대 입력 보고가 서지 않음: {got:?}");
+    // µs 정수로 내려 보내고 리샘플러 지연은 µs로 반올림한다 → 2µs 안
+    let close = |x: Option<f32>, y: f32| x.is_some_and(|x| (x - y).abs() < 0.003);
+    assert!(close(got[0], 128.0 * 1000.0 / 44_100.0 + rs_a.in_delay_ms), "B가 보는 A 입력 단계(버퍼 + 리샘플러 {}): {got:?}", rs_a.in_delay_ms);
+    assert!(close(got[1], 128.0 / 48.0), "A가 보는 B 입력 단계(리샘플러 없음): {got:?}");
 }
 
 /// GOAL 3-6의 로컬 몫: 루프백 직접 연결에서 add_peer → 첫 소리 ≤ 1초.

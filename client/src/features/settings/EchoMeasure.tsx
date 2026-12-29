@@ -14,11 +14,10 @@ import { useEchoConsent, useEchoMeasure } from './hooks/useEchoMeasure'
 interface EchoPeerProps {
   peerId: string
   peerName: string
-  stats: PeerStats | undefined
 }
 
 /** 에코하는 쪽: 상대의 에코 측정 요청에 답하는 안내 줄(허용/거절)과 응답 중 표시. 요청이 없으면 아무것도 그리지 않는다 */
-export function EchoConsent({ peerId, peerName, stats }: EchoPeerProps) {
+export function EchoConsent({ peerId, peerName, stats }: EchoPeerProps & { /** 그 연주자의 엔진 통계에서 쓰는 칸만 */ stats: Pick<PeerStats, 'echoRequested' | 'echoActive'> | undefined }) {
   const requested = stats?.echoRequested ?? false
   const consent = useEchoConsent(peerId, requested)
 
@@ -60,7 +59,12 @@ export function EchoConsent({ peerId, peerName, stats }: EchoPeerProps) {
 }
 
 /** 측정하는 쪽: 에코 측정 대화상자. 열려 있는 동안만 그린다(닫으면 진행 중인 측정을 취소한다) */
-export function EchoMeasureDialog({ peerId, peerName, stats, onClose }: EchoPeerProps & { onClose: () => void }) {
+export function EchoMeasureDialog({
+  peerId,
+  peerName,
+  stats,
+  onClose,
+}: EchoPeerProps & { /** 그 연주자의 엔진 통계에서 쓰는 칸만 */ stats: Pick<PeerStats, 'state' | 'peerEchoing'> | undefined; onClose: () => void }) {
   const measure = useEchoMeasure(peerId, peerName)
   const close = () => {
     if (measure.busy) measure.cancel()

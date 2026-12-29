@@ -14,8 +14,14 @@ pub(crate) const LOSS_REPORT_BYTES: usize = 5;
 /// 무시하고, 앞 블록 없이 이 블록만 오면 첫 바이트가 그들 태그가 아니므로 빈 평문과 같다. 받는 쪽은 상대 입→귀 추정에 쓴다.
 pub(crate) const INBUF_TAG: u8 = 0x49;
 pub(crate) const INBUF_BYTES: usize = 3;
-/// Ping 평문 최대 길이(에코 6 + 손실 5 + 입력 버퍼 3).
-pub const PING_PLAIN_MAX: usize = ECHO_PAYLOAD_BYTES + LOSS_REPORT_BYTES + INBUF_BYTES;
+/// 입력 버퍼 블록 바로 뒤에 붙는 1바이트 표식: 앞 블록의 값이 **입력 단계 전체**(장치 버퍼 + 입력 리샘플러 필터 지연)라는 뜻.
+/// 표식이 없으면(옛 엔진) 값은 장치 버퍼뿐이라 그쪽 입력 장치가 48kHz가 아니면 리샘플러 몫(44.1kHz 고음질 ≈ 1.44ms)이 빠져 있을 수
+/// 있다 — 받는 쪽은 그 값을 하한으로 다룬다(`PeerStats.remoteInputIncludesResampler` = false → 입→귀 표시에 "≈").
+/// 옛 엔진의 입력 버퍼 파서는 블록 뒤 바이트를 무시하므로 값은 그대로 읽는다.
+pub(crate) const INSTAGE_TAG: u8 = 0x53;
+pub(crate) const INSTAGE_BYTES: usize = 1;
+/// Ping 평문 최대 길이(에코 6 + 손실 5 + 입력 버퍼 3 + 입력 단계 표식 1).
+pub const PING_PLAIN_MAX: usize = ECHO_PAYLOAD_BYTES + LOSS_REPORT_BYTES + INBUF_BYTES + INSTAGE_BYTES;
 
 /// 받는 쪽이 본 그 피어 스트림의 최근 5초 손실률·은닉률(%, 지터 버퍼 `loss_pct`·`conceal_pct`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -65,20 +71,20 @@ pub fn ping_plain(echo: Option<[u8; ECHO_PAYLOAD_BYTES]>, loss: Option<LossRepor
     n
 }
 
-/// `ping_plain`이 채운 평문(길이 `n`) 뒤에 입력 버퍼 블록을 붙인다(P2-8b). `in_buf_us` 0은 모름 → 붙이지 않는다.
-/// 65535µs 넘는 값은 65535로 포화한다. 반환 = 새 길이.
-pub(crate) fn append_input_buffer(out: &mut [u8; PING_PLAIN_MAX], n: usize, in_buf_us: u32) -> usize {
-    if in_buf_us == 0 || n + INBUF_BYTES > PING_PLAIN_MAX {
+/// `ping_plain`이 채운 평문(길이 `n`) 뒤에 입력 버퍼 블록과 입력 단계 표식을 붙인다(P2-8b). `in_stage_us`는 입력 단계 전체
+/// (장치 버퍼 + 입력 리샘플러)다. 0은 모름 → 붙이지 않는다. 65535µs 넘는 값은 65535로 포화한다. 반환 = 새 길이.
+pub(crate) fn append_input_buffer(out: &mut [u8; PING_PLAIN_MAX], n: usize, in_stage_us: u32) -> usize {
+    if in_stage_us == 0 || n + INBUF_BYTES + INSTAGE_BYTES > PING_PLAIN_MAX {
         return n;
     }
-    let b = (in_buf_us.min(u16::MAX as u32) as u16).to_be_bytes();
-    out[n..n + INBUF_BYTES].copy_from_slice(&[INBUF_TAG, b[0], b[1]]);
-    n + INBUF_BYTES
+    let b = (in_stage_us.min(u16::MAX as u32) as u16).to_be_bytes();
+    out[n..n + INBUF_BYTES + INSTAGE_BYTES].copy_from_slice(&[INBUF_TAG, b[0], b[1], INSTAGE_TAG]);
+    n + INBUF_BYTES + INSTAGE_BYTES
 }
 
-/// Ping 평문에서 입력 버퍼 블록(µs, 없거나 0이면 None). 앞의 에코(6)·손실(5) 블록은 건너뛴다. 잘린 블록·모르는 태그는
-/// 무시하고 블록 뒤 바이트는 확장용으로 무시한다.
-pub(crate) fn parse_ping_input_buffer(plain: &[u8]) -> Option<u16> {
+/// Ping 평문에서 입력 버퍼 블록(µs, 없거나 0이면 None)과 그 값이 입력 단계 전체인지(바로 뒤에 `INSTAGE_TAG`가 있는지).
+/// 앞의 에코(6)·손실(5) 블록은 건너뛴다. 잘린 블록·모르는 태그는 무시하고 그 뒤 바이트는 확장용으로 무시한다.
+pub(crate) fn parse_ping_input_buffer(plain: &[u8]) -> Option<(u16, bool)> {
     let rest = match plain {
         [ECHO_TAG, _, _, _, _, _, rest @ ..] => rest,
         _ => plain,
@@ -88,7 +94,7 @@ pub(crate) fn parse_ping_input_buffer(plain: &[u8]) -> Option<u16> {
         _ => rest,
     };
     match rest {
-        [INBUF_TAG, a, b, ..] => Some(u16::from_be_bytes([*a, *b])).filter(|&v| v > 0),
+        [INBUF_TAG, a, b, rest @ ..] => Some((u16::from_be_bytes([*a, *b]), rest.first() == Some(&INSTAGE_TAG))).filter(|&(v, _)| v > 0),
         _ => None,
     }
 }

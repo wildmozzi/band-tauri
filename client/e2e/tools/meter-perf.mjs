@@ -17,17 +17,15 @@
  * 페이지 안에서 아무것도 돌리지 않는다(프레임을 세려고 rAF를 돌리면 매 프레임 메인 스레드 프레임이 강제돼, 합성 단계에서만 도는 움직임의
  * 이득이 보이지 않는다). 그래서 화면이 가만히 있으면 프레임 수는 0에 가깝다 — "초당 프레임"은 매끄러움이 아니라 그린 횟수다.
  * 움직이는 것: 채널 스트립·관객 PA 탭의 방송 레벨 막대(paLevel)·사진 고리, 웹은 연주자 카드와 방송 카드의 레벨 막대·VU 바늘(방송 전체 레벨).
+ * 시작할 때 그리는 방식(chrome://gpu의 Compositing·Rasterization·GL_RENDERER)을 찍는다 — 헤드리스는 소프트웨어로 그릴 수 있다.
+ * `--browser edge-gpu`는 창을 화면에 띄워 잰다: 창이 가려지거나 내려가면 그리기가 멈춰 값이 작게 나오므로 재는 끝에 보이는 상태였는지 확인하고 아니면 멈춘다.
  * 한계: 실제 WebView2·실제 신호는 보지 못한다.
  */
-import { createServer } from 'node:http'
-import { readFile, writeFile } from 'node:fs/promises'
-import { extname, join, resolve } from 'node:path'
+import { writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { chromium } from '@playwright/test'
+import { arg, serveDist } from './serveDist.mjs'
 
-const arg = (name, fallback) => {
-  const i = process.argv.indexOf(`--${name}`)
-  return i > 0 ? process.argv[i + 1] : fallback
-}
 const dist = resolve(arg('dist', 'e2e/.dist'))
 const label = arg('label', 'run')
 const seconds = Number(arg('seconds', '30'))
@@ -35,21 +33,7 @@ const runs = Number(arg('runs', '3'))
 const css = arg('css', '')
 const out = arg('out', '')
 const only = arg('only', '')
-
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.map': 'application/json' }
-const server = createServer(async (req, res) => {
-  const path = decodeURIComponent(new URL(req.url, 'http://x').pathname)
-  const file = extname(path) ? join(dist, path) : join(dist, 'index.html') // 화면 주소는 모두 index.html
-  try {
-    const body = await readFile(file)
-    res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' })
-    res.end(body)
-  } catch {
-    res.writeHead(404).end()
-  }
-})
-await new Promise((done) => server.listen(0, '127.0.0.1', done))
-const base = `http://127.0.0.1:${server.address().port}`
+const { base, close } = await serveDist(dist)
 
 const KIND = {
   script: ['FunctionCall', 'EvaluateScript', 'TimerFire', 'FireAnimationFrame', 'EventDispatch', 'RunMicrotasks', 'MinorGC', 'MajorGC', 'V8.GC_SCAVENGER', 'V8.GC_MARK_COMPACTOR', 'v8.compile', 'v8.run'],
@@ -129,6 +113,7 @@ async function measure(browser, { query, throttle, viewport }) {
   const context = await browser.newContext({ viewport, colorScheme: 'dark', deviceScaleFactor: 1 })
   await context.route((url) => !url.href.startsWith(base), (route) => route.abort()) // 가짜 주소로 나가는 요청은 끊는다
   const page = await context.newPage()
+  if (headed) await page.bringToFront()
   await page.goto(`${base}/dev/room?${query}`)
   await page.locator('[data-part="fill"]').first().waitFor({ state: 'attached' })
   if (css) await page.addStyleTag({ content: css })
@@ -163,6 +148,8 @@ async function measure(browser, { query, throttle, viewport }) {
   const long = await page.evaluate(() => window.__long)
   // 내려오는 움직임이 꺼져 있는가(느린 기기로 판단해 계단으로 바꿨다 — UI A+ 3단계, kit levelPaint)
   const steps = await page.evaluate(() => document.documentElement.hasAttribute('data-level-motion'))
+  // 창을 띄워 잴 때: 창이 가려지거나 내려가면 브라우저가 그리기를 멈춰 값이 작게 나온다 — 재는 끝에도 보이는 상태였는지 확인한다
+  if (headed && (await page.evaluate(() => document.visibilityState)) !== 'visible') throw new Error(`${query}: 재는 동안 창이 가려졌다(visibilityState ≠ visible) — 창을 가리지 말고 다시 잴 것`)
   await context.close()
   const s = summarize(trace)
   const perSec = (value) => Math.round((value / seconds) * 100) / 100
@@ -202,13 +189,52 @@ const CASES = [
   // 실제 앱이 값을 받는 빠르기(levels=live, UI A+ 3단계부터): 앱 합주실은 엔진 통계 500 ms, 웹은 전체 레벨 66 ms + 연주자별 레벨 100 ms가 따로
   { name: 'room live 1x', query: 'view=performer&theme=dark&levels=live', throttle: 1, viewport: APP },
   { name: 'room live 4x', query: 'view=performer&theme=dark&levels=live', throttle: 4, viewport: APP },
+  // 실제 통계에 더 가깝게(stats=jitter): 500 ms마다 레벨과 함께 연주자별 RTT·지터·버퍼·재생 지연도 조금씩 바뀐다 — 지연 글자가 틱마다 다시 그려진다
+  { name: 'room stats 1x', query: 'view=performer&theme=dark&levels=live&stats=jitter', throttle: 1, viewport: APP },
+  { name: 'room stats 4x', query: 'view=performer&theme=dark&levels=live&stats=jitter', throttle: 4, viewport: APP },
   { name: 'web pc live 1x', query: 'view=web&theme=dark&levels=live', throttle: 1, viewport: PC },
 ].filter((c) => !only || only.split(',').map((n) => n.trim()).includes(c.name))
 
 // --browser edge-gpu: 실제 창(headed) Edge + 하드웨어 GPU로 잰다 — WebView2와 같은 엔진이다
-const browser = arg('browser', 'headless') === 'edge-gpu'
+const headed = arg('browser', 'headless') === 'edge-gpu'
+const browser = headed
   ? await chromium.launch({ channel: 'msedge', headless: false, args: ['--ignore-gpu-blocklist', '--enable-gpu-rasterization'] })
   : await chromium.launch()
+
+/**
+ * 그리는 방식 확인: chrome://gpu의 기능 상태(합성·래스터가 하드웨어인지)와 WebGL이 알려 주는 GPU 이름.
+ * 헤드리스에서는 chrome://gpu가 열리지 않아 GPU 이름만 남는다(SwiftShader면 소프트웨어로 그린다).
+ */
+async function gpuStatus() {
+  const page = await browser.newPage()
+  const status = { compositing: null, rasterization: null, renderer: null }
+  try {
+    await page.goto(base)
+    status.renderer = await page.evaluate(() => {
+      const gl = document.createElement('canvas').getContext('webgl')
+      const ext = gl?.getExtension('WEBGL_debug_renderer_info')
+      return gl && ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : null
+    })
+    // 웹 주소에서 브라우저 내부 주소로는 옮겨 갈 수 없다 — 새 탭에서 연다
+    const info = await browser.newPage()
+    await info.goto(headed ? 'edge://gpu' : 'chrome://gpu')
+    await info.waitForTimeout(2500)
+    const text = await info.evaluate(() => {
+      const all = (root) => [root.textContent ?? '', ...[...root.querySelectorAll('*')].filter((e) => e.shadowRoot).map((e) => all(e.shadowRoot))].join('\n')
+      return all(document.body)
+    })
+    const feature = (name) => text.match(new RegExp(`(?:^|\\*)\\s*${name}: ([^*\\n]+)`, 'm'))?.[1].trim() ?? null
+    status.compositing = feature('Compositing')
+    status.rasterization = feature('Rasterization')
+  } catch (e) {
+    if (headed) console.warn('GPU 상태를 읽지 못했다:', e.message) // 헤드리스는 chrome://gpu를 열 수 없다
+  } finally {
+    await Promise.all(browser.contexts().flatMap((c) => c.pages()).map((p) => p.close()))
+  }
+  return status
+}
+const gpu = await gpuStatus()
+console.log(label, 'mode', headed ? 'headed Edge (창을 띄움)' : 'headless Chromium', JSON.stringify(gpu))
 const result = {}
 for (const c of CASES) {
   const samples = []
@@ -222,5 +248,5 @@ for (const c of CASES) {
   console.log(label, c.name, JSON.stringify(result[c.name]))
 }
 await browser.close()
-server.close()
-if (out) await writeFile(out, JSON.stringify({ label, seconds, runs, css, result }, null, 2))
+close()
+if (out) await writeFile(out, JSON.stringify({ label, mode: headed ? 'headed-edge-gpu' : 'headless', gpu, seconds, runs, css, result }, null, 2))

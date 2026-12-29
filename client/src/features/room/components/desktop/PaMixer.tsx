@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Avatar, Checkbox, Dialog, Icon, LevelRing, Meter, Notice, Slider, Switch, Tag, UiButton, paintLevelRing, type MeterHandle } from '../../../../shared/ui/kit'
 import { MAX_PERFORMERS } from '../../../../native/engineEnv'
-import type { EngineStats } from '../../../../native/engineApi'
 import type { PaChannel } from '../../../../native/paView'
-import { useHasPerformerLevels, useRoomConnection, useRoomEngineStats, useRoomLevel, useRoomMixer, useRoomPa, useRoomPerform } from '../../state/roomHooks'
+import { useHasPerformerLevels, useHasRoomPaLevel, useRoomConnection, useRoomLevel, useRoomMixer, useRoomPa, useRoomPaLevel, useRoomPerform } from '../../state/roomHooks'
 import { instrumentInfo, performerName } from '../../roomDetailModel'
 import { LevelMeter } from '../LevelMeter'
 import { PerformerLevelMeter } from '../PerformerLevelMeter'
@@ -355,18 +354,23 @@ function PaLevelMeter({ peerId, scale, label, ringRef }: { peerId: string; scale
   return <Meter ref={meter} orientation="vertical" label={label} />
 }
 
-const pickPaLevel = (stats: EngineStats | null) => stats?.paLevel ?? null
-
 /** 방송 레벨: 연주 중이면 엔진의 방송 믹스 레벨(`engine_stats.paLevel`), 관람 중이면 받고 있는 방송의 레벨 */
 function BroadcastLevelMeter() {
-  const paLevel = useRoomEngineStats(pickPaLevel)
+  const fromEngine = useHasRoomPaLevel()
   const { remoteAudioMap } = useRoomMixer()
-  const meter = useRef<MeterHandle>(null)
-  // 엔진 통계는 500 ms마다 온다. 옆의 채널 막대처럼 오를 때는 바로, 내릴 때는 천천히 — kit Meter가 한다(여기서 프레임마다 그리지 않는다)
-  useEffect(() => {
-    if (paLevel !== null) meter.current?.set(Math.min(1, paLevel))
-  }, [paLevel])
   const senderId = Object.keys(remoteAudioMap)[0]
-  if (paLevel === null && senderId) return <LevelMeter peerId={senderId} label="방송 레벨" />
+  if (!fromEngine && senderId) return <LevelMeter peerId={senderId} label="방송 레벨" />
+  return <EngineBroadcastMeter />
+}
+
+/**
+ * 엔진의 방송 믹스 레벨을 그리는 막대. 엔진 통계는 500 ms마다 온다 — 옆의 채널 막대처럼 스토어에서 바로 받아 그린다(리렌더 없음).
+ * 오를 때는 바로, 내릴 때는 천천히는 kit Meter가 한다. 막대와 구독이 한 컴포넌트라, 관람 → 연주로 넘어가며 이 막대가 갈아 끼워질 때
+ * 구독이 새로 시작해 그때의 값을 바로 그린다(리뷰 #384 L4 — 구독이 밖에 있으면 아직 없는 막대에 그린 값을 "그렸다"고 기억한다)
+ */
+function EngineBroadcastMeter() {
+  const meter = useRef<MeterHandle>(null)
+  const paint = useCallback((level: number) => meter.current?.set(level), [])
+  useRoomPaLevel(paint)
   return <Meter ref={meter} orientation="vertical" label="방송 레벨" />
 }

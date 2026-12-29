@@ -204,6 +204,7 @@ client/src/
 | `useDeviceNotice`·`useAudioFallbackNotice`·`useSessionEndedNotice` | 장치 분실·재시작 안내, 기본 장치로 넘어간 안내, 세션 종료 안내(안내 띠용) | 그 안내가 바뀔 때 |
 | `useRoomTelemetry(...keys)` | 엔진 통계·피어 통계, 레벨 미터, 관람 회선 통계. 쓰는 키만 넘기면 그 값이 바뀔 때만 다시 그린다 | 주기적(수십 ms~2s) — 표시하는 컴포넌트만 |
 | `useRoomEngineStats(select)` | 엔진 통계에서 고른 값 하나(얕은 비교) | 고른 값이 바뀔 때만 |
+| `useRoomPeerStats(peerId, pick)` | 한 연주자의 엔진 통계에서 고른 조각(얕은 비교). pick은 그 연주자의 통계와 내 엔진 값(`PeerEngineContext` — 릴레이 상태·송신 프레임·출력 리샘플러 지연)을 받는다. 그 둘이 앞과 같으면(통계와 무관한 스토어 변경) pick을 다시 부르지 않는다 | 고른 값이 바뀔 때만 — 화면에 보이는 글자를 고르면 그 글자가 바뀔 때만 |
 | `useRoomMixer` | 표시용 연결 상태·오류, 수신 스트림, 개인 믹서 설정·마스터 + 오디오 컨텍스트 재개 | 사용자 조작, 수신 연결 변화 |
 | `useRoomChat` | 채팅 메시지 + 보내기 | 메시지 |
 | `useRoomRequests` | 연주 참여·악기 변경 요청 + 승인/거절/요청/취소 | 요청 |
@@ -211,10 +212,13 @@ client/src/
 | `useRoomRecordings`·`useUndownloadedRecordingCount` | 녹음 목록만 / 아직 내려받지 않은 녹음 수(나갈 때 확인용) | 목록 변경 |
 | `useMiniPlayer` | 미니 플레이어 모드 + 진입/복귀/종료 | 화면 이동 |
 | `useRoomLevel(peerId, paint)` | 그 연주자(null이면 전체 출력)의 레벨이 바뀔 때마다 `paint`를 부른다 — 구독만 하고 React 상태를 거치지 않는다(kit `Meter`의 `ref.set`에 잇는다) | 다시 그리지 않는다 |
+| `useRoomPaLevel(paint)` · `useHasRoomPaLevel()` | 엔진의 방송 믹스 레벨(관객 PA 탭의 방송 레벨 막대)이 바뀔 때마다 `paint`를 부른다 · 엔진이 그 레벨을 주고 있는지(연주 중) | 앞의 것은 다시 그리지 않는다 · 뒤의 것은 연주 시작·끝에만 |
 | `useRoomPerformerLevel(peerId, paint)` · `useHasPerformerLevels()` | 관람 연결로 받은 그 연주자의 레벨(P2-32)이 바뀔 때마다 `paint`를 부른다(`useRoomLevel`과 같은 방식) · 레벨이 오고 있는지(막대 자리를 그릴지) | 앞의 것은 다시 그리지 않는다 · 뒤의 것은 오기 시작할 때·끊길 때만 |
 | `useReconnectBanner` | 재연결 안내 띠 종류(`none`·`reconnecting`·`gave-up`·`replaced`, 순수 선택자 `selectReconnectBanner`)와 엔진 오디오 유지 여부 + 다시 입장 | 방 안에서 끊김·복구·포기 |
 
 `useRoom()`(전부 한 객체)은 없앤다 — 다시 생기면 전체 리렌더가 돌아온다.
+
+**엔진 통계 틱(500ms)에 다시 그리는 범위**: 통계를 통째로 구독하는 것은 열어 둔 엔진 진단(`EngineDiagnostics`)뿐이다. 믹서(`MixerStrips`)·채널 틀(`PeerStrip`)은 통계를 구독하지 않고, 틱마다 바뀌는 글자를 보이는 가장 작은 조각이 `useRoomPeerStats`·`useRoomEngineStats`로 **보이는 그대로의 값**(글자·상태 — `components/desktop/peerLinkModel.ts`의 pick)을 고른다: 채널 맨 아래 줄(`PeerLink` — 입→귀 지연 글자와 도움말), 열어 둔 채널 메뉴의 연결 자세히(`PeerDetails`), 에코 측정 요청 안내(`PeerEchoConsent`), 상태 줄(`AudioStatusBar`). 레벨은 React를 거치지 않는다(`useRoomLevel`·`useRoomPaLevel`). 틱마다 그려지는 컴포넌트 수는 `e2e/tools/render-count.mjs`로 센다(레벨만 바뀐 틱 0개, 회선 값이 바뀐 틱은 연주자마다 `PeerLink` 하나 — 통계를 부모에서 구독해 props로 내려 주면 믹서 전체(약 120개)가 다시 그려진다).
 
 미디어 훅(`useViewerAudio`·`useWebAudioMixer`·`useRecording`)과 `useSignaling`은 브라우저 객체(RTCPeerConnection·AudioContext·MediaRecorder·WebSocket)를 ref로 갖고, 화면에 보일 값만 스토어 슬라이스에 쓴다. 테스트: `signalReducer.test.ts`(메시지별 상태 변경·효과·처리 순서), `joinLifecycle.test.ts`(입장·재입장·재연결·다시 입장·방 사라짐 확인의 이벤트 순서), `roomSessionStore.test.ts`(바뀐 슬라이스만 교체·파생 값 참조 유지), `signalingClient.test.ts`(인증 대기 큐·fallback·연결 시간 초과·재개·생존 확인·replaced/gave-up·익명 재개·신원 변경 — React 없이 가짜 WebSocket·가짜 타이머), `RoomProvider.test.tsx`(엔진 통계·채팅이 바뀔 때 그 조각을 구독한 컴포넌트만 다시 그리는지, 입장 중 앱 업데이트 보류).
 

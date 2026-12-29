@@ -158,8 +158,8 @@ impl NetShared {
                             peer.set_remote_loss(r, now);
                         }
                         // 상대 입력 장치 버퍼(P2-8b): 없으면(옛 엔진) 이전 값을 두고 받은 시각으로 오래됨을 판단한다
-                        if let Some(us) = peer::parse_ping_input_buffer(plain) {
-                            peer.set_remote_input_buffer(us, now);
+                        if let Some((us, full)) = peer::parse_ping_input_buffer(plain) {
+                            peer.set_remote_input_buffer(us, full, now);
                         }
                         let clock = clock_payload(self.now_us());
                         self.send_ctrl(&peer, PacketType::Pong, h.timestamp, &clock, from, via_relay);

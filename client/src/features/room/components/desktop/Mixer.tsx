@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Tabs, Tag, type TabItem } from '../../../../shared/ui/kit'
 import { MAX_PERFORMERS } from '../../../../native/engineEnv'
 import { EchoConsent } from '../../../settings'
-import { useRoomConnection, useRoomMixer, useRoomPerform, useRoomRequests, useRoomTelemetry } from '../../state/roomHooks'
+import { useRoomConnection, useRoomMixer, useRoomPeerStats, useRoomPerform, useRoomRequests, useRoomTelemetry } from '../../state/roomHooks'
 import { performerName } from '../../roomDetailModel'
 import { MyStrip } from './performerUiLoader'
 import { BroadcastStrip } from './BroadcastStrip'
@@ -11,6 +11,7 @@ import { MasterStrip } from './MasterStrip'
 import { PeerStrip } from './PeerStrip'
 import { buildSeats } from './mixerModel'
 import { MIXER_TABS_ID, mixerTabId, type MixerTab } from './paMixerModel'
+import { pickEchoConsent } from './peerLinkModel'
 import styles from './Mixer.module.css'
 
 const MIXER_TABS: readonly TabItem<MixerTab>[] = [
@@ -44,11 +45,12 @@ export function MixerHead({ tabs, children }: { tabs?: { tab: MixerTab; onTab: (
 /**
  * 세로 믹서: 연주자 자리 여섯(빈자리 포함) + 전체 채널.
  * 연주 중이면 내 채널과 연주자별 채널(엔진의 음량·패닝·음소거), 관람 중이면 연주자는 이름만 보이고 합주 방송 채널이 따로 있다.
+ * 엔진 통계(500ms 틱)는 여기서 구독하지 않는다 — 그 값을 보이는 조각(연주자 채널의 맨 아래 줄 등)이 저마다 구독해, 틱마다 믹서 전체를 다시 그리지 않는다.
  */
 export function MixerStrips({ isHost, id }: { isHost: boolean; /** 탭이 있을 때 탭이 가리키는 id */ id?: string }) {
   const { clientId } = useRoomConnection()
-  const { isPerforming, peerInstruments, broadcasterId, relayError } = useRoomPerform()
-  const { peerEngineStats, engineStats, peerNetworkStats } = useRoomTelemetry('peerEngineStats', 'engineStats', 'peerNetworkStats')
+  const { isPerforming, peerInstruments, broadcasterId } = useRoomPerform()
+  const { peerNetworkStats } = useRoomTelemetry('peerNetworkStats')
   const { remoteAudioMap } = useRoomMixer()
   const { demotePerformer } = useRoomRequests()
   const broadcaster = broadcasterId ? peerInstruments[broadcasterId] : undefined
@@ -66,9 +68,6 @@ export function MixerStrips({ isHost, id }: { isHost: boolean; /** 탭이 있을
             info={seat.info}
             mixable={isPerforming}
             isBroadcaster={broadcasterId === seat.peerId}
-            stats={isPerforming ? peerEngineStats[seat.peerId] : undefined}
-            engine={engineStats}
-            relayError={relayError}
             onDemote={isHost && !seat.info.isHost ? () => demotePerformer(seat.peerId) : undefined}
           />
         ) : (
@@ -89,16 +88,21 @@ export function MixerStrips({ isHost, id }: { isHost: boolean; /** 탭이 있을
 export function EchoRequests() {
   const { clientId } = useRoomConnection()
   const { isPerforming, peerInstruments } = useRoomPerform()
-  const { peerEngineStats } = useRoomTelemetry('peerEngineStats')
   if (!isPerforming) return null
   return (
     <>
       {Object.values(peerInstruments).map(
         (p) =>
           p.peerId !== clientId && (
-            <EchoConsent key={p.peerId} peerId={p.peerId} peerName={performerName(p.nickname, p.peerId)} stats={peerEngineStats[p.peerId]} />
+            <PeerEchoConsent key={p.peerId} peerId={p.peerId} peerName={performerName(p.nickname, p.peerId)} />
           ),
       )}
     </>
   )
+}
+
+/** 한 연주자의 에코 측정 요청 안내 — 요청·응답 여부만 구독한다(통계 틱마다 다시 그리지 않는다) */
+function PeerEchoConsent({ peerId, peerName }: { peerId: string; peerName: string }) {
+  const stats = useRoomPeerStats(peerId, pickEchoConsent)
+  return <EchoConsent peerId={peerId} peerName={peerName} stats={stats} />
 }

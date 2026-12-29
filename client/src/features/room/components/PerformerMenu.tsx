@@ -1,6 +1,11 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { IconButton, Notice, Popover, UiButton } from '../../../shared/ui/kit'
 import styles from './PerformerMenu.module.css'
+
+/** 연주자 메뉴 안의 연결 자세히(여러 줄 글) */
+export function PerformerMenuDetails({ children }: { children: string }) {
+  return <p className={styles.details}>{children}</p>
+}
 
 /**
  * 연주자 메뉴(데스크톱 앱은 채널 스트립 오른쪽 위, 웹은 연주자 카드): 연결 자세히(입→귀 추정식·RTT·경로·손실), 에코 측정, (방장) 관람자로 내리기.
@@ -17,8 +22,8 @@ export function PerformerMenu({
   touch,
 }: {
   name: string
-  /** 연결 자세히(여러 줄). 통계가 아직 없으면 null */
-  details?: string | null
+  /** 연결 자세히 자리(`PerformerMenuDetails`) — 메뉴가 열려 있는 동안만 그려진다 */
+  details?: ReactNode
   /** 연결 실패·서버 경유 안내 */
   pathHint?: string | null
   /** 에코 측정 대화상자를 연다(내가 연주 중일 때만) */
@@ -47,7 +52,7 @@ export function PerformerMenu({
     >
       <div className={styles.menu}>
         {pathHint && <p className={styles.hint}>{pathHint}</p>}
-        {details && <p className={styles.details}>{details}</p>}
+        {details}
         {onMeasureEcho && (
           <UiButton
             size="sm"

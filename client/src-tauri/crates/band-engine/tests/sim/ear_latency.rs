@@ -1,6 +1,8 @@
 //! 입→귀 총 지연 예산표(GOAL 1-2, GOAL-COVERAGE "새 빈틈" ③) — `loopback::est_latency_budget_table`(GOAL 1-1)의 짝.
 //!
-//! 앱이 멤버마다 보여 주는 추정(`client/src/features/room/earLatency.ts` `estimateEarLatencyMs`)과 **같은 식**으로 구성마다 값을 낸다:
+//! 앱이 멤버마다 보여 주는 추정(`client/src/features/room/earLatency.ts` `estimateEarLatencyMs`)은 이 표의 **"모델 밖 포함" 값과 같은 정의**다
+//! (코덱 지연 = `PeerStats.remoteCodecDelayMs`, 보내는 쪽 입력 리샘플러 = `remoteInputBufferMs`에 포함, 받는 쪽 출력 리샘플러 =
+//! `EngineStats.resampler.outDelayMs`). 표의 "앱 표시" 칸은 그 항들을 뺀 값 — 코덱·리샘플러를 넣기 전의 앱 표시이고 래칫이 보는 값이다:
 //!
 //! ```text
 //! 입→귀 = RTT/2 + 상대 입력 장치 버퍼 + 상대 송신 프레임 + 내 재생 지연(playoutMs)
@@ -20,8 +22,8 @@
 //! 바뀌지 않았다"는 단언만 건다 — 초과 행은 목표를 바꾸지 않고 **[결정] 필요**로 남긴다(조용한 통과가 아니다). 초과가 풀리면
 //! 단언이 깨져 행을 고치게 된다.
 //!
-//! 앱 표시 식에 **없지만 값을 아는 것**은 표의 "모델 밖" 칸에 적고 **판정 값에 더한다**(#381 L2 — 앱 표시만으로 "충족"이라 하면
-//! 여유를 실제보다 크게 읽는다): Opus 코덱 지연(인코더 lookahead — 균형·안정 프리셋, 엔진과 같은 `RESTRICTED_LOWDELAY` 인코더에서
+//! 위 식(버퍼·프레임·재생 지연)에 **없지만 값을 아는 것**은 표의 "모델 밖" 칸에 적고 **판정 값에 더한다**(#381 L2 — 앱은 이제 이 값까지
+//! 더해 보인다): Opus 코덱 지연(인코더 lookahead — 균형·안정 프리셋, 엔진과 같은 `RESTRICTED_LOWDELAY` 인코더에서
 //! 읽는다)과 리샘플러 필터 지연(장치가 48kHz가 아닐 때). 그래서 표에는 값이 둘이다 — "앱 표시"(래칫이 보는 값)와 "모델 밖 포함"
 //! (GOAL 1-2 예산과 견주는 값, 여유도 이 값으로 적는다).
 //! 값을 모르는 것(어느 쪽에도 없다): 드라이버가 숨긴 장치 지연, 상대 워커 주기·인코딩·송신 큐(보통 1ms 미만), RTT/2의 대칭 가정.
@@ -61,7 +63,10 @@ enum Codec {
 /// 인코더가 알려 주는 lookahead. 디코더는 지연을 더하지 않는다.
 fn opus_delay_ms() -> f32 {
     let mut enc = opus::Encoder::new(48_000, opus::Channels::Mono, opus::Application::LowDelay).expect("Opus 인코더");
-    enc.get_lookahead().expect("Opus lookahead") as f32 / 48.0
+    let ms = enc.get_lookahead().expect("Opus lookahead") as f32 / 48.0;
+    // 앱 표시가 쓰는 값(`PeerStats.remoteCodecDelayMs`)과 같아야 표와 화면이 같은 정의다
+    assert_eq!(ms, band_dsp::codec::codec_delay_ms(true), "엔진이 보고하는 Opus 코덱 지연");
+    ms
 }
 
 struct Row {
@@ -102,6 +107,14 @@ fn rows() -> Vec<Row> {
         Row { label: "안정 · cpal 공유 폴백 44.1k 10ms(441) / 10ms (1-1 est 32.75ms 행)", rate: 44_100, in_buf: 441, out_buf: 441, frame_ms: 10.0, preset: STABLE, judge: known(KNOWN[8], OVER[8]) },
     ]
 }
+
+/// 항마다 못 박은 행(RTT 10ms): (label 앞부분, [RTT/2, 입력 버퍼, 입력 리샘플러, 프레임, 코덱, 벽시계 버퍼, 출력 버퍼, 출력 리샘플러], 합 = 모델 밖 포함 값).
+/// 화면(`estimateEarLatencyMs`)이 더하는 항과 하나씩 짝이다: RTT/2 · `remoteInputBufferMs`(입력 버퍼 + 입력 리샘플러) · `remoteFrameMs` ·
+/// `remoteCodecDelayMs` · `playoutMs`(벽시계 버퍼 + 출력 버퍼) · `resampler.outDelayMs`. 44.1kHz 고음질 리샘플러는 입력 69/48 = 1.44, 출력 58/44.1 = 1.32ms.
+const PINNED: [(&str, [f32; 8], f32); 2] = [
+    ("균형(기본 프리셋) · ASIO 128 / 5ms", [5.0, 2.67, 0.0, 5.0, 2.5, 6.08, 2.67, 0.0], 23.92),
+    ("균형 · cpal 공유 폴백 44.1k 10ms(441) / 5ms", [5.0, 10.0, 1.44, 5.0, 2.5, 8.90, 10.0, 1.32], 44.15),
+];
 
 /// 참고 행의 지금 값(RTT 10ms의 앱 표시 값, ms)과 충족/초과("모델 밖 포함" 값 기준) — 표를 처음 낸 2026-12-29 값. 순서는 `rows()`의 `known(..)` 순서.
 const KNOWN: [f32; 9] = [21.42, 22.00, 21.42, 38.31, 38.90, 38.90, 46.12, 54.88, 54.88];
@@ -172,6 +185,22 @@ fn ear_latency_budget_table() {
         let ears = BUDGETS.map(|(rtt, _)| o.ear_ms(&r, rtt));
         let totals = ears.map(|e| e + o.outside_ms());
         let over = [totals[0] > BUDGETS[0].1, totals[1] > BUDGETS[1].1];
+        // 화면 계산과 같은 정의인지 항마다 못 박은 행(리뷰 #384 L2): 클라이언트 `earLatency.test.ts`가 같은 숫자를 항별로 넣어
+        // 같은 합(23.92 / 44.15)을 확인한다. 여기 값이 바뀌면 그 시험의 숫자도 같이 고친다.
+        if let Some((_, want_terms, want_total)) = PINNED.iter().find(|(label, ..)| r.label.starts_with(label)) {
+            let q = if r.frame_ms < 3.0 { ResampleQuality::LowLatency } else { ResampleQuality::HighQuality };
+            let terms = [BUDGETS[0].0 / 2.0, o.in_ms, filter_delay_ms(r.rate, 48_000, q), r.frame_ms, o.codec_ms, o.wall_ms, o.out_ms, filter_delay_ms(48_000, r.rate, q)];
+            let cents = |v: f32| (v * 100.0).round() as i32;
+            if terms.map(cents) != want_terms.map(cents) || cents(totals[0]) != cents(*want_total) {
+                fails.push(format!(
+                    "{}: 못 박은 항이 바뀜 — [RTT/2, 입력 버퍼, 입력 리샘플러, 프레임, 코덱, 벽시계 버퍼, 출력 버퍼, 출력 리샘플러] 지금 {terms:.2?} 합 {:.2}, 적힌 값 {want_terms:.2?} 합 {want_total:.2}. `PINNED`와 client `earLatency.test.ts`를 같이 고칠 것",
+                    r.label, totals[0]
+                ));
+            }
+            if (terms.iter().sum::<f32>() - totals[0]).abs() > 0.001 {
+                fails.push(format!("{}: 항의 합 {:.3} ≠ 모델 밖 포함 값 {:.3} — 표가 세는 항이 바뀜", r.label, terms.iter().sum::<f32>(), totals[0]));
+            }
+        }
         let cell = |i: usize| {
             let margin = BUDGETS[i].1 - totals[i];
             format!("**{:.2}** ({})", totals[i], if over[i] { format!("{:.2} 초과", -margin) } else { format!("여유 {margin:.2}") })
