@@ -1,0 +1,151 @@
+// node --test scripts/
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { CHROME, METRICS, conditionSpec, drawnPerLayer, drawnPerSecond, maskCpus, resumeMismatch, flatten, layout, median, parseArgs, powerPlanName, renderMarkdown, roundOrder, runSeconds, summarize } from './ui-audio-proof.mjs'
+
+const mesh = (over = {}) => ({
+  xruns: 1,
+  callback: { latenessUs: { p50: 340, p99: 680, p999: 840, max: 1700 }, intervalDevUs: { p50: 60, p99: 580, p999: 680, max: 1230 }, lateOver1ms: 8, lateOverPeriod: 0 },
+  conceal: { allPct: 0.002, winMaxPct: 0.1 },
+  bufferMs: { p50: 6.1, p99: 7.6 },
+  cpu: { workerPctMean: 14.5, processPctPerEngine: 18.4 },
+  workerWake: { p99UsMean: 720, maxUs: 1650 },
+  levels: { gapMsP99: 105.8, gapMsMax: 105.9, seqBreaks: 0 },
+  ...over,
+})
+const device = { xruns: 0, perMinute: [{ callbackP99Us: 60, callbackMaxUs: 200, callbackRateMinPct: 100, workerWakeMaxUs: 900 }, { callbackP99Us: 76, callbackMaxUs: 150, callbackRateMinPct: 99.5, workerWakeMaxUs: 1600 }] }
+const load = { browserCpuPct: 55, gpuProcCpuPct: 30, mainMsPerS: 100, drawnFps: 60, pages: [{ query: 'a', moving: true, visible: true, width: 960, height: 595, dpr: 1 }, { query: 'b', moving: false, visible: true, width: 1200, height: 695, dpr: 1 }] }
+
+test('조건마다 띄울 화면이 정해져 있다', () => {
+  assert.equal(conditionSpec('none').pages, null)
+  assert.deepEqual(conditionSpec('ui').pages.map((p) => p.query), ['view=performer&theme=dark&levels=live', 'view=web&theme=dark&levels=live'])
+  const heavy = conditionSpec('heavy', { heavyRooms: 4 })
+  assert.equal(heavy.pages.length, 6)
+  assert.equal(heavy.pages.filter((p) => p.query.includes('view=web')).length, 2)
+  assert.equal(conditionSpec('ui4x').throttle, 4)
+  // old와 move는 같은 주소를 쓴다(A+ 이전 미리보기에는 levels=live가 없다) — 다른 것은 빌드뿐
+  assert.deepEqual(conditionSpec('old').pages, conditionSpec('move').pages)
+  assert.deepEqual([conditionSpec('old').dist, conditionSpec('move').dist], ['old', 'new'])
+  assert.equal(conditionSpec('edge').browser, 'msedge')
+  assert.deepEqual([conditionSpec('tauri').browser, conditionSpec('tauri').pages.length], ['tauri', 1])
+  assert.throws(() => conditionSpec('nope'), /모르는 조건/)
+})
+
+test('라운드마다 조건 순서를 한 칸씩 돌린다 — 조건마다 모든 자리를 한 번씩', () => {
+  const names = ['none', 'ui', 'heavy']
+  assert.deepEqual(roundOrder(names, 0), ['none', 'ui', 'heavy'])
+  assert.deepEqual(roundOrder(names, 1), ['ui', 'heavy', 'none'])
+  assert.deepEqual(roundOrder(names, 2), ['heavy', 'none', 'ui'])
+  assert.deepEqual(roundOrder(names, 3), names)
+  for (const n of names) assert.deepEqual([0, 1, 2].map((r) => roundOrder(names, r).indexOf(n)).sort(), [0, 1, 2])
+})
+
+test('인자: 기본값, 덮어쓰기, 틀린 값', () => {
+  const d = parseArgs([])
+  assert.deepEqual([d.rounds, d.seconds, d.conditions, d.engines, d.deviceDriver, d.window, d.dryRun, d.resume], [3, 120, ['none', 'ui', 'heavy'], 6, 'wasapi-shared', 'headed', false, false])
+  assert.equal(parseArgs(['--resume']).resume, true)
+  const o = parseArgs(['--rounds', '2', '--seconds', '30', '--conditions', 'none, old ,move', '--old-dist', 'x', '--device-driver', 'none', '--window', 'headless', '--screen', '-2560,-156,2560,1392', '--cooldown-s', '0', '--dry-run'])
+  assert.deepEqual([o.rounds, o.seconds, o.conditions, o.deviceDriver, o.window, o.cooldownS, o.dryRun], [2, 30, ['none', 'old', 'move'], 'none', 'headless', 0, true])
+  assert.deepEqual(o.screen, { left: -2560, top: -156, width: 2560, height: 1392 })
+  for (const bad of [['--rounds', '0'], ['--seconds', 'x'], ['--conditions', 'none,none'], ['--conditions', 'what'], ['--conditions', 'old'], ['--conditions', 'tauri'], ['--device-driver', 'alsa'], ['--window', 'tiny'], ['--screen', '0,0,0,10'], ['--preset', 'fast'], ['--rounds'], ['--what', '1']]) {
+    assert.throws(() => parseArgs(bad), Error, bad.join(' '))
+  }
+  // 실행 하나: 풀메시 120 + 예열 8 + 장치 120 + 예열 5 + 준비 10 + 쉼 5
+  assert.equal(runSeconds(d), 268)
+  assert.equal(runSeconds({ ...d, deviceDriver: 'none' }), 143)
+})
+
+test('창 늘어놓기: 들어가면 제 크기로 나란히, 넘치면 같은 칸의 격자 — 겹치지 않고 영역 안', () => {
+  const screen = { left: -2560, top: -156, width: 2560, height: 1392 }
+  const two = layout([{ width: 960, height: 600 }, { width: 1200, height: 700 }], screen)
+  assert.deepEqual(two[0], { left: -2560, top: -156, width: 960 + CHROME.width, height: 600 + CHROME.height })
+  assert.deepEqual(two[1], { left: -2560 + 976, top: -156, width: 1216, height: 790 })
+  const overlap = (a, b) => a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height
+  const inside = (r, s) => r.left >= s.left && r.top >= s.top && r.left + r.width <= s.left + s.width && r.top + r.height <= s.top + s.height
+  for (const [views, area] of [
+    [conditionSpec('heavy').pages.map((p) => p.viewport), screen],
+    [conditionSpec('ui').pages.map((p) => p.viewport), { left: 0, top: 0, width: 1536, height: 816 }], // 작은 화면: 두 장이 나란히 들어가지 않는다
+    [conditionSpec('heavy', { heavyRooms: 3 }).pages.map((p) => p.viewport), { left: 0, top: 0, width: 1920, height: 1040 }],
+  ]) {
+    const rects = layout(views, area)
+    assert.equal(rects.length, views.length)
+    rects.forEach((r, i) => {
+      assert.ok(inside(r, area), `${JSON.stringify(r)} 영역 밖`)
+      rects.slice(i + 1).forEach((q) => assert.ok(!overlap(r, q), `${JSON.stringify(r)} × ${JSON.stringify(q)} 겹침`))
+    })
+  }
+  // 줄 바꿈: 두 번째가 옆에 안 들어가지만 아래에는 들어간다
+  const wrapped = layout([{ width: 960, height: 400 }, { width: 960, height: 400 }], { left: 0, top: 0, width: 1500, height: 1000 })
+  assert.deepEqual([wrapped[1].left, wrapped[1].top], [0, 490])
+})
+
+test('그린 프레임: 창·프로세스마다 따로 찍힌 DrawFrame 가운데 가장 많은 하나', () => {
+  const ev = (pid, layerTreeId, name = 'DrawFrame') => ({ name, pid, args: { layerTreeId } })
+  const events = [...Array.from({ length: 180 }, () => ev(1, 2)), ...Array.from({ length: 90 }, () => ev(2, 2)), ...Array.from({ length: 500 }, () => ev(1, 2, 'BeginFrame'))]
+  assert.equal(drawnPerSecond(events, 3), 60)
+  assert.equal(drawnPerSecond([], 3), 0)
+  assert.deepEqual(drawnPerLayer(events, 3), [60, 30], '창마다 따로 — 덜 그려진 창이 보인다')
+})
+
+test('전원 구성표는 GUID로 읽는다(이름은 OS 언어를 탄다)', () => {
+  assert.equal(powerPlanName('전원 구성표 GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (균형 조정)'), '균형 조정 (381b4222-f694-41f0-9685-ff5bb260df2e)')
+  assert.match(powerPlanName('Power Scheme GUID: 8C5E7FDA-E8BF-4A96-9A85-A6E23A8C635C  (High performance)'), /^고성능/)
+  assert.match(powerPlanName('GUID: 11111111-2222-3333-4444-555555555555 (x)'), /^사용자 지정/)
+  assert.equal(powerPlanName('nothing'), '?')
+})
+
+test('가운데 값', () => {
+  assert.equal(median([3, 1, 2]), 2)
+  assert.equal(median([4, 1, 2, 3]), 2.5)
+  assert.equal(median([]), null)
+})
+
+test('실행 기록 → 표 칸: 실제 장치는 분마다의 최악, 화면 없음은 부하 0', () => {
+  const f = flatten({ condition: 'ui', mesh: mesh(), device, load, systemCpuPct: 40 })
+  assert.deepEqual([f.meshXruns, f.lateP99Us, f.lateMaxUs, f.concealPct, f.bufferP50Ms, f.levelGapMaxMs], [1, 680, 1700, 0.002, 6.1, 105.9])
+  assert.deepEqual([f.devXruns, f.devCallbackP99Us, f.devCallbackMaxUs, f.devCallbackRateMinPct, f.devWakeMaxUs], [0, 76, 200, 99.5, 1600])
+  assert.deepEqual([f.browserCpuPct, f.mainMsPerS, f.drawnFps, f.systemCpuPct], [55, 100, 60, 40])
+  const none = flatten({ condition: 'none', mesh: mesh() })
+  assert.deepEqual([none.browserCpuPct, none.drawnFps, none.devXruns, none.devCallbackRateMinPct], [0, 0, null, null])
+  // 프로브가 죽어 파일이 없으면 값은 비고(0으로 치지 않는다) 표는 —
+  const dead = flatten({ condition: 'ui' })
+  assert.deepEqual([dead.meshXruns, dead.concealPct, dead.browserCpuPct], [null, null, null])
+  assert.deepEqual(Object.keys(f), METRICS.map(([key]) => key), '표의 칸과 flatten의 칸이 같다')
+})
+
+test('조건별 요약과 표: 가운데 값 [최소~최대], 빈 칸은 —', () => {
+  const runs = [
+    { round: 0, condition: 'none', mesh: mesh({ xruns: 0 }), systemCpuPct: 20 },
+    { round: 0, condition: 'ui', mesh: mesh({ xruns: 2 }), load, systemCpuPct: 30 },
+    { round: 1, condition: 'ui', mesh: mesh({ xruns: 5 }), load, systemCpuPct: 32 },
+    { round: 1, condition: 'none', mesh: mesh({ xruns: 1 }), systemCpuPct: 22 },
+    { round: 2, condition: 'none', systemCpuPct: 21 }, // 프로브 실패
+  ]
+  const conditions = ['none', 'ui']
+  const summary = summarize(runs, conditions)
+  assert.deepEqual(summary.none.meshXruns, { n: 2, median: 0.5, min: 0, max: 1 })
+  assert.deepEqual(summary.ui.meshXruns, { n: 2, median: 3.5, min: 2, max: 5 })
+  assert.equal(summary.none.devXruns.n, 0)
+  assert.equal(summary.none.systemCpuPct.n, 3)
+  const md = renderMarkdown({ opts: { ...parseArgs([]), conditions, deviceDriver: 'none' }, runs, summary, env: { startedAt: 't', cpu: 'c', logicalCpus: 14, os: 'o', powerPlan: 'p', browsers: { chromium: { version: '1', mode: '실제 창(headed)', gpuCompositing: 'enabled', rasterization: 'enabled', glRenderer: 'ANGLE' } } } })
+  assert.match(md, /\| xrun \| 1 \[0~1\] \| 4 \[2~5\] \|/)
+  assert.match(md, /실제 창\(headed\) · GPU 합성 enabled/)
+  assert.ok(!md.split('## 실행별')[0].includes('[실제 장치] xrun |'), '아무 조건에도 값이 없는 줄은 요약 표에서 뺀다')
+  assert.match(md, /\| 2 \| 1 \| ui \|.*\| 1\/2 \| 960×595@1 1200×695@1 \|/, '실행별 줄: 움직이고 보이는 장 수와 그려진 크기')
+  assert.match(md, /\| 5 \| 3 \| none \| — \|/)
+})
+
+test('코어 제한 마스크와 --resume 조건 맞춤', () => {
+  assert.deepEqual(maskCpus(0xf), [0, 1, 2, 3])
+  assert.deepEqual(maskCpus(0b101), [0, 2])
+  assert.equal(parseArgs(['--affinity-mask', '0x3']).affinityMask, 3)
+  assert.throws(() => parseArgs(['--affinity-mask', '0']), /affinity-mask/)
+  assert.throws(() => parseArgs(['--affinity-mask', 'x']), /affinity-mask/)
+  const now = parseArgs(['--seconds', '120'])
+  assert.deepEqual(resumeMismatch({ ...now }, now), [])
+  assert.deepEqual(resumeMismatch({ ...now, seconds: 60, deviceDriver: 'none' }, now), ['seconds', 'deviceDriver'], '길이·드라이버가 다른 실행은 한 표에 섞지 않는다')
+  assert.deepEqual(resumeMismatch({ ...now, affinityMask: 15 }, now), ['affinityMask'])
+  // 옛 결과에 없던 항목(코어 제한 이전 버전)은 "없음"으로 본다
+  const { affinityMask: _, ...old } = now
+  assert.deepEqual(resumeMismatch(old, now), [])
+})
