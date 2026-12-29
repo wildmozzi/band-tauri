@@ -12,21 +12,27 @@
   gap: 8px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--ui-line);
+  box-shadow: 0 1px 0 var(--ui-edge-hi); /* 파인 홈: 줄 아래에 빛 */
 }
 
+/* 트랙 이름: 스트립에 새긴 글자 */
 .name {
   flex: 1;
   min-width: 0;
   margin: 0;
   font-size: 14px;
   font-weight: var(--ui-weight-bold);
+  text-shadow: var(--ui-engrave);
   overflow-wrap: anywhere;
 }
 
+/* 값은 장비의 숫자 글꼴로 */
 .volume {
   flex: none;
   min-width: 40px;
   color: var(--ui-sel-ink);
+  font-family: var(--ui-font-num);
+  font-size: 15px;
   font-weight: var(--ui-weight-bold);
   text-align: right;
 }
@@ -56,6 +62,8 @@
 .value {
   flex: none;
   min-width: 44px;
+  font-family: var(--ui-font-num);
+  font-size: 15px;
   font-weight: var(--ui-weight-bold);
   text-align: right;
 }

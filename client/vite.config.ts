@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url'
 import { bandServerProxy } from './vite/bandServerProxy.ts'
 import { SUPABASE_SLIM_ALIAS, supabaseSlimModules } from './vite/supabaseSlim.ts'
 import { recoverableLazyChunks } from './vite/lazyChunks.ts'
+import { slimPreloadDeps } from './vite/preloadDeps.ts'
 import { BROWSER_TARGET } from './vite/browserTargets.ts'
 import { uiFonts } from './vite/uiFonts.ts'
 import { themeBoot } from './vite/themeBoot.ts'
@@ -21,7 +22,7 @@ const hasLocalCert = fs.existsSync(keyPath) && fs.existsSync(certPath)
 
 // 개발 실행에서 VITE_*_URL=auto면 앱이 이 개발 서버의 /__band_server/... 로 서버에 붙는다(P1-12b, vite/bandServerProxy)
 const serverDir = fileURLToPath(new URL('../server', import.meta.url))
-const plugins: PluginOption[] = [react(), bandServerProxy(serverDir), uiFonts(), themeBoot(), supabaseSlimModules(), recoverableLazyChunks()]
+const plugins: PluginOption[] = [react(), bandServerProxy(serverDir), uiFonts(), themeBoot(), supabaseSlimModules(), recoverableLazyChunks(), slimPreloadDeps()]
 if (!hasLocalCert) plugins.push(basicSsl())
 
 // https://vitejs.dev/config/

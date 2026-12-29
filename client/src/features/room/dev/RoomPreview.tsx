@@ -178,6 +178,16 @@ export function RoomPreview() {
     return { store, actions: previewActions(store, backing ? previewBackingCommands(store) : null) }
   }, [view, ended, dialog, recordingNow, backing, latencyNone, pa, photos, levels, qc])
 
+  // 다른 권한자가 관객 PA 패닝을 바꾼 것처럼: e2e가 window에 'preview-pa-remote' 이벤트({ peerId, pan })를 쏜다 — 잡고 있는 손잡이가 덮이지 않는지 본다
+  useEffect(() => {
+    const onRemote = (e: Event) => {
+      const { peerId, pan } = (e as CustomEvent<{ peerId: string; pan: number }>).detail
+      runtime.store.patch('pa', (v) => (v.channels[peerId] ? { channels: { ...v.channels, [peerId]: { ...v.channels[peerId], pan } } } : {}))
+    }
+    window.addEventListener('preview-pa-remote', onRemote)
+    return () => window.removeEventListener('preview-pa-remote', onRemote)
+  }, [runtime])
+
   // ?levels=move: 100 ms마다 값을 한꺼번에 바꾼다(성능 측정의 기준 — 단계마다 같은 조건으로 견준다)
   // ?levels=live: 실제 앱이 값을 받는 빠르기 — 연주 중인 화면은 엔진 통계 500 ms, 관람 화면은 전체 레벨 66 ms와 연주자별 레벨 100 ms가 따로 온다
   useEffect(() => {

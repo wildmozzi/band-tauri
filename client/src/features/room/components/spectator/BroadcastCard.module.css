@@ -92,9 +92,11 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* 카드가 한 단이 되면 표시창은 눈금판만큼만(가운데) — 카드 너비로 늘이면 빈 유리가 넓다(#378 리뷰) */
   .vu {
+    width: min(100% - 20px, 264px);
     height: 108px;
-    margin: 10px 10px 0;
+    margin: 10px auto 0;
   }
 
   .body {

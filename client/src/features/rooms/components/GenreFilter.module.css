@@ -1,7 +1,21 @@
-/* 넓은 화면은 여러 줄로 감싼다 */
+/*
+ * 넓은 화면은 여러 줄로 감싼다. 장비의 고르는 단추 줄처럼(UI A+): 파인 홈 안에 단추가 놓이고, 고른 것만 올라온 단추다
+ */
 .filters {
   flex-wrap: wrap;
   gap: 2px;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: calc(var(--ui-radius-md) + 2px);
+  background: var(--ui-track);
+  box-shadow: var(--ui-well-shadow);
+}
+
+.filters .filter[aria-pressed='true'] {
+  background: var(--ui-key);
+  box-shadow: var(--ui-key-shadow);
+  color: var(--ui-text);
 }
 
 /* 옆으로 미는 줄이라 버튼은 줄지 않는다 — 줄면 긴 이름("일렉트로닉")이 최소 폭(44px)까지 눌려 옆 버튼과 겹친다(P2-40 ①, kit Tabs의 flex: none과 같다) */

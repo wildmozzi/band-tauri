@@ -34,6 +34,7 @@
 .unit {
   fill: var(--ui-lit-dim);
   font-family: var(--ui-font-num);
+  /* 눈금판 그림(SVG viewBox)의 단위다 — 화면 px이 아니라 표시창 크기를 따라 커진다(글자 크기 토큰의 대상이 아니다, 리뷰 #378) */
   font-size: 10px;
   font-weight: var(--ui-weight-bold);
 }

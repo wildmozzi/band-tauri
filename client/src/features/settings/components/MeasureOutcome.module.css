@@ -27,9 +27,11 @@
   gap: 10px;
   min-width: 0;
   padding: 12px;
-  border: 1px solid var(--ui-line);
+  /* 파인 칸(입력칸과 같은 바닥) */
+  border: 1px solid var(--ui-key-border);
   border-radius: var(--ui-radius-md);
-  background: var(--ui-bg);
+  background: var(--ui-field-bg);
+  box-shadow: var(--ui-well-shadow);
 }
 
 .table {

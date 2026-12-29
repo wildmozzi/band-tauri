@@ -4,11 +4,14 @@
   gap: 10px;
 }
 
+/* 옆 칸의 이름: 판에 새긴 글자 */
 .title {
   margin: 0;
-  font-size: 14px;
+  color: var(--ui-text-sub);
+  font-size: var(--ui-fs-md);
   font-weight: var(--ui-weight-bold);
   line-height: 1.4;
+  text-shadow: var(--ui-engrave);
 }
 
 .tags {

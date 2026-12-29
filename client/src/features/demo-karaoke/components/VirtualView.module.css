@@ -18,6 +18,7 @@
   font-size: 16px;
   font-weight: var(--ui-weight-bold);
   line-height: 1.4;
+  text-shadow: var(--ui-engrave);
 }
 
 .current {
@@ -26,17 +27,19 @@
   gap: 2px;
   margin: 0;
   padding: 10px 12px;
-  border: 1px solid var(--ui-line);
+  /* 지금 곡은 표시창에: 어두운 유리 안의 켜진 글자(두 테마에서 같다) */
   border-radius: var(--ui-radius-md);
-  background: var(--ui-raised);
+  background: var(--ui-glass-face);
+  box-shadow: var(--ui-glass-shadow);
 }
 
 .currentLabel {
-  color: var(--ui-text-sub);
+  color: var(--ui-lit-dim);
   font-size: var(--ui-fs-sm);
 }
 
 .currentName {
+  color: var(--ui-lit);
   font-weight: var(--ui-weight-bold);
   overflow-wrap: anywhere;
 }
@@ -69,6 +72,7 @@
   overflow: hidden;
   border-radius: 3px;
   background: var(--ui-track);
+  box-shadow: var(--ui-well-shadow); /* 파인 홈 */
 }
 
 .fill {

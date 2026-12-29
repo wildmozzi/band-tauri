@@ -12,6 +12,12 @@ npm run e2e:build && npx playwright test e2e/auth-guard.e2e.ts   # playwright �
 npm run e2e:typecheck
 ```
 
+## CI에서는 둘로 나눠 돈다
+`ci.yml`의 `e2e-shard`가 시험을 두 조각(`--shard=1/2`·`2/2`, 러너 둘 × workers 2)으로 나눠 돌리고, `Web E2E (Playwright, chromium)` 잡(필수 체크)이 두 조각의 결과를 모은다 — 한 잡으로는 E2E 스텝이 20분 한도에 닿았다(2026-12-29, 시험 시간의 합 약 34분).
+- 받는 것은 전과 같이 아티팩트 **`playwright-<run id>-<attempt>` 하나**다: 두 조각의 `.results/`(trace, 기준 이미지와 다른 `*-actual.png`)와 합친 HTML 보고서 `.report/`가 들어 있다. linux 기준 이미지를 고칠 때도 이것 하나에서 `-actual`을 꺼낸다(조각별 아티팩트 `playwright-shard-*`는 하루 뒤 지워진다).
+- 실패한 조각만 다시 돌리면(Re-run failed jobs) 그 회차의 아티팩트에는 다시 돈 조각의 결과만 들어간다.
+- 로컬 실행은 그대로다(나누지 않는다, HTML 보고서는 `e2e/.report`).
+
 ## WebKit (사파리 엔진, P3-24)
 - `npx playwright test --project=webkit` — 관람 경로 스펙만(web-viewer·performer-levels·mobile-layout·rooms·room-entry·reconnect·web-followup·community·home-auth·web-polish·ui-modal). `webkit-iphone`(iPhone 13 흉내: isMobile·hasTouch)은 mobile-layout만.
 - **Windows용 Playwright WebKit에는 WebRTC·AudioContext가 없다**. 그래서 로컬(Windows)에서는 web-viewer의 협상 테스트가 이유와 함께 건너뛰어지고, CI(Linux) WebKit에서 실제로 돈다. Windows 밖에서 RTCPeerConnection이 없으면 건너뛰지 않고 실패한다.

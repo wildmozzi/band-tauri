@@ -24,7 +24,7 @@ const APP = { width: 960, height: 600 }
 const PC = { width: 1200, height: 700 }
 const WIDE = { width: 1280, height: 800 }
 const PHONE = { width: 390, height: 780 }
-/** [이름, 주소(테마 빼고), 창 크기, 페이지 전체를 찍을지] */
+/** [이름, 주소(테마 빼고), 창 크기, 페이지 전체를 찍을지, 찍기 전에 누를 단추의 이름(일부)] */
 const SCREENS = [
   ['room-app', '/dev/room?view=performer', APP],
   ['room-app-photo', '/dev/room?view=performer&photo=some', APP],
@@ -45,6 +45,7 @@ const SCREENS = [
   ['home', '/dev/shell?screen=home', WIDE, true],
   ['home-member', '/dev/shell?screen=home&user=member', WIDE, true],
   ['home-phone', '/dev/shell?screen=home', PHONE, true],
+  ['phone-menu', '/dev/shell?screen=home', PHONE, false, '메뉴'],
   ['rooms', '/dev/shell?screen=rooms', WIDE, true],
   ['rooms-phone', '/dev/shell?screen=rooms', PHONE, true],
   ['rooms-error', '/dev/shell?screen=rooms&list=error', WIDE, true],
@@ -94,7 +95,7 @@ const base = `http://127.0.0.1:${server.address().port}`
 
 await mkdir(out, { recursive: true })
 const browser = await chromium.launch()
-for (const [name, path, viewport, fullPage] of SCREENS) {
+for (const [name, path, viewport, fullPage, press] of SCREENS) {
   if (only && !name.includes(only)) continue
   for (const theme of ['dark', 'light']) {
     const context = await browser.newContext({ viewport, colorScheme: theme, deviceScaleFactor: 1, locale: 'ko-KR' })
@@ -103,6 +104,7 @@ for (const [name, path, viewport, fullPage] of SCREENS) {
     await page.goto(`${base}${path}${path.includes('?') ? '&' : '?'}theme=${theme}`)
     await page.waitForTimeout(1200) // 지연 조각·글꼴 선언이 온 뒤
     await page.evaluate(() => document.fonts.ready)
+    if (press) await page.getByRole('button', { name: press }).first().click()
     await page.waitForTimeout(400)
     await page.screenshot({ path: join(out, `${prefix}-${name}-${theme}.png`), fullPage: Boolean(fullPage), animations: 'disabled' })
     await context.close()

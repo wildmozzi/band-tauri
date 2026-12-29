@@ -15,6 +15,8 @@
  *   auth-js 등의 ESM import는 건드리지 않는다(쓰는 도우미만 남는다).
  * - auth-js의 lib/webauthn(패스키 MFA)·lib/web3/ethereum(지갑 로그인) → 쓰면 바로 오류를 던지는 빈 구현. 앱은 이메일 로그인만 쓴다.
  *   쓰게 되면 아래 SUPABASE_SLIM_MODULES에서 그 항목부터 뺀다.
+ * - auth-js의 GoTrueAdminApi(관리자 API — service_role 키가 있어야 쓰는 서버용) → 로그아웃이 쓰는 signOut만 남긴 구현(supabase-stubs/auth-admin.ts).
+ * - realtime-js의 RealtimePresence(접속자 목록 — 앱은 DB 변경 알림만 쓴다) → 쓰면 바로 오류를 던지는 빈 구현.
  * 가져오는 이름이 늘거나 파일이 옮겨지면 supabaseSlim.test.ts가, 다시 실리면 e2e/bundle-budget이 실패한다.
  */
 import { fileURLToPath } from 'node:url'
@@ -33,6 +35,8 @@ export const SUPABASE_SLIM_MODULES: readonly { importer: RegExp; source: string;
   { importer: /\/@supabase\/postgrest-js\/dist\/cjs\/\w+\.js$/, source: 'tslib', stub: stub('tslib-import-default') },
   { importer: /\/@supabase\/auth-js\/dist\/module\/GoTrueClient\.js$/, source: './lib/webauthn', stub: stub('auth-webauthn') },
   { importer: /\/@supabase\/auth-js\/dist\/module\/GoTrueClient\.js$/, source: './lib/web3/ethereum', stub: stub('auth-ethereum') },
+  { importer: /\/@supabase\/auth-js\/dist\/module\/(GoTrueClient|AuthAdminApi|index)\.js$/, source: './GoTrueAdminApi', stub: stub('auth-admin') },
+  { importer: /\/@supabase\/realtime-js\/dist\/module\/(RealtimeChannel|index)\.js$/, source: './RealtimePresence', stub: stub('realtime-presence') },
 ]
 
 /** 앱 빌드·e2e 빌드·개발 서버(의존성 사전 묶음)에 똑같이 걸린다 — 뺀 기능을 쓰면 개발 중에도 같은 오류가 난다. vitest는 노드용 CJS를 써서 걸리지 않는다 */

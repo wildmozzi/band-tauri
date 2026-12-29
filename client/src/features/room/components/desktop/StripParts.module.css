@@ -4,7 +4,7 @@
   min-height: 22px;
   padding: 0 5px;
   overflow: hidden;
-  font-size: 11.5px;
+  font-size: var(--ui-fs-sm);
 }
 
 /* 손잡이: 둘레 눈금(4px)까지 패닝 줄 안에 들어가게 위아래 여백을 맞춘다 */

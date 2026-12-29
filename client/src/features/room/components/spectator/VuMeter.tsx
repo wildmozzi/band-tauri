@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, type MutableRefObject } from 'react'
 import { glide, glideSeen, type Glide } from '../../../../shared/ui/kit/glide'
-import { levelFallsOn } from '../../../../shared/ui/kit/levelPaint'
+import { levelFallsOn } from '../../../../shared/ui/kit/levelMotion'
 import { RoomRuntimeContext } from '../../state/roomHooks'
 import type { LevelFollower } from '../LevelMeter'
 import { VU_MARKS, VU_REST_ANGLE, vuAngle } from './vuModel'

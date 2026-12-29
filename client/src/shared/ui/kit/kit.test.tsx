@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
 import { createRef, StrictMode, useRef, useState } from 'react'
 import { PRESS_SETTLE_MS } from './useRowScroll'
+import { installLevelMotion, resetLevelMotion } from './levelMotion'
 import {
   Avatar,
   Checkbox,
@@ -346,6 +347,7 @@ describe('Meter', () => {
       started = []
       vi.useFakeTimers()
       clock = vi.spyOn(performance, 'now').mockReturnValue(1000)
+      installLevelMotion() // 앱에서는 레벨이 처음 올 때 받는 조각이다
       HTMLElement.prototype.animate = function (this: HTMLElement, frames: Keyframe[], timing: KeyframeAnimationOptions) {
         const fake: Fake = { el: this, frames, timing, cancel: vi.fn(), onfinish: null }
         started.push(fake)
@@ -354,6 +356,7 @@ describe('Meter', () => {
     })
     afterEach(() => {
       delete (HTMLElement.prototype as { animate?: unknown }).animate
+      resetLevelMotion()
       clock.mockRestore()
       vi.useRealTimers()
     })
@@ -467,7 +470,25 @@ describe('Meter', () => {
     })
   })
 
-  it('Web Animations가 없으면(jsdom) 내릴 때도 바로 그린다', () => {
+  it('움직임 조각을 받기 전에는 내릴 때도 바로 그린다 — 받은 뒤라도 Web Animations가 없으면(jsdom) 같다', () => {
+    const before = createRef<MeterHandle>()
+    const first = render(<Meter ref={before} value={0.9} />)
+    before.current!.set(0.2)
+    expect(fills(first.container)).toEqual(['80.00'])
+    first.unmount()
+    installLevelMotion()
+    try {
+      const after = createRef<MeterHandle>()
+      const second = render(<Meter ref={after} value={0.9} />)
+      after.current!.set(0.2)
+      expect(fills(second.container)).toEqual(['80.00'])
+      second.unmount()
+    } finally {
+      resetLevelMotion()
+    }
+  })
+
+  it('0이 되면 창을 숨긴다(움직임 없이 바로 그릴 때)', () => {
     const ref = createRef<MeterHandle>()
     const { container } = render(<Meter ref={ref} value={0.9} />)
     ref.current!.set(0.2)
@@ -790,6 +811,14 @@ describe('Panel · StatusDot', () => {
     expect(panel.tagName).toBe('ASIDE')
     expect([...panel.classList]).toEqual(expect.arrayContaining([panelStyles.panel, panelStyles.raised, panelStyles.padSm]))
     expect(panel.classList.contains(panelStyles.rounded)).toBe(false)
+  })
+
+  it('Panel tone="glass"는 표시창(어두운 유리) 면이다 — 다른 면 클래스와 같이 붙지 않는다', () => {
+    const { container } = render(<Panel tone="glass" padding="none" />)
+    const panel = container.firstElementChild!
+    expect(panel.classList.contains(panelStyles.glass)).toBe(true)
+    expect(panel.classList.contains(panelStyles.raised)).toBe(false)
+    expect(panel.classList.contains(panelStyles.bg)).toBe(false)
   })
 
   it('StatusDot은 글자나 이름으로 뜻을 전한다', () => {

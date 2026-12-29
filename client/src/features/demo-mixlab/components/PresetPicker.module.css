@@ -20,25 +20,27 @@
   min-height: var(--ui-control-touch);
   margin: 0;
   padding: 12px 14px;
-  border: 1px solid var(--ui-edge);
+  /* 큰 단추: 볼록한 면(kit 단추와 같은 면·그림자). 고르면 가라앉는다 */
+  border: 1px solid var(--ui-key-border);
   border-radius: var(--ui-radius-md);
-  background: var(--ui-panel);
+  background: var(--ui-key);
+  box-shadow: var(--ui-key-shadow);
   color: var(--ui-text);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.12s ease, background-color 0.12s ease;
+  transition: border-color 0.12s ease;
 }
 
 .preset:hover {
   border-color: var(--ui-edge-strong);
-  background: var(--ui-panel);
 }
 
 .preset[aria-pressed='true'],
 .preset[aria-pressed='true']:hover {
   border-color: var(--ui-accent);
   background: var(--ui-sel-bg);
+  box-shadow: var(--ui-key-press-shadow);
 }
 
 .name {

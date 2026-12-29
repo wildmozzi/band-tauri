@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { dropLevelPaint, levelFallsOn, queueLevelPaint, resetLevelPaint, startLevelPaint } from './levelPaint'
+import { dropLevelPaint, queueLevelPaint, resetLevelPaint, setLevelFlushHook, startLevelPaint as start } from './levelPaint'
+import { installLevelMotion, levelFallsOn, resetLevelMotion } from './levelMotion'
+
+/** 움직임 조각은 받지 않는다 — 살피기를 볼 때는 직접 installLevelMotion()을 부른다 */
+const startLevelPaint = () => start({ motion: false })
 
 describe('levelPaint — 레벨 그리기를 한 번에 모은다', () => {
   let now = 0
@@ -11,6 +15,7 @@ describe('levelPaint — 레벨 그리기를 한 번에 모은다', () => {
   })
   afterEach(() => {
     resetLevelPaint()
+    resetLevelMotion()
     vi.restoreAllMocks()
     vi.useRealTimers()
     Object.defineProperty(document, 'hidden', { configurable: true, value: false })
@@ -89,7 +94,9 @@ describe('levelPaint — 레벨 그리기를 한 번에 모은다', () => {
     expect(drawn).toEqual(['2'])
   })
 
-  describe('느린 기기 살피기', () => {
+  describe('느린 기기 살피기 (levelMotion)', () => {
+    beforeEach(() => installLevelMotion(setLevelFlushHook))
+
     /** 0.1초마다 그리고, 그 프레임이 frameMs 걸린 것처럼 시계를 민다 — seconds초 동안 */
     const run = async (seconds: number, frameMs: number) => {
       vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {

@@ -11,20 +11,25 @@
   padding-left: 16px;
 }
 
+/* 머리줄(UI A+): 한 단 올라온 면(라이트는 알루미늄 결)에 새긴 칸 이름 */
 .head {
-  padding-top: 9px;
-  padding-bottom: 9px;
+  padding-top: 8px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--ui-line);
-  color: var(--ui-text-faint);
+  background: var(--ui-grain), var(--ui-raised);
+  color: var(--ui-text-sub);
   font-size: var(--ui-fs-sm);
   font-weight: var(--ui-weight-regular);
+  text-shadow: var(--ui-engrave);
 }
 
+/* 줄 사이는 파인 홈(줄 아래에 빛) */
 .row {
   position: relative;
-  padding-top: 12px;
-  padding-bottom: 12px;
+  padding-top: 13px;
+  padding-bottom: 13px;
   border-bottom: 1px solid var(--ui-line);
+  box-shadow: inset 0 1px 0 var(--ui-edge-hi);
   transition: background-color 0.12s ease;
 }
 
@@ -33,7 +38,9 @@
 }
 
 .row:hover {
-  background: var(--ui-hover);
+  --ui-room-extras-ink: var(--ui-text-sub); /* 옅은 글자(악기 자리)는 이 바탕에서 4.5:1이 안 된다 */
+
+  background: var(--ui-wash);
 }
 
 /* 올린 줄(밝아진 면) 위에서는 흐린 글자가 4.5:1에 못 미친다(라이트 바탕 4.33) — 보조 글자색으로 올린다(리뷰 #377 L1) */
@@ -51,7 +58,7 @@
 
 .title {
   margin: 0;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: var(--ui-weight-bold);
   line-height: 1.4;
 }
@@ -116,6 +123,14 @@
   width: 1px;
   height: 1px;
   white-space: nowrap;
+}
+
+/* 인원 수는 장비의 숫자 글꼴로 */
+.count {
+  color: var(--ui-text);
+  font-family: var(--ui-font-num);
+  font-size: 14px;
+  font-weight: var(--ui-weight-bold);
 }
 
 /* 좁은 화면에서만 보이는 단위('명', '참여') */

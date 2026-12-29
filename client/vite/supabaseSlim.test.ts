@@ -12,9 +12,11 @@ import { fileURLToPath } from 'node:url'
 import { build, optimizeDeps, resolveConfig, type Plugin, type Rollup, type UserConfig } from 'vite'
 import { describe, expect, it, vi } from 'vitest'
 import appConfig from '../vite.config'
+import * as adminStub from './supabase-stubs/auth-admin'
 import * as ethereumStub from './supabase-stubs/auth-ethereum'
 import * as webauthnStub from './supabase-stubs/auth-webauthn'
 import * as functionsStub from './supabase-stubs/functions-js'
+import * as presenceStub from './supabase-stubs/realtime-presence'
 import * as storageStub from './supabase-stubs/storage-js'
 import * as tslibStub from './supabase-stubs/tslib-import-default'
 import { SUPABASE_SLIM_ALIAS, SUPABASE_SLIM_MODULES, supabaseSlimModules } from './supabaseSlim'
@@ -24,6 +26,7 @@ const supabaseModuleDir = join(dirname(require.resolve('@supabase/supabase-js/pa
 // auth-js·postgrest-js는 exports가 package.json을 막을 수 있어 진입 파일에서 찾는다(둘 다 dist/<형식>/index.js)
 const authModuleDir = join(dirname(require.resolve('@supabase/auth-js')), '..', 'module')
 const postgrestCjsDir = dirname(require.resolve('@supabase/postgrest-js'))
+const realtimeModuleDir = join(dirname(require.resolve('@supabase/realtime-js')), '..', 'module')
 
 function jsFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
@@ -88,7 +91,7 @@ describe('패키지 안쪽 모듈 바꾸기 (supabaseSlimModules)', () => {
   })
 
   it('바꾸는 자리마다 그 모듈을 실제로 가져오는 파일이 설치돼 있다 (옮겨지거나 이름이 바뀌면 조용히 다시 실린다)', () => {
-    const files = [...jsFiles(authModuleDir), ...jsFiles(postgrestCjsDir)]
+    const files = [...jsFiles(authModuleDir), ...jsFiles(postgrestCjsDir), ...jsFiles(realtimeModuleDir)]
     for (const m of SUPABASE_SLIM_MODULES) {
       const importing = files.filter((f) => m.importer.test(f.replace(/\\/g, '/')) && importsOf(f).includes(m.source))
       expect(importing.length, `${m.source}를 가져오는 ${m.importer}`).toBeGreaterThan(0)
@@ -106,6 +109,34 @@ describe('패키지 안쪽 모듈 바꾸기 (supabaseSlimModules)', () => {
       if (/GoTrueClient\.js$|webauthn/.test(file)) continue
       expect(importsOf(file).filter((source) => /webauthn|ethereum/.test(source)), file).toEqual([])
     }
+  })
+
+  it('auth-js가 관리자 API(this.admin)에서 쓰는 것은 signOut뿐이다 — 줄인 구현에 남긴 것과 같다', () => {
+    const used = new Set(
+      jsFiles(authModuleDir)
+        .filter((f) => !/GoTrueAdminApi\.js$/.test(f))
+        .flatMap((f) => Array.from(readFileSync(f, 'utf8').matchAll(/\.admin\.(\w+)/g), (m) => m[1])),
+    )
+    expect(Array.from(used)).toEqual(['signOut'])
+    expect(typeof adminStub.default.prototype.signOut).toBe('function')
+    // 원래 signOut이 쓰는 안쪽 이름이 그대로 있다(줄인 구현이 같은 것을 가져온다)
+    const real = readFileSync(join(authModuleDir, 'GoTrueAdminApi.js'), 'utf8')
+    const signOut = real.slice(real.indexOf('async signOut('), real.indexOf('async inviteUserByEmail('))
+    expect(signOut).toContain('`${this.url}/logout?scope=${scope}`')
+    expect(signOut).toContain('noResolveJson: true')
+    expect(signOut).toContain('isAuthError(error)')
+  })
+
+  it('realtime-js가 RealtimePresence에서 쓰는 것은 만들기와 state 읽기뿐이고, 내보내는 이름이 빈 구현에 모두 있다', () => {
+    const others = jsFiles(realtimeModuleDir).filter((f) => !/RealtimePresence\.js$/.test(f))
+    const used = new Set(others.flatMap((f) => Array.from(readFileSync(f, 'utf8').matchAll(/\.presence\.(\w+)/g), (m) => m[1])))
+    expect(Array.from(used)).toEqual(['state'])
+    const real = readFileSync(join(realtimeModuleDir, 'RealtimePresence.js'), 'utf8')
+    const names = Array.from(real.matchAll(/^export (?:var|const|function|class) (\w+)/gm), (m) => m[1])
+    expect(names).toEqual(['REALTIME_PRESENCE_LISTEN_EVENTS'])
+    for (const n of [...names, 'default']) expect(presenceStub, `RealtimePresence 빈 구현에 ${n} 없음`).toHaveProperty(n)
+    // 원래 것과 같은 값(다시 내보내는 이름이라 앱이 볼 수 있다)
+    for (const [key, value] of Object.entries(presenceStub.REALTIME_PRESENCE_LISTEN_EVENTS)) expect(real).toContain(`["${key}"] = "${value}"`)
   })
 
   it('postgrest-js가 tslib에서 쓰는 것은 __importDefault뿐이고, 빈 구현은 tslib과 똑같이 동작한다', () => {
@@ -142,6 +173,20 @@ describe('패키지 안쪽 모듈 바꾸기 (supabaseSlimModules)', () => {
     fetch.mockClear()
     expect((await client.from('rooms').select('id').eq('id', 'r1')).data).toEqual([{ id: 'r1' }])
     expect(String(fetch.mock.calls[0][0])).toContain('/rest/v1/rooms?select=id&id=eq.r1')
+    // 관리자 API는 뺐지만 로그아웃(admin.signOut)은 그대로 서버에 알린다
+    expect(code).not.toContain('/admin/generate_link')
+    expect(() => (client.auth.admin.listUsers as () => unknown)()).toThrow(/관리자 API.*뺐습니다/)
+    fetch.mockClear()
+    fetch.mockResolvedValueOnce(new Response(null, { status: 204 }))
+    expect((await client.auth.signOut()).error).toBeNull()
+    expect(fetch.mock.calls.map((c) => String(c[0]))).toEqual(['http://127.0.0.1:54321/auth/v1/logout?scope=global'])
+    expect((await client.auth.getSession()).data.session).toBeNull()
+    // DB 변경 알림 채널은 그대로 만들어지고, presence를 쓰면 바로 오류다
+    const channel = client.channel('rooms-changes').on('postgres_changes' as never, { event: '*', schema: 'public', table: 'rooms' }, () => {})
+    expect(typeof channel.subscribe).toBe('function')
+    expect(() => channel.presenceState()).toThrow(/presence.*뺐습니다/)
+    expect(() => (channel.track as (payload: object) => unknown)({})).toThrow(/presence.*뺐습니다/)
+    await client.removeChannel(channel)
     expect(() => client.auth.mfa.webauthn.enroll({ friendlyName: 'x' })).toThrow(/WebAuthn.*뺐습니다/)
     const wallet = { request: async () => ['0x0000000000000000000000000000000000000000'] }
     await expect(client.auth.signInWithWeb3({ chain: 'ethereum', wallet: wallet as never, options: { url: 'http://127.0.0.1' } })).rejects.toThrow(/지갑 로그인.*뺐습니다/)

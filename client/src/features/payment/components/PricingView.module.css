@@ -18,11 +18,14 @@
   align-items: flex-start;
 }
 
+/* 제목 위의 작은 이름: 장비에 새긴 글자(홈과 같다) */
 .eyebrow {
   margin: 0 0 8px;
-  color: var(--ui-text-faint);
+  color: var(--ui-text-sub);
+  font-family: var(--ui-font-num);
   font-size: var(--ui-fs-md);
-  font-weight: var(--ui-weight-regular);
+  font-weight: var(--ui-weight-bold);
+  text-shadow: var(--ui-engrave);
 }
 
 .title {
@@ -83,11 +86,13 @@
   gap: 12px;
 }
 
+/* 카드는 장비의 올라온 판(라이트는 알루미늄 결) */
 .card {
   display: flex;
   flex-direction: column;
   gap: 20px;
   min-width: 0;
+  background: var(--ui-surface) var(--ui-raised);
 }
 
 /* 지금 요금제: 테두리를 강조색으로(글자 "현재 플랜"이 뜻을 전한다 — 색만이 아니다) */
@@ -128,11 +133,12 @@
   margin: 12px 0 0;
 }
 
+/* 값은 장비의 숫자 글꼴로 */
 .amount {
-  font-size: 30px;
+  font-family: var(--ui-font-num);
+  font-size: 32px;
   font-weight: var(--ui-weight-bold);
   line-height: 1.2;
-  letter-spacing: -0.02em;
 }
 
 .period {
@@ -182,9 +188,10 @@
 /* 비교표: 넘치면 이 칸 안에서만 옆으로 민다 */
 .tableScroll {
   overflow-x: auto;
-  border: 1px solid var(--ui-line);
+  border: 1px solid var(--ui-key-border);
   border-radius: var(--ui-radius-lg);
   background: var(--ui-panel);
+  box-shadow: inset 0 1px 0 var(--ui-edge-hi);
 }
 
 .table {
@@ -199,15 +206,20 @@
 .cell {
   padding: 10px 12px;
   border-top: 1px solid var(--ui-line);
+  box-shadow: inset 0 1px 0 var(--ui-edge-hi); /* 파인 홈: 줄 아래에 빛 */
   text-align: center;
   vertical-align: middle;
 }
 
+/* 머리줄: 한 단 올라온 면에 새긴 칸 이름(합주실 목록의 머리줄과 같다) */
 .colHead {
   border-top: 0;
+  background: var(--ui-grain), var(--ui-raised);
+  box-shadow: none;
   color: var(--ui-text-sub);
   font-size: var(--ui-fs-sm);
   font-weight: var(--ui-weight-bold);
+  text-shadow: var(--ui-engrave);
 }
 
 .colHead.featureCol,
@@ -251,7 +263,8 @@
 
 .faqItem {
   padding-top: 14px;
-  border-top: 1px solid var(--ui-edge);
+  border-top: 1px solid var(--ui-line);
+  box-shadow: inset 0 1px 0 var(--ui-edge-hi); /* 파인 홈: 줄 아래에 빛 */
 }
 
 .question {
@@ -277,15 +290,19 @@
 
 .step {
   padding-top: 14px;
-  border-top: 1px solid var(--ui-edge);
+  border-top: 1px solid var(--ui-line);
+  box-shadow: inset 0 1px 0 var(--ui-edge-hi); /* 파인 홈: 줄 아래에 빛 */
 }
 
+/* 순서 번호: 새긴 숫자(숫자 글꼴) */
 .stepNumber {
   display: block;
   margin-bottom: 6px;
-  color: var(--ui-text-faint);
-  font-size: var(--ui-fs-md);
-  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-sub);
+  font-family: var(--ui-font-num);
+  font-size: 15px;
+  font-weight: var(--ui-weight-bold);
+  text-shadow: var(--ui-engrave);
 }
 
 .stepTitle {
