@@ -5,12 +5,14 @@
 //! cd client/src-tauri
 //! cargo run --release -p band-engine --example xrun_probe                                  # 권장 설정: WASAPI 독점 · 균형 프리셋 · 30분
 //! cargo run --release -p band-engine --example xrun_probe -- --driver wasapi-shared        # 앱 기본 드라이버(참고 — 판정 대상 아님)
-//! cargo run --release -p band-engine --example xrun_probe -- --preset ultraLow --minutes 30 --device "장치 이름"
+//! cargo run --release -p band-engine --example xrun_probe -- --list                        # 장치 이름(방향마다)
+//! cargo run --release -p band-engine --example xrun_probe -- --input-device "마이크 이름" --output-device "스피커 이름"
 //! cargo run --release -p band-engine --example xrun_probe -- --minutes 1                   # 연기 시험(30분 미만은 "판정 불가")
 //! ```
+//! 끝 코드: 0 통과·판정 불가(재기는 했다) · 1 실패 · 2 인자 오류 · 3 장치를 열지 못해 재지 못했다.
 //!
 //! 무엇을 여는가: 앱의 테스트 모드와 같은 엔진(`EngineManager::start_monitor_only` — 네트워크·방·서버 없음)이다. 입력·출력 스트림,
-//! RT 콜백, 워커가 앱과 같은 코드로 돈다. **소리는 내지 않는다**: 모니터 경로는 켜 두되 게인을 0으로 둔다(내 입력이 스피커로 나가
+//! RT 콜백, 워커가 앱과 같은 코드로 돈다. **소리는 내지 않는다**: 모니터 경로는 켜 두되 게인을 시작 전에 0으로 둔다(내 입력이 스피커로 나가
 //! 하울링이 나지 않게 — 경로는 그대로 돌아 그 경로의 xrun도 센다). 피어가 없으므로 수신·디코드·믹스 부하는 들어 있지 않다 —
 //! 합주 중의 xrun은 진단 zip(`diag_report`)으로 본다(HUMAN-CHECKS C).
 //!
@@ -30,7 +32,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use band_dsp::config::{CodecKind, DriverKind, EngineConfig};
-use band_engine::testing::engine::device::device_id;
+use band_engine::testing::engine::device::{device_id, AudioBackend};
 use band_engine::testing::manager::EngineManager;
 use serde_json::{json, Value};
 
@@ -46,19 +48,42 @@ struct Opts {
     preset: &'static str,
     buffer: u32,
     frame_ms: f32,
-    device: Option<String>,
+    /// 입력·출력 장치 이름(방향마다 따로 — WASAPI 끝점 이름은 보통 방향마다 다르다). None이면 기본 장치.
+    input_device: Option<String>,
+    output_device: Option<String>,
     out: Option<PathBuf>,
     warmup_s: f64,
+    /// 재지 않고 장치 이름만 보여 준다(`--list`).
+    list: bool,
+    /// 쓰는 법만 보여 준다(`--help`).
+    help: bool,
 }
 
-const HELP: &str = "xrun_probe [--driver wasapi-exclusive|wasapi-shared|asio] [--minutes 30] [--preset ultraLow|balanced|stable] [--buffer N] [--frame 2.5|5|10] [--device 이름] [--warmup-s 5] [--out 파일.json]";
+const HELP: &str = "xrun_probe [--driver wasapi-exclusive|wasapi-shared|asio] [--minutes 30] [--preset ultraLow|balanced|stable] [--buffer N] [--frame 2.5|5|10]\n           [--input-device 이름] [--output-device 이름] [--device 이름(입·출력이 같은 이름일 때)] [--warmup-s 5] [--out 파일.json]\nxrun_probe --list [--driver …]   장치 이름을 방향마다 보여 준다(--input-device·--output-device에 그대로 쓴다)\n끝 코드: 0 통과·판정 불가(재기는 했다) · 1 실패 · 2 인자 오류 · 3 장치를 열지 못해 재지 못했다";
+
+/// 끝 코드(MEASURE.md 9절과 같아야 한다).
+const EXIT_FAIL: i32 = 1;
+const EXIT_BAD_ARGS: i32 = 2;
+const EXIT_NOT_OPENED: i32 = 3;
 
 /// 프리셋(클라이언트 `ENGINE_PRESETS`와 같은 값): (이름, 버퍼, 프레임 ms, 코덱, 채널, 지터 최소·최대 ms).
 const PRESETS: [(&str, u32, f32, CodecKind, u8, f32, f32); 3] =
     [("ultraLow", 64, 2.5, CodecKind::Pcm16, 1, 0.0, 40.0), ("balanced", 128, 5.0, CodecKind::Opus, 1, 0.0, 80.0), ("stable", 256, 10.0, CodecKind::Opus, 2, 20.0, 150.0)];
 
 fn parse_opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
-    let mut o = Opts { driver: DriverKind::WasapiExclusive, minutes: GOAL_MINUTES, preset: "balanced", buffer: 0, frame_ms: 0.0, device: None, out: None, warmup_s: 5.0 };
+    let mut o = Opts {
+        driver: DriverKind::WasapiExclusive,
+        minutes: GOAL_MINUTES,
+        preset: "balanced",
+        buffer: 0,
+        frame_ms: 0.0,
+        input_device: None,
+        output_device: None,
+        out: None,
+        warmup_s: 5.0,
+        list: false,
+        help: false,
+    };
     let mut it = args.into_iter();
     while let Some(k) = it.next() {
         let mut val = || it.next().ok_or_else(|| format!("{k}: 값이 없다"));
@@ -80,9 +105,17 @@ fn parse_opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
             }
             "--buffer" => o.buffer = Some(num(val()?)? as u32).filter(|b| *b > 0).ok_or("--buffer: 1 이상")?,
             "--frame" => o.frame_ms = Some(num(val()?)? as f32).filter(|f| [2.5, 5.0, 10.0].contains(f)).ok_or("--frame: 2.5 | 5 | 10")?,
-            "--device" => o.device = Some(val()?),
+            "--input-device" => o.input_device = Some(val()?),
+            "--output-device" => o.output_device = Some(val()?),
+            // 입·출력 이름이 같은 장치(ASIO, 이름이 같은 끝점)의 줄임 꼴
+            "--device" => {
+                let v = val()?;
+                o.input_device = Some(v.clone());
+                o.output_device = Some(v);
+            }
             "--out" => o.out = Some(PathBuf::from(val()?)),
-            "--help" | "-h" => return Err(HELP.into()),
+            "--list" => o.list = true,
+            "--help" | "-h" => o.help = true,
             other => return Err(format!("모르는 인자: {other}\n{HELP}")),
         }
     }
@@ -93,12 +126,12 @@ impl Opts {
     /// 앱이 엔진에 넘기는 것과 같은 꼴의 설정: 프리셋 값 위에 `--buffer`·`--frame`을 덮는다.
     fn config(&self) -> EngineConfig {
         let p = PRESETS.iter().find(|p| p.0 == self.preset).unwrap_or(&PRESETS[1]);
-        let device = self.device.as_ref().map(|n| device_id(self.driver, n));
+        let id = |name: &Option<String>| name.as_ref().map(|n| device_id(self.driver, n));
         EngineConfig {
             input_driver: self.driver,
             output_driver: self.driver,
-            input_device: device.clone(),
-            output_device: device,
+            input_device: id(&self.input_device),
+            output_device: id(&self.output_device),
             buffer_size: if self.buffer > 0 { self.buffer } else { p.1 },
             frame_ms: if self.frame_ms > 0.0 { self.frame_ms } else { p.2 },
             codec: p.3,
@@ -117,6 +150,43 @@ fn driver_name(d: DriverKind) -> &'static str {
         DriverKind::WasapiShared => "wasapi-shared",
         DriverKind::Asio => "asio",
     }
+}
+
+/// `--list`: 고른 드라이버 계열(WASAPI 공유·독점은 같은 끝점이다)의 장치 이름을 방향마다. 앱의 장치 목록과 같은 열거를 쓴다.
+fn device_lines(backend: &dyn AudioBackend, driver: DriverKind) -> Result<Vec<String>, String> {
+    let asio = driver == DriverKind::Asio;
+    let devices = backend.list_devices()?;
+    let mut out = Vec::new();
+    for (is_input, title, flag) in [(true, "입력", "--input-device"), (false, "출력", "--output-device")] {
+        out.push(format!("{title} ({flag} \"이름\"):"));
+        // 같은 끝점을 백엔드 둘(WASAPI 직접·cpal)이 각각 알려 준다 — 이름으로 합친다(채널은 큰 쪽, 레이트는 합집합)
+        let mut seen: Vec<(String, u16, Vec<u32>)> = Vec::new();
+        for d in devices.iter().filter(|d| d.is_input == is_input && (d.driver == DriverKind::Asio) == asio) {
+            let i = seen.iter().position(|s| s.0 == d.name).unwrap_or_else(|| {
+                seen.push((d.name.clone(), 0, Vec::new()));
+                seen.len() - 1
+            });
+            seen[i].1 = seen[i].1.max(d.channels);
+            seen[i].2.extend(&d.sample_rates);
+        }
+        for (name, channels, mut rates) in seen.clone() {
+            rates.sort_unstable();
+            rates.dedup();
+            out.push(format!("  \"{name}\" — {channels}채널, {}", rates.iter().map(|r| format!("{r}Hz")).collect::<Vec<_>>().join("·")));
+        }
+        if seen.is_empty() {
+            out.push("  (없음)".into());
+        }
+    }
+    Ok(out)
+}
+
+/// 소리가 나지 않게 엔진을 연다. 테스트 모드(`start_monitor_only`)는 모니터(내 입력 → 내 출력)를 켠다 — 경로는 그대로 돌게 두고
+/// 게인을 **시작 전에** 0으로 둔다(게인은 엔진 밖 `controls`에 남고 시작이 바꾸는 것은 켬/끔뿐이다). 시작 뒤에 내리면 그 사이
+/// 내 입력이 게인 1.0으로 스피커에 나간다(#381 M2).
+fn open_silent(m: &EngineManager, cfg: EngineConfig) -> Result<(), String> {
+    m.set_monitor(true, 0.0);
+    m.start_monitor_only(cfg)
 }
 
 /// 1분 몫의 집계.
@@ -303,7 +373,7 @@ fn to_json(o: &Opts, r: &Report, started_unix: u64, complete: bool) -> Value {
         "complete": complete,
         "requested": {
             "driver": driver_name(o.driver), "preset": o.preset, "bufferSize": cfg.buffer_size, "frameMs": cfg.frame_ms,
-            "device": o.device, "minutes": o.minutes, "warmupS": o.warmup_s,
+            "inputDevice": o.input_device, "outputDevice": o.output_device, "minutes": o.minutes, "warmupS": o.warmup_s,
         },
         "opened": {
             "backend": r.facts.backend, "sampleRate": r.sample_rate, "deviceBuffer": r.device_buffer,
@@ -337,22 +407,36 @@ fn main() {
         Ok(o) => o,
         Err(e) => {
             eprintln!("{e}");
-            std::process::exit(2);
+            std::process::exit(EXIT_BAD_ARGS);
         }
     };
+    if o.help {
+        println!("{HELP}");
+        return;
+    }
+    let backend = Arc::new(SystemBackend::new());
+    if o.list {
+        match device_lines(backend.as_ref(), o.driver) {
+            Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
+            Err(e) => {
+                eprintln!("장치 목록을 읽지 못했다: {e}");
+                std::process::exit(EXIT_NOT_OPENED);
+            }
+        }
+        return;
+    }
     let started_unix = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let out = o.out.clone().unwrap_or_else(|| PathBuf::from(format!("xrun-probe-{started_unix}.json")));
     let out_abs = std::env::current_dir().map(|d| d.join(&out)).unwrap_or_else(|_| out.clone());
     let cfg = o.config();
     println!("# xrun 프로브: {} · 프리셋 {} (버퍼 {} · {}ms) · {}분 — 소리는 나지 않는다", driver_name(o.driver), o.preset, cfg.buffer_size, cfg.frame_ms, o.minutes);
-    let m = EngineManager::new(Arc::new(SystemBackend::new()), NetOptions::default());
-    if let Err(e) = m.start_monitor_only(cfg) {
+    let m = EngineManager::new(backend, NetOptions::default());
+    if let Err(e) = open_silent(&m, cfg) {
         eprintln!("엔진 시작 실패: {e}");
-        eprintln!("판정(GOAL 2-2 권장 설정 xrun 30분 0회): 판정 불가 — 장치를 열지 못했다");
-        std::process::exit(1);
+        eprintln!("장치 이름은 `--list`로 본다(입력·출력 이름이 다르면 --input-device·--output-device를 따로 준다).");
+        eprintln!("판정(GOAL 2-2 권장 설정 xrun 30분 0회): 판정 불가 — 장치를 열지 못해 재지 못했다");
+        std::process::exit(EXIT_NOT_OPENED);
     }
-    // 테스트 모드는 모니터를 켠다(내 입력 → 내 출력). 경로는 그대로 두고 소리만 0으로(하울링 방지).
-    m.set_monitor(true, 0.0);
     let write = |r: &Report, complete: bool| {
         let body = serde_json::to_string_pretty(&to_json(&o, r, started_unix, complete)).unwrap_or_default();
         if let Err(e) = std::fs::write(&out, body) {
@@ -382,7 +466,7 @@ fn main() {
     println!("{}", verdict_line(&r));
     println!("결과 파일: {}", out_abs.display());
     if judge(&r.facts).0 == Outcome::Fail {
-        std::process::exit(1);
+        std::process::exit(EXIT_FAIL);
     }
 }
 
@@ -419,14 +503,26 @@ mod tests {
     fn parses_options_and_rejects_bad_ones() {
         let o = parse_opts(args("--driver wasapi-shared --minutes 1.5 --preset ultraLow --buffer 96 --frame 5 --device Mic --warmup-s 0 --out x.json")).unwrap();
         assert_eq!((o.driver, o.minutes, o.preset, o.buffer, o.frame_ms, o.warmup_s), (DriverKind::WasapiShared, 1.5, "ultraLow", 96, 5.0, 0.0));
-        assert_eq!((o.device.as_deref(), o.out.clone()), (Some("Mic"), Some(PathBuf::from("x.json"))));
+        assert_eq!((o.input_device.as_deref(), o.output_device.as_deref(), o.out.clone()), (Some("Mic"), Some("Mic"), Some(PathBuf::from("x.json"))));
+        assert!(!o.list && !o.help);
         let c = o.config();
         assert_eq!((c.buffer_size, c.frame_ms, c.codec), (96, 5.0, CodecKind::Pcm16), "프리셋 위에 --buffer·--frame을 덮는다");
-        assert!(c.input_device.is_some() && c.input_device == c.output_device);
+        assert!(c.input_device.is_some() && c.input_device == c.output_device, "--device는 입·출력에 같은 이름");
+        // 방향마다 따로(#381 M1): WASAPI 끝점 이름은 보통 방향마다 다르다. 한쪽만 주면 다른 쪽은 기본 장치
+        let o = parse_opts(args("--input-device Mic --output-device Spk")).unwrap();
+        let c = o.config();
+        assert_eq!((c.input_device, c.output_device), (Some(device_id(DriverKind::WasapiExclusive, "Mic")), Some(device_id(DriverKind::WasapiExclusive, "Spk"))));
+        let c = parse_opts(args("--output-device Spk")).unwrap().config();
+        assert_eq!((c.input_device, c.output_device), (None, Some(device_id(DriverKind::WasapiExclusive, "Spk"))));
+        let j = to_json(&o, &Report::default(), 0, false);
+        assert_eq!((j["requested"]["inputDevice"].as_str(), j["requested"]["outputDevice"].as_str()), (Some("Mic"), Some("Spk")));
+        // --help·--list는 오류가 아니다
+        assert!(parse_opts(args("--help")).unwrap().help && parse_opts(args("-h")).unwrap().help);
+        assert!(parse_opts(args("--list --driver asio")).unwrap().list);
         for p in ["ultraLow", "balanced", "stable"] {
             parse_opts(args(&format!("--preset {p}"))).unwrap().config().validate().unwrap_or_else(|e| panic!("{p}: {e}"));
         }
-        for bad in ["--driver wasapi", "--minutes 0", "--minutes x", "--minutes", "--preset fast", "--buffer 0", "--frame 3", "--warmup-s -1", "--frobnicate", "--help"] {
+        for bad in ["--driver wasapi", "--minutes 0", "--minutes x", "--minutes", "--preset fast", "--buffer 0", "--frame 3", "--warmup-s -1", "--frobnicate", "--input-device", "--device"] {
             assert!(parse_opts(args(bad)).is_err(), "{bad}");
         }
     }
@@ -466,9 +562,36 @@ mod tests {
 
     fn manager(backend: FakeBackend) -> EngineManager {
         let m = EngineManager::new(Arc::new(backend), NetOptions::default());
-        m.start_monitor_only(parse_opts(args("")).unwrap().config()).unwrap();
-        m.set_monitor(true, 0.0);
+        open_silent(&m, parse_opts(args("")).unwrap().config()).unwrap();
         m
+    }
+
+    /// 입력에 큰 소리가 들어와도 스트림이 열린 첫 콜백부터 출력은 0이다(#381 M2).
+    /// 이 시험이 잡는 것: 게인을 내리지 않거나 한참 뒤에 내리는 것(해 봄: 내리지 않으면 최대 0.5로 실패). 잡지 못하는 것: "시작 직후
+    /// 바로 내리는" 옛 순서 — 가짜 장치에서는 모니터 소리가 출력에 닿기 전에 내려져 보이지 않는다. 그 순서는 `open_silent` 한 곳이 정한다.
+    #[test]
+    fn output_is_silent_from_the_first_callback() {
+        let b = FakeBackend::new(48_000, Arc::new(|_, _, buf: &mut [f32]| buf.fill(0.5)));
+        let sink = b.sink.clone();
+        let m = manager(b);
+        std::thread::sleep(Duration::from_millis(400));
+        m.stop();
+        let out = sink.lock();
+        assert!(out.len() > 4_800, "출력이 기록되지 않았다: {}", out.len());
+        let peak = out.iter().fold(0.0_f32, |p, v| p.max(v.abs()));
+        assert_eq!(peak, 0.0, "출력에 소리가 샜다(최대 {peak})");
+    }
+
+    /// `--list`: 방향마다 이름을 보여 준다(그 이름을 --input-device·--output-device에 쓴다).
+    #[test]
+    fn lists_device_names_per_direction() {
+        let lines = device_lines(&FakeBackend::silence(48_000), DriverKind::WasapiExclusive).unwrap();
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(lines[0].starts_with("입력 (--input-device") && lines[2].starts_with("출력 (--output-device"), "{lines:?}");
+        assert!(lines[1].contains("\"Fake\"") && lines[1].contains("48000Hz") && lines[3].contains("\"Fake\""), "{lines:?}");
+        // 가짜 장치는 WASAPI 계열이다 — ASIO를 고르면 없다
+        let asio = device_lines(&FakeBackend::silence(48_000), DriverKind::Asio).unwrap();
+        assert_eq!((asio[1].as_str(), asio[3].as_str()), ("  (없음)", "  (없음)"));
     }
 
     /// 가짜 장치로 끝까지: 엔진을 열어 지켜보고, 집계·판정·JSON이 나온다. 가짜 장치는 권장 설정이 아니므로 "판정 불가"다.

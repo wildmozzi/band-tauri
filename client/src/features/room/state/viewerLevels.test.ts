@@ -110,12 +110,42 @@ describe('ViewerLevels: 받기 → 늦춰 그리기', () => {
     await vi.advanceTimersByTimeAsync(2000)
     pc.jitter(36, 200) // 다음 구간: 100개에 6초 = 60 ms (누적 평균은 180 ms)
     await vi.advanceTimersByTimeAsync(2000)
-    expect(pc.calls).toBe(2)
+    expect(pc.calls).toBe(3) // 붙을 때 한 번(아직 통계 없음) + 2초마다 두 번
     channel.push(1, { [HOST]: 0.5 })
     vi.advanceTimersByTime(60 + 20 - 2)
     expect(shown()).toBeNull()
     vi.advanceTimersByTime(3)
     near(shown()?.[HOST], 0.5)
+  })
+
+  it('붙을 때 바로 한 번 잰다: 이미 소리가 나오던 연결이면 첫 2초도 그때까지의 평균으로 그린다(#381 L1)', async () => {
+    const levels = new ViewerLevels(store, () => outputLatency)
+    const pc = new FakePc()
+    const channel = new FakeChannel()
+    pc.jitter(3, 100) // 붙기 전까지 100개에 3초 = 30 ms
+    levels.attach(pc, channel as unknown as RTCDataChannel)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(pc.calls).toBe(1)
+    channel.push(1, { [HOST]: 0.5 })
+    vi.advanceTimersByTime(30 + 20 - 2)
+    expect(shown()).toBeNull()
+    vi.advanceTimersByTime(3)
+    near(shown()?.[HOST], 0.5)
+  })
+
+  it('붙을 때 아직 나온 샘플이 없으면 80으로 두고, 다음 주기(2초)에 잰 값으로 바꾼다', async () => {
+    const { channel, pc } = setup() // 붙을 때의 통계는 비어 있다
+    await vi.advanceTimersByTimeAsync(0)
+    channel.push(1, { [HOST]: 0.5 })
+    vi.advanceTimersByTime(BASE_DELAY - 2)
+    expect(shown()).toBeNull()
+    vi.advanceTimersByTime(3)
+    near(shown()?.[HOST], 0.5)
+    pc.jitter(3, 100)
+    await vi.advanceTimersByTimeAsync(2000)
+    channel.push(2, { [HOST]: 0.9 })
+    vi.advanceTimersByTime(30 + 20 + 1)
+    near(shown()?.[HOST], 0.9)
   })
 
   it('틀에서 신원을 얻지 않는다: 서버 명단에 없는 표식은 그리지 않는다', () => {
@@ -184,11 +214,11 @@ describe('ViewerLevels: 버티기(#376 리뷰)', () => {
     await vi.advanceTimersByTimeAsync(2000)
     pc.jitter(36, 200)
     await vi.advanceTimersByTimeAsync(4000) // 그사이 두 번의 주기는 건너뛴다
-    expect(pc.calls).toBe(1)
+    expect(pc.calls).toBe(2) // 붙을 때 한 번 + 느린 측정 하나
     pc.gate = null
     open()
     await vi.advanceTimersByTimeAsync(2000) // 첫 측정이 끝난 뒤의 주기: 100개에 6초 = 60 ms
-    expect(pc.calls).toBe(2)
+    expect(pc.calls).toBe(3)
     channel.push(1, { [HOST]: 0.5 })
     vi.advanceTimersByTime(60 + 20 - 2)
     expect(shown()).toBeNull()
@@ -284,7 +314,7 @@ describe('ViewerLevels: 상태 넷(설계 2.5절)', () => {
     expect(shown()).toBeNull()
     await vi.advanceTimersByTimeAsync(5000)
     expect(shown()).toBeNull()
-    expect(pc.calls).toBe(0)
+    expect(pc.calls).toBe(1) // 붙을 때의 한 번뿐 — clear 뒤에는 재지 않는다
     expect(channel.onmessage).toBeNull()
   })
 })

@@ -20,9 +20,12 @@
 //! 바뀌지 않았다"는 단언만 건다 — 초과 행은 목표를 바꾸지 않고 **[결정] 필요**로 남긴다(조용한 통과가 아니다). 초과가 풀리면
 //! 단언이 깨져 행을 고치게 된다.
 //!
-//! 모델에 **없는** 것(앱 표시에도 없다 — `earLatency.ts` 주석): 드라이버가 숨긴 장치 지연, 리샘플러 필터 지연(장치가 48kHz가 아닐 때 —
-//! 표의 "모델 밖" 칸에 따로 적는다), Opus 코덱 지연, 상대 워커 주기·인코딩·송신 큐(보통 1ms 미만), RTT/2의 대칭 가정. 실회선 값은
-//! 에코 측정(`EchoReport.mouthToEarMs`)이 기준이고 [사람] 확인이다 — 이 표는 "예산상 되는가"만 가른다.
+//! 앱 표시 식에 **없지만 값을 아는 것**은 표의 "모델 밖" 칸에 적고 **판정 값에 더한다**(#381 L2 — 앱 표시만으로 "충족"이라 하면
+//! 여유를 실제보다 크게 읽는다): Opus 코덱 지연(인코더 lookahead — 균형·안정 프리셋, 엔진과 같은 `RESTRICTED_LOWDELAY` 인코더에서
+//! 읽는다)과 리샘플러 필터 지연(장치가 48kHz가 아닐 때). 그래서 표에는 값이 둘이다 — "앱 표시"(래칫이 보는 값)와 "모델 밖 포함"
+//! (GOAL 1-2 예산과 견주는 값, 여유도 이 값으로 적는다).
+//! 값을 모르는 것(어느 쪽에도 없다): 드라이버가 숨긴 장치 지연, 상대 워커 주기·인코딩·송신 큐(보통 1ms 미만), RTT/2의 대칭 가정.
+//! 실회선 값은 에코 측정(`EchoReport.mouthToEarMs`)이 기준이고 [사람] 확인이다 — 이 표는 "예산상 되는가"만 가른다.
 //!
 //! 실행(표 출력): `cargo test -p band-engine --test sim ear_latency_budget_table -- --nocapture`
 
@@ -38,11 +41,27 @@ const RATCHET_TOL_MS: f32 = 0.5;
 
 #[derive(Clone, Copy)]
 enum Judge {
-    /// GOAL이 지켜야 한다고 한 구성: 두 예산 모두 넘으면 실패.
+    /// GOAL이 지켜야 한다고 한 구성: 두 예산 가운데 하나라도 넘으면 실패.
     Must,
-    /// 참고·알려진 값: (RTT 10ms에서의 값, RTT 10/30ms에서 넘는가). 값은 래칫(이보다 `RATCHET_TOL_MS` 넘게 나빠지면 실패),
-    /// 충족/초과가 바뀌면 실패(행을 고칠 것).
+    /// 참고·알려진 값: (RTT 10ms에서의 앱 표시 값, RTT 10/30ms에서 "모델 밖 포함" 값이 넘는가). 값은 래칫(이보다 `RATCHET_TOL_MS` 넘게
+    /// 나빠지면 실패), 충족/초과가 바뀌면 실패(행을 고칠 것).
+    /// 안정 프리셋 행은 벽시계 버퍼가 프리셋의 지터 최소(20ms)에 눌려 있어, 지터 버퍼 목표가 그 바닥 아래에서 나빠지는 것은 이 래칫에
+    /// 보이지 않는다(바닥이 값을 정한다) — 그런 퇴행은 바닥이 없는 초저지연·균형 행이 잡는다.
     Known { at_rtt10_ms: f32, over: [bool; 2] },
+}
+
+/// 프리셋의 코덱(클라이언트 `ENGINE_PRESETS`): 초저지연은 PCM16(코덱 지연 없음), 균형·안정은 Opus.
+#[derive(Clone, Copy, PartialEq)]
+enum Codec {
+    Pcm16,
+    Opus,
+}
+
+/// Opus 코덱 지연(ms): 엔진 인코더(`band_dsp::codec::Encoder` — 48kHz, `Application::LowDelay` = RESTRICTED_LOWDELAY)와 같은 설정의
+/// 인코더가 알려 주는 lookahead. 디코더는 지연을 더하지 않는다.
+fn opus_delay_ms() -> f32 {
+    let mut enc = opus::Encoder::new(48_000, opus::Channels::Mono, opus::Application::LowDelay).expect("Opus 인코더");
+    enc.get_lookahead().expect("Opus lookahead") as f32 / 48.0
 }
 
 struct Row {
@@ -53,36 +72,38 @@ struct Row {
     in_buf: usize,
     out_buf: usize,
     frame_ms: f32,
-    /// 프리셋의 지터 버퍼 한계(ms).
-    jitter_ms: (f32, f32),
+    /// 프리셋의 지터 버퍼 한계(ms)와 코덱.
+    preset: Preset,
     judge: Judge,
 }
+
+type Preset = ((f32, f32), Codec);
 
 /// 프리셋(클라이언트 `ENGINE_PRESETS`): 초저지연 64·2.5ms·0..40, 균형 128·5ms·0..80, 안정 256·10ms·20..150. 프로필은 기본 0.5.
 /// 장치 주기 가정은 `est_latency_budget_table`과 같다: ASIO는 요청 버퍼 그대로, WASAPI 독점은 최소 주기 3ms(144), IAudioClient3
 /// 저지연 공유는 2.67ms(128), cpal 공유 폴백은 10ms(48k 480 / 44.1k 441). 프리셋 버퍼가 그보다 크면 프리셋 버퍼.
 fn rows() -> Vec<Row> {
-    const ULTRA: (f32, f32) = (0.0, 40.0);
-    const BAL: (f32, f32) = (0.0, 80.0);
-    const STABLE: (f32, f32) = (20.0, 150.0);
+    const ULTRA: Preset = ((0.0, 40.0), Codec::Pcm16);
+    const BAL: Preset = ((0.0, 80.0), Codec::Opus);
+    const STABLE: Preset = ((20.0, 150.0), Codec::Opus);
     let known = |at_rtt10_ms: f32, over: [bool; 2]| Judge::Known { at_rtt10_ms, over };
     vec![
-        Row { label: "ASIO 128 / 2.5ms (GOAL 1-1 구성)", rate: 48_000, in_buf: 128, out_buf: 128, frame_ms: 2.5, jitter_ms: ULTRA, judge: Judge::Must },
-        Row { label: "초저지연 · ASIO 64 / 2.5ms", rate: 48_000, in_buf: 64, out_buf: 64, frame_ms: 2.5, jitter_ms: ULTRA, judge: Judge::Must },
-        Row { label: "초저지연 · WASAPI 독점 3ms(144) / 2.5ms (권장 설정)", rate: 48_000, in_buf: 144, out_buf: 144, frame_ms: 2.5, jitter_ms: ULTRA, judge: Judge::Must },
-        Row { label: "균형(기본 프리셋) · ASIO 128 / 5ms", rate: 48_000, in_buf: 128, out_buf: 128, frame_ms: 5.0, jitter_ms: BAL, judge: known(KNOWN[0], OVER[0]) },
-        Row { label: "균형 · WASAPI 독점 3ms(144) / 5ms (권장 설정 + 기본 프리셋)", rate: 48_000, in_buf: 144, out_buf: 144, frame_ms: 5.0, jitter_ms: BAL, judge: known(KNOWN[1], OVER[1]) },
-        Row { label: "균형 · IAudioClient3 공유 2.67ms(128) / 5ms (앱 기본 드라이버)", rate: 48_000, in_buf: 128, out_buf: 128, frame_ms: 5.0, jitter_ms: BAL, judge: known(KNOWN[2], OVER[2]) },
-        Row { label: "초저지연 · cpal 공유 폴백 10ms(480) / 2.5ms", rate: 48_000, in_buf: 480, out_buf: 480, frame_ms: 2.5, jitter_ms: ULTRA, judge: known(KNOWN[3], OVER[3]) },
-        Row { label: "균형 · cpal 공유 폴백 10ms(480) / 5ms", rate: 48_000, in_buf: 480, out_buf: 480, frame_ms: 5.0, jitter_ms: BAL, judge: known(KNOWN[4], OVER[4]) },
-        Row { label: "균형 · cpal 공유 폴백 44.1k 10ms(441) / 5ms", rate: 44_100, in_buf: 441, out_buf: 441, frame_ms: 5.0, jitter_ms: BAL, judge: known(KNOWN[5], OVER[5]) },
-        Row { label: "안정 · WASAPI 독점 256 / 10ms", rate: 48_000, in_buf: 256, out_buf: 256, frame_ms: 10.0, jitter_ms: STABLE, judge: known(KNOWN[6], OVER[6]) },
-        Row { label: "안정 · cpal 공유 폴백 10ms(480) / 10ms", rate: 48_000, in_buf: 480, out_buf: 480, frame_ms: 10.0, jitter_ms: STABLE, judge: known(KNOWN[7], OVER[7]) },
-        Row { label: "안정 · cpal 공유 폴백 44.1k 10ms(441) / 10ms (1-1 est 32.75ms 행)", rate: 44_100, in_buf: 441, out_buf: 441, frame_ms: 10.0, jitter_ms: STABLE, judge: known(KNOWN[8], OVER[8]) },
+        Row { label: "ASIO 128 / 2.5ms (GOAL 1-1 구성)", rate: 48_000, in_buf: 128, out_buf: 128, frame_ms: 2.5, preset: ULTRA, judge: Judge::Must },
+        Row { label: "초저지연 · ASIO 64 / 2.5ms", rate: 48_000, in_buf: 64, out_buf: 64, frame_ms: 2.5, preset: ULTRA, judge: Judge::Must },
+        Row { label: "초저지연 · WASAPI 독점 3ms(144) / 2.5ms (권장 설정)", rate: 48_000, in_buf: 144, out_buf: 144, frame_ms: 2.5, preset: ULTRA, judge: Judge::Must },
+        Row { label: "균형(기본 프리셋) · ASIO 128 / 5ms", rate: 48_000, in_buf: 128, out_buf: 128, frame_ms: 5.0, preset: BAL, judge: known(KNOWN[0], OVER[0]) },
+        Row { label: "균형 · WASAPI 독점 3ms(144) / 5ms (권장 설정 + 기본 프리셋)", rate: 48_000, in_buf: 144, out_buf: 144, frame_ms: 5.0, preset: BAL, judge: known(KNOWN[1], OVER[1]) },
+        Row { label: "균형 · IAudioClient3 공유 2.67ms(128) / 5ms (앱 기본 드라이버)", rate: 48_000, in_buf: 128, out_buf: 128, frame_ms: 5.0, preset: BAL, judge: known(KNOWN[2], OVER[2]) },
+        Row { label: "초저지연 · cpal 공유 폴백 10ms(480) / 2.5ms", rate: 48_000, in_buf: 480, out_buf: 480, frame_ms: 2.5, preset: ULTRA, judge: known(KNOWN[3], OVER[3]) },
+        Row { label: "균형 · cpal 공유 폴백 10ms(480) / 5ms", rate: 48_000, in_buf: 480, out_buf: 480, frame_ms: 5.0, preset: BAL, judge: known(KNOWN[4], OVER[4]) },
+        Row { label: "균형 · cpal 공유 폴백 44.1k 10ms(441) / 5ms", rate: 44_100, in_buf: 441, out_buf: 441, frame_ms: 5.0, preset: BAL, judge: known(KNOWN[5], OVER[5]) },
+        Row { label: "안정 · WASAPI 독점 256 / 10ms", rate: 48_000, in_buf: 256, out_buf: 256, frame_ms: 10.0, preset: STABLE, judge: known(KNOWN[6], OVER[6]) },
+        Row { label: "안정 · cpal 공유 폴백 10ms(480) / 10ms", rate: 48_000, in_buf: 480, out_buf: 480, frame_ms: 10.0, preset: STABLE, judge: known(KNOWN[7], OVER[7]) },
+        Row { label: "안정 · cpal 공유 폴백 44.1k 10ms(441) / 10ms (1-1 est 32.75ms 행)", rate: 44_100, in_buf: 441, out_buf: 441, frame_ms: 10.0, preset: STABLE, judge: known(KNOWN[8], OVER[8]) },
     ]
 }
 
-/// 참고 행의 지금 값(RTT 10ms, ms)과 충족/초과 — 표를 처음 낸 2026-12-29 값. 순서는 `rows()`의 `known(..)` 순서.
+/// 참고 행의 지금 값(RTT 10ms의 앱 표시 값, ms)과 충족/초과("모델 밖 포함" 값 기준) — 표를 처음 낸 2026-12-29 값. 순서는 `rows()`의 `known(..)` 순서.
 const KNOWN: [f32; 9] = [21.42, 22.00, 21.42, 38.31, 38.90, 38.90, 46.12, 54.88, 54.88];
 const OVER: [[bool; 2]; 9] = [[false, false], [false, false], [false, false], [true, true], [true, true], [true, true], [true, true], [true, true], [true, true]];
 
@@ -94,12 +115,18 @@ struct Out {
     target_ms: f32,
     /// 모델 밖: 리샘플러 필터 지연(보내는 쪽 입력 단계 + 받는 쪽 출력 단계, ms).
     resampler_ms: f32,
+    /// 모델 밖: 코덱 지연(Opus lookahead, ms — PCM16이면 0).
+    codec_ms: f32,
 }
 
 impl Out {
     /// 앱 표시와 같은 식(`estimateEarLatencyMs`).
     fn ear_ms(&self, r: &Row, rtt_ms: f32) -> f32 {
         rtt_ms / 2.0 + self.in_ms + r.frame_ms + self.wall_ms + self.out_ms
+    }
+    /// 앱 표시에 없지만 값을 아는 지연(코덱 + 리샘플러).
+    fn outside_ms(&self) -> f32 {
+        self.codec_ms + self.resampler_ms
     }
 }
 
@@ -112,7 +139,7 @@ fn measure(r: &Row) -> Out {
     np.net_jitter_us = 1000;
     let mut sim = MultiSim::new(30.0, vec![np]);
     sim.out_buf = at48(r.out_buf);
-    sim.jitter_ms = r.jitter_ms;
+    sim.jitter_ms = r.preset.0;
     let res = run_multi(&sim);
     let p = &res.peers[0];
     assert_eq!(p.conceal_pct(), 0.0, "{}: 안정 회선에서 은닉(버퍼가 모자라게 낮다 — 표의 값이 의미 없다)", r.label);
@@ -127,6 +154,7 @@ fn measure(r: &Row) -> Out {
         buffer_med_ms: p.median_buffer(5.0, 30.0),
         target_ms: p.js.target_ms,
         resampler_ms: filter_delay_ms(r.rate, 48_000, q) + filter_delay_ms(48_000, r.rate, q),
+        codec_ms: if r.preset.1 == Codec::Opus { opus_delay_ms() } else { 0.0 },
     }
 }
 
@@ -135,18 +163,24 @@ fn ear_latency_budget_table() {
     let mut fails = Vec::new();
     let mut exceptions = Vec::new();
     println!("입→귀 = RTT/2 + 상대 입력 버퍼 + 상대 프레임 + playoutMs(벽시계 버퍼 지연 + 출력 버퍼). 안정 회선(망 지터 0~1ms), 양쪽 같은 구성, 프로필 0.5.");
-    println!("| 구성 | 상대 입력 | 프레임 | 벽시계 버퍼(중앙값 bufferMs / 목표) | 출력 | 모델 밖: 리샘플러 | **RTT 10ms** (≤ 25) | **RTT 30ms** (≤ 40) | 판정 |");
-    println!("|---|---|---|---|---|---|---|---|---|");
+    println!("모델 밖 = 앱 표시 식에 없지만 값을 아는 지연(Opus 코덱 lookahead {:.2}ms + 리샘플러). 예산과 견주는 값은 **모델 밖 포함**(= 앱 표시 + 모델 밖)이다.", opus_delay_ms());
+    println!("| 구성 | 상대 입력 | 프레임 | 벽시계 버퍼(중앙값 bufferMs / 목표) | 출력 | 앱 표시 RTT 10 / 30ms | 모델 밖(코덱 + 리샘플러) | **모델 밖 포함 RTT 10ms** (≤ 25, 여유) | **모델 밖 포함 RTT 30ms** (≤ 40, 여유) | 판정 |");
+    println!("|---|---|---|---|---|---|---|---|---|---|");
     for r in rows() {
         let o = measure(&r);
+        // 앱 표시 값(래칫이 보는 값)과, 예산과 견주는 값(모델 밖 포함)
         let ears = BUDGETS.map(|(rtt, _)| o.ear_ms(&r, rtt));
-        let over = [ears[0] > BUDGETS[0].1, ears[1] > BUDGETS[1].1];
-        let cell = |i: usize| format!("**{:.2}**{}", ears[i], if over[i] { " 초과" } else { "" });
+        let totals = ears.map(|e| e + o.outside_ms());
+        let over = [totals[0] > BUDGETS[0].1, totals[1] > BUDGETS[1].1];
+        let cell = |i: usize| {
+            let margin = BUDGETS[i].1 - totals[i];
+            format!("**{:.2}** ({})", totals[i], if over[i] { format!("{:.2} 초과", -margin) } else { format!("여유 {margin:.2}") })
+        };
         let verdict = match r.judge {
             Judge::Must => {
                 for i in 0..2 {
                     if over[i] {
-                        fails.push(format!("{}: RTT {}ms 입→귀 {:.2}ms > {}ms (GOAL 1-2)", r.label, BUDGETS[i].0, ears[i], BUDGETS[i].1));
+                        fails.push(format!("{}: RTT {}ms 입→귀 {:.2}ms(모델 밖 포함) > {}ms (GOAL 1-2)", r.label, BUDGETS[i].0, totals[i], BUDGETS[i].1));
                     }
                 }
                 "판정(지켜야 함)".to_string()
@@ -156,7 +190,7 @@ fn ear_latency_budget_table() {
                     fails.push(format!("{}: 참고 행이 더 나빠짐 — RTT 10ms {:.2}ms > 래칫 {at_rtt10_ms} + {RATCHET_TOL_MS}", r.label, ears[0]));
                 }
                 if over != known_over {
-                    fails.push(format!("{}: 충족/초과가 바뀜 — 지금 {over:?}, 적힌 값 {known_over:?} (RTT 10/30ms {:.2}/{:.2}ms). `KNOWN`·`OVER`와 GOAL-COVERAGE 표를 고칠 것", r.label, ears[0], ears[1]));
+                    fails.push(format!("{}: 충족/초과가 바뀜 — 지금 {over:?}, 적힌 값 {known_over:?} (모델 밖 포함 RTT 10/30ms {:.2}/{:.2}ms). `KNOWN`·`OVER`와 GOAL-COVERAGE 표를 고칠 것", r.label, totals[0], totals[1]));
                 }
                 // 래칫이 낡아 느슨해지지 않게: 값이 눈에 띄게 좋아져도 적힌 값을 고치게 한다.
                 if ears[0] < at_rtt10_ms - 2.0 {
@@ -164,21 +198,23 @@ fn ear_latency_budget_table() {
                 }
                 if over[0] || over[1] {
                     exceptions.push(format!(
-                        "{}: RTT 10ms {:.2}ms{} · RTT 30ms {:.2}ms{}",
+                        "{}: RTT 10ms {:.2}ms{} · RTT 30ms {:.2}ms{} (모델 밖 포함 — 앱 표시 {:.2} / {:.2}ms)",
                         r.label,
-                        ears[0],
+                        totals[0],
                         if over[0] { "(25 초과)" } else { "" },
-                        ears[1],
-                        if over[1] { "(40 초과)" } else { "" }
+                        totals[1],
+                        if over[1] { "(40 초과)" } else { "" },
+                        ears[0],
+                        ears[1]
                     ));
-                    format!("초과 — [결정] 필요(래칫 ≤ {at_rtt10_ms})")
+                    format!("초과 — [결정] 필요(앱 표시 래칫 ≤ {at_rtt10_ms})")
                 } else {
-                    format!("충족(참고, 래칫 ≤ {at_rtt10_ms})")
+                    format!("충족(참고, 앱 표시 래칫 ≤ {at_rtt10_ms})")
                 }
             }
         };
         println!(
-            "| {} | {:.2} | {:.2} | {:.2} ({:.2} / {:.2}) | {:.2} | {} | {} | {} | {verdict} |",
+            "| {} | {:.2} | {:.2} | {:.2} ({:.2} / {:.2}) | {:.2} | {:.2} / {:.2} | {} | {} | {} | {verdict} |",
             r.label,
             o.in_ms,
             r.frame_ms,
@@ -186,7 +222,9 @@ fn ear_latency_budget_table() {
             o.buffer_med_ms,
             o.target_ms,
             o.out_ms,
-            if o.resampler_ms > 0.0 { format!("+{:.2}", o.resampler_ms) } else { "—".into() },
+            ears[0],
+            ears[1],
+            if o.outside_ms() > 0.0 { format!("+{:.2} ({:.2} + {:.2})", o.outside_ms(), o.codec_ms, o.resampler_ms) } else { "—".into() },
             cell(0),
             cell(1),
         );

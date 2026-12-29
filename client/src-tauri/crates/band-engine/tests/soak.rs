@@ -20,7 +20,7 @@
 //!   (기본 600초, 엔진 상한 630초)이고 끝나면 방장이 2초 뒤 시작으로 다시 건다(60분이면 6곡 — 곡 시작 정렬도 되풀이해 본다).
 //! - **6엔진 모두** 공유 메트로놈(120BPM 4/4, 기준 p0)을 울린다.
 //! - **방장(p0) 하나만** 방송 탭을 **앱과 같은 경로**(`subscribe_mix_with_levels` — 믹스 20ms 청크 + 연주자별 레벨 묶음 100ms, P2-32)로
-//!   받고(레벨 판정: 묶음 수 ≥ 받은 믹스 청크 ÷ 5의 99% · seq 건너뜀 0 · 값이 유한·0..1 · 6명이 다 실림 ≥ 99% · 연주자별 평균 ≥ 0.05 —
+//!   받고(레벨 판정: 묶음 수 ≥ 받은 믹스 청크 ÷ 5의 99% · 묶음 사이 간격 < 500ms · seq 건너뜀 0 · 값이 유한·0..1 · 6명이 다 실림 ≥ 99% · 연주자별 평균 ≥ 0.05 —
 //!   `LIMIT_LEVEL_*`. CPU는 따로 재지 않는다: 탭 스레드·콜백의 레벨 누적 몫이 아래 CPU 판정(≤ 15%)에 그대로 들어간다)(관객 PA 값도 개인 믹스와 다르게 둔다 — 탭이 내보내는 것이 PA 버스다),
 //!   멀티트랙 + 믹스 녹음
 //!   (WAV 24비트 기본 형식, 내 입력 1 + 피어 5 + 믹스 1 = 7트랙)을 측정 구간 내내 한다. 방송·녹음은 방에서 한 사람이 하는 일이고,
@@ -135,9 +135,12 @@ const LIMIT_METRO_CLICK_DEV_PCT: f64 = 2.0;
 /// 방송 탭이 받은 프레임 / 기대(측정 시간 × 48k)의 최소(%). 장치 시계 −50ppm과 xrun 공백을 뺀 값.
 const LIMIT_TAP_MIN_PCT: f64 = 99.0;
 /// 연주자별 레벨 묶음(P2-32 — 방송 탭을 앱과 같은 `subscribe_mix_with_levels`로 건다, GOAL-COVERAGE "새 빈틈" ②)이 기대(믹스 청크
-/// 5개마다 하나)에 못 미쳐도 되는 한도(%). 탭 스레드가 밀려 한 번에 10청크 넘게 내면 묶음은 하나로 합쳐진다(`LevelTap::chunks`) —
-/// 그만큼이 "빠진 묶음"이다. 1%는 60분에 360개(36초 몫): 관람자 막대는 500 ms 끊기면 사라지므로 그보다 훨씬 드물어야 한다.
+/// 5개마다 하나)에 못 미쳐도 되는 한도(%). 탭 스레드가 밀려 한 번에 10청크 이상 내면 묶음은 하나로 합쳐진다(`LevelTap::chunks`) —
+/// 그만큼이 "빠진 묶음"이다. 1%는 60분에 360개(36초 몫)라 개수만으로는 긴 멈춤을 놓친다 — 멈춤은 아래 `LIMIT_LEVEL_GAP_MAX_MS`가 본다.
 const LIMIT_LEVEL_MIN_PCT: f64 = 99.0;
+/// 레벨 묶음 사이 간격의 상한(ms, 미만이어야 한다): 관람자 막대는 다음 틀 없이 500 ms가 지나면 빠진다(클라이언트
+/// `viewerLevels.ts` `LEVELS_STALL_MS`) — 그만큼 벌어진 간격 하나가 곧 관람자가 보는 끊김이다(#381 L3). 정상은 100 ms 안팎.
+const LIMIT_LEVEL_GAP_MAX_MS: f64 = 500.0;
 /// 연주자 6명(내 입력 + 피어 5)이 모두 실린 묶음의 최소 비율(%). 이탈이 없는 soak에서는 슬롯 주인이 바뀌지 않아 100이어야 하고,
 /// 1%는 측정 시작 언저리의 여유다.
 const LIMIT_LEVEL_FULL_MIN_PCT: f64 = 99.0;
@@ -1181,6 +1184,12 @@ fn judge_full(f: &FullReport, elapsed_s: f64) -> Vec<Check> {
             value: format!("{:.3} ({}개, 간격 최대 {:.0}ms)", s.level_pct, f.levels.bundles, f.levels.gap_max_ms),
             // 위는 100% + 묶음 하나(측정 시작 자리의 어긋남) — 더 오면 창이 겹쳤다.
             pass: Some(s.level_pct >= LIMIT_LEVEL_MIN_PCT && f.levels.bundles as f64 <= f.tap_frames as f64 / (960.0 * LEVEL_CHUNKS) + 1.0),
+        },
+        Check {
+            item: "레벨 묶음 사이 간격의 최대(ms) — 관람자 막대가 빠지는 500ms 미만",
+            limit: format!("< {LIMIT_LEVEL_GAP_MAX_MS}"),
+            value: format!("{:.0}", f.levels.gap_max_ms),
+            pass: Some(f.levels.bundles > 1 && f.levels.gap_max_ms < LIMIT_LEVEL_GAP_MAX_MS),
         },
         Check {
             item: "레벨 묶음 seq 건너뜀 · 범위 밖 값(유한·0..1) · 모르는 연주자",

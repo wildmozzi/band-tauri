@@ -124,7 +124,7 @@ cd client/src-tauri
 cargo run --release -p band-engine --example xrun_probe
 ```
 
-- 기본값: 드라이버 **WASAPI 독점**(GOAL의 권장 설정) · 프리셋 **균형**(버퍼 128 · 5ms) · **30분** · 기본 장치. **소리는 나지 않는다**(내 입력을 스피커로 내보내지 않는다 — 하울링 없음). 독점 모드라 도는 동안 **그 장치로 나가던 다른 앱 소리는 멈춘다**.
+- 기본값: 드라이버 **WASAPI 독점**(GOAL의 권장 설정) · 프리셋 **균형**(버퍼 128 · 5ms) · **30분** · 기본 장치. **소리는 나지 않는다**(내 입력을 스피커로 내보내지 않는다 — 모니터 게인을 스트림을 열기 전에 0으로 둔다, 하울링 없음). 독점 모드라 도는 동안 **그 장치로 나가던 다른 앱 소리는 멈춘다**.
 - 끝나면 화면 맨 아래에 판정 한 줄과 결과 파일 경로가 나온다. 파일은 실행한 폴더의 `xrun-probe-<시각>.json`이고 1분마다 덮어쓰므로 중간에 꺼도 그때까지가 남는다(`"complete": false`).
 - 릴리스로 돌린다(`--release`). 디버그 실행은 xrun이 실제보다 많이 나온다.
 
@@ -134,11 +134,15 @@ cargo run --release -p band-engine --example xrun_probe
 | `--minutes N` | 측정 시간(분). 30 미만이면 xrun이 0이어도 "판정 불가" | `30` |
 | `--preset ultraLow\|balanced\|stable` | 앱의 프리셋과 같은 값(버퍼·프레임·코덱·지터 한계) | `balanced` |
 | `--buffer N`, `--frame 2.5\|5\|10` | 프리셋 위에 덮어쓴다 | 프리셋 값 |
-| `--device "이름"` | 장치 이름(입·출력 같은 장치) | 기본 장치 |
+| `--list` | 재지 않고 장치 이름을 **방향마다** 보여 준다(`--driver`로 고른 계열 — WASAPI 공유·독점은 같은 목록). 아래 두 인자에 그 이름을 그대로 쓴다 | — |
+| `--input-device "이름"`, `--output-device "이름"` | 입력·출력 장치 이름. WASAPI는 방향마다 이름이 다르다(예: "마이크(…)"와 "스피커(…)") — 정확히 같아야 찾는다. 한쪽만 주면 다른 쪽은 기본 장치 | 기본 장치 |
+| `--device "이름"` | 입·출력 이름이 같은 장치(ASIO)의 줄임 꼴 — 둘 다에 같은 이름을 쓴다 | — |
 | `--warmup-s N` | 스트림을 연 직후 이만큼은 판정에서 뺀다(그동안의 xrun은 `warmupXruns`로 따로 적는다) | `5` |
 | `--out 파일.json` | 결과 파일 경로 | `xrun-probe-<시각>.json` |
 
-판정 줄(끝 코드: 통과·판정 불가 0, 실패 1, 인자 오류 2):
+끝 코드: **0** 통과·판정 불가(재기는 했다) · **1** 실패 · **2** 인자 오류 · **3** 장치를 열지 못해 재지 못했다(이름이 틀렸거나 다른 앱이 독점 중 — `--list`로 이름을 확인한다). `--help`·`--list`는 0.
+
+판정 줄:
 
 | 판정 | 조건 |
 |---|---|
@@ -148,6 +152,6 @@ cargo run --release -p band-engine --example xrun_probe
 
 예: `판정(GOAL 2-2 권장 설정 xrun 30분 0회): 통과 — 30.0분 동안 xrun 0 [wasapiExclusive 48000Hz 버퍼 144 · 주기 3.00ms]`
 
-파일에 든 것: 요청한 설정(`requested`), 실제로 열린 장치(`opened` — 백엔드·레이트·버퍼·주기·`estLatencyMs`), `xruns`(판정 값)·`warmupXruns`·`inputDiscontinuities`·`streamErrors`·`streamRestarts`·`deviceLost`·`streamFailed`, 분마다(`perMinute`)의 xrun·출력 콜백 실행시간 p99/최대(µs)·p99 ÷ 장치 주기(%)·콜백 수 ÷ 기대의 최소(% — 100 아래면 그 창에 콜백이 덜 불렸다)·워커가 늦게 깬 최대(µs), 판정(`verdict`), 마지막 엔진 통계(`lastStats`). 장치 이름은 `--device`로 준 것만 들어간다.
+파일에 든 것: 요청한 설정(`requested`), 실제로 열린 장치(`opened` — 백엔드·레이트·버퍼·주기·`estLatencyMs`), `xruns`(판정 값)·`warmupXruns`·`inputDiscontinuities`·`streamErrors`·`streamRestarts`·`deviceLost`·`streamFailed`, 분마다(`perMinute`)의 xrun·출력 콜백 실행시간 p99/최대(µs)·p99 ÷ 장치 주기(%)·콜백 수 ÷ 기대의 최소(% — 100 아래면 그 창에 콜백이 덜 불렸다)·워커가 늦게 깬 최대(µs), 판정(`verdict`), 마지막 엔진 통계(`lastStats`). 장치 이름은 인자로 준 것만 들어간다(`requested.inputDevice`·`outputDevice`).
 
 한계: 앱의 테스트 모드와 같은 엔진(입·출력 스트림, RT 콜백, 워커)이라 **피어가 없다** — 수신·디코드·믹스 부하는 들어 있지 않다. 합주 중의 xrun은 진단 zip(`diag_report`)으로 본다. 새 계수를 넣지 않았다: 엔진이 이미 내는 통계를 1초마다 읽을 뿐이라 콜백 경로는 앱과 같다. 판정 논리는 `cargo test`가 가짜 장치로 본다(`examples/xrun_probe.rs`의 `tests`).
