@@ -14,7 +14,8 @@
 //!   `["F"]` 앞에서부터 쪽 길이로 걸어가며(캡처는 보지 않음, 다 들어오지 않는 쪽에서 멈춤) 모든 쪽 CRC 다시 맞추기.
 //!
 //! 기본 `cargo test`: 사례 `CI_CASES`개를 만들어 디스크의 corpus와 **바이트 단위로 같은지**(변형기·엔진 판정이 그대로인지) 보고,
-//! 사례마다 panic 없음·끝남(사례당 시간 상한)·메모리 상한(아래 `ALLOC_*`)을 단언한다. 다시 쓰기(엔진 규칙·변형기를 바꿨을 때):
+//! 사례마다 panic 없음·끝남(사례당 시간 상한, 돌아오지 않으면 감시견 `start_watchdog`이 사례 번호를 찍고 중단)·메모리 상한(`alloc_cap`)을
+//! 단언하고, `OggError`의 모든 사유가 한 번 이상 나오는지 본다(`all_rules`). 다시 쓰기(엔진 규칙·변형기를 바꿨을 때):
 //! `cd client/src-tauri && BAND_BACKING_FIXTURES_BLESS=1 cargo test -p band-dsp --test ogg_differential`(다시 쓴 실행은 실패로 끝난다).
 //!
 //! 긴 판(손으로): `BAND_FUZZ_LONG=1 BAND_FUZZ_ITERS=200000 BAND_OGG_FUZZ_SEED=7 cargo test -p band-dsp --release --test ogg_differential
@@ -24,11 +25,11 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use band_dsp::backing::index::OggOpusStem;
+use band_dsp::backing::index::{OggError, OggOpusStem};
 
 // ---------------------------------------------------------------------------
 // 메모리 상한 단언용 할당 계수기(이 시험 바이너리 전체에 걸린다. 짧은 판 시험은 이 파일에 하나뿐이라 겹쳐 세지 않는다)
@@ -951,13 +952,46 @@ struct Run {
     memory_bytes: usize,
 }
 
-fn run(bytes: &[u8]) -> Run {
+/// 감시견: 검사가 돌아오지 않으면(무한 루프) `CASE_TIME_LIMIT` 단언은 끝내 재지 못한다. 별도 스레드가 지금 사례와 시작 시각을 보고
+/// `HANG_LIMIT`를 넘으면 사례 번호를 찍고 프로세스를 끝낸다(CI 잡 시간 한도까지 멈춰 있지 않게, 어느 사례인지 남게).
+/// 서버 쪽은 같은 corpus라 여기서 찾은 번호로 재현한다(동기 검사는 이벤트 루프를 막아 node 안에서 감시할 수 없다).
+const HANG_LIMIT: Duration = Duration::from_secs(10);
+/// 지금 검사 중인 사례 번호 + 1(0 = 검사 중 아님)과 그 시작 시각(`epoch()`부터 ms).
+static CURRENT_CASE: AtomicU64 = AtomicU64::new(0);
+static CASE_STARTED_MS: AtomicU64 = AtomicU64::new(0);
+
+fn epoch() -> Instant {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
+
+fn start_watchdog() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| {
+        epoch();
+        std::thread::spawn(|| loop {
+            std::thread::sleep(Duration::from_millis(100));
+            let case = CURRENT_CASE.load(Ordering::Acquire);
+            let started = CASE_STARTED_MS.load(Ordering::Acquire);
+            let now = epoch().elapsed().as_millis() as u64;
+            if case != 0 && now.saturating_sub(started) > HANG_LIMIT.as_millis() as u64 {
+                eprintln!("ogg 차등 퍼징: 사례 {}의 검사가 {:?} 넘게 돌아오지 않는다(무한 루프) — 중단", case - 1, HANG_LIMIT);
+                std::process::abort();
+            }
+        });
+    });
+}
+
+fn run(case: usize, bytes: &[u8]) -> Run {
     let data: Arc<[u8]> = Arc::from(bytes);
     let before = LIVE.load(Ordering::Relaxed);
     PEAK.store(before, Ordering::Relaxed);
+    CASE_STARTED_MS.store(epoch().elapsed().as_millis() as u64, Ordering::Release);
+    CURRENT_CASE.store(case as u64 + 1, Ordering::Release);
     let t = Instant::now();
     let res = std::panic::catch_unwind(|| OggOpusStem::parse(data.clone(), SERVER_MAX_FRAMES));
     let took = t.elapsed();
+    CURRENT_CASE.store(0, Ordering::Release);
     let peak_extra = PEAK.load(Ordering::Relaxed).saturating_sub(before);
     let res = res.unwrap_or_else(|_| panic!("OggOpusStem::parse가 panic했다(입력 {} 바이트)", bytes.len()));
     let (verdict, memory_bytes) = match res {
@@ -1003,8 +1037,9 @@ fn corpus(seed: u64, n: usize) -> (String, Stats) {
         max_peak_ratio: 0.0,
         max_peak: 0,
     };
+    start_watchdog();
     for (i, c) in cases.iter().enumerate() {
-        let r = run(&c.bytes);
+        let r = run(i, &c.bytes);
         assert!(r.took < CASE_TIME_LIMIT, "사례 {i}({}): 검사가 {:?} 걸렸다", c.name, r.took);
         let cap = alloc_cap(c.bytes.len());
         assert!(r.peak_extra <= cap, "사례 {i}({}): 검사 중 할당 {} > 상한 {cap}(입력 {})", c.name, r.peak_extra, c.bytes.len());
@@ -1052,6 +1087,23 @@ fn corpus(seed: u64, n: usize) -> (String, Stats) {
     (out, stats)
 }
 
+/// `OggError`의 모든 사유 코드. match가 빠짐없어야 컴파일되므로 사유가 늘면 여기도 늘어야 한다(목록과 enum이 어긋나지 않는다).
+fn all_rules() -> Vec<&'static str> {
+    use OggError::*;
+    let all = [
+        Truncated, Capture, PageVersion, PageFlags, Crc, Serial, Bos, OpusHead, Channels, Mapping, Gain, OpusTags, HeaderGranule, Continued,
+        Packet, OpusMode, PacketSize, Granule, Eos, NoEos, EndTrim, PreSkip, ZeroLength, DanglingPacket, TrailingBytes, NoAudio, TooLong,
+    ];
+    for e in all {
+        match e {
+            Truncated | Capture | PageVersion | PageFlags | Crc | Serial | Bos | OpusHead | Channels | Mapping | Gain | OpusTags
+            | HeaderGranule | Continued | Packet | OpusMode | PacketSize | Granule | Eos | NoEos | EndTrim | PreSkip | ZeroLength
+            | DanglingPacket | TrailingBytes | NoAudio | TooLong => {}
+        }
+    }
+    all.iter().map(|e| e.code()).collect()
+}
+
 fn report(stats: &Stats, n: usize, took: Duration) {
     eprintln!("ogg 차등 퍼징: 사례 {n}개, {:.2}초(만들기 + 엔진 판정)", took.as_secs_f64());
     eprintln!("  사례당 최대 {:?}, 검사 중 할당 최대 {} 바이트(입력 대비 최대 {:.3})", stats.max_took, stats.max_peak, stats.max_peak_ratio);
@@ -1067,7 +1119,9 @@ fn differential_corpus_matches_engine() {
     report(&stats, CI_CASES, t.elapsed());
     // 전략·판정이 고루 나오는가(변형기가 조용히 망가져 모두 `crc`로 떨어지는 것을 막는다)
     assert!(stats.by_rule.get("ok").copied().unwrap_or(0) >= CI_CASES / 50, "통과 사례가 너무 적다: {:?}", stats.by_rule);
-    assert!(stats.by_rule.len() >= 20, "거부 사유가 너무 적게 나온다: {:?}", stats.by_rule);
+    // 모든 거부 사유가 한 번 이상 나온다 — 변형기가 망가져 깊은 규칙(`too-long`·`end-trim`·`pre-skip` …)이 조용히 빠지지 않게
+    let missing: Vec<_> = all_rules().into_iter().filter(|r| !stats.by_rule.contains_key(*r)).collect();
+    assert!(missing.is_empty(), "corpus에 한 번도 나오지 않은 사유: {missing:?} (분포 {:?})", stats.by_rule);
     let path = fixture_dir().join("fuzz/corpus.json");
     if std::env::var("BAND_BACKING_FIXTURES_BLESS").as_deref() == Ok("1") {
         let disk = std::fs::read_to_string(&path).ok().map(|s| s.replace("\r\n", "\n"));

@@ -8,6 +8,9 @@
  *
  * 사례마다: 서버 검사기 세 판(동기·조각 단위 비동기·파일)이 서로 같고 엔진 판정과 같다(통과/거부, 판정, 사유, 길이). 어느 판도 예외를 던지지 않고,
  * 사례 하나가 시간 상한 안에 끝난다. 다른 corpus(긴 판 출력)는 `BAND_OGG_FUZZ_CORPUS=<경로>`로 준다.
+ * 한계: 시간 상한은 검사가 **돌아온 뒤** 잰다. 동기 검사의 무한 루프는 이벤트 루프를 막아 node 안에서 끊을 수 없으므로 CI 잡 시간 한도로
+ * 드러난다 — 같은 corpus의 엔진 쪽 감시견(`ogg_differential.rs` `start_watchdog`)이 멈춘 사례 번호를 찍는 쪽이다. 비동기(조각) 판의 멈춤은
+ * 이 시험의 `timeout`이 잡는다.
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -128,10 +131,12 @@ describe('backing Ogg validator — differential fuzz against the engine (fixtur
     assert.equal(corpus.version, 1)
     assert.equal(corpus.maxFrames, BACKING_MAX_FRAMES, '두 쪽을 서버 길이 한도로 견준다')
     corpus.bases.forEach((f, i) => assert.equal(bases[i].length, f.bytes, `${f.file}: 바탕 파일이 corpus를 만들 때와 다르다`))
+    // 긴 판 corpus(경로를 잘못 준 빈 파일 포함)도 0개를 대조하고 녹색이 되지 않게 늘 본다
+    assert.ok(corpus.cases.length > 0, '사례가 없다')
     if (!process.env.BAND_OGG_FUZZ_CORPUS) assert.ok(corpus.cases.length >= 4000, `사례 ${corpus.cases.length}개`)
   })
 
-  it('every case: same verdict, rule and length as the engine; sync, windowed and file scans agree; no throw; bounded time', async () => {
+  it('every case: same verdict, rule and length as the engine; sync, windowed and file scans agree; no throw; bounded time', { timeout: process.env.BAND_OGG_FUZZ_CORPUS ? Infinity : 120_000 }, async () => {
     const t0 = performance.now()
     const mismatches: string[] = []
     const dir = mkdtempSync(join(tmpdir(), 'band-ogg-fuzz-'))
