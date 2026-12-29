@@ -128,3 +128,9 @@ test = true
 [[example]]
 name = "policy_matrix"
 test = true
+
+# 화면 부하 프로브(HUMAN-CHECKS A22의 자동 대역): 가짜 장치 풀메시를 돌려 콜백 늦음·은닉률·레벨 간격을 JSON으로 낸다.
+# 화면 조건을 번갈아 돌려 견주는 것은 `client/e2e/tools/ui-audio-proof.mjs`. 가짜 장치만 쓴다.
+[[example]]
+name = "ui_load_probe"
+test = true

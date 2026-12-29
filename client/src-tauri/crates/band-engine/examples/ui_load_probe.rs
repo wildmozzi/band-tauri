@@ -1,0 +1,652 @@
+//! 화면 부하 프로브(HUMAN-CHECKS A22의 자동 대역, GOAL-COVERAGE "화면이 연주를 방해하는가"): 가짜 장치 엔진 N개를 127.0.0.1
+//! 풀메시로 이어 `--seconds`(기본 120초) 동안 연주시키고, **같은 PC에서 다른 프로세스(브라우저·앱 화면)가 일할 때 엔진이 밀리는지**를
+//! 볼 수 있는 값을 JSON 한 덩이로 낸다. 판정은 없다 — 조건(화면 없음 / 화면 그림 / 무거운 화면)을 번갈아 돌려 서로 견주는 것은
+//! `client/e2e/tools/ui-audio-proof.mjs`가 한다(MEASURE.md 10절).
+//!
+//! ```text
+//! cd client/src-tauri
+//! cargo run --release -p band-engine --example ui_load_probe -- --seconds 120 --out probe.json
+//! cargo run --release -p band-engine --example ui_load_probe -- --engines 2 --preset ultraLow --seconds 30
+//! ```
+//!
+//! 무엇을 재는가(엔진 코드는 건드리지 않는다 — 콜백 시각은 가짜 장치의 입력 생성기 안에서, 나머지는 `EngineStats`를 1초마다 읽는다):
+//! - **콜백 늦음**(`callback.latenessUs`): 가짜 장치 입력 스레드(실제 장치 콜백과 같은 MMCSS "Pro Audio" 승격)가 제 격자 시각보다
+//!   얼마나 늦게 불렸나 — 다른 프로세스에 CPU를 뺏기면 여기부터 늘어난다. 그리고 콜백 간격이 주기에서 벗어난 양(`intervalDevUs`),
+//!   1ms·한 주기 넘게 늦은 횟수. 가짜 장치의 무작위 기상 지연은 끈다(`wake_jitter_us = 0` — OS가 만든 늦음만 남게).
+//! - xrun(출력 언더런 + 입력 오버런), 콜백 실행시간 p99·최대, 워커가 늦게 깬 양 p99·최대
+//! - 은닉률(전체·5초 창 최대), 지터 버퍼 지연 p50·p99, 이탈 초
+//! - 엔진 CPU: 워커 스레드(코어 1개 = 100), 프로세스 전체 ÷ 엔진 수
+//! - 레벨 묶음(엔진 0의 방송 탭 — 앱과 같은 `subscribe_mix_with_levels`): 묶음 사이 간격 p50·p99·최대(기대 100ms), seq 건너뜀
+//!
+//! 한계: 가짜 장치다 — 실제 WASAPI·ASIO 드라이버의 콜백(이벤트 구동)이 화면 부하에 밀리는지는 `xrun_probe`(실제 장치)와
+//! [사람] A22가 본다. 엔진 N개가 한 프로세스에 있어 스레드끼리 스스로 다툰다(제품은 엔진 1개) — `--engines 2`가 제품에 가깝다.
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use band_dsp::config::{CodecKind, EngineConfig};
+use band_dsp::mixer::MixControls;
+use band_dsp::types::PeerStateKind;
+use band_engine::testing::engine::device::fake::FakeBackend;
+use band_engine::testing::engine::levels::MixLevels;
+use band_engine::testing::engine::report::EngineStats;
+use band_engine::testing::engine::Engine;
+use band_engine::testing::net::peer::{Candidate, CandidateKind, LocalDescriptor};
+use band_engine::testing::net::NetOptions;
+use band_engine::testing::sys::cpu::{cycle_pct, process_cycles, tsc_now};
+use serde_json::{json, Value};
+
+const HELP: &str = "ui_load_probe [--engines 6] [--seconds 120] [--warmup-s 8] [--preset balanced|ultraLow] [--label 이름] [--out 파일.json]\n가짜 장치 엔진 풀메시를 돌려 콜백 늦음·xrun·은닉률·버퍼 지연·엔진 CPU·레벨 묶음 간격을 JSON으로 낸다(판정 없음)";
+const RATE: u32 = 48_000;
+/// 히스토그램 칸 너비(µs)와 칸 수: 20µs × 5000 = 100ms까지(넘으면 마지막 칸 — 최대는 따로 든다).
+const BIN_US: u64 = 20;
+const BINS: usize = 5000;
+
+#[derive(Debug, Clone, PartialEq)]
+struct Opts {
+    engines: usize,
+    seconds: f64,
+    warmup_s: f64,
+    preset: &'static str,
+    label: String,
+    out: Option<PathBuf>,
+    help: bool,
+}
+
+/// 프리셋(클라이언트 `ENGINE_PRESETS`·`tests/soak.rs`와 같은 값): (이름, 버퍼, 프레임 ms, 코덱, 지터 최대 ms, 프로필).
+const PRESETS: [(&str, u32, f32, CodecKind, f32, f32); 2] = [("balanced", 128, 5.0, CodecKind::Opus, 80.0, 0.5), ("ultraLow", 64, 2.5, CodecKind::Pcm16, 40.0, 0.0)];
+
+fn parse_opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
+    let mut o = Opts { engines: 6, seconds: 120.0, warmup_s: 8.0, preset: "balanced", label: String::new(), out: None, help: false };
+    let mut it = args.into_iter();
+    while let Some(k) = it.next() {
+        let mut val = || it.next().ok_or_else(|| format!("{k}: 값이 없다"));
+        let num = |s: String| s.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| format!("{k}: 숫자가 아니다 — {s}"));
+        match k.as_str() {
+            "--engines" => o.engines = Some(num(val()?)? as usize).filter(|n| (2..=6).contains(n)).ok_or("--engines: 2..6")?,
+            "--seconds" => o.seconds = Some(num(val()?)?).filter(|s| *s > 0.0).ok_or("--seconds: 0보다 커야 한다")?,
+            "--warmup-s" => o.warmup_s = Some(num(val()?)?).filter(|s| *s >= 0.0).ok_or("--warmup-s: 0 이상")?,
+            "--preset" => {
+                let v = val()?;
+                o.preset = PRESETS.iter().map(|p| p.0).find(|n| *n == v).ok_or_else(|| format!("--preset: balanced | ultraLow — {v}"))?
+            }
+            "--label" => o.label = val()?,
+            "--out" => o.out = Some(PathBuf::from(val()?)),
+            "--help" | "-h" => o.help = true,
+            other => return Err(format!("모르는 인자: {other}\n{HELP}")),
+        }
+    }
+    Ok(o)
+}
+
+impl Opts {
+    fn config(&self) -> EngineConfig {
+        let p = PRESETS.iter().find(|p| p.0 == self.preset).unwrap_or(&PRESETS[0]);
+        EngineConfig {
+            buffer_size: p.1,
+            frame_ms: p.2,
+            codec: p.3,
+            channels: 1,
+            input_channels: vec![0],
+            jitter_min_ms: Some(0.0),
+            jitter_max_ms: Some(p.4),
+            jitter_profile: Some(p.5),
+            ..Default::default()
+        }
+    }
+}
+
+/// 콜백 스레드가 쓰는 히스토그램: 미리 잡은 원자 칸만 건드린다(할당·락 없음).
+struct Hist {
+    bins: Vec<AtomicU32>,
+    max_us: AtomicU64,
+}
+
+/// 히스토그램을 읽은 값(µs). 분위수는 칸의 위쪽 끝(올림)이다.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Quant {
+    count: u64,
+    p50: u64,
+    p99: u64,
+    p999: u64,
+    max: u64,
+}
+
+impl Hist {
+    fn new() -> Self {
+        Self { bins: (0..BINS).map(|_| AtomicU32::new(0)).collect(), max_us: AtomicU64::new(0) }
+    }
+
+    fn record(&self, us: u64) {
+        let i = ((us / BIN_US) as usize).min(BINS - 1);
+        self.bins[i].fetch_add(1, Ordering::Relaxed);
+        self.max_us.fetch_max(us, Ordering::Relaxed);
+    }
+
+    fn counts(&self) -> Vec<u64> {
+        self.bins.iter().map(|b| b.load(Ordering::Relaxed) as u64).collect()
+    }
+}
+
+/// 칸 수 합(여러 엔진의 히스토그램을 더한 것)에서 분위수.
+fn quantiles(counts: &[u64], max: u64) -> Quant {
+    let count: u64 = counts.iter().sum();
+    let at = |p: f64| -> u64 {
+        if count == 0 {
+            return 0;
+        }
+        let rank = ((p * count as f64).ceil() as u64).clamp(1, count);
+        let mut acc = 0;
+        for (i, c) in counts.iter().enumerate() {
+            acc += c;
+            if acc >= rank {
+                // 마지막 칸은 "그 이상"이라 최대로 답한다
+                return if i == counts.len() - 1 { max } else { ((i as u64 + 1) * BIN_US).min(max.max(BIN_US)) };
+            }
+        }
+        max
+    };
+    Quant { count, p50: at(0.5), p99: at(0.99), p999: at(0.999), max }
+}
+
+/// `us` 이상인 표본 수(칸 경계로 내림 — `us`는 `BIN_US`의 배수로 준다).
+fn count_at_least(counts: &[u64], us: u64) -> u64 {
+    counts.iter().skip((us / BIN_US) as usize).sum()
+}
+
+/// 가짜 장치 입력 콜백의 시각 기록(엔진마다 하나). `armed`가 서야 센다(예열 제외).
+struct CallbackClock {
+    t0: Instant,
+    /// 장치 시계 오차를 넣은 프레임당 초.
+    frame_s: f64,
+    armed: Arc<AtomicBool>,
+    /// 직전 콜백 시각(t0부터 ns, 0 = 없음).
+    last_ns: AtomicU64,
+    late: Hist,
+    dev: Hist,
+}
+
+impl CallbackClock {
+    /// 입력 콜백 안에서 부른다: 블록 `[start, start + frames)`의 콜백은 격자 `t0 + (start + frames) × frame_s`에 불려야 한다
+    /// (`engine::device::fake` 입력 루프).
+    fn tick(&self, start: u64, frames: usize) {
+        let now_ns = self.t0.elapsed().as_nanos() as u64;
+        let prev = self.last_ns.swap(now_ns.max(1), Ordering::Relaxed);
+        if !self.armed.load(Ordering::Relaxed) {
+            return;
+        }
+        let grid_ns = ((start + frames as u64) as f64 * self.frame_s * 1e9) as u64;
+        self.late.record(now_ns.saturating_sub(grid_ns) / 1000);
+        if prev > 0 {
+            let period_ns = (frames as f64 * self.frame_s * 1e9) as u64;
+            self.dev.record(now_ns.saturating_sub(prev).abs_diff(period_ns) / 1000);
+        }
+    }
+}
+
+fn test_net() -> NetOptions {
+    NetOptions { port: 0, stun_servers: vec![], gather_lan: false, extra_candidates: vec![], allow_loopback_candidates: true, cancel: None }
+}
+
+/// 엔진 i의 가짜 장치: 엔진마다 다른 사인 입력·장치 시계(−50..+50ppm, soak와 같다). 무작위 기상 지연은 없다.
+fn backend(i: usize, n: usize, clock: Arc<CallbackClock>) -> FakeBackend {
+    let hz = 220.0 * (i + 1) as f64;
+    let mut b = FakeBackend::new(
+        RATE,
+        Arc::new(move |start: u64, ch: usize, buf: &mut [f32]| {
+            clock.tick(start, buf.len() / ch.max(1));
+            for (k, frame) in buf.chunks_exact_mut(ch).enumerate() {
+                let t = (start + k as u64) as f64 / RATE as f64;
+                frame.fill((t * hz * 2.0 * std::f64::consts::PI).sin() as f32 * 0.3);
+            }
+        }),
+    );
+    b.record_output = false;
+    let ppm = drift_ppm(i, n);
+    b.in_drift_ppm = ppm;
+    b.out_drift_ppm = ppm;
+    b.wake_jitter_us = 0;
+    b.seed = 0x7a10 + i as u64;
+    b
+}
+
+fn drift_ppm(i: usize, n: usize) -> f64 {
+    (i as f64 - (n as f64 - 1.0) / 2.0) * 20.0
+}
+
+fn addr(e: &Engine) -> SocketAddr {
+    format!("127.0.0.1:{}", e.local_port().unwrap()).parse().unwrap()
+}
+
+fn with_candidate(d: &LocalDescriptor, a: SocketAddr) -> LocalDescriptor {
+    LocalDescriptor { candidates: vec![Candidate { kind: CandidateKind::Lan, addr: a.to_string() }], ..d.clone() }
+}
+
+/// 정렬된 표본의 분위수(최근접 순위). 비었으면 None.
+fn q(sorted: &[f32], p: f64) -> Option<f32> {
+    if sorted.is_empty() {
+        return None;
+    }
+    let rank = ((p * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len());
+    Some(sorted[rank - 1])
+}
+
+fn sorted(mut v: Vec<f32>) -> Vec<f32> {
+    v.retain(|x| x.is_finite());
+    v.sort_by(|a, b| a.total_cmp(b));
+    v
+}
+
+/// 레벨 묶음 받은 기록(탭 스레드가 쓴다 — RT 아님).
+#[derive(Default)]
+struct LevelLog {
+    last_at: Option<Instant>,
+    last_seq: Option<u32>,
+    gaps_ms: Vec<f32>,
+    seq_breaks: u64,
+    bundles: u64,
+}
+
+impl LevelLog {
+    fn add(&mut self, l: &MixLevels, now: Instant, armed: bool) {
+        let prev_at = self.last_at.replace(now);
+        let prev_seq = self.last_seq.replace(l.seq);
+        if !armed {
+            return;
+        }
+        self.bundles += 1;
+        if let Some(at) = prev_at {
+            self.gaps_ms.push(now.duration_since(at).as_secs_f32() * 1000.0);
+        }
+        if prev_seq.is_some_and(|p| l.seq != p.wrapping_add(1)) {
+            self.seq_breaks += 1;
+        }
+    }
+}
+
+/// 1초 표본에서 모은 값.
+#[derive(Default)]
+struct Ticks {
+    buffer_ms: Vec<f32>,
+    target_ms: Vec<f32>,
+    conceal_win_max: f32,
+    off_secs: u32,
+    worker_pct: Vec<f32>,
+    callback_load_pct: Vec<f32>,
+    cb_p99_us: Vec<f32>,
+    cb_max_us: f32,
+    wake_p99_us: Vec<f32>,
+    wake_max_us: f32,
+    ticks: u32,
+    late_ticks: u32,
+}
+
+impl Ticks {
+    fn add(&mut self, stats: &[EngineStats]) {
+        self.ticks += 1;
+        for s in stats {
+            for p in &s.peers {
+                if p.state != PeerStateKind::Connected {
+                    self.off_secs += 1;
+                }
+                self.buffer_ms.push(p.buffer_ms);
+                self.target_ms.push(p.target_ms);
+                self.conceal_win_max = self.conceal_win_max.max(p.conceal_pct);
+            }
+            let c = &s.cpu;
+            if let Some(w) = c.worker_pct {
+                self.worker_pct.push(w);
+            }
+            if c.callbacks > 0 {
+                self.callback_load_pct.push(c.callback_load_pct);
+                self.cb_p99_us.push(c.callback_p99_us);
+                self.cb_max_us = self.cb_max_us.max(c.callback_max_us);
+            }
+            if c.window_ms > 0.0 {
+                self.wake_p99_us.push(c.worker_wake_p99_us);
+                self.wake_max_us = self.wake_max_us.max(c.worker_wake_max_us);
+            }
+        }
+    }
+}
+
+fn mean(v: &[f32]) -> Option<f32> {
+    (!v.is_empty()).then(|| v.iter().sum::<f32>() / v.len() as f32)
+}
+
+fn max(v: &[f32]) -> Option<f32> {
+    v.iter().copied().reduce(f32::max)
+}
+
+/// 전체 은닉률(%): 누적 은닉 프레임 ÷ (측정 시간 × 프레임률 × 쌍 수).
+fn conceal_all_pct(concealed: u64, elapsed_s: f64, frame_ms: f32, links: usize) -> f64 {
+    let frames = elapsed_s * 1000.0 / frame_ms as f64 * links as f64;
+    if frames > 0.0 {
+        concealed as f64 / frames * 100.0
+    } else {
+        0.0
+    }
+}
+
+fn quant_json(x: Quant) -> Value {
+    json!({ "p50": x.p50, "p99": x.p99, "p999": x.p999, "max": x.max })
+}
+
+fn main() {
+    let o = match parse_opts(std::env::args().skip(1)) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+    };
+    if o.help {
+        println!("{HELP}");
+        return;
+    }
+    let cfg = o.config();
+    let n = o.engines;
+    let started_unix = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    eprintln!("# 화면 부하 프로브: 엔진 {n} · {} (버퍼 {} · {}ms) · 예열 {}초 + {}초", o.preset, cfg.buffer_size, cfg.frame_ms, o.warmup_s, o.seconds);
+
+    let armed = Arc::new(AtomicBool::new(false));
+    let t0 = Instant::now();
+    let clocks: Vec<Arc<CallbackClock>> = (0..n)
+        .map(|i| {
+            Arc::new(CallbackClock {
+                t0,
+                frame_s: 1.0 / RATE as f64 / (1.0 + drift_ppm(i, n) * 1e-6),
+                armed: armed.clone(),
+                last_ns: AtomicU64::new(0),
+                late: Hist::new(),
+                dev: Hist::new(),
+            })
+        })
+        .collect();
+    let mut engines: Vec<Engine> = (0..n)
+        .map(|i| {
+            let mut b = backend(i, n, clocks[i].clone());
+            b.t0 = Some(t0);
+            Engine::start(cfg.clone(), Arc::new(b), Arc::new(MixControls::default()), Some((format!("p{i}"), test_net()))).expect("엔진 시작")
+        })
+        .collect();
+    for (i, e) in engines.iter().enumerate() {
+        for (j, other) in engines.iter().enumerate() {
+            if i != j {
+                e.add_peer(format!("p{j}"), &with_candidate(other.descriptor().unwrap(), addr(other))).expect("피어 추가");
+            }
+        }
+    }
+    let t_conn = Instant::now();
+    while !engines.iter().all(|e| {
+        let s = e.stats();
+        s.peers.len() == n - 1 && s.peers.iter().all(|p| p.state == PeerStateKind::Connected)
+    }) {
+        if t_conn.elapsed() > Duration::from_secs(30) {
+            eprintln!("풀메시 연결 실패");
+            std::process::exit(3);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // 엔진 0의 방송 탭을 앱과 같은 경로로(믹스 20ms 청크 + 레벨 묶음 100ms)
+    let levels = Arc::new(parking_lot::Mutex::new(LevelLog::default()));
+    let mix_chunks = Arc::new(AtomicU64::new(0));
+    {
+        let (lv, chunks, on, on2) = (levels.clone(), mix_chunks.clone(), armed.clone(), armed.clone());
+        engines[0]
+            .subscribe_mix_with_levels(
+                Box::new(move |_| {
+                    if on.load(Ordering::Relaxed) {
+                        chunks.fetch_add(1, Ordering::Relaxed);
+                    }
+                }),
+                Some(Box::new(move |l| lv.lock().add(&l, Instant::now(), on2.load(Ordering::Relaxed)))),
+            )
+            .expect("방송 탭 구독");
+    }
+    std::thread::sleep(Duration::from_secs_f64(o.warmup_s));
+
+    // 측정 시작
+    let s0: Vec<EngineStats> = engines.iter().map(|e| e.stats()).collect();
+    let x0: u64 = s0.iter().map(|s| s.xruns).sum();
+    let conc0: u64 = s0.iter().flat_map(|s| s.peers.iter().map(|p| p.concealed)).sum();
+    let late0: u64 = s0.iter().flat_map(|s| s.peers.iter().map(|p| p.late)).sum();
+    armed.store(true, Ordering::SeqCst);
+    let (pc0, tsc0) = (process_cycles(), tsc_now());
+    let m0 = Instant::now();
+    let total = Duration::from_secs_f64(o.seconds);
+    let tick = Duration::from_secs(1);
+    let mut next = m0 + tick;
+    let mut t = Ticks::default();
+    let mut last = s0;
+    while m0.elapsed() < total {
+        let now = Instant::now();
+        if next > now {
+            std::thread::sleep((next - now).min(total.saturating_sub(m0.elapsed()).max(Duration::from_millis(1))));
+        } else if now - next > tick / 2 {
+            t.late_ticks += 1;
+        }
+        next += tick;
+        last = engines.iter().map(|e| e.stats()).collect();
+        t.add(&last);
+    }
+    armed.store(false, Ordering::SeqCst);
+    let elapsed_s = m0.elapsed().as_secs_f64();
+    let (pc1, tsc1) = (process_cycles(), tsc_now());
+
+    let links = n * (n - 1);
+    let xruns = last.iter().map(|s| s.xruns).sum::<u64>().saturating_sub(x0);
+    let concealed = last.iter().flat_map(|s| s.peers.iter().map(|p| p.concealed)).sum::<u64>().saturating_sub(conc0);
+    let late_pkts = last.iter().flat_map(|s| s.peers.iter().map(|p| p.late)).sum::<u64>().saturating_sub(late0);
+    let not_running = last.iter().filter(|s| !s.running).count();
+    let sum_counts = |pick: fn(&CallbackClock) -> &Hist| -> (Vec<u64>, u64) {
+        let mut acc = vec![0u64; BINS];
+        let mut mx = 0;
+        for c in &clocks {
+            let h = pick(c);
+            acc.iter_mut().zip(h.counts()).for_each(|(a, b)| *a += b);
+            mx = mx.max(h.max_us.load(Ordering::Relaxed));
+        }
+        (acc, mx)
+    };
+    let (late_counts, late_max) = sum_counts(|c| &c.late);
+    let (dev_counts, dev_max) = sum_counts(|c| &c.dev);
+    let period_us = (cfg.buffer_size as f64 / RATE as f64 * 1e6).round() as u64;
+    let lv = levels.lock();
+    let gaps = sorted(lv.gaps_ms.clone());
+    let buffer = sorted(t.buffer_ms.clone());
+
+    let out = json!({
+        "tool": "ui_load_probe",
+        "version": 1,
+        "label": o.label,
+        "startedAtUnix": started_unix,
+        "engines": n,
+        "preset": o.preset,
+        "bufferSize": cfg.buffer_size,
+        "frameMs": cfg.frame_ms,
+        "warmupS": o.warmup_s,
+        "measuredS": elapsed_s,
+        "ticks": t.ticks,
+        "lateTicks": t.late_ticks,
+        "enginesNotRunning": not_running,
+        "disconnectedPeerSeconds": t.off_secs,
+        "xruns": xruns,
+        "xrunsWarmup": x0,
+        "callback": {
+            "periodUs": period_us,
+            "count": quantiles(&late_counts, late_max).count,
+            "latenessUs": quant_json(quantiles(&late_counts, late_max)),
+            "intervalDevUs": quant_json(quantiles(&dev_counts, dev_max)),
+            "lateOver1ms": count_at_least(&late_counts, 1000),
+            "lateOverPeriod": count_at_least(&late_counts, period_us.div_ceil(BIN_US) * BIN_US),
+            "execP99UsMax": max(&t.cb_p99_us),
+            "execMaxUs": t.cb_max_us,
+        },
+        "workerWake": { "p99UsMean": mean(&t.wake_p99_us), "p99UsMax": max(&t.wake_p99_us), "maxUs": t.wake_max_us },
+        "conceal": {
+            "allPct": conceal_all_pct(concealed, elapsed_s, cfg.frame_ms, links),
+            "winMaxPct": t.conceal_win_max,
+            "concealedFrames": concealed,
+            "latePackets": late_pkts,
+        },
+        "bufferMs": { "p50": q(&buffer, 0.5), "p99": q(&buffer, 0.99), "max": buffer.last(), "targetMean": mean(&t.target_ms) },
+        "cpu": {
+            "workerPctMean": mean(&t.worker_pct),
+            "workerPctMax": max(&t.worker_pct),
+            "callbackLoadPctMean": mean(&t.callback_load_pct),
+            "processPctPerEngine": cycle_pct(pc1, pc0, tsc1, tsc0).map(|p| p / n as f32),
+        },
+        "levels": {
+            "bundles": lv.bundles,
+            "mixChunks": mix_chunks.load(Ordering::Relaxed),
+            "expectedBundles": (elapsed_s * 10.0).floor(),
+            "gapMsP50": q(&gaps, 0.5),
+            "gapMsP99": q(&gaps, 0.99),
+            "gapMsMax": gaps.last(),
+            "seqBreaks": lv.seq_breaks,
+        },
+    });
+    drop(lv);
+    for e in engines.iter_mut() {
+        e.stop();
+    }
+    let body = serde_json::to_string_pretty(&out).unwrap_or_default();
+    match &o.out {
+        Some(p) => {
+            if let Err(e) = std::fs::write(p, &body) {
+                eprintln!("결과 파일을 쓰지 못했다({}): {e}", p.display());
+                std::process::exit(1);
+            }
+            eprintln!("결과 파일: {}", p.display());
+        }
+        None => println!("{body}"),
+    }
+    eprintln!(
+        "xrun {xruns} · 콜백 늦음 p99 {}µs 최대 {}µs · 은닉 {:.4}% · 버퍼 p50 {:.2}ms · 레벨 간격 최대 {:.0}ms",
+        quantiles(&late_counts, late_max).p99,
+        late_max,
+        conceal_all_pct(concealed, elapsed_s, cfg.frame_ms, links),
+        q(&buffer, 0.5).unwrap_or(f32::NAN),
+        gaps.last().copied().unwrap_or(f32::NAN)
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(s: &str) -> Vec<String> {
+        s.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn defaults_and_options() {
+        let o = parse_opts(args("")).unwrap();
+        assert_eq!((o.engines, o.seconds, o.warmup_s, o.preset), (6, 120.0, 8.0, "balanced"));
+        let c = o.config();
+        assert_eq!((c.buffer_size, c.frame_ms, c.codec, c.jitter_max_ms), (128, 5.0, CodecKind::Opus, Some(80.0)));
+        c.validate().unwrap();
+        let o = parse_opts(args("--engines 2 --seconds 30 --warmup-s 0 --preset ultraLow --label x --out a.json")).unwrap();
+        assert_eq!((o.engines, o.seconds, o.warmup_s, o.preset, o.label.as_str(), o.out.clone()), (2, 30.0, 0.0, "ultraLow", "x", Some(PathBuf::from("a.json"))));
+        let c = o.config();
+        assert_eq!((c.buffer_size, c.frame_ms, c.codec), (64, 2.5, CodecKind::Pcm16));
+        c.validate().unwrap();
+        for bad in ["--engines 1", "--engines 7", "--seconds 0", "--warmup-s -1", "--preset fast", "--seconds", "--nope"] {
+            assert!(parse_opts(args(bad)).is_err(), "{bad}");
+        }
+        assert!(parse_opts(args("--help")).unwrap().help);
+    }
+
+    #[test]
+    fn histogram_quantiles_round_up_to_the_bin_edge() {
+        let h = Hist::new();
+        // 0..99µs가 99번(0~4번 칸), 5000µs가 1번
+        for us in 0..99 {
+            h.record(us);
+        }
+        h.record(5000);
+        let x = quantiles(&h.counts(), h.max_us.load(Ordering::Relaxed));
+        assert_eq!(x.count, 100);
+        assert_eq!(x.p50, 60, "50번째 표본(49µs)은 2번 칸(40..60) — 위쪽 끝");
+        assert_eq!(x.p99, 100, "99번째 표본(98µs)은 4번 칸");
+        assert_eq!((x.p999, x.max), (5000, 5000), "분위수는 최대를 넘지 않는다");
+        assert_eq!(count_at_least(&h.counts(), 1000), 1);
+        assert_eq!(count_at_least(&h.counts(), 80), 20, "80..99µs 19개 + 5000µs");
+        assert_eq!(quantiles(&[0; 4], 0), Quant::default());
+    }
+
+    #[test]
+    fn overflow_bin_reports_the_true_max() {
+        let h = Hist::new();
+        h.record(250_000);
+        let x = quantiles(&h.counts(), h.max_us.load(Ordering::Relaxed));
+        assert_eq!((x.p50, x.max), (250_000, 250_000));
+    }
+
+    #[test]
+    fn callback_clock_measures_lateness_against_its_grid_and_skips_warmup() {
+        let armed = Arc::new(AtomicBool::new(false));
+        // 원점을 50ms 전으로: 지금은 프레임 2400(=50ms) 언저리다
+        let t0 = Instant::now() - Duration::from_millis(50);
+        let c = CallbackClock { t0, frame_s: 1.0 / RATE as f64, armed: armed.clone(), last_ns: AtomicU64::new(0), late: Hist::new(), dev: Hist::new() };
+        c.tick(0, 128);
+        assert_eq!(quantiles(&c.late.counts(), 0).count, 0, "예열 중에는 세지 않는다");
+        armed.store(true, Ordering::SeqCst);
+        // 격자가 10ms 지점인 블록(프레임 352..480)을 50ms 넘어 불렀다 → 40ms 넘게 늦음
+        c.tick(352, 128);
+        let late = quantiles(&c.late.counts(), c.late.max_us.load(Ordering::Relaxed));
+        assert_eq!(late.count, 1);
+        assert!((40_000..60_000).contains(&late.max), "{late:?}");
+        // 격자가 아직 오지 않은 블록 → 늦음 0. 간격 편차는 직전 콜백이 있을 때만 센다(두 번)
+        c.tick(48_000, 128);
+        assert_eq!(c.late.counts()[0], 1);
+        assert_eq!(quantiles(&c.dev.counts(), 0).count, 2);
+    }
+
+    #[test]
+    fn level_log_counts_gaps_and_sequence_breaks_only_when_armed() {
+        let t = Instant::now();
+        let l = |seq| MixLevels { seq, levels: vec![] };
+        let mut log = LevelLog::default();
+        log.add(&l(0), t, false);
+        log.add(&l(1), t + Duration::from_millis(100), true);
+        log.add(&l(2), t + Duration::from_millis(350), true);
+        log.add(&l(4), t + Duration::from_millis(450), true);
+        assert_eq!((log.bundles, log.seq_breaks), (3, 1));
+        assert_eq!(log.gaps_ms.iter().map(|g| g.round() as u32).collect::<Vec<_>>(), [100, 250, 100]);
+    }
+
+    #[test]
+    fn conceal_rate_is_per_link_frame() {
+        // 5ms 프레임 · 10초 · 2쌍 = 4000프레임, 그중 4개
+        assert!((conceal_all_pct(4, 10.0, 5.0, 2) - 0.1).abs() < 1e-9);
+        assert_eq!(conceal_all_pct(4, 0.0, 5.0, 2), 0.0);
+        assert_eq!(drift_ppm(0, 6), -50.0);
+        assert_eq!(drift_ppm(5, 6), 50.0);
+        assert_eq!(drift_ppm(0, 2), -10.0);
+    }
+
+    /// 짧은 실제 실행: 2엔진을 2초 돌려 값이 채워지는지(가짜 장치·실제 시계).
+    #[test]
+    fn two_engines_fill_the_callback_histogram() {
+        let armed = Arc::new(AtomicBool::new(true));
+        let t0 = Instant::now();
+        let clock = Arc::new(CallbackClock { t0, frame_s: 1.0 / RATE as f64, armed, last_ns: AtomicU64::new(0), late: Hist::new(), dev: Hist::new() });
+        let mut b = backend(0, 1, clock.clone());
+        b.t0 = Some(t0);
+        let cfg = parse_opts(args("")).unwrap().config();
+        let mut e = Engine::start(cfg, Arc::new(b), Arc::new(MixControls::default()), None).unwrap();
+        std::thread::sleep(Duration::from_millis(600));
+        e.stop();
+        let late = quantiles(&clock.late.counts(), clock.late.max_us.load(Ordering::Relaxed));
+        // 600ms ÷ 2.67ms ≈ 225 콜백 — 느린 CI를 생각해 넉넉히
+        assert!(late.count > 50, "{late:?}");
+        assert!(late.p50 < 50_000, "늦음 중앙값이 50ms를 넘을 수 없다(격자 계산이 틀렸다): {late:?}");
+        assert_eq!(quantiles(&clock.dev.counts(), 0).count, late.count - 1);
+    }
+}
