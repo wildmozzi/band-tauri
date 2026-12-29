@@ -44,7 +44,7 @@ interface Link {
   pc: LevelsPc
   channel: LevelsChannel
   accept: (seq: number, nowMs: number) => boolean
-  /** 최근 측정 구간의 지터 버퍼 지연(ms). 모르면 null */
+  /** 최근 측정 구간의 지터 버퍼 지연(ms). 아직 한 번도 못 쟀으면 null(그 뒤 샘플이 없던 구간은 마지막 값 유지) */
   jitterBufferMs: number | null
   /** 직전 측정의 누적값 */
   measured: { delay: number; count: number }
@@ -166,7 +166,10 @@ export class ViewerLevels {
     }
   }
 
-  /** 지터 버퍼를 처음 알게 됐다: 80으로 어림해 기다리던 틀을 새 값으로 다시 셈한다(순서는 그대로) */
+  /**
+   * 지터 버퍼를 처음 알게 됐다(연결당 한 번): 80으로 어림해 기다리던 틀을 새 값으로 다시 셈한다(순서는 그대로).
+   * 이미 지난 틀은 바로 그린다 — 여럿이 한꺼번에 지나면 마지막 것만 그려 가운데 틀은 건너뛸 수 있다
+   */
   private replan(link: Link): void {
     let prev = 0
     for (const q of this.queue) {
@@ -237,7 +240,10 @@ export class ViewerLevels {
       report.forEach((r) => {
         if (r.type !== 'inbound-rtp' || r.kind !== 'audio' || typeof r.jitterBufferDelay !== 'number' || typeof r.jitterBufferEmittedCount !== 'number') return
         const next = { delay: r.jitterBufferDelay, count: r.jitterBufferEmittedCount }
-        link.jitterBufferMs = recentJitterBufferMs(link.measured, next)
+        // 한 번 안 뒤에는 샘플이 나오지 않은 구간(Δcount 0 — 소리가 잠깐 멈춤)이 와도 마지막으로 잰 값을 지킨다:
+        // 다시 "모름"(80)으로 돌아가 짧은 재측정·다시 셈을 되풀이하지 않고 2초 주기 그대로 간다
+        const recent = recentJitterBufferMs(link.measured, next)
+        if (recent !== null) link.jitterBufferMs = recent
         link.measured = next
       })
       if (wasUnknown && link.jitterBufferMs !== null && this.queue.length) this.replan(link)

@@ -161,6 +161,23 @@ describe('ViewerLevels: 받기 → 늦춰 그리기', () => {
     expect(pc.calls).toBe(calls + 1)
   })
 
+  it('한 번 안 뒤 샘플이 없던 2초 구간(Δcount 0)이 와도 마지막 값을 지키고 2초 주기 그대로 간다(짧은 재측정·다시 셈 없음, #383 L1)', async () => {
+    const t0 = Date.now()
+    const { channel, pc } = setup()
+    pc.jitter(0.3, 10) // 50 ms의 재측정: 30 ms
+    await vi.advanceTimersByTimeAsync(50)
+    const calls = pc.calls
+    // 소리가 멈춘다: 통계가 그대로(Δcount 0) — 2050 ms·4050 ms 측정은 "모름"을 내지만 30 ms를 지킨다
+    await vi.advanceTimersByTimeAsync(t0 + 6000 - Date.now())
+    expect(pc.calls).toBe(calls + 2) // 2050 · 4050 ms뿐(50 ms 연속 재측정이 다시 돌았으면 더 많다)
+    channel.push(1, { [HOST]: 0.5 })
+    await vi.advanceTimersByTimeAsync(30 + 20 - 2)
+    expect(shown()).toBeNull()
+    await vi.advanceTimersByTimeAsync(3) // 80으로 돌아갔으면 100 ms 뒤에 그린다
+    near(shown()?.[HOST], 0.5)
+    expect(pc.calls).toBe(calls + 3) // 6051 ms: 다음 측정도 2초 뒤(6050 ms)의 한 번뿐
+  })
+
   it('첫 틀을 받을 때 아직 모르면 재측정 간격을 50 ms로 되돌린다(소리가 붙고 한참 뒤에 시작하는 연결)', async () => {
     const t0 = Date.now()
     const { channel, pc } = setup()
