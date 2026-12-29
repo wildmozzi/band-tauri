@@ -132,16 +132,15 @@ describe('levelPaint — 레벨 그리기를 한 번에 모은다', () => {
 
     it('화면 주기가 긴 기기(30 Hz — 다음 프레임이 33 ms 뒤)에서는 기다린 시간을 느림으로 치지 않는다 (#382 리뷰 M3)', async () => {
       startLevelPaint()
+      // 프레임은 부른 지 33 ms 뒤에 온다. 시계를 1 ms씩 밀어 그때의 시각이 맞게 한다 —
+      // 화면 주기를 17 ms로 못 박으면 그 차이 16 ms가 프레임마다 느림으로 쌓여 계단으로 넘어간다(#382 재리뷰 N2)
       vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-        setTimeout(() => {
-          cb(now)
-          now += 1
-        }, 33)
+        setTimeout(() => cb(now), 33)
         return 1
       })
       for (let i = 0; i < 150; i++) {
         queueLevelPaint({}, () => undefined)
-        await pass(100)
+        for (let ms = 0; ms < 100; ms++) await pass(1)
       }
       expect(levelFallsOn()).toBe(true)
     })

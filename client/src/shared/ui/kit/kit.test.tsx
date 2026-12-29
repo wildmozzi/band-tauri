@@ -486,13 +486,22 @@ describe('Meter', () => {
       return view
     }
 
+    // 이 둘은 고치기 전 코드(가던 목표와 같은 값이 오면 아무것도 적지 않고 돌아감)로 돌리면 실패한다(확인함 — #382 재리뷰 N3)
+    it.each([
+      ['웹 관람: 0.1초마다 0.9 → 0.5 → 0.2 → 0.05 → 0', [0.9, 0.5, 0.2, 0.05, 0], 100],
+      ['바닥으로 가던 중에 0이 두 번', [1, 0.9, 0.1, 0.05, 0, 0], 100],
+    ] as const)('바닥으로 가던 중에 0이 오면 막대가 앞 값에 멈추지 않고 꺼진다 — %s (#382 리뷰 H1)', (_name, levels, gap) => {
+      const { container, bar } = play([...levels], gap)
+      expect(fills(container)).toEqual(['102'])
+      expect(bar.hasAttribute('data-off')).toBe(true)
+    })
+
+    // 아래 여섯은 고치기 전에도 통과하던 순서다 — H1을 잡는 시험이 아니라, 고친 것이 다른 순서를 망가뜨리지 않는지 본다
     it.each([
       ['앱 합주실: 0.5초마다 1.0 → 0.3 → 0', [1, 0.3, 0], 500],
-      ['웹 관람: 0.1초마다 0.9 → 0.5 → 0.2 → 0.05 → 0', [0.9, 0.5, 0.2, 0.05, 0], 100],
       ['웹 관람: 0.1초마다 0.9 → 0.4 → 0', [0.9, 0.4, 0], 100],
       ['한 번에 0.9 → 0', [0.9, 0], 100],
-      ['바닥으로 가던 중에 0이 두 번', [1, 0.9, 0.1, 0.05, 0, 0], 100],
-    ] as const)('잦아들다 0으로 끝나면 막대가 꺼진다 — %s (#382 리뷰 H1)', (_name, levels, gap) => {
+    ] as const)('0으로 끝나는 다른 순서에서도 막대가 꺼진다 — %s', (_name, levels, gap) => {
       const { container, bar } = play([...levels], gap)
       expect(fills(container)).toEqual(['102'])
       expect(bar.hasAttribute('data-off')).toBe(true)
@@ -502,9 +511,30 @@ describe('Meter', () => {
       ['멈추려던 값보다 높은 값으로 갈아탄 뒤 그 값이 다시 온다', [1, 0.95, 0.2, 0.6, 0.2], 100, '80.00'],
       ['가까운 값 → 더 높은 값 → 다시 그 값', [1, 0.9, 0.8, 0.85, 0.8], 100, '20.00'],
       ['내려오다 조금 오른 값에서 끝난다', [1, 0.2, 0.1, 0.4], 100, '60.00'],
-    ] as const)('끝난 뒤에는 마지막 값이 보인다 — %s (#382 리뷰 H1)', (_name, levels, gap, shown) => {
+    ] as const)('끝난 뒤에는 마지막 값이 보인다 — %s', (_name, levels, gap, shown) => {
       const { container, bar } = play([...levels], gap)
       expect(fills(container)).toEqual([shown])
+      expect(bar.hasAttribute('data-off')).toBe(false)
+    })
+
+    it('가던 목표와 같은 값이 다시 오면(0이 아니어도) 움직임을 새로 걸지 않고 그 값에서 끝난다 (#382 재리뷰 N3)', () => {
+      const { set, container, bar } = setup(1)
+      const at = (ms: number) => {
+        clock.mockReturnValue(1000 + ms)
+        vi.advanceTimersByTime(60)
+      }
+      at(100)
+      set(0.88) // 가까운 값: 그 값(12%)에서 멈추는 움직임
+      const running = started.length
+      at(160)
+      set(0.89) // 조금 높은 값: 가던 움직임을 그대로 두고 11%에서 멈출 타이머만 건다
+      at(220)
+      set(0.88) // 가던 목표와 같은 값: 새로 걸지 않고, 11%에서 멈추려던 타이머를 푼다
+      expect(started).toHaveLength(running)
+      clock.mockReturnValue(5000)
+      vi.advanceTimersByTime(3000)
+      for (const a of [...started]) if (a.cancel.mock.calls.length === 0) a.onfinish?.()
+      expect(fills(container)).toEqual(['12.00'])
       expect(bar.hasAttribute('data-off')).toBe(false)
     })
 

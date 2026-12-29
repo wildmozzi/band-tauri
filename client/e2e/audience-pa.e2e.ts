@@ -7,6 +7,7 @@
  */
 import type { Page } from '@playwright/test'
 import { BOB } from './fixtures'
+import { relayout } from './relayout'
 import { expect, test } from './test'
 
 const SHOT = { maxDiffPixelRatio: 0.001 } as const
@@ -22,6 +23,8 @@ async function openPreview(page: Page, query: string) {
   await expect(page.getByRole('button', { name: /녹음/ }).last()).toBeVisible()
   await page.evaluate(() => document.fonts.ready)
   await page.waitForLoadState('networkidle')
+  // 굵은 글자(스트립의 단추)가 글꼴 조각이 오기 전의 모양으로 남는 회차가 있다 — 다 받은 글꼴로 다시 배치한다(#382 리뷰 L4)
+  await relayout(page)
 }
 
 test.beforeEach(async ({ mock }) => {

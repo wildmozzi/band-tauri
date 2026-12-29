@@ -12,6 +12,7 @@ import { BOB, REMOTE_PERFORMER, ROCK_ROOM } from './fixtures'
 import type { MockBackend } from './mocks'
 import { fulfillJson } from './mocks/http'
 import { installFakeTauri, setTauriResponse, tauriCallArgs, tauriCalls } from './mocks/tauri'
+import { relayout } from './relayout'
 import { expect, test } from './test'
 import { engineStatsFixture } from '../src/native/testing/engineStats'
 
@@ -211,6 +212,10 @@ test.describe('음원 칸 모양 (미리보기)', () => {
       const backing = section(page)
       await expect(backing).toBeVisible()
       await expect(page.getByRole('button', { name: /녹음/ }).last()).toBeVisible()
+      // 굵은 글자가 글꼴 조각이 오기 전의 모양으로 남는 회차가 있다 — 조작하기 전에 다 받은 글꼴로 다시 배치한다(#382 리뷰 L4)
+      await page.evaluate(() => document.fonts.ready)
+      await page.waitForLoadState('networkidle')
+      await relayout(page)
       if (shot.open === 'picker') {
         await backing.getByRole('button', { name: /음원 고르기|확인/ }).or(backing.getByRole('button', { name: '음원 자세히' })).first().click()
         if (await backing.getByRole('button', { name: '바꾸기' }).count()) await backing.getByRole('button', { name: '바꾸기' }).click()
