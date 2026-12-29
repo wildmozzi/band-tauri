@@ -11,7 +11,7 @@
 import { createSeqGate, parseLevelFrame, resolveLevels, SEQ_RESET_MS, type LevelEntry } from '../../../native/levelFrame'
 import type { RoomSessionStore } from './roomSessionStore'
 
-/** 첫 측정 전이나 그 구간에 나온 샘플이 없을 때의 지터 버퍼 지연 */
+/** 첫 측정(레벨 채널을 받기 시작할 때 한 번, 그 뒤 2초마다) 전이나 그 구간에 나온 샘플이 없을 때의 지터 버퍼 지연 */
 export const DEFAULT_JITTER_BUFFER_MS = 80
 /** `AudioContext.outputLatency`가 없거나 0일 때의 출력 지연 */
 export const DEFAULT_OUTPUT_LATENCY_MS = 20
@@ -94,6 +94,8 @@ export class ViewerLevels {
     }
     this.link = link
     channel.onmessage = (e) => this.receive(link, e.data)
+    // 첫 주기(2초)를 기다리지 않고 바로 한 번 잰다: 이미 소리가 나오고 있으면 그때까지의 평균으로 시작한다(아직 나온 샘플이 없으면 80 그대로)
+    void this.measure(link)
   }
 
   /** 그 연결이 닫혔다: 기다리던 틀을 버리고 0으로 내린다. 2초 안에 새 틀이 그려지지 않으면 막대를 뺀다 */

@@ -114,3 +114,44 @@ GOAL 1절 목표: 로컬 처리 지연 ASIO 128샘플/2.5ms 프레임 ≤ 8ms, W
 ## 8. 야간 자동 측정과 알림 (long-sim·soak)
 
 GOAL 1절(지연 누적)·2절(60분 안정성)의 자동 근거는 CI 야간 실행이다: 매일 03:30 KST(`schedule`, cron `30 18 * * *`)에 `.github/workflows/ci.yml`의 `long-sim`(6피어 60분 가상 시간)과 `soak`(6엔진 실시간 60분 × 3 — 기본·초저지연·전체 기능 `soak_full`)만 GitHub 호스팅 Windows 러너에서 돈다(코드는 `develop`, 워크플로는 기본 브랜치 `main`의 것 — main에 반영돼야 동작). 수치는 각 잡 실행 페이지의 **요약(Job summary)** 과 아티팩트(`sim-report-long-*`, `soak-report-*`)에 남는다. **알림은 리포의 GitHub 이슈(라벨 `nightly`)로 온다**: 야간 실행에서 둘 중 하나라도 실패·취소·시간 초과면 `nightly-report` 잡이 "야간 장시간 잡 실패 (long-sim·soak)" 이슈를 열고(이미 열려 있으면 댓글만), 다음 야간 실행이 모두 성공하면 이 두 알림 이슈(같은 라벨의 다른 이슈는 그대로)에 "복구됨" 댓글을 달고 닫는다. 알림을 못 하면(API 오류) `nightly-report` 잡이 실패로 남고 실행 요약에 사유가 적힌다. 야간 실행이 아예 뜨지 않는 경우(main에서 schedule이 빠짐, 워크플로 비활성 — 공개 리포는 60일 무활동이면 자동 비활성)는 develop push마다 도는 `nightly-watch` 잡이 마지막 schedule 실행이 36시간을 넘으면 "야간 장시간 잡이 돌지 않음" 이슈를 연다(기록이 하나도 없으면 schedule이 main에 들어간 2026-11-20 10:55 KST부터 잰다; API 오류는 경고만 하고 push 실행을 실패시키지 않는다). **알림 잡도 워크플로라서 main에 반영된 뒤부터 동작한다**(`nightly-watch`만 develop push에서 먼저 돈다) — develop에만 있는 동안의 야간 실패는 알림이 없고 열린 "돌지 않음" 이슈도 자동으로 닫히지 않는다. 한계: 중복 방지는 "조회 뒤 생성"이라 develop push가 연달아 들어오면 같은 이슈가 둘 열릴 수 있고(다음 성공한 야간 실행이 모두 닫는다), 감시는 push가 있을 때만 돌아 push 없는 주말에는 누락을 그만큼 늦게 안다. 이슈 알림을 받으려면 리포를 Watch(최소 Issues)해 두면 된다. 로직은 `scripts/nightly-issue.mjs`(로컬 확인: `GITHUB_TOKEN=$(gh auth token) GITHUB_REPOSITORY=<owner/repo> node scripts/nightly-issue.mjs stale --dry-run`), 기록은 `gh run list --workflow ci.yml --event schedule`.
+
+## 9. xrun 30분 프로브 (GOAL 2-2)
+
+GOAL 2절 "권장 설정 xrun 30분 동안 0회"를 **앱·서버·방 없이** 재는 도구다. 실제 장치를 앱과 같은 설정으로 열어 두고 xrun을 세어, 작은 JSON 파일과 판정 한 줄을 낸다. 돌려 놓고 30분 뒤 결과 파일만 보내면 된다.
+
+```
+cd client/src-tauri
+cargo run --release -p band-engine --example xrun_probe
+```
+
+- 기본값: 드라이버 **WASAPI 독점**(GOAL의 권장 설정) · 프리셋 **균형**(버퍼 128 · 5ms) · **30분** · 기본 장치. **소리는 나지 않는다**(내 입력을 스피커로 내보내지 않는다 — 모니터 게인을 스트림을 열기 전에 0으로 둔다, 하울링 없음). 독점 모드라 도는 동안 **그 장치로 나가던 다른 앱 소리는 멈춘다**.
+- 끝나면 화면 맨 아래에 판정 한 줄과 결과 파일 경로가 나온다. 파일은 실행한 폴더의 `xrun-probe-<시각>.json`이고 1분마다 덮어쓰므로 중간에 꺼도 그때까지가 남는다(`"complete": false`).
+- 릴리스로 돌린다(`--release`). 디버그 실행은 xrun이 실제보다 많이 나온다.
+
+| 인자 | 뜻 | 기본 |
+|---|---|---|
+| `--driver wasapi-exclusive\|wasapi-shared\|asio` | 드라이버. `asio`는 `--features asio`로 빌드해야 한다 | `wasapi-exclusive` |
+| `--minutes N` | 측정 시간(분). 30 미만이면 xrun이 0이어도 "판정 불가" | `30` |
+| `--preset ultraLow\|balanced\|stable` | 앱의 프리셋과 같은 값(버퍼·프레임·코덱·지터 한계) | `balanced` |
+| `--buffer N`, `--frame 2.5\|5\|10` | 프리셋 위에 덮어쓴다 | 프리셋 값 |
+| `--list` | 재지 않고 장치 이름을 **방향마다** 보여 준다(`--driver`로 고른 계열 — WASAPI 공유·독점은 같은 목록). 아래 두 인자에 그 이름을 그대로 쓴다 | — |
+| `--input-device "이름"`, `--output-device "이름"` | 입력·출력 장치 이름. WASAPI는 방향마다 이름이 다르다(예: "마이크(…)"와 "스피커(…)") — 정확히 같아야 찾는다. 한쪽만 주면 다른 쪽은 기본 장치 | 기본 장치 |
+| `--device "이름"` | 입·출력 이름이 같은 장치(ASIO)의 줄임 꼴 — 둘 다에 같은 이름을 쓴다 | — |
+| `--warmup-s N` | 스트림을 연 직후 이만큼은 판정에서 뺀다(그동안의 xrun은 `warmupXruns`로 따로 적는다) | `5` |
+| `--out 파일.json` | 결과 파일 경로 | `xrun-probe-<시각>.json` |
+
+끝 코드: **0** 통과·판정 불가(재기는 했다) · **1** 실패 · **2** 인자 오류 · **3** 장치를 열지 못해 재지 못했다(이름이 틀렸거나 다른 앱이 독점 중 — `--list`로 이름을 확인한다). `--help`·`--list`는 0.
+
+판정 줄:
+
+| 판정 | 조건 |
+|---|---|
+| **통과** | 연 장치가 `wasapiExclusive` · 측정 30분 이상 · xrun 0 · 장치 분실·스트림 정지·재시작 없음 |
+| **실패** | 연 장치가 `wasapiExclusive`인데 xrun이 1회 이상이거나, 장치를 잃었거나, 스트림이 멈췄거나 재시작했다(짧은 실행이어도 실패) |
+| **판정 불가** | 연 장치가 권장 설정이 아니다(공유 `wasapiShared3`·폴백 `cpalWasapi`·ASIO — 숫자는 참고로 남는다), 또는 측정이 30분에 못 미친다 |
+
+예: `판정(GOAL 2-2 권장 설정 xrun 30분 0회): 통과 — 30.0분 동안 xrun 0 [wasapiExclusive 48000Hz 버퍼 144 · 주기 3.00ms]`
+
+파일에 든 것: 요청한 설정(`requested`), 실제로 열린 장치(`opened` — 백엔드·레이트·버퍼·주기·`estLatencyMs`), `xruns`(판정 값)·`warmupXruns`·`inputDiscontinuities`·`streamErrors`·`streamRestarts`·`deviceLost`·`streamFailed`, 분마다(`perMinute`)의 xrun·출력 콜백 실행시간 p99/최대(µs)·p99 ÷ 장치 주기(%)·콜백 수 ÷ 기대의 최소(% — 100 아래면 그 창에 콜백이 덜 불렸다)·워커가 늦게 깬 최대(µs), 판정(`verdict`), 마지막 엔진 통계(`lastStats`). 장치 이름은 인자로 준 것만 들어간다(`requested.inputDevice`·`outputDevice`).
+
+한계: 앱의 테스트 모드와 같은 엔진(입·출력 스트림, RT 콜백, 워커)이라 **피어가 없다** — 수신·디코드·믹스 부하는 들어 있지 않다. 합주 중의 xrun은 진단 zip(`diag_report`)으로 본다. 새 계수를 넣지 않았다: 엔진이 이미 내는 통계를 1초마다 읽을 뿐이라 콜백 경로는 앱과 같다. 판정 논리는 `cargo test`가 가짜 장치로 본다(`examples/xrun_probe.rs`의 `tests`).

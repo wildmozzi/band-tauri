@@ -2,6 +2,7 @@
 //! 가상 시계로 돌려 GOAL 수치를 재고, 같은 시드면 같은 숫자를 낸다(구조 정리 PR의 동작 불변 증거).
 //!
 //! - `tune`: 피어 N → 지터 버퍼 → `PeerFeed` → `OutputRt` 다중 피어 모델(`run_multi`)과 튜닝 스윕.
+//! - `ear_latency`: 입→귀 총 지연 예산표(GOAL 1-2) — 앱 표시와 같은 식에 하네스의 안정 회선 버퍼 지연을 넣는다.
 //! - `long`: 6피어 풀메시 장시간 하네스(5분 기본 테스트, 60분은 `--ignored` 야간 잡), 리포트 Markdown·JSON.
 //! - `chaos`: 혼돈 시나리오(순서 뒤바뀜·중복·버스트 손실·지연 급변·분포 급변·재접속·큰 드리프트·6피어 동시, 10분은 `--ignored`).
 //! - `loss_codec`: 수신 손실 피드백 → 피어별 Opus 전환 시뮬레이션(P1-4e).
@@ -25,6 +26,7 @@ use band_engine::testing::alloc::Counting;
 static GLOBAL: Counting = Counting;
 
 mod chaos;
+mod ear_latency;
 mod long;
 mod loss_codec;
 mod loss_shape;
