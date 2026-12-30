@@ -11,7 +11,7 @@
 //! 결과는 `PrioSlot`(원자값)에 남겨 `EngineStats.threadPriority`로 노출한다.
 
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use serde::Serialize;
 
@@ -206,11 +206,73 @@ static MMCSS_FELL_BACK: AtomicBool = AtomicBool::new(false);
 /// - Windows가 아니면 아무것도 하지 않는다(보통 우선순위 그대로 — 같은 약점이 남는다. 지금 제품 범위는 Windows다).
 ///
 /// 높이를 바꾸려 했으면 `Some(성공 여부)`, 바꿀 것이 없으면(이미 맞음·스위치 꺼짐·Windows 아님) `None`.
-pub(crate) fn tune_feeder_thread(applied: &mut FeederPrio) -> Option<bool> {
+pub(crate) fn tune_feeder_thread(applied: &mut AboveAppsPrio) -> Option<bool> {
     if !FEEDER_PROMOTION.load(Ordering::Relaxed) {
         return None;
     }
-    let want = if MMCSS_FELL_BACK.load(Ordering::Relaxed) { FeederPrio::BelowFallback } else { FeederPrio::Raised };
+    set_above_apps(auto_height(), applied)
+}
+
+/// 믹스 탭 스레드(`band-mix-tap`)를 어디까지 올릴지(`tune_tap_thread`) — `TapPromotion`의 값. 측정(적용 전/후 비교)용 스위치이며
+/// 기본은 `Auto`.
+static TAP_PROMOTION: AtomicU8 = AtomicU8::new(TapPromotion::Auto as u8);
+
+/// 믹스 탭 스레드를 올리는 방식(측정·시험용 스위치 `set_tap_promotion`의 값). 제품은 늘 `Auto`다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TapPromotion {
+    /// 올리지 않는다(보통 우선순위 — 올리기 전의 동작).
+    Off = 0,
+    /// 제품 동작: 평소 `THREAD_PRIORITY_HIGHEST`(10), MMCSS 등록이 실패한 PC에서는 `THREAD_PRIORITY_ABOVE_NORMAL`(9).
+    Auto = 1,
+    /// 늘 `THREAD_PRIORITY_ABOVE_NORMAL`(9) — MMCSS 등록이 실패한 PC의 높이를 그렇지 않은 PC에서 재 보는 용도.
+    AboveNormal = 2,
+}
+
+/// 측정용: 믹스 탭 스레드를 올리는 방식을 바꾼다. 다음에 구독하는 믹스 탭부터 적용된다(돌고 있는 탭도 다음 반복에서 따라간다 —
+/// 단, 한 번 올린 스레드를 `Off`로 되내리지는 않는다).
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_tap_promotion(mode: TapPromotion) {
+    TAP_PROMOTION.store(mode as u8, Ordering::SeqCst);
+}
+
+/// 믹스 탭 스레드(`band-mix-tap` — 관람 방송의 믹스 20 ms 청크와 연주자별 레벨 묶음 100 ms를 낸다)의 우선순위를 맞춘다. 스레드
+/// 루프가 돌 때마다 부른다(`tune_feeder_thread`와 같은 규칙 — 높이가 바뀔 때만 OS를 부른다).
+///
+/// 5 ms마다 자고 깨는 스레드인데 보통 우선순위(8)면 **깨어날 차례를 못 받는다**: 같은 코어에서 다른 프로그램(브라우저·웹뷰의 그리기
+/// 스레드 — 앞 창이라 한 번 잡으면 길게 돈다)이 돌고 있으면 잠 5 ms가 한참 뒤에야 돌아온다. 실측(코어 1개에 엔진 2개 + 화면 8장,
+/// 탭 스레드 반복마다 시각을 적음): 긴 묶음 간격마다 잠 한 번이 105~182 ms 걸렸고 그 반복이 한 일은 0.1 ms
+/// 미만이었다. 같은 실행의 MMCSS 스레드(콜백·워커)는 가장 늦은 것이 2~3 ms였다 — 타이머가 아니라 우선순위다. 묶음은 청크 5개가 차야
+/// 나가므로 간격은 "밀린 시간 + 최대 약 100 ms"이고, 이 추적이 설명하는 간격은 약 290 ms까지다. 올리기 전에는 그보다 긴 간격(짝 측정에서
+/// 504~910 ms, 앞 측정에서 487~722 ms)도 나왔고 올린 뒤에는 500 ms를 넘은 실행이 없었지만, 그 긴 간격을 반복별 추적으로 본 것은
+/// 아니다(자료·소리 쪽 값·한계는 `docs/overhaul/ui-audio-contention-2026-12-30.md` 결과 8). 그래서 음원 스레드와 같은 높이(평소 10, MMCSS 등록이 실패한 PC에서는
+/// 9 — 까닭은 `tune_feeder_thread`)로 올린다: 보통 앱보다 위, 엔진의 RT 스레드(콜백·워커·수신)보다 아래. 하는 일은 반복마다 링
+/// 비우기 + 20 ms 청크 복사(장치가 48 kHz가 아니면 sinc 리샘플) + 100 ms마다 원자값 읽기다. RT 스레드보다 낮아 그 CPU를 뺏을
+/// 높이가 아니다.
+/// MMCSS에는 넣지 않는다: 청크 콜백(Tauri 채널 전송 — 할당·직렬화)이 콜백 스레드보다 위에서 돌면 안 된다.
+///
+/// 높이를 바꾸려 했으면 `Some(성공 여부)`, 바꿀 것이 없으면 `None`. 실패하면 스레드는 **그 전 높이에 남는다**(처음이면 보통, 10에서
+/// 9로 내리다 실패했으면 10) — 다시 시도하지 않는다.
+pub(crate) fn tune_tap_thread(applied: &mut AboveAppsPrio) -> Option<bool> {
+    let want = match TAP_PROMOTION.load(Ordering::Relaxed) {
+        m if m == TapPromotion::Off as u8 => return None,
+        m if m == TapPromotion::AboveNormal as u8 => AboveAppsPrio::BelowFallback,
+        _ => auto_height(),
+    };
+    set_above_apps(want, applied)
+}
+
+/// 제품의 높이: 평소 10, MMCSS 등록이 실패한 PC에서는 9.
+fn auto_height() -> AboveAppsPrio {
+    if MMCSS_FELL_BACK.load(Ordering::Relaxed) {
+        AboveAppsPrio::BelowFallback
+    } else {
+        AboveAppsPrio::Raised
+    }
+}
+
+/// 지금 스레드를 "보통 앱보다 위, 엔진 RT 스레드보다 아래"의 `want` 높이로 맞춘다(`tune_feeder_thread`·`tune_tap_thread`의 몸통).
+fn set_above_apps(want: AboveAppsPrio, applied: &mut AboveAppsPrio) -> Option<bool> {
     if *applied == want {
         return None;
     }
@@ -218,7 +280,7 @@ pub(crate) fn tune_feeder_thread(applied: &mut FeederPrio) -> Option<bool> {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST};
-        let level = if want == FeederPrio::BelowFallback { THREAD_PRIORITY_ABOVE_NORMAL } else { THREAD_PRIORITY_HIGHEST };
+        let level = if want == AboveAppsPrio::BelowFallback { THREAD_PRIORITY_ABOVE_NORMAL } else { THREAD_PRIORITY_HIGHEST };
         // SAFETY: GetCurrentThread는 의사 핸들을 돌려주며 항상 유효하다.
         Some(unsafe { SetThreadPriority(GetCurrentThread(), level) != 0 })
     }
@@ -228,9 +290,9 @@ pub(crate) fn tune_feeder_thread(applied: &mut FeederPrio) -> Option<bool> {
     }
 }
 
-/// 음원 스레드에 지금 걸어 둔 높이(`tune_feeder_thread`).
+/// 보통 앱보다 위로 올리는 스레드(음원 `tune_feeder_thread`, 믹스 탭 `tune_tap_thread`)에 지금 걸어 둔 높이.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum FeederPrio {
+pub(crate) enum AboveAppsPrio {
     /// 아직 손대지 않음(보통).
     #[default]
     Normal,
@@ -395,13 +457,40 @@ mod tests {
             // SAFETY: GetCurrentThread는 의사 핸들을 돌려주며 항상 유효하다.
             let level = || unsafe { GetThreadPriority(GetCurrentThread()) };
             let was = MMCSS_FELL_BACK.swap(false, Ordering::Relaxed);
-            let mut applied = FeederPrio::default();
-            assert_eq!((tune_feeder_thread(&mut applied), applied, level()), (Some(true), FeederPrio::Raised, THREAD_PRIORITY_HIGHEST));
+            let mut applied = AboveAppsPrio::default();
+            assert_eq!((tune_feeder_thread(&mut applied), applied, level()), (Some(true), AboveAppsPrio::Raised, THREAD_PRIORITY_HIGHEST));
             assert_eq!((tune_feeder_thread(&mut applied), level()), (None, THREAD_PRIORITY_HIGHEST), "그대로면 손대지 않는다");
             MMCSS_FELL_BACK.store(true, Ordering::Relaxed);
-            assert_eq!((tune_feeder_thread(&mut applied), applied, level()), (Some(true), FeederPrio::BelowFallback, THREAD_PRIORITY_ABOVE_NORMAL));
+            assert_eq!((tune_feeder_thread(&mut applied), applied, level()), (Some(true), AboveAppsPrio::BelowFallback, THREAD_PRIORITY_ABOVE_NORMAL));
             assert_eq!(tune_feeder_thread(&mut applied), None);
             MMCSS_FELL_BACK.store(was, Ordering::Relaxed);
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// 믹스 탭 스레드도 같은 높이를 쓴다(평소 `HIGHEST`). 스위치를 끄면 손대지 않는다(보통 그대로).
+    #[cfg(windows)]
+    #[test]
+    fn tap_thread_is_raised_above_apps_unless_switched_off() {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_NORMAL};
+        std::thread::spawn(|| {
+            // SAFETY: GetCurrentThread는 의사 핸들을 돌려주며 항상 유효하다.
+            let level = || unsafe { GetThreadPriority(GetCurrentThread()) };
+            let mut applied = AboveAppsPrio::default();
+            set_tap_promotion(TapPromotion::Off);
+            assert_eq!((tune_tap_thread(&mut applied), applied, level()), (None, AboveAppsPrio::Normal, THREAD_PRIORITY_NORMAL));
+            set_tap_promotion(TapPromotion::Auto);
+            assert_eq!(tune_tap_thread(&mut applied), Some(true));
+            // 다른 시험이 MMCSS 실패 깃발을 잠깐 세울 수 있다 — 그때는 한 단계 아래
+            assert!(matches!((applied, level()), (AboveAppsPrio::Raised, THREAD_PRIORITY_HIGHEST) | (AboveAppsPrio::BelowFallback, THREAD_PRIORITY_ABOVE_NORMAL)), "{applied:?} {}", level());
+            assert_eq!(tune_tap_thread(&mut applied), None, "높이가 그대로면 OS를 다시 부르지 않는다");
+            // MMCSS 등록이 실패한 PC의 높이(9)를 강제한 경우
+            set_tap_promotion(TapPromotion::AboveNormal);
+            let changed = tune_tap_thread(&mut applied);
+            assert!(matches!(changed, Some(true) | None), "{changed:?}");
+            assert_eq!((applied, level()), (AboveAppsPrio::BelowFallback, THREAD_PRIORITY_ABOVE_NORMAL));
+            set_tap_promotion(TapPromotion::Auto);
         })
         .join()
         .unwrap();

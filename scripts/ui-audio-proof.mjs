@@ -29,10 +29,13 @@
 //       # 제품 모양(엔진 2개 + 창 하나)을 코어 2개에 묶어서. <조건>+awake = 같은 조건에 코어 깨워 두기(잠든 코어 탓인지 가른다)
 //   node scripts/ui-audio-proof.mjs --engines 2 --affinity-mask 0x3 --device-driver none --conditions none,none+load,room+load,tauri+load,heavy+load --app-exe <band.exe>
 //       # 다른 프로그램이 코어를 채우고 있을 때. <조건>+load = 같은 조건에 묶인 코어마다 보통 우선순위로 헛도는 프로세스 하나
+//   node scripts/ui-audio-proof.mjs --engines 2 --affinity-mask 0x1 --device-driver none --conditions room+load,room+load+tapold --rounds 5
+//       # 레벨 묶음을 내는 스레드의 높이 전/후. <조건>+tapold = 같은 조건에 그 스레드만 예전처럼 보통 우선순위로, +tap9 = 한 단계만(9)
 //   node scripts/ui-audio-proof.mjs --dry-run            # 계획과 예상 시간만
 //   node scripts/ui-audio-proof.mjs ... --out <같은 폴더> --resume   # 끝난 실행은 건너뛰고 빠진 실행만(멈췄거나 화면을 못 띄운 실행)
 // 인자: --probe-dir <ui_load_probe.exe·xrun_probe.exe가 있는 폴더(기본: cargo metadata의 target/release/examples)> --dist client/e2e/.dist
 //       --engines 6 --preset balanced|ultraLow --device-driver wasapi-shared|wasapi-exclusive|asio|none --cooldown-s 5 --heavy-rooms 6
+//       --mesh-rate 44100(가짜 장치의 샘플레이트 — 48 kHz가 아니면 믹스 탭이 리샘플을 한다. 기본 48000)
 //       --witness(프로브에 진단용 증인 스레드를 같이 돌린다 — 늦음이 우선순위 탓인지 타이머 탓인지 가른다)
 //       --affinity-mask 0xF(이 스크립트와 그 자식 — 브라우저·앱·프로브 — 을 그 논리 프로세서들에만 묶는다: 코어가 모자란 PC 흉내. Windows)
 //       --window headed|headless --screen x,y,너비,높이(창을 늘어놓을 영역 — 기본: 가장 넓은 모니터의 작업 영역) --app-exe <band.exe>(tauri 조건)
@@ -62,6 +65,12 @@ export function conditionSpec(name, { heavyRooms = 6 } = {}) {
   // `<조건>+load`: 같은 조건에 **보통 우선순위**로 헛도는 프로세스를 묶인 코어마다 하나(그 코어에만 묶는다) — 다른 프로그램이
   // 코어를 다 쓰고 있는 PC. 화면·엔진의 보통 우선순위 스레드와 CPU를 다툰다(+awake와 달리 CPU를 뺏는다)
   if (name.endsWith('+load')) return { ...conditionSpec(name.slice(0, -'+load'.length), { heavyRooms }), name, bgLoad: true }
+  // `<조건>+tapold`: 같은 조건에서 프로브의 믹스 탭 스레드(`band-mix-tap` — 레벨 묶음을 낸다)를 예전처럼 보통 우선순위로 둔다
+  // (올리기 전과 견주는 짝 — 화면·부하는 그대로다)
+  if (name.endsWith('+tapold')) return { ...conditionSpec(name.slice(0, -'+tapold'.length), { heavyRooms }), name, tapOld: true }
+  // `<조건>+tap9`: 같은 조건에서 그 스레드를 한 단계만(9) 올린다 — MMCSS 등록이 실패한 PC의 높이이자, 제품 높이(10)가 소리에
+  // 영향을 주는지 볼 때의 가운데 단계
+  if (name.endsWith('+tap9')) return { ...conditionSpec(name.slice(0, -'+tap9'.length), { heavyRooms }), name, tap9: true }
   switch (name) {
     case 'none':
       return { name, pages: null }
@@ -93,7 +102,7 @@ export function conditionSpec(name, { heavyRooms = 6 } = {}) {
     case 'taurilow':
       return { name, pages: [live[0]], browser: 'tauri', dist: 'new', throttle: 1, lowPriority: true }
     default:
-      throw new Error(`모르는 조건: ${name} (가능: none,ui,heavy,ui4x,move,old,edge,tauri,room,roomold,roomrm,roommin,roomlow,taurilow — 뒤에 +awake·+load를 붙일 수 있다)`)
+      throw new Error(`모르는 조건: ${name} (가능: none,ui,heavy,ui4x,move,old,edge,tauri,room,roomold,roomrm,roommin,roomlow,taurilow — 뒤에 +awake·+load·+tapold·+tap9를 붙일 수 있다)`)
   }
 }
 
@@ -104,7 +113,7 @@ export function roundOrder(names, r) {
 }
 
 export function parseArgs(argv) {
-  const o = { rounds: 3, seconds: 120, conditions: ['none', 'ui', 'heavy'], engines: 6, preset: 'balanced', deviceDriver: 'wasapi-shared', cooldownS: 5, heavyRooms: 6, dist: join(ROOT, 'client/e2e/.dist'), oldDist: null, probeDir: null, out: null, dryRun: false, window: 'headed', screen: null, appExe: null, resume: false, affinityMask: null, witness: false }
+  const o = { rounds: 3, seconds: 120, conditions: ['none', 'ui', 'heavy'], engines: 6, preset: 'balanced', deviceDriver: 'wasapi-shared', cooldownS: 5, heavyRooms: 6, dist: join(ROOT, 'client/e2e/.dist'), oldDist: null, probeDir: null, out: null, dryRun: false, window: 'headed', screen: null, appExe: null, resume: false, affinityMask: null, witness: false, meshRate: null }
   const num = (k, v) => {
     const n = Number(v)
     if (!Number.isFinite(n) || n <= 0) throw new Error(`${k}: 0보다 큰 숫자여야 한다 — ${v}`)
@@ -125,6 +134,7 @@ export function parseArgs(argv) {
     else if (k === '--cooldown-s') o.cooldownS = Number(v) >= 0 ? Number(v) : num(k, v)
     else if (k === '--conditions') o.conditions = v.split(',').map((s) => s.trim()).filter(Boolean)
     else if (k === '--preset') o.preset = v
+    else if (k === '--mesh-rate') o.meshRate = Math.floor(num(k, v))
     else if (k === '--device-driver') o.deviceDriver = v
     else if (k === '--dist') o.dist = resolve(v)
     else if (k === '--old-dist') o.oldDist = resolve(v)
@@ -317,7 +327,7 @@ export function renderMarkdown({ opts, runs, summary, env }) {
     `# 화면 부하 × 엔진 프로브 (${env.startedAt})`,
     '',
     `- PC: ${env.cpu} · 논리 ${env.logicalCpus}개 · ${env.os} · 전원: ${env.powerPlan}`,
-    `- 엔진: 가짜 장치 ${opts.engines}개 풀메시 · ${opts.preset} · 실행마다 ${opts.seconds}초(예열 8초 제외)${opts.deviceDriver === 'none' ? '' : ` + 실제 장치 ${opts.deviceDriver} ${opts.seconds}초(예열 5초 제외)`}`,
+    `- 엔진: 가짜 장치 ${opts.engines}개 풀메시${opts.meshRate ? ` ${opts.meshRate} Hz` : ''} · ${opts.preset} · 실행마다 ${opts.seconds}초(예열 8초 제외)${opts.deviceDriver === 'none' ? '' : ` + 실제 장치 ${opts.deviceDriver} ${opts.seconds}초(예열 5초 제외)`}`,
     ...(env.skipped ? [`- **건너뛴 실행 ${env.skipped}번**(화면을 띄우지 못함 — skipped.jsonl)`] : []),
     ...(env.affinityCpus ? [`- **코어 제한**: 스크립트·브라우저·앱·프로브를 논리 프로세서 ${env.affinityCpus.join(',')}(${env.affinityCpus.length}개)에만 묶음`] : []),
     `- 라운드 ${opts.rounds} · 조건 ${conds.join(', ')} · 라운드마다 순서를 한 칸씩 돌림`,
@@ -768,7 +778,7 @@ async function main(o) {
         const sys0 = cpuTimes()
         const l0 = await active?.sample()
         const meshOut = join(out, `${tag}-mesh.json`)
-        const mesh = await runProbe(meshExe, ['--engines', String(o.engines), '--preset', o.preset, '--seconds', String(o.seconds), '--label', tag, '--out', meshOut, ...(o.witness ? ['--witness'] : [])])
+        const mesh = await runProbe(meshExe, ['--engines', String(o.engines), '--preset', o.preset, '--seconds', String(o.seconds), '--label', tag, '--out', meshOut, ...(o.witness ? ['--witness'] : []), ...(o.meshRate ? ['--rate', String(o.meshRate)] : []), ...(spec.tapOld ? ['--tap-priority', 'normal'] : spec.tap9 ? ['--tap-priority', 'above'] : [])])
         run.osCounters = osCounterDelta(os0, osCounters(), o.affinityMask ? maskCpus(o.affinityMask) : null)
         spinners?.stop()
         spinners = null

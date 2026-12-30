@@ -16,7 +16,11 @@
 //! - xrun(출력 언더런 + 입력 오버런), 콜백 실행시간 p99·최대, 워커가 늦게 깬 양 p99·최대
 //! - 은닉률(전체·5초 창 최대), 지터 버퍼 지연 p50·p99, 이탈 초
 //! - 엔진 CPU: 워커 스레드(코어 1개 = 100), 프로세스 전체 ÷ 엔진 수
-//! - 레벨 묶음(엔진 0의 방송 탭 — 앱과 같은 `subscribe_mix_with_levels`): 묶음 사이 간격 p50·p99·최대(기대 100ms), seq 건너뜀
+//! - 레벨 묶음(엔진 0의 방송 탭 — 앱과 같은 `subscribe_mix_with_levels`): 묶음 사이 간격 p50·p99·최대(기대 100ms), seq 건너뜀,
+//!   받은 믹스 청크 수 대 기대 수(탭 링이 넘쳐 믹스를 잃었는지 — 엔진에는 버린 수를 세는 값이 없다). 탭 스레드의 높이는
+//!   `--tap-priority raised|above|normal`(제품 10 | 9 | 올리기 전)로 바꾼다
+//! - 사건 시각(`events`): xrun이 는 1초 표본, 1 ms 넘게 늦은 콜백 하나하나, 그 콜백이 직전 탭 청크에서 몇 ms 뒤였나 — 탭 스레드가
+//!   소리를 늦추는지 가르는 용도
 //! - 스레드 우선순위 상태(`threadPriority`): 엔진별 워커·수신 스레드가 MMCSS에 등록됐는지(`EngineStats.threadPriority`), 가짜 장치
 //!   콜백 스레드의 OS 우선순위 값(`GetThreadPriority` — 보통 0, `HIGHEST` 2, `TIME_CRITICAL` 15, MMCSS에 등록된 스레드는 그 위의 값: 225H에서 17), 측정 끝에 같은 승격 경로를 탄
 //!   확인 스레드가 MMCSS에 등록됐는지. 승격이 실패해 낮은 우선순위로 잰 값인지 가리는 용도다.
@@ -28,7 +32,7 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -42,10 +46,11 @@ use band_engine::testing::engine::Engine;
 use band_engine::testing::net::peer::{Candidate, CandidateKind, LocalDescriptor};
 use band_engine::testing::net::NetOptions;
 use band_engine::testing::sys::cpu::{cycle_pct, process_cycles, tsc_now};
-use band_engine::testing::sys::prio::promote_current_thread;
+use band_engine::testing::sys::prio::{promote_current_thread, set_tap_promotion, TapPromotion};
 use serde_json::{json, Value};
 
-const HELP: &str = "ui_load_probe [--engines 6] [--seconds 120] [--warmup-s 8] [--preset balanced|ultraLow] [--label 이름] [--out 파일.json] [--witness]\n가짜 장치 엔진 풀메시를 돌려 콜백 늦음·xrun·은닉률·버퍼 지연·엔진 CPU·레벨 묶음 간격을 JSON으로 낸다(판정 없음)";
+const HELP: &str = "ui_load_probe [--engines 6] [--seconds 120] [--warmup-s 8] [--preset balanced|ultraLow] [--label 이름] [--out 파일.json] [--witness] [--tap-priority raised|above|normal] [--rate 48000]\n가짜 장치 엔진 풀메시를 돌려 콜백 늦음·xrun·은닉률·버퍼 지연·엔진 CPU·레벨 묶음 간격을 JSON으로 낸다(판정 없음)";
+/// 장치 샘플레이트 기본값(`--rate`로 바꾼다 — 48 kHz가 아니면 믹스 탭이 sinc 리샘플을 한다).
 const RATE: u32 = 48_000;
 /// 히스토그램 칸 너비(µs)와 칸 수: 20µs × 5000 = 100ms까지(넘으면 마지막 칸 — 최대는 따로 든다).
 const BIN_US: u64 = 20;
@@ -61,6 +66,11 @@ struct Opts {
     out: Option<PathBuf>,
     /// 진단용 증인 스레드를 같이 돌린다(같은 타이머 잠을 우선순위만 바꿔 — 늦음이 어디서 오는지 가른다).
     witness: bool,
+    /// 믹스 탭 스레드(`band-mix-tap`)의 높이: 제품(`Auto` — 평소 10) | 늘 9(`AboveNormal` — MMCSS 등록이 실패한 PC의 높이) |
+    /// 올리지 않음(`Off` — 올리기 전과 견주는 용도). `sys::prio::tune_tap_thread`.
+    tap: TapPromotion,
+    /// 가짜 장치의 샘플레이트(Hz).
+    rate: u32,
     help: bool,
 }
 
@@ -68,7 +78,7 @@ struct Opts {
 const PRESETS: [(&str, u32, f32, CodecKind, f32, f32); 2] = [("balanced", 128, 5.0, CodecKind::Opus, 80.0, 0.5), ("ultraLow", 64, 2.5, CodecKind::Pcm16, 40.0, 0.0)];
 
 fn parse_opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
-    let mut o = Opts { engines: 6, seconds: 120.0, warmup_s: 8.0, preset: "balanced", label: String::new(), out: None, witness: false, help: false };
+    let mut o = Opts { engines: 6, seconds: 120.0, warmup_s: 8.0, preset: "balanced", label: String::new(), out: None, witness: false, tap: TapPromotion::Auto, rate: RATE, help: false };
     let mut it = args.into_iter();
     while let Some(k) = it.next() {
         let mut val = || it.next().ok_or_else(|| format!("{k}: 값이 없다"));
@@ -84,6 +94,20 @@ fn parse_opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
             "--label" => o.label = val()?,
             "--out" => o.out = Some(PathBuf::from(val()?)),
             "--witness" => o.witness = true,
+            "--tap-priority" => {
+                o.tap = match val()?.as_str() {
+                    "normal" => TapPromotion::Off,
+                    "above" => TapPromotion::AboveNormal,
+                    "raised" => TapPromotion::Auto,
+                    v => return Err(format!("--tap-priority: raised | above | normal — {v}")),
+                }
+            }
+            "--rate" => {
+                o.rate = match val()?.parse() {
+                    Ok(r @ (44_100 | 48_000 | 96_000)) => r,
+                    _ => return Err("--rate: 44100 | 48000 | 96000".into()),
+                }
+            }
             "--help" | "-h" => o.help = true,
             other => return Err(format!("모르는 인자: {other}\n{HELP}")),
         }
@@ -166,6 +190,48 @@ fn count_at_least(counts: &[u64], us: u64) -> u64 {
     counts.iter().skip((us / BIN_US) as usize).sum()
 }
 
+/// 늦은 콜백 하나하나의 기록(콜백 스레드가 쓴다): 미리 잡은 원자 칸에 번호를 받아 적는다(할당·락·시스템 호출 없음). 다 차면 버린다.
+/// 한 칸 = 시각(t0부터 µs, 40비트) | 늦은 양(µs, 20비트 — 넘으면 최대값) | 엔진 번호(4비트).
+struct LateLog {
+    slots: Vec<AtomicU64>,
+    next: AtomicUsize,
+}
+
+/// 이만큼 넘게 늦은 콜백을 하나씩 적는다(µs) — `callback.lateOver1ms`와 같은 문턱.
+const LATE_EVENT_US: u64 = 1000;
+const LATE_EVENTS: usize = 32_768;
+
+impl LateLog {
+    fn new() -> Self {
+        Self { slots: (0..LATE_EVENTS).map(|_| AtomicU64::new(0)).collect(), next: AtomicUsize::new(0) }
+    }
+
+    fn record(&self, at_us: u64, late_us: u64, engine: usize) {
+        let i = self.next.fetch_add(1, Ordering::Relaxed);
+        if let Some(slot) = self.slots.get(i) {
+            slot.store((at_us & ((1 << 40) - 1)) << 24 | late_us.min((1 << 20) - 1) << 4 | (engine as u64 & 15), Ordering::Relaxed);
+        }
+    }
+
+    /// (시각 µs, 늦은 양 µs, 엔진) — 시각 순.
+    fn events(&self) -> Vec<(u64, u64, usize)> {
+        let n = self.next.load(Ordering::Relaxed).min(self.slots.len());
+        let mut v: Vec<_> = self.slots[..n].iter().map(|s| s.load(Ordering::Relaxed)).map(|x| (x >> 24, x >> 4 & ((1 << 20) - 1), (x & 15) as usize)).collect();
+        v.sort_unstable();
+        v
+    }
+
+    fn dropped(&self) -> usize {
+        self.next.load(Ordering::Relaxed).saturating_sub(self.slots.len())
+    }
+}
+
+/// 사건 `at`(µs, 오름차순이 아니어도 된다)마다 "그 직전 표식(`marks`, 오름차순)에서 몇 µs 뒤였나". 앞선 표식이 없으면 None.
+fn since_last_mark(marks: &[u64], at: u64) -> Option<u64> {
+    let i = marks.partition_point(|m| *m <= at);
+    i.checked_sub(1).map(|i| at - marks[i])
+}
+
 /// 가짜 장치 입력 콜백의 시각 기록(엔진마다 하나). `armed`가 서야 센다(예열 제외).
 struct CallbackClock {
     t0: Instant,
@@ -176,6 +242,9 @@ struct CallbackClock {
     last_ns: AtomicU64,
     late: Hist,
     dev: Hist,
+    /// 1 ms 넘게 늦은 콜백의 시각(모든 엔진이 같이 쓴다)과 이 시계의 엔진 번호.
+    events: Arc<LateLog>,
+    engine: usize,
     /// 이 콜백 스레드의 OS 우선순위(`GetThreadPriority`), 예열 중 첫 콜백에서 한 번 읽는다. `PRIO_UNKNOWN`이면 아직·읽지 못함.
     os_priority: AtomicI32,
     /// `--witness`: 측정 구간의 콜백마다 읽은 OS 우선순위 값의 분포(MMCSS가 우선순위를 내린 순간이 있는지).
@@ -277,8 +346,13 @@ fn current_thread_priority() -> Option<i32> {
 }
 
 impl CallbackClock {
+    #[cfg(test)]
     fn new(t0: Instant, frame_s: f64, armed: Arc<AtomicBool>) -> Self {
-        Self { t0, frame_s, armed, last_ns: AtomicU64::new(0), late: Hist::new(), dev: Hist::new(), os_priority: AtomicI32::new(PRIO_UNKNOWN), prio: None }
+        Self::with_events(t0, frame_s, armed, Arc::new(LateLog::new()), 0)
+    }
+
+    fn with_events(t0: Instant, frame_s: f64, armed: Arc<AtomicBool>, events: Arc<LateLog>, engine: usize) -> Self {
+        Self { t0, frame_s, armed, last_ns: AtomicU64::new(0), late: Hist::new(), dev: Hist::new(), events, engine, os_priority: AtomicI32::new(PRIO_UNKNOWN), prio: None }
     }
 
     /// 측정 구간의 콜백마다 우선순위도 읽는다(진단용 — 콜백마다 시스템 호출이 하나 든다).
@@ -300,7 +374,11 @@ impl CallbackClock {
             return;
         }
         let grid_ns = ((start + frames as u64) as f64 * self.frame_s * 1e9) as u64;
-        self.late.record(now_ns.saturating_sub(grid_ns) / 1000);
+        let late_us = now_ns.saturating_sub(grid_ns) / 1000;
+        self.late.record(late_us);
+        if late_us >= LATE_EVENT_US {
+            self.events.record(now_ns / 1000, late_us, self.engine);
+        }
         if let Some(p) = &self.prio {
             p.sample();
         }
@@ -316,14 +394,14 @@ fn test_net() -> NetOptions {
 }
 
 /// 엔진 i의 가짜 장치: 엔진마다 다른 사인 입력·장치 시계(−50..+50ppm, soak와 같다). 무작위 기상 지연은 없다.
-fn backend(i: usize, n: usize, clock: Arc<CallbackClock>) -> FakeBackend {
+fn backend(i: usize, n: usize, rate: u32, clock: Arc<CallbackClock>) -> FakeBackend {
     let hz = 220.0 * (i + 1) as f64;
     let mut b = FakeBackend::new(
-        RATE,
+        rate,
         Arc::new(move |start: u64, ch: usize, buf: &mut [f32]| {
             clock.tick(start, buf.len() / ch.max(1));
             for (k, frame) in buf.chunks_exact_mut(ch).enumerate() {
-                let t = (start + k as u64) as f64 / RATE as f64;
+                let t = (start + k as u64) as f64 / rate as f64;
                 frame.fill((t * hz * 2.0 * std::f64::consts::PI).sin() as f32 * 0.3);
             }
         }),
@@ -484,15 +562,16 @@ fn main() {
 
     let armed = Arc::new(AtomicBool::new(false));
     let t0 = Instant::now();
+    let late_log = Arc::new(LateLog::new());
     let clocks: Vec<Arc<CallbackClock>> = (0..n)
         .map(|i| {
-            let c = CallbackClock::new(t0, 1.0 / RATE as f64 / (1.0 + drift_ppm(i, n) * 1e-6), armed.clone());
+            let c = CallbackClock::with_events(t0, 1.0 / o.rate as f64 / (1.0 + drift_ppm(i, n) * 1e-6), armed.clone(), late_log.clone(), i);
             Arc::new(if o.witness { c.with_priority_sampling() } else { c })
         })
         .collect();
     let mut engines: Vec<Engine> = (0..n)
         .map(|i| {
-            let mut b = backend(i, n, clocks[i].clone());
+            let mut b = backend(i, n, o.rate, clocks[i].clone());
             b.t0 = Some(t0);
             Engine::start(cfg.clone(), Arc::new(b), Arc::new(MixControls::default()), Some((format!("p{i}"), test_net()))).expect("엔진 시작")
         })
@@ -517,15 +596,22 @@ fn main() {
     }
 
     // 엔진 0의 방송 탭을 앱과 같은 경로로(믹스 20ms 청크 + 레벨 묶음 100ms)
+    set_tap_promotion(o.tap);
     let levels = Arc::new(parking_lot::Mutex::new(LevelLog::default()));
     let mix_chunks = Arc::new(AtomicU64::new(0));
+    // 탭 스레드가 믹스 청크를 낸 시각(t0부터 µs)과 그 스레드의 OS 우선순위 값 — 탭 스레드가 쓴다(RT 아님). 미리 넉넉히 잡아 둔다.
+    let tap_marks = Arc::new(parking_lot::Mutex::new(Vec::<u64>::with_capacity(((o.seconds + o.warmup_s) * 100.0) as usize + 1024)));
+    let tap_os_priority = Arc::new(AtomicI32::new(PRIO_UNKNOWN));
     {
-        let (lv, chunks, on, on2) = (levels.clone(), mix_chunks.clone(), armed.clone(), armed.clone());
+        let (lv, chunks, on, on2, marks, tp) = (levels.clone(), mix_chunks.clone(), armed.clone(), armed.clone(), tap_marks.clone(), tap_os_priority.clone());
         engines[0]
             .subscribe_mix_with_levels(
                 Box::new(move |_| {
                     if on.load(Ordering::Relaxed) {
                         chunks.fetch_add(1, Ordering::Relaxed);
+                        marks.lock().push(t0.elapsed().as_micros() as u64);
+                    } else if tp.load(Ordering::Relaxed) == PRIO_UNKNOWN {
+                        tp.store(current_thread_priority().unwrap_or(PRIO_UNKNOWN + 1), Ordering::Relaxed);
                     }
                 }),
                 Some(Box::new(move |l| lv.lock().add(&l, Instant::now(), on2.load(Ordering::Relaxed)))),
@@ -541,7 +627,7 @@ fn main() {
     let late0: u64 = s0.iter().flat_map(|s| s.peers.iter().map(|p| p.late)).sum();
     // 증인: 콜백과 같은 주기, 서로·콜백과 어긋난 자리(주기의 1/8씩)에서 깬다
     let witness_stop = Arc::new(AtomicBool::new(false));
-    let witness_period = Duration::from_secs_f64(cfg.buffer_size as f64 / RATE as f64);
+    let witness_period = Duration::from_secs_f64(cfg.buffer_size as f64 / o.rate as f64);
     let witnesses: Vec<_> = if o.witness {
         WITNESS_KINDS.iter().enumerate().map(|(i, (kind, name))| (*name, spawn_witness(*kind, t0, witness_period, witness_period * (2 * i as u32 + 1) / 8, armed.clone(), witness_stop.clone()))).collect()
     } else {
@@ -555,6 +641,8 @@ fn main() {
     let mut next = m0 + tick;
     let mut t = Ticks::default();
     let mut last = s0;
+    // xrun이 는 초: (그 표본을 읽은 때 — 재기 시작부터 초, 엔진, 는 수). 1초 표본이라 "그 앞 1초 안"까지만 안다.
+    let mut xrun_ticks: Vec<(f64, usize, u64)> = Vec::new();
     while m0.elapsed() < total {
         let now = Instant::now();
         if next > now {
@@ -563,7 +651,14 @@ fn main() {
             t.late_ticks += 1;
         }
         next += tick;
-        last = engines.iter().map(|e| e.stats()).collect();
+        let now_stats: Vec<EngineStats> = engines.iter().map(|e| e.stats()).collect();
+        let at = m0.elapsed().as_secs_f64();
+        for (i, (a, b)) in last.iter().zip(&now_stats).enumerate() {
+            if b.xruns > a.xruns {
+                xrun_ticks.push((at, i, b.xruns - a.xruns));
+            }
+        }
+        last = now_stats;
         t.add(&last);
     }
     armed.store(false, Ordering::SeqCst);
@@ -601,9 +696,20 @@ fn main() {
     };
     let (late_counts, late_max) = sum_counts(|c| &c.late);
     let (dev_counts, dev_max) = sum_counts(|c| &c.dev);
-    let period_us = (cfg.buffer_size as f64 / RATE as f64 * 1e6).round() as u64;
+    let period_us = (cfg.buffer_size as f64 / o.rate as f64 * 1e6).round() as u64;
     let lv = levels.lock();
     let gaps = sorted(lv.gaps_ms.clone());
+    // 사건: 늦은 콜백이 "탭 스레드가 청크를 낸 직후"에 몰리는가 — 탭 스레드가 콜백을 늦춘다면 직후 칸이 고른 분포보다 많아야 한다
+    let m0_us = m0.duration_since(t0).as_micros() as u64;
+    let marks = tap_marks.lock().clone();
+    let late_events = late_log.events();
+    let mut after_tap_ms = [0u32; 21];
+    for (at, _, _) in &late_events {
+        if let Some(d) = since_last_mark(&marks, *at) {
+            after_tap_ms[((d / 1000) as usize).min(20)] += 1;
+        }
+    }
+    let tap_gaps_ms = sorted(marks.windows(2).map(|w| (w[1] - w[0]) as f32 / 1000.0).collect());
     let buffer = sorted(t.buffer_ms.clone());
 
     let out = json!({
@@ -655,6 +761,14 @@ fn main() {
         },
         "witness": if o.witness { witness_json } else { Value::Null },
         "levels": {
+            // 믹스 탭 스레드의 높이: "raised"(제품 — 보통 앱보다 위) | "normal"(올리기 전)
+            "tapPriority": match o.tap {
+                TapPromotion::Off => "normal",
+                TapPromotion::AboveNormal => "above",
+                TapPromotion::Auto => "raised",
+            },
+            // 탭 스레드의 OS 우선순위 값(`GetThreadPriority`: 보통 0, 9 = 1, 10 = 2) — 예열 중 한 번 읽는다
+            "tapThreadOsPriority": Some(tap_os_priority.load(Ordering::Relaxed)).filter(|p| *p > PRIO_UNKNOWN + 1),
             "bundles": lv.bundles,
             "mixChunks": mix_chunks.load(Ordering::Relaxed),
             "expectedBundles": (elapsed_s * 10.0).floor(),
@@ -666,6 +780,19 @@ fn main() {
             "gapsOver200ms": gaps.iter().filter(|g| **g > 200.0).count(),
             "gapsOver500ms": gaps.iter().filter(|g| **g > 500.0).count(),
             "seqBreaks": lv.seq_breaks,
+            // 탭 링이 넘쳐 믹스를 잃었는가: 받은 청크 수(위 `mixChunks`) 대 기대 수(20 ms마다 1개). 엔진에는 버린 수를 세는 값이 없다.
+            "expectedMixChunks": (elapsed_s * 50.0).floor(),
+        },
+        // xrun·늦은 콜백의 시각과 탭 스레드가 일한 시각(재기 시작부터). 탭 스레드가 깬 시각은 **청크를 낸 반복만** 보인다(20 ms마다 —
+        // 그 사이의 빈 반복은 엔진 밖에서 볼 수 없다).
+        "events": {
+            "sampleRate": o.rate,
+            "xrunTicks": xrun_ticks.iter().map(|(at, e, n)| json!([(at * 1000.0).round() / 1000.0, e, n])).collect::<Vec<_>>(),
+            "lateCallbacks": late_events.iter().map(|(at, late, e)| json!([at.saturating_sub(m0_us) / 1000, late, e])).collect::<Vec<_>>(),
+            "lateCallbacksDropped": late_log.dropped(),
+            // 늦은 콜백(1 ms 넘게)이 직전 탭 청크에서 몇 ms 뒤였나: 칸 0 = 0~1 ms … 칸 20 = 20 ms 이상
+            "lateAfterTapChunkMs": after_tap_ms.to_vec(),
+            "tapChunkGapMs": { "p50": q(&tap_gaps_ms, 0.5), "p99": q(&tap_gaps_ms, 0.99), "max": tap_gaps_ms.last() },
         },
     });
     drop(lv);
@@ -748,6 +875,25 @@ mod tests {
             let _ = (kind, name);
         }
         assert!(parse_opts(args("--witness")).unwrap().witness);
+        assert_eq!(parse_opts(args("--tap-priority normal")).unwrap().tap, TapPromotion::Off);
+        assert_eq!(parse_opts(args("--tap-priority above")).unwrap().tap, TapPromotion::AboveNormal);
+        assert_eq!((parse_opts(args("--tap-priority raised")).unwrap().tap, parse_opts(args("")).unwrap().tap), (TapPromotion::Auto, TapPromotion::Auto));
+        assert!(parse_opts(args("--tap-priority high")).is_err());
+        assert_eq!((parse_opts(args("")).unwrap().rate, parse_opts(args("--rate 44100")).unwrap().rate), (48_000, 44_100));
+        assert!(parse_opts(args("--rate 22050")).is_err());
+    }
+
+    /// 늦은 콜백 기록: 시각 순으로 돌려주고, 다 차면 버린 수를 센다. 직전 표식에서 지난 시간.
+    #[test]
+    fn late_log_keeps_events_in_time_order_and_counts_overflow() {
+        let log = LateLog::new();
+        log.record(5_000_000, 1500, 1);
+        log.record(2_000_000, 9_999_999, 0);
+        assert_eq!(log.events(), [(2_000_000, (1 << 20) - 1, 0), (5_000_000, 1500, 1)]);
+        assert_eq!(log.dropped(), 0);
+        (0..LATE_EVENTS).for_each(|i| log.record(i as u64, 1000, 0));
+        assert_eq!((log.events().len(), log.dropped()), (LATE_EVENTS, 2));
+        assert_eq!([since_last_mark(&[10, 30], 5), since_last_mark(&[10, 30], 10), since_last_mark(&[10, 30], 29), since_last_mark(&[10, 30], 99)], [None, Some(0), Some(19), Some(69)]);
     }
 
     #[test]
@@ -828,7 +974,7 @@ mod tests {
         let armed = Arc::new(AtomicBool::new(true));
         let t0 = Instant::now();
         let clock = Arc::new(CallbackClock::new(t0, 1.0 / RATE as f64, armed));
-        let mut b = backend(0, 1, clock.clone());
+        let mut b = backend(0, 1, RATE, clock.clone());
         b.t0 = Some(t0);
         let cfg = parse_opts(args("")).unwrap().config();
         let mut e = Engine::start(cfg, Arc::new(b), Arc::new(MixControls::default()), None).unwrap();
