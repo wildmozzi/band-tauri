@@ -167,6 +167,7 @@ node scripts/ui-audio-proof.mjs --rounds 3 --seconds 120 --conditions none,ui,he
 node scripts/ui-audio-proof.mjs --dry-run                                                                  # 계획·예상 시간만
 node scripts/ui-audio-proof.mjs ... --out <같은 폴더> --resume                                              # 빠진 실행만(프로브가 실패한 실행 포함). 길이·드라이버 등 재는 조건이 옛 실행과 다르면 거절한다
 node scripts/ui-audio-proof.mjs --conditions none,heavy --affinity-mask 0xF --device-driver none --out ..  # 코어가 모자란 PC 흉내: 스크립트·브라우저·앱·프로브를 논리 프로세서 0~3에만 묶는다
+node scripts/ui-audio-proof.mjs --conditions heavy+load,heavy+load+tapold --mesh-rate 44100 --device-driver none --out ..  # 가짜 장치를 44.1 kHz로(48 kHz가 아니면 믹스 탭 스레드가 리샘플을 한다. 기본 48000 — 프로브 `--rate`)
 ```
 
 | 조건 | 무엇을 띄우나 |
@@ -185,6 +186,7 @@ node scripts/ui-audio-proof.mjs --conditions none,heavy --affinity-mask 0xF --de
 | `<조건>+awake` | 같은 조건에 **코어 깨워 두기** — 묶인 코어마다 가장 낮은 우선순위(Idle)로 헛도는 프로세스 하나(프로세스마다 코어 하나에 묶는다 — 2026-12-30의 a4·a2·diag3 묶음은 묶기 전 값이다). 엔진·화면의 CPU를 뺏지 않고 코어가 잠들지만 않게 한다. 화면 없음이 화면 있음보다 늦는 까닭(잠든 코어)을 걷어내고 견줄 때 쓴다. PC 전체 CPU가 그만큼 오른다 |
 | `<조건>+load` | 같은 조건에 **보통 우선순위 부하** — 묶인 코어마다 보통 우선순위로 헛도는 프로세스 하나(코어마다 묶는다). 사용자가 다른 프로그램을 같이 돌려 코어가 차 있는 경우의 흉내다. `none+load`가 바탕이고 `room+load`·`tauri+load`·`heavy+load`를 그것과 견준다. CPU만 쓰는 단순한 부하다(메모리·디스크·GPU는 안 쓴다). 헛도는 프로세스는 스크립트가 PID로 끝내고, 스크립트가 강제로 죽어도 부모가 사라지거나 정한 시간이 지나면 스스로 끝난다 |
 | `<조건>+tapold` | 같은 조건에서 프로브의 **믹스 탭 스레드(`band-mix-tap` — 레벨 묶음을 낸다)만 예전처럼 보통 우선순위**로 둔다(프로브 `--tap-priority normal`). 제품은 그 스레드를 보통보다 높게 둔다(`sys::prio::tune_tap_thread`) — 올리기 전과 견주는 짝이다(`room+load` ↔ `room+load+tapold`). 화면·부하는 그대로이고, 다른 꼬리 뒤에 붙인다 |
+| `<조건>+tap9` | 같은 조건에서 그 스레드를 **한 단계만(9)** 올린다(프로브 `--tap-priority above`) — MMCSS 등록이 실패한 PC에서 제품이 쓰는 높이다. 제품 높이(10)·올리기 전(`+tapold`)과 셋으로 견준다 |
 | `tauri` | **실제 데스크톱 앱**(`--app-exe <band.exe>` — `cargo build -p band`의 `debug/band.exe`)을 띄워 그 창(Tauri + WebView2)에 합주실 미리보기 1장을 그린다. 로그인·서버·방이 없어도 된다: WebView2의 원격 디버깅 포트로 창을 미리보기 주소로 보낸다. 프로필은 결과 폴더 안에 따로 둔다(실제 앱 데이터와 섞이지 않는다). 앱 안의 엔진은 돌지 않는다 — 재는 엔진은 따로 도는 프로브다 |
 
 실행 하나 = 조건 하나를 켠 채 ① **가짜 장치 풀메시 프로브**(`ui_load_probe` — 엔진 6개, 실제 시계·실제 UDP, 균형 프리셋, `--seconds`) ② **실제 장치 프로브**(9절의 `xrun_probe`, `--device-driver` — 기본 WASAPI 공유. `wasapi-exclusive`는 도는 동안 그 장치의 다른 소리가 멈춘다, `none`이면 건너뛴다)를 차례로 돌린 것이다. 라운드마다 조건 순서를 한 칸씩 돌린다(A B C → B C A → C A B) — 다른 프로그램의 부하나 열이 한 조건에 몰리지 않게.
@@ -201,7 +203,8 @@ node scripts/ui-audio-proof.mjs --conditions none,heavy --affinity-mask 0xF --de
 | 은닉률(전체·5초 창 최대), 버퍼 지연 p50·p99 | 30쌍 전체 |
 | 워커 CPU, 엔진 1개 몫 프로세스 CPU | 코어 1개 = 100 |
 | 스레드 우선순위 상태(`threadPriority`) | 엔진별 워커·수신 스레드가 MMCSS에 등록됐는지, 가짜 장치 콜백 스레드의 OS 우선순위 값, 측정 끝에 같은 승격 경로가 MMCSS에 등록되는지 — 승격이 실패한 채 잰 값인지 가린다(프로브 JSON에만, 표에는 없다) |
-| 레벨 묶음 간격 p99·최대, seq 건너뜀 | 엔진 0의 방송 탭(앱과 같은 `subscribe_mix_with_levels`) — 엔진의 믹스 탭 스레드(`band-mix-tap`, 보통 우선순위)가 묶음을 넘겨주는 시각을 적는다. 기대 100ms, 500ms를 넘으면 관람자 막대가 빠진다. 프로브 JSON에는 최대 간격이 난 시각(`levels.gapMaxAtS` — 재기 시작부터의 초)과 200ms·500ms를 넘은 횟수(`gapsOver200ms`·`gapsOver500ms`)도 남는다 |
+| 레벨 묶음 간격 p99·최대, seq 건너뜀 | 엔진 0의 방송 탭(앱과 같은 `subscribe_mix_with_levels`) — 엔진의 믹스 탭 스레드(`band-mix-tap` — 제품은 보통보다 높게 둔다, 조건 꼬리 `+tapold`·`+tap9`로 바꿔 잰다)가 묶음을 넘겨주는 시각을 적는다. 기대 100ms, 500ms를 넘으면 관람자 막대가 빠진다. 프로브 JSON에는 최대 간격이 난 시각(`levels.gapMaxAtS` — 재기 시작부터의 초)과 200ms·500ms를 넘은 횟수(`gapsOver200ms`·`gapsOver500ms`)도 남는다. **seq 건너뜀은 탭 링이 넘쳤는지를 말해 주지 않는다**(seq는 탭 스레드가 묶음을 낼 때 스스로 올린다) — 링이 넘쳐 믹스를 잃었는지는 받은 청크 수 대 기대 수(`levels.mixChunks` 대 `expectedMixChunks`)로 본다(엔진에는 버린 수를 세는 값이 없다) |
+| 사건 시각(`events`) | 탭 스레드가 소리를 늦추는지 가르는 용도. `xrunTicks`: xrun이 는 1초 표본([초, 엔진, 는 수] — 1초 해상도). `lateCallbacks`: 1 ms 넘게 늦은 콜백 하나하나([ms, 늦은 µs, 엔진]). `lateAfterTapChunkMs`: 그 늦은 콜백이 직전 탭 청크(20 ms마다)에서 몇 ms 뒤였나의 분포 — 탭 스레드가 콜백을 늦춘다면 0~1 ms 칸이 고른 분포(칸마다 약 5%)보다 많아야 한다. 탭 스레드가 깬 시각은 청크를 낸 반복만 보인다(그 사이의 빈 반복은 엔진 밖에서 볼 수 없다). `levels.tapThreadOsPriority`는 탭 스레드의 OS 우선순위 값(보통 0, 9 = 1, 10 = 2) |
 
 화면 쪽 값: 브라우저 전체 CPU(코어 1개 = 100)와 그중 GPU 프로세스, 페이지 메인 스레드 시간(ms/초, `TaskDuration` — trace로 잰 `meter-perf.mjs`의 값과 정의가 달라 더 크게 나온다), PC 전체 CPU(다른 프로그램 몫이 들어 있다 — 실행 사이에 크게 다르면 그 실행은 시끄러웠다).
 

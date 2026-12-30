@@ -23,11 +23,12 @@ export const HEADER = [
   ...WITNESS.flatMap((k) => [`w_${k}_p50Us`, `w_${k}_p99Us`, `w_${k}_maxUs`, `w_${k}_over1ms`]),
   'concealedFrames', 'levelGapMaxAtS', 'levelGapsOver200ms', 'levelGapsOver500ms', 'bgLoadProcs',
   ...WITNESS.map((k) => `w_${k}_priority`),
+  'sampleRate', 'tapPriority', 'tapThreadOsPriority', 'levelBundles', 'mixChunks', 'expectedMixChunks', 'xrunTicks', 'lateAfterTapChunkMs',
 ]
 
 /** 실행 하나 → CSV 한 줄(칸 배열). */
 export function row(set, results, r) {
-  const f = flatten(r), p = r.load?.pages, oc = r.osCounters ? Object.values(r.osCounters) : null, w = r.mesh.witness, lv = r.mesh.levels
+  const f = flatten(r), p = r.load?.pages, oc = r.osCounters ? Object.values(r.osCounters) : null, w = r.mesh.witness, lv = r.mesh.levels, ev = r.mesh.events
   const cbPrio = [...new Set(r.mesh.threadPriority?.callbackThreadPrioritySamples?.flatMap((o) => Object.keys(o ?? {})) ?? [])].join('|')
   return [
     set, results.opts.engines, results.env.affinityCpus?.length ?? results.env.logicalCpus, results.opts.witness ? 1 : 0, r.round + 1, r.condition, r.startedAt,
@@ -39,6 +40,10 @@ export function row(set, results, r) {
     ...WITNESS.flatMap((k) => (w?.[k] ? [w[k].latenessUs.p50, w[k].latenessUs.p99, w[k].latenessUs.max, w[k].lateOver1ms] : ['', '', '', ''])),
     r.mesh.conceal.concealedFrames ?? '', lv.gapMaxAtS == null ? '' : num(lv.gapMaxAtS, 1), lv.gapsOver200ms ?? '', lv.gapsOver500ms ?? '', r.bgLoad ?? '',
     ...WITNESS.map((k) => (w?.[k] ? prioKeys(w[k].priority) : '')),
+    // 믹스 탭 스레드 높이와 사건 시각(#389부터 프로브가 남긴다 — 그 전 결과에서는 빈 칸).
+    // xrunTicks: "초:엔진:건수"들, lateAfterTapChunkMs: 1ms 넘게 늦은 콜백이 직전 탭 조각 뒤 몇 ms에 났는지(1ms 칸 20개 + 그 뒤).
+    ev?.sampleRate ?? '', lv.tapPriority ?? '', lv.tapThreadOsPriority ?? '', lv.bundles ?? '', lv.mixChunks ?? '', lv.expectedMixChunks ?? '',
+    ev ? ev.xrunTicks.map((t) => t.join(':')).join(' ') : '', ev ? ev.lateAfterTapChunkMs.join(' ') : '',
   ]
 }
 

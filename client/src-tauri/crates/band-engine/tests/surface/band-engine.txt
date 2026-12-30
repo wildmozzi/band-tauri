@@ -816,6 +816,7 @@ sys/prio.rs	fn	promote_engine_thread
 sys/prio.rs	fn	set_engine_promotion
 sys/prio.rs	fn	set_engine_promotion_parts
 sys/prio.rs	fn	set_feeder_promotion
+sys/prio.rs	enum	TapPromotion
 sys/prio.rs	fn	set_tap_promotion
 sys/prio.rs	method	is_mmcss
 sys/prio.rs	struct	AudioThreadGuard
