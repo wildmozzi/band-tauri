@@ -141,7 +141,7 @@ impl Feeder {
         let handle = std::thread::Builder::new()
             .name("band-backing".into())
             .spawn(move || {
-                let mut prio = crate::sys::prio::FeederPrio::default();
+                let mut prio = crate::sys::prio::AboveAppsPrio::default();
                 // 시계는 여기서만 읽는다(밀림 계측 — `stall`). `Run`은 시계를 모른다
                 let ctl = run.ctl.clone();
                 let timing = &ctl.timing;

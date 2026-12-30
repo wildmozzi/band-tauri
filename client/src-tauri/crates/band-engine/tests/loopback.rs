@@ -2440,3 +2440,95 @@ fn send_path_storm_measure() {
         );
     }
 }
+
+/// 믹스 탭 스레드(`band-mix-tap` — 관람 방송의 믹스 청크와 연주자별 레벨 묶음을 낸다)는 다른 프로그램이 코어를 다 써도 제때 깬다.
+///
+/// 보통 우선순위(8)로 두면 같은 코어의 보통 우선순위 스레드들이 제 차례(한 번에 수십 ms)를 다 쓸 때까지 5 ms 잠에서 돌아오지
+/// 못해 레벨 묶음(기대 100 ms)이 0.2~0.7초씩 비고, 0.5초를 넘으면 관람자 화면의 연주자 막대가 빠진다(실측:
+/// `docs/overhaul/ui-audio-contention-2026-12-30.md`). 그 모양을 그대로 만든다: 탭 스레드를 코어 하나에 묶고 그 코어에 헛도는
+/// 스레드 6개를 묶는다(엔진의 RT 스레드는 묶지 않는다 — 소리는 평소대로 흐른다). 헛도는 스레드는 "보통보다 한 단계 위"(9)다 —
+/// 앞 창인 프로그램의 스레드는 깰 때마다 Windows가 8에서 9~10으로 잠깐 올려 주므로, 계속 그리는 화면은 보통 우선순위 스레드에게
+/// 그렇게 보인다(8짜리 헛도는 스레드로는 50 ms쯤만 밀린다 — 실측의 0.2~0.7초가 나오지 않는다). 올리지 않은 탭(스위치 끔)이
+/// 얼마나 밀리는지 적고(시험대가 실제로 굶기는지 — 단언하지 않는다), 제품 설정(올림 = 10)은 묶음 간격이 200 ms 아래여야 한다.
+///
+/// MMCSS 등록이 안 되는 PC에서는 탭 스레드를 9까지만 올린다(`sys::prio::tune_tap_thread`) — 헛도는 스레드와 같은 높이라 번갈아
+/// 돌 뿐이다. 그때는 올라갔는지만 보고 간격은 적기만 한다.
+#[cfg(windows)]
+#[test]
+fn level_bundles_keep_their_pace_when_normal_threads_hog_the_tap_threads_core() {
+    use band_engine::testing::sys::prio::set_tap_promotion;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetCurrentThread, GetProcessAffinityMask, GetThreadPriority, SetThreadAffinityMask, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST,
+    };
+    let _g = RT_LOCK.lock();
+    // 이 프로세스가 쓸 수 있는 코어 가운데 마지막 하나
+    let (mut allowed, mut system) = (0usize, 0usize);
+    // SAFETY: 현재 프로세스의 가짜 핸들과 유효한 출력 포인터 둘.
+    assert!(unsafe { GetProcessAffinityMask(GetCurrentProcess(), &mut allowed, &mut system) } != 0 && allowed != 0);
+    let core = 1usize << (usize::BITS - 1 - allowed.leading_zeros());
+    // SAFETY: 현재 스레드의 가짜 핸들. 허용된 코어 하나로만 좁힌다.
+    let pin = move || unsafe { SetThreadAffinityMask(GetCurrentThread(), core) != 0 };
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let hogs: Vec<JoinHandle<()>> = (0..6)
+        .map(|_| {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                // SAFETY: 현재 스레드의 가짜 핸들.
+                assert!(pin() && unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) } != 0);
+                while !stop.load(Ordering::Relaxed) {
+                    std::hint::spin_loop();
+                }
+            })
+        })
+        .collect();
+
+    // 탭 스레드를 한 번 돌려 본다: (묶음 간격 최대 ms, 묶음 수, 그 스레드의 OS 우선순위 값)
+    let run = |raised: bool| -> (f32, usize, i32) {
+        set_tap_promotion(raised);
+        let mut e = Engine::start(config(128, 5.0), Arc::new(FakeBackend::silence(48_000)), Arc::new(MixControls::default()), None).unwrap();
+        let pinned = Arc::new(AtomicBool::new(false));
+        let prio = Arc::new(std::sync::atomic::AtomicI32::new(i32::MIN));
+        let stamps: Arc<Mutex<Vec<Instant>>> = Arc::new(Mutex::new(Vec::new()));
+        let (pd, pr, st) = (pinned.clone(), prio.clone(), stamps.clone());
+        e.subscribe_mix_with_levels(
+            Box::new(move |_| {
+                // 탭 스레드에서 불린다: 처음 한 번 그 스레드를 헛도는 스레드들과 같은 코어에 묶는다
+                if !pd.swap(true, Ordering::Relaxed) {
+                    assert!(pin());
+                    // SAFETY: 현재 스레드의 가짜 핸들로 값을 읽기만 한다.
+                    pr.store(unsafe { GetThreadPriority(GetCurrentThread()) }, Ordering::Relaxed);
+                }
+            }),
+            Some(Box::new(move |_| st.lock().push(Instant::now()))),
+        )
+        .unwrap();
+        assert!(wait_until(HANG, || pinned.load(Ordering::Relaxed)), "믹스 청크가 오지 않는다");
+        // 묶인 뒤의 묶음만 센다(앞의 하나는 버린다)
+        std::thread::sleep(Duration::from_millis(300));
+        let (from, t0) = (stamps.lock().len(), Instant::now());
+        std::thread::sleep(Duration::from_secs(4));
+        let t1 = Instant::now();
+        e.unsubscribe_mix();
+        let got: Vec<Instant> = stamps.lock()[from..].iter().copied().filter(|t| *t <= t1).collect();
+        // 재는 4초의 처음·끝도 경계로 넣는다: 묶음이 아예 오지 않은 구간(끝까지 굶은 스레드)도 간격으로 센다
+        let edges: Vec<Instant> = std::iter::once(t0).chain(got.iter().copied()).chain(std::iter::once(t1)).collect();
+        let worst = edges.windows(2).map(|w| (w[1] - w[0]).as_secs_f32() * 1000.0).fold(0.0, f32::max);
+        (worst, got.len(), prio.load(Ordering::Relaxed))
+    };
+    let (normal_gap, normal_n, normal_prio) = run(false);
+    let (raised_gap, raised_n, raised_prio) = run(true);
+    stop.store(true, Ordering::Relaxed);
+    hogs.into_iter().for_each(|h| h.join().unwrap());
+    println!("TAP-STARVE 같은 코어에 헛도는 스레드 6개(우선순위 1): 올리지 않음(우선순위 {normal_prio}) 묶음 {normal_n}개·간격 최대 {normal_gap:.0} ms → 올림(우선순위 {raised_prio}) 묶음 {raised_n}개·간격 최대 {raised_gap:.0} ms");
+    assert_eq!(normal_prio, 0, "스위치를 껐는데 탭 스레드가 보통 우선순위가 아니다");
+    assert!(raised_prio > 0, "탭 스레드가 보통 앱보다 위로 올라가지 않았다: {raised_prio}");
+    if raised_prio == THREAD_PRIORITY_HIGHEST {
+        assert!(raised_n >= 30 && raised_gap < 200.0, "코어를 뺏기자 레벨 묶음이 밀렸다: 4초에 {raised_n}개, 간격 최대 {raised_gap:.0} ms(기대 약 100 ms)");
+    }
+    // 올리지 않은 쪽은 적기만 한다: Windows가 굶는 스레드를 가끔 돌려 주어 실행마다 137~2523 ms로 흔들린다(14번 가운데 13번이
+    // 200 ms 초과). 고치기 전에는 위의 두 단언(올라간 우선순위, 올린 쪽 간격)이 실패한다.
+    if normal_gap <= 200.0 {
+        println!("TAP-STARVE 참고: 이번 실행에서는 올리지 않은 탭 스레드도 굶지 않았다({normal_gap:.0} ms) — 올린 쪽 간격 단언은 이번에 아무것도 가르지 못했다");
+    }
+}

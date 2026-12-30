@@ -29,6 +29,8 @@
 //       # 제품 모양(엔진 2개 + 창 하나)을 코어 2개에 묶어서. <조건>+awake = 같은 조건에 코어 깨워 두기(잠든 코어 탓인지 가른다)
 //   node scripts/ui-audio-proof.mjs --engines 2 --affinity-mask 0x3 --device-driver none --conditions none,none+load,room+load,tauri+load,heavy+load --app-exe <band.exe>
 //       # 다른 프로그램이 코어를 채우고 있을 때. <조건>+load = 같은 조건에 묶인 코어마다 보통 우선순위로 헛도는 프로세스 하나
+//   node scripts/ui-audio-proof.mjs --engines 2 --affinity-mask 0x1 --device-driver none --conditions room+load,room+load+tapold --rounds 5
+//       # 레벨 묶음을 내는 스레드의 높이 전/후. <조건>+tapold = 같은 조건에 그 스레드만 예전처럼 보통 우선순위로
 //   node scripts/ui-audio-proof.mjs --dry-run            # 계획과 예상 시간만
 //   node scripts/ui-audio-proof.mjs ... --out <같은 폴더> --resume   # 끝난 실행은 건너뛰고 빠진 실행만(멈췄거나 화면을 못 띄운 실행)
 // 인자: --probe-dir <ui_load_probe.exe·xrun_probe.exe가 있는 폴더(기본: cargo metadata의 target/release/examples)> --dist client/e2e/.dist
@@ -62,6 +64,9 @@ export function conditionSpec(name, { heavyRooms = 6 } = {}) {
   // `<조건>+load`: 같은 조건에 **보통 우선순위**로 헛도는 프로세스를 묶인 코어마다 하나(그 코어에만 묶는다) — 다른 프로그램이
   // 코어를 다 쓰고 있는 PC. 화면·엔진의 보통 우선순위 스레드와 CPU를 다툰다(+awake와 달리 CPU를 뺏는다)
   if (name.endsWith('+load')) return { ...conditionSpec(name.slice(0, -'+load'.length), { heavyRooms }), name, bgLoad: true }
+  // `<조건>+tapold`: 같은 조건에서 프로브의 믹스 탭 스레드(`band-mix-tap` — 레벨 묶음을 낸다)를 예전처럼 보통 우선순위로 둔다
+  // (올리기 전과 견주는 짝 — 화면·부하는 그대로다)
+  if (name.endsWith('+tapold')) return { ...conditionSpec(name.slice(0, -'+tapold'.length), { heavyRooms }), name, tapOld: true }
   switch (name) {
     case 'none':
       return { name, pages: null }
@@ -93,7 +98,7 @@ export function conditionSpec(name, { heavyRooms = 6 } = {}) {
     case 'taurilow':
       return { name, pages: [live[0]], browser: 'tauri', dist: 'new', throttle: 1, lowPriority: true }
     default:
-      throw new Error(`모르는 조건: ${name} (가능: none,ui,heavy,ui4x,move,old,edge,tauri,room,roomold,roomrm,roommin,roomlow,taurilow — 뒤에 +awake·+load를 붙일 수 있다)`)
+      throw new Error(`모르는 조건: ${name} (가능: none,ui,heavy,ui4x,move,old,edge,tauri,room,roomold,roomrm,roommin,roomlow,taurilow — 뒤에 +awake·+load·+tapold를 붙일 수 있다)`)
   }
 }
 
@@ -768,7 +773,7 @@ async function main(o) {
         const sys0 = cpuTimes()
         const l0 = await active?.sample()
         const meshOut = join(out, `${tag}-mesh.json`)
-        const mesh = await runProbe(meshExe, ['--engines', String(o.engines), '--preset', o.preset, '--seconds', String(o.seconds), '--label', tag, '--out', meshOut, ...(o.witness ? ['--witness'] : [])])
+        const mesh = await runProbe(meshExe, ['--engines', String(o.engines), '--preset', o.preset, '--seconds', String(o.seconds), '--label', tag, '--out', meshOut, ...(o.witness ? ['--witness'] : []), ...(spec.tapOld ? ['--tap-priority', 'normal'] : [])])
         run.osCounters = osCounterDelta(os0, osCounters(), o.affinityMask ? maskCpus(o.affinityMask) : null)
         spinners?.stop()
         spinners = null

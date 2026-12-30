@@ -581,7 +581,13 @@ impl Engine {
             let mut level_tap = level_parts.map(|(bank, controls, counters, resolve, cb)| levels::LevelTap::new(bank, controls, counters, resolve, cb));
             let mut tmp = vec![0f32; 8192];
             let mut chunk = vec![0f32; MIX_CHUNK_FRAMES * 2];
+            let mut prio = crate::sys::prio::AboveAppsPrio::default();
             while !st.load(Ordering::Relaxed) {
+                // 보통 앱보다 위로(높이가 바뀔 때만 OS를 부른다): 보통 우선순위로는 다른 프로그램이 코어를 쓰는 동안 이 잠 5 ms가
+                // 0.1~0.4초 뒤에 돌아와 레벨 묶음·믹스 청크가 그만큼 몰려 나간다(`sys::prio::tune_tap_thread`)
+                if crate::sys::prio::tune_tap_thread(&mut prio) == Some(false) {
+                    log::warn!("믹스 탭 스레드: 우선순위를 올리지 못했습니다(보통 우선순위로 돕니다)");
+                }
                 loop {
                     let n = cons.pop_slice(&mut tmp) & !1;
                     if n == 0 {

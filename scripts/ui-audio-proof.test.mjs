@@ -198,6 +198,15 @@ test('+load: 같은 조건에 보통 우선순위 부하만 더한다', () => {
   assert.equal(conditionSpec('none+load').keepAwake, undefined)
 })
 
+test('+tapold: 같은 조건에 프로브의 믹스 탭 스레드만 예전 우선순위로 — 다른 꼬리와 같이 붙는다', () => {
+  const { name: _n, ...load } = conditionSpec('room+load')
+  const { name, tapOld, ...rest } = conditionSpec('room+load+tapold')
+  assert.equal(name, 'room+load+tapold')
+  assert.equal(tapOld, true)
+  assert.deepEqual(rest, load)
+  assert.equal(conditionSpec('room+load').tapOld, undefined)
+})
+
 test('헛도는 프로세스는 정한 시간이 지나면 스스로 끝난다', () => {
   const t = Date.now()
   const r = spawnSync(process.execPath, ['-e', SPINNER_CODE, '0.3'], { timeout: 20000 })

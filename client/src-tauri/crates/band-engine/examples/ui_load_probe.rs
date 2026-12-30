@@ -42,10 +42,10 @@ use band_engine::testing::engine::Engine;
 use band_engine::testing::net::peer::{Candidate, CandidateKind, LocalDescriptor};
 use band_engine::testing::net::NetOptions;
 use band_engine::testing::sys::cpu::{cycle_pct, process_cycles, tsc_now};
-use band_engine::testing::sys::prio::promote_current_thread;
+use band_engine::testing::sys::prio::{promote_current_thread, set_tap_promotion};
 use serde_json::{json, Value};
 
-const HELP: &str = "ui_load_probe [--engines 6] [--seconds 120] [--warmup-s 8] [--preset balanced|ultraLow] [--label 이름] [--out 파일.json] [--witness]\n가짜 장치 엔진 풀메시를 돌려 콜백 늦음·xrun·은닉률·버퍼 지연·엔진 CPU·레벨 묶음 간격을 JSON으로 낸다(판정 없음)";
+const HELP: &str = "ui_load_probe [--engines 6] [--seconds 120] [--warmup-s 8] [--preset balanced|ultraLow] [--label 이름] [--out 파일.json] [--witness] [--tap-priority raised|normal]\n가짜 장치 엔진 풀메시를 돌려 콜백 늦음·xrun·은닉률·버퍼 지연·엔진 CPU·레벨 묶음 간격을 JSON으로 낸다(판정 없음)";
 const RATE: u32 = 48_000;
 /// 히스토그램 칸 너비(µs)와 칸 수: 20µs × 5000 = 100ms까지(넘으면 마지막 칸 — 최대는 따로 든다).
 const BIN_US: u64 = 20;
@@ -61,6 +61,8 @@ struct Opts {
     out: Option<PathBuf>,
     /// 진단용 증인 스레드를 같이 돌린다(같은 타이머 잠을 우선순위만 바꿔 — 늦음이 어디서 오는지 가른다).
     witness: bool,
+    /// 믹스 탭 스레드(`band-mix-tap`)를 올리지 않고 보통 우선순위로 둔다(올리기 전과 견주는 용도 — `sys::prio::tune_tap_thread`).
+    tap_normal: bool,
     help: bool,
 }
 
@@ -68,7 +70,7 @@ struct Opts {
 const PRESETS: [(&str, u32, f32, CodecKind, f32, f32); 2] = [("balanced", 128, 5.0, CodecKind::Opus, 80.0, 0.5), ("ultraLow", 64, 2.5, CodecKind::Pcm16, 40.0, 0.0)];
 
 fn parse_opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
-    let mut o = Opts { engines: 6, seconds: 120.0, warmup_s: 8.0, preset: "balanced", label: String::new(), out: None, witness: false, help: false };
+    let mut o = Opts { engines: 6, seconds: 120.0, warmup_s: 8.0, preset: "balanced", label: String::new(), out: None, witness: false, tap_normal: false, help: false };
     let mut it = args.into_iter();
     while let Some(k) = it.next() {
         let mut val = || it.next().ok_or_else(|| format!("{k}: 값이 없다"));
@@ -84,6 +86,13 @@ fn parse_opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
             "--label" => o.label = val()?,
             "--out" => o.out = Some(PathBuf::from(val()?)),
             "--witness" => o.witness = true,
+            "--tap-priority" => {
+                o.tap_normal = match val()?.as_str() {
+                    "normal" => true,
+                    "raised" => false,
+                    v => return Err(format!("--tap-priority: raised | normal — {v}")),
+                }
+            }
             "--help" | "-h" => o.help = true,
             other => return Err(format!("모르는 인자: {other}\n{HELP}")),
         }
@@ -517,6 +526,7 @@ fn main() {
     }
 
     // 엔진 0의 방송 탭을 앱과 같은 경로로(믹스 20ms 청크 + 레벨 묶음 100ms)
+    set_tap_promotion(!o.tap_normal);
     let levels = Arc::new(parking_lot::Mutex::new(LevelLog::default()));
     let mix_chunks = Arc::new(AtomicU64::new(0));
     {
@@ -655,6 +665,8 @@ fn main() {
         },
         "witness": if o.witness { witness_json } else { Value::Null },
         "levels": {
+            // 믹스 탭 스레드의 높이: "raised"(제품 — 보통 앱보다 위) | "normal"(올리기 전)
+            "tapPriority": if o.tap_normal { "normal" } else { "raised" },
             "bundles": lv.bundles,
             "mixChunks": mix_chunks.load(Ordering::Relaxed),
             "expectedBundles": (elapsed_s * 10.0).floor(),
@@ -748,6 +760,9 @@ mod tests {
             let _ = (kind, name);
         }
         assert!(parse_opts(args("--witness")).unwrap().witness);
+        assert!(parse_opts(args("--tap-priority normal")).unwrap().tap_normal);
+        assert!(!parse_opts(args("--tap-priority raised")).unwrap().tap_normal && !parse_opts(args("")).unwrap().tap_normal);
+        assert!(parse_opts(args("--tap-priority high")).is_err());
     }
 
     #[test]
