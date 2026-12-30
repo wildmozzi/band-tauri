@@ -824,6 +824,7 @@ sys/prio.rs	struct	AudioThreadGuard
 sys/prio.rs	struct	ThreadPriorityStats
 sys/stall.rs	const	DEFAULT_THRESHOLD
 sys/stall.rs	enum	Cause
+sys/stall.rs	enum	Side
 sys/stall.rs	enum	StallKind
 sys/stall.rs	field	approx
 sys/stall.rs	field	cause
@@ -838,6 +839,7 @@ sys/stall.rs	field	max_us
 sys/stall.rs	field	os
 sys/stall.rs	field	page_faults
 sys/stall.rs	field	process_cpu_pct
+sys/stall.rs	field	side
 sys/stall.rs	field	stalls
 sys/stall.rs	field	start_ns
 sys/stall.rs	field	unbiased_ms
@@ -849,7 +851,6 @@ sys/stall.rs	method	arm
 sys/stall.rs	method	dropped
 sys/stall.rs	method	finish
 sys/stall.rs	method	in_window
-sys/stall.rs	method	is_harness
 sys/stall.rs	method	max_us
 sys/stall.rs	method	new
 sys/stall.rs	method	stalls

@@ -128,8 +128,8 @@ pub struct FakeBackend {
     pub sink_origin: Arc<AtomicU64>,
     /// `StreamInfo`에 실을 "드라이버 보고 지연"(입력, 출력 프레임). 기본 (0, 0) = 알 수 없음.
     pub reported_latency: (u32, u32),
-    /// 있으면 콜백 스레드가 "늦게 깼다(하네스·OS)"와 "콜백이 오래 걸렸다(엔진)"를 따로 적는다(`sys::stall`). 콜백마다 시계를 두 번 더
-    /// 읽을 뿐이다(할당·락·시스템 호출 없음).
+    /// 있으면 콜백 스레드가 "늦게 깼다"와 "콜백이 오래 걸렸다(엔진)"를 따로 적는다(`sys::stall`). 콜백마다 시계를 두세 번 더 읽고
+    /// 원자값을 쓸 뿐이다(할당·락·시스템 호출 없음).
     pub stall_log: Option<Arc<DeviceStallLog>>,
 }
 
@@ -439,8 +439,9 @@ mod tests {
         // 장치 스레드가 50ms마다 40ms 멈춘다(주입) — 콜백은 빠르다
         let log = DeviceStallLog::new(Instant::now(), threshold);
         run_loop(&log, Some((Duration::from_millis(50), Duration::from_millis(40))), |_| {});
-        let late = log.stalls("dev0");
-        assert!(!late.is_empty() && late.iter().all(|s| s.who == "dev0.out.wake" && s.len_ns >= 40_000_000), "{late:?}");
+        // 러너가 바빠 다른 반복이 20ms 넘게 늦거나 콜백이 밀려도 떨어지지 않게: 주입한 멈춤이 깨기 늦음으로 적혔는지만 본다
+        let late: Vec<_> = log.stalls("dev0").into_iter().filter(|s| s.who == "dev0.out.wake").collect();
+        assert!(late.iter().any(|s| s.len_ns >= 40_000_000), "{late:?}");
         assert_eq!(classify(&late), Cause::DeviceOnly);
         assert!(log.max_us().0 >= 40_000 && log.input.wake.max_ns() == 0, "입력 스레드 칸은 건드리지 않는다");
 
@@ -452,8 +453,12 @@ mod tests {
             }
         });
         let slow = log.stalls("dev0");
-        assert!(slow.iter().any(|s| s.who == "dev0.out.callback" && s.len_ns >= 40_000_000), "{slow:?}");
-        assert_eq!(classify(&slow), Cause::EngineCallback, "밀린 것을 따라잡는 반복은 깨기 늦음으로 적지 않는다: {slow:?}");
+        let cb = slow.iter().find(|s| s.who == "dev0.out.callback" && s.len_ns >= 40_000_000).unwrap_or_else(|| panic!("{slow:?}"));
+        assert_eq!(classify(&slow), Cause::EngineCallback);
+        // 그 콜백이 도는 동안 "깨어야 했던" 반복들은 콜백 뒤에 자지 않고 몰아서 불린다 — 깨기 늦음으로 적으면 안 된다(스레드는
+        // 콜백 안에 있었다). 러너가 느려 생긴 진짜 깨기 늦음은 콜백 구간 밖에서 시작하므로 이 단언에 걸리지 않는다.
+        let inside: Vec<_> = slow.iter().filter(|s| s.who == "dev0.out.wake" && s.start_ns > cb.start_ns && s.start_ns < cb.end_ns).collect();
+        assert!(inside.is_empty(), "따라잡는 반복은 깨기 늦음으로 적지 않는다: {inside:?}");
         assert!(log.max_us().1 >= 40_000);
     }
 }

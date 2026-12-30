@@ -28,8 +28,9 @@
 //! - 멈춤 감지(`stall`, 늘 켜져 있다): 가짜 장치 스레드가 `--stall-ms`(기본 100 ms) 넘게 늦게 깼거나 콜백 한 번이 그만큼 걸렸거나,
 //!   엔진과 무관한 감시 스레드(타이머 잠 / 조건변수 대기 / `--stall-spin`이면 헛돌기)가 그만큼 멈췄으면 사건으로 묶어 누가·언제·얼마나
 //!   멈췄는지와 그 사이 OS 값(프로세스 CPU, 코어별 유휴, 페이지 폴트, 벽시계·절전 제외 시계)을 적고 stderr에 한 줄로 알린다
-//!   (`band_engine::testing::sys::stall`). 갈래(`cause`)가 `engineCallback`·`workerOnly`면 엔진 쪽, `processFrozen`·`timerWake`·
-//!   `sleepersLate`·`deviceOnly`면 가짜 장치·OS 쪽이다.
+//!   (`band_engine::testing::sys::stall`). 갈래(`cause`)는 모양이고, 누구 쪽인지는 `side`다: `engine`(콜백이 오래 걸렸다·워커만
+//!   늦었다), `idleSystem`(자는 스레드들이 같이 늦게 깬 사이 모든 코어와 이 프로세스가 놀았다 — 엔진 스레드가 CPU를 붙잡은 것이
+//!   아니다), `unknown`(가를 값이 없다 — 엔진 탓이 아니라고 읽지 않는다), `watchOnly`.
 //!
 //! 한계: 가짜 장치는 **타이머 잠(`thread::sleep`)으로 깬다** — 보는 것은 스케줄링·타이머 지연뿐이다. 실제 WASAPI·ASIO 콜백은
 //! 드라이버가 올리는 이벤트로 깨고, 화면이 소리를 끊는 흔한 길인 그래픽 드라이버의 DPC/ISR 지연과 (공유 모드의) `audiodg`는 여기서
@@ -768,7 +769,7 @@ fn main() {
         Stall::new("tap.levels".into(), StallKind::Other, since_t0(*end).saturating_sub(len), len)
     }));
     stalls.retain(|s| s.end_ns >= m0_ns);
-    let found = incidents(stalls, STALL_SLACK, o.stall_spin);
+    let found = incidents(stalls, STALL_SLACK, o.stall_spin, &watched.os);
     let device_max = device_logs.iter().map(|l| l.max_us()).fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)));
     let stall_json = json!({
         "thresholdMs": o.stall_ms,
@@ -918,7 +919,9 @@ fn incident_json(i: &Incident, os: &[OsGap], m0_ns: u64, m0_unix_ms: u64) -> Val
         "startUnixMs": m0_unix_ms as f64 + (i.start_ns as f64 - m0_ns as f64) / 1e6,
         "maxLenMs": ms(i.max_len_ns),
         "cause": i.cause,
-        "harness": i.cause.is_harness(),
+        // engine: 엔진 쪽을 볼 것 · idleSystem: 그 사이 모든 코어와 이 프로세스가 놀았다(엔진 스레드가 CPU를 붙잡은 것이 아니다) ·
+        // unknown: 가를 값이 없다(엔진 탓이 아니라고 읽지 않는다) · watchOnly: 감시 스레드만
+        "side": i.side,
         "stalls": i.stalls.iter().map(|x| json!({ "who": x.who, "kind": x.kind, "startS": s(x.start_ns), "lenMs": ms(x.len_ns), "approx": x.approx })).collect::<Vec<_>>(),
         "os": os,
     })
@@ -1106,11 +1109,14 @@ mod tests {
         // 재기 시작(10초) 뒤 5초에 장치 스레드와 감시 스레드가 같이 600ms 멈춘 사건
         let ms = 1_000_000u64;
         let stalls = vec![Stall::new("dev0.in.wake".into(), StallKind::DeviceWake, 15_000 * ms, 600 * ms), Stall::new("watch.sleep".into(), StallKind::WatchSleep, 14_995 * ms, 607 * ms)];
-        let found = incidents(stalls, STALL_SLACK, false);
         let os = [OsGap { start_ns: 14_995 * ms, len_ns: 607 * ms, end_unix_ms: 1_700_000_005_602, wall_ms: Some(607.0), unbiased_ms: Some(607.0), process_cpu_pct: Some(0.2), idle_pct_per_cpu: vec![99.96, 3.0], page_faults: Some(0) }];
+        // 코어 하나가 차 있었다(유휴 3%) → 엔진 밖의 일이라고 적지 않는다
+        let found = incidents(stalls.clone(), STALL_SLACK, false, &os);
         let j = incident_json(&found[0], &os, 10_000 * ms, 1_700_000_000_000);
         assert_eq!((j["startS"].as_f64(), j["endS"].as_f64(), j["maxLenMs"].as_f64()), (Some(4.995), Some(5.602), Some(607.0)));
-        assert_eq!((j["cause"].as_str(), j["harness"].as_bool(), j["startUnixMs"].as_f64()), (Some("sleepersLate"), Some(true), Some(1_700_000_004_995.0)));
+        assert_eq!((j["cause"].as_str(), j["side"].as_str(), j["startUnixMs"].as_f64()), (Some("sleepersLate"), Some("unknown"), Some(1_700_000_004_995.0)));
+        let idle = [OsGap { idle_pct_per_cpu: vec![99.96, 93.0], ..os[0].clone() }];
+        assert_eq!(incident_json(&incidents(stalls, STALL_SLACK, false, &idle)[0], &idle, 10_000 * ms, 0)["side"].as_str(), Some("idleSystem"));
         assert_eq!((j["stalls"][0]["who"].as_str(), j["stalls"][0]["kind"].as_str(), j["stalls"][1]["lenMs"].as_f64()), (Some("watch.sleep"), Some("watchSleep"), Some(600.0)));
         assert_eq!((j["os"][0]["processCpuPct"].as_f64().map(|v| (v * 10.0).round()), j["os"][0]["idlePctPerCpu"][0].as_f64().map(|v| (v * 10.0).round())), (Some(2.0), Some(1000.0)));
         // 사건과 겹치지 않는 OS 표본은 붙지 않는다

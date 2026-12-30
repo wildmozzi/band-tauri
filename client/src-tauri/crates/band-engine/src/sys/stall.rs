@@ -69,10 +69,10 @@ impl GapLog {
         }
     }
 
-    /// 적힌 멈춤 (시작 ns, 길이 ns), 적힌 순서.
+    /// 적힌 멈춤 (시작 ns, 길이 ns), 적힌 순서. 적는 스레드가 도는 중에 읽어도 된다 — 그 순간 적히던 칸(길이가 아직 0)은 뺀다.
     pub(crate) fn events(&self) -> Vec<(u64, u64)> {
         let n = self.next.load(Ordering::Relaxed).min(self.slots.len());
-        self.slots[..n].iter().map(|s| (s[0].load(Ordering::Relaxed), s[1].load(Ordering::Relaxed))).collect()
+        self.slots[..n].iter().map(|s| (s[0].load(Ordering::Relaxed), s[1].load(Ordering::Relaxed))).filter(|(_, len)| *len > 0).collect()
     }
 
     /// 문턱과 상관없이 본 가장 긴 구간(ns).
@@ -188,7 +188,9 @@ pub struct OsGap {
     pub wall_ms: Option<f64>,
     /// 같은 사이 "절전 제외 시계"(`QueryUnbiasedInterruptTime`)가 간 양(ms). 단조 시계보다 훨씬 짧으면 PC가 잠들었던 것이다.
     pub unbiased_ms: Option<f64>,
-    /// 이 프로세스가 그 사이 쓴 CPU(%, 코어 1개 = 100). 0에 가까우면 프로세스의 어떤 스레드도 돌지 않았다.
+    /// 이 프로세스가 그 사이 쓴 CPU(%, 코어 1개 = 100). 뒤 표본은 보통 우선순위 감시 스레드가 깬 뒤에 읽으므로, 멈춤 뒤에 더 높은
+    /// 우선순위의 장치·워커 스레드가 밀린 일을 따라잡은 몫이 섞인다(0이 되지 않는다). 어떤 스레드가 멈춤 내내 CPU를 붙잡고 있었다면
+    /// 100 언저리나 그 위다.
     pub process_cpu_pct: Option<f32>,
     /// 논리 프로세서별 유휴 비율(%). 100에 가까우면 그 코어는 쉬고 있었다(다른 프로그램이 차지한 것이 아니다).
     pub idle_pct_per_cpu: Vec<f32>,
@@ -385,7 +387,7 @@ impl OsGap {
             start_ns: a.ns,
             len_ns,
             end_unix_ms: b.unix_us / 1000,
-            wall_ms: (a.unix_us > 0 && b.unix_us > 0).then(|| (b.unix_us as f64 - a.unix_us as f64) / 1000.0),
+            wall_ms: (a.unix_us > 0 && b.unix_us > 0).then_some((b.unix_us as f64 - a.unix_us as f64) / 1000.0),
             unbiased_ms: b.unbiased_100ns.zip(a.unbiased_100ns).map(|(b, a)| b.saturating_sub(a) as f64 / 1e4),
             process_cpu_pct: super::cpu::cycle_pct(b.process_cycles, a.process_cycles, b.tsc, a.tsc),
             idle_pct_per_cpu: match tsc {
@@ -440,7 +442,42 @@ pub struct Incident {
     /// 가장 긴 멈춤(ns).
     pub max_len_ns: u64,
     pub cause: Cause,
+    /// 누구 쪽 일로 볼 값이 있는가. `cause`만으로는 엔진 밖의 일이라고 말하지 않는다.
+    pub side: Side,
     pub stalls: Vec<Stall>,
+}
+
+/// 사건이 누구 쪽 일인가. **엔진 밖의 일이라고 적는 것은 OS 값이 받쳐 줄 때뿐이다.**
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Side {
+    /// 엔진 쪽을 볼 것(콜백이 오래 걸렸다, 워커만 늦게 깼다).
+    Engine,
+    /// 자는 스레드들이 같이 늦게 깬 사이 **모든 코어가 놀았고 이 프로세스도 CPU를 거의 쓰지 않았다** — 엔진의 어떤 스레드가 CPU를
+    /// 붙잡아 다른 스레드를 굶긴 것이 아니다. 무엇이 깨우기를 늦췄는지는 말하지 않는다.
+    IdleSystem,
+    /// 가를 값이 없다(OS 값을 못 읽었다, 감시 스레드는 제때 돌았다, 코어가 차 있었다, 프로세스가 CPU를 쓰고 있었다). 엔진의 다른
+    /// 스레드가 장치 스레드를 민 것일 수 있다 — 엔진 탓이 아니라고 읽지 않는다.
+    Unknown,
+    /// 감시 스레드만 밀렸다 — 소리와 무관하다.
+    WatchOnly,
+}
+
+/// `Side::IdleSystem`으로 적는 문턱: 멈춤 사이 모든 논리 프로세서의 유휴가 이 값(%) 이상이고,
+const IDLE_MIN_PCT: f32 = 75.0;
+/// 이 프로세스가 쓴 CPU가 이 값(%, 코어 1개 = 100) 이하일 때. 한 스레드가 멈춤 내내 CPU를 붙잡았다면 유휴 0%인 코어가 하나 있고
+/// 프로세스 CPU가 100 언저리다. 멈춤 뒤 따라잡기 몫은 재현한 8번에서 8~28%였다.
+const PROCESS_CPU_MAX_PCT: f32 = 50.0;
+
+/// 사건과 겹치는 OS 값이 "코어도 프로세스도 놀았다"를 보여 주는가. 겹치는 값이 없거나 못 읽은 값이 있으면 아니다.
+fn idle_evidence(i: &Incident, os: &[OsGap], slack: u64) -> bool {
+    let mut hit = os.iter().filter(|g| g.start_ns <= i.end_ns + slack && g.start_ns + g.len_ns + slack >= i.start_ns).peekable();
+    hit.peek().is_some()
+        && hit.all(|g| {
+            !g.idle_pct_per_cpu.is_empty()
+                && g.idle_pct_per_cpu.iter().all(|p| *p >= IDLE_MIN_PCT)
+                && g.process_cpu_pct.is_some_and(|p| p <= PROCESS_CPU_MAX_PCT)
+        })
 }
 
 /// 사건의 갈래. 값으로 말할 수 있는 데까지만 가른다.
@@ -449,14 +486,14 @@ pub struct Incident {
 pub enum Cause {
     /// 장치 콜백(엔진 RT 경로)이 오래 걸렸다 — 엔진 쪽 버그 후보다.
     EngineCallback,
-    /// 자는 스레드와 헛도는 스레드가 같이 멈췄다 — 프로세스가 통째로 멈췄거나 PC 전체가 멈췄다(엔진 코드가 만들 수 없다).
+    /// 자는 스레드와 헛도는 스레드가 같이, 견줄 만한 길이로 멈췄다 — 돌던 스레드도 돌지 못했다.
     ProcessFrozen,
-    /// 자는 스레드들은 같이 늦게 깼는데 헛도는 스레드는 돌았다 — 타이머·깨우기가 늦었다(OS).
+    /// 자는 스레드들은 같이 늦게 깼는데 헛도는 스레드는 (거의) 돌았다 — 깨우기가 늦었다.
     TimerWake,
-    /// 자는 스레드들(장치 + 감시)이 같이 늦게 깼다. 헛도는 감시를 켜지 않아 프로세스 멈춤과 타이머 늦음을 가르지 못한다. 엔진과
-    /// 무관한 감시 스레드까지 멈췄으므로 엔진 코드의 락·할당은 아니다.
+    /// 자는 스레드들(장치 + 감시)이 같이 늦게 깼다. 헛도는 감시를 켜지 않아 돌던 스레드도 멈췄는지는 모른다. 콜백이 막힌 것은
+    /// 아니지만, 엔진의 다른 스레드가 CPU를 붙잡아 모두를 굶긴 것일 수 있다 — `Incident::side`가 OS 값으로 가른다.
     SleepersLate,
-    /// 장치 스레드는 늦게 깼는데 감시 스레드는 제때 돌았다 — 그 스레드들만 밀렸다(우선순위·코어 다툼, 또는 하네스).
+    /// 장치 스레드는 늦게 깼는데 감시 스레드는 제때 돌았다 — 그 스레드들만 밀렸다. 엔진의 다른 스레드가 민 것일 수 있다.
     DeviceOnly,
     /// 워커만 늦게 깼다(장치·감시는 멀쩡) — 엔진 워커 쪽을 볼 것.
     WorkerOnly,
@@ -466,21 +503,19 @@ pub enum Cause {
     Other,
 }
 
-impl Cause {
-    /// 가짜 장치·OS 쪽 멈춤인가(엔진의 은닉으로 세면 안 되는 것). 엔진 콜백·워커가 원인으로 보이는 사건은 아니다.
-    pub fn is_harness(self) -> bool {
-        matches!(self, Cause::ProcessFrozen | Cause::TimerWake | Cause::SleepersLate | Cause::DeviceOnly)
-    }
-}
-
 /// 한 사건의 멈춤들로 갈래를 붙인다.
 pub(crate) fn classify(stalls: &[Stall]) -> Cause {
     let has = |k: StallKind| stalls.iter().any(|s| s.kind == k);
     let (dev, worker) = (has(StallKind::DeviceWake), has(StallKind::WorkerWake));
     let sleepers = has(StallKind::WatchSleep) || has(StallKind::WatchPark);
+    // 헛도는 감시는 가장 낮은 우선순위라 부하가 없어도 저 혼자 0.1초쯤 밀린다(20실행에 5번). 자는 스레드의 멈춤과 견줄 만한
+    // 길이(절반 이상)일 때만 "돌던 스레드도 멈췄다"로 본다.
+    let longest = |pick: &dyn Fn(StallKind) -> bool| stalls.iter().filter(|s| pick(s.kind)).map(|s| s.len_ns).max().unwrap_or(0);
+    let slept = longest(&|k| matches!(k, StallKind::DeviceWake | StallKind::WatchSleep | StallKind::WatchPark));
+    let spun = longest(&|k| k == StallKind::WatchSpin);
     if has(StallKind::Callback) {
         Cause::EngineCallback
-    } else if has(StallKind::WatchSpin) && (dev || sleepers) {
+    } else if (dev || sleepers) && spun > 0 && spun >= slept / 2 {
         Cause::ProcessFrozen
     } else if dev && sleepers {
         // 헛도는 감시가 있었는데 그것은 멈추지 않았다 → 타이머. 없었다 → 가르지 못한다.
@@ -498,8 +533,9 @@ pub(crate) fn classify(stalls: &[Stall]) -> Cause {
 
 /// 멈춤을 시간이 겹치는 것끼리(`slack`만큼 떨어져도 같은 사건) 묶는다. 시각이 창까지만 알려진 멈춤(`approx`)은 사건을 만들지도
 /// 늘리지도 않고, 그 창이 닿는 사건에 붙는다(닿는 사건이 없으면 저희끼리 묶는다). `spin_watched`면 헛도는 감시가 돌고 있었다는
-/// 뜻이라, "자는 스레드만 멈춘" 사건을 타이머 늦음으로 가른다.
-pub fn incidents(mut stalls: Vec<Stall>, slack: Duration, spin_watched: bool) -> Vec<Incident> {
+/// 뜻이라, "자는 스레드만 멈춘" 사건을 타이머 늦음으로 가른다. `os`는 감시 스레드가 남긴 OS 값(`WatchReport::os`)이다 — 사건이
+/// 엔진 밖의 일인지(`Side::IdleSystem`)는 이것으로만 적는다.
+pub fn incidents(mut stalls: Vec<Stall>, slack: Duration, spin_watched: bool, os: &[OsGap]) -> Vec<Incident> {
     let slack = slack.as_nanos() as u64;
     stalls.sort_by_key(|s| (s.approx, s.start_ns));
     let mut out: Vec<Incident> = Vec::new();
@@ -514,13 +550,19 @@ pub fn incidents(mut stalls: Vec<Stall>, slack: Duration, spin_watched: bool) ->
                 i.max_len_ns = i.max_len_ns.max(s.len_ns);
                 i.stalls.push(s);
             }
-            None => out.push(Incident { start_ns: s.start_ns, end_ns: s.end_ns, max_len_ns: s.len_ns, cause: Cause::Other, stalls: vec![s] }),
+            None => out.push(Incident { start_ns: s.start_ns, end_ns: s.end_ns, max_len_ns: s.len_ns, cause: Cause::Other, side: Side::Unknown, stalls: vec![s] }),
         }
     }
     for i in &mut out {
         i.cause = match classify(&i.stalls) {
             Cause::SleepersLate if spin_watched => Cause::TimerWake,
             c => c,
+        };
+        i.side = match i.cause {
+            Cause::EngineCallback | Cause::WorkerOnly => Side::Engine,
+            Cause::WatchOnly => Side::WatchOnly,
+            Cause::ProcessFrozen | Cause::TimerWake | Cause::SleepersLate if idle_evidence(i, os, slack) => Side::IdleSystem,
+            _ => Side::Unknown,
         };
     }
     out.sort_by_key(|i| i.start_ns);
@@ -540,7 +582,7 @@ pub fn describe(i: &Incident, t0_ns: u64) -> String {
         }
     }
     let parts: Vec<String> = kinds.iter().map(|(k, n, len)| format!("{k:?}×{n} 최대 {:.0}ms", *len as f64 / 1e6)).collect();
-    format!("{:.3}초에 {:.0}ms 멈춤 [{:?}] — {}", i.start_ns.saturating_sub(t0_ns) as f64 / 1e9, i.max_len_ns as f64 / 1e6, i.cause, parts.join(" · "))
+    format!("{:.3}초에 {:.0}ms 멈춤 [{:?} · {:?}] — {}", i.start_ns.saturating_sub(t0_ns) as f64 / 1e9, i.max_len_ns as f64 / 1e6, i.cause, i.side, parts.join(" · "))
 }
 
 #[cfg(test)]
@@ -579,34 +621,77 @@ mod tests {
         v.push(Stall::in_window("worker0".into(), StallKind::WorkerWake, 40_000 * MS, 41_000 * MS, 607 * MS));
         // 한참 뒤의 다른 사건: 감시 스레드만
         v.push(stall("watch.sleep", StallKind::WatchSleep, 90_000, 120));
-        let got = incidents(v.clone(), Duration::from_millis(20), false);
+        let slack = Duration::from_millis(20);
+        let got = incidents(v.clone(), slack, false, &[]);
         assert_eq!(got.len(), 2);
         assert_eq!((got[0].stalls.len(), got[0].cause, got[0].max_len_ns), (15, Cause::SleepersLate, 612 * MS));
         assert_eq!((got[0].start_ns, got[0].end_ns), (39_995 * MS, 40_607 * MS), "1초 표본 창은 사건의 범위를 늘리지 않는다");
-        assert!(got[0].cause.is_harness());
-        assert_eq!((got[1].cause, got[1].cause.is_harness()), (Cause::WatchOnly, false));
+        assert_eq!((got[0].side, got[1].cause, got[1].side), (Side::Unknown, Cause::WatchOnly, Side::WatchOnly), "OS 값이 없으면 엔진 밖의 일이라고 적지 않는다");
         // 헛도는 감시가 돌고 있었는데 멈추지 않았다 → 타이머 늦음
-        assert_eq!(incidents(v.clone(), Duration::from_millis(20), true)[0].cause, Cause::TimerWake);
-        // 헛도는 감시까지 멈췄다 → 프로세스·PC 전체
+        assert_eq!(incidents(v.clone(), slack, true, &[])[0].cause, Cause::TimerWake);
+        // 헛도는 감시가 저 혼자 잠깐 밀린 것(자는 스레드 멈춤의 절반 미만)은 "돌던 스레드도 멈췄다"가 아니다
+        let mut brief = v.clone();
+        brief.push(stall("watch.spin", StallKind::WatchSpin, 40_450, 120));
+        assert_eq!(incidents(brief, slack, true, &[])[0].cause, Cause::TimerWake);
+        // 헛도는 감시까지 견줄 만한 길이로 멈췄다 → 돌던 스레드도 돌지 못했다
         v.push(stall("watch.spin", StallKind::WatchSpin, 40_000, 607));
-        assert_eq!(incidents(v, Duration::from_millis(20), true)[0].cause, Cause::ProcessFrozen);
+        assert_eq!(incidents(v, slack, true, &[])[0].cause, Cause::ProcessFrozen);
         let line = describe(&got[0], 30_000 * MS);
-        assert!(line.starts_with("9.995초에 612ms 멈춤 [SleepersLate]") && line.contains("DeviceWake×12 최대 607ms"), "{line}");
+        assert!(line.starts_with("9.995초에 612ms 멈춤 [SleepersLate · Unknown]") && line.contains("DeviceWake×12 최대 607ms"), "{line}");
+    }
+
+    /// 엔진 밖의 일(`IdleSystem`)이라고 적는 것은 그 사이의 OS 값이 "모든 코어가 놀았고 프로세스도 CPU를 거의 쓰지 않았다"일
+    /// 때뿐이다. 엔진의 한 스레드가 CPU를 붙잡아 자는 스레드들을 굶긴 모양(유휴 0%인 코어, 프로세스 CPU 100%)은 가르지 못함이다.
+    #[test]
+    fn only_idle_os_evidence_marks_an_incident_as_outside_the_engine() {
+        let slack = Duration::from_millis(20);
+        let v = vec![stall("dev0.in.wake", StallKind::DeviceWake, 40_000, 600), stall("watch.sleep", StallKind::WatchSleep, 39_995, 612)];
+        let os = |idle: Vec<f32>, cpu: Option<f32>, start_ms: u64| OsGap {
+            start_ns: start_ms * MS,
+            len_ns: 612 * MS,
+            end_unix_ms: 0,
+            wall_ms: None,
+            unbiased_ms: None,
+            process_cpu_pct: cpu,
+            idle_pct_per_cpu: idle,
+            page_faults: None,
+        };
+        let side = |os: &[OsGap]| incidents(v.clone(), slack, false, os)[0].side;
+        assert_eq!(side(&[os(vec![97.0, 93.0, 99.0, 92.3], Some(27.5), 39_995)]), Side::IdleSystem, "재현한 8번의 모양");
+        assert_eq!(side(&[os(vec![97.0, 2.0, 99.0, 98.0], Some(27.5), 39_995)]), Side::Unknown, "코어 하나가 차 있었다");
+        assert_eq!(side(&[os(vec![97.0, 93.0, 99.0, 98.0], Some(101.0), 39_995)]), Side::Unknown, "프로세스가 CPU를 쓰고 있었다");
+        assert_eq!(side(&[os(Vec::new(), Some(5.0), 39_995)]), Side::Unknown, "유휴 값을 못 읽었다(Windows 밖)");
+        assert_eq!(side(&[os(vec![99.0], None, 39_995)]), Side::Unknown, "프로세스 CPU를 못 읽었다");
+        assert_eq!(side(&[os(vec![99.0], Some(5.0), 80_000)]), Side::Unknown, "다른 때의 OS 값은 쓰지 않는다");
+        // 장치 스레드만 늦은 사건은 OS 값이 좋아도 가르지 못함이다(감시는 제때 돌았다 — 엔진의 다른 스레드가 밀었을 수 있다)
+        let dev_only = vec![stall("dev0.in.wake", StallKind::DeviceWake, 40_000, 600)];
+        let got = incidents(dev_only, slack, false, &[os(vec![99.0], Some(5.0), 39_995)]);
+        assert_eq!((got[0].cause, got[0].side), (Cause::DeviceOnly, Side::Unknown));
+    }
+
+    /// 적는 스레드가 도는 중에 읽어도, 그 순간 적히던 칸(시작만 쓰이고 길이는 아직 0)은 멈춤으로 세지 않는다.
+    #[test]
+    fn half_written_slot_is_not_an_event() {
+        let log = GapLog::new(Duration::from_millis(100));
+        log.note(5 * MS, 150 * MS);
+        log.next.fetch_add(1, Ordering::Relaxed);
+        log.slots[1][0].store(9 * MS, Ordering::Relaxed);
+        assert_eq!(log.events(), [(5 * MS, 150 * MS)]);
     }
 
     /// 엔진 쪽 멈춤은 하네스 멈춤으로 가려지지 않는다: 콜백이 오래 걸렸으면 감시·장치가 같이 멈췄어도 엔진 콜백이고, 워커만
     /// 늦었으면 워커다.
     #[test]
-    fn engine_side_stalls_are_never_labelled_as_harness() {
+    fn engine_side_stalls_are_labelled_engine_whatever_else_stalled() {
         let blocked = vec![stall("dev0.out.callback", StallKind::Callback, 5_000, 300), stall("dev0.out.wake", StallKind::DeviceWake, 5_300, 290), stall("watch.sleep", StallKind::WatchSleep, 5_000, 300)];
-        let got = incidents(blocked, Duration::from_millis(20), true);
-        assert_eq!((got.len(), got[0].cause, got[0].cause.is_harness()), (1, Cause::EngineCallback, false));
+        let got = incidents(blocked, Duration::from_millis(20), true, &[]);
+        assert_eq!((got.len(), got[0].cause, got[0].side), (1, Cause::EngineCallback, Side::Engine));
         let worker = vec![Stall::in_window("worker2".into(), StallKind::WorkerWake, 7_000 * MS, 8_000 * MS, 250 * MS)];
-        let got = incidents(worker, Duration::from_millis(20), false);
-        assert_eq!((got[0].cause, got[0].cause.is_harness()), (Cause::WorkerOnly, false));
+        let got = incidents(worker, Duration::from_millis(20), false, &[]);
+        assert_eq!((got[0].cause, got[0].side), (Cause::WorkerOnly, Side::Engine));
         assert_eq!(classify(&[stall("dev1.in.wake", StallKind::DeviceWake, 0, 200)]), Cause::DeviceOnly);
         assert_eq!(classify(&[stall("tap", StallKind::Other, 0, 200)]), Cause::Other);
-        assert!(incidents(Vec::new(), Duration::ZERO, false).is_empty());
+        assert!(incidents(Vec::new(), Duration::ZERO, false, &[]).is_empty());
     }
 
     #[test]
