@@ -15,4 +15,7 @@ pub(crate) mod pin_adapt;
 // 하이브리드 CPU 코어 배치 기록·스레드 정책(P1-21).
 pub(crate) mod placement;
 pub(crate) mod prio;
+// 멈춤 감지(시험 구성): 가짜 장치·감시 스레드의 멈춤 기록과 사건 묶기 — 프로브·soak이 쓴다.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod stall;
 pub mod time;
