@@ -1,0 +1,21 @@
+heat-001 late 3.6ms xrun 14 conceal 0.0043 gap 107 incidents 0 beats 0
+heat-002 late 2.5ms xrun 14 conceal 0.0024 gap 107 incidents 0 beats 0
+heat-003 late 3.2ms xrun 9 conceal 0.0061 gap 108 incidents 0 beats 0
+heat-004 late 3.9ms xrun 6 conceal 0.0039 gap 107 incidents 0 beats 0
+heat-005 late 1.9ms xrun 5 conceal 0.0039 gap 107 incidents 0 beats 0
+heat-006 late 2.0ms xrun 10 conceal 0.0071 gap 107 incidents 0 beats 0
+heat-007 late 2.2ms xrun 8 conceal 0.0051 gap 107 incidents 0 beats 0
+heat-008 late 1.8ms xrun 6 conceal 0.0028 gap 106 incidents 0 beats 0
+heat-009 late 3.0ms xrun 8 conceal 0.0050 gap 106 incidents 0 beats 0
+heat-010 late 2.2ms xrun 8 conceal 0.0075 gap 107 incidents 0 beats 0
+heat-011 late 4.2ms xrun 25 conceal 0.0033 gap 106 incidents 0 beats 0
+heat-012 late 3.4ms xrun 11 conceal 0.0046 gap 107 incidents 0 beats 0
+heat-013 late 2.1ms xrun 8 conceal 0.0042 gap 106 incidents 0 beats 0
+heat-014 late 4.9ms xrun 24 conceal 0.0069 gap 107 incidents 0 beats 0
+heat-015 late 2.5ms xrun 8 conceal 0.0036 gap 106 incidents 0 beats 0
+heat-016 late 4.3ms xrun 28 conceal 0.0051 gap 107 incidents 0 beats 0
+heat-017 late 5.1ms xrun 21 conceal 0.0054 gap 106 incidents 0 beats 0
+heat-018 late 3.4ms xrun 21 conceal 0.0071 gap 107 incidents 0 beats 0
+heat-019 late 4.2ms xrun 28 conceal 0.0069 gap 107 incidents 0 beats 0
+heat-020 late 3.3ms xrun 21 conceal 0.0064 gap 106 incidents 0 beats 0
+done heat

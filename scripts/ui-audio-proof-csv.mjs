@@ -8,10 +8,11 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { METRICS, flatten } from './ui-audio-proof.mjs'
+import { METRICS, flatten, stallIncidents } from './ui-audio-proof.mjs'
 
 const WITNESS = ['mmcss', 'timeCritical', 'normal', 'mmcssSpin']
-const M = METRICS.filter(([k]) => !k.startsWith('dev'))
+// 멈춤 칸은 뒤에 따로 붙인다(앞 칸의 자리를 옛 CSV와 같게 둔다)
+const M = METRICS.filter(([k]) => !k.startsWith('dev') && !k.startsWith('stall'))
 const num = (v, d) => (v == null ? '' : String(Number(Number(v).toFixed(d === 4 ? 5 : d))))
 /** 우선순위 표본 `{값: 횟수}` → "17" 또는 "15|17"(본 값들). */
 const prioKeys = (o) => Object.keys(o ?? {}).sort().join('|')
@@ -24,6 +25,7 @@ export const HEADER = [
   'concealedFrames', 'levelGapMaxAtS', 'levelGapsOver200ms', 'levelGapsOver500ms', 'bgLoadProcs',
   ...WITNESS.map((k) => `w_${k}_priority`),
   'sampleRate', 'tapPriority', 'tapThreadOsPriority', 'levelBundles', 'mixChunks', 'expectedMixChunks', 'xrunTicks', 'lateAfterTapChunkMs',
+  'stallIncidents', 'stallMaxMs', 'stallKinds', 'stallDeviceWakeMaxUs', 'stallCallbackExecMaxUs',
 ]
 
 /** 실행 하나 → CSV 한 줄(칸 배열). */
@@ -44,6 +46,9 @@ export function row(set, results, r) {
     // xrunTicks: "초:엔진:건수"들, lateAfterTapChunkMs: 1ms 넘게 늦은 콜백이 직전 탭 조각 뒤 몇 ms에 났는지(1ms 칸 20개 + 그 뒤).
     ev?.sampleRate ?? '', lv.tapPriority ?? '', lv.tapThreadOsPriority ?? '', lv.bundles ?? '', lv.mixChunks ?? '', lv.expectedMixChunks ?? '',
     ev ? ev.xrunTicks.map((t) => t.join(':')).join(' ') : '', ev ? ev.lateAfterTapChunkMs.join(' ') : '',
+    // 멈춤 사건(#390부터 — 그 전 결과에서는 빈 칸). stallKinds: "모양/쪽"들(쪽: engine · idleSystem · unknown).
+    f.stallIncidents ?? '', f.stallMaxMs == null ? '' : num(f.stallMaxMs, 0), stallIncidents(r.mesh)?.map((i) => `${i.cause}/${i.side}`).join(' ') ?? '',
+    r.mesh.stall?.maxUs.deviceWake ?? '', r.mesh.stall?.maxUs.callbackExec ?? '',
   ]
 }
 

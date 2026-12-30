@@ -79,6 +79,7 @@ use band_dsp::types::PeerStateKind;
 use band_engine::testing::net::NetOptions;
 use band_engine::testing::sys::cpu::{cycle_pct, process_cycles, tsc_now};
 use band_engine::testing::sys::prio::set_feeder_promotion;
+use band_engine::testing::sys::stall::{describe, incidents, Cause, DeviceStallLog, Incident, OsGap, Side, Stall, StallKind, StallWatch, DEFAULT_THRESHOLD};
 use parking_lot::Mutex;
 use serde_json::json;
 
@@ -242,7 +243,7 @@ fn test_net() -> NetOptions {
     NetOptions { port: 0, stun_servers: vec![], gather_lan: false, extra_candidates: vec![], allow_loopback_candidates: true, cancel: None }
 }
 
-fn backend(i: usize) -> FakeBackend {
+fn backend(i: usize, stall_log: Arc<DeviceStallLog>) -> FakeBackend {
     let hz = 220.0 * (i + 1) as f64;
     let mut b = FakeBackend::new(
         48_000,
@@ -260,6 +261,7 @@ fn backend(i: usize) -> FakeBackend {
     b.out_drift_ppm = ppm;
     b.wake_jitter_us = 300;
     b.seed = 0x50a0 + i as u64;
+    b.stall_log = Some(stall_log);
     b
 }
 
@@ -346,7 +348,20 @@ struct Report {
     panicked: bool,
     not_running: Vec<String>,
     full: Option<FullReport>,
+    /// 멈춤 사건(가짜 장치 스레드·감시 스레드·워커가 `DEFAULT_THRESHOLD` 넘게 멈춘 것, 측정 구간)과 그 시간축의 측정 시작(ns).
+    stalls: Vec<Incident>,
+    stall_t0_ns: u64,
+    /// 감시 스레드가 멈춤 앞뒤로 읽은 OS 값(프로세스 CPU, 코어별 유휴 등) — 사건이 엔진 밖의 일인지는 이것으로만 적는다.
+    stall_os: Vec<OsGap>,
+    /// 문턱과 상관없이 본 가장 긴 것(µs): 장치 스레드가 늦게 깬 양·콜백 한 번(둘은 예열·엔진 시작 구간 포함), 감시 스레드(타이머 잠)
+    /// 간격(측정 구간).
+    stall_max_us: (u64, u64, u64),
 }
+
+/// 이만큼 떨어진 멈춤까지 한 사건으로 묶는다.
+const STALL_SLACK: Duration = Duration::from_millis(50);
+/// 워커가 늦게 깬 최대(`worker_wake_max_us`)가 가리킬 수 있는 가장 이른 때: 2초 창이 닫히고 다음 1초 표본에서 읽힌다.
+const WORKER_WINDOW_NS: u64 = 4_000_000_000;
 
 // ── 전체 기능(soak_full) ────────────────────────────────────────────────────────────────────────────────
 
@@ -1385,9 +1400,14 @@ fn run(preset: Preset) {
 
     let _rec_guard = preset.full.then(|| RecDirGuard(rec_dir()));
     set_feeder_promotion(!feeder_prio_off());
+    // 멈춤 감지(`sys::stall`): 가짜 장치 스레드가 늦게 깼는지 / 콜백이 오래 걸렸는지와, 엔진과 무관한 감시 스레드. 판정에는 쓰지
+    // 않는다 — 은닉·레벨 간격 판정이 떨어졌을 때 그것이 가짜 장치·러너가 멈춘 탓인지 리포트에서 바로 가르는 용도다.
+    let stall_origin = Instant::now();
+    let device_logs: Vec<Arc<DeviceStallLog>> = (0..PEERS).map(|_| DeviceStallLog::new(stall_origin, DEFAULT_THRESHOLD)).collect();
+    let watch = StallWatch::start(stall_origin, DEFAULT_THRESHOLD, false);
     let mut engines: Vec<Engine> = (0..PEERS)
         .map(|i| {
-            Engine::start(preset.cfg.clone(), Arc::new(backend(i)), Arc::new(MixControls::default()), Some((format!("p{i}"), test_net())))
+            Engine::start(preset.cfg.clone(), Arc::new(backend(i, device_logs[i].clone())), Arc::new(MixControls::default()), Some((format!("p{i}"), test_net())))
                 .unwrap()
         })
         .collect();
@@ -1442,6 +1462,10 @@ fn run(preset: Preset) {
 
     let dur = Duration::from_secs_f64(minutes * 60.0);
     let t0 = Instant::now();
+    watch.arm();
+    let stall_ns = |i: Instant| i.saturating_duration_since(stall_origin).as_nanos() as u64;
+    let mut worker_stalls: Vec<Stall> = Vec::new();
+    let mut wake_seen = [0f32; PEERS];
     let mut next = t0 + TICK;
     let mut ticks = 0u32;
     let mut late_ticks = 0u32;
@@ -1496,6 +1520,15 @@ fn run(preset: Preset) {
             }
             if let Some(w) = s.cpu.worker_pct {
                 worker_pct.push(w);
+            }
+            // 워커가 늦게 깬 최대: 2초 창 값이라 같은 값이 두 번 읽힌다(한 번만 적는다)
+            let wake = s.cpu.worker_wake_max_us;
+            if wake != wake_seen[i] {
+                wake_seen[i] = wake;
+                if Duration::from_secs_f64(wake as f64 / 1e6) >= DEFAULT_THRESHOLD {
+                    let end = stall_ns(Instant::now());
+                    worker_stalls.push(Stall::in_window(format!("worker{i}"), StallKind::WorkerWake, end.saturating_sub(WORKER_WINDOW_NS), end, (wake as f64 * 1000.0) as u64));
+                }
             }
             if s.cpu.callbacks > 0 {
                 cb_p99_us.push(s.cpu.callback_p99_us);
@@ -1556,6 +1589,13 @@ fn run(preset: Preset) {
         }
     }
     let elapsed_s = t0.elapsed().as_secs_f64();
+    let watched = watch.finish();
+    let stall_t0_ns = stall_ns(t0);
+    let mut all_stalls: Vec<Stall> = device_logs.iter().enumerate().flat_map(|(i, l)| l.stalls(&format!("dev{i}"))).collect();
+    all_stalls.extend(watched.stalls);
+    all_stalls.extend(worker_stalls);
+    all_stalls.retain(|s| s.end_ns >= stall_t0_ns);
+    let device_max = device_logs.iter().map(|l| l.max_us()).fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)));
     let (pc1, tsc1) = (process_cycles(), tsc_now());
     let node_cpu_total = cycle_pct(pc1, pc0, tsc1, tsc0).map(|p| p / PEERS as f32 / 4.0).unwrap_or(f32::NAN);
     let rss_end = rss_bytes();
@@ -1589,6 +1629,10 @@ fn run(preset: Preset) {
         panicked: PANICKED.load(Ordering::SeqCst),
         not_running,
         full,
+        stalls: incidents(all_stalls, STALL_SLACK, false, &watched.os),
+        stall_t0_ns,
+        stall_os: watched.os,
+        stall_max_us: (device_max.0, device_max.1, watched.max_us.0),
     };
     for mut e in engines {
         e.stop();
@@ -1610,7 +1654,46 @@ fn run(preset: Preset) {
         .filter(|c| c.pass == Some(false))
         .map(|c| format!("{} — 기준 {}, 값 {}", c.item, c.limit, c.value))
         .collect();
-    assert!(failed.is_empty(), "soak 회귀 판정 실패:\n  {}", failed.join("\n  "));
+    assert!(failed.is_empty(), "soak 회귀 판정 실패:\n  {}{}", failed.join("\n  "), stall_note(&report));
+}
+
+/// 판정이 떨어졌을 때 덧붙이는 말: 이 실행에 멈춤 사건이 있었으면 무엇이었는지(엔진 쪽인지, 코어와 프로세스가 놀던 사이의 일인지,
+/// 가를 값이 없는지 바로 보이게).
+fn stall_note(r: &Report) -> String {
+    if r.stalls.is_empty() {
+        return String::new();
+    }
+    let lines: Vec<String> = r.stalls.iter().filter(|i| i.cause != Cause::WatchOnly).take(8).map(|i| format!("  {}", stall_line(i, r))).collect();
+    let (engine, idle, unknown) = stall_counts(r);
+    format!(
+        "\n멈춤 사건 {}번(엔진 쪽 {engine} · 코어와 프로세스가 놀던 사이 {idle} · 가르지 못함 {unknown}) — 은닉·레벨 간격이 그 탓인지 리포트의 \"멈춤 사건\" 절을 볼 것:\n{}",
+        r.stalls.len(),
+        lines.join("\n")
+    )
+}
+
+/// (엔진 쪽, 코어와 프로세스가 놀던 사이, 가르지 못함) 멈춤 사건 수. 엔진 쪽 = 콜백이 오래 걸렸거나 워커만 늦게 깬 것. 감시
+/// 스레드만 밀린 사건은 세지 않는다.
+fn stall_counts(r: &Report) -> (usize, usize, usize) {
+    let n = |side: Side| r.stalls.iter().filter(|i| i.side == side).count();
+    (n(Side::Engine), n(Side::IdleSystem), n(Side::Unknown))
+}
+
+/// 사건 한 줄 + 그 사이의 OS 값(프로세스 CPU, 가장 덜 논 코어의 유휴 비율).
+fn stall_line(i: &Incident, r: &Report) -> String {
+    let slack = STALL_SLACK.as_nanos() as u64;
+    let os: Vec<String> = r
+        .stall_os
+        .iter()
+        .filter(|g| g.start_ns <= i.end_ns + slack && g.start_ns + g.len_ns + slack >= i.start_ns)
+        .map(|g| {
+            let cpu = g.process_cpu_pct.map_or("?".into(), |p| format!("{p:.0}%"));
+            let idle = g.idle_pct_per_cpu.iter().copied().reduce(f32::min).map_or("?".into(), |p| format!("{p:.0}%"));
+            format!("프로세스 CPU {cpu} · 코어 유휴 최소 {idle}")
+        })
+        .collect();
+    let os = if os.is_empty() { "OS 값 없음".to_string() } else { os.join(" / ") };
+    format!("{} — {os}", describe(i, r.stall_t0_ns))
 }
 
 /// 판정 표 한 줄. `pass == None`은 판정 제외(측정만).
@@ -1678,6 +1761,12 @@ fn judge(r: &Report, frames_per_s: f64) -> Vec<Check> {
             pass: if r.full.is_some() { None } else { rss_growth.map(|g| g <= LIMIT_RSS_GROWTH_MB) },
         },
         Check { item: "xrun(6엔진 합)", limit: "판정 제외(가짜 장치)".into(), value: xr.to_string(), pass: None },
+        Check {
+            item: "멈춤 사건(스레드가 100 ms 넘게 멈춤): 엔진 쪽 / 코어와 프로세스가 놀던 사이 / 가르지 못함",
+            limit: "판정 제외(아래 \"멈춤 사건\")".into(),
+            value: format!("{} / {} / {}", stall_counts(r).0, stall_counts(r).1, stall_counts(r).2),
+            pass: None,
+        },
     ];
     if let Some(f) = &r.full {
         checks.extend(judge_full(f, r.elapsed_s));
@@ -1748,7 +1837,34 @@ fn render(r: &Report, frames_per_s: f64) -> (String, serde_json::Value) {
         };
         let _ = writeln!(md, "| {} | {} | {} | {mark} |", c.item, c.limit, c.value);
     }
+    if !r.stalls.is_empty() {
+        let _ = writeln!(
+            md,
+            "\n## 멈춤 사건\n\n가짜 장치 스레드·감시 스레드·워커가 {} ms 넘게 멈춘 때(측정 시작부터). 대괄호 안은 모양과 쪽이다. `Engine`(`EngineCallback`·`WorkerOnly`)은 엔진 쪽을 볼 것. `IdleSystem`은 자는 스레드들이 같이 늦게 깬 사이 모든 코어가 놀았고 이 프로세스도 CPU를 거의 쓰지 않았다는 뜻이다 — 엔진의 스레드가 CPU를 붙잡은 것은 아니지만, 무엇이 깨우기를 늦췄는지는 말하지 않는다. `Unknown`은 가를 값이 없다(엔진의 다른 스레드가 장치 스레드를 민 것일 수 있다) — **엔진 탓이 아니라고 읽지 않는다.** 어느 것도 판정에서 빼지 않는다.\n",
+            DEFAULT_THRESHOLD.as_millis()
+        );
+        // 감시 스레드(보통 우선순위)만 밀린 사건은 소리와 무관해 수만 적는다(JSON에는 다 있다)
+        let shown: Vec<&Incident> = r.stalls.iter().filter(|i| i.cause != Cause::WatchOnly).collect();
+        for i in shown.iter().take(40) {
+            let _ = writeln!(md, "- {}", stall_line(i, r));
+        }
+        if shown.len() > 40 {
+            let _ = writeln!(md, "- … 그 밖 {}번", shown.len() - 40);
+        }
+        let watch_only = r.stalls.len() - shown.len();
+        if watch_only > 0 {
+            let longest = r.stalls.iter().filter(|i| i.cause == Cause::WatchOnly).map(|i| i.max_len_ns).max().unwrap_or(0);
+            let _ = writeln!(md, "- 감시 스레드만 멈춘 사건(`WatchOnly` — 장치·워커는 제때 돌았다) {watch_only}번, 최대 {:.0}ms", longest as f64 / 1e6);
+        }
+    }
     let _ = writeln!(md, "\n## 측정값\n\n| 항목 | 값 |\n|---|---|");
+    let _ = writeln!(
+        md,
+        "| 멈춤 감시: 장치 스레드가 늦게 깬 최대 / 콜백 한 번 최대(둘은 예열·엔진 시작 구간 포함) / 감시 스레드 간격 최대(주기 10 ms 포함) (ms) | {:.1} / {:.1} / {:.1} |",
+        r.stall_max_us.0 as f64 / 1e3,
+        r.stall_max_us.1 as f64 / 1e3,
+        r.stall_max_us.2 as f64 / 1e3
+    );
     let _ = writeln!(md, "| 피어 상태 이탈(Connected 아님, 30쌍 합) | {off_events}회 · {off_secs}초 |");
     let _ = writeln!(md, "| 패닉 / 정지한 엔진 | {} / {:?} |", r.panicked, r.not_running);
     let _ = writeln!(md, "| xrun(측정 구간, 6엔진 합 / 엔진별) | {xr_total} / {:?} (예열까지 {}) |", r.xruns, r.xruns_warmup);
@@ -1835,6 +1951,17 @@ fn render(r: &Report, frames_per_s: f64) -> (String, serde_json::Value) {
         "notRunning": r.not_running,
         "peerStateExcursions": { "events": off_events, "seconds": off_secs },
         "xruns": { "total": xr_total, "perEngine": r.xruns, "untilWarmupEnd": r.xruns_warmup },
+        "stall": {
+            "thresholdMs": DEFAULT_THRESHOLD.as_millis() as u64,
+            "maxUs": { "deviceWake": r.stall_max_us.0, "callbackExec": r.stall_max_us.1, "watchSleep": r.stall_max_us.2 },
+            "engineIncidents": stall_counts(r).0,
+            "idleSystemIncidents": stall_counts(r).1,
+            "unknownIncidents": stall_counts(r).2,
+            "os": r.stall_os,
+            // 시각은 측정 시작부터 초(`measureStartNs`를 뺀 값), 길이는 ns
+            "measureStartNs": r.stall_t0_ns,
+            "incidents": r.stalls,
+        },
         "streamErrors": r.stream_errors,
         "concealPct": {
             "overall": conceal_all_pct,

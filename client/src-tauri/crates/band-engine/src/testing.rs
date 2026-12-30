@@ -140,6 +140,10 @@ pub mod sys {
     pub mod prio {
         pub use crate::sys::prio::{promote_current_thread, promote_engine_thread, set_engine_promotion, set_engine_promotion_parts, set_feeder_promotion, set_tap_promotion, TapPromotion};
     }
+    /// 멈춤 감지: 가짜 장치·감시 스레드가 멈춘 때를 적고 사건으로 묶는다(프로브·soak).
+    pub mod stall {
+        pub use crate::sys::stall::{describe, incidents, Cause, DeviceStallLog, Incident, OsGap, Side, Stall, StallKind, StallWatch, WatchReport, DEFAULT_THRESHOLD};
+    }
     pub mod placement {
         pub use crate::sys::placement::test_hooks::{apply_policy_to_current_thread, current_core_kind, describe_cores, p_core_count, pin_process};
     }

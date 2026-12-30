@@ -17,6 +17,7 @@ use std::sync::Arc;
 use band_dsp::config::{DriverKind, EngineConfig};
 use crate::engine::rt::{InputRt, OutputRt};
 use band_dsp::stats::AudioCounters;
+use crate::sys::stall::{DeviceStallLog, DeviceThreadLog};
 
 use super::backend::AudioBackend;
 use super::types::*;
@@ -127,6 +128,9 @@ pub struct FakeBackend {
     pub sink_origin: Arc<AtomicU64>,
     /// `StreamInfo`에 실을 "드라이버 보고 지연"(입력, 출력 프레임). 기본 (0, 0) = 알 수 없음.
     pub reported_latency: (u32, u32),
+    /// 있으면 콜백 스레드가 "늦게 깼다"와 "콜백이 오래 걸렸다(엔진)"를 따로 적는다(`sys::stall`). 콜백마다 시계를 두세 번 더 읽고
+    /// 원자값을 쓸 뿐이다(할당·락·시스템 호출 없음).
+    pub stall_log: Option<Arc<DeviceStallLog>>,
 }
 
 impl FakeBackend {
@@ -156,6 +160,7 @@ impl FakeBackend {
             t0: None,
             sink_origin: Arc::new(AtomicU64::new(0)),
             reported_latency: (0, 0),
+            stall_log: None,
         }
     }
 
@@ -204,7 +209,12 @@ struct LoopCfg {
     stall: Option<(Duration, Duration)>,
     /// 이 시간 뒤 콜백을 더 부르지 않는다(장치 분리 흉내).
     halt_after: Option<Duration>,
+    /// 멈춤 기록(있으면): 이 스레드의 칸을 고르는 함수와 함께.
+    log: Option<(Arc<DeviceStallLog>, PickThread)>,
 }
+
+/// 장치 기록에서 이 스레드(입력 또는 출력)의 칸을 고른다.
+type PickThread = fn(&DeviceStallLog) -> &DeviceThreadLog;
 
 fn clocked_loop(stop: Arc<AtomicBool>, c: LoopCfg, mut f: impl FnMut(u64)) {
     // 실제 장치 콜백 스레드(cpal WASAPI/ASIO)는 시간 임계 우선순위로 돈다. 가짜도 같게 둔다.
@@ -219,7 +229,12 @@ fn clocked_loop(stop: Arc<AtomicBool>, c: LoopCfg, mut f: impl FnMut(u64)) {
         }
         if let (Some(at), Some((every, len))) = (next_stall, c.stall) {
             if c.t0.elapsed() >= at {
+                let before = Instant::now();
                 std::thread::sleep(len);
+                // 주입한 멈춤도 "스레드가 돌지 못한 구간"으로 적는다(엔진 콜백이 걸린 시간이 아니다)
+                if let Some((log, pick)) = &c.log {
+                    pick(log).wake.note(before.saturating_duration_since(log.origin).as_nanos() as u64, before.elapsed().as_nanos() as u64);
+                }
                 next_stall = Some(at + every);
             }
         }
@@ -228,10 +243,23 @@ fn clocked_loop(stop: Arc<AtomicBool>, c: LoopCfg, mut f: impl FnMut(u64)) {
         let grid = c.t0 + c.offset + Duration::from_secs_f64(c.period * (k + c.first) as f64);
         let due = grid.checked_sub(early).unwrap_or(grid) + jitter;
         let now = Instant::now();
-        if due > now {
+        let slept = due > now;
+        if slept {
             std::thread::sleep(due - now);
         }
-        f(k);
+        match &c.log {
+            Some((log, pick)) => {
+                let (t, at) = (pick(log), |i: Instant| i.saturating_duration_since(log.origin).as_nanos() as u64);
+                let woke = Instant::now();
+                // 잔 반복만: 밀린 것을 몰아서 따라잡는 반복은 깨는 것이 늦은 게 아니다
+                if slept {
+                    t.wake.note(at(due), woke.saturating_duration_since(due).as_nanos() as u64);
+                }
+                f(k);
+                t.exec.note(at(woke), woke.elapsed().as_nanos() as u64);
+            }
+            None => f(k),
+        }
         k += 1;
     }
 }
@@ -305,6 +333,7 @@ impl AudioBackend for FakeBackend {
                     seed,
                     stall: None,
                     halt_after: me.halt_after,
+                    log: me.stall_log.clone().map(|l| (l, (|l| &l.input) as PickThread)),
                 };
                 clocked_loop(st, lc, |k| {
                     (me.source)((k + k0) * in_buf as u64, ch, &mut buf);
@@ -337,6 +366,7 @@ impl AudioBackend for FakeBackend {
                 seed,
                 stall: me.out_stall,
                 halt_after: me.halt_after,
+                log: me.stall_log.clone().map(|l| (l, (|l| &l.output) as PickThread)),
             };
             clocked_loop(st, lc, |_k| {
                 output.process(&mut buf, ch);
@@ -380,5 +410,55 @@ impl AudioBackend for FakeBackend {
             out_device_tag: device_tag(cfg.output_device.as_deref().unwrap_or("fake::default")),
         };
         Ok((info, Box::new(FakeGuard { stop, threads: vec![in_thread, out_thread], exclusive: self.exclusive.clone() })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sys::stall::{classify, Cause};
+
+    fn run_loop(log: &Arc<DeviceStallLog>, stall: Option<(Duration, Duration)>, mut f: impl FnMut(u64)) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let pick: PickThread = |l| &l.output;
+        let c = LoopCfg { t0: log.origin, offset: Duration::ZERO, period: 0.002, first: 1, jitter_us: 0, early_us: 0, seed: 1, stall, halt_after: None, log: Some((log.clone(), pick)) };
+        let st = stop.clone();
+        clocked_loop(stop, c, move |k| {
+            f(k);
+            if k >= 100 {
+                st.store(true, Ordering::SeqCst);
+            }
+        });
+    }
+
+    /// 멈춤 기록이 "스레드가 돌지 못했다"와 "콜백이 오래 걸렸다"를 가른다: 장치 스레드가 멈췄다 따라잡으면 깨기 늦음으로만,
+    /// 콜백이 오래 걸리면 콜백 실행으로 적힌다. 뒤의 것만 엔진 쪽 사건이다.
+    #[test]
+    fn stall_log_tells_a_late_wake_from_a_slow_callback() {
+        let threshold = Duration::from_millis(20);
+        // 장치 스레드가 50ms마다 40ms 멈춘다(주입) — 콜백은 빠르다
+        let log = DeviceStallLog::new(Instant::now(), threshold);
+        run_loop(&log, Some((Duration::from_millis(50), Duration::from_millis(40))), |_| {});
+        // 러너가 바빠 다른 반복이 20ms 넘게 늦거나 콜백이 밀려도 떨어지지 않게: 주입한 멈춤이 깨기 늦음으로 적혔는지만 본다
+        let late: Vec<_> = log.stalls("dev0").into_iter().filter(|s| s.who == "dev0.out.wake").collect();
+        assert!(late.iter().any(|s| s.len_ns >= 40_000_000), "{late:?}");
+        assert_eq!(classify(&late), Cause::DeviceOnly);
+        assert!(log.max_us().0 >= 40_000 && log.input.wake.max_ns() == 0, "입력 스레드 칸은 건드리지 않는다");
+
+        // 콜백 한 번이 40ms 걸린다 — 스레드는 제때 깼다
+        let log = DeviceStallLog::new(Instant::now(), threshold);
+        run_loop(&log, None, |k| {
+            if k == 10 {
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        });
+        let slow = log.stalls("dev0");
+        let cb = slow.iter().find(|s| s.who == "dev0.out.callback" && s.len_ns >= 40_000_000).unwrap_or_else(|| panic!("{slow:?}"));
+        assert_eq!(classify(&slow), Cause::EngineCallback);
+        // 그 콜백이 도는 동안 "깨어야 했던" 반복들은 콜백 뒤에 자지 않고 몰아서 불린다 — 깨기 늦음으로 적으면 안 된다(스레드는
+        // 콜백 안에 있었다). 러너가 느려 생긴 진짜 깨기 늦음은 콜백 구간 밖에서 시작하므로 이 단언에 걸리지 않는다.
+        let inside: Vec<_> = slow.iter().filter(|s| s.who == "dev0.out.wake" && s.start_ns > cb.start_ns && s.start_ns < cb.end_ns).collect();
+        assert!(inside.is_empty(), "따라잡는 반복은 깨기 늦음으로 적지 않는다: {inside:?}");
+        assert!(log.max_us().1 >= 40_000);
     }
 }

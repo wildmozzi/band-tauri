@@ -25,6 +25,13 @@
 //!   콜백 스레드의 OS 우선순위 값(`GetThreadPriority` — 보통 0, `HIGHEST` 2, `TIME_CRITICAL` 15, MMCSS에 등록된 스레드는 그 위의 값: 225H에서 17), 측정 끝에 같은 승격 경로를 탄
 //!   확인 스레드가 MMCSS에 등록됐는지. 승격이 실패해 낮은 우선순위로 잰 값인지 가리는 용도다.
 //!
+//! - 멈춤 감지(`stall`, 늘 켜져 있다): 가짜 장치 스레드가 `--stall-ms`(기본 100 ms) 넘게 늦게 깼거나 콜백 한 번이 그만큼 걸렸거나,
+//!   엔진과 무관한 감시 스레드(타이머 잠 / 조건변수 대기 / `--stall-spin`이면 헛돌기)가 그만큼 멈췄으면 사건으로 묶어 누가·언제·얼마나
+//!   멈췄는지와 그 사이 OS 값(프로세스 CPU, 코어별 유휴, 페이지 폴트, 벽시계·절전 제외 시계)을 적고 stderr에 한 줄로 알린다
+//!   (`band_engine::testing::sys::stall`). 갈래(`cause`)는 모양이고, 누구 쪽인지는 `side`다: `engine`(콜백이 오래 걸렸다·워커만
+//!   늦었다), `idleSystem`(자는 스레드들이 같이 늦게 깬 사이 모든 코어와 이 프로세스가 놀았다 — 엔진 스레드가 CPU를 붙잡은 것이
+//!   아니다), `unknown`(가를 값이 없다 — 엔진 탓이 아니라고 읽지 않는다), `watchOnly`.
+//!
 //! 한계: 가짜 장치는 **타이머 잠(`thread::sleep`)으로 깬다** — 보는 것은 스케줄링·타이머 지연뿐이다. 실제 WASAPI·ASIO 콜백은
 //! 드라이버가 올리는 이벤트로 깨고, 화면이 소리를 끊는 흔한 길인 그래픽 드라이버의 DPC/ISR 지연과 (공유 모드의) `audiodg`는 여기서
 //! 보이지 않는다(`xrun_probe`(실제 장치)와 [사람] A22의 몫). 잠자기의 바닥 때문에 늦음 p50이 어느 조건에서나 0.3ms 언저리라 그보다
@@ -47,9 +54,10 @@ use band_engine::testing::net::peer::{Candidate, CandidateKind, LocalDescriptor}
 use band_engine::testing::net::NetOptions;
 use band_engine::testing::sys::cpu::{cycle_pct, process_cycles, tsc_now};
 use band_engine::testing::sys::prio::{promote_current_thread, set_tap_promotion, TapPromotion};
+use band_engine::testing::sys::stall::{describe, incidents, DeviceStallLog, Incident, OsGap, Stall, StallKind, StallWatch, WatchReport, DEFAULT_THRESHOLD};
 use serde_json::{json, Value};
 
-const HELP: &str = "ui_load_probe [--engines 6] [--seconds 120] [--warmup-s 8] [--preset balanced|ultraLow] [--label 이름] [--out 파일.json] [--witness] [--tap-priority raised|above|normal] [--rate 48000]\n가짜 장치 엔진 풀메시를 돌려 콜백 늦음·xrun·은닉률·버퍼 지연·엔진 CPU·레벨 묶음 간격을 JSON으로 낸다(판정 없음)";
+const HELP: &str = "ui_load_probe [--engines 6] [--seconds 120] [--warmup-s 8] [--preset balanced|ultraLow] [--label 이름] [--out 파일.json] [--witness] [--tap-priority raised|above|normal] [--rate 48000] [--stall-ms 100] [--stall-spin]\n가짜 장치 엔진 풀메시를 돌려 콜백 늦음·xrun·은닉률·버퍼 지연·엔진 CPU·레벨 묶음 간격을 JSON으로 낸다(판정 없음)";
 /// 장치 샘플레이트 기본값(`--rate`로 바꾼다 — 48 kHz가 아니면 믹스 탭이 sinc 리샘플을 한다).
 const RATE: u32 = 48_000;
 /// 히스토그램 칸 너비(µs)와 칸 수: 20µs × 5000 = 100ms까지(넘으면 마지막 칸 — 최대는 따로 든다).
@@ -71,6 +79,10 @@ struct Opts {
     tap: TapPromotion,
     /// 가짜 장치의 샘플레이트(Hz).
     rate: u32,
+    /// 이만큼(ms) 넘게 멈춘 스레드를 멈춤 사건으로 적는다.
+    stall_ms: f64,
+    /// 가장 낮은 우선순위로 헛도는 감시 스레드도 돌린다(프로세스 멈춤과 타이머 늦음을 가른다 — 코어 하나를 깨워 둔다).
+    stall_spin: bool,
     help: bool,
 }
 
@@ -78,7 +90,7 @@ struct Opts {
 const PRESETS: [(&str, u32, f32, CodecKind, f32, f32); 2] = [("balanced", 128, 5.0, CodecKind::Opus, 80.0, 0.5), ("ultraLow", 64, 2.5, CodecKind::Pcm16, 40.0, 0.0)];
 
 fn parse_opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
-    let mut o = Opts { engines: 6, seconds: 120.0, warmup_s: 8.0, preset: "balanced", label: String::new(), out: None, witness: false, tap: TapPromotion::Auto, rate: RATE, help: false };
+    let mut o = Opts { engines: 6, seconds: 120.0, warmup_s: 8.0, preset: "balanced", label: String::new(), out: None, witness: false, tap: TapPromotion::Auto, rate: RATE, stall_ms: DEFAULT_THRESHOLD.as_secs_f64() * 1000.0, stall_spin: false, help: false };
     let mut it = args.into_iter();
     while let Some(k) = it.next() {
         let mut val = || it.next().ok_or_else(|| format!("{k}: 값이 없다"));
@@ -108,6 +120,8 @@ fn parse_opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
                     _ => return Err("--rate: 44100 | 48000 | 96000".into()),
                 }
             }
+            "--stall-ms" => o.stall_ms = Some(num(val()?)?).filter(|s| *s >= 1.0).ok_or("--stall-ms: 1 이상")?,
+            "--stall-spin" => o.stall_spin = true,
             "--help" | "-h" => o.help = true,
             other => return Err(format!("모르는 인자: {other}\n{HELP}")),
         }
@@ -394,7 +408,7 @@ fn test_net() -> NetOptions {
 }
 
 /// 엔진 i의 가짜 장치: 엔진마다 다른 사인 입력·장치 시계(−50..+50ppm, soak와 같다). 무작위 기상 지연은 없다.
-fn backend(i: usize, n: usize, rate: u32, clock: Arc<CallbackClock>) -> FakeBackend {
+fn backend(i: usize, n: usize, rate: u32, clock: Arc<CallbackClock>, stall_log: Option<Arc<DeviceStallLog>>) -> FakeBackend {
     let hz = 220.0 * (i + 1) as f64;
     let mut b = FakeBackend::new(
         rate,
@@ -412,6 +426,7 @@ fn backend(i: usize, n: usize, rate: u32, clock: Arc<CallbackClock>) -> FakeBack
     b.out_drift_ppm = ppm;
     b.wake_jitter_us = 0;
     b.seed = 0x7a10 + i as u64;
+    b.stall_log = stall_log;
     b
 }
 
@@ -448,6 +463,8 @@ struct LevelLog {
     last_at: Option<Instant>,
     last_seq: Option<u32>,
     gaps_ms: Vec<f32>,
+    /// `gaps_ms`와 같은 순서로, 그 간격이 끝난 때(그 묶음이 온 때)
+    gap_ends: Vec<Instant>,
     /// 가장 긴 간격과 그것이 끝난 때(그 묶음이 온 때) — 실행의 어느 때 밀렸는지 본다
     longest: Option<(f32, Instant)>,
     seq_breaks: u64,
@@ -465,6 +482,7 @@ impl LevelLog {
         if let Some(at) = prev_at {
             let gap = now.duration_since(at).as_secs_f32() * 1000.0;
             self.gaps_ms.push(gap);
+            self.gap_ends.push(now);
             if self.longest.is_none_or(|(g, _)| gap > g) {
                 self.longest = Some((gap, now));
             }
@@ -569,9 +587,13 @@ fn main() {
             Arc::new(if o.witness { c.with_priority_sampling() } else { c })
         })
         .collect();
+    // 멈춤 감지: 장치마다 기록 하나, 엔진과 무관한 감시 스레드 묶음 하나 — 모두 t0를 시간축으로
+    let stall_threshold = Duration::from_secs_f64(o.stall_ms / 1000.0);
+    let device_logs: Vec<Arc<DeviceStallLog>> = (0..n).map(|_| DeviceStallLog::new(t0, stall_threshold)).collect();
+    let watch = StallWatch::start(t0, stall_threshold, o.stall_spin);
     let mut engines: Vec<Engine> = (0..n)
         .map(|i| {
-            let mut b = backend(i, n, o.rate, clocks[i].clone());
+            let mut b = backend(i, n, o.rate, clocks[i].clone(), Some(device_logs[i].clone()));
             b.t0 = Some(t0);
             Engine::start(cfg.clone(), Arc::new(b), Arc::new(MixControls::default()), Some((format!("p{i}"), test_net()))).expect("엔진 시작")
         })
@@ -634,8 +656,15 @@ fn main() {
         Vec::new()
     };
     armed.store(true, Ordering::SeqCst);
+    watch.arm();
     let (pc0, tsc0) = (process_cycles(), tsc_now());
     let m0 = Instant::now();
+    let m0_unix_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let since_t0 = |i: Instant| i.saturating_duration_since(t0).as_nanos() as u64;
+    // 이 루프(보통 우선순위, 1초 잠)와 워커가 본 멈춤 — 장치·감시 스레드의 것과 함께 사건으로 묶는다
+    let mut probe_stalls: Vec<Stall> = Vec::new();
+    let mut tick_late_max = Duration::ZERO;
+    let mut wake_seen = vec![0f32; n];
     let total = Duration::from_secs_f64(o.seconds);
     let tick = Duration::from_secs(1);
     let mut next = m0 + tick;
@@ -646,7 +675,13 @@ fn main() {
     while m0.elapsed() < total {
         let now = Instant::now();
         if next > now {
-            std::thread::sleep((next - now).min(total.saturating_sub(m0.elapsed()).max(Duration::from_millis(1))));
+            let until = now + (next - now).min(total.saturating_sub(m0.elapsed()).max(Duration::from_millis(1)));
+            std::thread::sleep(until - now);
+            let late = until.elapsed();
+            tick_late_max = tick_late_max.max(late);
+            if late >= stall_threshold {
+                probe_stalls.push(Stall::new("probe.tick".into(), StallKind::Other, since_t0(until), late.as_nanos() as u64));
+            }
         } else if now - next > tick / 2 {
             t.late_ticks += 1;
         }
@@ -657,12 +692,22 @@ fn main() {
             if b.xruns > a.xruns {
                 xrun_ticks.push((at, i, b.xruns - a.xruns));
             }
+            // 워커가 늦게 깬 최대: 엔진이 2초 창으로 내는 값이라 같은 값이 두 번 읽힌다(한 번만 적는다). 시각은 그 창 안 어딘가다.
+            let wake = b.cpu.worker_wake_max_us;
+            if wake != wake_seen[i] {
+                wake_seen[i] = wake;
+                if Duration::from_secs_f64(wake as f64 / 1e6) >= stall_threshold {
+                    let end = since_t0(Instant::now());
+                    probe_stalls.push(Stall::in_window(format!("worker{i}"), StallKind::WorkerWake, end.saturating_sub(WORKER_WINDOW_NS), end, (wake as f64 * 1000.0) as u64));
+                }
+            }
         }
         last = now_stats;
         t.add(&last);
     }
     armed.store(false, Ordering::SeqCst);
     let elapsed_s = m0.elapsed().as_secs_f64();
+    let watched: WatchReport = watch.finish();
     witness_stop.store(true, Ordering::SeqCst);
     let witness_json: Value = Value::Object(
         witnesses
@@ -712,6 +757,29 @@ fn main() {
     let tap_gaps_ms = sorted(marks.windows(2).map(|w| (w[1] - w[0]) as f32 / 1000.0).collect());
     let buffer = sorted(t.buffer_ms.clone());
 
+    // 멈춤 사건: 장치(깨기 늦음·콜백 실행) + 감시 + 워커·이 루프 + 탭 청크·레벨 묶음 간격. 재기 전(예열)의 것은 뺀다.
+    let m0_ns = since_t0(m0);
+    let mut stalls: Vec<Stall> = device_logs.iter().enumerate().flat_map(|(i, l)| l.stalls(&format!("dev{i}"))).collect();
+    stalls.extend(watched.stalls.iter().cloned());
+    stalls.extend(probe_stalls);
+    stalls.extend(marks.windows(2).filter(|w| Duration::from_micros(w[1] - w[0]) >= stall_threshold).map(|w| Stall::new("tap.chunk".into(), StallKind::Other, w[0] * 1000, (w[1] - w[0]) * 1000)));
+    // 레벨 묶음은 100 ms마다 온다 — 한 주기를 뺀 것이 멈춘 길이다
+    stalls.extend(lv.gaps_ms.iter().zip(&lv.gap_ends).filter(|(g, _)| **g as f64 - LEVEL_PERIOD_MS >= o.stall_ms).map(|(g, end)| {
+        let len = ((*g as f64 - LEVEL_PERIOD_MS) * 1e6) as u64;
+        Stall::new("tap.levels".into(), StallKind::Other, since_t0(*end).saturating_sub(len), len)
+    }));
+    stalls.retain(|s| s.end_ns >= m0_ns);
+    let found = incidents(stalls, STALL_SLACK, o.stall_spin, &watched.os);
+    let device_max = device_logs.iter().map(|l| l.max_us()).fold((0, 0), |a, b| (a.0.max(b.0), a.1.max(b.1)));
+    let stall_json = json!({
+        "thresholdMs": o.stall_ms,
+        "spin": o.stall_spin,
+        // 문턱과 상관없이 본 가장 긴 것(µs): 장치 스레드가 늦게 깬 양·콜백 한 번(예열 포함), 감시 스레드의 간격(주기 10 ms 포함), 이 루프의 늦음
+        "maxUs": { "deviceWake": device_max.0, "callbackExec": device_max.1, "watchSleep": watched.max_us.0, "watchPark": watched.max_us.1, "watchSpin": watched.max_us.2, "probeTick": tick_late_max.as_micros() as u64 },
+        "incidents": found.iter().map(|i| incident_json(i, &watched.os, m0_ns, m0_unix_ms)).collect::<Vec<_>>(),
+        "dropped": watched.dropped + device_logs.iter().map(|l| l.dropped()).sum::<usize>(),
+    });
+
     let out = json!({
         "tool": "ui_load_probe",
         "version": 1,
@@ -760,6 +828,7 @@ fn main() {
             "callbackThreadPrioritySamples": clocks.iter().map(|c| c.prio.as_ref().map(PrioCounts::json)).collect::<Vec<_>>(),
         },
         "witness": if o.witness { witness_json } else { Value::Null },
+        "stall": stall_json,
         "levels": {
             // 믹스 탭 스레드의 높이: "raised"(제품 — 보통 앱보다 위) | "normal"(올리기 전)
             "tapPriority": match o.tap {
@@ -818,6 +887,44 @@ fn main() {
         q(&buffer, 0.5).unwrap_or(f32::NAN),
         gaps.last().copied().unwrap_or(f32::NAN)
     );
+    for i in &found {
+        eprintln!("멈춤 감지: {}", describe(i, m0_ns));
+    }
+}
+
+/// 레벨 묶음의 주기(ms).
+const LEVEL_PERIOD_MS: f64 = 100.0;
+/// 이만큼 떨어진 멈춤까지 한 사건으로 묶는다.
+const STALL_SLACK: Duration = Duration::from_millis(50);
+/// 워커가 늦게 깬 최대(`worker_wake_max_us`)가 가리킬 수 있는 가장 이른 때: 2초 창이 닫히고 다음 1초 표본에서 읽힌다.
+const WORKER_WINDOW_NS: u64 = 4_000_000_000;
+
+/// 사건 하나를 JSON으로: 시각은 재기 시작부터 초, 길이는 ms. 사건과 겹치는 OS 표본(감시 스레드가 멈춤 앞뒤로 읽은 차이)을 붙인다.
+fn incident_json(i: &Incident, os: &[OsGap], m0_ns: u64, m0_unix_ms: u64) -> Value {
+    let s = |ns: u64| ((ns as f64 - m0_ns as f64) / 1e6).round() / 1e3;
+    let ms = |ns: u64| (ns as f64 / 1e3).round() / 1e3;
+    let os: Vec<Value> = os
+        .iter()
+        .filter(|g| g.start_ns <= i.end_ns + STALL_SLACK.as_nanos() as u64 && g.start_ns + g.len_ns + STALL_SLACK.as_nanos() as u64 >= i.start_ns)
+        .map(|g| {
+            json!({
+                "startS": s(g.start_ns), "gapMs": ms(g.len_ns), "endUnixMs": g.end_unix_ms, "wallMs": g.wall_ms, "unbiasedMs": g.unbiased_ms,
+                "processCpuPct": g.process_cpu_pct.map(|p| (p as f64 * 10.0).round() / 10.0), "idlePctPerCpu": g.idle_pct_per_cpu.iter().map(|p| (*p as f64 * 10.0).round() / 10.0).collect::<Vec<_>>(), "pageFaults": g.page_faults,
+            })
+        })
+        .collect();
+    json!({
+        "startS": s(i.start_ns),
+        "endS": s(i.end_ns),
+        "startUnixMs": m0_unix_ms as f64 + (i.start_ns as f64 - m0_ns as f64) / 1e6,
+        "maxLenMs": ms(i.max_len_ns),
+        "cause": i.cause,
+        // engine: 엔진 쪽을 볼 것 · idleSystem: 그 사이 모든 코어와 이 프로세스가 놀았다(엔진 스레드가 CPU를 붙잡은 것이 아니다) ·
+        // unknown: 가를 값이 없다(엔진 탓이 아니라고 읽지 않는다) · watchOnly: 감시 스레드만
+        "side": i.side,
+        "stalls": i.stalls.iter().map(|x| json!({ "who": x.who, "kind": x.kind, "startS": s(x.start_ns), "lenMs": ms(x.len_ns), "approx": x.approx })).collect::<Vec<_>>(),
+        "os": os,
+    })
 }
 
 #[cfg(test)]
@@ -974,7 +1081,8 @@ mod tests {
         let armed = Arc::new(AtomicBool::new(true));
         let t0 = Instant::now();
         let clock = Arc::new(CallbackClock::new(t0, 1.0 / RATE as f64, armed));
-        let mut b = backend(0, 1, RATE, clock.clone());
+        let log = DeviceStallLog::new(t0, Duration::from_millis(1));
+        let mut b = backend(0, 1, RATE, clock.clone(), Some(log.clone()));
         b.t0 = Some(t0);
         let cfg = parse_opts(args("")).unwrap().config();
         let mut e = Engine::start(cfg, Arc::new(b), Arc::new(MixControls::default()), None).unwrap();
@@ -985,5 +1093,34 @@ mod tests {
         assert!(late.count > 50, "{late:?}");
         assert!(late.p50 < 50_000, "늦음 중앙값이 50ms를 넘을 수 없다(격자 계산이 틀렸다): {late:?}");
         assert_eq!(quantiles(&clock.dev.counts(), 0).count, late.count - 1);
+        // 멈춤 기록: 장치 스레드 둘 다 깨기 늦음·콜백 실행시간을 쟀다(0이 아니다). 콜백 한 번이 1ms(이 시험의 문턱) 넘게 걸리지 않는다
+        let (wake, exec) = log.max_us();
+        assert!(wake > 0 && exec > 0 && exec < 100_000, "깨기 늦음 {wake}µs · 콜백 {exec}µs");
+        assert!(log.stalls("dev0").iter().all(|s| s.who.starts_with("dev0.") && s.kind != StallKind::WorkerWake));
+    }
+
+    #[test]
+    fn stall_options_and_incident_json() {
+        let o = parse_opts(args("")).unwrap();
+        assert_eq!((o.stall_ms, o.stall_spin), (100.0, false));
+        let o = parse_opts(args("--stall-ms 50 --stall-spin")).unwrap();
+        assert_eq!((o.stall_ms, o.stall_spin), (50.0, true));
+        assert!(parse_opts(args("--stall-ms 0")).is_err());
+        // 재기 시작(10초) 뒤 5초에 장치 스레드와 감시 스레드가 같이 600ms 멈춘 사건
+        let ms = 1_000_000u64;
+        let stalls = vec![Stall::new("dev0.in.wake".into(), StallKind::DeviceWake, 15_000 * ms, 600 * ms), Stall::new("watch.sleep".into(), StallKind::WatchSleep, 14_995 * ms, 607 * ms)];
+        let os = [OsGap { start_ns: 14_995 * ms, len_ns: 607 * ms, end_unix_ms: 1_700_000_005_602, wall_ms: Some(607.0), unbiased_ms: Some(607.0), process_cpu_pct: Some(0.2), idle_pct_per_cpu: vec![99.96, 3.0], page_faults: Some(0) }];
+        // 코어 하나가 차 있었다(유휴 3%) → 엔진 밖의 일이라고 적지 않는다
+        let found = incidents(stalls.clone(), STALL_SLACK, false, &os);
+        let j = incident_json(&found[0], &os, 10_000 * ms, 1_700_000_000_000);
+        assert_eq!((j["startS"].as_f64(), j["endS"].as_f64(), j["maxLenMs"].as_f64()), (Some(4.995), Some(5.602), Some(607.0)));
+        assert_eq!((j["cause"].as_str(), j["side"].as_str(), j["startUnixMs"].as_f64()), (Some("sleepersLate"), Some("unknown"), Some(1_700_000_004_995.0)));
+        let idle = [OsGap { idle_pct_per_cpu: vec![99.96, 93.0], ..os[0].clone() }];
+        assert_eq!(incident_json(&incidents(stalls, STALL_SLACK, false, &idle)[0], &idle, 10_000 * ms, 0)["side"].as_str(), Some("idleSystem"));
+        assert_eq!((j["stalls"][0]["who"].as_str(), j["stalls"][0]["kind"].as_str(), j["stalls"][1]["lenMs"].as_f64()), (Some("watch.sleep"), Some("watchSleep"), Some(600.0)));
+        assert_eq!((j["os"][0]["processCpuPct"].as_f64().map(|v| (v * 10.0).round()), j["os"][0]["idlePctPerCpu"][0].as_f64().map(|v| (v * 10.0).round())), (Some(2.0), Some(1000.0)));
+        // 사건과 겹치지 않는 OS 표본은 붙지 않는다
+        let far = [OsGap { start_ns: 60_000 * ms, ..os[0].clone() }];
+        assert_eq!(incident_json(&found[0], &far, 10_000 * ms, 0)["os"].as_array().map(Vec::len), Some(0));
     }
 }

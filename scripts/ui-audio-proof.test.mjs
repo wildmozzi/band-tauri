@@ -238,7 +238,13 @@ test('CSV: 머리줄과 줄의 칸 수가 같고, 증인 우선순위·은닉 �
   const old = row('p2', { opts: { engines: 2 }, env: { logicalCpus: 14 } }, { round: 0, condition: 'none', mesh: mesh() })
   assert.equal(old.length, HEADER.length)
   assert.deepEqual([old[HEADER.indexOf('cpusAllowed')], old[HEADER.indexOf('levelGapMaxAtS')], old[HEADER.indexOf('w_mmcss_priority')]], [14, '', ''])
-  assert.deepEqual(['tapPriority', 'mixChunks', 'xrunTicks'].map((k) => old[HEADER.indexOf(k)]), ['', '', ''])
+  assert.deepEqual(['tapPriority', 'mixChunks', 'xrunTicks', 'stallIncidents', 'stallKinds', 'stallDeviceWakeMaxUs'].map((k) => old[HEADER.indexOf(k)]), ['', '', '', '', '', ''])
+  // 멈춤 사건(#390): 감시 스레드만 밀린 것은 세지 않는다
+  const stall = { maxUs: { deviceWake: 566000, callbackExec: 6500 }, incidents: [{ cause: 'sleepersLate', side: 'idleSystem', maxLenMs: 583.4 }, { cause: 'watchOnly', side: 'watchOnly', maxLenMs: 900 }] }
+  const st = row('s1', results, { round: 0, condition: 'none', mesh: mesh({ stall }) })
+  assert.equal(st.length, HEADER.length)
+  assert.deepEqual(['stallIncidents', 'stallMaxMs', 'stallKinds', 'stallDeviceWakeMaxUs', 'stallCallbackExecMaxUs'].map((k) => st[HEADER.indexOf(k)]), [1, '583', 'sleepersLate/idleSystem', 566000, 6500])
+  assert.equal(HEADER.indexOf('bufferMaxMs'), HEADER.indexOf('levelSeqBreaks') + 7, '멈춤 칸은 앞 칸의 자리를 밀지 않는다')
   // 믹스 탭 높이와 사건 시각(#389)
   const ev = { sampleRate: 48000, xrunTicks: [[26.161, 0, 1], [77.467, 1, 2]], lateAfterTapChunkMs: [0, 3, 1] }
   const tap = row('m1', results, { round: 0, condition: 'heavy+load+tap9', mesh: mesh({ events: ev, levels: { gapMsP99: 106, gapMsMax: 117, seqBreaks: 0, tapPriority: 'above', tapThreadOsPriority: 1, bundles: 1200, mixChunks: 5999, expectedMixChunks: 6000 } }) })

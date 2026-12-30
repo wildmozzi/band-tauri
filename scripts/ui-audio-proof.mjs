@@ -248,6 +248,8 @@ export const METRICS = [
   ['levelGapP99Ms', '레벨 묶음 간격 p99 ms', 1],
   ['levelGapMaxMs', '레벨 묶음 간격 최대 ms', 1],
   ['levelSeqBreaks', '레벨 seq 건너뜀', 0],
+  ['stallIncidents', '멈춤 사건(0.1초 넘게, 감시 스레드만 밀린 것 제외)', 0],
+  ['stallMaxMs', '가장 긴 멈춤 ms', 0],
   ['devXruns', '[실제 장치] xrun', 0],
   ['devCallbackP99Us', '[실제 장치] 콜백 실행 p99 µs', 0],
   ['devCallbackMaxUs', '[실제 장치] 콜백 실행 최대 µs', 0],
@@ -260,6 +262,9 @@ export const METRICS = [
   ['systemCpuPct', 'PC 전체 CPU %(전 코어=100)', 1],
   ['cpuBeforePct', '재기 직전 PC 전체 CPU %', 1],
 ]
+
+/** 프로브 JSON의 멈춤 사건 가운데 소리에 닿는 것(감시 스레드만 밀린 것 제외). `stall` 절이 없는 옛 JSON은 null. */
+export const stallIncidents = (mesh) => (mesh?.stall ? mesh.stall.incidents.filter((i) => i.cause !== 'watchOnly') : null)
 
 const maxOf = (rows, key) => (rows?.length ? Math.max(...rows.map((r) => r[key] ?? 0)) : null)
 
@@ -289,6 +294,8 @@ export function flatten(run) {
     levelGapP99Ms: m?.levels.gapMsP99 ?? null,
     levelGapMaxMs: m?.levels.gapMsMax ?? null,
     levelSeqBreaks: m?.levels.seqBreaks ?? null,
+    stallIncidents: stallIncidents(m)?.length ?? null,
+    stallMaxMs: stallIncidents(m)?.length ? Math.max(...stallIncidents(m).map((i) => i.maxLenMs)) : null,
     devXruns: d?.xruns ?? null,
     devCallbackP99Us: maxOf(d?.perMinute, 'callbackP99Us'),
     devCallbackMaxUs: maxOf(d?.perMinute, 'callbackMaxUs'),
@@ -808,7 +815,7 @@ async function main(o) {
         appendFileSync(join(out, 'runs.jsonl'), `${JSON.stringify(run)}\n`)
         save()
         const f = flatten(run)
-        console.log(`${tag}: xrun ${f.meshXruns} · 늦음 p99 ${f.lateP99Us}µs 최대 ${f.lateMaxUs}µs · 은닉 ${fmt(f.concealPct, 4)}% · 버퍼 p50 ${fmt(f.bufferP50Ms, 2)}ms · 레벨 간격 최대 ${fmt(f.levelGapMaxMs, 0)}ms · 장치 xrun ${f.devXruns ?? '—'} · 브라우저 CPU ${fmt(f.browserCpuPct, 1)}% · PC ${fmt(f.systemCpuPct, 1)}%${run.meshError ? ` · 풀메시 오류: ${run.meshError}` : ''}${run.deviceError ? ` · 장치 오류: ${run.deviceError}` : ''}`)
+        console.log(`${tag}: xrun ${f.meshXruns} · 늦음 p99 ${f.lateP99Us}µs 최대 ${f.lateMaxUs}µs · 은닉 ${fmt(f.concealPct, 4)}% · 버퍼 p50 ${fmt(f.bufferP50Ms, 2)}ms · 레벨 간격 최대 ${fmt(f.levelGapMaxMs, 0)}ms · 장치 xrun ${f.devXruns ?? '—'} · 브라우저 CPU ${fmt(f.browserCpuPct, 1)}% · PC ${fmt(f.systemCpuPct, 1)}%${f.stallIncidents ? ` · **멈춤 ${f.stallIncidents}번 최대 ${fmt(f.stallMaxMs, 0)}ms [${stallIncidents(run.mesh).map((i) => `${i.cause}/${i.side}`).join(' ')}]**` : ''}${run.meshError ? ` · 풀메시 오류: ${run.meshError}` : ''}${run.deviceError ? ` · 장치 오류: ${run.deviceError}` : ''}`)
         await sleep(o.cooldownS * 1000)
       }
     }
