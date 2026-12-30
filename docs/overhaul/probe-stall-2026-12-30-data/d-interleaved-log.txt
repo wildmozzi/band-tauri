@@ -1,0 +1,120 @@
+ipinned-001 late 4.6ms xrun 14 conceal 0.0071 gap 108 incidents 0 beats 0
+done ipinned
+ifree-001 late 4.5ms xrun 14 conceal 0.0019 gap 107 incidents 0 beats 0
+done ifree
+ispin-001 late 6.4ms xrun 14 conceal 0.0086 gap 107 incidents 0 beats 0
+done ispin
+ipinned-002 late 3.6ms xrun 23 conceal 0.0058 gap 106 incidents 0 beats 0
+done ipinned
+ifree-002 late 4.7ms xrun 34 conceal 0.0044 gap 107 incidents 0 beats 0
+done ifree
+ispin-002 late 6.3ms xrun 24 conceal 0.0050 gap 107 incidents 0 beats 0
+done ispin
+ipinned-003 late 5.8ms xrun 31 conceal 0.0065 gap 107 incidents 0 beats 0
+done ipinned
+ifree-003 late 4.4ms xrun 14 conceal 0.0054 gap 107 incidents 0 beats 0
+done ifree
+ispin-003 late 9.4ms xrun 28 conceal 0.0071 gap 107 incidents 1 beats 0
+done ispin
+ipinned-004 late 6.4ms xrun 35 conceal 0.0090 gap 107 incidents 0 beats 0
+done ipinned
+ifree-004 late 5.4ms xrun 21 conceal 0.0047 gap 106 incidents 0 beats 0
+done ifree
+ispin-004 late 4.1ms xrun 11 conceal 0.0057 gap 107 incidents 0 beats 0
+done ispin
+ipinned-005 late 3.7ms xrun 23 conceal 0.0042 gap 107 incidents 0 beats 0
+done ipinned
+ifree-005 late 2.5ms xrun 11 conceal 0.0039 gap 107 incidents 0 beats 0
+done ifree
+ispin-005 late 3.7ms xrun 25 conceal 0.0043 gap 106 incidents 0 beats 0
+done ispin
+ipinned-006 late 7.5ms xrun 39 conceal 0.0068 gap 107 incidents 0 beats 0
+done ipinned
+ifree-006 late 3.7ms xrun 16 conceal 0.0026 gap 107 incidents 0 beats 0
+done ifree
+ispin-006 late 3.6ms xrun 14 conceal 0.0054 gap 107 incidents 1 beats 0
+done ispin
+ipinned-007 late 8.6ms xrun 29 conceal 0.0060 gap 106 incidents 0 beats 0
+done ipinned
+ifree-007 late 3.0ms xrun 11 conceal 0.0028 gap 109 incidents 0 beats 0
+done ifree
+ispin-007 late 8.4ms xrun 29 conceal 0.0064 gap 107 incidents 0 beats 0
+done ispin
+ipinned-008 late 5.6ms xrun 26 conceal 0.0060 gap 107 incidents 0 beats 0
+done ipinned
+ifree-008 late 3.1ms xrun 12 conceal 0.0036 gap 107 incidents 0 beats 0
+done ifree
+ispin-008 late 6.8ms xrun 24 conceal 0.0083 gap 107 incidents 0 beats 0
+done ispin
+ipinned-009 late 70.5ms xrun 193 conceal 0.0343 gap 113 incidents 0 beats 0
+done ipinned
+ifree-009 late 4.4ms xrun 13 conceal 0.0039 gap 107 incidents 0 beats 0
+done ifree
+ispin-009 late 4.3ms xrun 35 conceal 0.0079 gap 107 incidents 1 beats 0
+done ispin
+ipinned-010 late 7.1ms xrun 21 conceal 0.0062 gap 106 incidents 0 beats 0
+done ipinned
+ifree-010 late 10.7ms xrun 32 conceal 0.0071 gap 106 incidents 0 beats 0
+done ifree
+ispin-010 late 3.2ms xrun 14 conceal 0.0049 gap 107 incidents 0 beats 0
+done ispin
+ipinned-011 late 5.8ms xrun 31 conceal 0.0076 gap 107 incidents 0 beats 0
+done ipinned
+ifree-011 late 4.1ms xrun 14 conceal 0.0037 gap 107 incidents 0 beats 0
+done ifree
+ispin-011 late 9.7ms xrun 25 conceal 0.0086 gap 107 incidents 0 beats 0
+done ispin
+ipinned-012 late 4.2ms xrun 22 conceal 0.0074 gap 106 incidents 0 beats 0
+done ipinned
+ifree-012 late 3.5ms xrun 25 conceal 0.0018 gap 107 incidents 0 beats 0
+done ifree
+ispin-012 late 3.6ms xrun 19 conceal 0.0049 gap 107 incidents 1 beats 0
+done ispin
+ipinned-013 late 7.5ms xrun 40 conceal 0.0068 gap 109 incidents 0 beats 0
+done ipinned
+ifree-013 late 3.3ms xrun 29 conceal 0.0049 gap 107 incidents 0 beats 0
+done ifree
+ispin-013 late 5.1ms xrun 23 conceal 0.0067 gap 106 incidents 0 beats 0
+done ispin
+ipinned-014 late 10.2ms xrun 38 conceal 0.0072 gap 106 incidents 0 beats 0
+done ipinned
+ifree-014 late 2.5ms xrun 19 conceal 0.0044 gap 106 incidents 0 beats 0
+done ifree
+ispin-014 late 3.4ms xrun 16 conceal 0.0074 gap 106 incidents 0 beats 0
+done ispin
+ipinned-015 late 5.0ms xrun 18 conceal 0.0051 gap 106 incidents 0 beats 0
+done ipinned
+ifree-015 late 7.5ms xrun 39 conceal 0.0051 gap 106 incidents 0 beats 0
+done ifree
+ispin-015 late 3.8ms xrun 30 conceal 0.0083 gap 110 incidents 0 beats 0
+done ispin
+ipinned-016 late 257.8ms xrun 658 conceal 0.1274 gap 321 incidents 1 beats 1
+done ipinned
+ifree-016 late 9.1ms xrun 26 conceal 0.0040 gap 107 incidents 0 beats 0
+done ifree
+ispin-016 late 4.1ms xrun 18 conceal 0.0050 gap 107 incidents 0 beats 0
+done ispin
+ipinned-017 late 6.4ms xrun 20 conceal 0.0092 gap 107 incidents 0 beats 0
+done ipinned
+ifree-017 late 2.7ms xrun 14 conceal 0.0025 gap 108 incidents 0 beats 0
+done ifree
+ispin-017 late 4.5ms xrun 23 conceal 0.0074 gap 107 incidents 1 beats 0
+done ispin
+ipinned-018 late 5.6ms xrun 25 conceal 0.0061 gap 107 incidents 0 beats 0
+done ipinned
+ifree-018 late 3.3ms xrun 13 conceal 0.0026 gap 106 incidents 0 beats 0
+done ifree
+ispin-018 late 4.5ms xrun 13 conceal 0.0067 gap 106 incidents 0 beats 0
+done ispin
+ipinned-019 late 9.5ms xrun 32 conceal 0.0062 gap 106 incidents 0 beats 0
+done ipinned
+ifree-019 late 6.1ms xrun 21 conceal 0.0036 gap 107 incidents 0 beats 0
+done ifree
+ispin-019 late 4.1ms xrun 22 conceal 0.0046 gap 106 incidents 0 beats 0
+done ispin
+ipinned-020 late 4.8ms xrun 19 conceal 0.0075 gap 107 incidents 0 beats 0
+done ipinned
+ifree-020 late 5.3ms xrun 35 conceal 0.0051 gap 107 incidents 0 beats 0
+done ifree
+ispin-020 late 4.4ms xrun 21 conceal 0.0057 gap 107 incidents 0 beats 0
+done ispin

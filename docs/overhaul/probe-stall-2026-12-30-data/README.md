@@ -8,7 +8,7 @@
 | `runs-c-pinned.jsonl` | 0~3에 묶음, 60실행 |
 | `runs-c-free.jsonl` | 묶지 않음, 60실행 |
 | `runs-d-pinned.jsonl` · `runs-d-free.jsonl` · `runs-d-spin.jsonl` | 번갈아 돌린 20라운드: 묶음 · 묶지 않음 · 묶음 + `--stall-spin` |
-| `c-*.log` · `d-interleaved.log` | 실행마다 한 줄(스크립트의 stdout) |
+| `c-*-log.txt` · `d-interleaved-log.txt` | 실행마다 한 줄(스크립트의 stdout) |
 | `stalled-runs.jsonl` | 0.1초 넘게 멈춘 8실행의 프로브 JSON에서 `stall`(사건·멈춘 스레드·OS 값) · `callback` · `conceal` · `bufferMs` · `levels` · `xruns` · `workerWake` 절 |
 
 `runs-*.jsonl` 한 줄 = 실행 하나: `startedAt`(UTC), `lateMaxUs`(콜백 늦음 최대), `concealPct`, `gapMax`(레벨 묶음 간격 최대 ms), `stallMax`(프로브 `stall.maxUs`), `incidents`(프로브가 적은 사건), `outsideBeats`(**바깥 증인** — 재현 스크립트의 10 ms 타이머가 100 ms 넘게 빈 때와 길이), `systemCpuPct`(PC 전체).
