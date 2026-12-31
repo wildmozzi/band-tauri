@@ -1,0 +1,4 @@
+2026-12-31T08:53:03.6153426+09:00|Microsoft-Windows-Kernel-Power/Thermal-Operational|Microsoft-Windows-Kernel-Power|114
+2026-12-31T08:52:33.5735736+09:00|Microsoft-Windows-Kernel-Power/Thermal-Operational|Microsoft-Windows-Kernel-Power|114
+2026-12-31T08:52:24.3992485+09:00|Microsoft-Windows-Kernel-Power/Thermal-Operational|Microsoft-Windows-Kernel-Power|114
+2026-12-31T08:52:09.3635814+09:00|Microsoft-Windows-Kernel-Power/Thermal-Operational|Microsoft-Windows-Kernel-Power|114
