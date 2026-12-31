@@ -277,6 +277,8 @@ node scripts/app-level-gap.mjs --csv <out.csv> <결과 폴더…>               
 | `peers.stalls` | 상대 엔진 프로세스의 감시 스레드(보통 우선순위, 타이머 잠)가 100 ms 넘게 멈춘 횟수. **`+load`에서는 부하에 밀린 것과 시스템 전체 멈춤을 가르지 못한다**(감시 스레드가 보통 우선순위라 부하에 굶는다) — 부하 없는 조건에서만 "시스템 멈춤"으로 읽는다 |
 | `visibility`, `windowState` | 재기 전·후 `document.visibilityState`, 창이 최소화됐는지·위치 |
 
+멈춤 실험: `--freeze <main|browser|gpu|renderer>:<ms>` — 재는 구간 한가운데에서 앱 메인 스레드를 재우거나(`main`), 이 스크립트가 띄운 앱의 WebView2 프로세스 하나(브라우저 · GPU · 렌더러)를 `NtSuspendProcess`로 그만큼 세웠다 푼다. 어느 것이 서면 어떤 값이 어떻게 보이는지의 기준표를 만든다(실행의 `freeze`에 세운 시간 · 대상 PID).
+
 결과: [app-level-gap-2026-12-31](overhaul/app-level-gap-2026-12-31.md).
 
 한계 — 이 도구가 **재지 않는 것**:

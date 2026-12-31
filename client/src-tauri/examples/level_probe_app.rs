@@ -334,6 +334,14 @@ fn start_watch(app: App) {
                 }));
             }
             ticks += 1;
+            // 멈춤 실험: `<머리말>-block-main` 파일(안에 ms)이 생기면 메인 스레드를 그만큼 재운다(락은 쥐지 않는다)
+            if ticks.is_multiple_of(5) {
+                if let Some(flag) = out_path("-block-main").filter(|p| p.exists()) {
+                    let ms = std::fs::read_to_string(&flag).ok().and_then(|t| t.trim().parse::<u64>().ok()).unwrap_or(0);
+                    let _ = std::fs::remove_file(flag);
+                    run_on_main(Box::new(move || std::thread::sleep(std::time::Duration::from_millis(ms.min(10_000)))));
+                }
+            }
             if ticks.is_multiple_of(25) {
                 if let Some(flag) = out_path("-flush").filter(|p| p.exists()) {
                     write_watch(&log, &locks);

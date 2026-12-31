@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ENGINE_CONFIG, FIRST_SEQ, analyze, conditionSpec, flatten, gapStats, parseArgs, quantile, renderMarkdown, tauriConfig, toCsv } from './app-level-gap.mjs'
+import { ENGINE_CONFIG, FIRST_SEQ, analyze, conditionSpec, flatten, freezeSpec, gapStats, parseArgs, quantile, renderMarkdown, tauriConfig, toCsv } from './app-level-gap.mjs'
 
 test('조건 이름: 엔진 수 · 창 상태 · 부하 · 팔(원격 디버깅 · 다시 그리기 · 구독)', () => {
   const base = { cdp: true, repaint: true, subscribe: true }
@@ -137,4 +137,10 @@ test('측정용 앱의 TAURI_CONFIG: 미리보기 화면 + connect-src에 127.0.
   const conf = JSON.parse(readFileSync(new URL('../client/src-tauri/tauri.conf.json', import.meta.url), 'utf8'))
   assert.equal(c.app.security.csp['connect-src'], `${conf.app.security.csp['connect-src']} http://127.0.0.1:*`)
   assert.deepEqual(Object.keys(c.app.security.csp), ['connect-src'])
+})
+
+test('멈춤 실험 인자', () => {
+  assert.deepEqual(freezeSpec('browser:1000'), { target: 'browser', ms: 1000 })
+  assert.deepEqual(parseArgs(['--freeze', 'gpu:300']).freeze, { target: 'gpu', ms: 300 })
+  for (const bad of ['tap:1000', 'browser', 'browser:10', 'renderer:99999']) assert.throws(() => freezeSpec(bad), /--freeze/)
 })

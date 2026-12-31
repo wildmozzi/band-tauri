@@ -60,8 +60,15 @@ export function conditionSpec(name) {
   return { name, engines: Number(m[1]), window: m[2], load: Boolean(m[3]), cdp: !flags.includes('nocdp'), repaint: !flags.includes('norepaint'), subscribe: !flags.includes('nosub') }
 }
 
+/** `browser:1000` → { target, ms } — 재는 구간 한가운데에서 앱의 WebView2 프로세스 하나를 그만큼 세운다(멈춤 실험) */
+export function freezeSpec(text) {
+  const m = /^(main|browser|gpu|renderer):(\d+)$/.exec(text)
+  if (!m || Number(m[2]) < 50 || Number(m[2]) > 10_000) throw new Error(`--freeze: <main|browser|gpu|renderer>:<50~10000 ms> (받은 값: ${text})`)
+  return { target: m[1], ms: Number(m[2]) }
+}
+
 export function parseArgs(argv) {
-  const o = { rounds: 5, seconds: 120, conditions: ['e2-vis', 'e2-vis+load', 'e2-min', 'e2-min+load'], appExe: null, peersExe: null, out: null, cooldownS: 5, dryRun: false, csv: null, csvDirs: [], tauriConfig: false, stuckMs: null }
+  const o = { rounds: 5, seconds: 120, conditions: ['e2-vis', 'e2-vis+load', 'e2-min', 'e2-min+load'], appExe: null, peersExe: null, out: null, cooldownS: 5, dryRun: false, csv: null, csvDirs: [], tauriConfig: false, stuckMs: null, freeze: null }
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]
     const val = () => {
@@ -83,6 +90,7 @@ export function parseArgs(argv) {
     else if (k === '--dry-run') o.dryRun = true
     else if (k === '--tauri-config') o.tauriConfig = true
     else if (k === '--stuck-ms') o.stuckMs = num(0)
+    else if (k === '--freeze') o.freeze = freezeSpec(val())
     else if (k === '--csv') o.csv = resolve(val())
     else if (o.csv && !k.startsWith('--')) o.csvDirs.push(resolve(k))
     else throw new Error(`모르는 인자: ${k}`)
@@ -380,7 +388,12 @@ export function renderMarkdown(runs, conditions) {
 // ── 실제 실행 ────────────────────────────────────────────────────────────────────────────────────────
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
-const within = (ms, what, promise) => Promise.race([promise, sleep(ms).then(() => Promise.reject(new Error(`${what}: ${ms / 1000}초 안에 끝나지 않았다`)))])
+const within = (ms, what, promise) => {
+  // 시한 타이머는 끝나면 지운다(안 지우면 다 끝난 뒤에도 node가 그만큼 살아 있다)
+  let timer
+  const limit = new Promise((_, fail) => (timer = setTimeout(() => fail(new Error(`${what}: ${ms / 1000}초 안에 끝나지 않았다`)), ms)))
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer))
+}
 
 /**
  * 페이지에서 도는 기록기(앱이 페이지 읽기가 끝날 때 실행한다 — `BAND_LEVEL_PROBE_PAGE`). 제품의 `engineSubscribeMix`(Channel 둘 + invoke)와
@@ -575,6 +588,26 @@ function coverWindow([l, t, r, b]) {
   return spawn('powershell', ['-NoProfile', '-Command', script], { stdio: 'ignore' })
 }
 
+/**
+ * 멈춤 실험: 이 스크립트가 띄운 앱(`appPid`)의 WebView2 프로세스 하나(브라우저 · GPU · 렌더러)를 `ms` 동안 세웠다가 푼다
+ * (NtSuspendProcess — 남의 프로세스는 건드리지 않는다: 앱의 자식인 브라우저 프로세스와 그 자식만 찾는다). 끝나면 `{ pids }`.
+ */
+function freezeWebview(appPid, { target, ms }) {
+  const pick = target === 'browser' ? '@($b)' : `@($all | Where-Object { $_.ParentProcessId -eq $b.ProcessId -and $_.CommandLine -match '--type=${target === 'gpu' ? 'gpu-process' : 'renderer'}' })`
+  const script = `Add-Type -Namespace W -Name N -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint a, bool i, int p); [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h); [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);'; $all = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'"; $b = $all | Where-Object { $_.ParentProcessId -eq ${appPid} } | Select-Object -First 1; if (-not $b) { throw 'no webview2 browser process' }; $t = ${pick}; if ($t.Count -eq 0) { throw 'no target process' }; $hs = $t | ForEach-Object { [W.N]::OpenProcess(0x0800, $false, $_.ProcessId) }; $sw = [Diagnostics.Stopwatch]::StartNew(); $hs | ForEach-Object { [void][W.N]::NtSuspendProcess($_) }; Start-Sleep -Milliseconds ${ms}; $hs | ForEach-Object { [void][W.N]::NtResumeProcess($_); [void][W.N]::CloseHandle($_) }; "$($sw.ElapsedMilliseconds)|$(($t | ForEach-Object { $_.ProcessId }) -join ',')"`
+  return new Promise((done) => {
+    const child = spawn('powershell', ['-NoProfile', '-Command', script], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    let out = ''
+    let err = ''
+    child.stdout.on('data', (d) => (out += d))
+    child.stderr.on('data', (d) => (err += d))
+    child.on('exit', (code) => {
+      const [heldMs, pids] = out.trim().split('|')
+      done(code === 0 ? { heldMs: Number(heldMs), pids: (pids ?? '').split(',').map(Number) } : { error: err.trim().split('\n')[0] })
+    })
+  })
+}
+
 function defaultTargetDir() {
   const r = spawnSync('cargo', ['metadata', '--format-version', '1', '--no-deps'], { cwd: join(ROOT, 'client/src-tauri'), encoding: 'utf8', maxBuffer: 64 << 20 })
   if (r.status !== 0) throw new Error(`cargo metadata 실패 — --app-exe·--peers-exe를 준다\n${r.stderr}`)
@@ -699,6 +732,18 @@ async function runOne(spec, o, out, tag, chromium) {
     await sleep(WARMUP_MS)
     peers.say('measure')
     await peers.next('재기 시작')
+    // 멈춤 실험: 재는 구간 한가운데에서 WebView2 프로세스 하나를 세운다
+    let freezing = null
+    if (o.freeze) {
+      const timer = setTimeout(() => {
+        // main: 측정용 앱이 제 메인 스레드를 재운다(파일로 알린다) — 그 밖: WebView2 프로세스를 세운다
+        if (o.freeze.target === 'main') {
+          writeFileSync(`${prefix}-block-main`, String(o.freeze.ms))
+          freezing = Promise.resolve({})
+        } else freezing = freezeWebview(app.pid, o.freeze)
+      }, o.seconds * 500)
+      cleanup.push(() => clearTimeout(timer))
+    }
     // 페이지가 스스로 seconds를 기다리고, 구독을 해제하고(안 돌아오면 60초 + engine_stats 10초), 기록을 보낸다
     let page
     try {
@@ -711,6 +756,7 @@ async function runOne(spec, o, out, tag, chromium) {
       const alive = pg ? await within(10_000, '페이지 응답', pg.evaluate(() => 1)).then(() => ' · 페이지는 CDP에 답한다', () => ' · 페이지는 CDP에도 답하지 않는다') : ''
       throw new Error(`${e.message} — ${wrote}${alive}`)
     }
+    if (o.freeze) run.freeze = { ...o.freeze, atS: o.seconds / 2, ...(freezing ? await freezing : { error: '세우기 전에 끝났다' }) }
     peers.say('finish')
     const peerResult = await peers.next('결과')
     const sys1 = cpuTimes()
