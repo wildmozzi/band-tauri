@@ -38,6 +38,44 @@ use band_engine::net::peer::LocalDescriptor;
 use band_engine::net::NetOptions;
 use band_engine::settings::{RecordDir, RECORD_DIR_FILE};
 
+/// 앱 경로 측정의 끼움 자리 — **시험 전용, `level-probe` 피처 뒤**(배포 빌드·기본 빌드에는 없다. MEASURE.md 11절).
+///
+/// 측정용 실행 파일(`examples/level_probe_app.rs`)이 앱을 띄우기 전에 `install`로 넣는다. 넣지 않으면(= 보통의 `band.exe`)
+/// 피처를 켠 빌드라도 아무것도 바뀌지 않는다. 어댑터는 엔진의 시험 표면(`testing`)을 모른다 — 가짜 장치를 만드는 것도, 시각을
+/// 적는 것도 그 실행 파일 쪽 일이고, 여기는 제어 평면 타입(`EngineManager`)과 클로저만 주고받는다.
+#[cfg(feature = "level-probe")]
+pub mod probe {
+    use std::sync::OnceLock;
+
+    use band_engine::engine::levels::MixLevels;
+    use band_engine::manager::EngineManager;
+
+    pub type Chunks = Box<dyn FnMut(Vec<u8>) + Send>;
+    pub type Levels = Box<dyn FnMut(MixLevels) + Send>;
+    /// 앱 메인 스레드(이벤트 루프)에 일을 부친다. 부쳤으면 true.
+    pub type RunOnMain = Box<dyn Fn(Box<dyn FnOnce() + Send>) -> bool + Send + Sync>;
+
+    pub type WrapMix = Box<dyn Fn(Chunks, Option<Levels>, RunOnMain) -> (Chunks, Option<Levels>) + Send + Sync>;
+
+    pub struct Hooks {
+        /// 기본 엔진(실제 장치) 대신 쓸 엔진. `None`이면 기본 그대로.
+        pub manager: Box<dyn Fn() -> Option<EngineManager> + Send + Sync>,
+        /// `engine_subscribe_mix`가 엔진에 넘기기 직전의 두 보내기(믹스 청크 · 레벨 묶음)를 감싼다.
+        pub wrap_mix: WrapMix,
+    }
+
+    static HOOKS: OnceLock<Hooks> = OnceLock::new();
+
+    /// 앱을 띄우기 전에 한 번. 두 번째부터는 버린다.
+    pub fn install(hooks: Hooks) {
+        let _ = HOOKS.set(hooks);
+    }
+
+    pub(super) fn hooks() -> Option<&'static Hooks> {
+        HOOKS.get()
+    }
+}
+
 #[derive(Clone)]
 pub struct EngineState(Arc<EngineManager>);
 
@@ -45,6 +83,9 @@ impl Default for EngineState {
     fn default() -> Self {
         // 자체 WASAPI(독점·저지연 공유) 우선, 실패 시 cpal(P1-0)
         let manager = EngineManager::new(Arc::new(SystemBackend::new()), NetOptions::default());
+        // 시험 전용 끼움 자리(`level-probe` 피처 — 배포 빌드에는 없다, 아래 `probe`): 측정용 실행 파일이 넣어 둔 엔진을 쓴다.
+        #[cfg(feature = "level-probe")]
+        let manager = probe::hooks().and_then(|h| (h.manager)()).unwrap_or(manager);
         // 올릴 파일 변환은 자식 프로세스(이 실행 파일 + 작업자 인자, `main.rs`)에서 — 해독기 panic이 합주 중인 앱을 끝내지 않게.
         // 실행 파일 경로를 모르면(드묾) 같은 프로세스 스레드로 남긴다.
         match ConvertWorker::current_exe() {
@@ -650,6 +691,12 @@ pub async fn engine_subscribe_mix<R: tauri::Runtime>(
     on_levels: Option<JavaScriptChannelId>,
 ) -> Ipc<()> {
     let m = state.0.clone();
+    // 시험 전용(`probe`): 측정 쪽이 앱 메인 스레드에 일을 부칠 수 있게 넘겨줄 손잡이
+    #[cfg(feature = "level-probe")]
+    let on_main: probe::RunOnMain = {
+        let app = tauri::Manager::app_handle(&webview).clone();
+        Box::new(move |f| app.run_on_main_thread(f).is_ok())
+    };
     let on_levels: Option<Channel<MixLevels>> = on_levels.map(|id| id.channel_on(webview));
     blocking(move || {
         m.with_engine(|e| {
@@ -665,6 +712,12 @@ pub async fn engine_subscribe_mix<R: tauri::Runtime>(
                     }
                 })
             });
+            // 시험 전용(`probe`): 측정 쪽이 두 보내기를 감싼다(보내는 내용·길은 그대로)
+            #[cfg(feature = "level-probe")]
+            let (chunks, levels) = match probe::hooks() {
+                Some(h) => (h.wrap_mix)(chunks, levels, on_main),
+                None => (chunks, levels),
+            };
             e.subscribe_mix_with_levels(chunks, levels)
         })
     })

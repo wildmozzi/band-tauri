@@ -387,7 +387,7 @@ const debug = (...a) => process.env.UI_AUDIO_DEBUG && console.error(new Date().t
 /** 답이 오지 않는 CDP 호출이 측정 전체를 세우지 않게 한다. */
 const within = (ms, what, promise) => Promise.race([promise, sleep(ms).then(() => Promise.reject(new Error(`${what}: ${ms / 1000}초 안에 끝나지 않았다`)))])
 
-function cpuTimes() {
+export function cpuTimes() {
   let idle = 0
   let total = 0
   for (const c of os.cpus()) {
@@ -596,7 +596,7 @@ for (;;) {
  * 헛도는 프로세스를 코어마다 하나씩 띄워 **그 코어에만** 묶는다.
  * low = true: 가장 낮은 우선순위(Idle) — 코어 깨워 두기(+awake). false: 보통 우선순위 — 다른 프로그램의 부하(+load).
  */
-function startSpinners(cpus, { low, seconds }) {
+export function startSpinners(cpus, { low, seconds }) {
   const kids = cpus.map(() => spawn(process.execPath, ['-e', SPINNER_CODE, String(seconds)], { stdio: 'ignore', windowsHide: true }))
   const fail = (why) => {
     kids.forEach((x) => x.kill())
