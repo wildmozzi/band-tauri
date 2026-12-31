@@ -231,18 +231,21 @@ node scripts/ui-audio-proof.mjs --conditions heavy+load,heavy+load+tapold --mesh
 레벨 묶음이 가는 길(코드): `engine::tap`(믹스 탭 스레드, 100 ms마다) → `commands.rs` `engine_subscribe_mix`의 `ch.send` → `engineApi.ts` `engineSubscribeMix`의 `levels.onmessage` → `mixSource.onLevels` → `levelFrameSender`(틀 만들기) → `MixBroadcaster.pushLevels`(관람자마다 WebRTC 데이터 채널) → **관람자 쪽** `viewerLevels`(늦춰 그리기, 500 ms 동안 틀이 없으면 막대를 뺀다) → 스토어 → 막대. **연주하는 사람 자신의 막대는 이 길이 아니다**(엔진 통계 500 ms 폴링). 이 도구가 재는 것은 JS 콜백에 닿는 데까지다 — 데이터 채널과 관람자 화면은 재지 않는다.
 
 ```
-cd client && npm run e2e:build                                   # 앱에 묻을 화면(합주실 미리보기 /dev/room이 들어 있는 빌드)
-cd client/src-tauri
-cargo build --release -p band-engine --example app_mesh_peers    # 상대 연주자 엔진들(가짜 장치)
-TAURI_CONFIG='{"build":{"frontendDist":"../e2e/.dist"}}' cargo build --release -p band --features level-probe --example level_probe_app   # 측정용 앱
+# 리포 루트에서(Git Bash). PowerShell이면 TAURI_CONFIG 줄만: $env:TAURI_CONFIG = node scripts/app-level-gap.mjs --tauri-config
+(cd client && npm run e2e:build)                                  # 앱에 묻을 화면(합주실 미리보기 /dev/room이 들어 있는 빌드)
+(cd client/src-tauri && cargo build --release -p band-engine --example app_mesh_peers)    # 상대 연주자 엔진들(가짜 장치)
+(cd client/src-tauri && TAURI_CONFIG="$(node ../../scripts/app-level-gap.mjs --tauri-config)" \
+   cargo build --release -p band --features level-probe --example level_probe_app)         # 측정용 앱
 node scripts/app-level-gap.mjs --rounds 5 --seconds 120 --conditions e2-vis,e2-vis+load,e2-min,e2-min+load --out <결과 폴더>
 node scripts/app-level-gap.mjs --dry-run                                           # 계획·예상 시간만
 node scripts/app-level-gap.mjs --csv <out.csv> <결과 폴더…>                         # 실행 한 줄짜리 CSV
 ```
 
+`--tauri-config`가 내는 `TAURI_CONFIG`는 둘을 바꾼다: 화면을 e2e 빌드로(`frontendDist`), 그리고 CSP `connect-src`에 `http://127.0.0.1:*`를 더한다(페이지의 기록기가 측정 스크립트에 말하는 길 — 제품 설정 파일은 바꾸지 않는다). 미니덤프의 스택에 함수 이름이 나오게 하려면 빌드할 때 `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=none`을 같이 준다(생성 코드는 같고 `.pdb`가 옆에 생긴다).
+
 **시험 전용 실행 파일**: 측정에 쓰는 것은 `band.exe`가 아니라 `level_probe_app.exe`(`client/src-tauri/examples/level_probe_app.rs`)다 — 제품과 같은 `band_lib::run()`(같은 창·커맨드·채널)을 띄우되 그 전에 어댑터의 끼움 자리(`commands::probe`)에 가짜 장치와 시각 기록을 넣는다. 끼움 자리와 이 실행 파일은 앱의 `level-probe` 피처(`client/src-tauri/Cargo.toml`, 기본 꺼짐 — 배포 빌드·`cargo build`·CI의 제품 구성에는 없다) 뒤에 있다. 앱 크레이트(`src`)는 엔진의 시험 표면(`testing`)을 쓰지 못하므로(아키텍처 테스트) 가짜 장치를 만드는 코드는 예제에 있다. 환경변수 `BAND_LEVEL_PROBE=1`이 없으면 이 실행 파일도 평소대로 뜬다. 있으면 장치가 가짜 장치(48 kHz 사인)로, 네트워크가 루프백으로 바뀌고(`BAND_LEVEL_PROBE_PORT` = UDP 포트), 구독을 해제할 때 엔진 쪽 기록을 `BAND_LEVEL_PROBE_OUT` 머리말의 파일로 쓴다. 묶음·청크의 내용과 보내는 길(계약)은 그대로다. **이 실행 파일을 배포하지 않는다**(화면도 e2e 빌드다).
 
-실행 하나: 앱을 띄우고 → 다른 프로세스의 상대 엔진 1~5개(`app_mesh_peers`)와 **실제 커맨드**(`engine_start` · `engine_add_peer`)로 풀메시를 이룬 뒤 → 페이지에서 `engine_subscribe_mix`를 제품과 같은 모양(믹스 청크 채널 + 레벨 채널)으로 구독한다. 커맨드는 WebView2 원격 디버깅 포트로 페이지의 `window.__TAURI__.core.invoke`를 불러 보낸다. 화면은 합주실 미리보기(`/dev/room?view=performer&levels=live` — 막대가 앱의 빠르기로 움직인다). 측정 구간은 레벨 묶음 seq 30(구독 뒤 약 3초)부터 구독 해제까지. 라운드마다 조건 순서를 한 칸씩 돌린다.
+실행 하나: 앱을 띄우면 → 앱이 페이지 읽기가 끝날 때 측정 스크립트가 써 둔 기록기(`BAND_LEVEL_PROBE_PAGE`)를 그 페이지에서 실행한다(**원격 디버깅 없이** — `eval`) → 기록기가 합주실 미리보기(`/dev/room?view=performer&levels=live` — 막대가 앱의 빠르기로 움직인다)로 가서, 다른 프로세스의 상대 엔진 1~5개(`app_mesh_peers`)와 **실제 커맨드**(`engine_start` · `engine_add_peer`)로 풀메시를 이루고 → `engine_subscribe_mix`를 제품과 같은 모양(믹스 청크 채널 + 레벨 채널)으로 구독하고 → 정해진 초를 스스로 기다린 뒤 구독을 해제하고 기록을 스크립트에 보낸다(`http://127.0.0.1:<포트>` — 시작 · 연결 · 구독 · 결과 네 번, **재는 동안에는 주고받지 않는다**). 측정 구간은 레벨 묶음 seq 30(구독 뒤 약 3초)부터 구독 해제까지. 라운드마다 조건 순서를 한 칸씩 돌린다. Ctrl+C로 끊으면 스크립트가 띄운 앱 · 상대 엔진 · 덮는 창 · 부하 프로세스를 끝내고 나간다.
 
 | 조건 | 뜻 |
 |---|---|
@@ -250,6 +253,9 @@ node scripts/app-level-gap.mjs --csv <out.csv> <결과 폴더…>               
 | `…-vis` | 앱 창을 맨 위(topmost)에 둔다 — 다른 창에 덮이지 않게 |
 | `…-min` | 앱 창 최소화 |
 | `…-occ` | 앱 창을 다 덮는 맨 위 검은 창을 띄운다(앱 창은 보통 창) |
+| `…~nocdp` | 원격 디버깅 포트를 열지 않는다. **없으면(기본) 포트를 열고 Playwright를 붙여 두기만 한다**(재는 동안 아무것도 보내지 않는다 — 12-31 첫 측정과 같은 조건) |
+| `…~norepaint` | 기록기가 프레임마다 다시 그리지 않는다(프레임 기록도 없다 — `raf`가 빈다). 제품 화면에 가장 가깝다 |
+| `…~nosub` | 믹스를 구독하지 않는다(대조): 엔진 · 화면 · 통계 폴링은 같고 채널 둘만 없다 |
 | `…+load` | **모든** 논리 프로세서에 보통 우선순위로 헛도는 프로세스 하나씩(10절 `+load`의 부하). 앱·상대 엔진은 코어에 묶지 않는다(`--affinity-mask` 없음 — 묶은 실행에서만 본 시스템 전체 멈춤을 피한다, [probe-stall-2026-12-30](overhaul/probe-stall-2026-12-30.md)) |
 
 | 값(runs.jsonl · CSV) | 뜻 |
@@ -260,7 +266,11 @@ node scripts/app-level-gap.mjs --csv <out.csv> <결과 폴더…>               
 | `chunks.js` · `chunks.engine` | 믹스 청크(20 ms마다, 7680바이트 — Tauri는 1024바이트를 넘는 raw를 `eval` + 페이지의 fetch로 보낸다)의 같은 값. 레벨 채널과 같은 IPC 줄을 쓴다 |
 | `raf` | 프레임 간격(`requestAnimationFrame`)·초당 프레임. **기록기가 프레임마다 2픽셀 점의 투명도를 바꾼다**: WebView2는 화면에 바뀐 것이 없으면 rAF를 수백 ms씩 부르지 않는다(막대가 쉬는 동안 — 멈춤이 아니다). 그래서 이 측정에서는 초당 약 60프레임이 늘 돈다(제품보다 화면 일이 조금 많다) |
 | `timer` | 페이지의 20 ms `setInterval` 간격 — 프레임과 따로 JS 메인 스레드가 도는지 |
-| `appMain` | 앱 메인 스레드(이벤트 루프)에 20 ms마다 부친 빈 일이 50 ms 넘게 밀린 횟수 · 가장 길게 밀린 시간(`<머리말>-main.json` — 구독하는 동안). 감시 스레드는 보통 우선순위라 `+load`에서는 덜 부친다(`posted`) |
+| `appMain` | 앱 메인 스레드(이벤트 루프)에 20 ms마다 부친 빈 일이 50 ms 넘게 밀린 횟수 · 가장 길게 밀린 시간(`<머리말>-main.json` — 앱이 떠 있는 동안). 감시 스레드는 보통 우선순위라 `+load`에서는 덜 부친다(`posted`) |
+| `appMain.listLock` | 감시 스레드가 20 ms마다 Tauri의 **웹뷰 목록 락**을 잡았다 놓는 데(`get_webview_window`) 걸린 시간의 최대 · 5 ms 넘은 횟수. 믹스 청크의 `Channel::send`가 지나는 두 락 중 하나다(다른 하나 `ChannelDataIpcQueue`는 밖에서 잡을 수 없어 재지 않는다) |
+| `appMain.stuck`, `<실행>-stuck-N.dmp` | 보내기(`chunk` · `level`)가 **300 ms**(`--stuck-ms`) 넘게 돌아오지 않은 것. 그 순간 락 감시가 웹뷰 목록 락을 기다리던 시간(`listLockWaitUs`, null = 그 락은 비어 있었다) · 메인 스레드가 마지막으로 돈 뒤 지난 시간(`mainLagUs`)과 함께, 프로세스 미니덤프(모든 스레드의 스택, 실행당 3개까지)를 쓴다. 읽기: `cdb -z <dmp> -y <level_probe_app.pdb가 있는 폴더> -c "~*kc 30; q"`(Windows SDK의 Debugging Tools) — `band-mix-tap` 스레드와 메인 스레드의 스택을 본다 |
+| `appMain.watchLate` | 감시 스레드 자신이 50 ms 넘게 늦게 깬 횟수(부하에 굶은 것 — 그동안은 못 본다) |
+| `unsubscribe` | `engine_unsubscribe_mix`가 돌아오기까지(ms). 60초 안에 안 돌아오면 `timedOut`, 그 뒤 같은 IPC로 `engine_stats`가 돌아왔는지(`statsAfterMs`, null = 10초 안에 안 옴) — 페이지는 살아 있는데 그 답만 안 온 것인지 가른다 |
 | `statsRttMs` | 500 ms마다(제품의 주기) 부른 `engine_stats` 왕복 시간 — IPC 왕복의 크기 참고 |
 | `app.*` | 앱 엔진의 소리 값: 은닉 프레임·은닉률(받은 쪽), 버퍼 지연, xrun, 가짜 장치 콜백 늦음(`callbackLateness` — 10절과 같은 정의, 측정 구간만) |
 | `peers.fromApp` | 상대 엔진들이 **앱에서 온 소리**를 은닉한 양(앱이 보내는 쪽으로서 밀렸는가) |
@@ -275,5 +285,6 @@ node scripts/app-level-gap.mjs --csv <out.csv> <결과 폴더…>               
 - **실제 합주실 화면**: 미리보기는 가짜 상태다(로그인·시그널링·React 쿼리의 실제 일은 없다). 엔진 통계 폴링은 기록기가 제품 주기로 따로 한다.
 - 화면이 잠겼는지·모니터가 꺼졌는지, 덮는 창이 실제로 다 덮었는지는 기록하지 않는다(창 좌표만 남는다).
 - 이 PC 한 대. 코어가 적은 실제 PC가 아니다.
-- 페이지에 원격 디버깅(CDP)이 붙은 채로 잰다(재는 동안은 아무것도 보내지 않는다).
-- 앱은 뜨면서 평소 하는 요청(업데이트 확인)을 한다. 프로필은 결과 폴더의 `webview2-profile`.
+- 기본 조건은 페이지에 원격 디버깅(CDP)이 붙은 채로 잰다(재는 동안은 아무것도 보내지 않는다) — `~nocdp`로 뺀다. 측정용 앱의 CSP는 `connect-src`에 `http://127.0.0.1:*`가 더 있다.
+- UDP 포트는 스크립트가 빈 포트를 찾아 닫은 뒤 앱이 다시 연다 — 그 사이 다른 프로그램이 가져가면 그 실행은 실패한다(재지 못한 실행으로 남는다).
+- 앱은 뜨면서 평소 하는 요청(업데이트 확인)을 한다. WebView2 프로필은 결과 폴더의 `webview2-profile`에 두었다가 끝나면 지운다.

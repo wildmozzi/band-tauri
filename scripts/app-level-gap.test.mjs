@@ -2,13 +2,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ENGINE_CONFIG, FIRST_SEQ, analyze, conditionSpec, flatten, gapStats, parseArgs, quantile, renderMarkdown, toCsv } from './app-level-gap.mjs'
+import { ENGINE_CONFIG, FIRST_SEQ, analyze, conditionSpec, flatten, gapStats, parseArgs, quantile, renderMarkdown, tauriConfig, toCsv } from './app-level-gap.mjs'
 
-test('조건 이름: 엔진 수 · 창 상태 · 부하', () => {
-  assert.deepEqual(conditionSpec('e2-vis'), { name: 'e2-vis', engines: 2, window: 'vis', load: false })
-  assert.deepEqual(conditionSpec('e6-min+load'), { name: 'e6-min+load', engines: 6, window: 'min', load: true })
+test('조건 이름: 엔진 수 · 창 상태 · 부하 · 팔(원격 디버깅 · 다시 그리기 · 구독)', () => {
+  const base = { cdp: true, repaint: true, subscribe: true }
+  assert.deepEqual(conditionSpec('e2-vis'), { name: 'e2-vis', engines: 2, window: 'vis', load: false, ...base })
+  assert.deepEqual(conditionSpec('e6-min+load'), { name: 'e6-min+load', engines: 6, window: 'min', load: true, ...base })
   assert.equal(conditionSpec('e3-occ').window, 'occ')
-  for (const bad of ['e1-vis', 'e7-vis', 'e2', 'e2-hidden', 'e2-vis+awake', 'room']) assert.throws(() => conditionSpec(bad), /모르는 조건/)
+  assert.deepEqual(conditionSpec('e6-vis~nocdp~norepaint'), { name: 'e6-vis~nocdp~norepaint', engines: 6, window: 'vis', load: false, cdp: false, repaint: false, subscribe: true })
+  assert.deepEqual(conditionSpec('e6-vis+load~nosub'), { name: 'e6-vis+load~nosub', engines: 6, window: 'vis', load: true, cdp: true, repaint: true, subscribe: false })
+  for (const bad of ['e1-vis', 'e7-vis', 'e2', 'e2-hidden', 'e2-vis+awake', 'room', 'e2-vis~cdp', 'e2-vis~nocdp~nocdp', 'e2-vis~']) assert.throws(() => conditionSpec(bad), /모르는 조건/)
 })
 
 test('인자', () => {
@@ -100,4 +103,38 @@ test('재는 구간의 첫 seq와 엔진 설정이 Rust 쪽과 같다', () => {
   const peers = readFileSync(new URL('../client/src-tauri/crates/band-engine/examples/app_mesh_peers.rs', import.meta.url), 'utf8')
   assert.match(peers, new RegExp(`buffer_size: ${ENGINE_CONFIG.bufferSize}, frame_ms: ${ENGINE_CONFIG.frameMs}\\.0, codec: CodecKind::Opus`))
   assert.match(peers, new RegExp(`jitter_max_ms: Some\\(${ENGINE_CONFIG.jitterMaxMs}\\.0\\), jitter_profile: Some\\(${ENGINE_CONFIG.jitterProfile}\\)`))
+})
+
+test('실행 요약: 구독하지 않은 대조 실행은 기록기의 구간으로 자르고, 감시 기록을 싣는다', () => {
+  const page = { levels: [], chunkAt: [], raf: [0, 990, 1010, 1500, 2600, 3100], tick: [1000, 1020, 1400, 2000, 2020], stats: [], rtt: [4, 6], measure0: 1000, measure1: 3000, visibility0: 'visible', visibility1: 'visible' }
+  const appMain = { posted: 100, ran: 100, slow: [[5, 60_000]], watchLate: [], listLock: { probes: 90, maxUs: 12_340, slow: [[7, 12_340]] }, stuck: [{ send: 'chunk', detectedAfterUs: 301_000, listLockWaitUs: null, mainLagUs: 320_000, dump: null }] }
+  const a = analyze({ page, appLevels: null, appChunks: null, appMain, peers: null })
+  assert.equal(a.measuredS, 2)
+  assert.deepEqual([a.js.bundles, a.engine, a.path, a.unsubscribe], [0, null, null, null])
+  // 구간 안의 프레임 1010 · 1500 · 2600, 타이머 간격 최대 600
+  assert.deepEqual([a.raf.frames, a.raf.gapMs.max, a.timer.gapMs.max, a.timer.gapMs.over500], [3, 1100, 600, 1])
+  assert.deepEqual(a.appMain.listLock, { probes: 90, maxMs: 12.34, slow: 1 })
+  assert.deepEqual([a.appMain.slow, a.appMain.slowMaxMs, a.appMain.stuck.length], [1, 60, 1])
+  const f = flatten({ round: 0, condition: 'e6-vis~nosub', cdp: true, repaint: true, subscribe: false, result: a })
+  assert.deepEqual([f.subscribe, f.listLockMaxMs, f.listLockSlow, f.stuckSends, f.unsubscribeTimedOut], [0, 12.34, 1, 1, undefined])
+})
+
+test('실행 요약: 구독 해제가 안 돌아온 실행, 청크 send는 측정 구간만', () => {
+  const levels = Array.from({ length: 5 }, (_, i) => [FIRST_SEQ + i, 1000 + i * 100, 2])
+  const page = { levels, chunkAt: [], raf: [], tick: [], stats: [], rtt: [], unsubscribeTimedOut: true, statsAfterUnsubscribeMs: 4.26 }
+  const appLevels = { rows: levels.map(([seq, at]) => [seq, at * 1000, 20]) }
+  // 구간(1000~1400 ms) 밖의 청크 send 900 ms는 세지 않는다
+  const appChunks = { rows: [[0, 500_000, 900_000], [1, 1_100_000, 300], [2, 1_200_000, 700]] }
+  const a = analyze({ page, appLevels, appChunks, peers: null })
+  assert.deepEqual(a.unsubscribe, { ms: null, timedOut: true, statsAfterMs: 4.3 })
+  assert.deepEqual([a.chunks.engine.count, a.chunks.engine.sendUs.max], [2, 700])
+  assert.equal(flatten({ round: 0, condition: 'e6-vis+load', result: a }).unsubscribeTimedOut, 1)
+})
+
+test('측정용 앱의 TAURI_CONFIG: 미리보기 화면 + connect-src에 127.0.0.1만 더한다', () => {
+  const c = JSON.parse(tauriConfig())
+  assert.equal(c.build.frontendDist, '../e2e/.dist')
+  const conf = JSON.parse(readFileSync(new URL('../client/src-tauri/tauri.conf.json', import.meta.url), 'utf8'))
+  assert.equal(c.app.security.csp['connect-src'], `${conf.app.security.csp['connect-src']} http://127.0.0.1:*`)
+  assert.deepEqual(Object.keys(c.app.security.csp), ['connect-src'])
 })

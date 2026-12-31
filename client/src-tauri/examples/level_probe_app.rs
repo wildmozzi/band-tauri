@@ -1,6 +1,6 @@
 //! 앱 경로 레벨 간격 측정(`scripts/app-level-gap.mjs`, MEASURE.md 11절)의 앱 — **시험 전용 실행 파일**(`level-probe` 피처가
 //! 있어야 빌드된다. 배포하지 않는다). 제품과 같은 `band_lib::run()`을 띄우되, 그 전에 어댑터의 끼움 자리(`commands::probe`)에
-//! 아래를 넣는다. 가짜 장치는 엔진의 시험 표면(`band_engine::testing`)에 있어 앱 크레이트(`src`)는 쓸 수 없다 — 그래서 예제다.
+//! 아래를 넣는다. 가짜 장치는 엔진의 시험 표면(`testing` 모듈)에 있어 앱 크레이트(`src`)는 쓸 수 없다 — 그래서 예제다.
 //!
 //! 환경변수 `BAND_LEVEL_PROBE=1`이 없으면 아무것도 넣지 않는다(실제 장치·기본 네트워크 설정 그대로). 있으면:
 //! - 장치를 가짜 장치(`FakeBackend`, 48 kHz 사인 입력)로 바꾸고, 네트워크는 루프백만 쓴다(STUN·LAN 수집 없음).
@@ -9,9 +9,13 @@
 //! - `engine_subscribe_mix`의 두 채널 보내기를 감싸 **엔진 쪽 시각**을 적는다: 레벨 묶음마다 (seq, 보내기 직전 시각 — 단조 시계, `Channel::send`가
 //!   걸린 시간), 믹스 청크마다 (보내기 직전 시각, 걸린 시간). 묶음·청크의 내용과 보내는 길은 건드리지 않는다(계약 그대로).
 //! - 가짜 장치 입력 콜백이 제 격자보다 얼마나 늦게 불렸는지 히스토그램으로 센다(`ui_load_probe`의 "콜백 늦음"과 같은 정의).
-//! - 구독하는 동안 앱 메인 스레드(이벤트 루프)가 밀리는지 본다(`watch_main_thread`).
+//! - 앱이 떠 있는 동안 감시 스레드 둘이 돈다(`start_watch`): ① 앱 메인 스레드(이벤트 루프)에 20 ms마다 빈 일을 부쳐 밀림을 재고,
+//!   **보내기가 300 ms 넘게 돌아오지 않으면 그 순간의 프로세스 미니덤프**(모든 스레드의 스택)를 쓴다. ② 20 ms마다 Tauri의 웹뷰
+//!   목록 락을 잡았다 놓는 데 걸린 시간을 잰다(큰 채널 메시지의 `send`가 지나는 락).
+//! - `BAND_LEVEL_PROBE_PAGE`가 가리키는 스크립트를 페이지 읽기가 끝날 때마다 그 페이지에서 실행한다(원격 디버깅 없이 기록기를 심는 길).
 //!
-//! 구독을 해제하면(클로저가 버려질 때) `BAND_LEVEL_PROBE_OUT`이 가리키는 머리말에 `-levels.json`·`-chunks.json`·`-main.json`을 쓴다.
+//! 구독을 해제하면(클로저가 버려질 때) `BAND_LEVEL_PROBE_OUT`이 가리키는 머리말에 `-levels.json`·`-chunks.json`을 쓴다. 감시 기록은
+//! `<머리말>-flush` 파일이 생기면 `-main.json`으로 쓴다(구독이 없는 실행에서도 쓰이게).
 //! 측정 구간은 레벨 묶음 seq 30(구독 뒤 약 3초)부터 구독 해제까지다 — 콜백 늦음도 그 구간만 센다.
 //!
 //! 적는 일은 믹스 탭 스레드(RT 아님 — 이미 채널 보내기에서 할당한다)에서 하고, 미리 잡아 둔 벡터에 넣기만 한다. 가짜 장치 콜백
@@ -24,9 +28,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use band_engine::manager::EngineManager;
-use band_lib::commands::probe::{Chunks, Hooks, Levels, RunOnMain};
-use band_engine::net::NetOptions;
+use band_engine::testing::manager::EngineManager;
+use band_engine::testing::net::NetOptions;
+use band_lib::commands::probe::{App, Chunks, Hooks, Levels};
 use band_engine::testing::engine::device::fake::FakeBackend;
 use band_engine::testing::engine::device::AudioBackend;
 use band_engine::testing::net::peer::{Candidate, CandidateKind};
@@ -34,6 +38,8 @@ use band_engine::testing::net::peer::{Candidate, CandidateKind};
 const ENV_ON: &str = "BAND_LEVEL_PROBE";
 const ENV_PORT: &str = "BAND_LEVEL_PROBE_PORT";
 const ENV_OUT: &str = "BAND_LEVEL_PROBE_OUT";
+const ENV_PAGE: &str = "BAND_LEVEL_PROBE_PAGE";
+const ENV_STUCK_MS: &str = "BAND_LEVEL_PROBE_STUCK_MS";
 const RATE: u32 = 48_000;
 /// 이 seq부터 잰다(구독 직후의 채우는 구간을 뺀다).
 const FIRST_MEASURED_SEQ: u32 = 30;
@@ -137,21 +143,28 @@ fn out_path(suffix: &str) -> Option<std::path::PathBuf> {
 }
 
 /// 보낸 기록. 버려질 때(구독 해제) 파일로 쓴다.
+/// 지금 돌고 있는 보내기가 시작한 시각(`mono_us`, 0 = 보내는 중 아님). 감시 스레드가 "안 돌아오는 보내기"를 본다.
+static CHUNK_SEND_AT: AtomicU64 = AtomicU64::new(0);
+static LEVEL_SEND_AT: AtomicU64 = AtomicU64::new(0);
+
 struct SendLog {
     suffix: &'static str,
+    in_flight: &'static AtomicU64,
     /// (seq 또는 순번, 보내기 직전 시각 — `mono_us` µs, 보내기에 걸린 µs)
     rows: Vec<(u32, u64, u32)>,
     with_lateness: bool,
 }
 
 impl SendLog {
-    fn new(suffix: &'static str, capacity: usize, with_lateness: bool) -> Self {
-        Self { suffix, rows: Vec::with_capacity(capacity), with_lateness }
+    fn new(suffix: &'static str, capacity: usize, with_lateness: bool, in_flight: &'static AtomicU64) -> Self {
+        Self { suffix, in_flight, rows: Vec::with_capacity(capacity), with_lateness }
     }
 
     fn timed(&mut self, id: u32, send: impl FnOnce()) {
         let at = mono_us();
+        self.in_flight.store(at.max(1), Ordering::Relaxed);
         send();
+        self.in_flight.store(0, Ordering::Relaxed);
         let took = mono_us().saturating_sub(at);
         // 미리 잡은 만큼만 적는다(120초 실행의 몇 배 — 넘으면 버린다: 탭 스레드에서 다시 할당하지 않는다)
         if self.rows.len() < self.rows.capacity() {
@@ -183,7 +196,7 @@ fn time_levels(mut send: Levels) -> Levels {
     if !enabled() {
         return send;
     }
-    let mut log = SendLog::new("-levels.json", 8192, true);
+    let mut log = SendLog::new("-levels.json", 8192, true, &LEVEL_SEND_AT);
     Box::new(move |l| {
         let seq = l.seq;
         if seq == FIRST_MEASURED_SEQ {
@@ -195,92 +208,196 @@ fn time_levels(mut send: Levels) -> Levels {
     })
 }
 
-/// 앱 메인 스레드(이벤트 루프)가 밀렸는지 보는 감시. 20 ms마다 메인 스레드에 빈 일을 부치고, 그 일이 실제로 돌 때까지 걸린 시간이
-/// 50 ms를 넘으면 `(부친 시각 µs, 걸린 µs)`를 적는다. 돌려준 것을 버리면(구독 해제) 멈추고 `<머리말>-main.json`으로 쓴다.
-/// 채널 보내기(`webview.eval`)는 메인 스레드가 실행하므로, 레벨이 늦게 닿았을 때 "메인 스레드가 막혀 있었나"를 가른다.
-struct MainWatch {
-    stop: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
-}
-
-const MAIN_TICK: Duration = Duration::from_millis(20);
-const MAIN_SLOW_US: u64 = 50_000;
-
-fn watch_main_thread(run_on_main: RunOnMain) -> Option<MainWatch> {
-    if !enabled() {
-        return None;
-    }
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_in = stop.clone();
-    let thread = std::thread::Builder::new().name("level-probe-main-watch".into()).spawn(move || {
-        let slow: Arc<Mutex<Vec<(u64, u64)>>> = Arc::new(Mutex::new(Vec::new()));
-        let ticks = Arc::new(AtomicU64::new(0));
-        let ran = Arc::new(AtomicU64::new(0));
-        while !stop_in.load(Ordering::SeqCst) {
-            let at = mono_us();
-            let (slow_in, ran_in) = (slow.clone(), ran.clone());
-            let posted = run_on_main(Box::new(move || {
-                let took = mono_us().saturating_sub(at);
-                ran_in.fetch_add(1, Ordering::Relaxed);
-                if took > MAIN_SLOW_US {
-                    if let Ok(mut v) = slow_in.lock() {
-                        v.push((at, took));
-                    }
-                }
-            }));
-            if posted {
-                ticks.fetch_add(1, Ordering::Relaxed);
-            }
-            std::thread::sleep(MAIN_TICK);
-        }
-        let Some(path) = out_path("-main.json") else { return };
-        let rows = slow.lock().map(|v| v.clone()).unwrap_or_default();
-        let body = serde_json::json!({
-            "tickMs": MAIN_TICK.as_millis() as u64,
-            "slowOverUs": MAIN_SLOW_US,
-            "posted": ticks.load(Ordering::Relaxed),
-            "ran": ran.load(Ordering::Relaxed),
-            "slow": rows.iter().map(|(at, took)| serde_json::json!([at, took])).collect::<Vec<_>>(),
-        });
-        if let Err(e) = std::fs::write(&path, body.to_string()) {
-            log::warn!("level-probe: 기록을 쓰지 못했습니다({}): {e}", path.display());
-        }
-    });
-    Some(MainWatch { stop, thread: thread.ok() })
-}
-
-impl Drop for MainWatch {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-    }
-}
-
-/// 믹스 청크 보내기를 감싼다(스위치가 꺼져 있으면 그대로 돌려준다). `watch`는 구독이 끝날 때 함께 버려진다.
-fn time_chunks(mut send: Chunks, watch: Option<MainWatch>) -> Chunks {
+/// 믹스 청크 보내기를 감싼다(스위치가 꺼져 있으면 그대로 돌려준다).
+fn time_chunks(mut send: Chunks) -> Chunks {
     if !enabled() {
         return send;
     }
-    let mut log = SendLog::new("-chunks.json", 32_768, false);
+    let mut log = SendLog::new("-chunks.json", 32_768, false, &CHUNK_SEND_AT);
     let mut n = 0u32;
     Box::new(move |bytes| {
-        let _keep = &watch;
         log.timed(n, || send(bytes));
         n = n.wrapping_add(1);
     })
 }
 
-fn main() {
-    // 올릴 파일 변환 작업자(`src/main.rs`와 같다 — 엔진이 이 실행 파일을 다시 띄운다)
-    if std::env::args_os().nth(1).is_some_and(|a| a == band_engine::manager::CONVERT_WORKER_ARG) {
-        std::process::exit(band_engine::manager::convert_worker_main());
+const TICK: Duration = Duration::from_millis(20);
+/// 메인 스레드에 부친 일이 이보다 늦게 돌면 적는다.
+const MAIN_SLOW_US: u64 = 50_000;
+/// 웹뷰 목록 락을 잡는 데 이보다 오래 걸리면 적는다.
+const LOCK_SLOW_US: u64 = 5_000;
+/// 감시 스레드 자신이 이보다 늦게 깨면 적는다(부하에 굶은 것 — 그동안은 아무것도 못 본다).
+const WATCH_LATE_US: u64 = 50_000;
+/// 실행 하나에 쓰는 미니덤프 수의 상한.
+const MAX_DUMPS: usize = 3;
+
+/// 락 감시가 지금 락을 기다리기 시작한 시각(0 = 기다리는 중 아님).
+static LOCK_PROBE_AT: AtomicU64 = AtomicU64::new(0);
+/// 메인 스레드에서 마지막으로 돈 빈 일이 부쳐진 시각.
+static MAIN_LAST_RAN: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Default)]
+struct WatchLog {
+    posted: u64,
+    ran: Arc<AtomicU64>,
+    /// (부친 시각, 돌 때까지 걸린 µs) — 메인 스레드
+    main_slow: Arc<Mutex<Vec<(u64, u64)>>>,
+    /// (깬 시각, 늦은 µs) — 감시 스레드 자신
+    watch_late: Vec<(u64, u64)>,
+    stuck: Vec<serde_json::Value>,
+}
+
+#[derive(Default)]
+struct LockLog {
+    probes: u64,
+    max_us: u64,
+    /// (잡기 시작한 시각, 걸린 µs)
+    slow: Vec<(u64, u64)>,
+}
+
+/// 감시 스레드 둘을 띄운다(앱이 끝날 때까지 돈다).
+fn start_watch(app: App) {
+    let App { run_on_main, touch_webview_list } = app;
+    let locks: Arc<Mutex<LockLog>> = Arc::default();
+    let locks_in = locks.clone();
+    // ② 락 감시: 락에 걸려 오래 설 수 있으므로 따로 돈다(①이 같이 서면 미니덤프를 못 쓴다)
+    let _ = std::thread::Builder::new().name("level-probe-lock-watch".into()).spawn(move || loop {
+        let at = mono_us();
+        LOCK_PROBE_AT.store(at.max(1), Ordering::Relaxed);
+        touch_webview_list();
+        LOCK_PROBE_AT.store(0, Ordering::Relaxed);
+        let took = mono_us().saturating_sub(at);
+        if let Ok(mut l) = locks_in.lock() {
+            l.probes += 1;
+            l.max_us = l.max_us.max(took);
+            if took > LOCK_SLOW_US && l.slow.len() < 10_000 {
+                l.slow.push((at, took));
+            }
+        }
+        std::thread::sleep(TICK);
+    });
+    let stuck_us = std::env::var(ENV_STUCK_MS).ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(300) * 1000;
+    // ① 메인 스레드 감시 + 안 돌아오는 보내기 감시
+    let _ = std::thread::Builder::new().name("level-probe-watch".into()).spawn(move || {
+        let mut log = WatchLog::default();
+        let mut last = mono_us();
+        let mut dumped_for = [0u64; 2];
+        let mut dumps = 0usize;
+        let mut ticks = 0u64;
+        loop {
+            let now = mono_us();
+            let late = now.saturating_sub(last).saturating_sub(TICK.as_micros() as u64);
+            if late > WATCH_LATE_US && log.watch_late.len() < 10_000 {
+                log.watch_late.push((now, late));
+            }
+            last = now;
+            let (slow, ran) = (log.main_slow.clone(), log.ran.clone());
+            let posted = run_on_main(Box::new(move || {
+                let took = mono_us().saturating_sub(now);
+                ran.fetch_add(1, Ordering::Relaxed);
+                MAIN_LAST_RAN.store(now, Ordering::Relaxed);
+                if took > MAIN_SLOW_US {
+                    if let Ok(mut v) = slow.lock() {
+                        v.push((now, took));
+                    }
+                }
+            }));
+            if posted {
+                log.posted += 1;
+            }
+            for (k, (name, mark)) in [("chunk", &CHUNK_SEND_AT), ("level", &LEVEL_SEND_AT)].into_iter().enumerate() {
+                let started = mark.load(Ordering::Relaxed);
+                if started == 0 || started == dumped_for[k] || now.saturating_sub(started) < stuck_us {
+                    continue;
+                }
+                dumped_for[k] = started;
+                let lock_wait = match LOCK_PROBE_AT.load(Ordering::Relaxed) {
+                    0 => None,
+                    at => Some(now.saturating_sub(at)),
+                };
+                let main_lag = now.saturating_sub(MAIN_LAST_RAN.load(Ordering::Relaxed));
+                let dump = (dumps < MAX_DUMPS).then(|| out_path(&format!("-stuck-{}.dmp", dumps + 1))).flatten();
+                let wrote = dump.as_deref().is_some_and(write_minidump);
+                if wrote {
+                    dumps += 1;
+                }
+                log.stuck.push(serde_json::json!({
+                    "send": name,
+                    "sendStartedUs": started,
+                    "detectedAfterUs": now.saturating_sub(started),
+                    // 그 순간 락 감시가 웹뷰 목록 락을 기다리던 시간(null = 기다리지 않았다 = 그 락은 비어 있었다)
+                    "listLockWaitUs": lock_wait,
+                    // 그 순간, 메인 스레드에서 마지막으로 돈 빈 일이 부쳐진 뒤로 지난 시간(크면 메인 스레드가 돌지 않고 있다)
+                    "mainLagUs": main_lag,
+                    "dump": dump.filter(|_| wrote).map(|p| p.display().to_string()),
+                    "dumpTookUs": mono_us().saturating_sub(now),
+                }));
+            }
+            ticks += 1;
+            if ticks.is_multiple_of(25) {
+                if let Some(flag) = out_path("-flush").filter(|p| p.exists()) {
+                    write_watch(&log, &locks);
+                    let _ = std::fs::remove_file(flag);
+                }
+            }
+            std::thread::sleep(TICK);
+        }
+    });
+}
+
+fn write_watch(log: &WatchLog, locks: &Mutex<LockLog>) {
+    let Some(path) = out_path("-main.json") else { return };
+    let pairs = |v: &[(u64, u64)]| v.iter().map(|(a, b)| serde_json::json!([a, b])).collect::<Vec<_>>();
+    let slow = log.main_slow.lock().map(|v| v.clone()).unwrap_or_default();
+    let (probes, lock_max, lock_slow) = locks.lock().map(|l| (l.probes, l.max_us, l.slow.clone())).unwrap_or_default();
+    let body = serde_json::json!({
+        "tickMs": TICK.as_millis() as u64,
+        "slowOverUs": MAIN_SLOW_US,
+        "posted": log.posted,
+        "ran": log.ran.load(Ordering::Relaxed),
+        "slow": pairs(&slow),
+        "watchLate": pairs(&log.watch_late),
+        "listLock": { "probes": probes, "maxUs": lock_max, "slowOverUs": LOCK_SLOW_US, "slow": pairs(&lock_slow) },
+        "stuck": log.stuck,
+    });
+    if let Err(e) = std::fs::write(&path, body.to_string()) {
+        log::warn!("level-probe: 기록을 쓰지 못했습니다({}): {e}", path.display());
     }
+}
+
+/// 이 프로세스의 미니덤프(모든 스레드의 스택)를 쓴다. `cdb -z <파일> -c "~*k;q"`로 읽는다(MEASURE.md 11절).
+#[cfg(windows)]
+fn write_minidump(path: &std::path::Path) -> bool {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "dbghelp")]
+    extern "system" {
+        fn MiniDumpWriteDump(process: *mut c_void, pid: u32, file: *mut c_void, kind: u32, exception: *const c_void, user: *const c_void, callback: *const c_void) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn GetCurrentProcessId() -> u32;
+    }
+    const WITH_THREAD_INFO: u32 = 0x1000;
+    let Ok(file) = std::fs::File::create(path) else { return false };
+    // SAFETY: 핸들은 `file`이 살아 있는 동안 유효하고, 나머지 인자는 문서가 허용하는 null이다(예외 정보·사용자 스트림·콜백 없음).
+    unsafe { MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file.as_raw_handle(), WITH_THREAD_INFO, std::ptr::null(), std::ptr::null(), std::ptr::null()) != 0 }
+}
+
+#[cfg(not(windows))]
+fn write_minidump(_path: &std::path::Path) -> bool {
+    false
+}
+
+fn main() {
+    band_lib::commands::probe::run_convert_worker_if_asked();
     if enabled() {
         band_lib::commands::probe::install(Hooks {
             manager: Box::new(|| engine_parts().map(|(backend, net)| EngineManager::new(backend, net))),
-            wrap_mix: Box::new(|chunks, levels, run_on_main| (time_chunks(chunks, watch_main_thread(run_on_main)), levels.map(time_levels))),
+            wrap_mix: Box::new(|chunks, levels| (time_chunks(chunks), levels.map(time_levels))),
+            on_setup: Box::new(start_watch),
+            page_script: Box::new(|_url| std::env::var_os(ENV_PAGE).and_then(|p| std::fs::read_to_string(p).ok())),
         });
     }
     band_lib::run();
@@ -310,7 +427,7 @@ mod tests {
         let send: Box<dyn FnMut(Vec<u8>) + Send> = Box::new(move |_| {
             h.fetch_add(1, Ordering::Relaxed);
         });
-        let mut f = time_chunks(send, None);
+        let mut f = time_chunks(send);
         f(vec![0; 4]);
         assert_eq!(hits.load(Ordering::Relaxed), 1);
     }
@@ -318,7 +435,7 @@ mod tests {
     /// 보낸 기록은 미리 잡은 만큼만 적는다.
     #[test]
     fn send_log_keeps_rows_within_capacity() {
-        let mut log = SendLog::new("-x.json", 2, false);
+        let mut log = SendLog::new("-x.json", 2, false, &CHUNK_SEND_AT);
         let cap = log.rows.capacity();
         for i in 0..(cap as u32 + 3) {
             log.timed(i, || {});

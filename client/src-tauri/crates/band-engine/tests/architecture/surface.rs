@@ -346,6 +346,8 @@ fn tests_use_only_testing_surface() {
     let mut files = Vec::new();
     rs_files(&root.join("tests"), &mut files);
     rs_files(&root.join("examples"), &mut files);
+    // 앱(`band`)의 예제도 같은 규칙이다(측정용 실행 파일 `level_probe_app` — 앱 `src`는 `testing`을 못 쓰지만 예제는 쓴다, #392 리뷰 L4)
+    rs_files(&ws_dir().join("examples"), &mut files);
     for d in diag_report_dirs() {
         rs_files(&d, &mut files);
     }

@@ -54,14 +54,27 @@ pub mod probe {
     pub type Levels = Box<dyn FnMut(MixLevels) + Send>;
     /// 앱 메인 스레드(이벤트 루프)에 일을 부친다. 부쳤으면 true.
     pub type RunOnMain = Box<dyn Fn(Box<dyn FnOnce() + Send>) -> bool + Send + Sync>;
+    pub type WrapMix = Box<dyn Fn(Chunks, Option<Levels>) -> (Chunks, Option<Levels>) + Send + Sync>;
 
-    pub type WrapMix = Box<dyn Fn(Chunks, Option<Levels>, RunOnMain) -> (Chunks, Option<Levels>) + Send + Sync>;
+    pub type PageScript = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+    /// 앱이 뜬 뒤(창을 만든 뒤) 측정 쪽에 넘기는 손잡이.
+    pub struct App {
+        pub run_on_main: RunOnMain,
+        /// Tauri의 웹뷰 목록 락을 한 번 잡았다 놓는다(`get_webview_window("main")`). 측정 쪽이 걸린 시간을 잰다 —
+        /// 큰 채널 메시지(믹스 청크)의 `Channel::send`가 지나는 두 락 가운데 하나다(tauri `ipc/channel.rs` `insert_if`).
+        pub touch_webview_list: Box<dyn Fn() + Send + Sync>,
+    }
 
     pub struct Hooks {
         /// 기본 엔진(실제 장치) 대신 쓸 엔진. `None`이면 기본 그대로.
         pub manager: Box<dyn Fn() -> Option<EngineManager> + Send + Sync>,
         /// `engine_subscribe_mix`가 엔진에 넘기기 직전의 두 보내기(믹스 청크 · 레벨 묶음)를 감싼다.
         pub wrap_mix: WrapMix,
+        /// 앱 `setup`에서 창을 만든 뒤 한 번.
+        pub on_setup: Box<dyn Fn(App) + Send + Sync>,
+        /// 페이지 읽기가 끝날 때마다(URL). 돌려준 스크립트를 그 페이지에서 실행한다 — 원격 디버깅 없이 기록기를 심는 길.
+        pub page_script: PageScript,
     }
 
     static HOOKS: OnceLock<Hooks> = OnceLock::new();
@@ -73,6 +86,33 @@ pub mod probe {
 
     pub(super) fn hooks() -> Option<&'static Hooks> {
         HOOKS.get()
+    }
+
+    /// `lib.rs`의 `setup`이 부른다.
+    pub(crate) fn setup<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+        let Some(h) = hooks() else { return };
+        let (a, b) = (app.clone(), app.clone());
+        (h.on_setup)(App {
+            run_on_main: Box::new(move |f| a.run_on_main_thread(f).is_ok()),
+            touch_webview_list: Box::new(move || {
+                let _ = tauri::Manager::get_webview_window(&b, "main");
+            }),
+        });
+    }
+
+    /// `lib.rs`의 `on_page_load`가 읽기가 끝났을 때 부른다(메인 스레드).
+    pub(crate) fn page_loaded<R: tauri::Runtime>(webview: &tauri::Webview<R>, url: &str) {
+        if let Some(js) = hooks().and_then(|h| (h.page_script)(url)) {
+            let _ = webview.eval(js);
+        }
+    }
+
+    /// `src/main.rs`의 첫 줄과 같은 일(올릴 파일 변환 작업자 — 엔진이 실행 파일을 그 인자로 다시 띄운다). 측정용 실행 파일도
+    /// 같은 엔진을 쓰므로 `main` 첫 줄에서 부른다.
+    pub fn run_convert_worker_if_asked() {
+        if std::env::args_os().nth(1).is_some_and(|a| a == band_engine::manager::CONVERT_WORKER_ARG) {
+            std::process::exit(band_engine::manager::convert_worker_main());
+        }
     }
 }
 
@@ -691,12 +731,6 @@ pub async fn engine_subscribe_mix<R: tauri::Runtime>(
     on_levels: Option<JavaScriptChannelId>,
 ) -> Ipc<()> {
     let m = state.0.clone();
-    // 시험 전용(`probe`): 측정 쪽이 앱 메인 스레드에 일을 부칠 수 있게 넘겨줄 손잡이
-    #[cfg(feature = "level-probe")]
-    let on_main: probe::RunOnMain = {
-        let app = tauri::Manager::app_handle(&webview).clone();
-        Box::new(move |f| app.run_on_main_thread(f).is_ok())
-    };
     let on_levels: Option<Channel<MixLevels>> = on_levels.map(|id| id.channel_on(webview));
     blocking(move || {
         m.with_engine(|e| {
@@ -715,7 +749,7 @@ pub async fn engine_subscribe_mix<R: tauri::Runtime>(
             // 시험 전용(`probe`): 측정 쪽이 두 보내기를 감싼다(보내는 내용·길은 그대로)
             #[cfg(feature = "level-probe")]
             let (chunks, levels) = match probe::hooks() {
-                Some(h) => (h.wrap_mix)(chunks, levels, on_main),
+                Some(h) => (h.wrap_mix)(chunks, levels),
                 None => (chunks, levels),
             };
             e.subscribe_mix_with_levels(chunks, levels)

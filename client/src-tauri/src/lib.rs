@@ -39,6 +39,11 @@ pub fn run() {
                 engine.reset_pa_on_reload();
                 std::thread::spawn(move || engine.stop_orphaned(gen));
             }
+            // 시험 전용 끼움 자리(`level-probe` 피처 — 배포 빌드에는 없다, `commands::probe`)
+            #[cfg(feature = "level-probe")]
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                commands::probe::page_loaded(webview, payload.url().as_str());
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::engine_list_devices,
@@ -97,6 +102,9 @@ pub fn run() {
         .setup(|_app| {
             // 창은 설정(`create: false`)이 아니라 여기서 만든다 — 첫 그리기 전 바탕색을 저장된 테마로(라이트 사용자가 검은 창을, 다크가 흰 창을 한 번 보지 않게)
             theme::create_main_window(_app)?;
+            // 시험 전용 끼움 자리(`level-probe` 피처 — 배포 빌드에는 없다, `commands::probe`)
+            #[cfg(feature = "level-probe")]
+            commands::probe::setup(_app.handle());
             // 녹음 폴더 설정(P2-4): 설정 파일 경로는 앱 설정 폴더 — AppHandle이 있어야 찾는다
             _app.manage(commands::RecordDirState::new(_app.handle()));
             // 엔진 통계 타임라인 기록(P2-5): 1초 간격, 최근 60분

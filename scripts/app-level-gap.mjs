@@ -3,28 +3,35 @@
 // (`band.exe`, Tauri + WebView2)에서 잰다. `ui_load_probe`(10절)는 엔진이 묶음을 넘겨주는 시각까지만 본다 — 여기는 그 뒤다.
 //
 // 실행 하나:
-//   1. `level-probe` 피처로 빌드한 앱을 `BAND_LEVEL_PROBE=1`로 띄운다(가짜 장치 + 루프백 UDP — `client/src-tauri/examples/level_probe_app.rs`).
+//   1. `level-probe` 피처로 빌드한 측정용 앱을 `BAND_LEVEL_PROBE=1`로 띄운다(가짜 장치 + 루프백 UDP — `client/src-tauri/examples/level_probe_app.rs`).
 //      화면은 e2e 빌드를 묻은 앱의 합주실 미리보기(`/dev/room?view=performer&levels=live` — 막대가 앱의 빠르기로 움직인다).
-//   2. 상대 연주자 엔진들(`app_mesh_peers` 예제, 가짜 장치)을 다른 프로세스로 띄우고, 앱 쪽은 **실제 커맨드**(`engine_start` ·
-//      `engine_add_peer`)로 풀메시에 붙는다(CDP로 페이지에서 `window.__TAURI__.core.invoke`를 부른다).
-//   3. 페이지에서 `engine_subscribe_mix`를 제품과 같은 모양(믹스 청크 채널 + 레벨 채널)으로 구독하고, 묶음·청크가 JS 콜백에 닿은
-//      시각(`performance.now()`), 프레임 시각(`requestAnimationFrame`), 500 ms마다의 `engine_stats`(제품의 주기)와 그 왕복 시간을 적는다.
-//   4. 앱은 같은 묶음을 보낸 시각(단조 시계)과 `Channel::send`가 걸린 시간, 가짜 장치 콜백 늦음을 파일로 남긴다.
+//   2. 앱이 페이지 읽기가 끝날 때 이 스크립트가 써 둔 기록기(`<실행>-page.js`)를 그 페이지에서 실행한다(원격 디버깅 없이). 기록기는
+//      **실제 커맨드**(`engine_start` · `engine_add_peer`)로 다른 프로세스의 상대 엔진들(`app_mesh_peers` 예제, 가짜 장치)과 풀메시를
+//      이루고, `engine_subscribe_mix`를 제품과 같은 모양(믹스 청크 채널 + 레벨 채널)으로 구독한 뒤, 묶음·청크가 JS 콜백에 닿은 시각
+//      (`performance.now()`), 프레임 시각(`requestAnimationFrame`), 20 ms 타이머, 500 ms마다의 `engine_stats`(제품의 주기)와 그 왕복
+//      시간을 적는다. 이 스크립트와는 `http://127.0.0.1:<포트>`로 말한다(시작·연결·결과 — 재는 동안에는 주고받지 않는다).
+//   3. 앱은 같은 묶음을 보낸 시각(단조 시계)과 `Channel::send`가 걸린 시간, 가짜 장치 콜백 늦음, 메인 스레드·웹뷰 목록 락 감시를 파일로 남긴다.
+//      보내기가 300 ms 넘게 돌아오지 않으면 그 순간의 미니덤프(`<실행>-stuck-N.dmp`)를 쓴다.
 //   측정 구간 = 레벨 묶음 seq 30(구독 뒤 약 3초)부터 구독 해제까지.
 //
-// 조건 이름: `e<엔진 수>-<창>[+load]` — 엔진 수 2(나 + 상대 1명)~6, 창 `vis`(맨 위에 보임) · `min`(최소화) · `occ`(다른 창이 다 덮음),
+// 조건 이름: `e<엔진 수>-<창>[+load][~nocdp][~norepaint][~nosub]`
+//   엔진 수 2(나 + 상대 1명)~6, 창 `vis`(맨 위에 보임) · `min`(최소화) · `occ`(다른 창이 다 덮음),
 //   `+load` = 모든 논리 프로세서에 보통 우선순위로 헛도는 프로세스 하나씩(10절의 `+load`와 같은 부하 — 다만 앱을 코어에 묶지 않는다).
+//   기본은 원격 디버깅(CDP)을 붙여 두고(재는 동안 아무것도 보내지 않는다) 기록기가 프레임마다 2픽셀 점을 다시 그린다.
+//   `~nocdp` = 원격 디버깅 포트를 열지 않는다 · `~norepaint` = 다시 그리기도 프레임 기록도 없다 · `~nosub` = 믹스를 구독하지 않는다(대조).
 //
-// 사용(먼저 `cd client && npm run e2e:build`, 그리고 `cd client/src-tauri`에서
-//   `cargo build --release -p band-engine --example app_mesh_peers`,
-//   `TAURI_CONFIG='{"build":{"frontendDist":"../e2e/.dist"}}' cargo build --release -p band --features level-probe --example level_probe_app`):
+// 사용(먼저 `cd client && npm run e2e:build`, 그리고 `cd client/src-tauri`에서 아래 둘 — TAURI_CONFIG는 미리보기 화면을 묻고,
+// 페이지가 이 스크립트에 말할 수 있게 CSP의 connect-src에 `http://127.0.0.1:*`를 더한다. MEASURE.md 11절에 PowerShell 꼴도 있다):
+//   cargo build --release -p band-engine --example app_mesh_peers
+//   TAURI_CONFIG="$(node ../../scripts/app-level-gap.mjs --tauri-config)" cargo build --release -p band --features level-probe --example level_probe_app
 //   node scripts/app-level-gap.mjs --rounds 5 --seconds 120 --conditions e2-vis,e2-vis+load,e2-min,e2-min+load,e6-vis,e6-vis+load
 //   옵션: --app-exe <level_probe_app.exe> --peers-exe <app_mesh_peers.exe>(기본: cargo target의 release) --out <폴더> --cooldown-s 5 --dry-run
 //
 // 결과: <out>/runs.jsonl(실행마다 한 줄 요약) · <out>/raw/<실행>.json(묶음마다의 시각) · results.md. CSV는 `--csv <파일> <결과 폴더…>`.
 // 한계는 MEASURE.md 11절: 관람자 쪽(데이터 채널 → 관람자 화면)은 재지 않는다. 가짜 장치다.
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer as createHttpServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import os from 'node:os'
@@ -39,18 +46,22 @@ export const FIRST_SEQ = 30
 /** 균형 프리셋 — `app_mesh_peers`의 `config()`와 같은 값 */
 export const ENGINE_CONFIG = { inputDriver: 'wasapiShared', outputDriver: 'wasapiShared', inputDevice: null, outputDevice: null, bufferSize: 128, frameMs: 5, codec: 'opus', channels: 1, inputChannels: [0], jitterMinMs: 0, jitterMaxMs: 80, jitterProfile: 0.5 }
 const PAGE_QUERY = 'view=performer&theme=dark&levels=live'
+/** 구독 뒤 재기 시작까지(레벨 묶음 `FIRST_SEQ`개 = 3초) */
+const WARMUP_MS = (FIRST_SEQ / 10) * 1000
+const FLAGS = ['nocdp', 'norepaint', 'nosub']
 
 // ── 순수 함수(시험: app-level-gap.test.mjs) ──────────────────────────────────────────────────────────────
 
-/** `e2-vis+load` → { name, engines, window, load } */
+/** `e2-vis+load~nocdp` → { name, engines, window, load, cdp, repaint, subscribe } */
 export function conditionSpec(name) {
-  const m = /^e([2-6])-(vis|min|occ)(\+load)?$/.exec(name)
-  if (!m) throw new Error(`모르는 조건: ${name} (꼴: e<2~6>-<vis|min|occ>[+load] — 예: e2-vis, e6-min+load)`)
-  return { name, engines: Number(m[1]), window: m[2], load: Boolean(m[3]) }
+  const m = /^e([2-6])-(vis|min|occ)(\+load)?((?:~[a-z]+)*)$/.exec(name)
+  const flags = m ? m[4].split('~').filter(Boolean) : []
+  if (!m || flags.some((f) => !FLAGS.includes(f)) || new Set(flags).size !== flags.length) throw new Error(`모르는 조건: ${name} (꼴: e<2~6>-<vis|min|occ>[+load][~nocdp][~norepaint][~nosub] — 예: e2-vis, e6-min+load, e6-vis~nocdp)`)
+  return { name, engines: Number(m[1]), window: m[2], load: Boolean(m[3]), cdp: !flags.includes('nocdp'), repaint: !flags.includes('norepaint'), subscribe: !flags.includes('nosub') }
 }
 
 export function parseArgs(argv) {
-  const o = { rounds: 5, seconds: 120, conditions: ['e2-vis', 'e2-vis+load', 'e2-min', 'e2-min+load'], appExe: null, peersExe: null, out: null, cooldownS: 5, dryRun: false, csv: null, csvDirs: [] }
+  const o = { rounds: 5, seconds: 120, conditions: ['e2-vis', 'e2-vis+load', 'e2-min', 'e2-min+load'], appExe: null, peersExe: null, out: null, cooldownS: 5, dryRun: false, csv: null, csvDirs: [], tauriConfig: false, stuckMs: null }
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]
     const val = () => {
@@ -70,6 +81,8 @@ export function parseArgs(argv) {
     else if (k === '--peers-exe') o.peersExe = resolve(val())
     else if (k === '--out') o.out = resolve(val())
     else if (k === '--dry-run') o.dryRun = true
+    else if (k === '--tauri-config') o.tauriConfig = true
+    else if (k === '--stuck-ms') o.stuckMs = num(0)
     else if (k === '--csv') o.csv = resolve(val())
     else if (o.csv && !k.startsWith('--')) o.csvDirs.push(resolve(k))
     else throw new Error(`모르는 인자: ${k}`)
@@ -117,13 +130,15 @@ function valueStats(values, digits = 2) {
  * 실행 하나의 요약.
  * - `page`: 페이지가 적은 것 `{ levels: [[seq, ms, 연주자 수]], chunkAt: [ms], raf: [ms], stats: [[ms, 통계 발췌]], rtt: [ms], … }`
  * - `appLevels` · `appChunks`: 앱이 적은 것 `{ rows: [[seq 또는 순번, 보낸 시각 µs, 보내기 µs]], callbackLateness }` (없으면 null)
+ * - `appMain`: 앱의 감시 기록 `{ posted, ran, slow, watchLate, listLock: { probes, maxUs, slow }, stuck }` (없으면 null)
  * - `peers`: `app_mesh_peers`의 결과(없으면 null)
  */
 export function analyze({ page, appLevels, appChunks, appMain = null, peers, frameMs = ENGINE_CONFIG.frameMs }) {
   const js = page.levels.filter(([seq]) => seq >= FIRST_SEQ)
   const jsBySeq = new Map(js.map(([seq, at]) => [seq, at]))
-  const t0 = js[0]?.[1] ?? null
-  const t1 = js.at(-1)?.[1] ?? null
+  // 측정 구간: 레벨 묶음이 있으면 그 첫·끝 시각, 없으면(구독하지 않은 대조 실행) 기록기가 적은 구간
+  const t0 = js[0]?.[1] ?? page.measure0 ?? null
+  const t1 = js.at(-1)?.[1] ?? page.measure1 ?? null
   const within = (at) => t0 !== null && at >= t0 && at <= t1
   let seqBreaks = 0
   for (let i = 1; i < js.length; i++) if (js[i][0] !== js[i - 1][0] + 1) seqBreaks++
@@ -139,11 +154,11 @@ export function analyze({ page, appLevels, appChunks, appMain = null, peers, fra
   const lost = sent.filter(([seq]) => seq <= lastSeq && !jsBySeq.has(seq)).length
 
   const chunkJs = page.chunkAt.filter(within)
-  const sentChunkAt = (appChunks?.rows ?? []).map(([, at]) => at / 1000)
   // 앱 쪽 청크는 seq가 없다 — 앱이 적은 레벨 묶음의 측정 구간(같은 시계)으로 자른다
   const s0 = sent[0]?.[1] ?? null
   const s1 = sent.at(-1)?.[1] ?? null
-  const chunkSent = s0 === null ? [] : sentChunkAt.filter((at) => at >= s0 / 1000 && at <= s1 / 1000)
+  const chunkRows = s0 === null ? [] : (appChunks?.rows ?? []).filter(([, at]) => at >= s0 && at <= s1)
+  const chunkSent = chunkRows.map(([, at]) => at / 1000)
 
   const raf = page.raf.filter(within)
   const stats = page.stats.filter(([at]) => within(at))
@@ -162,12 +177,24 @@ export function analyze({ page, appLevels, appChunks, appMain = null, peers, fra
     path: appLevels ? { matched: raw.length, lost, extraMs: valueStats(extra), over50: extra.filter((d) => d > 50).length, over100: extra.filter((d) => d > 100).length } : null,
     chunks: {
       js: { count: chunkJs.length, gapMs: gapStats(chunkJs, [100, 200]) },
-      engine: appChunks ? { count: chunkSent.length, gapMs: gapStats(chunkSent, [100, 200]), sendUs: valueStats((appChunks.rows ?? []).map(([, , us]) => us), 0) } : null,
+      engine: appChunks ? { count: chunkSent.length, gapMs: gapStats(chunkSent, [100, 200]), sendUs: valueStats(chunkRows.map(([, , us]) => us), 0) } : null,
     },
     raf: { frames: raf.length, fps: t0 === null || t1 === t0 ? null : round(raf.length / ((t1 - t0) / 1000), 1), gapMs: gapStats(raf, [100, 200, 500]) },
     timer: page.tick ? { gapMs: gapStats(page.tick.filter(within), [100, 200, 500]) } : null,
-    // 앱 메인 스레드에 부친 빈 일이 50 ms 넘게 밀린 횟수와 가장 길게 밀린 시간(측정 구간 밖의 것도 든다 — 구독하는 동안 전부)
-    appMain: appMain ? { posted: appMain.posted, ran: appMain.ran, slow: appMain.slow.length, slowMaxMs: round(Math.max(0, ...appMain.slow.map(([, us]) => us / 1000)), 1) } : null,
+    // 앱 메인 스레드에 부친 빈 일이 50 ms 넘게 밀린 횟수와 가장 길게 밀린 시간, 웹뷰 목록 락을 잡는 데 걸린 시간, 300 ms 넘게 안 돌아온 보내기
+    // (측정 구간 밖의 것도 든다 — 앱이 떠 있는 동안 전부)
+    appMain: appMain
+      ? {
+          posted: appMain.posted,
+          ran: appMain.ran,
+          slow: appMain.slow.length,
+          slowMaxMs: round(Math.max(0, ...appMain.slow.map(([, us]) => us / 1000)), 1),
+          watchLate: appMain.watchLate?.length ?? null,
+          listLock: appMain.listLock ? { probes: appMain.listLock.probes, maxMs: round(appMain.listLock.maxUs / 1000, 2), slow: appMain.listLock.slow.length } : null,
+          stuck: appMain.stuck ?? null,
+        }
+      : null,
+    unsubscribe: page.unsubscribeMs === undefined && !page.unsubscribeTimedOut ? null : { ms: round(page.unsubscribeMs ?? null, 1), timedOut: Boolean(page.unsubscribeTimedOut), statsAfterMs: round(page.statsAfterUnsubscribeMs ?? null, 1) },
     statsRttMs: valueStats(page.rtt),
     visibility: [page.visibility0, page.visibility1],
     audioContext: page.audioContext ?? null,
@@ -201,6 +228,9 @@ export function flatten(run) {
     measuredS: a.measuredS,
     cpuBeforePct: round(run.cpuBeforePct, 1),
     systemCpuPct: round(run.systemCpuPct, 1),
+    cdp: run.cdp === undefined ? '' : run.cdp ? 1 : 0,
+    repaint: run.repaint === undefined ? '' : run.repaint ? 1 : 0,
+    subscribe: run.subscribe === undefined ? '' : run.subscribe ? 1 : 0,
     visibility: a.visibility?.join('>'),
     rafFps: a.raf?.fps,
     rafGapP99Ms: a.raf?.gapMs.p99,
@@ -211,6 +241,14 @@ export function flatten(run) {
     timerOver200: a.timer?.gapMs.over200,
     appMainSlow: a.appMain?.slow,
     appMainSlowMaxMs: a.appMain?.slowMaxMs,
+    watchLate: a.appMain?.watchLate,
+    listLockProbes: a.appMain?.listLock?.probes,
+    listLockMaxMs: a.appMain?.listLock?.maxMs,
+    listLockSlow: a.appMain?.listLock?.slow,
+    stuckSends: a.appMain?.stuck?.length,
+    unsubscribeMs: a.unsubscribe?.ms,
+    unsubscribeTimedOut: a.unsubscribe ? (a.unsubscribe.timedOut ? 1 : 0) : undefined,
+    statsAfterUnsubscribeMs: a.unsubscribe?.statsAfterMs,
     jsBundles: a.js?.bundles,
     jsSeqBreaks: a.js?.seqBreaks,
     jsGapP50Ms: a.js?.gapMs.p50,
@@ -238,6 +276,7 @@ export function flatten(run) {
     chunkEngCount: a.chunks?.engine?.count,
     chunkEngGapMaxMs: a.chunks?.engine?.gapMs.max,
     chunkSendMaxUs: a.chunks?.engine?.sendUs.max,
+    chunkSendMaxMs: a.chunks?.engine ? round(a.chunks.engine.sendUs.max / 1000, 2) : undefined,
     statsRttP50Ms: a.statsRttMs?.p50,
     statsRttP99Ms: a.statsRttMs?.p99,
     statsRttMaxMs: a.statsRttMs?.max,
@@ -308,7 +347,15 @@ export function renderMarkdown(runs, conditions) {
       ['페이지 타이머(20 ms) 간격 최대 ms', 'timerGapMaxMs', cell],
       ['앱 메인 스레드가 50 ms 넘게 밀린 횟수', 'appMainSlow', total],
       ['앱 메인 스레드가 가장 길게 밀린 ms', 'appMainSlowMaxMs', cell],
+      ['웹뷰 목록 락 잡기 최대 ms', 'listLockMaxMs', (r, k) => cell(r, k, 2)],
+      ['웹뷰 목록 락 5 ms 넘게 걸린 횟수', 'listLockSlow', total],
+      ['300 ms 넘게 안 돌아온 보내기', 'stuckSends', total],
+      ['청크 send 최대 ms', 'chunkSendMaxMs', (r, k) => cell(r, k, 2)],
+      ['JS 청크 간격 최대 ms', 'chunkJsGapMaxMs', cell],
       ['통계 왕복 p99 ms', 'statsRttP99Ms', cell],
+      ['통계 왕복 최대 ms', 'statsRttMaxMs', cell],
+      ['구독 해제 ms', 'unsubscribeMs', cell],
+      ['구독 해제가 60초 안에 안 돌아옴', 'unsubscribeTimedOut', total],
       ['앱 은닉 프레임', 'appConcealedFrames', total],
       ['앱 버퍼 지연 p99 ms', 'appBufferP99Ms', (r, k) => cell(r, k, 2)],
       ['앱 콜백 늦음 p99 µs', 'appCallbackLateP99Us', (r, k) => cell(r, k, 0)],
@@ -335,13 +382,21 @@ export function renderMarkdown(runs, conditions) {
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 const within = (ms, what, promise) => Promise.race([promise, sleep(ms).then(() => Promise.reject(new Error(`${what}: ${ms / 1000}초 안에 끝나지 않았다`)))])
 
-/** 페이지에 심는 기록기. 제품의 `engineSubscribeMix`(Channel 둘 + invoke)와 같은 호출을 한다 */
+/**
+ * 페이지에서 도는 기록기(앱이 페이지 읽기가 끝날 때 실행한다 — `BAND_LEVEL_PROBE_PAGE`). 제품의 `engineSubscribeMix`(Channel 둘 + invoke)와
+ * 같은 호출을 한다. `__CFG__`는 `{ base, query, config, seconds, warmupMs, repaint, subscribe }`.
+ */
 const PAGE_PROBE = `(() => {
+  if (window.__levelProbe) return
+  const CFG = __CFG__
+  if (!location.pathname.startsWith('/dev/room')) { location.replace('/dev/room?' + CFG.query); return }
+  window.__levelProbe = true
   const { invoke, Channel } = window.__TAURI__.core
+  const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
+  const post = (path, body) => fetch(CFG.base + path, { method: 'POST', body: JSON.stringify(body ?? null) }).then((r) => r.json())
+  const race = (ms, p) => Promise.race([p.then((v) => ({ ok: true, v }), (e) => ({ ok: true, error: String(e) })), sleep(ms).then(() => ({ ok: false }))])
   const S = { levels: [], chunkAt: [], chunkBytes: 0, raf: [], tick: [], stats: [], rtt: [], visibilityChanges: [] }
   let running = false
-  let timer = null
-  let ticker = null
   // 프레임마다 2픽셀 점의 투명도를 바꾼다: WebView2는 화면에 바뀐 것이 없으면 rAF를 수백 ms씩 부르지 않는다(막대가 쉬는 동안 —
   // 멈춤이 아니다). 바뀐 것이 늘 있게 해야 프레임 간격이 "그리기가 밀렸다"를 뜻한다. 그만큼 화면 일이 조금 는다(초당 60프레임이 늘 돈다)
   const dot = document.createElement('div')
@@ -355,47 +410,128 @@ const PAGE_PROBE = `(() => {
   }
   const pick = (s) => ({ xruns: s.xruns, cpu: s.cpu && { callbackP99Us: s.cpu.callbackP99Us, callbackMaxUs: s.cpu.callbackMaxUs, workerWakeP99Us: s.cpu.workerWakeP99Us, workerWakeMaxUs: s.cpu.workerWakeMaxUs }, peers: s.peers.map((p) => ({ peerId: p.peerId, state: p.state, concealed: p.concealed, late: p.late, bufferMs: p.bufferMs, concealPct: p.concealPct })) })
   document.addEventListener('visibilitychange', () => S.visibilityChanges.push([performance.now(), document.visibilityState]))
-  window.__levelProbe = {
-    start: (config) => invoke('engine_start', { config, peerId: 'app' }),
-    addPeer: (peerId, descriptor) => invoke('engine_add_peer', { peerId, descriptor, entryLeadMs: null, pa: null }),
-    connected: async (n) => { const s = await invoke('engine_stats'); return s.peers.length === n && s.peers.every((p) => p.state === 'connected') },
-    async subscribe() {
+  ;(async () => {
+    let started = false
+    try {
+      for (let i = 0; i < 150 && !document.querySelector('[data-testid="room-preview"]'); i++) await sleep(100)
+      if (!document.querySelector('[data-testid="room-preview"]')) throw new Error('미리보기 화면이 뜨지 않았다(' + location.href + ') — 앱을 e2e 빌드(frontendDist)로 빌드했는가')
+      const descriptor = await invoke('engine_start', { config: CFG.config, peerId: 'app' })
+      started = true
+      const { peers } = await post('/started', { descriptor })
+      for (const p of peers) await invoke('engine_add_peer', { peerId: p.peerId, descriptor: p.descriptor, entryLeadMs: null, pa: null })
+      for (let i = 0; ; i++) {
+        const s = await invoke('engine_stats')
+        if (s.peers.length === peers.length && s.peers.every((p) => p.state === 'connected')) break
+        if (i > 100) throw new Error('앱 엔진이 상대와 이어지지 않았다(20초)')
+        await sleep(200)
+      }
+      // 스크립트가 창 상태·부하를 차린 뒤에 답한다
+      await post('/connected')
       running = true
       S.visibility0 = document.visibilityState
       // 같은 정책이 걸리는 AudioContext가 도는가(제품의 믹스 그래프는 여기서 만들지 않는다 — 참고 값)
       try { const ctx = new AudioContext(); S.audioContext = ctx.state; ctx.close() } catch (e) { S.audioContext = String(e) }
-      document.body.appendChild(dot)
-      requestAnimationFrame(frame)
+      if (CFG.repaint) { document.body.appendChild(dot); requestAnimationFrame(frame) }
       // 20 ms 타이머: 프레임(rAF)과 따로, 페이지의 JS 메인 스레드가 도는지 본다
-      ticker = setInterval(() => S.tick.push(performance.now()), 20)
-      timer = setInterval(async () => {
+      const ticker = setInterval(() => S.tick.push(performance.now()), 20)
+      const timer = setInterval(async () => {
         const at = performance.now()
         try { const s = await invoke('engine_stats'); S.rtt.push(performance.now() - at); S.stats.push([at, pick(s)]) } catch {}
       }, 500)
-      const chunks = new Channel()
-      chunks.onmessage = (data) => {
-        S.chunkAt.push(performance.now())
-        // 제품의 toFloat32와 같은 일(뷰 만들기)
-        if (data instanceof ArrayBuffer && data.byteLength % 4 === 0) S.chunkBytes += new Float32Array(data).byteLength
+      if (CFG.subscribe) {
+        const chunks = new Channel()
+        chunks.onmessage = (data) => {
+          S.chunkAt.push(performance.now())
+          // 제품의 toFloat32와 같은 일(뷰 만들기)
+          if (data instanceof ArrayBuffer && data.byteLength % 4 === 0) S.chunkBytes += new Float32Array(data).byteLength
+        }
+        const levels = new Channel()
+        levels.onmessage = (l) => S.levels.push([l.seq, performance.now(), l.levels.length])
+        await invoke('engine_subscribe_mix', { onChunk: chunks, onLevels: levels })
       }
-      const levels = new Channel()
-      levels.onmessage = (l) => S.levels.push([l.seq, performance.now(), l.levels.length])
-      await invoke('engine_subscribe_mix', { onChunk: chunks, onLevels: levels })
-    },
-    // 구독 해제와 기록 가져오기를 나눈다 — 어느 쪽이 안 끝났는지 가르려고
-    async unsubscribe() {
-      const at = performance.now()
-      await invoke('engine_unsubscribe_mix')
+      await post('/subscribed')
+      // 여기서부터 결과를 보낼 때까지 스크립트와 주고받지 않는다
+      await sleep(CFG.warmupMs)
+      S.measure0 = performance.now()
+      await sleep(CFG.seconds * 1000)
+      S.measure1 = performance.now()
+      if (CFG.subscribe) {
+        // 구독 해제가 안 돌아오면(60초) 같은 IPC로 engine_stats가 돌아오는지 본다 — 페이지는 살아 있는데 답만 안 오는지 가른다
+        const at = performance.now()
+        const r = await race(60000, invoke('engine_unsubscribe_mix'))
+        if (r.ok) S.unsubscribeMs = performance.now() - at
+        else {
+          S.unsubscribeTimedOut = true
+          const at2 = performance.now()
+          const st = await race(10000, invoke('engine_stats'))
+          S.statsAfterUnsubscribeMs = st.ok && !st.error ? performance.now() - at2 : null
+        }
+      }
       running = false
       clearInterval(timer)
       clearInterval(ticker)
       S.visibility1 = document.visibilityState
-      S.unsubscribeMs = performance.now() - at
-    },
-    collect: () => S,
-    stop: () => invoke('engine_stop'),
-  }
+      await post('/result', S)
+    } catch (e) {
+      await post('/error', { message: String((e && e.message) || e) }).catch(() => undefined)
+    } finally {
+      if (started) invoke('engine_stop').catch(() => undefined)
+    }
+  })()
 })()`
+
+/** 측정용 앱을 빌드할 때의 `TAURI_CONFIG`: 미리보기가 든 화면 빌드를 묻고, 페이지가 이 스크립트(127.0.0.1)에 말할 수 있게 한다 */
+export function tauriConfig() {
+  const conf = JSON.parse(readFileSync(join(ROOT, 'client/src-tauri/tauri.conf.json'), 'utf8'))
+  const connect = conf.app?.security?.csp?.['connect-src']
+  if (typeof connect !== 'string') throw new Error('tauri.conf.json의 app.security.csp.connect-src를 찾지 못했다')
+  return JSON.stringify({ build: { frontendDist: '../e2e/.dist' }, app: { security: { csp: { 'connect-src': `${connect} http://127.0.0.1:*` } } } })
+}
+
+/** 페이지의 기록기와 말하는 작은 HTTP 서버(127.0.0.1). `next(경로)` = 그 경로로 온 다음 요청 `{ body, reply }` */
+async function startControl() {
+  const inbox = new Map()
+  const waiters = new Map()
+  const server = createHttpServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*')
+    if (req.method !== 'POST') {
+      res.writeHead(204, { 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'POST' }).end()
+      return
+    }
+    let text = ''
+    req.setEncoding('utf8')
+    req.on('data', (d) => (text += d))
+    req.on('end', () => {
+      const msg = { body: text ? JSON.parse(text) : null, reply: (obj) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(obj ?? {})) }
+      const w = waiters.get(req.url)
+      if (w) {
+        waiters.delete(req.url)
+        w(msg)
+      } else inbox.set(req.url, msg)
+    })
+  })
+  await new Promise((done, fail) => server.on('error', fail).listen(0, '127.0.0.1', done))
+  const get = (path) => new Promise((done) => {
+    const m = inbox.get(path)
+    if (m) {
+      inbox.delete(path)
+      done(m)
+    } else waiters.set(path, done)
+  })
+  const failed = get('/error').then((m) => {
+    m.reply()
+    throw new Error(`페이지: ${m.body?.message}`)
+  })
+  failed.catch(() => undefined)
+  return {
+    base: `http://127.0.0.1:${server.address().port}`,
+    next: (path, ms, what) => within(ms, what, Promise.race([get(path), failed])),
+    close: () => {
+      server.closeAllConnections?.()
+      server.close()
+    },
+  }
+}
 
 const freePort = (udp) => new Promise((done, fail) => {
   if (udp) {
@@ -459,58 +595,92 @@ function startPeers(exe, n) {
   return { pid: child.pid, say: (line) => child.stdin.write(`${line}\n`), next, kill: () => child.exitCode === null && child.kill() }
 }
 
+/** 지금 떠 있는, 이 스크립트가 띄운 것들을 끝내는 함수들(Ctrl+C·예외로 죽을 때 `killLive`가 부른다 — 동기 함수만) */
+const live = new Set()
+function killLive() {
+  for (const f of [...live].reverse()) {
+    try {
+      f()
+    } catch {
+      // 이미 끝난 것
+    }
+  }
+  live.clear()
+}
+
 async function runOne(spec, o, out, tag, chromium) {
-  const run = { condition: spec.name, engines: spec.engines, window: spec.window, load: spec.load, startedAt: new Date().toISOString() }
-  const cdpPort = await freePort(false)
+  const run = { condition: spec.name, engines: spec.engines, window: spec.window, load: spec.load, cdp: spec.cdp, repaint: spec.repaint, subscribe: spec.subscribe, startedAt: new Date().toISOString() }
+  const cdpPort = spec.cdp ? await freePort(false) : null
   const udpPort = await freePort(true)
   const prefix = join(out, 'raw', tag)
   const cleanup = []
+  // 프로세스·창: 평소에는 `finally`가, 스크립트가 죽을 때는 `killLive`가 끝낸다(이 스크립트가 띄운 것만, 핸들로)
+  const track = (kill) => {
+    live.add(kill)
+    cleanup.push(() => {
+      live.delete(kill)
+      kill()
+    })
+  }
+  const read = async (suffix, tries = 50) => {
+    for (let i = 0; i < tries && !existsSync(prefix + suffix); i++) await sleep(100)
+    return existsSync(prefix + suffix) ? JSON.parse(readFileSync(prefix + suffix, 'utf8')) : null
+  }
+  let pg = null
+  let stage = '앱 띄우기'
   try {
+    const ctl = await startControl()
+    cleanup.push(ctl.close)
+    const pageJs = `${prefix}-page.js`
+    writeFileSync(pageJs, PAGE_PROBE.replace('__CFG__', JSON.stringify({ base: ctl.base, query: PAGE_QUERY, config: ENGINE_CONFIG, seconds: o.seconds, warmupMs: WARMUP_MS, repaint: spec.repaint, subscribe: spec.subscribe })))
     const app = spawn(o.appExe, [], {
       stdio: 'ignore',
-      env: { ...process.env, BAND_LEVEL_PROBE: '1', BAND_LEVEL_PROBE_PORT: String(udpPort), BAND_LEVEL_PROBE_OUT: prefix, WEBVIEW2_USER_DATA_FOLDER: join(out, 'webview2-profile'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort} --autoplay-policy=no-user-gesture-required` },
+      env: {
+        ...process.env,
+        BAND_LEVEL_PROBE: '1',
+        BAND_LEVEL_PROBE_PORT: String(udpPort),
+        BAND_LEVEL_PROBE_OUT: prefix,
+        BAND_LEVEL_PROBE_PAGE: pageJs,
+        ...(o.stuckMs !== null ? { BAND_LEVEL_PROBE_STUCK_MS: String(o.stuckMs) } : {}),
+        WEBVIEW2_USER_DATA_FOLDER: join(out, 'webview2-profile'),
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${spec.cdp ? `--remote-debugging-port=${cdpPort} ` : ''}--autoplay-policy=no-user-gesture-required`,
+      },
     })
-    cleanup.push(() => app.exitCode === null && app.kill())
-    let browser = null
-    for (let i = 0; i < 60 && !browser; i++) {
-      await sleep(500)
-      if (app.exitCode !== null) throw new Error(`앱이 바로 끝났다(끝 코드 ${app.exitCode}) — 이미 떠 있는 Band 앱이 있으면 닫는다`)
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`).catch(() => null)
-    }
-    if (!browser) throw new Error('앱의 WebView2에 붙지 못했다(30초)')
-    cleanup.push(() => browser.close().catch(() => undefined))
-    const context = browser.contexts()[0]
-    const pg = context.pages()[0] ?? (await context.waitForEvent('page'))
-    // 앱은 빈 페이지에서 제 첫 화면으로 간다 — 그 이동이 끝난 뒤에 보낸다(먼저 보내면 앱의 이동이 덮는다)
-    for (let i = 0; i < 100 && !pg.url().startsWith('http'); i++) await sleep(100)
-    if (!pg.url().startsWith('http')) throw new Error(`앱이 첫 화면을 열지 않았다(${pg.url()})`)
-    await pg.waitForLoadState('load').catch(() => undefined)
-    const origin = new URL(pg.url()).origin
-    for (let attempt = 0; ; attempt++) {
-      await pg.goto(`${origin}/dev/room?${PAGE_QUERY}`).catch(() => undefined)
-      if (await pg.getByTestId('room-preview').waitFor({ state: 'attached', timeout: 10_000 }).then(() => true, () => false)) break
-      if (attempt >= 3) throw new Error(`미리보기 화면이 뜨지 않았다(${pg.url()}) — 앱을 e2e 빌드(frontendDist)로 빌드했는가`)
-    }
-    await pg.evaluate(PAGE_PROBE)
-
+    track(() => app.exitCode === null && app.kill())
+    const exited = new Promise((_, fail) => app.once('exit', (code) => fail(new Error(`앱이 끝났다(끝 코드 ${code}, ${stage}) — 이미 떠 있는 Band 앱이 있으면 닫는다`))))
+    exited.catch(() => undefined)
+    const step = (path, ms, what) => Promise.race([ctl.next(path, ms, (stage = what)), exited])
     const peers = startPeers(o.peersExe, spec.engines - 1)
-    cleanup.push(peers.kill)
+    track(peers.kill)
     const { peers: list } = await peers.next('descriptor')
-    const descriptor = await pg.evaluate((c) => window.__levelProbe.start(c), ENGINE_CONFIG)
-    cleanup.push(() => within(10_000, '엔진 정지', pg.evaluate(() => window.__levelProbe.stop())).catch(() => undefined))
-    peers.say(`app ${JSON.stringify(descriptor)}`)
-    for (const p of list) await pg.evaluate(({ peerId, descriptor: d }) => window.__levelProbe.addPeer(peerId, d), p)
-    await peers.next('연결')
-    for (let i = 0; !(await pg.evaluate((n) => window.__levelProbe.connected(n), list.length)); i++) {
-      if (i > 100) throw new Error('앱 엔진이 상대와 이어지지 않았다(20초)')
-      await sleep(200)
+    // 원격 디버깅을 붙여 두는 조건: 붙이기만 한다(페이지에 아무것도 보내지 않는다 — 기록기는 앱이 심는다)
+    const attach = async () => {
+      for (let i = 0; i < 12; i++) {
+        const browser = await within(8000, 'CDP 붙기', chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`, { timeout: 5000 })).catch(() => null)
+        if (browser) {
+          cleanup.push(() => browser.close().catch(() => undefined))
+          const context = browser.contexts()[0]
+          return context.pages()[0] ?? (await context.waitForEvent('page', { timeout: 15_000 }))
+        }
+        await sleep(500)
+      }
+      throw new Error('앱의 WebView2에 붙지 못했다(약 100초)')
     }
+    const attached = spec.cdp ? attach() : null
+    attached?.catch(() => undefined)
+
+    const started = await step('/started', 60_000, '엔진 시작(페이지의 기록기가 말을 걸지 않았다 — 측정용 앱을 `--tauri-config`의 TAURI_CONFIG로 빌드했는가)')
+    peers.say(`app ${JSON.stringify(started.body.descriptor)}`)
+    started.reply({ peers: list })
+    await peers.next('연결')
+    const connected = await step('/connected', 40_000, '연결')
+    if (attached) pg = await within(120_000, 'CDP 붙기', Promise.race([attached, exited]))
 
     const win = setWindow(app.pid, spec.window)
     run.windowState = win
     if (spec.window === 'occ') {
       const cover = coverWindow(win.rect)
-      cleanup.push(() => cover.exitCode === null && cover.kill())
+      track(() => cover.exitCode === null && cover.kill())
     }
     await sleep(5000) // 연결·화면이 가라앉은 뒤
     const pre0 = cpuTimes()
@@ -518,44 +688,47 @@ async function runOne(spec, o, out, tag, chromium) {
     const pre1 = cpuTimes()
     run.cpuBeforePct = (1 - (pre1.idle - pre0.idle) / (pre1.total - pre0.total)) * 100
     if (spec.load) {
-      const spinners = startSpinners(os.cpus().map((_, i) => i), { low: false, seconds: o.seconds + 90 })
-      cleanup.push(spinners.stop)
+      const spinners = startSpinners(os.cpus().map((_, i) => i), { low: false, seconds: o.seconds + 150 })
+      track(spinners.stop)
       run.loadProcesses = spinners.pids.length
       await sleep(2000)
     }
     const sys0 = cpuTimes()
-    await pg.evaluate(() => window.__levelProbe.subscribe())
-    await sleep((FIRST_SEQ / 10) * 1000)
+    connected.reply()
+    ;(await step('/subscribed', 30_000, '구독')).reply()
+    await sleep(WARMUP_MS)
     peers.say('measure')
     await peers.next('재기 시작')
-    await sleep(o.seconds * 1000)
+    // 페이지가 스스로 seconds를 기다리고, 구독을 해제하고(안 돌아오면 60초 + engine_stats 10초), 기록을 보낸다
+    let page
     try {
-      await within(60_000, '구독 해제', pg.evaluate(() => window.__levelProbe.unsubscribe()))
+      const result = await step('/result', o.seconds * 1000 + 60_000 + 10_000 + 30_000, '기록 받기')
+      page = result.body
+      result.reply()
     } catch (e) {
-      // 페이지가 살아 있는지(CDP가 답하는지) 같이 남긴다
-      const alive = await within(10_000, '페이지 응답', pg.evaluate(() => 1)).then(() => '페이지는 답한다', () => '페이지도 답하지 않는다')
-      throw new Error(`${e.message} — ${alive}`)
+      // 페이지가 아무 말도 없다: 엔진 쪽 기록이 쓰였는지(= 구독은 엔진 안에서 풀렸는지), 원격 디버깅이 붙어 있으면 페이지가 답하는지 남긴다
+      const wrote = existsSync(`${prefix}-levels.json`) ? '엔진 쪽 기록은 쓰였다' : '엔진 쪽 기록도 없다'
+      const alive = pg ? await within(10_000, '페이지 응답', pg.evaluate(() => 1)).then(() => ' · 페이지는 CDP에 답한다', () => ' · 페이지는 CDP에도 답하지 않는다') : ''
+      throw new Error(`${e.message} — ${wrote}${alive}`)
     }
-    const page = await within(60_000, '기록 가져오기', pg.evaluate(() => window.__levelProbe.collect()))
     peers.say('finish')
     const peerResult = await peers.next('결과')
     const sys1 = cpuTimes()
     run.systemCpuPct = (1 - (sys1.idle - sys0.idle) / (sys1.total - sys0.total)) * 100
-    // 앱이 쓴 기록(구독 해제 때 쓴다 — 잠깐 기다린다)
-    const read = async (suffix) => {
-      for (let i = 0; i < 50 && !existsSync(prefix + suffix); i++) await sleep(100)
-      return existsSync(prefix + suffix) ? JSON.parse(readFileSync(prefix + suffix, 'utf8')) : null
-    }
-    const appLevels = await read('-levels.json')
-    const appChunks = await read('-chunks.json')
+    // 앱이 쓴 기록: 보낸 기록은 구독 해제 때, 감시 기록은 `-flush` 파일을 보면 쓴다
+    const appLevels = spec.subscribe ? await read('-levels.json') : null
+    const appChunks = spec.subscribe ? await read('-chunks.json') : null
+    writeFileSync(`${prefix}-flush`, '')
     const appMain = await read('-main.json')
     writeFileSync(`${prefix}.json`, JSON.stringify({ tag, condition: spec.name, page: { ...page, stats: undefined, tick: undefined }, tickGapsOver50: (page.tick ?? []).flatMap((t, i, a) => (i && t - a[i - 1] > 50 ? [[a[i - 1], t]] : [])), peers: peerResult }))
     run.result = analyze({ page, appLevels, appChunks, appMain, peers: peerResult })
-    if (!appLevels) run.error = '앱 쪽 기록 없음(level-probe 피처로 빌드한 앱인가)'
+    if (spec.subscribe && !appLevels) run.error = '앱 쪽 기록 없음(level-probe 피처로 빌드한 앱인가)'
+    else if (page.unsubscribeTimedOut) run.error = `구독 해제가 60초 안에 돌아오지 않았다 — 페이지는 살아 있다(이 기록을 보냈다), 그 뒤 engine_stats는 ${page.statsAfterUnsubscribeMs === null ? '10초 안에 안 돌아왔다' : `${Math.round(page.statsAfterUnsubscribeMs)} ms에 돌아왔다`}`
   } catch (e) {
     run.error = String(e.message ?? e).split('\n')[0]
   } finally {
     for (const f of cleanup.reverse()) await Promise.resolve().then(f).catch(() => undefined)
+    for (const suffix of ['-flush', '-page.js']) rmSync(prefix + suffix, { force: true })
   }
   return run
 }
@@ -575,19 +748,32 @@ async function main(o) {
   const { chromium } = createRequire(pathToFileURL(join(ROOT, 'client/package.json')))('@playwright/test')
   const env = { startedAt: new Date().toISOString(), cpu: os.cpus()[0]?.model ?? '?', logicalCpus: os.cpus().length, os: `${os.type()} ${os.release()}`, seconds: o.seconds, appExe: o.appExe }
   writeFileSync(join(out, 'env.json'), JSON.stringify(env, null, 2))
+  // Ctrl+C·종료 신호·잡지 못한 예외: 띄운 앱·상대 엔진·덮는 창·부하 프로세스를 끝내고 나간다(#392 리뷰 M6)
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'])
+    process.on(sig, () => {
+      killLive()
+      process.exit(130)
+    })
+  process.on('exit', killLive)
   const runs = []
   for (let r = 0; r < o.rounds; r++) {
     for (const cond of roundOrder(o.conditions, r)) {
       const tag = `r${r + 1}-${cond}`
-      const run = { round: r, ...(await runOne(specs[cond], o, out, tag, chromium)) }
+      // 실행 하나가 끝없이 서지 않게(정리까지 포함한 상한)
+      const run = { round: r, ...(await within((o.seconds + 420) * 1000, '실행', runOne(specs[cond], o, out, tag, chromium)).catch((e) => {
+        killLive()
+        return { condition: cond, ...specs[cond], name: undefined, startedAt: new Date().toISOString(), error: String(e.message ?? e) }
+      })) }
       runs.push(run)
       appendFileSync(join(out, 'runs.jsonl'), `${JSON.stringify(run)}\n`)
       writeFileSync(join(out, 'results.md'), renderMarkdown(runs, o.conditions))
       const f = flatten(run)
-      console.log(run.result ? `${tag}: JS 간격 p99 ${f.jsGapP99Ms} 최대 ${f.jsGapMaxMs}ms(200 넘음 ${f.jsOver200} · 500 넘음 ${f.jsOver500}) · 엔진 쪽 최대 ${f.engGapMaxMs}ms · 더한 지연 p99 ${f.pathExtraP99Ms} 최대 ${f.pathExtraMaxMs}ms · 프레임 ${f.rafFps}/초 간격 최대 ${f.rafGapMaxMs}ms · 은닉 ${f.appConcealedFrames} · 콜백 늦음 p99 ${f.appCallbackLateP99Us}µs · 멈춤 ${f.stalls} · ${f.visibility} · PC ${f.systemCpuPct}%${run.error ? ` · ${run.error}` : ''}` : `${tag}: 재지 못함 — ${run.error}`)
+      console.log(run.result ? `${tag}: JS 간격 p99 ${f.jsGapP99Ms} 최대 ${f.jsGapMaxMs}ms(200 넘음 ${f.jsOver200} · 500 넘음 ${f.jsOver500}) · 엔진 쪽 최대 ${f.engGapMaxMs}ms · 더한 지연 p99 ${f.pathExtraP99Ms} 최대 ${f.pathExtraMaxMs}ms · 프레임 ${f.rafFps}/초 간격 최대 ${f.rafGapMaxMs}ms · 타이머 최대 ${f.timerGapMaxMs}ms · 메인 밀림 ${f.appMainSlow}(${f.appMainSlowMaxMs}ms) · 락 최대 ${f.listLockMaxMs}ms · 청크 send 최대 ${f.chunkSendMaxMs}ms · 안 돌아온 보내기 ${f.stuckSends} · 은닉 ${f.appConcealedFrames} · 콜백 늦음 p99 ${f.appCallbackLateP99Us}µs · 멈춤 ${f.stalls} · ${f.visibility} · PC ${f.systemCpuPct}%${run.error ? ` · ${run.error}` : ''}` : `${tag}: 재지 못함 — ${run.error}`)
       await sleep(o.cooldownS * 1000)
     }
   }
+  // WebView2 프로필(실행마다 다시 쓴다)은 결과가 아니다 — 지운다
+  rmSync(join(out, 'webview2-profile'), { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
   console.log(`\n${renderMarkdown(runs, o.conditions)}\n결과: ${out}`)
 }
 
@@ -606,7 +792,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     console.error(e.message)
     process.exit(2)
   }
-  if (opts.csv) writeCsv(opts.csv, opts.csvDirs)
+  if (opts.tauriConfig) console.log(tauriConfig())
+  else if (opts.csv) writeCsv(opts.csv, opts.csvDirs)
   else
     main(opts).catch((e) => {
       console.error(e)
