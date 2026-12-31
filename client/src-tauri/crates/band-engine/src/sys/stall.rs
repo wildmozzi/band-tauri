@@ -486,7 +486,7 @@ fn idle_evidence(i: &Incident, os: &[OsGap], slack: u64) -> bool {
 pub enum Cause {
     /// 장치 콜백(엔진 RT 경로)이 오래 걸렸다 — 엔진 쪽 버그 후보다.
     EngineCallback,
-    /// 자는 스레드와 헛도는 스레드가 같이, 견줄 만한 길이로 멈췄다 — 돌던 스레드도 돌지 못했다.
+    /// 장치 스레드가 멈췄고 헛도는 스레드도 같이, 견줄 만한 길이로 멈췄다 — 돌던 스레드도 돌지 못했다.
     ProcessFrozen,
     /// 자는 스레드들은 같이 늦게 깼는데 헛도는 스레드는 (거의) 돌았다 — 깨우기가 늦었다.
     TimerWake,
@@ -515,7 +515,9 @@ pub(crate) fn classify(stalls: &[Stall]) -> Cause {
     let spun = longest(&|k| k == StallKind::WatchSpin);
     if has(StallKind::Callback) {
         Cause::EngineCallback
-    } else if (dev || sleepers) && spun > 0 && spun >= slept / 2 {
+    } else if dev && spun > 0 && spun >= slept / 2 {
+        // 장치 스레드가 멈추지 않았으면 감시 스레드끼리의 일이다(바깥 부하에 헛도는 감시가 굶고 자는 감시가 0.1초 밀린 실행이
+        // `ProcessFrozen`으로 적힌 적이 있다 — 2026-12-31 spin-030).
         Cause::ProcessFrozen
     } else if dev && sleepers {
         // 헛도는 감시가 있었는데 그것은 멈추지 않았다 → 타이머. 없었다 → 가르지 못한다.
@@ -636,6 +638,10 @@ mod tests {
         // 헛도는 감시까지 견줄 만한 길이로 멈췄다 → 돌던 스레드도 돌지 못했다
         v.push(stall("watch.spin", StallKind::WatchSpin, 40_000, 607));
         assert_eq!(incidents(v, slack, true, &[])[0].cause, Cause::ProcessFrozen);
+        // 감시 스레드만(자는 감시 + 헛도는 감시) 밀린 것은 장치가 멀쩡하니 `WatchOnly`다
+        let watch = vec![stall("watch.park", StallKind::WatchPark, 374, 125), stall("watch.spin", StallKind::WatchSpin, 1_459, 1_572)];
+        let got_watch = incidents(watch, Duration::from_secs(2), true, &[]);
+        assert_eq!((got_watch.len(), got_watch[0].cause, got_watch[0].side), (1, Cause::WatchOnly, Side::WatchOnly));
         let line = describe(&got[0], 30_000 * MS);
         assert!(line.starts_with("9.995초에 612ms 멈춤 [SleepersLate · Unknown]") && line.contains("DeviceWake×12 최대 607ms"), "{line}");
     }

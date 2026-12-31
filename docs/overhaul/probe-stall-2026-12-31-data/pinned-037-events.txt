@@ -1,0 +1,22 @@
+2026-12-31T09:29:20.1509497+09:00|System|Microsoft-Windows-WindowsUpdateClient|43
+2026-12-31T09:29:16.0682576+09:00|System|Microsoft-Windows-WindowsUpdateClient|44
+2026-12-31T09:29:08.4394338+09:00|System|Microsoft-Windows-DistributedCOM|10016
+2026-12-31T09:27:51.3903292+09:00|System|PlatMgr|300
+2026-12-31T09:27:51.3793821+09:00|System|Microsoft-Windows-Kernel-Power|566
+2026-12-31T09:27:51.3793318+09:00|System|Microsoft-Windows-Kernel-Power|507
+2026-12-31T09:27:48.4229096+09:00|System|Microsoft-Windows-Kernel-Power|506
+2026-12-31T09:27:48.4222039+09:00|System|Microsoft-Windows-Kernel-Power|566
+2026-12-31T09:27:48.4105800+09:00|System|PlatMgr|300
+2026-12-31T09:29:01.2882559+09:00|Application|Microsoft-Windows-Security-SPP|16394
+2026-12-31T09:28:54.2393013+09:00|Application|Microsoft-Windows-Security-SPP|16384
+2026-12-31T09:28:23.8778111+09:00|Application|Microsoft-Windows-Security-SPP|16394
+2026-12-31T09:28:22.6509130+09:00|Application|Microsoft-Windows-Security-SPP|16384
+2026-12-31T09:27:47.5278887+09:00|Application|Microsoft-Windows-Security-SPP|16394
+2026-12-31T09:28:00.1570043+09:00|Microsoft-Windows-Windows Defender/Operational|Microsoft-Windows-Windows Defender|5007
+2026-12-31T09:28:45.0564793+09:00|Microsoft-Windows-Kernel-Power/Thermal-Operational|Microsoft-Windows-Kernel-Power|114
+2026-12-31T09:28:35.0440231+09:00|Microsoft-Windows-Kernel-Power/Thermal-Operational|Microsoft-Windows-Kernel-Power|114
+2026-12-31T09:28:25.8656465+09:00|Microsoft-Windows-Kernel-Power/Thermal-Operational|Microsoft-Windows-Kernel-Power|114
+2026-12-31T09:28:10.8403817+09:00|Microsoft-Windows-Kernel-Power/Thermal-Operational|Microsoft-Windows-Kernel-Power|114
+2026-12-31T09:29:20.1509480+09:00|Microsoft-Windows-WindowsUpdateClient/Operational|Microsoft-Windows-WindowsUpdateClient|41
+2026-12-31T09:29:11.0639057+09:00|Microsoft-Windows-WindowsUpdateClient/Operational|Microsoft-Windows-WindowsUpdateClient|26
+2026-12-31T09:29:03.8201954+09:00|Microsoft-Windows-WindowsUpdateClient/Operational|Microsoft-Windows-WindowsUpdateClient|26
