@@ -191,6 +191,11 @@ jobs:
         # `test-support` 뒤의 내부(`band_engine::testing` 등)를 제품 코드가 실수로 쓰면 여기서만 실패한다.
         timeout-minutes: 20
         run: cargo clippy --lib --bins -- -D warnings
+      - name: Clippy (앱 level-probe 피처 — 측정용 끼움 자리·예제)
+        # `commands::probe`(cfg 뒤)와 측정용 예제 `level_probe_app`·`build.rs`의 피처 분기는 기본 구성에 없어 위 단계들이 보지 않는다.
+        # `engine_subscribe_mix`·`lib.rs` 설정을 고치면 여기서만 깨진다(#392 리뷰 L3). 의존은 위에서 이미 빌드돼 있어 앱만 다시 본다.
+        timeout-minutes: 10
+        run: cargo clippy -p band --features level-probe --all-targets -- -D warnings
       - name: Clippy (band-engine, 백엔드 없음)
         # 하네스·시험은 band-engine을 장치 백엔드(cpal·windows) 없이 쓸 수 있어야 한다(엔진 R-1 ⑩-2, engine-stage5-10-scope.md 7.4절).
         # `backend-cpal`·`backend-wasapi` 게이트가 빠지거나 백엔드 밖 코드가 cpal·windows를 쓰면 여기서만 실패한다. 예제는

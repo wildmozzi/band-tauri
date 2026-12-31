@@ -38,6 +38,84 @@ use band_engine::net::peer::LocalDescriptor;
 use band_engine::net::NetOptions;
 use band_engine::settings::{RecordDir, RECORD_DIR_FILE};
 
+/// 앱 경로 측정의 끼움 자리 — **시험 전용, `level-probe` 피처 뒤**(배포 빌드·기본 빌드에는 없다. MEASURE.md 11절).
+///
+/// 측정용 실행 파일(`examples/level_probe_app.rs`)이 앱을 띄우기 전에 `install`로 넣는다. 넣지 않으면(= 보통의 `band.exe`)
+/// 피처를 켠 빌드라도 아무것도 바뀌지 않는다. 어댑터는 엔진의 시험 표면(`testing`)을 모른다 — 가짜 장치를 만드는 것도, 시각을
+/// 적는 것도 그 실행 파일 쪽 일이고, 여기는 제어 평면 타입(`EngineManager`)과 클로저만 주고받는다.
+#[cfg(feature = "level-probe")]
+pub mod probe {
+    use std::sync::OnceLock;
+
+    use band_engine::engine::levels::MixLevels;
+    use band_engine::manager::EngineManager;
+
+    pub type Chunks = Box<dyn FnMut(Vec<u8>) + Send>;
+    pub type Levels = Box<dyn FnMut(MixLevels) + Send>;
+    /// 앱 메인 스레드(이벤트 루프)에 일을 부친다. 부쳤으면 true.
+    pub type RunOnMain = Box<dyn Fn(Box<dyn FnOnce() + Send>) -> bool + Send + Sync>;
+    pub type WrapMix = Box<dyn Fn(Chunks, Option<Levels>) -> (Chunks, Option<Levels>) + Send + Sync>;
+
+    pub type PageScript = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+    /// 앱이 뜬 뒤(창을 만든 뒤) 측정 쪽에 넘기는 손잡이.
+    pub struct App {
+        pub run_on_main: RunOnMain,
+        /// Tauri의 웹뷰 목록 락을 한 번 잡았다 놓는다(`get_webview_window("main")`). 측정 쪽이 걸린 시간을 잰다 —
+        /// 큰 채널 메시지(믹스 청크)의 `Channel::send`가 지나는 두 락 가운데 하나다(tauri `ipc/channel.rs` `insert_if`).
+        pub touch_webview_list: Box<dyn Fn() + Send + Sync>,
+    }
+
+    pub struct Hooks {
+        /// 기본 엔진(실제 장치) 대신 쓸 엔진. `None`이면 기본 그대로.
+        pub manager: Box<dyn Fn() -> Option<EngineManager> + Send + Sync>,
+        /// `engine_subscribe_mix`가 엔진에 넘기기 직전의 두 보내기(믹스 청크 · 레벨 묶음)를 감싼다.
+        pub wrap_mix: WrapMix,
+        /// 앱 `setup`에서 창을 만든 뒤 한 번.
+        pub on_setup: Box<dyn Fn(App) + Send + Sync>,
+        /// 페이지 읽기가 끝날 때마다(URL). 돌려준 스크립트를 그 페이지에서 실행한다 — 원격 디버깅 없이 기록기를 심는 길.
+        pub page_script: PageScript,
+    }
+
+    static HOOKS: OnceLock<Hooks> = OnceLock::new();
+
+    /// 앱을 띄우기 전에 한 번. 두 번째부터는 버린다.
+    pub fn install(hooks: Hooks) {
+        let _ = HOOKS.set(hooks);
+    }
+
+    pub(super) fn hooks() -> Option<&'static Hooks> {
+        HOOKS.get()
+    }
+
+    /// `lib.rs`의 `setup`이 부른다.
+    pub(crate) fn setup<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+        let Some(h) = hooks() else { return };
+        let (a, b) = (app.clone(), app.clone());
+        (h.on_setup)(App {
+            run_on_main: Box::new(move |f| a.run_on_main_thread(f).is_ok()),
+            touch_webview_list: Box::new(move || {
+                let _ = tauri::Manager::get_webview_window(&b, "main");
+            }),
+        });
+    }
+
+    /// `lib.rs`의 `on_page_load`가 읽기가 끝났을 때 부른다(메인 스레드).
+    pub(crate) fn page_loaded<R: tauri::Runtime>(webview: &tauri::Webview<R>, url: &str) {
+        if let Some(js) = hooks().and_then(|h| (h.page_script)(url)) {
+            let _ = webview.eval(js);
+        }
+    }
+
+    /// `src/main.rs`의 첫 줄과 같은 일(올릴 파일 변환 작업자 — 엔진이 실행 파일을 그 인자로 다시 띄운다). 측정용 실행 파일도
+    /// 같은 엔진을 쓰므로 `main` 첫 줄에서 부른다.
+    pub fn run_convert_worker_if_asked() {
+        if std::env::args_os().nth(1).is_some_and(|a| a == band_engine::manager::CONVERT_WORKER_ARG) {
+            std::process::exit(band_engine::manager::convert_worker_main());
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct EngineState(Arc<EngineManager>);
 
@@ -45,6 +123,9 @@ impl Default for EngineState {
     fn default() -> Self {
         // 자체 WASAPI(독점·저지연 공유) 우선, 실패 시 cpal(P1-0)
         let manager = EngineManager::new(Arc::new(SystemBackend::new()), NetOptions::default());
+        // 시험 전용 끼움 자리(`level-probe` 피처 — 배포 빌드에는 없다, 아래 `probe`): 측정용 실행 파일이 넣어 둔 엔진을 쓴다.
+        #[cfg(feature = "level-probe")]
+        let manager = probe::hooks().and_then(|h| (h.manager)()).unwrap_or(manager);
         // 올릴 파일 변환은 자식 프로세스(이 실행 파일 + 작업자 인자, `main.rs`)에서 — 해독기 panic이 합주 중인 앱을 끝내지 않게.
         // 실행 파일 경로를 모르면(드묾) 같은 프로세스 스레드로 남긴다.
         match ConvertWorker::current_exe() {
@@ -665,6 +746,12 @@ pub async fn engine_subscribe_mix<R: tauri::Runtime>(
                     }
                 })
             });
+            // 시험 전용(`probe`): 측정 쪽이 두 보내기를 감싼다(보내는 내용·길은 그대로)
+            #[cfg(feature = "level-probe")]
+            let (chunks, levels) = match probe::hooks() {
+                Some(h) => (h.wrap_mix)(chunks, levels),
+                None => (chunks, levels),
+            };
             e.subscribe_mix_with_levels(chunks, levels)
         })
     })

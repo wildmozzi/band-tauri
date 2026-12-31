@@ -44,6 +44,12 @@ band-engine = { path = "crates/band-engine" }
 # 결정적 코어(설정 DTO `config` 등, 엔진 R-1 ⑩-1)
 band-dsp = { path = "crates/band-dsp" }
 
+# 앱 경로 측정용 실행 파일(MEASURE.md 11절): `band_lib::run()` 그대로 + 가짜 장치·보내는 시각 기록. 피처 없이는 빌드하지 않는다.
+[[example]]
+name = "level_probe_app"
+required-features = ["level-probe"]
+test = true
+
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
@@ -51,6 +57,10 @@ custom-protocol = ["tauri/custom-protocol"]
 devtools = ["tauri/devtools"]
 # ASIO 지원 (CPAL_ASIO_DIR에 Steinberg ASIO SDK 필요). 기본 빌드는 WASAPI만. 엔진의 `asio`(cpal/asio, band-dsp/asio)로 넘긴다.
 asio = ["band-engine/asio"]
+# 앱 경로 레벨 간격 측정(시험 전용 — 배포 빌드·기본 빌드에서는 켜지 않는다, MEASURE.md 11절). 어댑터에 끼움 자리
+# (`commands::probe`)를 열고, 측정용 실행 파일(`examples/level_probe_app.rs` — 같은 앱 + 가짜 장치)이 엔진의 시험 표면
+# (`test-support`)을 쓸 수 있게 한다. `band.exe` 자신은 이 피처로 빌드해도 평소대로 뜬다(끼움 자리에 아무것도 넣지 않는다).
+level-probe = ["band-engine/test-support"]
 
 # 디버그 빌드(dev:tauri)에서도 FLAC 녹음 인코딩이 실시간을 넉넉히 넘도록 인코더와 그 해시·CRC만 최적화한다(PR #62 M1).
 # opt-level 0이면 30초 스테레오 24비트 인코딩이 실시간 4배뿐이라 9트랙(소스 8 + 믹스) 녹음이 링을 넘친다.
