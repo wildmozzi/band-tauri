@@ -97,6 +97,18 @@ export class MixSourceReleasedError extends Error {
  * 엔진 믹스 구독 실패. 원래 오류는 `original`에 보존하고 메시지에도 넣는다.
  * 표준 Error cause(ES2022)는 지원 하한 브라우저(safari14·firefox78)에 없어 쓰지 않는다.
  */
+/**
+ * 구독 해제(`engine_unsubscribe_mix`)의 답을 기다리는 시한. 보통 10~90 ms에 온다. 측정에서 답이 끝내 오지 않은 실행이 있었다
+ * (43실행 중 2번, 까닭 모름 — docs/overhaul/app-level-gap-2026-12-31.md). 시한이 없으면 오디오 그래프가 닫히지 않고, 여는 중에
+ * 해제된 열기가 끝나지 않아 그 뒤의 방송·녹음이 모두 그 열기를 기다리며 선다.
+ */
+export const UNSUBSCRIBE_TIMEOUT_MS = 4000
+
+export interface MixSourceOptions {
+  /** 구독 해제 답을 기다리는 시한(ms, 기본 UNSUBSCRIBE_TIMEOUT_MS) */
+  unsubscribeTimeoutMs?: number
+}
+
 export class MixSubscribeError extends Error {
   readonly original: unknown
   constructor(original: unknown) {
@@ -114,12 +126,30 @@ export class MixSource {
   private epoch = 0
   private opening: Promise<MixGraph> | null = null
   /**
+   * 구독 하나의 표. 구독할 때와 닫을 때마다 바뀐다 — 엔진이 옛 구독으로 보낸 청크·레벨(해제 답이 늦거나 오지 않을 때 계속 올 수 있다)은
+   * 표가 달라 버려진다. 닫힌 그래프나 새 방송의 관람자에게 가지 않는다
+   */
+  private token = 0
+  /** 답을 기다리는 구독 해제(시한까지만). 새 구독은 이것이 끝난 뒤에 보낸다 — 엔진이 해제를 구독보다 먼저 받게 */
+  private closing: Promise<void> | null = null
+  /** 보낸 구독이 아직 답을 받지 못했다 */
+  private subscribing = false
+  /** 시한을 넘긴 해제의 답이 구독을 보내는 중에 왔다: 그 구독이 끝나면 한 번 더 구독한다 */
+  private resubscribe = false
+  private warned = false
+  private readonly unsubscribeTimeoutMs: number
+  /**
    * 연주자별 레벨 묶음을 받을 곳(P2-32 — 관람 방송이 관람자에게 보낸다). 구독은 방송과 녹음이 함께 쓰므로 누가 먼저 열었든
    * 늘 레벨도 같이 구독하고, 받을 곳이 없으면 버린다. 스토어·React를 거치지 않는다
    */
   onLevels: ((levels: MixLevels) => void) | null = null
 
-  constructor(private readonly deps: MixSourceDeps = defaultMixSourceDeps) {}
+  constructor(
+    private readonly deps: MixSourceDeps = defaultMixSourceDeps,
+    options: MixSourceOptions = {},
+  ) {
+    this.unsubscribeTimeoutMs = options.unsubscribeTimeoutMs ?? UNSUBSCRIBE_TIMEOUT_MS
+  }
 
   get active(): boolean {
     return this.refs > 0 && this.graph !== null
@@ -170,6 +200,8 @@ export class MixSource {
 
   private async open(epoch: number): Promise<MixGraph> {
     const graph = await this.deps.createGraph()
+    // 앞의 구독 해제가 답을 기다리는 중이면 끝난 뒤에(길어야 시한까지) 구독한다
+    while (this.closing) await this.closing
     if (epoch !== this.epoch || this.refs === 0) {
       // 여는 동안 모두 release/invalidate됨 (M5)
       await graph.close()
@@ -177,7 +209,7 @@ export class MixSource {
     }
     this.graph = graph
     try {
-      await this.deps.subscribe((samples) => graph.push(samples), (levels) => this.onLevels?.(levels))
+      await this.subscribe(graph)
       this.subscribed = true
     } catch (err) {
       if (this.graph === graph) this.graph = null
@@ -191,12 +223,80 @@ export class MixSource {
     return graph
   }
 
+  /**
+   * 엔진에 구독을 보낸다. 엔진은 새 구독을 받으면 앞의 구독을 먼저 끝내므로(`subscribe_mix_with_levels`) 겹쳐 구독되지 않는다.
+   * 이 구독의 표가 바뀐 뒤(닫힘·다시 구독)에 오는 청크·레벨은 버린다
+   */
+  private async subscribe(graph: MixGraph): Promise<void> {
+    this.subscribing = true
+    try {
+      do {
+        this.resubscribe = false
+        const token = ++this.token
+        await this.deps.subscribe(
+          (samples) => {
+            if (token === this.token) graph.push(samples)
+          },
+          (levels) => {
+            if (token === this.token) this.onLevels?.(levels)
+          },
+        )
+      } while (this.resubscribe && this.graph === graph)
+    } finally {
+      this.subscribing = false
+    }
+  }
+
   private async close(): Promise<void> {
     const graph = this.graph
     const wasSubscribed = this.subscribed
     this.graph = null
     this.subscribed = false
-    if (wasSubscribed) await this.deps.unsubscribe().catch(() => {})
+    this.token++
+    if (wasSubscribed) {
+      const closing = this.unsubscribe(this.token).finally(() => {
+        if (this.closing === closing) this.closing = null
+      })
+      this.closing = closing
+      await closing
+    }
     await graph?.close()
+  }
+
+  /** 구독 해제를 보내고 답을 시한까지만 기다린다. 답이 오지 않아도 해제된 것으로 보고 넘어간다(거부하지 않는다) */
+  private async unsubscribe(token: number): Promise<void> {
+    const answer = this.deps.unsubscribe().then(
+      () => {},
+      () => {},
+    )
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = await Promise.race([
+      answer.then(() => false),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(true), this.unsubscribeTimeoutMs)
+      }),
+    ])
+    clearTimeout(timer)
+    if (!late) return
+    if (!this.warned) {
+      this.warned = true
+      console.warn(`[MixBridge] 믹스 구독 해제의 답이 ${this.unsubscribeTimeoutMs} ms 안에 오지 않았습니다 — 해제된 것으로 보고 넘어갑니다.`)
+    }
+    void answer.then(() => this.unsubscribedLate(token))
+  }
+
+  /**
+   * 시한을 넘긴 해제의 답이 뒤늦게 왔다. 그사이 새로 구독했다면 엔진이 그 해제를 새 구독 **뒤에** 받았을 수 있다(그러면 새 구독이
+   * 끊겨 방송이 조용해진다) — 어느 쪽인지 알 길이 없으므로 한 번 더 구독한다. 엔진이 앞의 구독을 끝내고 새로 여니 겹치지 않는다
+   */
+  private unsubscribedLate(token: number): void {
+    const graph = this.graph
+    if (token === this.token || !graph) return // 그 뒤로 구독한 적이 없다(또는 다시 닫혔다)
+    if (this.subscribing) {
+      this.resubscribe = true
+      return
+    }
+    if (!this.subscribed) return
+    this.subscribe(graph).catch((err: unknown) => console.warn('[MixBridge] 믹스 다시 구독 실패:', engineErrorMessage(err)))
   }
 }
