@@ -256,6 +256,7 @@ node scripts/app-level-gap.mjs --csv <out.csv> <결과 폴더…>               
 | `…~nocdp` | 원격 디버깅 포트를 열지 않는다. **없으면(기본) 포트를 열고 Playwright를 붙여 두기만 한다**(재는 동안 아무것도 보내지 않는다 — 12-31 첫 측정과 같은 조건) |
 | `…~norepaint` | 기록기가 프레임마다 다시 그리지 않는다(프레임 기록도 없다 — `raf`가 빈다). 제품 화면에 가장 가깝다 |
 | `…~nosub` | 믹스를 구독하지 않는다(대조): 엔진 · 화면 · 통계 폴링은 같고 채널 둘만 없다 |
+| `…+half` | 논리 프로세서 **하나 걸러 하나**에만 같은 부하(PC 전체 약 50%) |
 | `…+load` | **모든** 논리 프로세서에 보통 우선순위로 헛도는 프로세스 하나씩(10절 `+load`의 부하). 앱·상대 엔진은 코어에 묶지 않는다(`--affinity-mask` 없음 — 묶은 실행에서만 본 시스템 전체 멈춤을 피한다, [probe-stall-2026-12-30](overhaul/probe-stall-2026-12-30.md)) |
 
 | 값(runs.jsonl · CSV) | 뜻 |
@@ -267,8 +268,9 @@ node scripts/app-level-gap.mjs --csv <out.csv> <결과 폴더…>               
 | `raf` | 프레임 간격(`requestAnimationFrame`)·초당 프레임. **기록기가 프레임마다 2픽셀 점의 투명도를 바꾼다**: WebView2는 화면에 바뀐 것이 없으면 rAF를 수백 ms씩 부르지 않는다(막대가 쉬는 동안 — 멈춤이 아니다). 그래서 이 측정에서는 초당 약 60프레임이 늘 돈다(제품보다 화면 일이 조금 많다) |
 | `timer` | 페이지의 20 ms `setInterval` 간격 — 프레임과 따로 JS 메인 스레드가 도는지 |
 | `appMain` | 앱 메인 스레드(이벤트 루프)에 20 ms마다 부친 빈 일이 50 ms 넘게 밀린 횟수 · 가장 길게 밀린 시간(`<머리말>-main.json` — 앱이 떠 있는 동안). 감시 스레드는 보통 우선순위라 `+load`에서는 덜 부친다(`posted`) |
-| `appMain.listLock` | 감시 스레드가 20 ms마다 Tauri의 **웹뷰 목록 락**을 잡았다 놓는 데(`get_webview_window`) 걸린 시간의 최대 · 5 ms 넘은 횟수. 믹스 청크의 `Channel::send`가 지나는 두 락 중 하나다(다른 하나 `ChannelDataIpcQueue`는 밖에서 잡을 수 없어 재지 않는다) |
-| `appMain.stuck`, `<실행>-stuck-N.dmp` | 보내기(`chunk` · `level`)가 **300 ms**(`--stuck-ms`) 넘게 돌아오지 않은 것. 그 순간 락 감시가 웹뷰 목록 락을 기다리던 시간(`listLockWaitUs`, null = 그 락은 비어 있었다) · 메인 스레드가 마지막으로 돈 뒤 지난 시간(`mainLagUs`)과 함께, 프로세스 미니덤프(모든 스레드의 스택, 실행당 3개까지)를 쓴다. 읽기: `cdb -z <dmp> -y <level_probe_app.pdb가 있는 폴더> -c "~*kc 30; q"`(Windows SDK의 Debugging Tools) — `band-mix-tap` 스레드와 메인 스레드의 스택을 본다 |
+| `appMain.listLock` · `postMsg` · `heap` | 감시 스레드 셋이 20 ms마다 **보내기가 지나는 것 하나씩**을 해 보고 걸린 시간의 최대 · 5 ms 넘은 횟수: Tauri의 웹뷰 목록 락(`get_webview_window` — 큰 채널 메시지의 `send`가 `insert_if` 안에서 잡는다), 메인 창에 `PostMessageW`(`WM_NULL` — 모든 `send`의 마지막 걸음이 이 호출이다: `eval` → tao `send_event`), 프로세스 힙(8 KB 잡았다 놓기). 보내기가 서 있을 때 어느 감시가 같이 서 있는지가 "무엇이 막았나"다. 감시는 앱이 떠 있는 내내 잰다(재는 구간 밖도 든다) |
+| `appMain.stuck`, `<실행>-stuck-N.dmp` | 보내기(`chunk` · `level`)가 **300 ms**(`--stuck-ms`), 그리고 그 두 배 넘게 돌아오지 않은 것. 그 순간 위의 감시 셋이 기다리던 시간(`listLockWaitUs` · `postMsgWaitUs` · `heapWaitUs`, null = 그쪽은 서 있지 않았다) · 메인 스레드가 마지막으로 돈 뒤 지난 시간(`mainLagUs`) · 맨 앞 창(pid · 창 클래스 · 실행 파일 이름 — 제목은 적지 않는다)과 함께, 프로세스 미니덤프(모든 스레드의 스택, 실행당 4개까지)를 쓴다. 덤프를 쓰는 스레드는 win32k 호출도 메인 스레드에 부치는 일도 하지 않는다(그쪽이 막혀 있으면 같이 선다). 읽기: `node scripts/probe-stall/dump-stacks.mjs <dmp…> --pdb <level_probe_app.pdb가 있는 폴더>`(Windows SDK의 cdb) → 옆에 `<이름>.stacks.md`(스레드마다의 스택, 맨 위에 보내는 스레드 · 메인 스레드가 서 있는 곳). **덤프는 프로세스를 0.1~0.2초 세운다** — 덤프가 쓰인 실행의 소리 값은 쓰지 않는다(소리 값을 보려면 `--stuck-ms 600000`으로 끈다) |
+| `timeline`, `displayEvents` | 100 ms 넘게 걸린 보내기(`slowSends`) · 200 ms 넘는 프레임 간격(`frameStalls`) · JS 레벨 간격(`levelGaps`)의 때(벽시계 — 앱이 적는 `epochUnixUs`로 옮긴다)와, 그 실행 동안 시스템 이벤트 로그에 찍힌 **모니터 전원 · 최신 대기 이벤트**(PlatMgr 300 · Kernel-Power 506/507). 긴 것마다 10초 안의 가장 가까운 이벤트(`display: { what, deltaMs }`)를 붙인다. 화면이 꺼질 때 보내기가 약 1초 선다 — [display-stall-2027-01-01](overhaul/display-stall-2027-01-01.md) |
 | `appMain.watchLate` | 감시 스레드 자신이 50 ms 넘게 늦게 깬 횟수(부하에 굶은 것 — 그동안은 못 본다) |
 | `unsubscribe` | `engine_unsubscribe_mix`가 돌아오기까지(ms). 60초 안에 안 돌아오면 `timedOut`, 그 뒤 같은 IPC로 `engine_stats`가 돌아왔는지(`statsAfterMs`, null = 10초 안에 안 옴) — 페이지는 살아 있는데 그 답만 안 온 것인지 가른다 |
 | `statsRttMs` | 500 ms마다(제품의 주기) 부른 `engine_stats` 왕복 시간 — IPC 왕복의 크기 참고 |
@@ -277,16 +279,30 @@ node scripts/app-level-gap.mjs --csv <out.csv> <결과 폴더…>               
 | `peers.stalls` | 상대 엔진 프로세스의 감시 스레드(보통 우선순위, 타이머 잠)가 100 ms 넘게 멈춘 횟수. **`+load`에서는 부하에 밀린 것과 시스템 전체 멈춤을 가르지 못한다**(감시 스레드가 보통 우선순위라 부하에 굶는다) — 부하 없는 조건에서만 "시스템 멈춤"으로 읽는다 |
 | `visibility`, `windowState` | 재기 전·후 `document.visibilityState`, 창이 최소화됐는지·위치 |
 
-멈춤 실험: `--freeze <main|browser|gpu|renderer>:<ms>` — 재는 구간 한가운데에서 앱 메인 스레드를 재우거나(`main`), 이 스크립트가 띄운 앱의 WebView2 프로세스 하나(브라우저 · GPU · 렌더러)를 `NtSuspendProcess`로 그만큼 세웠다 푼다. 어느 것이 서면 어떤 값이 어떻게 보이는지의 기준표를 만든다(실행의 `freeze`에 세운 시간 · 대상 PID).
+실험(`--poke <종류>:<ms>`, 옛 이름 `--freeze`) — 재는 구간 한가운데에서 하나를 한다(실행의 `freeze`에 남는다). 어느 것이 서면 어떤 값이 어떻게 보이는지의 기준표를 만든다:
 
-결과: [app-level-gap-2026-12-31](overhaul/app-level-gap-2026-12-31.md).
+| 종류 | 하는 일 |
+|---|---|
+| `browser` · `gpu` · `renderer` | 이 스크립트가 띄운 앱의 WebView2 프로세스 하나를 `NtSuspendProcess`로 그만큼 세웠다 푼다 |
+| `main` | 앱 메인 스레드를 재운다(락 없이) |
+| `list` · `list-main` | Tauri의 **웹뷰 목록 락을 쥔 채** 잔다(다른 스레드 · 메인 스레드). Tauri 밖에서 그 락을 쥘 길은 `emit_filter`의 필터뿐이라, 기록기가 `level-probe-hold` 이벤트를 대상을 정해 듣는다 |
+| `heap` | 프로세스 힙의 락을 쥔 채 잔다(이때 덤프가 쓰이면 앱이 멎는다 — `--stuck-ms`를 크게 준다) |
+| `emit` · `emit-main` | 페이지의 리스너가 그만큼 헛도는 이벤트를 emit한다(다른 스레드 · 메인 스레드) |
+| `emit-main+browser` | 브라우저 프로세스를 세운 동안 메인 스레드에서 emit한다 |
+| `winops` | 앱 창을 그동안 옮기고 크기를 바꾸고 최소화했다 되돌린다 |
+| `cdp` | 붙여 둔 원격 디버깅으로 스크린샷 · 창 크기 묻기 · 100 ms 평가를 그동안 되풀이한다(`~nocdp`가 아닌 조건) |
+| `display-on` | 꺼져 있는 화면을 깨운다(1픽셀 마우스 움직임). 끝날 때도 화면을 깨워 둔다 |
+
+**화면을 명령으로 끄지 않는다.** `SC_MONITORPOWER`로 끄면 최신 대기(S0) PC는 깊은 대기로 들어가 모든 프로세스가 멎는다(2026-12-31에 13시간). 꺼지는 것은 Windows의 유휴 시한에 맡긴다 — 잠긴 세션은 깨운 뒤 30~46초에 꺼진다. 그 밖의 옵션: `--power-request <system|display>`(도우미 프로세스가 그 전원 요청을 쥔다), `--bg "<셸 명령>"`(끝날 때마다 다시 돌리는 배경 작업 — 예: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/probe-stall/bg-cargo-check.ps1`).
+
+결과: [app-level-gap-2026-12-31](overhaul/app-level-gap-2026-12-31.md), 그 1초짜리 막힘의 까닭 [display-stall-2027-01-01](overhaul/display-stall-2027-01-01.md).
 
 한계 — 이 도구가 **재지 않는 것**:
 - **관람자까지의 나머지 길**: 틀 만들기 → WebRTC 데이터 채널 → 관람자 브라우저의 늦춰 그리기·500 ms 판정. 기록기의 레벨 콜백은 시각만 적는다(제품의 `levelFrameSender`·`dc.send`는 부르지 않는다). 제품의 믹스 청크 콜백이 하는 AudioWorklet `postMessage`도 없다.
 - **실제 장치**(가짜 장치 — 10절의 한계 그대로), 실제 회선, 귀로 듣는 끊김.
 - **실제 합주실 화면**: 미리보기는 가짜 상태다(로그인·시그널링·React 쿼리의 실제 일은 없다). 엔진 통계 폴링은 기록기가 제품 주기로 따로 한다.
 - 화면이 잠겼는지·모니터가 꺼졌는지, 덮는 창이 실제로 다 덮었는지는 기록하지 않는다(창 좌표만 남는다).
-- 이 PC 한 대. 코어가 적은 실제 PC가 아니다.
+- 이 PC 한 대. 코어가 적은 실제 PC가 아니다. **사람이 없으면 이 PC는 잠겨 있고 화면이 꺼져 있다** — "창 보임" 조건도 화면에 실제로 보이는 것은 아니다. 화면 전원이 실행 중에 바뀌면 그 실행에 약 1초(켜질 때 약 0.5초)의 멈춤이 든다(`displayEvents`로 가른다).
 - 기본 조건은 페이지에 원격 디버깅(CDP)이 붙은 채로 잰다(재는 동안은 아무것도 보내지 않는다) — `~nocdp`로 뺀다. 측정용 앱의 CSP는 `connect-src`에 `http://127.0.0.1:*`가 더 있다.
 - UDP 포트는 스크립트가 빈 포트를 찾아 닫은 뒤 앱이 다시 연다 — 그 사이 다른 프로그램이 가져가면 그 실행은 실패한다(재지 못한 실행으로 남는다).
 - 앱은 뜨면서 평소 하는 요청(업데이트 확인)을 한다. WebView2 프로필은 결과 폴더의 `webview2-profile`에 두었다가 끝나면 지운다.
