@@ -256,6 +256,7 @@ node scripts/app-level-gap.mjs --csv <out.csv> <결과 폴더…>               
 | `…~nocdp` | 원격 디버깅 포트를 열지 않는다. **없으면(기본) 포트를 열고 Playwright를 붙여 두기만 한다**(재는 동안 아무것도 보내지 않는다 — 12-31 첫 측정과 같은 조건) |
 | `…~norepaint` | 기록기가 프레임마다 다시 그리지 않는다(프레임 기록도 없다 — `raf`가 빈다). 제품 화면에 가장 가깝다 |
 | `…~nosub` | 믹스를 구독하지 않는다(대조): 엔진 · 화면 · 통계 폴링은 같고 채널 둘만 없다 |
+| `…~keep<ms>` | `~norepaint`와 같이: 기록기가 그 간격(10 ms 이상)마다 2픽셀 점을 **한 번** 다시 그린다(프레임 하나 — "아주 가끔 그리면 어떤가"를 볼 때. 그린 횟수는 `draw.keepPaints`) |
 | `…+half` | 논리 프로세서 **하나 걸러 하나**에만 같은 부하(PC 전체 약 50%) |
 | `…+load` | **모든** 논리 프로세서에 보통 우선순위로 헛도는 프로세스 하나씩(10절 `+load`의 부하). 앱·상대 엔진은 코어에 묶지 않는다(`--affinity-mask` 없음 — 묶은 실행에서만 본 시스템 전체 멈춤을 피한다, [probe-stall-2026-12-30](overhaul/probe-stall-2026-12-30.md)) |
 
@@ -267,7 +268,7 @@ node scripts/app-level-gap.mjs --csv <out.csv> <결과 폴더…>               
 | `chunks.js` · `chunks.engine` | 믹스 청크(20 ms마다, 7680바이트 — Tauri는 1024바이트를 넘는 raw를 `eval` + 페이지의 fetch로 보낸다)의 같은 값. 레벨 채널과 같은 IPC 줄을 쓴다 |
 | `mixTap` | 엔진이 스스로 센 믹스 탭 통계(`EngineStats.mixTap` — 설계 4절)를 기록기가 `engine_stats`로 **재는 구간의 처음 · 끝(구독 해제 앞) · 해제 뒤**에 읽은 것(`start` · `end` · `after`). `droppedFrames` · `overflows` · `slowSends`는 **끝 − 처음**(재는 동안 탭 링이 가득 차 버린 프레임 — 장치 레이트 · 넘침 횟수 · 100 ms를 넘긴 보내기 수), `sendMaxMs`는 끝에서 읽은 "엔진 시작부터 가장 긴 보내기"(`sendMaxStartMs`와 같으면 구간 안에 그보다 긴 것은 없었다 — 구간만의 최대는 `engine.sendUs` · `chunks.engine.sendUs`), `subscriptionKept`는 처음 · 끝의 `subscriptionId`가 기록기가 건 구독 번호였는지, `detached` · `detachedNow`는 해제 뒤 값(해제 때 250 ms 안에 끝나지 않아 떼어 둔 탭 스레드 수 · 그중 아직 안 끝난 수). 통계를 10초 안에 못 읽으면 그 칸이 빈다. `~nosub`에서는 구독이 없어 넘침을 세지 않는다(`subscribed` false). CSV `tapDroppedFrames` · `tapOverflows` · `tapSlowSends` · `tapSendMaxMs` · `tapSendMaxStartMs` · `tapSubscriptionId` · `tapSubscriptionLost`(1 = 내 구독이 아니었다) · `tapDetached` · `tapDetachedNow`. 2027-01-01 전의 기록에는 없다(빈칸). `engine_stats` 호출이 셋 는다(처음 · 끝 · 해제 뒤 — 재는 동안에는 늘지 않는다). 처음 읽기는 구간 시작 바로 앞에서 답을 기다리므로 `끝 − 처음`이 덮는 구간은 잰 구간보다 통계 왕복만큼(수 ms) 넓다. 해제 뒤 통계를 못 읽으면 `detached` · `detachedNow`는 빈칸이다 |
 | `raf` | 프레임 간격(`requestAnimationFrame`)·초당 프레임. **기록기가 프레임마다 2픽셀 점의 투명도를 바꾼다**: WebView2는 화면에 바뀐 것이 없으면 rAF를 수백 ms씩 부르지 않는다(막대가 쉬는 동안 — 멈춤이 아니다). 그래서 이 측정에서는 초당 약 60프레임이 늘 돈다(제품보다 화면 일이 조금 많다) |
-| `draw` | **제품이 스스로 그린 일**(기록기의 점은 뺀다): 초당 인라인 스타일(`style` · `data-off`)을 쓴 횟수 `styleWritesPerS`, Web Animations를 건 횟수 `animatesPerS`, 앱이 창 최소화를 알고 있었는지 `minimizedAttr`(`<html data-window-minimized>` — 구간의 처음>끝. 이 속성을 붙이는 변경은 제품에 싣지 않았다: [minimized-draw-2027-01-01](overhaul/minimized-draw-2027-01-01.md)). 프레임을 만들지 않고 센다(MutationObserver · `Element.animate` 감싸기). `raf`는 기록기가 프레임을 늘 돌리므로 "최소화된 창이 그리기를 쉬는가"는 이 값으로 본다. **이 관찰자와 감싸기는 2027-01-01부터 늘 걸려 있다**(다시 그리는 조건에서는 기록기의 점이 초당 약 60번 관찰자를 깨운다 — 걸러서 버린다): 페이지 쪽 값은 2026-12-31 실행과 엄밀히 같은 조건이 아니다. 창을 주기적으로 최소화/복원하며 재려면 `scripts/app-level-gap-toggle.ps1`을 같이 돌린다 |
+| `draw` | **제품이 스스로 그린 일**(기록기의 점은 뺀다): 초당 인라인 스타일(`style` · `data-off`)을 쓴 횟수 `styleWritesPerS`, Web Animations를 건 횟수 `animatesPerS`, 앱이 창 최소화를 알고 있었는지 `minimizedAttr`(`<html data-window-minimized>` — 구간의 처음>끝. 이 속성을 붙이는 변경은 제품에 싣지 않았다: [minimized-draw-2027-01-01](overhaul/minimized-draw-2027-01-01.md), 조용한 PC에서 다시 잰 [minimized-draw-2027-01-02](overhaul/minimized-draw-2027-01-02.md)). 프레임을 만들지 않고 센다(MutationObserver · `Element.animate` 감싸기). `raf`는 기록기가 프레임을 늘 돌리므로 "최소화된 창이 그리기를 쉬는가"는 이 값으로 본다. **이 관찰자와 감싸기는 2027-01-01부터 늘 걸려 있다**(다시 그리는 조건에서는 기록기의 점이 초당 약 60번 관찰자를 깨운다 — 걸러서 버린다): 페이지 쪽 값은 2026-12-31 실행과 엄밀히 같은 조건이 아니다. 창을 주기적으로 최소화/복원하며 재려면 `scripts/app-level-gap-toggle.ps1`을 같이 돌린다(바꾼 때를 적어 느린 보내기와 맞춰 보려면 [minimized-draw-2027-01-02-data](overhaul/minimized-draw-2027-01-02-data)의 `toggle-log.ps1` · `toggle-match.mjs`) |
 | `webviewCpu` | 구독 직후부터 기록을 받을 때까지(재는 구간 + 앞뒤 몇 초) 앱 프로세스와 그 WebView2 프로세스(브라우저 · 렌더러 · GPU)가 쓴 CPU, 코어 하나 기준 %. CSV `rendererCpuPct` · `gpuCpuPct` · `browserCpuPct` · `appCpuPct` |
 | `timer` | 페이지의 20 ms `setInterval` 간격 — 프레임과 따로 JS 메인 스레드가 도는지 |
 | `appMain` | 앱 메인 스레드(이벤트 루프)에 20 ms마다 부친 빈 일이 50 ms 넘게 밀린 횟수 · 가장 길게 밀린 시간(`<머리말>-main.json` — 앱이 떠 있는 동안). 감시 스레드는 보통 우선순위라 `+load`에서는 덜 부친다(`posted`) |
@@ -300,7 +301,7 @@ node scripts/app-level-gap.mjs --csv <out.csv> <결과 폴더…>               
 
 저장소에 싣는 것: 결과 파일의 경로에서 계정 이름은 `<user>`로 바뀌고 덤프는 파일 이름만 적힌다(도구가 그렇게 쓴다). 실행마다 20 ms 넘게 걸린 보내기만 담은 `raw/<실행>-slow-sends.json`이 남는다 — 보낸 기록 전체(`-chunks.json` · `-levels.json`)를 싣지 않아도 `node scripts/probe-stall/send-vs-probe.mjs <묶음 폴더>`(느린 보내기가 어느 감시와 같은 때였나)를 다시 돌릴 수 있다.
 
-결과: [app-level-gap-2026-12-31](overhaul/app-level-gap-2026-12-31.md), 그 1초짜리 막힘의 까닭 [display-stall-2027-01-01](overhaul/display-stall-2027-01-01.md).
+결과: [app-level-gap-2026-12-31](overhaul/app-level-gap-2026-12-31.md), 그 1초짜리 막힘의 까닭 [display-stall-2027-01-01](overhaul/display-stall-2027-01-01.md), 최소화된 창의 그리기를 쉬게 해 본 것(싣지 않음) [minimized-draw-2027-01-02](overhaul/minimized-draw-2027-01-02.md)(두 팔을 번갈아 돌리는 셸 스크립트 · 짝 통계 스크립트가 그 자료 폴더에 있다).
 
 한계 — 이 도구가 **재지 않는 것**:
 - **관람자까지의 나머지 길**: 틀 만들기 → WebRTC 데이터 채널 → 관람자 브라우저의 늦춰 그리기·500 ms 판정. 기록기의 레벨 콜백은 시각만 적는다(제품의 `levelFrameSender`·`dc.send`는 부르지 않는다). 제품의 믹스 청크 콜백이 하는 AudioWorklet `postMessage`도 없다.

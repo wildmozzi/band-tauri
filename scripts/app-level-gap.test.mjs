@@ -5,15 +5,16 @@ import { readFileSync } from 'node:fs'
 import { ENGINE_CONFIG, FIRST_SEQ, POKES, analyze, conditionSpec, flatten, freezeSpec, gapStats, matchDisplay, parseArgs, quantile, renderMarkdown, tauriConfig, toCsv, redactPaths, slowSendRows } from './app-level-gap.mjs'
 
 test('조건 이름: 엔진 수 · 창 상태 · 부하 · 팔(원격 디버깅 · 다시 그리기 · 구독)', () => {
-  const base = { half: false, cdp: true, repaint: true, subscribe: true }
+  const base = { half: false, cdp: true, repaint: true, subscribe: true, keepMs: 0 }
   assert.deepEqual(conditionSpec('e2-vis'), { name: 'e2-vis', engines: 2, window: 'vis', load: false, ...base })
   assert.deepEqual(conditionSpec('e6-min+load'), { name: 'e6-min+load', engines: 6, window: 'min', load: true, ...base })
   // +half: 논리 프로세서 절반에만 부하
   assert.deepEqual(conditionSpec('e6-vis+half~nocdp'), { name: 'e6-vis+half~nocdp', engines: 6, window: 'vis', load: false, ...base, half: true, cdp: false })
   assert.equal(conditionSpec('e3-occ').window, 'occ')
-  assert.deepEqual(conditionSpec('e6-vis~nocdp~norepaint'), { name: 'e6-vis~nocdp~norepaint', engines: 6, window: 'vis', load: false, half: false, cdp: false, repaint: false, subscribe: true })
-  assert.deepEqual(conditionSpec('e6-vis+load~nosub'), { name: 'e6-vis+load~nosub', engines: 6, window: 'vis', load: true, half: false, cdp: true, repaint: true, subscribe: false })
-  for (const bad of ['e1-vis', 'e7-vis', 'e2', 'e2-hidden', 'e2-vis+awake', 'e2-vis+load+half', 'room', 'e2-vis~cdp', 'e2-vis~nocdp~nocdp', 'e2-vis~']) assert.throws(() => conditionSpec(bad), /모르는 조건/)
+  assert.deepEqual(conditionSpec('e6-vis~nocdp~norepaint'), { name: 'e6-vis~nocdp~norepaint', engines: 6, window: 'vis', load: false, half: false, cdp: false, repaint: false, subscribe: true, keepMs: 0 })
+  assert.equal(conditionSpec('e6-min~nocdp~norepaint~keep1000').keepMs, 1000)
+  assert.deepEqual(conditionSpec('e6-vis+load~nosub'), { name: 'e6-vis+load~nosub', engines: 6, window: 'vis', load: true, half: false, cdp: true, repaint: true, subscribe: false, keepMs: 0 })
+  for (const bad of ['e1-vis', 'e7-vis', 'e2', 'e2-hidden', 'e2-vis+awake', 'e2-vis+load+half', 'room', 'e2-vis~cdp', 'e2-vis~nocdp~nocdp', 'e2-vis~', 'e2-min~keep0', 'e2-min~keep5', 'e2-min~keep100~keep200']) assert.throws(() => conditionSpec(bad), /모르는 조건/)
 })
 
 test('인자', () => {
@@ -136,7 +137,10 @@ test('실행 요약: 구독 해제가 안 돌아온 실행, 청크 send는 측�
 test('실행 요약: 제품이 스스로 그린 일(초당)과 프로세스 CPU — 기록기가 없던 옛 기록에는 빈칸', () => {
   const page = { levels: [], chunkAt: [], raf: [], tick: [], stats: [], rtt: [], measure0: 1000, measure1: 3000, draw: { styleWrites: 45, animates: 8, minimizedAttr: [true, true] } }
   const a = analyze({ page, appLevels: null, appChunks: null, peers: null })
-  assert.deepEqual(a.draw, { styleWritesPerS: 22.5, animatesPerS: 4, minimizedAttr: [true, true] })
+  assert.deepEqual(a.draw, { styleWritesPerS: 22.5, animatesPerS: 4, minimizedAttr: [true, true], keepPaints: 0 })
+  // ~keep<ms>: 기록기가 가끔 그린 횟수
+  const kept = analyze({ page: { ...page, keepPaints: 2 }, appLevels: null, appChunks: null, peers: null })
+  assert.equal(flatten({ round: 0, condition: 'e2-min~keep1000', keepMs: 1000, result: kept }).keepPaints, 2)
   const f = flatten({ round: 0, condition: 'e2-min~nosub', result: a, webviewCpu: { app: 1.234, browser: 0.4, renderer: 2.556, gpu: 0, other: 0 } })
   assert.deepEqual([f.drawStyleWritesPerS, f.drawAnimatesPerS, f.minimizedAttr, f.rendererCpuPct, f.gpuCpuPct, f.appCpuPct], [22.5, 4, '1>1', 2.56, 0, 1.23])
   const old = analyze({ page: { ...page, draw: undefined }, appLevels: null, appChunks: null, peers: null })

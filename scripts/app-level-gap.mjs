@@ -14,11 +14,12 @@
 //      보내기가 300 ms 넘게 돌아오지 않으면 그 순간의 미니덤프(`<실행>-stuck-N.dmp`)를 쓴다.
 //   측정 구간 = 레벨 묶음 seq 30(구독 뒤 약 3초)부터 구독 해제까지.
 //
-// 조건 이름: `e<엔진 수>-<창>[+load|+half][~nocdp][~norepaint][~nosub]`
+// 조건 이름: `e<엔진 수>-<창>[+load|+half][~nocdp][~norepaint][~nosub][~keep<ms>]`
 //   엔진 수 2(나 + 상대 1명)~6, 창 `vis`(맨 위에 보임) · `min`(최소화) · `occ`(다른 창이 다 덮음),
 //   `+load` = 모든 논리 프로세서에 보통 우선순위로 헛도는 프로세스 하나씩(10절의 `+load`와 같은 부하 — 다만 앱을 코어에 묶지 않는다).
 //   기본은 원격 디버깅(CDP)을 붙여 두고(재는 동안 아무것도 보내지 않는다) 기록기가 프레임마다 2픽셀 점을 다시 그린다.
 //   `~nocdp` = 원격 디버깅 포트를 열지 않는다 · `~norepaint` = 다시 그리기도 프레임 기록도 없다 · `~nosub` = 믹스를 구독하지 않는다(대조).
+//   `~keep<ms>` = 기록기가 그 간격마다 2픽셀 점을 한 번 다시 그린다(프레임 하나 — "아주 가끔 그리면 어떤가").
 //
 // 사용(먼저 `cd client && npm run e2e:build`, 그리고 `cd client/src-tauri`에서 아래 둘 — TAURI_CONFIG는 미리보기 화면을 묻고,
 // 페이지가 이 스크립트에 말할 수 있게 CSP의 connect-src에 `http://127.0.0.1:*`를 더한다. MEASURE.md 11절에 PowerShell 꼴도 있다):
@@ -51,6 +52,7 @@ const PAGE_QUERY = 'view=performer&theme=dark&levels=live'
 /** 구독 뒤 재기 시작까지(레벨 묶음 `FIRST_SEQ`개 = 3초) */
 const WARMUP_MS = (FIRST_SEQ / 10) * 1000
 const FLAGS = ['nocdp', 'norepaint', 'nosub']
+const KEEP_FLAG = /^keep([1-9]\d{1,5})$/
 /** 이보다 오래 걸린 보내기는 때를 따로 적는다 */
 const SLOW_SEND_US = 100_000
 
@@ -58,10 +60,11 @@ const SLOW_SEND_US = 100_000
 
 /** `e2-vis+load~nocdp` → { name, engines, window, load, cdp, repaint, subscribe } */
 export function conditionSpec(name) {
-  const m = /^e([2-6])-(vis|min|occ)(\+load|\+half)?((?:~[a-z]+)*)$/.exec(name)
+  const m = /^e([2-6])-(vis|min|occ)(\+load|\+half)?((?:~[a-z0-9]+)*)$/.exec(name)
   const flags = m ? m[4].split('~').filter(Boolean) : []
-  if (!m || flags.some((f) => !FLAGS.includes(f)) || new Set(flags).size !== flags.length) throw new Error(`모르는 조건: ${name} (꼴: e<2~6>-<vis|min|occ>[+load|+half][~nocdp][~norepaint][~nosub] — 예: e2-vis, e6-min+load, e6-vis~nocdp)`)
-  return { name, engines: Number(m[1]), window: m[2], load: m[3] === '+load', half: m[3] === '+half', cdp: !flags.includes('nocdp'), repaint: !flags.includes('norepaint'), subscribe: !flags.includes('nosub') }
+  const keep = flags.filter((f) => KEEP_FLAG.test(f))
+  if (!m || flags.some((f) => !FLAGS.includes(f) && !KEEP_FLAG.test(f)) || new Set(flags).size !== flags.length || keep.length > 1) throw new Error(`모르는 조건: ${name} (꼴: e<2~6>-<vis|min|occ>[+load|+half][~nocdp][~norepaint][~nosub][~keep<ms>] — 예: e2-vis, e6-min+load, e6-vis~nocdp)`)
+  return { name, engines: Number(m[1]), window: m[2], load: m[3] === '+load', half: m[3] === '+half', cdp: !flags.includes('nocdp'), repaint: !flags.includes('norepaint'), subscribe: !flags.includes('nosub'), keepMs: keep.length ? Number(KEEP_FLAG.exec(keep[0])[1]) : 0 }
 }
 
 /** 재는 구간 한가운데에서 하는 실험의 종류(`--poke <종류>:<ms>`, 옛 이름 `--freeze`) — 뜻은 MEASURE.md 11절 */
@@ -251,7 +254,7 @@ export function analyze({ page, appLevels, appChunks, appMain = null, peers, fra
     // 제품이 스스로 그린 일(초당): 인라인 스타일을 쓴 횟수, Web Animations를 건 횟수, 앱이 "창 최소화"를 알고 있었는지(구간의 처음>끝)
     draw:
       page.draw && t0 !== null && t1 > t0
-        ? { styleWritesPerS: round(page.draw.styleWrites / ((t1 - t0) / 1000), 1), animatesPerS: round(page.draw.animates / ((t1 - t0) / 1000), 1), minimizedAttr: page.draw.minimizedAttr }
+        ? { styleWritesPerS: round(page.draw.styleWrites / ((t1 - t0) / 1000), 1), animatesPerS: round(page.draw.animates / ((t1 - t0) / 1000), 1), minimizedAttr: page.draw.minimizedAttr, keepPaints: page.keepPaints ?? 0 }
         : null,
     audioContext: page.audioContext ?? null,
     // 재는 동안 탭 링이 넘쳐 버린 프레임(장치 레이트) · 넘침 횟수 · 100 ms 넘긴 보내기 수(끝 − 처음), 가장 긴 보내기(엔진 시작부터의
@@ -329,6 +332,8 @@ export function flatten(run) {
     drawStyleWritesPerS: a.draw?.styleWritesPerS,
     drawAnimatesPerS: a.draw?.animatesPerS,
     minimizedAttr: a.draw?.minimizedAttr.map((m) => (m ? 1 : 0)).join('>'),
+    keepMs: run.keepMs ?? 0,
+    keepPaints: a.draw?.keepPaints,
     rendererCpuPct: round(run.webviewCpu?.renderer, 2),
     gpuCpuPct: round(run.webviewCpu?.gpu, 2),
     browserCpuPct: round(run.webviewCpu?.browser, 2),
@@ -591,6 +596,10 @@ const PAGE_PROBE = `(() => {
       // 같은 정책이 걸리는 AudioContext가 도는가(제품의 믹스 그래프는 여기서 만들지 않는다 — 참고 값)
       try { const ctx = new AudioContext(); S.audioContext = ctx.state; ctx.close() } catch (e) { S.audioContext = String(e) }
       if (CFG.repaint) { document.body.appendChild(dot); requestAnimationFrame(frame) }
+      // ~keep<ms>: 그 간격마다 점을 한 번 다시 그린다(프레임 하나)
+      let keeper = null
+      S.keepPaints = 0
+      if (CFG.keepMs && !CFG.repaint) { document.body.appendChild(dot); keeper = setInterval(() => { dot.style.opacity = flip++ % 2 ? '0.5' : '0.6'; S.keepPaints++ }, CFG.keepMs) }
       // 20 ms 타이머: 프레임(rAF)과 따로, 페이지의 JS 메인 스레드가 도는지 본다
       const ticker = setInterval(() => S.tick.push(performance.now()), 20)
       const timer = setInterval(async () => {
@@ -647,6 +656,7 @@ const PAGE_PROBE = `(() => {
       running = false
       clearInterval(timer)
       clearInterval(ticker)
+      if (keeper) clearInterval(keeper)
       S.visibility1 = document.visibilityState
       await post('/result', S)
     } catch (e) {
@@ -952,7 +962,7 @@ function killLive() {
 }
 
 async function runOne(spec, o, out, tag, chromium, display) {
-  const run = { condition: spec.name, engines: spec.engines, window: spec.window, load: spec.load, half: spec.half, cdp: spec.cdp, repaint: spec.repaint, subscribe: spec.subscribe, startedAt: new Date().toISOString() }
+  const run = { condition: spec.name, engines: spec.engines, window: spec.window, load: spec.load, half: spec.half, cdp: spec.cdp, repaint: spec.repaint, subscribe: spec.subscribe, keepMs: spec.keepMs, startedAt: new Date().toISOString() }
   const startedMs = Date.now()
   const cdpPort = spec.cdp ? await freePort(false) : null
   const udpPort = await freePort(true)
@@ -980,7 +990,7 @@ async function runOne(spec, o, out, tag, chromium, display) {
     const ctl = await startControl()
     cleanup.push(ctl.close)
     const pageJs = `${prefix}-page.js`
-    writeFileSync(pageJs, PAGE_PROBE.replace('__CFG__', JSON.stringify({ base: ctl.base, query: PAGE_QUERY, config: ENGINE_CONFIG, seconds: o.seconds, warmupMs: WARMUP_MS, repaint: spec.repaint, subscribe: spec.subscribe, listen: ['list', 'list-main', 'emit', 'emit-main', 'emit-main+browser'].includes(o.freeze?.target), slowMs: o.freeze?.ms ?? 0 })))
+    writeFileSync(pageJs, PAGE_PROBE.replace('__CFG__', JSON.stringify({ base: ctl.base, query: PAGE_QUERY, config: ENGINE_CONFIG, seconds: o.seconds, warmupMs: WARMUP_MS, repaint: spec.repaint, subscribe: spec.subscribe, keepMs: spec.keepMs, listen: ['list', 'list-main', 'emit', 'emit-main', 'emit-main+browser'].includes(o.freeze?.target), slowMs: o.freeze?.ms ?? 0 })))
     const app = spawn(o.appExe, [], {
       stdio: 'ignore',
       env: {
