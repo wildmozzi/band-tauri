@@ -4,7 +4,7 @@ import { act, cleanup, createEvent, fireEvent, render, screen } from '@testing-l
 import { createRef, StrictMode, useRef, useState } from 'react'
 import { PRESS_SETTLE_MS } from './useRowScroll'
 import { resetReducedMotion } from './glide'
-import { installLevelMotion, resetLevelMotion } from './levelMotion'
+import { forceLevelSteps, installLevelMotion, resetLevelMotion } from './levelMotion'
 import {
   Avatar,
   Checkbox,
@@ -392,6 +392,25 @@ describe('Meter', () => {
       expect(started).toHaveLength(2)
       expect(fills(container)).toEqual(['102'])
       expect(bar.hasAttribute('data-off')).toBe(true) // 다 꺼지면 창을 숨긴다
+    })
+
+    it('계단을 억지로 켜면(미리보기 ?motion=step) 내릴 때도 움직임을 걸지 않고 바로 그린다. 끄면 다시 건다', () => {
+      const { set, container } = setup(0.5)
+      set(0.8)
+      forceLevelSteps(true)
+      clock.mockReturnValue(1100)
+      set(0.6)
+      expect(started).toEqual([])
+      expect(fills(container)).toEqual(['40.00'])
+      clock.mockReturnValue(1200)
+      set(0.2)
+      expect(started).toEqual([])
+      expect(fills(container)).toEqual(['80.00'])
+      forceLevelSteps(false)
+      set(0.8)
+      clock.mockReturnValue(1300)
+      set(0.75)
+      expect(started).toHaveLength(2)
     })
 
     it('많이 내려가야 하면 바닥까지 가는 움직임을 한 번만 건다 — 그 뒤의 더 낮은 값은 아무것도 쓰지 않고, 닿을 때가 되면 그 값에서 멈춘다', () => {
