@@ -71,6 +71,23 @@ struct TapThread {
     handle: JoinHandle<HeapCons<rt::TapSample>>,
 }
 
+/// 탭 스레드가 링을 읽는 동안 `TapCounters`의 구독 표시를 켜 둔다(출력 콜백이 그동안만 넘침을 센다). 링을 비운 **뒤에** 만든다 —
+/// 순서가 계수의 뜻이다(`band_dsp::stats::TapCounters`).
+struct TapCounting(Arc<AudioCounters>);
+
+impl TapCounting {
+    fn begin(counters: Arc<AudioCounters>) -> Self {
+        counters.tap.set_active(true);
+        Self(counters)
+    }
+}
+
+impl Drop for TapCounting {
+    fn drop(&mut self) {
+        self.0.tap.set_active(false);
+    }
+}
+
 /// 엔진이 소유한 스레드와 정지 신호. 띄우는 곳은 `startup`(오디오·워커)·`Backing::attach`·`subscribe_mix`이고, 멈추는 순서는
 /// `Engine::stop`이 정한다.
 struct Threads {
@@ -569,14 +586,24 @@ impl Engine {
         let stop = Arc::new(AtomicBool::new(false));
         let st = stop.clone();
         // 레벨 묶음에 필요한 것(탭 스레드로 넘긴다): 슬롯 공유 상태, PA 전체 음량, 콜백 시작·끝 횟수, ssrc → 피어 ID(녹음 트랙 이름과 같은 표).
-        let level_parts = levels.map(|cb| {
+        let level_parts = levels.map(|mut cb| {
             let net = self.net.as_ref().map(|n| n.shared().clone());
             let resolve: levels::PeerLookup = Box::new(move |ssrc| net.as_ref().and_then(|n| n.peer_id_for_ssrc(ssrc)));
-            (self.source_bank.clone(), self.controls.clone(), self.counters.clone(), resolve, cb)
+            // 레벨 묶음 보내기도 믹스 청크처럼 걸린 시간을 잰다(`TapCounters::note_send`).
+            let counters = self.counters.clone();
+            let timed: levels::LevelsCallback = Box::new(move |l| {
+                let t0 = Instant::now();
+                cb(l);
+                counters.tap.note_send(t0.elapsed().as_micros() as u64);
+            });
+            (self.source_bank.clone(), self.controls.clone(), self.counters.clone(), resolve, timed)
         });
+        let counters = self.counters.clone();
         let spawned = std::thread::Builder::new().name("band-mix-tap".into()).spawn(move || {
             // 구독 전 쌓인(가득 찬) 오래된 믹스는 버린다.
             cons.clear();
+            // 이제부터 링이 가득 차 버린 것은 잃은 것이다: 출력 콜백이 세기 시작한다. 스레드가 어떻게 끝나든(콜백 panic 포함) 끈다.
+            let _counting = TapCounting::begin(counters.clone());
             // 레벨 창의 기준도 같은 자리에서 잡는다: 구독 전 구간은 첫 창에 들지 않는다.
             let mut level_tap = level_parts.map(|(bank, controls, counters, resolve, cb)| levels::LevelTap::new(bank, controls, counters, resolve, cb));
             let mut tmp = vec![0f32; 8192];
@@ -602,7 +629,10 @@ impl Engine {
                     for s in &chunk[..n] {
                         bytes.extend_from_slice(&s.to_le_bytes());
                     }
+                    // 보내기 하나가 스레드를 붙잡은 시간(P3-22b): 받는 쪽(Tauri 채널)이 밀리면 그동안 링을 읽지 못한다.
+                    let t0 = Instant::now();
                     cb(bytes);
+                    counters.tap.note_send(t0.elapsed().as_micros() as u64);
                     sent += 1;
                 }
                 if let Some(l) = level_tap.as_mut() {

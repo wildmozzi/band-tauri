@@ -422,6 +422,11 @@ pub struct Sample {
     /// 아니다 — 같은 가명이 상대의 zip에 이미 피어 id로 들어간다. NAT처럼 같은 세션에서 **값이 바뀐 줄에만** 넣는다.
     #[serde(rename = "selfPeer", skip_serializing_if = "Option::is_none")]
     pub(crate) self_peer: Option<String>,
+    /// 믹스 탭 넘침·보내기 시간(`EngineStats.mixTap` — 엔진 시작부터 누적, P3-22b). 한 번이라도 구독한 세션에서 **값이 바뀐 줄에만**
+    /// 넣는다(구독 시작·끝, 넘침, 더 긴 보내기). 키가 없는 줄은 직전 값 그대로다. 링이 넘쳐 그 줄을 버리면 같은 세션의 다음 줄로
+    /// 옮긴다(`fold_dropped`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) mix_tap: Option<crate::engine::report::MixTapStats>,
     /// 음원 정렬 진단(진단 형식 4, `BackingSample`). 곡이 적재돼 있을 때만.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) backing: Option<BackingSample>,
@@ -502,6 +507,7 @@ impl Sample {
             send_queue_p99_ms: s.send_queue.filter(|q| q.packets > 0).map(|q| (q.p99_ms * 100.0).round() / 100.0),
             nat: None,
             self_peer: None,
+            mix_tap: s.mix_tap.filter(|m| !m.is_untouched()),
             backing: None,
             conn: Vec::new(),
         }
@@ -536,6 +542,9 @@ impl Sample {
         if next.self_peer.is_none() {
             next.self_peer = dropped.self_peer;
         }
+        if next.mix_tap.is_none() {
+            next.mix_tap = dropped.mix_tap;
+        }
     }
 }
 
@@ -552,6 +561,11 @@ pub(crate) fn session_placement(tl: &Timeline, session: u64) -> Option<crate::sy
         };
     }
     acc
+}
+
+/// 타임라인에서 세션 `session`의 믹스 탭 통계(P3-22b): 그 세션에서 마지막으로 기록된 값(누적 값이라 그것이 지금 값이다). 없으면 None.
+pub(crate) fn session_mix_tap(tl: &Timeline, session: u64) -> Option<crate::engine::report::MixTapStats> {
+    tl.iter().filter(|s| s.session == session).filter_map(|s| s.mix_tap).last()
 }
 
 /// 타임라인에서 세션 `session`의 스레드 정책(P1-21 2단계): 그 세션에서 마지막으로 기록된 값. 없으면 None.

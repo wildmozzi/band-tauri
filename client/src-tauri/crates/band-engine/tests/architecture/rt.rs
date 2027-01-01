@@ -165,7 +165,7 @@ const RT_CODE: &[(&str, RtPick, &[&str])] = &[
     // (`counters.rt_timing.record_{in,out}` → `nanos`·`histo::bucket_of`). 같은 파일의 나머지(믹스 합산·RMS 등)는 워커·제어 평면 쪽이다 —
     // 워커 경로의 할당은 하네스(`tests/sim`)의 계수 단언과 `rt_alloc`이 동적으로 본다. RT에서 새 `band_dsp` 함수를 부르면 여기에 넣는다 — 안 넣으면 `rt_external_items`(경로로 쓰는 RT_CODE 밖 함수)나 `rt_uncovered_callees`(이 파일들의 목록 밖 함수)가 실패한다(#162 리뷰 L-1).
     ("crates/band-dsp/src/mixer.rs", RtPick::Only(&["soft_clip"]), &[]),
-    ("crates/band-dsp/src/stats.rs", RtPick::Only(&["load", "store", "add"]), &[]),
+    ("crates/band-dsp/src/stats.rs", RtPick::Only(&["load", "store", "add", "note_dropped", "counting"]), &[]),
     ("crates/band-dsp/src/rt_timing.rs", RtPick::Only(&["record_out", "record_in", "nanos"]), &[]),
     ("crates/band-dsp/src/histo.rs", RtPick::Only(&["bucket_of"]), &[]),
 ];

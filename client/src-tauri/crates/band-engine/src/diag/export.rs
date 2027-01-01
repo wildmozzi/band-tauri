@@ -17,7 +17,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use super::mask::mask_text;
-use super::timeline::{session_nat, BackingSample, session_placement, session_policy, session_self, session_send_queue, to_jsonl, Sample, Timeline, SAMPLE_INTERVAL_MS};
+use super::timeline::{session_nat, BackingSample, session_placement, session_policy, session_self, session_mix_tap, session_send_queue, to_jsonl, Sample, Timeline, SAMPLE_INTERVAL_MS};
 use super::Diagnostics;
 use band_dsp::config::EngineConfig;
 use crate::engine::device::DeviceInfo;
@@ -77,6 +77,13 @@ timeline.jsonl  1초 간격 엔진 통계(최근 최대 60분): 백엔드·장�
                 끝(ms: 0·1·2·5·10·20·50·100·200·500)입니다. tickMs만 크고 offCpuMs가 작으면 밀린 것이 아니라 곡 시작·
                 이동 때의 디코드 시간입니다. 0.1초(앞서 채운 양)보다 길게 밀리면 underrunFrames가 늡니다.
                 lastStats의 feeder는 곡을 적재한 뒤 전체입니다.
+                mixTap(관람 방송용 믹스를 내보내는 쪽, 한 번이라도 방송을 구독한 세션에서 값이 바뀐 줄에만): subscribed
+                (지금 구독 중), 엔진 시작부터 누적인 droppedFrames(내보내는 스레드가 늦어 버린 프레임 수 — sampleRate로
+                나누면 초. 관람자에게 가는 소리에서만 빠지고 연주자가 듣는 소리와는 무관)·overflows(버리기 시작한 횟수)·
+                sendMaxMs(보내기 하나에 붙잡힌 가장 긴 시간 — 엔진 시작부터의 최대)·slowSends(100 ms를 넘긴 보내기 수).
+                droppedFrames는 관람자가 잃은 소리의 하한입니다: 버리지 않고 늦게 몰아서 내보낸 소리는 받는 쪽(관람 방송
+                버퍼)이 지연을 줄이려고 버리므로, 0이어도 sendMaxMs가 크면 관람자에게는 끊김이 있었습니다. 키가 없는 줄은
+                직전 값 그대로이고 engine.json lastStats에는 그 세션의 마지막 값이 있습니다.
 logs/           최근 앱 로그(마스킹됨)
 
 넣지 않거나 가린 것
@@ -258,6 +265,7 @@ pub fn build(
             s.nat = session_nat(tl, s.session);
             s.self_peer = session_self(tl, s.session);
             s.send_queue_p99_ms = s.send_queue_p99_ms.or_else(|| session_send_queue(tl, s.session));
+            s.mix_tap = s.mix_tap.or_else(|| session_mix_tap(tl, s.session));
             s
         });
         (TimelineInfo::of(tl), to_jsonl(tl), last, last_config.cloned())
@@ -584,7 +592,8 @@ mod tests {
             // timeline.jsonl 해시는 그대로)
             // #364 리뷰: README에 sizedResyncs·clock.restarts·jumpMs 설명(의도한 변경, 해시는 README만)
             // #370 리뷰 M2: README에 backing.feeder 설명(의도한 변경, 해시는 README만)
-            ("README.txt", "dbc95f4a955f3bda60d4e02eaaf5da6902b1615b9e0494cac4cb8b74afdb161e"),
+            // P3-22b: README에 mixTap 설명(의도한 변경 — 구독한 적 없는 입력이라 새 키가 없어 engine.json·timeline.jsonl 해시는 그대로)
+            ("README.txt", "e38032a160375ece71ae0edf388729ef49da9c0e022fb1acc9ead2fcf5a4bc45"),
             ("meta.json", "ffcc340549f6739163e98d550d0843a5a77524ed54b420302db23a41a96a7bf5"),
             // P2-17e: engine.json의 config에 resampleQuality(null), stats에 resampler(null)가 생김(의도한 변경)
             // P1-21 2단계: engine.json의 config에 threadPolicy(null)가 생김(의도한 변경)

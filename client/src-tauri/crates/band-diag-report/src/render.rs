@@ -99,6 +99,14 @@ fn session_summary(out: &mut String, f: &FileReport, s: &SessionReport) {
     }
     let _ = writeln!(out, "| 처리 지연 est 중앙 / p95 / 최대 (ms) | {} |", dist(&s.est_latency_ms));
     let _ = writeln!(out, "| 송신 큐 p99 중앙 / p95 / 최대 (ms) | {} |", dist(&s.send_queue_p99_ms));
+    let tap = match &s.mix_tap {
+        Some(m) => {
+            let lost = m.dropped_s.map(|x| format!("{x:.2}초")).unwrap_or_else(|| "?초".into());
+            format!("{lost}({}프레임) · {}회 · {:.1} ms · {}회", m.dropped_frames, m.overflows, m.send_max_ms, m.slow_sends)
+        }
+        None => "없음(관람 방송을 구독하지 않았거나 옛 엔진)".into(),
+    };
+    let _ = writeln!(out, "| 믹스 탭(관람 방송) 버린 소리 · 넘침 · 가장 긴 보내기 · 100 ms 넘긴 보내기 | {tap} |");
     let nat = match (&s.nat, s.nat_responses) {
         (Some(m), r) => {
             let label = match m.as_str() {

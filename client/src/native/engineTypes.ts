@@ -412,6 +412,20 @@ export interface ResamplerStats {
   outDelayMs: number
 }
 
+/** `EngineStats.mixTap`: 엔진 시작부터 누적(다시 구독해도 이어진다). 설계 4절 "믹스 탭 넘침" */
+export interface MixTapStats {
+  /** 지금 구독 중(`engine_subscribe_mix`) — 넘침은 구독 중에만 센다 */
+  subscribed: boolean
+  /** 탭 스레드가 늦어 버린 프레임 수(장치 레이트). 관람 방송에서만 빠진다 — 연주자가 듣는 소리와 무관. 관람자가 잃은 소리의 하한(몰려 나간 옛 소리는 mixRing이 버린다) */
+  droppedFrames: number
+  /** 버리기 시작한 횟수 */
+  overflows: number
+  /** 보내기 하나(믹스 청크·레벨 묶음)가 탭 스레드를 붙잡은 가장 긴 시간(ms) — 호출 앞뒤의 벽시계, 엔진 시작부터의 최대 */
+  sendMaxMs: number
+  /** 100 ms를 넘긴(초과) 보내기 수 */
+  slowSends: number
+}
+
 export interface EngineStats {
   /** 오디오 장치를 잃으면(콜백 정지) false */
   running: boolean
@@ -423,6 +437,8 @@ export interface EngineStats {
   paLevel: number
   /** "관객 소리 듣기"(`engine_set_pa_monitor`)가 켜져 있다 — 장치 출력이 관객 PA 믹스다(P2-30). 엔진 재시작 간 유지 */
   paMonitor: boolean
+  /** 믹스 탭(관람 방송용 믹스를 내보내는 쪽) 넘침·보내기 시간(P3-22b). 정지 상태면 null */
+  mixTap: MixTapStats | null
   xruns: number
   /** 로컬 처리 지연(GOAL 1절 정의: 입력 버퍼+프레임+출력 링+출력 버퍼). 콜백 구동 믹스라 출력 링은 0 */
   estLatencyMs: number
