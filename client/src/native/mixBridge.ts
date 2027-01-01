@@ -29,6 +29,7 @@ export {
   MixSource,
   MixSourceReleasedError,
   MixSubscribeError,
+  UNSUBSCRIBE_TIMEOUT_MS,
   type MixGraph,
   type MixLease,
   type MixSourceDeps,

@@ -205,6 +205,11 @@ export function analyze({ page, appLevels, appChunks, appMain = null, peers, fra
     unsubscribe: page.unsubscribeMs === undefined && !page.unsubscribeTimedOut ? null : { ms: round(page.unsubscribeMs ?? null, 1), timedOut: Boolean(page.unsubscribeTimedOut), statsAfterMs: round(page.statsAfterUnsubscribeMs ?? null, 1) },
     statsRttMs: valueStats(page.rtt),
     visibility: [page.visibility0, page.visibility1],
+    // 제품이 스스로 그린 일(초당): 인라인 스타일을 쓴 횟수, Web Animations를 건 횟수, 앱이 "창 최소화"를 알고 있었는지(구간의 처음>끝)
+    draw:
+      page.draw && t0 !== null && t1 > t0
+        ? { styleWritesPerS: round(page.draw.styleWrites / ((t1 - t0) / 1000), 1), animatesPerS: round(page.draw.animates / ((t1 - t0) / 1000), 1), minimizedAttr: page.draw.minimizedAttr }
+        : null,
     audioContext: page.audioContext ?? null,
     app: {
       links,
@@ -241,6 +246,13 @@ export function flatten(run) {
     subscribe: run.subscribe === undefined ? '' : run.subscribe ? 1 : 0,
     visibility: a.visibility?.join('>'),
     rafFps: a.raf?.fps,
+    drawStyleWritesPerS: a.draw?.styleWritesPerS,
+    drawAnimatesPerS: a.draw?.animatesPerS,
+    minimizedAttr: a.draw?.minimizedAttr.map((m) => (m ? 1 : 0)).join('>'),
+    rendererCpuPct: round(run.webviewCpu?.renderer, 2),
+    gpuCpuPct: round(run.webviewCpu?.gpu, 2),
+    browserCpuPct: round(run.webviewCpu?.browser, 2),
+    appCpuPct: round(run.webviewCpu?.app, 2),
     rafGapP99Ms: a.raf?.gapMs.p99,
     rafGapMaxMs: a.raf?.gapMs.max,
     rafOver100: a.raf?.gapMs.over100,
@@ -349,7 +361,13 @@ export function renderMarkdown(runs, conditions) {
       ['길이 더한 지연 p99 ms', 'pathExtraP99Ms', cell],
       ['길이 더한 지연 최대 ms', 'pathExtraMaxMs', cell],
       ['못 받은 묶음', 'pathLost', total],
-      ['프레임/초', 'rafFps', cell],
+      ['프레임/초(기록기가 프레임마다 다시 그릴 때)', 'rafFps', cell],
+      ['제품이 스타일을 쓴 횟수/초', 'drawStyleWritesPerS', cell],
+      ['제품이 건 움직임(Web Animations)/초', 'drawAnimatesPerS', cell],
+      ['렌더러 CPU %(코어 하나 기준)', 'rendererCpuPct', (r, k) => cell(r, k, 2)],
+      ['GPU 프로세스 CPU %', 'gpuCpuPct', (r, k) => cell(r, k, 2)],
+      ['WebView2 브라우저 프로세스 CPU %', 'browserCpuPct', (r, k) => cell(r, k, 2)],
+      ['앱 프로세스 CPU %', 'appCpuPct', (r, k) => cell(r, k, 2)],
       ['프레임 간격 p99 ms', 'rafGapP99Ms', cell],
       ['프레임 간격 최대 ms', 'rafGapMaxMs', cell],
       ['페이지 타이머(20 ms) 간격 최대 ms', 'timerGapMaxMs', cell],
@@ -421,6 +439,18 @@ const PAGE_PROBE = `(() => {
     dot.style.opacity = flip++ % 2 ? '0.5' : '0.6'
     requestAnimationFrame(frame)
   }
+  // 제품이 스스로 그리는 일(기록기의 점은 뺀다): 인라인 스타일·data-off를 쓴 횟수와 Web Animations를 건 횟수. 프레임을 만들지 않고 센다 —
+  // 위의 다시 그리기는 프레임을 늘 돌리므로 "프레임/초"로는 제품이 그리기를 쉬는지 알 수 없다(최소화 때 그리기를 쉬는지 볼 때 쓴다)
+  const draw = { styleWrites: 0, animates: 0, on: false }
+  new MutationObserver((records) => {
+    if (draw.on) for (const r of records) if (r.target !== dot) draw.styleWrites++
+  }).observe(document.documentElement, { attributes: true, subtree: true, attributeFilter: ['style', 'data-off'] })
+  const animate = Element.prototype.animate
+  Element.prototype.animate = function (...args) {
+    if (draw.on) draw.animates++
+    return animate.apply(this, args)
+  }
+  const minimizedAttr = () => document.documentElement.hasAttribute('data-window-minimized')
   const pick = (s) => ({ xruns: s.xruns, cpu: s.cpu && { callbackP99Us: s.cpu.callbackP99Us, callbackMaxUs: s.cpu.callbackMaxUs, workerWakeP99Us: s.cpu.workerWakeP99Us, workerWakeMaxUs: s.cpu.workerWakeMaxUs }, peers: s.peers.map((p) => ({ peerId: p.peerId, state: p.state, concealed: p.concealed, late: p.late, bufferMs: p.bufferMs, concealPct: p.concealPct })) })
   document.addEventListener('visibilitychange', () => S.visibilityChanges.push([performance.now(), document.visibilityState]))
   ;(async () => {
@@ -466,8 +496,12 @@ const PAGE_PROBE = `(() => {
       // 여기서부터 결과를 보낼 때까지 스크립트와 주고받지 않는다
       await sleep(CFG.warmupMs)
       S.measure0 = performance.now()
+      draw.on = true
+      const minimized0 = minimizedAttr()
       await sleep(CFG.seconds * 1000)
       S.measure1 = performance.now()
+      draw.on = false
+      S.draw = { styleWrites: draw.styleWrites, animates: draw.animates, minimizedAttr: [minimized0, minimizedAttr()] }
       if (CFG.subscribe) {
         // 구독 해제가 안 돌아오면(60초) 같은 IPC로 engine_stats가 돌아오는지 본다 — 페이지는 살아 있는데 답만 안 오는지 가른다
         const at = performance.now()
@@ -580,6 +614,23 @@ function setWindow(pid, state) {
   const out = ps(`${WIN32}; $h = (Get-Process -Id ${pid}).MainWindowHandle; if ($h -eq 0) { throw 'no window' }; ${act}; Start-Sleep -Milliseconds 800; $r = New-Object W.U+RECT; [void][W.U]::GetWindowRect($h, [ref]$r); "$([W.U]::IsIconic($h))|$($r.L),$($r.T),$($r.R),$($r.B)"`)
   const [iconic, rect] = out.split('|')
   return { iconic: iconic === 'True', rect: rect.split(',').map(Number) }
+}
+
+/**
+ * 이 스크립트가 띄운 앱과 그 WebView2 프로세스들이 지금까지 쓴 CPU 시간(초) — `{ at(ms), app, browser, renderer, gpu, other }`.
+ * WebView2 브라우저 프로세스는 앱의 자식, 렌더러·GPU는 그 자식이다(`--type=`으로 가른다). 두 번 재서 빼면 그 구간의 CPU다
+ */
+function webviewCpuTimes(appPid) {
+  const out = ps(
+    `$all = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CommandLine,KernelModeTime,UserModeTime; $browsers = @($all | Where-Object { $_.ParentProcessId -eq ${appPid} -and $_.Name -eq 'msedgewebview2.exe' }); $ids = @($browsers | ForEach-Object { $_.ProcessId }); $all | Where-Object { $_.ProcessId -eq ${appPid} -or $ids -contains $_.ProcessId -or $ids -contains $_.ParentProcessId } | ForEach-Object { $t = if ($_.ProcessId -eq ${appPid}) { 'app' } elseif ($_.CommandLine -match '--type=([a-z-]+)') { $Matches[1] } else { 'browser' }; "$t|$([uint64]$_.KernelModeTime + [uint64]$_.UserModeTime)" }`,
+  )
+  const sum = { at: Date.now(), app: 0, browser: 0, renderer: 0, gpu: 0, other: 0 }
+  for (const line of out.split(/\r?\n/).filter(Boolean)) {
+    const [type, ticks] = line.split('|')
+    const key = type === 'gpu-process' ? 'gpu' : type in sum && type !== 'at' ? type : 'other'
+    sum[key] += Number(ticks) / 1e7
+  }
+  return sum
 }
 
 /** 앱 창을 다 덮는 맨 위 창(검은 판)을 띄운다 — 이 스크립트가 끝낸다 */
@@ -729,7 +780,16 @@ async function runOne(spec, o, out, tag, chromium) {
     const sys0 = cpuTimes()
     connected.reply()
     ;(await step('/subscribed', 30_000, '구독')).reply()
-    await sleep(WARMUP_MS)
+    // 앱·WebView2 프로세스의 CPU(구독 직후 ~ 기록을 받은 직후 — 재는 구간과 앞뒤 몇 초). 재지 못해도 실행은 계속한다
+    const cpuAt = () => {
+      try {
+        return webviewCpuTimes(app.pid)
+      } catch {
+        return null
+      }
+    }
+    const cpu0 = cpuAt()
+    await sleep(Math.max(0, WARMUP_MS - (cpu0 ? Date.now() - cpu0.at : 0)))
     peers.say('measure')
     await peers.next('재기 시작')
     // 멈춤 실험: 재는 구간 한가운데에서 WebView2 프로세스 하나를 세운다
@@ -749,6 +809,11 @@ async function runOne(spec, o, out, tag, chromium) {
     try {
       const result = await step('/result', o.seconds * 1000 + 60_000 + 10_000 + 30_000, '기록 받기')
       page = result.body
+      const cpu1 = cpuAt()
+      if (cpu0 && cpu1) {
+        const wallS = (cpu1.at - cpu0.at) / 1000
+        run.webviewCpu = Object.fromEntries(['app', 'browser', 'renderer', 'gpu', 'other'].map((k) => [k, ((cpu1[k] - cpu0[k]) / wallS) * 100]))
+      }
       result.reply()
     } catch (e) {
       // 페이지가 아무 말도 없다: 엔진 쪽 기록이 쓰였는지(= 구독은 엔진 안에서 풀렸는지), 원격 디버깅이 붙어 있으면 페이지가 답하는지 남긴다

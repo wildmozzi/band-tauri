@@ -131,6 +131,18 @@ test('실행 요약: 구독 해제가 안 돌아온 실행, 청크 send는 측�
   assert.equal(flatten({ round: 0, condition: 'e6-vis+load', result: a }).unsubscribeTimedOut, 1)
 })
 
+test('실행 요약: 제품이 스스로 그린 일(초당)과 프로세스 CPU — 기록기가 없던 옛 기록에는 빈칸', () => {
+  const page = { levels: [], chunkAt: [], raf: [], tick: [], stats: [], rtt: [], measure0: 1000, measure1: 3000, draw: { styleWrites: 45, animates: 8, minimizedAttr: [true, true] } }
+  const a = analyze({ page, appLevels: null, appChunks: null, peers: null })
+  assert.deepEqual(a.draw, { styleWritesPerS: 22.5, animatesPerS: 4, minimizedAttr: [true, true] })
+  const f = flatten({ round: 0, condition: 'e2-min~nosub', result: a, webviewCpu: { app: 1.234, browser: 0.4, renderer: 2.556, gpu: 0, other: 0 } })
+  assert.deepEqual([f.drawStyleWritesPerS, f.drawAnimatesPerS, f.minimizedAttr, f.rendererCpuPct, f.gpuCpuPct, f.appCpuPct], [22.5, 4, '1>1', 2.56, 0, 1.23])
+  const old = analyze({ page: { ...page, draw: undefined }, appLevels: null, appChunks: null, peers: null })
+  assert.equal(old.draw, null)
+  const g = flatten({ round: 0, condition: 'e2-min~nosub', result: old })
+  assert.deepEqual([g.drawStyleWritesPerS, g.minimizedAttr, g.rendererCpuPct], [undefined, undefined, null])
+})
+
 test('측정용 앱의 TAURI_CONFIG: 미리보기 화면 + connect-src에 127.0.0.1만 더한다', () => {
   const c = JSON.parse(tauriConfig())
   assert.equal(c.build.frontendDist, '../e2e/.dist')
