@@ -49,7 +49,7 @@ export function RecordingPreview({ state }: { state: PreviewRecording }) {
       recordingUrl: state === 'preview' ? url : null,
       recordingError: state === 'error' ? '마이크 권한이 필요합니다.' : null,
       takes,
-      inputLevel: state === 'recording' ? 64 : 12,
+      inputLevel: state === 'recording' ? -14 : null,
       waveform: WAVEFORM,
       startRecording: async () => {},
       stopRecording: nothing,

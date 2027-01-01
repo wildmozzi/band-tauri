@@ -19,6 +19,24 @@ export const STATUS_COPY: Record<RecordingState, { title: string; description: s
   preview: { title: '미리듣기', description: '테이크를 확인하고 루프에 추가하세요.' },
 }
 
+/** 레벨 표시의 바닥(dBFS) — 이보다 작은 소리는 바닥으로 본다 */
+export const LEVEL_FLOOR_DBFS = -60
+
+/** 마이크 표본(-1~1)의 RMS 레벨(dBFS, 0 이하 · 바닥 LEVEL_FLOOR_DBFS) */
+export function levelDbfs(samples: ArrayLike<number>): number {
+  let sum = 0
+  for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i]
+  const rms = samples.length > 0 ? Math.sqrt(sum / samples.length) : 0
+  if (rms <= 0) return LEVEL_FLOOR_DBFS
+  return Math.max(LEVEL_FLOOR_DBFS, Math.min(0, 20 * Math.log10(rms)))
+}
+
+/** 레벨(dBFS) → 막대 채움(0~1): 바닥이 0, 0 dBFS가 1. 잴 수 없으면 0 */
+export const levelFill = (dbfs: number | null): number => (dbfs === null ? 0 : (dbfs - LEVEL_FLOOR_DBFS) / -LEVEL_FLOOR_DBFS)
+
+/** 레벨 글자: 정수 dBFS, 잴 수 없으면 줄표 */
+export const levelText = (dbfs: number | null): string => (dbfs === null ? '— dBFS' : `${Math.round(dbfs)} dBFS`)
+
 export const generateId = () =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2)
 

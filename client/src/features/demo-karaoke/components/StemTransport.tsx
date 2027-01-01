@@ -10,7 +10,7 @@ import styles from './StemTransport.module.css'
 /** 플레이어: 재생·일시정지·정지, 재생 위치 막대(누르거나 끌어 옮긴다), 템포·음정·볼륨 */
 export function StemTransport({ transport }: { transport: MusicRoomState['transport'] }) {
   const { progressBarRef, isPlaying, isPaused, isDragging, progress, currentTime, duration, tempo, pitch, masterVolume } = transport
-  const { onPlay, onPause, onStop, onSeekStart, onTempoChange, onPitchChange, onMasterVolumeChange } = transport
+  const { onPlay, onPause, onStop, onSeekStart, onSeekKey, onSeekKeyEnd, onTempoChange, onPitchChange, onMasterVolumeChange } = transport
   const elapsed = formatPlaybackTime(currentTime)
   const total = formatPlaybackTime(duration)
   return (
@@ -22,19 +22,24 @@ export function StemTransport({ transport }: { transport: MusicRoomState['transp
       <PlaybackButtons isPlaying={isPlaying} isPaused={isPaused} onPlay={onPlay} onPause={onPause} onStop={onStop} />
 
       <div className={styles.position}>
-        {/* 마우스로 누르거나 끌어 옮긴다 — 누른 뒤의 mousemove·mouseup은 useStemPlayer가 창에서 듣는다 */}
+        {/* 마우스·터치로 누르거나 끌어 옮기고(누른 뒤의 pointermove·pointerup은 useStemPlayer가 창에서 듣는다), 키보드로는 화살표·PageUp/Down·Home/End */}
         <div
           ref={progressBarRef}
           className={cx(styles.seek, isDragging && styles.dragging)}
           style={{ '--ui-karaoke-progress': progress } as CSSProperties}
-          role="progressbar"
+          role="slider"
+          tabIndex={duration > 0 ? 0 : -1}
           aria-label="재생 위치"
+          aria-disabled={duration > 0 ? undefined : true}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(progress * 100)}
           aria-valuetext={`${elapsed} / ${total}`}
-          title="클릭 또는 드래그하여 재생 위치 이동"
-          onMouseDown={onSeekStart}
+          title="누르거나 끌어 재생 위치 이동"
+          onPointerDown={onSeekStart}
+          onKeyDown={onSeekKey}
+          onKeyUp={onSeekKeyEnd}
+          onBlur={onSeekKeyEnd}
         >
           <span className={styles.track} data-part="track">
             <span className={styles.fill} data-part="fill" />

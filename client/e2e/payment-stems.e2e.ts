@@ -142,7 +142,7 @@ test.describe('음원 분리', () => {
     for (const name of ['보컬', '드럼', '베이스', '기타 악기']) await expect(mixer(page).getByRole('switch', { name, exact: true })).toBeChecked()
     await expect(history(page)).toHaveCount(0)
     // 길이는 디코딩한 소리에서 읽는다(0.5초)
-    const seek = player(page).getByRole('progressbar', { name: '재생 위치' })
+    const seek = player(page).getByRole('slider', { name: '재생 위치' })
     await expect(seek).toHaveAttribute('aria-valuetext', '0:00 / 0:00')
 
     // 세션 끄기 → 그 볼륨이 꺼진다
@@ -159,6 +159,12 @@ test.describe('음원 분리', () => {
     await expect(play).toBeDisabled()
     await press(page, pause)
     await expect(play).toBeEnabled()
+    // 재생 위치는 키보드로도 옮긴다(P2-41 ⑤) — 슬라이더라 Tab에 멈추고 End·Home으로 끝·처음
+    await seek.focus()
+    await page.keyboard.press('End')
+    await expect(seek).toHaveAttribute('aria-valuenow', '100')
+    await page.keyboard.press('Home')
+    await expect(seek).toHaveAttribute('aria-valuenow', '0')
     await press(page, stop)
     await expect(stop).toBeDisabled()
 

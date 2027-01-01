@@ -19,6 +19,8 @@ export interface MeterProps {
   clipAt?: number
   /** 이름을 주면 role=meter로 읽힌다. 없으면 장식 */
   label?: string
+  /** 낭독기가 읽을 값 글자(aria-valuetext, 예: "-14 dBFS") — 없으면 %로 읽힌다. label이 있을 때만 */
+  valueText?: string
   className?: string
 }
 
@@ -55,7 +57,7 @@ function draw(bar: HTMLElement, level: number, move: boolean, vertical: boolean)
  * 값이 바뀌어도 리렌더·배치·그리기 없이 transform만 바뀐다.
  */
 export const Meter = forwardRef<MeterHandle, MeterProps>(function Meter(
-  { value = 0, right, stereo = false, orientation = 'horizontal', clipAt, label, className },
+  { value = 0, right, stereo = false, orientation = 'horizontal', clipAt, label, valueText, className },
   ref,
 ) {
   const rootRef = useRef<HTMLDivElement>(null)
@@ -91,6 +93,7 @@ export const Meter = forwardRef<MeterHandle, MeterProps>(function Meter(
       aria-label={label}
       aria-valuemin={label ? 0 : undefined}
       aria-valuemax={label ? 100 : undefined}
+      aria-valuetext={label ? valueText : undefined}
       aria-hidden={label ? undefined : true}
     >
       {bar}

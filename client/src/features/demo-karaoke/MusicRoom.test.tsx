@@ -71,6 +71,20 @@ import { MusicRoom } from './MusicRoom'
 import { noticeMessages, resetNotices, stubConfirm } from '../../shared/ui/notify/testing'
 import { PlayerDisposedError } from './toneAudio'
 
+// jsdom에는 PointerEvent가 없다 — fireEvent.pointer*가 clientX·button 없는 Event를 만든다. 재생 위치 막대는 포인터 이벤트로 끌므로 MouseEvent로 대신한다
+if (typeof window.PointerEvent === 'undefined') {
+  class FakePointerEvent extends MouseEvent {
+    readonly pointerId: number
+    readonly pointerType: string
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init)
+      this.pointerId = init.pointerId ?? 1
+      this.pointerType = init.pointerType ?? 'mouse'
+    }
+  }
+  Object.defineProperty(window, 'PointerEvent', { configurable: true, value: FakePointerEvent })
+}
+
 const STORAGE = 'https://storage.test/stems'
 const STEMS = { vocals: `${STORAGE}/vocals.ogg`, drums: `${STORAGE}/drums.ogg`, bass: `${STORAGE}/bass.ogg` }
 const mp3 = (name = '봄날.mp3') => new File(['x'], name, { type: 'audio/mpeg' })
@@ -332,7 +346,7 @@ describe('플레이어 (재생·위치·템포·음정·볼륨)', () => {
 
   it('플레이어가 알리는 진행이 재생 위치 막대와 시간에 보인다(길이는 스템을 올릴 때 읽은 값)', async () => {
     await separated()
-    const seek = screen.getByRole('progressbar', { name: '재생 위치' })
+    const seek = screen.getByRole('slider', { name: '재생 위치' })
     expect(seek.getAttribute('aria-valuetext')).toBe('0:00 / 3:20')
     act(() => player().progressCb!(0.25, 50))
     expect(seek.getAttribute('aria-valuenow')).toBe('25')
@@ -342,28 +356,133 @@ describe('플레이어 (재생·위치·템포·음정·볼륨)', () => {
 
   it('재생 위치 막대를 누르고 끌다 놓으면 놓은 자리로 seekToProgress(0~1) — 끄는 동안에는 플레이어의 진행을 받지 않는다', async () => {
     await separated()
-    const seek = screen.getByRole('progressbar', { name: '재생 위치' })
+    const seek = screen.getByRole('slider', { name: '재생 위치' })
     vi.spyOn(seek, 'getBoundingClientRect').mockReturnValue({ left: 100, width: 200 } as DOMRect)
 
-    fireEvent.mouseDown(seek, { clientX: 150 })
+    fireEvent.pointerDown(seek, { clientX: 150 })
     expect(seek.getAttribute('aria-valuenow')).toBe('25')
     expect(player().seekToProgress).not.toHaveBeenCalled()
     act(() => player().progressCb!(0.9, 180)) // 끄는 중 — 무시
     expect(seek.getAttribute('aria-valuenow')).toBe('25')
 
-    fireEvent.mouseMove(window, { clientX: 200 })
+    fireEvent.pointerMove(window, { clientX: 200 })
     expect(seek.getAttribute('aria-valuenow')).toBe('50')
     expect(seek.getAttribute('aria-valuetext')).toBe('1:40 / 3:20')
-    fireEvent.mouseUp(window, { clientX: 250 })
+    fireEvent.pointerUp(window, { clientX: 250 })
     expect(player().seekToProgress).toHaveBeenCalledTimes(1)
     expect(player().seekToProgress).toHaveBeenCalledWith(0.75)
 
     // 놓은 뒤에는 다시 플레이어의 진행을 따른다. 막대 밖으로 끌면 끝(1)에서 멈춘다
     act(() => player().progressCb!(0.8, 160))
     expect(seek.getAttribute('aria-valuenow')).toBe('80')
-    fireEvent.mouseDown(seek, { clientX: 150 })
-    fireEvent.mouseUp(window, { clientX: 999 })
+    fireEvent.pointerDown(seek, { clientX: 150 })
+    fireEvent.pointerUp(window, { clientX: 999 })
     expect(player().seekToProgress).toHaveBeenLastCalledWith(1)
+  })
+
+  it('재생 위치는 키보드로도 옮긴다(P2-41 ⑤) — 슬라이더로 Tab에 멈추고, ←↓/→↑ 5초, PageDown/Up 10%, Home/End 처음·끝', async () => {
+    await separated()
+    const seek = screen.getByRole('slider', { name: '재생 위치' })
+    expect(seek.tabIndex).toBe(0)
+    act(() => player().progressCb!(0.25, 50))
+    /** 한 번 눌렀다 뗀다 — 처리한 키는 기본 동작(스크롤)을 막는다 */
+    const tap = (key: string) => {
+      expect(fireEvent.keyDown(seek, { key }), `${key}: preventDefault`).toBe(false)
+      fireEvent.keyUp(seek, { key })
+      return player().seekToProgress.mock.lastCall![0] as number
+    }
+    expect(tap('ArrowRight')).toBeCloseTo(0.275) // 55초 / 200초
+    expect(seek.getAttribute('aria-valuetext')).toBe('0:55 / 3:20')
+    expect(tap('ArrowLeft')).toBeCloseTo(0.25)
+    expect(tap('ArrowUp')).toBeCloseTo(0.275)
+    expect(tap('ArrowDown')).toBeCloseTo(0.25)
+    expect(tap('PageUp')).toBeCloseTo(0.35)
+    expect(tap('PageDown')).toBeCloseTo(0.25)
+    expect(tap('End')).toBe(1)
+    expect(tap('ArrowRight')).toBe(1) // 끝에서 더 가지 않는다
+    expect(tap('Home')).toBe(0)
+    expect(seek.getAttribute('aria-valuenow')).toBe('0')
+    const calls = player().seekToProgress.mock.calls.length
+    expect(fireEvent.keyDown(seek, { key: 'a' })).toBe(true) // 다른 키는 그대로
+    // Alt+←(뒤로 가기)·Ctrl·Meta 조합은 브라우저에 둔다
+    expect(fireEvent.keyDown(seek, { key: 'ArrowLeft', altKey: true })).toBe(true)
+    expect(fireEvent.keyDown(seek, { key: 'End', ctrlKey: true })).toBe(true)
+    expect(fireEvent.keyDown(seek, { key: 'End', metaKey: true })).toBe(true)
+    fireEvent.keyUp(seek, { key: 'End' })
+    expect(player().seekToProgress).toHaveBeenCalledTimes(calls)
+    expect(seek.getAttribute('aria-valuenow')).toBe('0')
+  })
+
+  it('키를 누르고 있으면 막대만 따라가고 플레이어는 뗄 때 한 번 옮긴다(키 반복마다 다시 시작하지 않는다, #397 리뷰 M2)', async () => {
+    await separated()
+    const seek = screen.getByRole('slider', { name: '재생 위치' })
+    act(() => player().progressCb!(0.25, 50))
+    vi.useFakeTimers()
+    try {
+      fireEvent.keyDown(seek, { key: 'ArrowRight' })
+      for (let i = 0; i < 5; i++) {
+        act(() => vi.advanceTimersByTime(30))
+        fireEvent.keyDown(seek, { key: 'ArrowRight', repeat: true })
+      }
+      expect(seek.getAttribute('aria-valuenow')).toBe('40') // 50초 + 6 × 5초 = 80초
+      expect(player().seekToProgress).not.toHaveBeenCalled()
+      act(() => player().progressCb!(0.26, 52)) // 옮기는 중 — 플레이어의 진행은 무시
+      expect(seek.getAttribute('aria-valuenow')).toBe('40')
+      fireEvent.keyUp(seek, { key: 'ArrowRight' })
+      expect(player().seekToProgress).toHaveBeenCalledTimes(1)
+      expect(player().seekToProgress.mock.lastCall![0]).toBeCloseTo(0.4)
+
+      // 떼지 않아도(포커스를 잃음 등) 잠깐 멈추면 한 번 옮긴다
+      fireEvent.keyDown(seek, { key: 'Home' })
+      act(() => vi.advanceTimersByTime(149))
+      expect(player().seekToProgress).toHaveBeenCalledTimes(1)
+      act(() => vi.advanceTimersByTime(1))
+      expect(player().seekToProgress).toHaveBeenCalledTimes(2)
+      expect(player().seekToProgress).toHaveBeenLastCalledWith(0)
+      fireEvent.keyUp(seek, { key: 'Home' }) // 이미 건 자리를 다시 걸지 않는다
+      expect(player().seekToProgress).toHaveBeenCalledTimes(2)
+      // 옮긴 뒤에는 다시 플레이어의 진행을 따른다
+      act(() => player().progressCb!(0.05, 10))
+      expect(seek.getAttribute('aria-valuenow')).toBe('5')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('끄는 동안에는 키를 받지 않고, 다른 손가락의 떼기·취소는 끌기를 끝내지 않는다', async () => {
+    await separated()
+    const seek = screen.getByRole('slider', { name: '재생 위치' })
+    vi.spyOn(seek, 'getBoundingClientRect').mockReturnValue({ left: 100, width: 200 } as DOMRect)
+    fireEvent.pointerDown(seek, { clientX: 150, pointerId: 1 })
+    fireEvent.keyDown(seek, { key: 'End' })
+    fireEvent.keyUp(seek, { key: 'End' })
+    expect(seek.getAttribute('aria-valuenow')).toBe('25')
+    fireEvent.pointerUp(window, { clientX: 300, pointerId: 2 })
+    fireEvent.pointerCancel(window, { pointerId: 2 })
+    fireEvent.pointerMove(window, { clientX: 200, pointerId: 1 })
+    expect(seek.getAttribute('aria-valuenow')).toBe('50')
+    expect(player().seekToProgress).not.toHaveBeenCalled()
+    fireEvent.pointerUp(window, { clientX: 200, pointerId: 1 })
+    expect(player().seekToProgress).toHaveBeenCalledTimes(1)
+    expect(player().seekToProgress).toHaveBeenLastCalledWith(0.5)
+  })
+
+  it('터치로 끌다 취소되면(스크롤로 넘어감) 옮기지 않고 누르기 전 자리로 돌아간다. 오른쪽 단추는 끌기가 아니다', async () => {
+    await separated()
+    const seek = screen.getByRole('slider', { name: '재생 위치' })
+    vi.spyOn(seek, 'getBoundingClientRect').mockReturnValue({ left: 100, width: 200 } as DOMRect)
+    act(() => player().progressCb!(0.1, 20))
+    fireEvent.pointerDown(seek, { clientX: 250, pointerType: 'touch' })
+    expect(seek.getAttribute('aria-valuenow')).toBe('75')
+    fireEvent.pointerCancel(window)
+    expect(seek.getAttribute('aria-valuenow')).toBe('10')
+    expect(player().seekToProgress).not.toHaveBeenCalled()
+    // 취소 뒤에는 다시 플레이어의 진행을 따른다
+    act(() => player().progressCb!(0.2, 40))
+    expect(seek.getAttribute('aria-valuenow')).toBe('20')
+
+    fireEvent.pointerDown(seek, { clientX: 250, button: 2 })
+    expect(seek.getAttribute('aria-valuenow')).toBe('20')
   })
 
   it('템포 → setTempo(배속), 음정 → setPitch(반음), 볼륨 → setMasterVolume(0~1). 값이 이름 옆에 보인다', async () => {

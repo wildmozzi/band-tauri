@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 
 /** 열린 모달 스택 — Esc·Tab은 맨 위 모달만 처리한다 (모달 위에 모달이 뜨는 경우) */
 const openStack: symbol[] = []
@@ -19,15 +19,30 @@ function focusablesIn(el: HTMLElement): HTMLElement[] {
  */
 export function useModalFocus(contentRef: RefObject<HTMLElement | null>, onClose: () => void): void {
   const onCloseRef = useRef(onClose)
-  useEffect(() => {
+  useLayoutEffect(() => {
     onCloseRef.current = onClose
   }, [onClose])
 
+  // 그리는 것과 한 번에(useLayoutEffect) 포커스·키 듣기를 건다 — 대화상자가 이벤트 밖(약속·타이머 뒤의 갱신)에서 열리면 useEffect는
+  // 화면에 나온 뒤 따로 돈다. 그 사이에는 창이 보이는데 포커스는 연 자리에 남고 Esc·Tab이 먹지 않는다(P3-flake4 ①, notify 대신 확인 창 #371과 같다)
+  // 닫을 때 돌아갈 곳(연 자리). 넣기는 그리기와 한 번에 잡지만, 돌려주기는 DOM을 뗀 뒤(useEffect 정리)에 한다 — useLayoutEffect 정리는
+  // DOM을 떼기 전에 돌아, 바깥 대화상자 안에서 연 안쪽 대화상자가 같이 닫히면 곧 사라질 바깥의 버튼으로 포커스를 옮겨 body로 빠진다(#397 리뷰 M1)
+  const openerRef = useRef<HTMLElement | null>(null)
   useEffect(() => {
+    const opener = openerRef
+    return () => {
+      const previous = opener.current
+      opener.current = null
+      if (previous && previous.isConnected) previous.focus({ preventScroll: true })
+    }
+  }, [])
+
+  useLayoutEffect(() => {
     const me = Symbol('modal')
     openStack.push(me)
     const el = contentRef.current
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    // StrictMode의 다시 걸기에서는 앞 정리가 아직 돌려주지 않았을 수 있다 — 처음 잡은 연 자리를 지킨다
+    if (!openerRef.current) openerRef.current = document.activeElement instanceof HTMLElement && !el?.contains(document.activeElement) ? document.activeElement : null
     // 안쪽 요소가 autoFocus로 이미 포커스를 가져갔으면 그대로 둔다
     if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true })
 
@@ -86,7 +101,6 @@ export function useModalFocus(contentRef: RefObject<HTMLElement | null>, onClose
       window.clearTimeout(tabTimer)
       const i = openStack.indexOf(me)
       if (i >= 0) openStack.splice(i, 1)
-      if (previous && previous.isConnected) previous.focus({ preventScroll: true })
     }
     // 열릴 때 한 번 건다(대화상자 요소는 바뀌지 않는다)
     // eslint-disable-next-line react-hooks/exhaustive-deps
