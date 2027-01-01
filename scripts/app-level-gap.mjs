@@ -571,7 +571,8 @@ const PAGE_PROBE = `(() => {
         }
         const levels = new Channel()
         levels.onmessage = (l) => S.levels.push([l.seq, performance.now(), l.levels.length])
-        await invoke('engine_subscribe_mix', { onChunk: chunks, onLevels: levels })
+        S.subscriptionId = Date.now()
+        await invoke('engine_subscribe_mix', { subscriptionId: S.subscriptionId, onChunk: chunks, onLevels: levels })
       }
       await post('/subscribed')
       // 여기서부터 결과를 보낼 때까지 스크립트와 주고받지 않는다
@@ -586,7 +587,7 @@ const PAGE_PROBE = `(() => {
       if (CFG.subscribe) {
         // 구독 해제가 안 돌아오면(60초) 같은 IPC로 engine_stats가 돌아오는지 본다 — 페이지는 살아 있는데 답만 안 오는지 가른다
         const at = performance.now()
-        const r = await race(60000, invoke('engine_unsubscribe_mix'))
+        const r = await race(60000, invoke('engine_unsubscribe_mix', { subscriptionId: S.subscriptionId }))
         if (r.ok) S.unsubscribeMs = performance.now() - at
         else {
           S.unsubscribeTimedOut = true

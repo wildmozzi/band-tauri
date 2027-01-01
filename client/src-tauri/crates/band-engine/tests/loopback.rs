@@ -2537,6 +2537,173 @@ fn stalled_mix_consumer_loses_new_tap_audio_and_the_loss_is_counted() {
     e.stop();
 }
 
+/// 믹스 구독 번호(설계 4절 `engine_subscribe_mix` · `engine_unsubscribe_mix`): 해제는 **그 번호가 지금 구독일 때만** 끝낸다.
+/// 늦게 닿은 옛 번호의 해제는 새 구독을 끊지 않고, `mixTap.subscriptionId`는 구독이 돌아온 순간부터 그 번호다.
+#[test]
+fn stale_mix_unsubscribe_does_not_end_a_newer_subscription() {
+    let _g = RT_LOCK.lock();
+    let mut e = Engine::start(config(128, 5.0), Arc::new(sine_backend()), Arc::new(MixControls::default()), None).unwrap();
+    let current = |e: &Engine| e.stats().mix_tap.expect("도는 엔진은 믹스 탭 통계를 낸다").subscription_id;
+    let counter = || {
+        let n = Arc::new(AtomicUsize::new(0));
+        let c = n.clone();
+        let cb: Box<dyn FnMut(Vec<u8>) + Send> = Box::new(move |_| {
+            c.fetch_add(1, Ordering::Relaxed);
+        });
+        (n, cb)
+    };
+    assert_eq!(current(&e), 0, "구독 전");
+    assert!(e.subscribe_mix_as(0, counter().1, None).is_err(), "0은 구독 없음이라 번호로 쓸 수 없다");
+    assert!(!e.unsubscribe_mix_if(7), "구독이 없을 때의 해제는 아무것도 하지 않는다");
+
+    let (old, cb) = counter();
+    e.subscribe_mix_as(7, cb, None).unwrap();
+    assert_eq!(current(&e), 7, "구독이 돌아온 순간부터 그 번호다(탭 스레드가 뜨기를 기다리지 않는다)");
+    assert!(wait_until(HANG, || old.load(Ordering::Relaxed) >= 5), "7번 구독의 청크가 오지 않는다");
+
+    // 새 구독(8)이 7을 바꾼다. 그 뒤에 닿은 7번 해제 · 모르는 번호의 해제는 8을 끊지 않는다
+    let (new, cb) = counter();
+    e.subscribe_mix_as(8, cb, None).unwrap();
+    let old_total = old.load(Ordering::Relaxed);
+    assert_eq!(current(&e), 8);
+    for stale in [7, 99, 0] {
+        assert!(!e.unsubscribe_mix_if(stale), "{stale}번 해제가 8번 구독을 끝냈다");
+        assert_eq!(current(&e), 8, "{stale}번 해제 뒤");
+    }
+    let seen = new.load(Ordering::Relaxed);
+    assert!(wait_until(HANG, || new.load(Ordering::Relaxed) >= seen + 25), "옛 번호의 해제 뒤 8번 구독의 청크가 끊겼다");
+    assert!(e.stats().mix_tap.unwrap().subscribed);
+    assert_eq!(old.load(Ordering::Relaxed), old_total, "바뀐 구독(7)으로는 더 보내지 않는다");
+
+    // 제 번호의 해제는 끝낸다. 두 번째는 아무것도 하지 않는다
+    assert!(e.unsubscribe_mix_if(8));
+    let tap = e.stats().mix_tap.unwrap();
+    assert_eq!((tap.subscription_id, tap.subscribed), (0, false));
+    assert!(!e.unsubscribe_mix_if(8));
+    // 번호 없이 구독하면 엔진이 매긴 번호를 돌려준다(0이 아니고 서로 다르다)
+    let a = e.subscribe_mix(counter().1).unwrap();
+    assert_eq!(current(&e), a);
+    let b = e.subscribe_mix(counter().1).unwrap();
+    assert!(a != 0 && b != 0 && a != b, "{a} {b}");
+    assert_eq!(current(&e), b);
+    e.stop();
+    assert_eq!(e.stats().mix_tap.map(|m| m.subscription_id).unwrap_or(0), 0, "정지 뒤에는 구독이 없다");
+}
+
+/// 보내기(콜백)가 돌아오지 않는 탭 스레드(Tauri 채널이 붙잡힐 때 — P3-22b)가 있어도 **해제 · 다음 구독 · 엔진 정지는 서지 않는다**.
+/// 전에는 셋 모두 그 스레드의 join을 한없이 기다렸다(해제는 엔진 슬롯 락을 쥔 채라 다른 엔진 커맨드도 같이 섰다).
+/// 붙잡힌 스레드는 떼어 두고, 풀리면 더 보내지 않고 끝난다 — 그사이 새 구독이 링을 넘겨받아 제 속도로 받는다.
+#[test]
+fn stuck_mix_tap_does_not_block_unsubscribe_resubscribe_or_stop() {
+    let _g = RT_LOCK.lock();
+    let mut e = Engine::start(config(128, 5.0), Arc::new(sine_backend()), Arc::new(MixControls::default()), None).unwrap();
+    // 붙잡히는 구독: 잡으라고 한 뒤의 첫 보내기가 풀어 줄 때까지 돌아오지 않는다
+    let (sent, hold, stuck, ended) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+    struct Ended(Arc<AtomicUsize>);
+    impl Drop for Ended {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    let (n, h, k, gone) = (sent.clone(), hold.clone(), stuck.clone(), Ended(ended.clone()));
+    e.subscribe_mix_as(
+        21,
+        Box::new(move |_| {
+            let _alive = &gone;
+            n.fetch_add(1, Ordering::Relaxed);
+            if h.load(Ordering::Relaxed) {
+                k.store(true, Ordering::Relaxed);
+                while h.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }),
+        None,
+    )
+    .unwrap();
+    assert!(wait_until(HANG, || sent.load(Ordering::Relaxed) >= 5), "믹스 청크가 오지 않는다");
+    hold.store(true, Ordering::Relaxed);
+    assert!(wait_until(HANG, || stuck.load(Ordering::Relaxed)), "보내기가 붙잡히지 않았다");
+    let sent_stuck = sent.load(Ordering::Relaxed);
+
+    // 엔진을 다른 스레드로 넘겨 부른다: 서면 이 시험이 매달리지 않고 실패한다
+    fn bounded<T: Send + 'static>(what: &str, mut e: Engine, f: impl FnOnce(&mut Engine) -> T + Send + 'static) -> (Engine, T, Duration) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let t0 = Instant::now();
+        std::thread::spawn(move || {
+            let r = f(&mut e);
+            let _ = tx.send((e, r));
+        });
+        let (e, r) = rx.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| panic!("{what}: 붙잡힌 탭 스레드를 기다리며 5초 넘게 돌아오지 않는다"));
+        (e, r, t0.elapsed())
+    }
+
+    // 해제: 제 번호라 끝낸다. 붙잡힌 스레드를 상한까지만 기다리고 돌아온다
+    let (e, ended_it, unsub) = bounded("해제", e, |e| e.unsubscribe_mix_if(21));
+    assert!(ended_it);
+    assert!(stuck.load(Ordering::Relaxed) && hold.load(Ordering::Relaxed), "시험이 붙잡힌 상태를 만들지 못했다");
+    let tap = e.stats().mix_tap.unwrap();
+    assert_eq!((tap.subscription_id, tap.subscribed), (0, false), "해제가 돌아오면 구독이 없다(붙잡힌 스레드가 아직 돌아도)");
+    assert_eq!(ended.load(Ordering::Relaxed), 0, "붙잡힌 스레드는 아직 끝나지 않았다");
+
+    // 다음 구독: 붙잡힌 스레드가 남아 있어도 바로 되고, 제 속도로 받는다
+    let fresh = Arc::new(AtomicUsize::new(0));
+    let f = fresh.clone();
+    let (mut e, res, resub) = bounded("다음 구독", e, move |e| {
+        e.subscribe_mix_as(
+            22,
+            Box::new(move |_| {
+                f.fetch_add(1, Ordering::Relaxed);
+            }),
+            None,
+        )
+    });
+    res.unwrap();
+    assert_eq!(e.stats().mix_tap.unwrap().subscription_id, 22);
+    let t0 = Instant::now();
+    assert!(wait_until(HANG, || fresh.load(Ordering::Relaxed) >= 50), "붙잡힌 옛 스레드가 있는 동안 새 구독의 청크가 오지 않는다");
+    let first_50 = t0.elapsed();
+    let dropped_before = e.stats().mix_tap.unwrap().dropped_frames;
+
+    // 옛 스레드가 풀린다: 더 보내지 않고 끝나며(콜백이 버려진다), 새 구독의 표시를 끄지 않는다
+    hold.store(false, Ordering::Relaxed);
+    assert!(wait_until(HANG, || ended.load(Ordering::Relaxed) == 1), "풀린 옛 탭 스레드가 끝나지 않는다");
+    assert_eq!(sent.load(Ordering::Relaxed), sent_stuck, "끝난 구독으로 더 보냈다");
+    let seen = fresh.load(Ordering::Relaxed);
+    assert!(wait_until(HANG, || fresh.load(Ordering::Relaxed) >= seen + 25), "옛 스레드가 끝난 뒤 새 구독이 끊겼다");
+    let tap = e.stats().mix_tap.unwrap();
+    assert_eq!((tap.subscription_id, tap.subscribed), (22, true), "늦게 끝난 옛 스레드가 새 구독의 표시를 껐다");
+    assert_eq!(tap.dropped_frames, dropped_before, "옛 스레드가 풀리는 동안 새 구독이 소리를 잃었다");
+    assert!(e.unsubscribe_mix_if(22));
+
+    // 엔진 정지: 붙잡힌 탭 스레드가 있어도 끝난다
+    let (held_again, stuck_again) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+    let (h, k) = (held_again.clone(), stuck_again.clone());
+    e.subscribe_mix_as(
+        23,
+        Box::new(move |_| {
+            k.store(true, Ordering::Relaxed);
+            while h.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }),
+        None,
+    )
+    .unwrap();
+    assert!(wait_until(HANG, || stuck_again.load(Ordering::Relaxed)), "보내기가 붙잡히지 않았다");
+    let (e, (), stop) = bounded("엔진 정지", e, |e| e.stop());
+    assert_eq!(e.stats().mix_tap.map(|m| (m.subscription_id, m.subscribed)).unwrap_or_default(), (0, false), "정지 뒤에는 구독이 없다");
+    assert!(stuck_again.load(Ordering::Relaxed) && held_again.load(Ordering::Relaxed), "정지하는 동안 탭 스레드는 붙잡혀 있었다");
+    held_again.store(false, Ordering::Relaxed);
+    println!(
+        "TAP-STUCK 48 kHz · 128프레임: 붙잡힌 탭 스레드가 있을 때 해제 {} ms · 다음 구독 {} ms · 새 구독 첫 50청크(1초어치) {} ms · 엔진 정지 {} ms",
+        unsub.as_millis(),
+        resub.as_millis(),
+        first_50.as_millis(),
+        stop.as_millis()
+    );
+}
+
 /// 측정(P3-22b, 단언 없음 — PR 수치): 믹스 탭의 받는 쪽이 멎은 실행과 멎지 않은 실행을 번갈아 돌려 xrun·출력 콜백 실행시간을 견준다.
 /// 한 실행 = 엔진 하나(가짜 장치 48 kHz · 128프레임, 사인 입력)에 구독 → 2.6초(멎는 쪽은 그동안 보내기 하나가 돌아오지 않는다 — 링 2초가
 /// 차고 넘친다) → 풀고 1초(링에 남은 2초어치를 탭 스레드가 한꺼번에 리샘플·보내는 구간). 두 쪽 모두 같은 간격으로 통계를 읽는다.

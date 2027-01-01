@@ -351,8 +351,10 @@ engine/mod.rs	method	start
 engine/mod.rs	method	stop
 engine/mod.rs	method	stream_info
 engine/mod.rs	method	subscribe_mix
+engine/mod.rs	method	subscribe_mix_as
 engine/mod.rs	method	subscribe_mix_with_levels
 engine/mod.rs	method	unsubscribe_mix
+engine/mod.rs	method	unsubscribe_mix_if
 engine/mod.rs	mod	backing
 engine/mod.rs	mod	device
 engine/mod.rs	mod	levels
@@ -361,6 +363,7 @@ engine/mod.rs	mod	metronome
 engine/mod.rs	mod	record
 engine/mod.rs	mod	report
 engine/mod.rs	struct	Engine
+engine/mod.rs	type	MixSubId
 engine/record/marks.rs	struct	MarkSink
 engine/record/mod.rs	mod	sidecar
 engine/record/mod.rs	use	MarkSink
@@ -479,6 +482,7 @@ engine/report.rs	field	stream_errors
 engine/report.rs	field	stream_failed
 engine/report.rs	field	stream_restarts
 engine/report.rs	field	subscribed
+engine/report.rs	field	subscription_id
 engine/report.rs	field	target_ms
 engine/report.rs	field	thread_priority
 engine/report.rs	field	tx_codec

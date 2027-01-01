@@ -525,7 +525,7 @@ off len 필드
 | `engine-record-not-running` | 녹음 중이 아니다 | `engine_record_stop`·`engine_record_set_track_names` |
 | `engine-record-folder-failed` | 녹음 폴더를 정하거나 만들지 못했다(기본 폴더 없음·고른 경로 오류·생성 실패). 설명 = OS 사유 | `engine_record_start`·`engine_record_folder`·`engine_record_pick_folder` |
 | `engine-metronome-invalid` | 메트로놈 설정(BPM·박자·박 단위·마디·startUs·보정값)이 범위 밖 | `engine_set_metronome`·`engine_set_loopback_offset` |
-| `engine-mix-unavailable` | 믹스 탭(관람 송출)을 쓸 수 없다 | `engine_subscribe_mix` |
+| `engine-mix-unavailable` | 믹스 탭(관람 송출)을 쓸 수 없다 — 구독 번호가 0이다(엔진 API를 직접 부를 때만. 앱의 `engine_subscribe_mix`는 0을 인자 오류로 먼저 거절한다). 전의 까닭(죽은 탭 스레드가 링을 돌려주지 않음)은 없어졌다: 링은 스레드가 쥐지 않는다 | `engine_subscribe_mix` |
 | `engine-diag-busy` | 진단 내보내기가 이미 진행 중(대화상자가 떠 있음) | `diag_export` |
 | `engine-diag-failed` | 진단 묶음을 만들거나 저장하지 못했다. 설명 = 사유 | `diag_export` |
 | `device-open-failed` | 오디오 장치를 열지 못했다(없는 장치·독점·드라이버 오류·응답 없음). 설명 = 백엔드가 준 사유 | `engine_start`·`engine_test_start` |
@@ -592,7 +592,7 @@ interface PeerStats { peerId: string; state: PeerState; path: 'lan' | 'public' |
 interface PeerPa { gain: number; muted: boolean; pan?: number }  // engine_add_peer의 pa: 관객 PA 처음 값(gain 0..4, pan -1..1 생략 = 가운데)
 interface MixLevel { peerId: string | null; level: number }  // 연주자 하나의 관객 PA 뒤 레벨(0..1 선형 RMS, 지난 약 100 ms 창). peerId null = 내 입력
 interface MixLevels { seq: number; levels: MixLevel[] }  // engine_subscribe_mix의 onLevels 묶음. seq는 구독마다 0부터
-interface MixTapStats { subscribed: boolean; droppedFrames: number; overflows: number; sendMaxMs: number; slowSends: number }  // EngineStats.mixTap — 엔진 시작부터 누적(다시 구독해도 이어진다). 아래 "믹스 탭 넘침"
+interface MixTapStats { subscribed: boolean; subscriptionId: number /* 지금 구독의 번호, 없으면 0 */; droppedFrames: number; overflows: number; sendMaxMs: number; slowSends: number }  // EngineStats.mixTap — 엔진 시작부터 누적(다시 구독해도 이어진다). 아래 "믹스 탭 넘침"
 interface RelayConfig { addr: string; token: string; expiresInSec?: number; bindKey?: string }  // 서버 relay-token의 addr(host:port)·token(base64url)·expiresIn(남은 수명 초)·bindKey(Bind MAC 키, base64url 32B, relay-design 2.1.1)
 interface RelayStats { state: 'binding' | 'bound' | 'unreachable' | 'rejected' | 'expired'; addr: string; rttMs: number | null; txKbps: number; overBudget: boolean; autoOpus: boolean }
 type MeasureVerdict = 'ok' | 'noSignal' | 'clipped' | 'unstable'
@@ -673,8 +673,8 @@ interface MetronomeStats extends MetronomePlan { bars: number | null; beatUnit: 
 | `engine_backing_convert_status` | `{ convertId: number }` | `BackingConvertStatus` — `state`: `receiving`·`ready`(`open` 뒤)·`running`·`finished`(성공이든 실패든), `progress` 0..1, `frames`(인코딩한 48 kHz 프레임). 앱은 약 150 ms마다 묻는다. 변환이 없으면 에러 |
 | `engine_backing_convert_finish` | `{ convertId: number }` | raw 응답(Ogg Opus 파일 바이트) — 끝난 변환의 결과. 해독 중 10분 30초를 넘었으면 `backing-too-long`, 소리가 없으면 `backing-unsupported-format`, 작업자가 죽었거나 멈췄으면 `backing-convert-crashed: …`, 아직 도는 중이면 `backing-convert-busy`(변환은 그대로). 결과를 주면 변환을 버린다 |
 | `engine_backing_convert_cancel` | `{ convertId: number }` | `null` — 그 변환을 버린다(작업자를 끝낸다). 번호가 지금 변환이 아니거나 변환이 없으면 아무것도 하지 않는다 |
-| `engine_subscribe_mix` | `{ onChunk: Channel<ArrayBuffer>, onLevels?: Channel<MixLevels> }` | `null` — 20ms마다 48kHz stereo f32 인터리브 믹스(내 입력 포함) 전송. 관람자 브릿지용. 내용은 **관객 PA 믹스**다(P2-30: `engine_set_pa_gain`·`engine_set_pa_master` 값, 기본값 전원 0 dB·가운데 — 개인 믹서를 따르지 않는다). `onLevels`를 주면(P2-32) 믹스 청크 5개(100 ms)마다 **연주자별 관객 PA 뒤 레벨** 묶음 `MixLevels`(JSON)도 보낸다 — 아래 "연주자별 레벨". 없으면 레벨은 계산하지 않는다(동작은 전과 같다) |
-| `engine_unsubscribe_mix` | — | `null` — 레벨 묶음(`onLevels`)도 같이 끝난다 |
+| `engine_subscribe_mix` | `{ subscriptionId: number, onChunk: Channel<ArrayBuffer>, onLevels?: Channel<MixLevels> }` | `null` — `subscriptionId`는 **부르는 쪽이 정하는** 이 구독의 번호다(0이 아닌 정수, JS 안전 정수 범위 — 없거나 0이면 인자 오류). 엔진은 같은지만 본다(아래 "믹스 구독 번호"). 앞의 구독이 있으면 끝내고 바꾼다. 20ms마다 48kHz stereo f32 인터리브 믹스(내 입력 포함) 전송. 관람자 브릿지용. 내용은 **관객 PA 믹스**다(P2-30: `engine_set_pa_gain`·`engine_set_pa_master` 값, 기본값 전원 0 dB·가운데 — 개인 믹서를 따르지 않는다). `onLevels`를 주면(P2-32) 믹스 청크 5개(100 ms)마다 **연주자별 관객 PA 뒤 레벨** 묶음 `MixLevels`(JSON)도 보낸다 — 아래 "연주자별 레벨". 없으면 레벨은 계산하지 않는다(동작은 전과 같다) |
+| `engine_unsubscribe_mix` | `{ subscriptionId: number }` | `null` — 엔진의 지금 구독이 **그 번호일 때만** 끝낸다(레벨 묶음 `onLevels`도 같이 끝난다). 아니면(이미 끝났다 · 다른 구독으로 바뀌었다 · 모르는 번호) 아무것도 하지 않고 성공으로 답한다 |
 | `engine_measure_loopback` | `{ runs?: number }` | `LoopbackReport` — 하드웨어 루프백 왕복(P1-1). 실행 중인 엔진(보통 테스트 모드)에서 `runs`회(기본 8, 1..=20, 반복당 약 0.7초). 측정 동안 장치 출력은 자극만 낸다(모니터·피어 소리 없음). 입·출력 레이트가 다르면 에러, 네트워크 세션 중(합주 중)이면 에러. 판정이 `ok`이고 `offsetMs`가 −50..200이면 그 장치 구성의 메트로놈 출력 지연 보정으로 기억한다(`engine_set_loopback_offset`, 1.4절) |
 | `engine_set_echo_mode` | `{ peerId: string, enabled: boolean }` | `null` — 에코하는 쪽의 동의/해제. 켜기는 그 피어가 지금 요청 중(`PeerStats.echoRequested`)일 때만 된다(아니면 에러). 상대 요청이 끝나면 엔진이 스스로 끈다 |
 | `engine_measure_echo_peer` | `{ peerId: string, runs?: number, waitMs?: number }` | `EchoReport` — 측정하는 쪽. 그 피어에게 에코를 요청하고 동의를 `waitMs`(기본 30000, 최대 120000)까지 기다린 뒤 클릭 `runs`개(기본 8)로 잰다. 동의가 없으면 "수락하지 않았습니다" 에러 |
@@ -686,9 +686,20 @@ interface MetronomeStats extends MetronomePlan { bars: number | null; beatUnit: 
 - 레벨 값(`inputLevel`, `outputLevel`, `paLevel`, `PeerStats.level`)은 0..1 선형 RMS. `paLevel`은 관객 PA 버스(soft clip 뒤, 믹스 탭 링에 넣는 값)의 레벨이다. 채널별 PA 미터는 소스 레벨(`PeerStats.level`·`inputLevel`, 게인 전)에 화면이 PA 게인을 곱해 그린다.
 - `PeerStats.targetMs` = 지터 버퍼 목표 깊이(1.2절 최종 목표). `bufferMs`가 이 값을 따라간다. `concealPct` = 최근 5초 은닉 프레임 / 생산 프레임(%, 손실 + 늦은 패킷 + 언더런, GOAL 2절 지표). `corrTimePct` = 최근 5초 중 깊이 보정(샘플 버림·삽입) 모드였던 패킷 비율(%), `maxCorrCents` = 재생 시작 이후 보정의 최대 국소 피치 편차(센트, 상한 약 4.3).
 - `engine_subscribe_mix` 채널은 JSON 배열이 아닌 **raw 바이트**(`tauri::ipc::InvokeResponseBody::Raw`, f32 LE 인터리브)로 보낸다.
+- **믹스 구독 번호**(`subscriptionId`, P3-22b 후속): 구독과 해제는 웹뷰의 서로 다른 IPC 호출이라, 답이 늦거나 오지 않으면 화면이 해제를 포기하고 새로 구독한 **뒤에** 옛 해제가 엔진에 닿을 수 있다. 번호가 없던 때에는 그 해제가 새 구독을 끊었고 화면은 어느 쪽인지 알 길이 없어 짐작으로 한 번 더 구독했다(#393). 지금은:
+  - 해제는 제 번호가 지금 구독일 때만 끝낸다 — 늦게 닿은 해제는 아무 일도 하지 않는다. 화면의 "한 번 더 구독"은 없앴다.
+  - `EngineStats.mixTap.subscriptionId`가 엔진의 지금 구독을 그 번호로 보인다(없으면 0). 구독이 돌아오기 **전부터**(탭 스레드가 뜨기를 기다리지 않고) 그 번호이고, 해제 · 교체 · 엔진 정지 · 탭 스레드가 죽었을 때(콜백 panic) 0이나 새 번호가 된다. 화면(`client/src/native/mixSource.ts`)은 이미 도는 통계 폴링에서 "내가 바라는 구독 = 엔진의 지금 구독"을 맞춰 보고, 엔진 호출이 하나도 떠 있지 않은 채 잇달아 두 번 어긋나면 고친다: 열려 있는데 엔진에 없거나 내 옛 구독이면 다시 구독, 닫았는데 내 구독이 남아 있으면 그 번호로 해제를 다시 보낸다. 제가 보낸 적 없는 번호(남의 구독)는 건드리지 않는다. 청크가 끊겼는지로 보지 않는 까닭: 청크는 엔진이 멈추는 순간 등 정당하게 끊기는 때가 있지만 이 값은 엔진이 제 구독을 직접 말한다.
+  - 번호는 화면이 정한다(시각에서 시작해 하나씩 — 믹스 소스가 여럿이어도, 페이지를 다시 읽어도 겹치지 않는다). 엔진이 매겨 돌려주지 않는 까닭: 구독의 **답을 잃으면** 화면이 번호를 모르게 된다. 화면이 정하면 답이 오지 않은 구독도 제 번호로 해제할 수 있다(구독의 답도 시한 10초까지만 기다린다).
+  - 호환: 앱은 웹뷰 묶음과 엔진을 **한 실행 파일로 같이** 내보내므로 옛 화면 + 새 엔진(또는 그 반대) 조합은 없다. 그래서 `subscriptionId`는 필수 인자이고 옛 모양(번호 없는 호출)은 받지 않는다. 엔진 API(`Engine::subscribe_mix` · `subscribe_mix_with_levels` — 시험 · 예제)는 번호를 엔진이 매겨 돌려주고, 번호를 주는 길은 `subscribe_mix_as` · `unsubscribe_mix_if`다.
+- **탭 스레드를 한없이 기다리지 않는다**(P3-22b 후속): 보내기(콜백 — 앱에서는 Tauri 채널의 `Channel::send`)가 붙잡힌 탭 스레드는 제때 끝나지 못한다(화면 전원이 꺼질 때 `PostMessageW`가 1초쯤 서는 것을 쟀다). 전에는 해제 · 다음 구독 · **엔진 정지**가 모두 그 스레드의 join을 상한 없이 기다렸고(탭 링의 읽는 쪽을 스레드가 쥐고 있다가 끝날 때 돌려줬다), 해제와 구독은 엔진 슬롯 락을 쥔 채라 그동안 다른 엔진 커맨드(`engine_stats` 포함)도 같이 섰다. 지금은:
+  - 탭 링의 읽는 쪽은 락 하나 뒤에 있고, 탭 스레드는 링을 꺼내는 동안만 그 락을 잡는다(보내는 동안은 잡지 않는다). 지금 읽는 구독의 번호는 그 락을 쥐고서만 바뀐다. RT 콜백은 이 락을 모른다(링의 쓰는 쪽은 그대로 lock-free).
+  - 구독을 끝낼 때(해제 · 교체 · 엔진 정지) 정지 신호를 세우고 스레드가 끝나기를 **250 ms까지만** 기다린다. 넘기면 스레드를 떼어 둔다(경고 로그). 어느 쪽이든 그 순간 구독은 끝난 것이다: `subscribed`는 false, `subscriptionId`는 0, 넘침은 세지 않는다.
+  - 떼인 스레드는 링을 더 읽지 않고, 붙잡힌 보내기가 풀리면 **더 보내지 않고** 끝난다(보내던 그 하나는 간다 — 화면은 옛 번호의 청크라 버린다). 늦게 끝나도 새 구독의 표시를 끄지 않는다. 그 스레드가 쥔 것은 공유 카운터 · 슬롯 상태 · 피어 이름표의 참조뿐이라 엔진이 먼저 정지 · 해제돼도 안전하다(끝날 때 놓는다).
+  - 그동안에도 새 구독은 바로 된다(옛 스레드를 기다리지 않는다). 콜백이 panic해 죽은 탭 스레드도 링을 잃게 하지 않는다 — 다음 구독이 그대로 된다.
 - **믹스 탭 넘침**(`EngineStats.mixTap`, P3-22b): 출력 콜백은 관객 PA 믹스를 사전할당 탭 링(장치 레이트 스테레오, 상한 레이트 192 kHz의 0.5초 = 96,000프레임 — 48 kHz 장치면 2초, 96 kHz면 1초)에 넣고 탭 스레드(`band-mix-tap`)가 5 ms마다 꺼내 보낸다. 탭 스레드가 늦거나 보내기 하나(믹스 청크·레벨 묶음 콜백 — 앱에서는 Tauri 채널)에 붙잡혀 링이 가득 차면 콜백은 **들어갈 만큼만 프레임 단위로 넣고 나머지 새 샘플을 버린다**. 덮어쓰지 않고(링에는 옛 소리가 남는다) 기다리지 않는다. **"기다리지 않는다"는 구조로 성립한다**(측정으로 증명한 것이 아니다): 링은 lock-free SPSC이고 콜백이 하는 일은 시작의 원자값 읽기 한 번, 빈자리 읽기·넣기, 구독 중에 버린 콜백에서만 원자 덧셈 1~2번이다 — 가득 찼을 때는 복사가 오히려 준다. 그래서 탭이 멎어도 장치 출력(연주자가 듣는 소리)·녹음·송신은 달라지지 않고(`engine::rt` 단위 시험이 넘침을 세는 구간까지 장치 출력을 비트 단위로 확인), 관람 방송만 영향을 받는다: 멎은 시간이 링 길이 안이면 **엔진은** 잃지 않고 그만큼의 소리를 풀릴 때 한꺼번에 내보내며, 넘으면 넘은 만큼의 **새** 소리가 빠진다.
   - **`droppedFrames`는 관람자가 잃은 소리의 하한이다.** 엔진이 잃지 않고 몰아서 내보낸 옛 소리는 웹뷰의 관람 링(`client/src/native/mixRing.ts` — 수위가 highWater를 넘으면 prebuffer까지 옛 샘플을 버린다, 지연이 굳지 않게)에서 버려진다. 그래서 링 길이 안의 멎음도 관람자에게는 끊김이고, `droppedFrames` 0이 "관람자 무손실"을 뜻하지 않는다 — 멎음 자체는 `sendMaxMs`·`slowSends`로 본다.
   - 세는 때(#395 리뷰 M1): 콜백은 구독 중인지를 **시작할 때**(탭 링에 넣기 전) 한 번 읽어 그 콜백 내내 그 값으로 센다. 탭 스레드는 구독 전 쌓인 것을 비운 **뒤에** 표시를 켠다(Release/Acquire). 가득 찬 링 위에 구독이 시작되는 콜백(앱에서는 늘 이 모양이다)에서 비우기 전에 못 넣은 프레임은 세지 않는다.
+  - `subscriptionId`: 지금 구독의 번호(위 "믹스 구독 번호"), 없으면 0. 누적 값이 아니다.
   - `subscribed`: 지금 구독 중(탭 스레드가 링을 읽는 중). 구독이 없으면 링은 늘 가득 차 있고 그것은 잃은 것이 아니다 — 콜백은 구독 중에만 센다(탭 스레드가 구독 전 쌓인 것을 비운 뒤부터 끝날 때까지).
   - `droppedFrames`: 구독 중에 링이 가득 차 버린 프레임 수(장치 레이트 — `sampleRate`로 나누면 초). `overflows`: 버리기 시작한 횟수(이어진 콜백은 한 번).
   - `sendMaxMs`: 보내기 하나(믹스 청크 콜백 또는 레벨 묶음 콜백)가 탭 스레드를 붙잡은 가장 긴 시간. 콜백 호출 앞뒤의 **벽시계**라 그동안 탭 스레드가 선점된 시간도 들어간다(받는 쪽이 붙잡은 시간만은 아니다). **엔진 시작부터의 최대**라, 첫 긴 멎음 뒤의 더 짧은 멎음은 이 값이 아니라 `slowSends`가 느는 것으로만 보인다. `slowSends`: 100 ms(레벨 묶음 간격 하나)를 **넘긴**(초과 — 정확히 100 ms는 세지 않는다) 보내기 수.

@@ -445,6 +445,7 @@ stats.rs	field	slow_sends
 stats.rs	field	stream_errors
 stats.rs	field	stream_failed
 stats.rs	field	stream_restarts
+stats.rs	field	subscription
 stats.rs	field	tap
 stats.rs	field	xruns
 stats.rs	method	add

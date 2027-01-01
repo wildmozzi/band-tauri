@@ -139,6 +139,9 @@ pub struct ResamplerStats {
 pub struct MixTapStats {
     /// 지금 구독 중이다(탭 스레드가 링을 읽는다). 아래 넘침은 구독 중일 때만 센다.
     pub subscribed: bool,
+    /// 지금 구독의 번호(`engine_subscribe_mix`의 `subscriptionId`), 없으면 0. 구독의 답이 가기 전부터 그 번호이고, 해제 · 엔진
+    /// 정지 · 탭 스레드가 죽었을 때 0이 된다 — 화면이 "내가 바라는 구독이 엔진에 있는가"를 이 값으로 맞춰 본다.
+    pub subscription_id: u64,
     /// 탭 스레드가 늦어 링이 가득 차 **버린** 프레임 수(장치 레이트 — `sampleRate`로 나누면 초). 출력 콜백은 새 샘플을 버리고
     /// 기다리지 않는다: 관람 방송에서 그만큼의 소리가 빠진다(연주자가 듣는 소리와는 무관).
     pub dropped_frames: u64,
@@ -155,6 +158,7 @@ impl MixTapStats {
     pub(crate) fn of(c: &band_dsp::stats::TapCounters) -> Self {
         Self {
             subscribed: c.counting(),
+            subscription_id: c.subscription.load(Ordering::Relaxed),
             dropped_frames: c.dropped_frames.load(Ordering::Relaxed),
             overflows: c.overflows.load(Ordering::Relaxed),
             send_max_ms: (c.send_max_us.load(Ordering::Relaxed) as f64 / 1000.0) as f32,

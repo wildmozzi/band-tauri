@@ -119,6 +119,8 @@ pub struct TapCounters {
     /// 탭 스레드가 링을 읽는 중이다(구독 중). 탭 스레드가 구독 전 쌓인 것을 비운 뒤에 켜고 끝날 때 끈다
     /// ([`TapCounters::set_active`]), 콜백은 [`TapCounters::counting`]으로 읽는다.
     active: AtomicBool,
+    /// 지금 구독의 번호(0 = 없음). 제어 평면과 탭 스레드가 탭 링의 락을 쥐고서만 바꾼다 — RT 콜백은 읽지 않는다.
+    pub subscription: AtomicU64,
     /// 구독 중에 링이 가득 차 버린 프레임 수(장치 레이트). 출력 콜백이 버린 콜백에서만 원자 덧셈 한 번.
     pub dropped_frames: AtomicU64,
     /// 넘침 횟수: 버리기 시작한 콜백의 수(이어진 콜백들은 한 번).

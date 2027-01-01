@@ -339,7 +339,7 @@ mod tests {
     #[test]
     fn mix_tap_is_recorded_only_when_it_changes() {
         use crate::engine::report::MixTapStats;
-        let tap = |subscribed: bool, dropped_frames: u64, overflows: u64, send_max_ms: f32| MixTapStats { subscribed, dropped_frames, overflows, send_max_ms, slow_sends: overflows };
+        let tap = |subscribed: bool, dropped_frames: u64, overflows: u64, send_max_ms: f32| MixTapStats { subscribed, subscription_id: if subscribed { 7 } else { 0 }, dropped_frames, overflows, send_max_ms, slow_sends: overflows };
         let at = |session: u64, m: MixTapStats| {
             let mut s = snap(true);
             s.session = session;
@@ -358,7 +358,7 @@ mod tests {
             assert_eq!(timeline::session_mix_tap(tl, 6), Some(on));
             let lines: Vec<String> = timeline::to_jsonl(tl).lines().map(str::to_string).collect();
             assert!(!lines[0].contains("mixTap") && !lines[2].contains("mixTap"), "{} / {}", lines[0], lines[2]);
-            assert!(lines[3].contains(r#""mixTap":{"subscribed":true,"droppedFrames":24000,"overflows":1,"sendMaxMs":2512.5,"slowSends":1}"#), "{}", lines[3]);
+            assert!(lines[3].contains(r#""mixTap":{"subscribed":true,"subscriptionId":7,"droppedFrames":24000,"overflows":1,"sendMaxMs":2512.5,"slowSends":1}"#), "{}", lines[3]);
         });
         let mut dropped = timeline::Sample::from_stats(1, true, 9, &at(9, lost).stats);
         assert_eq!(dropped.mix_tap, Some(lost));

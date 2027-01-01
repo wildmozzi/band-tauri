@@ -79,7 +79,7 @@ codes! {
     /// 메트로놈 설정(BPM·박자·마디·startUs·보정값)이 범위 밖이다.
     EngineMetronomeInvalid => "engine-metronome-invalid",
     // --- 믹스 탭·진단 ---
-    /// 믹스 탭(관람 송출)을 쓸 수 없다(이미 다른 구독이 쥐고 있다가 돌려주지 않음).
+    /// 믹스 탭(관람 송출)을 쓸 수 없다(구독 번호가 0이다 — 앱의 커맨드는 인자 오류로 먼저 거절한다).
     EngineMixUnavailable => "engine-mix-unavailable",
     /// 진단 내보내기가 이미 진행 중이다(대화상자가 떠 있음).
     EngineDiagBusy => "engine-diag-busy",

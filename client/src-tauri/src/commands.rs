@@ -756,6 +756,9 @@ pub async fn engine_backing_convert_cancel(state: State<'_, EngineState>, conver
 
 /// 믹스 구독(설계 4절). `on_levels`(P2-32, 선택)가 있으면 연주자별 레벨 묶음 `MixLevels`(JSON)도 100 ms마다 보낸다.
 ///
+/// `subscription_id`: 부르는 쪽이 정한 이 구독의 번호(0이 아닌 정수 — 0은 인자 오류). `engine_unsubscribe_mix`가 같은 번호로
+/// 이 구독만 끝내고, `EngineStats.mixTap.subscriptionId`가 지금 구독의 번호를 보인다.
+///
 /// `on_levels`의 형: Tauri의 `Channel<T>`는 `Deserialize`가 아니라 커맨드 인자로 `Option<Channel<T>>`를 받을 수 없다
 /// (`CommandArg`는 `Channel<T>` 자신과 `Deserialize` 타입에만 구현돼 있다 — tauri 2.12 `ipc/channel.rs`). 그래서 `Deserialize`인
 /// 채널 ID(`JavaScriptChannelId`)를 선택 인자로 받아 부른 웹뷰에 붙인다(`channel_on`). 프론트에서 보면 같은 `Channel`이다.
@@ -763,6 +766,7 @@ pub async fn engine_backing_convert_cancel(state: State<'_, EngineState>, conver
 pub async fn engine_subscribe_mix<R: tauri::Runtime>(
     webview: tauri::Webview<R>,
     state: State<'_, EngineState>,
+    subscription_id: std::num::NonZeroU64,
     on_chunk: Channel<InvokeResponseBody>,
     on_levels: Option<JavaScriptChannelId>,
 ) -> Ipc<()> {
@@ -788,19 +792,21 @@ pub async fn engine_subscribe_mix<R: tauri::Runtime>(
                 Some(h) => (h.wrap_mix)(chunks, levels),
                 None => (chunks, levels),
             };
-            e.subscribe_mix_with_levels(chunks, levels)
+            e.subscribe_mix_as(subscription_id.get(), chunks, levels)
         })
     })
     .await
 }
 
+/// 믹스 구독 해제(설계 4절): 지금 구독의 번호가 `subscription_id`일 때만 끝낸다. 아니면(이미 끝났거나 다른 구독으로 바뀌었다)
+/// 아무것도 하지 않고 성공으로 답한다 — 늦게 닿은 해제가 새 구독을 끊지 않는다.
 #[tauri::command]
-pub async fn engine_unsubscribe_mix(state: State<'_, EngineState>) -> Ipc<()> {
-    // 탭 스레드 join이 있으므로 블로킹 스레드에서
+pub async fn engine_unsubscribe_mix(state: State<'_, EngineState>, subscription_id: u64) -> Ipc<()> {
+    // 탭 스레드가 끝나기를 기다리므로(상한 있음 — `Engine::unsubscribe_mix`) 블로킹 스레드에서
     let m = state.0.clone();
     blocking(move || {
         m.with_engine(|e| {
-            e.unsubscribe_mix();
+            e.unsubscribe_mix_if(subscription_id);
             Ok(())
         })
     })
@@ -1325,9 +1331,9 @@ mod tests {
             get_ipc_response(&window, request).map(|_| ()).map_err(|e| e.as_str().unwrap_or_default().to_string())
         };
         let shapes = [
-            serde_json::json!({ "onChunk": "__CHANNEL__:1" }),
-            serde_json::json!({ "onChunk": "__CHANNEL__:1", "onLevels": null }),
-            serde_json::json!({ "onChunk": "__CHANNEL__:1", "onLevels": "__CHANNEL__:2" }),
+            serde_json::json!({ "subscriptionId": 11, "onChunk": "__CHANNEL__:1" }),
+            serde_json::json!({ "subscriptionId": 12, "onChunk": "__CHANNEL__:1", "onLevels": null }),
+            serde_json::json!({ "subscriptionId": 13, "onChunk": "__CHANNEL__:1", "onLevels": "__CHANNEL__:2" }),
         ];
         // 엔진이 꺼져 있으면: 세 모양 모두 인자 해석을 지나 엔진 오류로 끝난다
         for args in &shapes {
@@ -1336,16 +1342,31 @@ mod tests {
         }
         // 채널이 아닌 값은 인자 오류(엔진 오류가 아니다)
         for bad in [serde_json::json!(5), serde_json::json!("levels"), serde_json::json!({})] {
-            let e = call("engine_subscribe_mix", serde_json::json!({ "onChunk": "__CHANNEL__:1", "onLevels": bad })).unwrap_err();
+            let e = call("engine_subscribe_mix", serde_json::json!({ "subscriptionId": 1, "onChunk": "__CHANNEL__:1", "onLevels": bad })).unwrap_err();
             assert!(!e.starts_with("engine-not-running") && e.contains("onLevels"), "{bad}: {e}");
         }
+        // 구독 번호가 없거나 0이면 인자 오류(0은 "구독 없음"이다)
+        for bad in [serde_json::json!({ "onChunk": "__CHANNEL__:1" }), serde_json::json!({ "subscriptionId": 0, "onChunk": "__CHANNEL__:1" })] {
+            let e = call("engine_subscribe_mix", bad.clone()).unwrap_err();
+            assert!(!e.starts_with("engine-not-running") && e.contains("subscriptionId"), "{bad}: {e}");
+        }
+        let e = call("engine_unsubscribe_mix", serde_json::json!({})).unwrap_err();
+        assert!(e.contains("subscriptionId"), "{e}");
         // 엔진이 돌면: 세 모양 모두 구독되고(다시 구독은 교체), 끊을 수 있다
         manager.start_monitor_only(EngineConfig { buffer_size: 128, ..Default::default() }).unwrap();
         for args in &shapes {
             call("engine_subscribe_mix", args.clone()).unwrap_or_else(|e| panic!("{args}: {e}"));
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
-        call("engine_unsubscribe_mix", serde_json::json!({})).unwrap();
+        let current = || manager.snapshot().and_then(|s| s.stats.mix_tap).map(|m| m.subscription_id);
+        assert_eq!(current(), Some(13), "마지막 구독이 지금 구독이다");
+        // 옛 번호 · 모르는 번호의 해제는 성공으로 답하고 아무것도 끝내지 않는다(늦게 닿은 해제가 새 구독을 끊지 않는다)
+        for stale in [11, 12, 99] {
+            call("engine_unsubscribe_mix", serde_json::json!({ "subscriptionId": stale })).unwrap();
+            assert_eq!(current(), Some(13), "{stale}번 해제가 13번 구독을 끝냈다");
+        }
+        call("engine_unsubscribe_mix", serde_json::json!({ "subscriptionId": 13 })).unwrap();
+        assert_eq!(current(), Some(0));
         manager.stop();
     }
 
