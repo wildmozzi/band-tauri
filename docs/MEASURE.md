@@ -269,8 +269,8 @@ node scripts/app-level-gap.mjs --csv <out.csv> <결과 폴더…>               
 | `timer` | 페이지의 20 ms `setInterval` 간격 — 프레임과 따로 JS 메인 스레드가 도는지 |
 | `appMain` | 앱 메인 스레드(이벤트 루프)에 20 ms마다 부친 빈 일이 50 ms 넘게 밀린 횟수 · 가장 길게 밀린 시간(`<머리말>-main.json` — 앱이 떠 있는 동안). 감시 스레드는 보통 우선순위라 `+load`에서는 덜 부친다(`posted`) |
 | `appMain.listLock` · `postMsg` · `heap` | 감시 스레드 셋이 20 ms마다 **보내기가 지나는 것 하나씩**을 해 보고 걸린 시간의 최대 · 5 ms 넘은 횟수: Tauri의 웹뷰 목록 락(`get_webview_window` — 큰 채널 메시지의 `send`가 `insert_if` 안에서 잡는다), 메인 창에 `PostMessageW`(`WM_NULL` — 모든 `send`의 마지막 걸음이 이 호출이다: `eval` → tao `send_event`), 프로세스 힙(8 KB 잡았다 놓기). 보내기가 서 있을 때 어느 감시가 같이 서 있는지가 "무엇이 막았나"다. 감시는 앱이 떠 있는 내내 잰다(재는 구간 밖도 든다) |
-| `appMain.stuck`, `<실행>-stuck-N.dmp` | 보내기(`chunk` · `level`)가 **300 ms**(`--stuck-ms`), 그리고 그 두 배 넘게 돌아오지 않은 것. 그 순간 위의 감시 셋이 기다리던 시간(`listLockWaitUs` · `postMsgWaitUs` · `heapWaitUs`, null = 그쪽은 서 있지 않았다) · 메인 스레드가 마지막으로 돈 뒤 지난 시간(`mainLagUs`) · 맨 앞 창(pid · 창 클래스 · 실행 파일 이름 — 제목은 적지 않는다)과 함께, 프로세스 미니덤프(모든 스레드의 스택, 실행당 4개까지)를 쓴다. 덤프를 쓰는 스레드는 win32k 호출도 메인 스레드에 부치는 일도 하지 않는다(그쪽이 막혀 있으면 같이 선다). 읽기: `node scripts/probe-stall/dump-stacks.mjs <dmp…> --pdb <level_probe_app.pdb가 있는 폴더>`(Windows SDK의 cdb) → 옆에 `<이름>.stacks.md`(스레드마다의 스택, 맨 위에 보내는 스레드 · 메인 스레드가 서 있는 곳). **덤프는 프로세스를 0.1~0.2초 세운다** — 덤프가 쓰인 실행의 소리 값은 쓰지 않는다(소리 값을 보려면 `--stuck-ms 600000`으로 끈다) |
-| `timeline`, `displayEvents` | 100 ms 넘게 걸린 보내기(`slowSends`) · 200 ms 넘는 프레임 간격(`frameStalls`) · JS 레벨 간격(`levelGaps`)의 때(벽시계 — 앱이 적는 `epochUnixUs`로 옮긴다)와, 그 실행 동안 시스템 이벤트 로그에 찍힌 **모니터 전원 · 최신 대기 이벤트**(PlatMgr 300 · Kernel-Power 506/507). 긴 것마다 10초 안의 가장 가까운 이벤트(`display: { what, deltaMs }`)를 붙인다. 화면이 꺼질 때 보내기가 약 1초 선다 — [display-stall-2027-01-01](overhaul/display-stall-2027-01-01.md) |
+| `appMain.stuck`, `<실행>-stuck-N.dmp` | 보내기(`chunk` · `level`)가 **300 ms**(`--stuck-ms`), 그리고 그 두 배 넘게 돌아오지 않은 것. 그 순간 위의 감시 셋이 기다리던 시간(`listLockWaitUs` · `postMsgWaitUs` · `heapWaitUs`, null = 그쪽은 서 있지 않았다) · 메인 스레드가 마지막으로 돈 뒤 지난 시간(`mainLagUs`) · 맨 앞 창(pid · 창 클래스 · 실행 파일 이름 — 제목은 적지 않는다)과 함께, 프로세스 미니덤프(모든 스레드의 스택, 실행당 4개까지)를 쓴다. 덤프를 쓰는 스레드는 win32k 호출도 메인 스레드에 부치는 일도 하지 않는다(그쪽이 막혀 있으면 같이 선다). 읽기: `node scripts/probe-stall/dump-stacks.mjs <dmp…> --pdb <level_probe_app.pdb가 있는 폴더> --brief`(Windows SDK의 cdb — PDB는 그 덤프를 쓴 바로 그 빌드의 것이어야 한다. `--brief`는 스택을 볼 스레드만 남긴 꼴로, 저장소에는 이 꼴을 싣는다) → 옆에 `<이름>.stacks.md`(스레드마다의 스택, 맨 위에 보내는 스레드 · 메인 스레드가 서 있는 곳). **덤프는 프로세스를 0.1~0.2초 세운다** — 덤프가 쓰인 실행의 소리 값은 쓰지 않는다(소리 값을 보려면 `--stuck-ms 600000`으로 끈다) |
+| `timeline`, `displayEvents` | 100 ms 넘게 걸린 보내기(`slowSends`) · 200 ms 넘는 프레임 간격(`frameStalls`) · JS 레벨 간격(`levelGaps`)의 때(벽시계 — 앱이 적는 `epochUnixUs`로 옮긴다)와, 그 실행 동안 시스템 이벤트 로그에 찍힌 **모니터 전원 · 최신 대기 이벤트**(PlatMgr 300 · Kernel-Power 506/507). 긴 것마다 10초 안의 가장 가까운 이벤트(`display: { what, deltaMs }`)를 붙인다. 잠긴 세션의 이 PC에서는 화면이 꺼지는 순서의 한때(로그 줄의 5초 앞)에 보내기가 약 1초 선다 — [display-stall-2027-01-01](overhaul/display-stall-2027-01-01.md) |
 | `appMain.watchLate` | 감시 스레드 자신이 50 ms 넘게 늦게 깬 횟수(부하에 굶은 것 — 그동안은 못 본다) |
 | `unsubscribe` | `engine_unsubscribe_mix`가 돌아오기까지(ms). 60초 안에 안 돌아오면 `timedOut`, 그 뒤 같은 IPC로 `engine_stats`가 돌아왔는지(`statsAfterMs`, null = 10초 안에 안 옴) — 페이지는 살아 있는데 그 답만 안 온 것인지 가른다 |
 | `statsRttMs` | 500 ms마다(제품의 주기) 부른 `engine_stats` 왕복 시간 — IPC 왕복의 크기 참고 |
@@ -293,7 +293,9 @@ node scripts/app-level-gap.mjs --csv <out.csv> <결과 폴더…>               
 | `cdp` | 붙여 둔 원격 디버깅으로 스크린샷 · 창 크기 묻기 · 100 ms 평가를 그동안 되풀이한다(`~nocdp`가 아닌 조건) |
 | `display-on` | 꺼져 있는 화면을 깨운다(1픽셀 마우스 움직임). 끝날 때도 화면을 깨워 둔다 |
 
-**화면을 명령으로 끄지 않는다.** `SC_MONITORPOWER`로 끄면 최신 대기(S0) PC는 깊은 대기로 들어가 모든 프로세스가 멎는다(2026-12-31에 13시간). 꺼지는 것은 Windows의 유휴 시한에 맡긴다 — 잠긴 세션은 깨운 뒤 30~46초에 꺼진다. 그 밖의 옵션: `--power-request <system|display>`(도우미 프로세스가 그 전원 요청을 쥔다), `--bg "<셸 명령>"`(끝날 때마다 다시 돌리는 배경 작업 — 예: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/probe-stall/bg-cargo-check.ps1`).
+**화면을 명령으로 끄지 않는다.** `SC_MONITORPOWER`로 끄면 최신 대기(S0) PC는 깊은 대기로 들어가 모든 프로세스가 멎는다(2026-12-31에 13시간). 꺼지는 것은 Windows의 유휴 시한에 맡긴다 — 잠긴 세션은 깨운 뒤 30~46초에 꺼진다. 그 밖의 옵션: `--power-request <system|display>`(도우미 프로세스가 그 전원 요청을 쥔다), `--bg "<셸 명령>"`(끝날 때마다 다시 돌리는 배경 작업 — 예: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/probe-stall/bg-cargo-check.ps1`. 이 예는 추적되는 파일 하나의 고친 시각을 바꾸고(내용은 그대로) `cargo check -j 6`을 되풀이한다 — CLAUDE.md의 "Rust를 빌드하는 작업자는 동시에 3명까지"에 **한 명으로 센다**).
+
+저장소에 싣는 것: 결과 파일의 경로에서 계정 이름은 `<user>`로 바뀌고 덤프는 파일 이름만 적힌다(도구가 그렇게 쓴다). 실행마다 20 ms 넘게 걸린 보내기만 담은 `raw/<실행>-slow-sends.json`이 남는다 — 보낸 기록 전체(`-chunks.json` · `-levels.json`)를 싣지 않아도 `node scripts/probe-stall/send-vs-probe.mjs <묶음 폴더>`(느린 보내기가 어느 감시와 같은 때였나)를 다시 돌릴 수 있다.
 
 결과: [app-level-gap-2026-12-31](overhaul/app-level-gap-2026-12-31.md), 그 1초짜리 막힘의 까닭 [display-stall-2027-01-01](overhaul/display-stall-2027-01-01.md).
 
@@ -301,7 +303,7 @@ node scripts/app-level-gap.mjs --csv <out.csv> <결과 폴더…>               
 - **관람자까지의 나머지 길**: 틀 만들기 → WebRTC 데이터 채널 → 관람자 브라우저의 늦춰 그리기·500 ms 판정. 기록기의 레벨 콜백은 시각만 적는다(제품의 `levelFrameSender`·`dc.send`는 부르지 않는다). 제품의 믹스 청크 콜백이 하는 AudioWorklet `postMessage`도 없다.
 - **실제 장치**(가짜 장치 — 10절의 한계 그대로), 실제 회선, 귀로 듣는 끊김.
 - **실제 합주실 화면**: 미리보기는 가짜 상태다(로그인·시그널링·React 쿼리의 실제 일은 없다). 엔진 통계 폴링은 기록기가 제품 주기로 따로 한다.
-- 화면이 잠겼는지·모니터가 꺼졌는지, 덮는 창이 실제로 다 덮었는지는 기록하지 않는다(창 좌표만 남는다).
+- 덮는 창이 실제로 다 덮었는지는 기록하지 않는다(창 좌표만 남는다). 모니터가 꺼지고 켜진 때(`displayEvents`)와 맨 앞 창(`appMain.foregroundChanges` — 잠금 화면이면 `LockApp.exe`)은 적는다. 세션이 잠겼는지를 따로 묻지는 않는다(맨 앞 창으로 미루어 본다).
 - 이 PC 한 대. 코어가 적은 실제 PC가 아니다. **사람이 없으면 이 PC는 잠겨 있고 화면이 꺼져 있다** — "창 보임" 조건도 화면에 실제로 보이는 것은 아니다. 화면 전원이 실행 중에 바뀌면 그 실행에 약 1초(켜질 때 약 0.5초)의 멈춤이 든다(`displayEvents`로 가른다).
 - 기본 조건은 페이지에 원격 디버깅(CDP)이 붙은 채로 잰다(재는 동안은 아무것도 보내지 않는다) — `~nocdp`로 뺀다. 측정용 앱의 CSP는 `connect-src`에 `http://127.0.0.1:*`가 더 있다.
 - UDP 포트는 스크립트가 빈 포트를 찾아 닫은 뒤 앱이 다시 연다 — 그 사이 다른 프로그램이 가져가면 그 실행은 실패한다(재지 못한 실행으로 남는다).

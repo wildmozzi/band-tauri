@@ -1,7 +1,7 @@
 // node --test scripts/
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { classify, parseThreads, render, role } from './probe-stall/dump-stacks.mjs'
+import { classify, parseMarkdown, parseThreads, render, role } from './probe-stall/dump-stacks.mjs'
 
 const CDB = `
 .  0  Id: 1a2b.100c4 Suspend: 0 Teb: 000000ab\`cd000000 Unfrozen
@@ -53,4 +53,27 @@ test('글로 쓰기: 보내는 스레드와 메인 스레드가 표에 나온다
   assert.match(md, /# x\.dmp — 스레드 2개/)
   assert.match(md, /\| 43 \| 48360 \| 믹스 탭\(band-mix-tap\) — 보내는 스레드 \| win32k: PostMessageW 안 \|/)
   assert.match(md, /## 스레드 0 \(tid 65732\) 앱 메인/)
+})
+
+test('감시 스레드: 무엇을 해 보는 중인지 스택에 보일 때만 이름을 붙인다', () => {
+  const asleep = ['ntdll!NtWaitForSingleObject', 'KERNELBASE!WaitForSingleObjectEx', 'app!std::thread::functions::sleep', 'app!level_probe_app::spawn_probe::closure$0']
+  assert.match(role(asleep), /셋 중 하나\(자는 중/)
+  assert.equal(role(['ntdll!ZwWaitForAlertByThreadId', 'app!tauri::manager::webview::WebviewManager::webviews_lock<x>', 'app!tauri::Manager::get_webview_window<x>', 'app!level_probe_app::start_watch::closure$0', 'app!level_probe_app::spawn_probe::closure$0']), '감시: 웹뷰 목록 락')
+  // `start_watch` 안에서 띄운 두 스레드(맨 앞 창 · 메인에 부치기)도 자는 중이면 가를 수 없다
+  assert.match(role(['ntdll!NtWaitForSingleObject', 'app!std::thread::functions::sleep', 'app!level_probe_app::start_watch::closure$3']), /맨 앞 창 또는 메인 스레드에 부치기\(자는 중/)
+  assert.equal(role(['win32u!NtUserGetClassName', 'user32!GetClassNameW', 'app!level_probe_app::sys::foreground', 'app!level_probe_app::start_watch::closure$3']), '감시: 맨 앞 창')
+})
+
+test('쓴 글을 다시 읽어 줄여 쓴다: 표는 그대로, 스택은 볼 스레드만', () => {
+  const threads = parseThreads(CDB.replace(/^\d\d /gm, ''))
+  threads.push({ id: 7, tid: 700, frames: ['ntdll!NtWaitForSingleObject', 'app!tokio::runtime::park'] })
+  const full = render('x.dmp', threads, 40)
+  const again = parseMarkdown(full)
+  assert.deepEqual(again, threads)
+  const brief = render('x.dmp', again, 40, { brief: true, total: 3 })
+  assert.match(brief, /# x\.dmp — 스레드 3개/)
+  assert.match(brief, /- tokio · 기다림\(커널 객체\) → 1/)
+  assert.match(brief, /## 스레드 43 /)
+  assert.doesNotMatch(brief, /## 스레드 7 /)
+  assert.equal(parseMarkdown(brief).length, 2)
 })

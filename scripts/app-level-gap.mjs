@@ -37,7 +37,7 @@ import { createServer as createHttpServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import os from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { cpuTimes, roundOrder, startSpinners } from './ui-audio-proof.mjs'
@@ -747,9 +747,15 @@ function winOps(pid, ms, topmost) {
   const script = `${WIN32}; $h = (Get-Process -Id ${pid}).MainWindowHandle; $sw = [Diagnostics.Stopwatch]::StartNew(); $i = 0; while ($sw.ElapsedMilliseconds -lt ${ms}) { $i++; [void][W.U]::SetWindowPos($h, [IntPtr]0, 100 + ($i % 5) * 20, 30 + ($i % 3) * 15, 1200 + ($i % 4) * 30, 800 + ($i % 2) * 20, 0x14); Start-Sleep -Milliseconds 150; if ($i % 8 -eq 0) { [void][W.U]::ShowWindowAsync($h, 6); Start-Sleep -Milliseconds 300; [void][W.U]::ShowWindowAsync($h, 9); Start-Sleep -Milliseconds 300 } }; [void][W.U]::ShowWindowAsync($h, 9); [void][W.U]::SetWindowPos($h, [IntPtr]${topmost ? -1 : -2}, 0, 0, 0, 0, 0x13); "$i"`
   return new Promise((done) => {
     const child = spawn('powershell', ['-NoProfile', '-Command', script], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+    // 스크립트가 중간에 죽으면 `killLive`가 이것도 끝낸다(안 그러면 `ms`가 다 갈 때까지 창을 계속 옮긴다)
+    const kill = () => child.kill()
+    live.add(kill)
     let out = ''
     child.stdout.on('data', (d) => (out += d))
-    child.on('exit', (code) => done(code === 0 ? { ops: Number(out.trim()) } : { error: `powershell ${code}` }))
+    child.on('exit', (code) => {
+      live.delete(kill)
+      done(code === 0 ? { ops: Number(out.trim()) } : { error: `powershell ${code}` })
+    })
   })
 }
 
@@ -813,6 +819,24 @@ function startPeers(exe, n) {
   }
   return { pid: child.pid, say: (line) => child.stdin.write(`${line}\n`), next, kill: () => child.exitCode === null && child.kill() }
 }
+
+/** 보낸 기록에서 `overUs` 넘게 걸린 것만: `{ overUs, chunk: { n, fromUs, toUs, rows: [[seq, 시작 µs, 걸린 µs]] }, level: … }` */
+export function slowSendRows(appChunks, appLevels, overUs = 20_000) {
+  const pick = (log) => {
+    const rows = log?.rows ?? []
+    return { n: rows.length, fromUs: rows[0]?.[1] ?? null, toUs: rows.at(-1)?.[1] ?? null, rows: rows.filter((r) => r[2] >= overUs) }
+  }
+  return { overUs, chunk: pick(appChunks), level: pick(appLevels) }
+}
+
+/**
+ * 저장소에 실리는 파일에 Windows 계정 이름이 들어가지 않게: 글(JSON이든 아니든) 안의 `…/Users/<이름>/…` · `/home/<이름>/…`의
+ * 이름을 `<user>`로 바꾼다(역슬래시가 겹쳐 적힌 JSON 글도 그대로 맞는다).
+ */
+export function redactPaths(text) {
+  return text.replace(/((?:[A-Za-z]:)?(?:\\+|\/)(?:Users|home)(?:\\+|\/))[^\\/"'\s<>]+/g, '$1<user>')
+}
+const writeRedacted = (file, text) => writeFileSync(file, redactPaths(text))
 
 /** 지금 떠 있는, 이 스크립트가 띄운 것들을 끝내는 함수들(Ctrl+C·예외로 죽을 때 `killLive`가 부른다 — 동기 함수만) */
 const live = new Set()
@@ -971,6 +995,14 @@ async function runOne(spec, o, out, tag, chromium, display) {
     const appChunks = spec.subscribe ? await read('-chunks.json') : null
     writeFileSync(`${prefix}-flush`, '')
     const appMain = await read('-main.json')
+    if (appMain) {
+      // 덤프는 파일 이름만 남긴다(전체 경로에는 계정 이름 · 임시 폴더가 든다). 저장소에 실리는 것은 이렇게 고친 것이다.
+      for (const st of appMain.stuck ?? []) if (st.dump) st.dump = basename(st.dump)
+      writeRedacted(`${prefix}-main.json`, JSON.stringify(appMain))
+    }
+    // 20 ms 넘게 걸린 보내기만 따로(작다) — 보낸 기록 전체(`-chunks.json` · `-levels.json`)를 싣지 않아도
+    // `probe-stall/send-vs-probe.mjs`가 감시 기록과 맞춰 볼 수 있게
+    if (appChunks || appLevels) writeFileSync(`${prefix}-slow-sends.json`, JSON.stringify(slowSendRows(appChunks, appLevels)))
     writeFileSync(`${prefix}.json`, JSON.stringify({ tag, condition: spec.name, page: { ...page, stats: undefined, tick: undefined }, tickGapsOver50: (page.tick ?? []).flatMap((t, i, a) => (i && t - a[i - 1] > 50 ? [[a[i - 1], t]] : [])), peers: peerResult }))
     run.result = analyze({ page, appLevels, appChunks, appMain, peers: peerResult })
     // 이 실행 동안의 화면 전원 · 최신 대기 이벤트(시스템 이벤트 로그 — 로그에 적히기를 잠깐 기다린다)
@@ -1005,7 +1037,7 @@ async function main(o) {
   mkdirSync(join(out, 'raw'), { recursive: true })
   const { chromium } = createRequire(pathToFileURL(join(ROOT, 'client/package.json')))('@playwright/test')
   const env = { startedAt: new Date().toISOString(), cpu: os.cpus()[0]?.model ?? '?', logicalCpus: os.cpus().length, os: `${os.type()} ${os.release()}`, seconds: o.seconds, appExe: o.appExe }
-  writeFileSync(join(out, 'env.json'), JSON.stringify(env, null, 2))
+  writeRedacted(join(out, 'env.json'), JSON.stringify(env, null, 2))
   // Ctrl+C·종료 신호·잡지 못한 예외: 띄운 앱·상대 엔진·덮는 창·부하 프로세스를 끝내고 나간다(#392 리뷰 M6)
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP'])
     process.on(sig, () => {
@@ -1026,7 +1058,7 @@ async function main(o) {
     env.bg = o.bg
   }
   if (o.freeze) env.poke = o.freeze
-  writeFileSync(join(out, 'env.json'), JSON.stringify(env, null, 2))
+  writeRedacted(join(out, 'env.json'), JSON.stringify(env, null, 2))
   const runs = []
   for (let r = 0; r < o.rounds; r++) {
     for (const cond of roundOrder(o.conditions, r)) {
@@ -1037,7 +1069,7 @@ async function main(o) {
         return { condition: cond, ...specs[cond], name: undefined, startedAt: new Date().toISOString(), error: String(e.message ?? e) }
       })) }
       runs.push(run)
-      appendFileSync(join(out, 'runs.jsonl'), `${JSON.stringify(run)}\n`)
+      appendFileSync(join(out, 'runs.jsonl'), redactPaths(`${JSON.stringify(run)}\n`))
       writeFileSync(join(out, 'results.md'), renderMarkdown(runs, o.conditions))
       const f = flatten(run)
       console.log(run.result ? `${tag}: JS 간격 p99 ${f.jsGapP99Ms} 최대 ${f.jsGapMaxMs}ms(200 넘음 ${f.jsOver200} · 500 넘음 ${f.jsOver500}) · 엔진 쪽 최대 ${f.engGapMaxMs}ms · 더한 지연 p99 ${f.pathExtraP99Ms} 최대 ${f.pathExtraMaxMs}ms · 프레임 ${f.rafFps}/초 간격 최대 ${f.rafGapMaxMs}ms · 타이머 최대 ${f.timerGapMaxMs}ms · 메인 밀림 ${f.appMainSlow}(${f.appMainSlowMaxMs}ms) · 락 최대 ${f.listLockMaxMs}ms · 청크 send 최대 ${f.chunkSendMaxMs}ms · PostMessage 최대 ${f.postMsgMaxMs}ms · 안 돌아온 보내기 ${f.stuckSends} · 화면 전원 이벤트 ${f.displayEvents}(느린 보내기 ${f.slowSends} 중 ${f.slowSendsNearDisplay} · 프레임 멈춤 ${f.frameStalls} 중 ${f.frameStallsNearDisplay}이 그 10초 안) · 은닉 ${f.appConcealedFrames} · 콜백 늦음 p99 ${f.appCallbackLateP99Us}µs · 멈춤 ${f.stalls} · ${f.visibility} · PC ${f.systemCpuPct}%${run.error ? ` · ${run.error}` : ''}` : `${tag}: 재지 못함 — ${run.error}`)
@@ -1056,7 +1088,7 @@ async function main(o) {
     env.displayAtEnd = (await display.ask('state').catch(() => ({ text: '?' }))).text
   }
   env.finishedAt = new Date().toISOString()
-  writeFileSync(join(out, 'env.json'), JSON.stringify(env, null, 2))
+  writeRedacted(join(out, 'env.json'), JSON.stringify(env, null, 2))
   display.kill()
   live.delete(display.kill)
   // WebView2 프로필(실행마다 다시 쓴다)은 결과가 아니다 — 지운다

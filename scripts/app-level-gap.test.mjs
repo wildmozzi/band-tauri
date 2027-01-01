@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ENGINE_CONFIG, FIRST_SEQ, POKES, analyze, conditionSpec, flatten, freezeSpec, gapStats, matchDisplay, parseArgs, quantile, renderMarkdown, tauriConfig, toCsv } from './app-level-gap.mjs'
+import { ENGINE_CONFIG, FIRST_SEQ, POKES, analyze, conditionSpec, flatten, freezeSpec, gapStats, matchDisplay, parseArgs, quantile, renderMarkdown, tauriConfig, toCsv, redactPaths, slowSendRows } from './app-level-gap.mjs'
 
 test('조건 이름: 엔진 수 · 창 상태 · 부하 · 팔(원격 디버깅 · 다시 그리기 · 구독)', () => {
   const base = { half: false, cdp: true, repaint: true, subscribe: true }
@@ -187,4 +187,22 @@ test('긴 것의 때를 벽시계로 옮기고 화면 전원 이벤트와 맞춘
   assert.equal(matchDisplay([{ atUnixMs: null, ms: 5 }], events)[0].display, null)
   const f = flatten({ round: 0, condition: 'e6-vis', displayEvents: events, freeze: { target: 'display-on', ms: 15000 }, result: a })
   assert.deepEqual([f.poke, f.displayEvents, f.slowSends, f.slowSendsNearDisplay, f.frameStalls, f.frameStallsNearDisplay, f.postMsgMaxMs], ['display-on:15000', 3, 2, 2, 1, 1, 990])
+})
+
+test('저장소에 실리는 글에서 계정 이름을 지운다', () => {
+  // JSON 글(역슬래시가 겹쳐 적힌다) · 보통 경로 · 슬래시 경로
+  assert.equal(redactPaths(JSON.stringify({ appExe: 'C:\\Users\\someone\\.cargo-target\\x\\app.exe' })), JSON.stringify({ appExe: 'C:\\Users\\<user>\\.cargo-target\\x\\app.exe' }))
+  assert.equal(redactPaths('C:\\Users\\someone\\AppData\\Local\\Temp\\a.dmp'), 'C:\\Users\\<user>\\AppData\\Local\\Temp\\a.dmp')
+  assert.equal(redactPaths('C:/Users/someone/x and /home/other/y'), 'C:/Users/<user>/x and /home/<user>/y')
+  // 이미 지운 것 · 상관없는 글은 그대로
+  assert.equal(redactPaths('C:\\Users\\<user>\\x'), 'C:\\Users\\<user>\\x')
+  assert.equal(redactPaths('{"what":"monitor-off","users":3}'), '{"what":"monitor-off","users":3}')
+})
+
+test('느린 보내기만 따로 담는다', () => {
+  const chunks = { rows: [[0, 1000, 50], [1, 22_000, 25_000], [2, 60_000, 19_999]] }
+  const r = slowSendRows(chunks, null)
+  assert.deepEqual(r.chunk, { n: 3, fromUs: 1000, toUs: 60_000, rows: [[1, 22_000, 25_000]] })
+  assert.deepEqual(r.level, { n: 0, fromUs: null, toUs: null, rows: [] })
+  assert.equal(r.overUs, 20_000)
 })
