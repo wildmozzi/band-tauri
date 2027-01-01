@@ -189,7 +189,7 @@ test.describe('배치 (미리보기)', () => {
         await expect.poll(async () => Math.abs((await textWidth()) - text), `${width}px ${name}: 글자 폭이 정말 바뀜`).toBeGreaterThan(2)
         expect(await tops(), `${width}px ${name}: 카드 자리 그대로`).toEqual(want)
         expect(await overflowX(page), `${width}px ${name}: 가로 넘침`).toBeLessThanOrEqual(0)
-        await style.evaluate((el) => el.remove())
+        await style.evaluate((el) => (el as Element).remove())
       }
       expect(await tops(), `${width}px: 되돌리면 그대로`).toEqual(want)
     }
