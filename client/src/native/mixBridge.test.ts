@@ -618,7 +618,7 @@ describe('MixSource — 엔진 호출은 한 줄로 간다 (리뷰 #393 M1 · L1
     await advance(0)
     engine.handle(3, 'engine-not-running')
     await advance(0)
-    expect(warn.mock.calls.some(([m]) => String(m).includes('다시 구독 실패'))).toBe(true)
+    expect(warn.mock.calls.some((args: unknown[]) => String(args[0]).includes('다시 구독 실패'))).toBe(true)
     lease.release()
     await advance(0)
     expect(engine.kinds).toBe('sussu')
