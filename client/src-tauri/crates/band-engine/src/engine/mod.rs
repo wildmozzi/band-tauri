@@ -71,19 +71,20 @@ struct TapThread {
     handle: JoinHandle<HeapCons<rt::TapSample>>,
 }
 
-/// 탭 스레드가 링을 읽는 동안 `TapCounters::active`를 켜 둔다(출력 콜백이 그동안만 넘침을 센다).
+/// 탭 스레드가 링을 읽는 동안 `TapCounters`의 구독 표시를 켜 둔다(출력 콜백이 그동안만 넘침을 센다). 링을 비운 **뒤에** 만든다 —
+/// 순서가 계수의 뜻이다(`band_dsp::stats::TapCounters`).
 struct TapCounting(Arc<AudioCounters>);
 
 impl TapCounting {
     fn begin(counters: Arc<AudioCounters>) -> Self {
-        counters.tap.active.store(true, Ordering::Relaxed);
+        counters.tap.set_active(true);
         Self(counters)
     }
 }
 
 impl Drop for TapCounting {
     fn drop(&mut self) {
-        self.0.tap.active.store(false, Ordering::Relaxed);
+        self.0.tap.set_active(false);
     }
 }
 

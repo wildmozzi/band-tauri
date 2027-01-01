@@ -422,7 +422,6 @@ rt_timing.rs	method	record_out
 rt_timing.rs	method	take
 rt_timing.rs	struct	RtTiming
 rt_timing.rs	struct	RtWindow
-stats.rs	field	active
 stats.rs	field	audio_thread
 stats.rs	field	device_lost
 stats.rs	field	device_reset_ignored
@@ -449,6 +448,7 @@ stats.rs	field	stream_restarts
 stats.rs	field	tap
 stats.rs	field	xruns
 stats.rs	method	add
+stats.rs	method	counting
 stats.rs	method	load
 stats.rs	method	mark
 stats.rs	method	new
@@ -458,6 +458,7 @@ stats.rs	method	pair
 stats.rs	method	read
 stats.rs	method	read_between_callbacks
 stats.rs	method	rms_until
+stats.rs	method	set_active
 stats.rs	method	store
 stats.rs	method	write
 stats.rs	struct	AtomicF32

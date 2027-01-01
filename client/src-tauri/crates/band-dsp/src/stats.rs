@@ -109,17 +109,24 @@ impl LevelMark {
 ///
 /// 탭 링이 가득 차면 출력 콜백은 **새 샘플을 버린다**(들어갈 만큼만 프레임 단위로 넣는다 — 덮어쓰지 않고, 기다리지 않는다).
 /// 구독이 없을 때는 링이 늘 가득 차 있어 그것은 잃은 것이 아니다 — 콜백은 `active`일 때만 센다.
+///
+/// `active`와 링 비우기의 순서(#395 리뷰 M1·L1): 탭 스레드는 구독 전 쌓인 것을 **비운 뒤에** `active`를 켜고(Release), 콜백은
+/// **시작할 때**(링에 넣기 전) 한 번 읽어(Acquire — [`TapCounters::counting`]) 그 콜백 내내 그 값으로 센다. 시작 때 켜져 있었다면
+/// 비우기는 이미 끝났으므로 그 콜백이 버린 것은 진짜 넘침이다. 콜백 끝에서 읽으면, 가득 찬 링 위에 구독이 시작되는 콜백에서
+/// 비우기 전에 못 넣은 프레임이 넘침으로 세어진다.
 #[derive(Debug, Default)]
 pub struct TapCounters {
-    /// 탭 스레드가 링을 읽는 중이다(구독 중). 탭 스레드가 구독 전 쌓인 것을 비운 뒤에 켜고 끝날 때 끈다.
-    pub active: AtomicBool,
+    /// 탭 스레드가 링을 읽는 중이다(구독 중). 탭 스레드가 구독 전 쌓인 것을 비운 뒤에 켜고 끝날 때 끈다
+    /// ([`TapCounters::set_active`]), 콜백은 [`TapCounters::counting`]으로 읽는다.
+    active: AtomicBool,
     /// 구독 중에 링이 가득 차 버린 프레임 수(장치 레이트). 출력 콜백이 버린 콜백에서만 원자 덧셈 한 번.
     pub dropped_frames: AtomicU64,
     /// 넘침 횟수: 버리기 시작한 콜백의 수(이어진 콜백들은 한 번).
     pub overflows: AtomicU64,
-    /// 탭 스레드가 보내기(믹스 청크·레벨 묶음 콜백) 하나에 붙잡힌 가장 긴 시간(µs). 탭 스레드만 쓴다.
+    /// 탭 스레드가 보내기(믹스 청크·레벨 묶음 콜백) 하나에 붙잡힌 가장 긴 시간(µs) — 콜백 호출 앞뒤의 벽시계라 그동안 탭 스레드가
+    /// 선점된 시간도 들어간다. 엔진 시작부터의 최대다(첫 긴 멎음 뒤의 더 짧은 멎음은 `slow_sends`로만 보인다). 탭 스레드만 쓴다.
     pub send_max_us: AtomicU64,
-    /// [`TAP_SLOW_SEND_US`]를 넘긴 보내기 수. 탭 스레드만 쓴다.
+    /// [`TAP_SLOW_SEND_US`]를 **넘긴**(같으면 세지 않는다) 보내기 수. 탭 스레드만 쓴다.
     pub slow_sends: AtomicU64,
 }
 
@@ -127,18 +134,26 @@ pub struct TapCounters {
 pub(crate) const TAP_SLOW_SEND_US: u64 = 100_000;
 
 impl TapCounters {
-    /// RT: 이 콜백에서 링이 가득 차 버린 프레임 수를 알린다(`dropped` > 0). `first`는 직전 콜백이 버리지 않았을 때다.
-    /// 구독 중이 아니면 세지 않고 `false`를 준다. 원자값 읽기 1, 쓰기 1~2 — 할당·락·시스템콜 없음.
+    /// 탭 스레드: 구독 전 쌓인 것을 비운 **뒤에** 켜고(`true`), 끝날 때 끈다. Release — 콜백의 Acquire 읽기가 켜진 값을 보면
+    /// 그 앞의 링 비우기도 본다.
+    pub fn set_active(&self, on: bool) {
+        self.active.store(on, Ordering::Release);
+    }
+
+    /// RT: 지금 구독 중인가. 콜백이 **시작할 때**(탭 링에 넣기 전) 한 번 읽는다. 원자값 읽기 1.
     #[inline]
-    pub fn note_dropped(&self, dropped: u64, first: bool) -> bool {
-        if !self.active.load(Ordering::Relaxed) {
-            return false;
-        }
+    pub fn counting(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+
+    /// RT: 구독 중인 콜백(시작 때 [`TapCounters::counting`]이 참)에서 링이 가득 차 버린 프레임 수를 센다(`dropped` > 0).
+    /// `first`는 직전 콜백이 버리지 않았을 때다. 원자 덧셈 1~2 — 할당·락·시스템콜 없음.
+    #[inline]
+    pub fn note_dropped(&self, dropped: u64, first: bool) {
         self.dropped_frames.fetch_add(dropped, Ordering::Relaxed);
         if first {
             self.overflows.fetch_add(1, Ordering::Relaxed);
         }
-        true
     }
 
     /// 탭 스레드: 보내기 하나가 걸린 시간을 적는다(쓰는 쪽이 하나라 읽고 쓴다).

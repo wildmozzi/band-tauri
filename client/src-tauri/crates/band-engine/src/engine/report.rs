@@ -144,16 +144,17 @@ pub struct MixTapStats {
     pub dropped_frames: u64,
     /// 넘침 횟수(버리기 시작한 횟수 — 이어진 콜백은 한 번).
     pub overflows: u64,
-    /// 보내기(믹스 청크 · 레벨 묶음 콜백) 하나가 탭 스레드를 붙잡은 가장 긴 시간(ms).
+    /// 보내기(믹스 청크 · 레벨 묶음 콜백) 하나가 탭 스레드를 붙잡은 가장 긴 시간(ms): 콜백 호출 앞뒤의 벽시계(그동안 스레드가
+    /// 선점된 시간 포함), 엔진 시작부터의 최대.
     pub send_max_ms: f32,
-    /// 100 ms를 넘긴 보내기 수.
+    /// 100 ms를 넘긴(초과) 보내기 수.
     pub slow_sends: u64,
 }
 
 impl MixTapStats {
     pub(crate) fn of(c: &band_dsp::stats::TapCounters) -> Self {
         Self {
-            subscribed: c.active.load(Ordering::Relaxed),
+            subscribed: c.counting(),
             dropped_frames: c.dropped_frames.load(Ordering::Relaxed),
             overflows: c.overflows.load(Ordering::Relaxed),
             send_max_ms: (c.send_max_us.load(Ordering::Relaxed) as f64 / 1000.0) as f32,
