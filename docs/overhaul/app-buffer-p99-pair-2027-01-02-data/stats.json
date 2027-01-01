@@ -1,0 +1,2370 @@
+{
+ "e2-vis": {
+  "runs": 20,
+  "measured": 20,
+  "pairs": 10,
+  "failed": [],
+  "display": {
+   "off": 20
+  },
+  "metrics": {
+   "appBufferP99": {
+    "old": "6.38 [6.19~6.54]",
+    "new": "6.43 [6.09~6.58]",
+    "oldMean": 6.375,
+    "newMean": 6.408,
+    "oldSum": 63.75,
+    "newSum": 64.08,
+    "diffMean": 0.033,
+    "diffMedian": 0.01,
+    "diffSd": 0.207,
+    "newHigher": 5,
+    "oldHigher": 4,
+    "same": 1,
+    "wilcoxonP": 0.6523,
+    "signFlipP": 0.6328,
+    "bootMean95": [
+     -0.089,
+     0.155
+    ],
+    "bootMedian95": [
+     -0.16,
+     0.25
+    ],
+    "mde80": 0.183,
+    "firstHalf": {
+     "old": "6.31 [6.19~6.54]",
+     "new": "6.52 [6.34~6.58]",
+     "diffMean": 0.134
+    },
+    "secondHalf": {
+     "old": "6.41 [6.29~6.5]",
+     "new": "6.4 [6.09~6.5]",
+     "diffMean": -0.068
+    },
+    "drift": {
+     "firstHalfAll": "6.43 [6.19~6.58]",
+     "secondHalfAll": "6.41 [6.09~6.5]"
+    },
+    "order": {
+     "ranFirst": "6.36 [6.09~6.54]",
+     "ranSecond": "6.42 [6.19~6.58]"
+    },
+    "perPairOld": [
+     6.54,
+     6.19,
+     6.29,
+     6.42,
+     6.31,
+     6.41,
+     6.5,
+     6.45,
+     6.29,
+     6.35
+    ],
+    "perPairNew": [
+     6.34,
+     6.52,
+     6.54,
+     6.44,
+     6.58,
+     6.25,
+     6.5,
+     6.4,
+     6.42,
+     6.09
+    ]
+   },
+   "appBufferP50": {
+    "old": "6.16 [6.06~6.31]",
+    "new": "6.23 [5.87~6.42]",
+    "oldMean": 6.182,
+    "newMean": 6.21,
+    "oldSum": 61.82,
+    "newSum": 62.1,
+    "diffMean": 0.028,
+    "diffMedian": 0.08,
+    "diffSd": 0.191,
+    "newHigher": 6,
+    "oldHigher": 4,
+    "same": 0,
+    "wilcoxonP": 0.6406,
+    "signFlipP": 0.6582,
+    "bootMean95": [
+     -0.085,
+     0.137
+    ],
+    "bootMedian95": [
+     -0.135,
+     0.195
+    ],
+    "mde80": 0.169,
+    "firstHalf": {
+     "old": "6.15 [6.06~6.31]",
+     "new": "6.21 [6.17~6.42]",
+     "diffMean": 0.09
+    },
+    "secondHalf": {
+     "old": "6.17 [6.13~6.25]",
+     "new": "6.25 [5.87~6.29]",
+     "diffMean": -0.034
+    },
+    "drift": {
+     "firstHalfAll": "6.21 [6.06~6.42]",
+     "secondHalfAll": "6.19 [5.87~6.29]"
+    },
+    "order": {
+     "ranFirst": "6.15 [5.87~6.31]",
+     "ranSecond": "6.25 [6.06~6.42]"
+    },
+    "perPairOld": [
+     6.31,
+     6.06,
+     6.1,
+     6.29,
+     6.15,
+     6.25,
+     6.15,
+     6.21,
+     6.13,
+     6.17
+    ],
+    "perPairNew": [
+     6.21,
+     6.21,
+     6.35,
+     6.17,
+     6.42,
+     6.08,
+     6.29,
+     6.25,
+     6.25,
+     5.87
+    ]
+   },
+   "appBufferMax": {
+    "old": "6.41 [6.23~6.58]",
+    "new": "6.43 [6.1~6.6]",
+    "oldMean": 6.393,
+    "newMean": 6.427,
+    "oldSum": 63.93,
+    "newSum": 64.27,
+    "diffMean": 0.034,
+    "diffMedian": 0.005,
+    "diffSd": 0.223,
+    "newHigher": 5,
+    "oldHigher": 4,
+    "same": 1,
+    "wilcoxonP": 0.6523,
+    "signFlipP": 0.6484,
+    "bootMean95": [
+     -0.096,
+     0.166
+    ],
+    "bootMedian95": [
+     -0.17,
+     0.27
+    ],
+    "mde80": 0.198,
+    "firstHalf": {
+     "old": "6.31 [6.23~6.58]",
+     "new": "6.56 [6.35~6.6]",
+     "diffMean": 0.138
+    },
+    "secondHalf": {
+     "old": "6.44 [6.29~6.51]",
+     "new": "6.42 [6.1~6.52]",
+     "diffMean": -0.07
+    },
+    "drift": {
+     "firstHalfAll": "6.44 [6.23~6.6]",
+     "secondHalfAll": "6.42 [6.1~6.52]"
+    },
+    "order": {
+     "ranFirst": "6.37 [6.1~6.59]",
+     "ranSecond": "6.44 [6.23~6.6]"
+    },
+    "perPairOld": [
+     6.58,
+     6.23,
+     6.29,
+     6.44,
+     6.31,
+     6.44,
+     6.51,
+     6.47,
+     6.29,
+     6.37
+    ],
+    "perPairNew": [
+     6.35,
+     6.59,
+     6.56,
+     6.44,
+     6.6,
+     6.27,
+     6.52,
+     6.42,
+     6.42,
+     6.1
+    ]
+   },
+   "appConcealed": {
+    "old": "0 [0~0]",
+    "new": "0 [0~0]",
+    "oldMean": 0,
+    "newMean": 0,
+    "oldSum": 0,
+    "newSum": 0,
+    "diffMean": 0,
+    "diffMedian": 0,
+    "diffSd": 0,
+    "newHigher": 0,
+    "oldHigher": 0,
+    "same": 10,
+    "wilcoxonP": 1,
+    "signFlipP": 1,
+    "bootMean95": [
+     0,
+     0
+    ],
+    "bootMedian95": [
+     0,
+     0
+    ],
+    "mde80": 0,
+    "firstHalf": {
+     "old": "0 [0~0]",
+     "new": "0 [0~0]",
+     "diffMean": 0
+    },
+    "secondHalf": {
+     "old": "0 [0~0]",
+     "new": "0 [0~0]",
+     "diffMean": 0
+    },
+    "drift": {
+     "firstHalfAll": "0 [0~0]",
+     "secondHalfAll": "0 [0~0]"
+    },
+    "order": {
+     "ranFirst": "0 [0~0]",
+     "ranSecond": "0 [0~0]"
+    },
+    "perPairOld": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "perPairNew": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "appXruns": {
+    "old": "1 [0~2]",
+    "new": "0 [0~1]",
+    "oldMean": 0.8,
+    "newMean": 0.2,
+    "oldSum": 8,
+    "newSum": 2,
+    "diffMean": -0.6,
+    "diffMedian": 0,
+    "diffSd": 0.843,
+    "newHigher": 0,
+    "oldHigher": 4,
+    "same": 6,
+    "wilcoxonP": 0.125,
+    "signFlipP": 0.125,
+    "bootMean95": [
+     -1.1,
+     -0.1
+    ],
+    "bootMedian95": [
+     -1.5,
+     0
+    ],
+    "mde80": 0.747,
+    "firstHalf": {
+     "old": "1 [0~2]",
+     "new": "0 [0~1]",
+     "diffMean": -0.6
+    },
+    "secondHalf": {
+     "old": "0 [0~2]",
+     "new": "0 [0~0]",
+     "diffMean": -0.6
+    },
+    "drift": {
+     "firstHalfAll": "1 [0~2]",
+     "secondHalfAll": "0 [0~2]"
+    },
+    "order": {
+     "ranFirst": "0 [0~2]",
+     "ranSecond": "0 [0~1]"
+    },
+    "perPairOld": [
+     2,
+     0,
+     1,
+     1,
+     1,
+     0,
+     0,
+     0,
+     2,
+     1
+    ],
+    "perPairNew": [
+     0,
+     0,
+     1,
+     0,
+     1,
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "fromApp": {
+    "old": "0 [0~1]",
+    "new": "0 [0~0]",
+    "oldMean": 0.1,
+    "newMean": 0,
+    "oldSum": 1,
+    "newSum": 0,
+    "diffMean": -0.1,
+    "diffMedian": 0,
+    "diffSd": 0.316,
+    "newHigher": 0,
+    "oldHigher": 1,
+    "same": 9,
+    "wilcoxonP": 1,
+    "signFlipP": 1,
+    "bootMean95": [
+     -0.3,
+     0
+    ],
+    "bootMedian95": [
+     0,
+     0
+    ],
+    "mde80": 0.28,
+    "firstHalf": {
+     "old": "0 [0~0]",
+     "new": "0 [0~0]",
+     "diffMean": 0
+    },
+    "secondHalf": {
+     "old": "0 [0~1]",
+     "new": "0 [0~0]",
+     "diffMean": -0.2
+    },
+    "drift": {
+     "firstHalfAll": "0 [0~0]",
+     "secondHalfAll": "0 [0~1]"
+    },
+    "order": {
+     "ranFirst": "0 [0~0]",
+     "ranSecond": "0 [0~1]"
+    },
+    "perPairOld": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     1
+    ],
+    "perPairNew": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "amongPeers": {
+    "old": "0 [0~0]",
+    "new": "0 [0~0]",
+    "oldMean": 0,
+    "newMean": 0,
+    "oldSum": 0,
+    "newSum": 0,
+    "diffMean": 0,
+    "diffMedian": 0,
+    "diffSd": 0,
+    "newHigher": 0,
+    "oldHigher": 0,
+    "same": 10,
+    "wilcoxonP": 1,
+    "signFlipP": 1,
+    "bootMean95": [
+     0,
+     0
+    ],
+    "bootMedian95": [
+     0,
+     0
+    ],
+    "mde80": 0,
+    "firstHalf": {
+     "old": "0 [0~0]",
+     "new": "0 [0~0]",
+     "diffMean": 0
+    },
+    "secondHalf": {
+     "old": "0 [0~0]",
+     "new": "0 [0~0]",
+     "diffMean": 0
+    },
+    "drift": {
+     "firstHalfAll": "0 [0~0]",
+     "secondHalfAll": "0 [0~0]"
+    },
+    "order": {
+     "ranFirst": "0 [0~0]",
+     "ranSecond": "0 [0~0]"
+    },
+    "perPairOld": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "perPairNew": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "peersXruns": {
+    "old": "1 [0~2]",
+    "new": "0 [0~1]",
+    "oldMean": 0.9,
+    "newMean": 0.3,
+    "oldSum": 9,
+    "newSum": 3,
+    "diffMean": -0.6,
+    "diffMedian": -0.5,
+    "diffSd": 0.966,
+    "newHigher": 1,
+    "oldHigher": 5,
+    "same": 4,
+    "wilcoxonP": 0.1563,
+    "signFlipP": 0.1563,
+    "bootMean95": [
+     -1.2,
+     0
+    ],
+    "bootMedian95": [
+     -1.5,
+     0
+    ],
+    "mde80": 0.855,
+    "firstHalf": {
+     "old": "1 [1~2]",
+     "new": "0 [0~1]",
+     "diffMean": -1
+    },
+    "secondHalf": {
+     "old": "0 [0~2]",
+     "new": "0 [0~1]",
+     "diffMean": -0.2
+    },
+    "drift": {
+     "firstHalfAll": "1 [0~2]",
+     "secondHalfAll": "0 [0~2]"
+    },
+    "order": {
+     "ranFirst": "1 [0~2]",
+     "ranSecond": "0 [0~1]"
+    },
+    "perPairOld": [
+     2,
+     1,
+     1,
+     1,
+     1,
+     0,
+     0,
+     0,
+     2,
+     1
+    ],
+    "perPairNew": [
+     0,
+     0,
+     1,
+     0,
+     0,
+     1,
+     0,
+     0,
+     0,
+     1
+    ]
+   },
+   "late1ms": {
+    "old": "24 [6~38]",
+    "new": "15 [4~33]",
+    "oldMean": 21.8,
+    "newMean": 16.8,
+    "oldSum": 218,
+    "newSum": 168,
+    "diffMean": -5,
+    "diffMedian": -7,
+    "diffSd": 17.049,
+    "newHigher": 4,
+    "oldHigher": 6,
+    "same": 0,
+    "wilcoxonP": 0.3105,
+    "signFlipP": 0.3809,
+    "bootMean95": [
+     -14.8,
+     5.1
+    ],
+    "bootMedian95": [
+     -16.5,
+     7
+    ],
+    "mde80": 15.096,
+    "firstHalf": {
+     "old": "24 [6~38]",
+     "new": "27 [5~33]",
+     "diffMean": -4.4
+    },
+    "secondHalf": {
+     "old": "13 [6~33]",
+     "new": "14 [4~21]",
+     "diffMean": -5.6
+    },
+    "drift": {
+     "firstHalfAll": "26 [5~38]",
+     "secondHalfAll": "14 [4~33]"
+    },
+    "order": {
+     "ranFirst": "23 [4~38]",
+     "ranSecond": "15 [5~34]"
+    },
+    "perPairOld": [
+     6,
+     23,
+     24,
+     34,
+     38,
+     10,
+     6,
+     33,
+     31,
+     13
+    ],
+    "perPairNew": [
+     33,
+     27,
+     9,
+     29,
+     5,
+     14,
+     16,
+     21,
+     10,
+     4
+    ]
+   },
+   "lateP99Us": {
+    "old": "710 [580~740]",
+    "new": "690 [580~720]",
+    "oldMean": 678,
+    "newMean": 676,
+    "oldSum": 6780,
+    "newSum": 6760,
+    "diffMean": -2,
+    "diffMedian": -20,
+    "diffSd": 86.127,
+    "newHigher": 4,
+    "oldHigher": 6,
+    "same": 0,
+    "wilcoxonP": 1,
+    "signFlipP": 1,
+    "bootMean95": [
+     -54,
+     48
+    ],
+    "bootMedian95": [
+     -70,
+     60
+    ],
+    "mde80": 76.26,
+    "firstHalf": {
+     "old": "720 [640~740]",
+     "new": "700 [580~720]",
+     "diffMean": -28
+    },
+    "secondHalf": {
+     "old": "620 [580~740]",
+     "new": "680 [580~720]",
+     "diffMean": 24
+    },
+    "drift": {
+     "firstHalfAll": "710 [580~740]",
+     "secondHalfAll": "670 [580~740]"
+    },
+    "order": {
+     "ranFirst": "690 [580~720]",
+     "ranSecond": "710 [580~740]"
+    },
+    "perPairOld": [
+     720,
+     740,
+     700,
+     740,
+     640,
+     620,
+     580,
+     740,
+     580,
+     720
+    ],
+    "perPairNew": [
+     700,
+     720,
+     580,
+     720,
+     680,
+     680,
+     660,
+     720,
+     720,
+     580
+    ]
+   },
+   "workerWakeMaxUs": {
+    "old": "2121 [1962~2633]",
+    "new": "1985 [1930~2292]",
+    "oldMean": 2146.7,
+    "newMean": 2061.7,
+    "oldSum": 21467,
+    "newSum": 20617,
+    "diffMean": -85,
+    "diffMedian": -137.5,
+    "diffSd": 297.858,
+    "newHigher": 3,
+    "oldHigher": 7,
+    "same": 0,
+    "wilcoxonP": 0.625,
+    "signFlipP": 0.4043,
+    "bootMean95": [
+     -263.8,
+     85.7
+    ],
+    "bootMedian95": [
+     -251,
+     237
+    ],
+    "mde80": 263.735,
+    "firstHalf": {
+     "old": "2149 [2036~2215]",
+     "new": "2001 [1964~2287]",
+     "diffMean": -77.8
+    },
+    "secondHalf": {
+     "old": "2092 [1962~2633]",
+     "new": "1969 [1930~2292]",
+     "diffMean": -92.2
+    },
+    "drift": {
+     "firstHalfAll": "2043 [1964~2287]",
+     "secondHalfAll": "2032 [1930~2633]"
+    },
+    "order": {
+     "ranFirst": "2203 [1965~2633]",
+     "ranSecond": "1971 [1930~2149]"
+    },
+    "perPairOld": [
+     2168,
+     2149,
+     2036,
+     2050,
+     2215,
+     1962,
+     2633,
+     2092,
+     2190,
+     1972
+    ],
+    "perPairNew": [
+     2010,
+     2001,
+     1967,
+     2287,
+     1964,
+     2232,
+     1969,
+     1965,
+     1930,
+     2292
+    ]
+   },
+   "jsGapMax": {
+    "old": "107.5 [106.6~108]",
+    "new": "107.2 [106.9~108.3]",
+    "oldMean": 107.45,
+    "newMean": 107.38,
+    "oldSum": 1074.5,
+    "newSum": 1073.8,
+    "diffMean": -0.07,
+    "diffMedian": 0.25,
+    "diffSd": 0.538,
+    "newHigher": 6,
+    "oldHigher": 4,
+    "same": 0,
+    "wilcoxonP": 0.6934,
+    "signFlipP": 0.7246,
+    "bootMean95": [
+     -0.39,
+     0.23
+    ],
+    "bootMedian95": [
+     -0.7,
+     0.35
+    ],
+    "mde80": 0.476,
+    "firstHalf": {
+     "old": "107.5 [106.6~108]",
+     "new": "107.1 [106.9~108.3]",
+     "diffMean": 0.08
+    },
+    "secondHalf": {
+     "old": "107.6 [107.2~107.9]",
+     "new": "107.2 [107.1~107.7]",
+     "diffMean": -0.22
+    },
+    "drift": {
+     "firstHalfAll": "107.3 [106.6~108.3]",
+     "secondHalfAll": "107.3 [107.1~107.9]"
+    },
+    "order": {
+     "ranFirst": "107.7 [106.6~108.3]",
+     "ranSecond": "107.2 [106.9~108]"
+    },
+    "perPairOld": [
+     106.9,
+     107.5,
+     107.7,
+     108,
+     106.6,
+     107.2,
+     107.6,
+     107.9,
+     107.9,
+     107.2
+    ],
+    "perPairNew": [
+     107.1,
+     107.8,
+     106.9,
+     108.3,
+     107,
+     107.7,
+     107.2,
+     107.2,
+     107.1,
+     107.5
+    ]
+   },
+   "over200": {
+    "old": "0 [0~0]",
+    "new": "0 [0~0]",
+    "oldMean": 0,
+    "newMean": 0,
+    "oldSum": 0,
+    "newSum": 0,
+    "diffMean": 0,
+    "diffMedian": 0,
+    "diffSd": 0,
+    "newHigher": 0,
+    "oldHigher": 0,
+    "same": 10,
+    "wilcoxonP": 1,
+    "signFlipP": 1,
+    "bootMean95": [
+     0,
+     0
+    ],
+    "bootMedian95": [
+     0,
+     0
+    ],
+    "mde80": 0,
+    "firstHalf": {
+     "old": "0 [0~0]",
+     "new": "0 [0~0]",
+     "diffMean": 0
+    },
+    "secondHalf": {
+     "old": "0 [0~0]",
+     "new": "0 [0~0]",
+     "diffMean": 0
+    },
+    "drift": {
+     "firstHalfAll": "0 [0~0]",
+     "secondHalfAll": "0 [0~0]"
+    },
+    "order": {
+     "ranFirst": "0 [0~0]",
+     "ranSecond": "0 [0~0]"
+    },
+    "perPairOld": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "perPairNew": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "cpu": {
+    "old": "11.1 [10.6~11.8]",
+    "new": "11.8 [11.2~13.3]",
+    "oldMean": 11.19,
+    "newMean": 11.82,
+    "oldSum": 111.9,
+    "newSum": 118.2,
+    "diffMean": 0.63,
+    "diffMedian": 0.6,
+    "diffSd": 0.613,
+    "newHigher": 8,
+    "oldHigher": 1,
+    "same": 1,
+    "wilcoxonP": 0.0117,
+    "signFlipP": 0.0117,
+    "bootMean95": [
+     0.28,
+     1
+    ],
+    "bootMedian95": [
+     0.25,
+     1
+    ],
+    "mde80": 0.543,
+    "firstHalf": {
+     "old": "11.2 [10.6~11.5]",
+     "new": "11.8 [11.2~13.3]",
+     "diffMean": 0.76
+    },
+    "secondHalf": {
+     "old": "11.1 [10.8~11.8]",
+     "new": "12 [11.3~12.1]",
+     "diffMean": 0.5
+    },
+    "drift": {
+     "firstHalfAll": "11.2 [10.6~13.3]",
+     "secondHalfAll": "11.6 [10.8~12.1]"
+    },
+    "order": {
+     "ranFirst": "11.6 [10.6~12.1]",
+     "ranSecond": "11.3 [10.8~13.3]"
+    },
+    "perPairOld": [
+     11.5,
+     11.2,
+     11.2,
+     11,
+     10.6,
+     10.8,
+     11.7,
+     11.8,
+     11,
+     11.1
+    ],
+    "perPairNew": [
+     13.3,
+     11.2,
+     11.8,
+     11.8,
+     11.2,
+     12,
+     11.3,
+     12.1,
+     11.5,
+     12
+    ]
+   },
+   "cpuBefore": {
+    "old": "7.4 [5.4~12.9]",
+    "new": "7.5 [5.5~10.1]",
+    "oldMean": 7.82,
+    "newMean": 7.48,
+    "oldSum": 78.2,
+    "newSum": 74.8,
+    "diffMean": -0.34,
+    "diffMedian": -0.45,
+    "diffSd": 2.882,
+    "newHigher": 4,
+    "oldHigher": 6,
+    "same": 0,
+    "wilcoxonP": 0.6953,
+    "signFlipP": 0.6973,
+    "bootMean95": [
+     -2.11,
+     1.29
+    ],
+    "bootMedian95": [
+     -1.3,
+     1.1
+    ],
+    "mde80": 2.552,
+    "firstHalf": {
+     "old": "7.2 [6.8~12.9]",
+     "new": "6.4 [5.5~7.9]",
+     "diffMean": -1.72
+    },
+    "secondHalf": {
+     "old": "7.6 [5.4~8.7]",
+     "new": "7.9 [7.2~10.1]",
+     "diffMean": 1.04
+    },
+    "drift": {
+     "firstHalfAll": "7.1 [5.5~12.9]",
+     "secondHalfAll": "7.7 [5.4~10.1]"
+    },
+    "order": {
+     "ranFirst": "7.3 [5.4~12.9]",
+     "ranSecond": "7.5 [5.5~10.1]"
+    },
+    "perPairOld": [
+     12.9,
+     8.4,
+     7.2,
+     6.8,
+     6.9,
+     7.6,
+     8.7,
+     7.7,
+     5.4,
+     6.6
+    ],
+    "perPairNew": [
+     6.3,
+     7.5,
+     5.5,
+     6.4,
+     7.9,
+     7.9,
+     7.5,
+     7.2,
+     10.1,
+     8.5
+    ]
+   }
+  },
+  "displayEventsTotal": 0,
+  "visibility": [
+   "visible>visible"
+  ],
+  "span": [
+   "2027-01-01T14:39:24.818Z",
+   "2027-01-01T15:24:42.174Z"
+  ],
+  "mixTap": {
+   "runs": 10,
+   "read": 10,
+   "droppedSum": 0,
+   "overflowsSum": 0,
+   "slowSum": 0,
+   "detachedSum": 0,
+   "sendMax": "1.35 [0.93~2.58]"
+  },
+  "stuck": 0
+ },
+ "e6-vis": {
+  "runs": 40,
+  "measured": 40,
+  "pairs": 20,
+  "failed": [],
+  "display": {
+   "off": 40
+  },
+  "metrics": {
+   "appBufferP99": {
+    "old": "6.42 [6.29~8.87]",
+    "new": "6.45 [6.29~8.21]",
+    "oldMean": 6.743,
+    "newMean": 6.542,
+    "oldSum": 134.85,
+    "newSum": 130.84,
+    "diffMean": -0.2,
+    "diffMedian": 0.01,
+    "diffSd": 0.717,
+    "newHigher": 10,
+    "oldHigher": 7,
+    "same": 3,
+    "wilcoxonP": 0.9901,
+    "signFlipP": 0.4042,
+    "bootMean95": [
+     -0.546,
+     0.052
+    ],
+    "bootMedian95": [
+     -0.06,
+     0.075
+    ],
+    "mde80": 0.449,
+    "firstHalf": {
+     "old": "6.41 [6.29~8.52]",
+     "new": "6.46 [6.29~6.63]",
+     "diffMean": -0.164
+    },
+    "secondHalf": {
+     "old": "6.44 [6.29~8.87]",
+     "new": "6.44 [6.35~8.21]",
+     "diffMean": -0.237
+    },
+    "drift": {
+     "firstHalfAll": "6.43 [6.29~8.52]",
+     "secondHalfAll": "6.44 [6.29~8.87]"
+    },
+    "order": {
+     "ranFirst": "6.4 [6.29~8.15]",
+     "ranSecond": "6.47 [6.29~8.87]"
+    },
+    "perPairOld": [
+     6.32,
+     6.67,
+     6.4,
+     6.46,
+     6.4,
+     6.48,
+     6.29,
+     8.52,
+     6.39,
+     6.42,
+     6.4,
+     6.46,
+     6.42,
+     8.87,
+     8.15,
+     6.52,
+     6.42,
+     6.37,
+     6.6,
+     6.29
+    ],
+    "perPairNew": [
+     6.48,
+     6.44,
+     6.42,
+     6.54,
+     6.6,
+     6.4,
+     6.29,
+     6.54,
+     6.63,
+     6.37,
+     6.46,
+     6.39,
+     6.53,
+     6.35,
+     8.21,
+     6.59,
+     6.42,
+     6.37,
+     6.35,
+     6.46
+    ]
+   },
+   "appBufferP50": {
+    "old": "6.21 [6~6.25]",
+    "new": "6.2 [6.04~6.33]",
+    "oldMean": 6.185,
+    "newMean": 6.184,
+    "oldSum": 123.7,
+    "newSum": 123.67,
+    "diffMean": -0.002,
+    "diffMedian": -0.01,
+    "diffSd": 0.072,
+    "newHigher": 7,
+    "oldHigher": 11,
+    "same": 2,
+    "wilcoxonP": 0.6317,
+    "signFlipP": 0.9514,
+    "bootMean95": [
+     -0.031,
+     0.031
+    ],
+    "bootMedian95": [
+     -0.04,
+     0.015
+    ],
+    "mde80": 0.045,
+    "firstHalf": {
+     "old": "6.22 [6.14~6.25]",
+     "new": "6.21 [6.06~6.33]",
+     "diffMean": -0.012
+    },
+    "secondHalf": {
+     "old": "6.2 [6~6.25]",
+     "new": "6.18 [6.04~6.23]",
+     "diffMean": 0.009
+    },
+    "drift": {
+     "firstHalfAll": "6.21 [6.06~6.33]",
+     "secondHalfAll": "6.19 [6~6.25]"
+    },
+    "order": {
+     "ranFirst": "6.21 [6.1~6.25]",
+     "ranSecond": "6.2 [6~6.33]"
+    },
+    "perPairOld": [
+     6.19,
+     6.19,
+     6.23,
+     6.25,
+     6.23,
+     6.23,
+     6.18,
+     6.14,
+     6.21,
+     6.23,
+     6.25,
+     6.19,
+     6.21,
+     6.21,
+     6.23,
+     6.21,
+     6.1,
+     6.04,
+     6.18,
+     6
+    ],
+    "perPairNew": [
+     6.08,
+     6.18,
+     6.23,
+     6.21,
+     6.25,
+     6.22,
+     6.06,
+     6.21,
+     6.33,
+     6.19,
+     6.2,
+     6.17,
+     6.15,
+     6.21,
+     6.21,
+     6.23,
+     6.04,
+     6.15,
+     6.19,
+     6.16
+    ]
+   },
+   "appBufferMax": {
+    "old": "6.59 [6.33~10.64]",
+    "new": "6.54 [6.38~10.69]",
+    "oldMean": 7.896,
+    "newMean": 7.688,
+    "oldSum": 157.93,
+    "newSum": 153.77,
+    "diffMean": -0.208,
+    "diffMedian": 0.055,
+    "diffSd": 2.573,
+    "newHigher": 12,
+    "oldHigher": 8,
+    "same": 0,
+    "wilcoxonP": 0.9636,
+    "signFlipP": 0.7121,
+    "bootMean95": [
+     -1.297,
+     0.904
+    ],
+    "bootMedian95": [
+     -0.95,
+     0.15
+    ],
+    "mde80": 1.611,
+    "firstHalf": {
+     "old": "6.51 [6.33~10.14]",
+     "new": "6.64 [6.4~10.32]",
+     "diffMean": 0.505
+    },
+    "secondHalf": {
+     "old": "8.21 [6.33~10.64]",
+     "new": "6.51 [6.38~10.69]",
+     "diffMean": -0.921
+    },
+    "drift": {
+     "firstHalfAll": "6.56 [6.33~10.32]",
+     "secondHalfAll": "6.54 [6.33~10.69]"
+    },
+    "order": {
+     "ranFirst": "6.49 [6.33~10.69]",
+     "ranSecond": "6.72 [6.33~10.64]"
+    },
+    "perPairOld": [
+     6.35,
+     6.75,
+     6.44,
+     6.5,
+     6.46,
+     6.52,
+     6.33,
+     8.6,
+     10.14,
+     10.07,
+     6.44,
+     6.52,
+     6.46,
+     10.57,
+     10.04,
+     10.64,
+     10.35,
+     9.75,
+     6.67,
+     6.33
+    ],
+    "perPairNew": [
+     10.32,
+     6.52,
+     6.46,
+     6.6,
+     10.1,
+     9.83,
+     6.44,
+     9.85,
+     6.69,
+     6.4,
+     6.5,
+     6.43,
+     6.55,
+     6.38,
+     8.37,
+     10.69,
+     6.46,
+     6.4,
+     10.26,
+     6.52
+    ]
+   },
+   "appConcealed": {
+    "old": "1 [0~5]",
+    "new": "1 [0~3]",
+    "oldMean": 0.9,
+    "newMean": 0.65,
+    "oldSum": 18,
+    "newSum": 13,
+    "diffMean": -0.25,
+    "diffMedian": 0,
+    "diffSd": 1.713,
+    "newHigher": 5,
+    "oldHigher": 6,
+    "same": 9,
+    "wilcoxonP": 0.6816,
+    "signFlipP": 0.624,
+    "bootMean95": [
+     -1,
+     0.45
+    ],
+    "bootMedian95": [
+     -0.5,
+     0
+    ],
+    "mde80": 1.072,
+    "firstHalf": {
+     "old": "0 [0~1]",
+     "new": "1 [0~3]",
+     "diffMean": 0.4
+    },
+    "secondHalf": {
+     "old": "1 [0~5]",
+     "new": "1 [0~2]",
+     "diffMean": -0.9
+    },
+    "drift": {
+     "firstHalfAll": "0 [0~3]",
+     "secondHalfAll": "1 [0~5]"
+    },
+    "order": {
+     "ranFirst": "0 [0~3]",
+     "ranSecond": "1 [0~5]"
+    },
+    "perPairOld": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     1,
+     0,
+     0,
+     1,
+     1,
+     1,
+     0,
+     0,
+     1,
+     1,
+     3,
+     3,
+     5,
+     1,
+     0
+    ],
+    "perPairNew": [
+     1,
+     0,
+     0,
+     0,
+     1,
+     1,
+     0,
+     3,
+     1,
+     0,
+     0,
+     0,
+     1,
+     0,
+     1,
+     1,
+     0,
+     0,
+     1,
+     2
+    ]
+   },
+   "appXruns": {
+    "old": "1 [0~5]",
+    "new": "1 [0~2]",
+    "oldMean": 1.2,
+    "newMean": 0.75,
+    "oldSum": 24,
+    "newSum": 15,
+    "diffMean": -0.45,
+    "diffMedian": 0,
+    "diffSd": 1.432,
+    "newHigher": 5,
+    "oldHigher": 8,
+    "same": 7,
+    "wilcoxonP": 0.2241,
+    "signFlipP": 0.231,
+    "bootMean95": [
+     -1.05,
+     0.15
+    ],
+    "bootMedian95": [
+     -1,
+     0
+    ],
+    "mde80": 0.896,
+    "firstHalf": {
+     "old": "0 [0~5]",
+     "new": "1 [0~2]",
+     "diffMean": -0.1
+    },
+    "secondHalf": {
+     "old": "2 [0~4]",
+     "new": "1 [0~1]",
+     "diffMean": -0.8
+    },
+    "drift": {
+     "firstHalfAll": "1 [0~5]",
+     "secondHalfAll": "1 [0~4]"
+    },
+    "order": {
+     "ranFirst": "1 [0~2]",
+     "ranSecond": "1 [0~5]"
+    },
+    "perPairOld": [
+     0,
+     0,
+     2,
+     0,
+     1,
+     0,
+     1,
+     5,
+     0,
+     0,
+     0,
+     0,
+     0,
+     2,
+     2,
+     4,
+     2,
+     3,
+     2,
+     0
+    ],
+    "perPairNew": [
+     1,
+     0,
+     0,
+     0,
+     1,
+     2,
+     1,
+     2,
+     1,
+     0,
+     1,
+     0,
+     1,
+     1,
+     1,
+     1,
+     1,
+     0,
+     1,
+     0
+    ]
+   },
+   "fromApp": {
+    "old": "0 [0~1]",
+    "new": "0 [0~2]",
+    "oldMean": 0.2,
+    "newMean": 0.25,
+    "oldSum": 4,
+    "newSum": 5,
+    "diffMean": 0.05,
+    "diffMedian": 0,
+    "diffSd": 0.51,
+    "newHigher": 1,
+    "oldHigher": 1,
+    "same": 18,
+    "wilcoxonP": 1,
+    "signFlipP": 1,
+    "bootMean95": [
+     -0.15,
+     0.3
+    ],
+    "bootMedian95": [
+     0,
+     0
+    ],
+    "mde80": 0.32,
+    "firstHalf": {
+     "old": "0 [0~1]",
+     "new": "0 [0~1]",
+     "diffMean": 0
+    },
+    "secondHalf": {
+     "old": "0 [0~1]",
+     "new": "0 [0~2]",
+     "diffMean": 0.1
+    },
+    "drift": {
+     "firstHalfAll": "0 [0~1]",
+     "secondHalfAll": "0 [0~2]"
+    },
+    "order": {
+     "ranFirst": "0 [0~1]",
+     "ranSecond": "0 [0~2]"
+    },
+    "perPairOld": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     1,
+     0,
+     0,
+     1,
+     0,
+     0,
+     0,
+     0,
+     1,
+     0,
+     1,
+     0,
+     0
+    ],
+    "perPairNew": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     1,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     2,
+     1,
+     0,
+     1,
+     0,
+     0
+    ]
+   },
+   "amongPeers": {
+    "old": "0 [0~6]",
+    "new": "1 [0~6]",
+    "oldMean": 1.55,
+    "newMean": 1.35,
+    "oldSum": 31,
+    "newSum": 27,
+    "diffMean": -0.2,
+    "diffMedian": 0,
+    "diffSd": 2.331,
+    "newHigher": 7,
+    "oldHigher": 5,
+    "same": 8,
+    "wilcoxonP": 0.646,
+    "signFlipP": 0.7754,
+    "bootMean95": [
+     -1.2,
+     0.8
+    ],
+    "bootMedian95": [
+     0,
+     1
+    ],
+    "mde80": 1.459,
+    "firstHalf": {
+     "old": "0 [0~5]",
+     "new": "0 [0~6]",
+     "diffMean": 0.3
+    },
+    "secondHalf": {
+     "old": "3 [0~6]",
+     "new": "2 [0~4]",
+     "diffMean": -0.7
+    },
+    "drift": {
+     "firstHalfAll": "0 [0~6]",
+     "secondHalfAll": "2 [0~6]"
+    },
+    "order": {
+     "ranFirst": "1 [0~6]",
+     "ranSecond": "0 [0~6]"
+    },
+    "perPairOld": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     2,
+     0,
+     5,
+     1,
+     0,
+     0,
+     0,
+     5,
+     6,
+     4,
+     4,
+     4,
+     0
+    ],
+    "perPairNew": [
+     2,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     6,
+     1,
+     1,
+     2,
+     0,
+     1,
+     2,
+     1,
+     4,
+     0,
+     4,
+     0,
+     3
+    ]
+   },
+   "peersXruns": {
+    "old": "6 [0~14]",
+    "new": "4 [0~15]",
+    "oldMean": 6.1,
+    "newMean": 5.35,
+    "oldSum": 122,
+    "newSum": 107,
+    "diffMean": -0.75,
+    "diffMedian": -1,
+    "diffSd": 5.379,
+    "newHigher": 7,
+    "oldHigher": 12,
+    "same": 1,
+    "wilcoxonP": 0.5457,
+    "signFlipP": 0.5682,
+    "bootMean95": [
+     -3,
+     1.55
+    ],
+    "bootMedian95": [
+     -3,
+     2
+    ],
+    "mde80": 3.368,
+    "firstHalf": {
+     "old": "5 [0~14]",
+     "new": "4 [0~10]",
+     "diffMean": -0.9
+    },
+    "secondHalf": {
+     "old": "6 [1~14]",
+     "new": "5 [2~15]",
+     "diffMean": -0.6
+    },
+    "drift": {
+     "firstHalfAll": "5 [0~14]",
+     "secondHalfAll": "6 [1~15]"
+    },
+    "order": {
+     "ranFirst": "5 [0~12]",
+     "ranSecond": "6 [0~15]"
+    },
+    "perPairOld": [
+     1,
+     0,
+     9,
+     1,
+     5,
+     5,
+     7,
+     14,
+     3,
+     6,
+     6,
+     6,
+     3,
+     1,
+     11,
+     11,
+     10,
+     14,
+     5,
+     4
+    ],
+    "perPairNew": [
+     4,
+     0,
+     0,
+     0,
+     8,
+     4,
+     6,
+     7,
+     10,
+     3,
+     4,
+     3,
+     15,
+     5,
+     9,
+     12,
+     3,
+     4,
+     2,
+     8
+    ]
+   },
+   "late1ms": {
+    "old": "5 [0~14]",
+    "new": "4 [0~14]",
+    "oldMean": 5.25,
+    "newMean": 5.7,
+    "oldSum": 105,
+    "newSum": 114,
+    "diffMean": 0.45,
+    "diffMedian": 1,
+    "diffSd": 6.253,
+    "newHigher": 11,
+    "oldHigher": 8,
+    "same": 1,
+    "wilcoxonP": 0.6867,
+    "signFlipP": 0.7769,
+    "bootMean95": [
+     -2.25,
+     3.05
+    ],
+    "bootMedian95": [
+     -2,
+     3.5
+    ],
+    "mde80": 3.915,
+    "firstHalf": {
+     "old": "5 [2~14]",
+     "new": "4 [0~14]",
+     "diffMean": 0
+    },
+    "secondHalf": {
+     "old": "4 [0~13]",
+     "new": "6 [2~12]",
+     "diffMean": 0.9
+    },
+    "drift": {
+     "firstHalfAll": "4 [0~14]",
+     "secondHalfAll": "5 [0~13]"
+    },
+    "order": {
+     "ranFirst": "5 [0~14]",
+     "ranSecond": "4 [0~14]"
+    },
+    "perPairOld": [
+     2,
+     2,
+     10,
+     7,
+     6,
+     3,
+     4,
+     14,
+     5,
+     2,
+     3,
+     3,
+     0,
+     5,
+     10,
+     10,
+     5,
+     13,
+     1,
+     0
+    ],
+    "perPairNew": [
+     7,
+     4,
+     4,
+     0,
+     3,
+     14,
+     2,
+     1,
+     12,
+     8,
+     3,
+     4,
+     9,
+     7,
+     8,
+     12,
+     4,
+     3,
+     2,
+     7
+    ]
+   },
+   "lateP99Us": {
+    "old": "610 [600~640]",
+    "new": "600 [600~640]",
+    "oldMean": 611,
+    "newMean": 609,
+    "oldSum": 12220,
+    "newSum": 12180,
+    "diffMean": -2,
+    "diffMedian": 0,
+    "diffSd": 19.358,
+    "newHigher": 5,
+    "oldHigher": 7,
+    "same": 8,
+    "wilcoxonP": 0.7964,
+    "signFlipP": 0.8184,
+    "bootMean95": [
+     -10,
+     6
+    ],
+    "bootMedian95": [
+     -20,
+     0
+    ],
+    "mde80": 12.12,
+    "firstHalf": {
+     "old": "620 [600~620]",
+     "new": "610 [600~640]",
+     "diffMean": -2
+    },
+    "secondHalf": {
+     "old": "600 [600~640]",
+     "new": "600 [600~620]",
+     "diffMean": -2
+    },
+    "drift": {
+     "firstHalfAll": "620 [600~640]",
+     "secondHalfAll": "600 [600~640]"
+    },
+    "order": {
+     "ranFirst": "600 [600~640]",
+     "ranSecond": "610 [600~640]"
+    },
+    "perPairOld": [
+     600,
+     620,
+     620,
+     620,
+     620,
+     620,
+     620,
+     600,
+     620,
+     600,
+     600,
+     600,
+     600,
+     640,
+     600,
+     600,
+     600,
+     620,
+     600,
+     620
+    ],
+    "perPairNew": [
+     620,
+     600,
+     620,
+     600,
+     600,
+     600,
+     620,
+     640,
+     600,
+     620,
+     600,
+     600,
+     600,
+     600,
+     600,
+     620,
+     620,
+     600,
+     600,
+     620
+    ]
+   },
+   "workerWakeMaxUs": {
+    "old": "2366 [953~3998]",
+    "new": "2202 [1467~3963]",
+    "oldMean": 2480.2,
+    "newMean": 2294.3,
+    "oldSum": 49604,
+    "newSum": 45886,
+    "diffMean": -185.9,
+    "diffMedian": 10,
+    "diffSd": 969.858,
+    "newHigher": 10,
+    "oldHigher": 10,
+    "same": 0,
+    "wilcoxonP": 0.5958,
+    "signFlipP": 0.4012,
+    "bootMean95": [
+     -608.8,
+     215.75
+    ],
+    "bootMedian95": [
+     -633,
+     474.5
+    ],
+    "mde80": 607.227,
+    "firstHalf": {
+     "old": "2366 [1699~3998]",
+     "new": "2368 [1467~2874]",
+     "diffMean": -218.8
+    },
+    "secondHalf": {
+     "old": "2318 [953~3682]",
+     "new": "2046 [1684~3963]",
+     "diffMean": -153
+    },
+    "drift": {
+     "firstHalfAll": "2368 [1467~3998]",
+     "secondHalfAll": "2046 [953~3963]"
+    },
+    "order": {
+     "ranFirst": "2116 [1348~3963]",
+     "ranSecond": "2446 [953~3998]"
+    },
+    "perPairOld": [
+     1699,
+     1784,
+     3444,
+     1944,
+     2997,
+     2700,
+     2104,
+     2604,
+     2128,
+     3998,
+     1667,
+     1836,
+     1348,
+     1988,
+     3319,
+     3286,
+     3476,
+     2647,
+     3682,
+     953
+    ],
+    "perPairNew": [
+     2626,
+     1467,
+     2221,
+     1986,
+     2698,
+     2691,
+     2514,
+     2182,
+     2874,
+     1955,
+     1846,
+     1865,
+     2503,
+     2527,
+     2389,
+     3963,
+     2043,
+     1803,
+     1684,
+     2049
+    ]
+   },
+   "jsGapMax": {
+    "old": "107.3 [105.6~108.2]",
+    "new": "107.2 [105.1~108.3]",
+    "oldMean": 107.215,
+    "newMean": 107.04,
+    "oldSum": 2144.3,
+    "newSum": 2140.8,
+    "diffMean": -0.175,
+    "diffMedian": -0.25,
+    "diffSd": 0.837,
+    "newHigher": 5,
+    "oldHigher": 14,
+    "same": 1,
+    "wilcoxonP": 0.1916,
+    "signFlipP": 0.3793,
+    "bootMean95": [
+     -0.52,
+     0.19
+    ],
+    "bootMedian95": [
+     -0.6,
+     -0.05
+    ],
+    "mde80": 0.524,
+    "firstHalf": {
+     "old": "107.3 [106.8~108.1]",
+     "new": "107.2 [105.1~108.3]",
+     "diffMean": -0.29
+    },
+    "secondHalf": {
+     "old": "107.2 [105.6~108.2]",
+     "new": "107.1 [105.3~107.9]",
+     "diffMean": -0.06
+    },
+    "drift": {
+     "firstHalfAll": "107.2 [105.1~108.3]",
+     "secondHalfAll": "107.1 [105.3~108.2]"
+    },
+    "order": {
+     "ranFirst": "107.2 [105.1~108.2]",
+     "ranSecond": "107.2 [105.6~108.3]"
+    },
+    "perPairOld": [
+     107.5,
+     107.6,
+     107,
+     107.8,
+     107.2,
+     108.1,
+     106.8,
+     107.2,
+     107.7,
+     107.2,
+     107.6,
+     107.3,
+     107,
+     105.6,
+     107.5,
+     106.8,
+     106.8,
+     107.6,
+     108.2,
+     105.8
+    ],
+    "perPairNew": [
+     107.8,
+     106.9,
+     107.2,
+     107.7,
+     107.2,
+     107.3,
+     108.3,
+     105.1,
+     106.9,
+     106.8,
+     107,
+     107.2,
+     106.9,
+     107.1,
+     107.4,
+     107.9,
+     106.2,
+     107.1,
+     107.5,
+     105.3
+    ]
+   },
+   "over200": {
+    "old": "0 [0~0]",
+    "new": "0 [0~0]",
+    "oldMean": 0,
+    "newMean": 0,
+    "oldSum": 0,
+    "newSum": 0,
+    "diffMean": 0,
+    "diffMedian": 0,
+    "diffSd": 0,
+    "newHigher": 0,
+    "oldHigher": 0,
+    "same": 20,
+    "wilcoxonP": 1,
+    "signFlipP": 1,
+    "bootMean95": [
+     0,
+     0
+    ],
+    "bootMedian95": [
+     0,
+     0
+    ],
+    "mde80": 0,
+    "firstHalf": {
+     "old": "0 [0~0]",
+     "new": "0 [0~0]",
+     "diffMean": 0
+    },
+    "secondHalf": {
+     "old": "0 [0~0]",
+     "new": "0 [0~0]",
+     "diffMean": 0
+    },
+    "drift": {
+     "firstHalfAll": "0 [0~0]",
+     "secondHalfAll": "0 [0~0]"
+    },
+    "order": {
+     "ranFirst": "0 [0~0]",
+     "ranSecond": "0 [0~0]"
+    },
+    "perPairOld": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "perPairNew": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "cpu": {
+    "old": "14.8 [14~23.3]",
+    "new": "15.2 [14.4~23.9]",
+    "oldMean": 16.615,
+    "newMean": 16.765,
+    "oldSum": 332.3,
+    "newSum": 335.3,
+    "diffMean": 0.15,
+    "diffMedian": 0.25,
+    "diffSd": 1.686,
+    "newHigher": 11,
+    "oldHigher": 6,
+    "same": 3,
+    "wilcoxonP": 0.2894,
+    "signFlipP": 0.7171,
+    "bootMean95": [
+     -0.59,
+     0.855
+    ],
+    "bootMedian95": [
+     -0.05,
+     0.8
+    ],
+    "mde80": 1.055,
+    "firstHalf": {
+     "old": "18.1 [14.1~23.3]",
+     "new": "15.1 [14.5~23.9]",
+     "diffMean": -0.7
+    },
+    "secondHalf": {
+     "old": "14.6 [14~15]",
+     "new": "15.2 [14.4~19]",
+     "diffMean": 1
+    },
+    "drift": {
+     "firstHalfAll": "16.8 [14.1~23.9]",
+     "secondHalfAll": "14.7 [14~19]"
+    },
+    "order": {
+     "ranFirst": "15 [14~23.3]",
+     "ranSecond": "14.9 [14.1~23.9]"
+    },
+    "perPairOld": [
+     23.3,
+     21.9,
+     23.1,
+     22.1,
+     18.7,
+     14.7,
+     15.8,
+     14.1,
+     15.9,
+     17.6,
+     14.5,
+     14.6,
+     14.3,
+     14.6,
+     14,
+     14.2,
+     14.6,
+     14.4,
+     14.9,
+     15
+    ],
+    "perPairNew": [
+     23.3,
+     22.3,
+     23.9,
+     21.9,
+     14.5,
+     14.6,
+     14.8,
+     14.9,
+     15.3,
+     14.7,
+     14.6,
+     19,
+     15.5,
+     15,
+     14.8,
+     15.3,
+     16.2,
+     14.4,
+     15.3,
+     15
+    ]
+   },
+   "cpuBefore": {
+    "old": "11.3 [8.8~20.6]",
+    "new": "11.8 [9.3~19.7]",
+    "oldMean": 13.055,
+    "newMean": 13.055,
+    "oldSum": 261.1,
+    "newSum": 261.1,
+    "diffMean": 0,
+    "diffMedian": 0.9,
+    "diffSd": 2.732,
+    "newHigher": 11,
+    "oldHigher": 9,
+    "same": 0,
+    "wilcoxonP": 0.6675,
+    "signFlipP": 1,
+    "bootMean95": [
+     -1.24,
+     1.095
+    ],
+    "bootMedian95": [
+     -1.05,
+     1.35
+    ],
+    "mde80": 1.711,
+    "firstHalf": {
+     "old": "16.1 [10.3~20.6]",
+     "new": "12.4 [10.7~19.7]",
+     "diffMean": -0.82
+    },
+    "secondHalf": {
+     "old": "10.6 [8.8~16.2]",
+     "new": "11.4 [9.3~16.1]",
+     "diffMean": 0.82
+    },
+    "drift": {
+     "firstHalfAll": "13.6 [10.3~20.6]",
+     "secondHalfAll": "10.8 [8.8~16.2]"
+    },
+    "order": {
+     "ranFirst": "11.8 [8.8~20.6]",
+     "ranSecond": "11.4 [9.8~19]"
+    },
+    "perPairOld": [
+     20.6,
+     18.4,
+     17.6,
+     18.1,
+     19.5,
+     11.6,
+     14.6,
+     10.3,
+     10.4,
+     11.2,
+     16.2,
+     10.4,
+     8.8,
+     11.3,
+     10.7,
+     10.8,
+     9.2,
+     10.3,
+     9.8,
+     11.3
+    ],
+    "perPairNew": [
+     18.2,
+     19.7,
+     19,
+     17.3,
+     12,
+     11.2,
+     10.7,
+     11.2,
+     12.5,
+     12.3,
+     14.6,
+     9.7,
+     9.8,
+     10,
+     11.6,
+     16.1,
+     11.2,
+     13.1,
+     11.6,
+     9.3
+    ]
+   }
+  },
+  "displayEventsTotal": 0,
+  "visibility": [
+   "visible>visible"
+  ],
+  "span": [
+   "2027-01-01T13:03:54.830Z",
+   "2027-01-01T14:36:55.175Z"
+  ],
+  "mixTap": {
+   "runs": 20,
+   "read": 20,
+   "droppedSum": 0,
+   "overflowsSum": 0,
+   "slowSum": 0,
+   "detachedSum": 0,
+   "sendMax": "0.89 [0.54~2.42]"
+  },
+  "stuck": 0
+ }
+}

@@ -733,6 +733,28 @@ describe('MixSource — 엔진 호출은 한 줄로 가고, 해제는 구독 번
     expect(warnings('다시 구독합니다')).toBe(2)
   })
 
+  // P3-22b ⑲의 전제: 화면이 받고 있고 엔진에도 살아 있는 구독 위에는 새 구독을 걸지 않는다 — 그래서 "새 구독이 실패하면 앞의
+  // 구독으로 되돌아가기"가 필요 없다(mixSource.ts `subscribe`의 주석). 이 시험이 깨지는 변경은 그 되돌아가기를 같이 넣어야 한다
+  it('엔진의 구독이 지금 구독이면 다시 구독하지 않는다 — 통계가 아무리 와도, 둘째 lease를 얻어도, 엔진 호출이 없고 청크가 이어진다', async () => {
+    const { engine, src, lease } = await opened()
+    const second = await src.acquire() // 녹음이 방송의 구독을 같이 쓴다
+    for (let i = 0; i < 20; i++) {
+      engine.poll()
+      await advance(500)
+      engine.emit()
+    }
+    expect(engine.kinds).toBe('s')
+    expect(engine.graphs[0].pushed).toBe(20)
+    lease.release()
+    engine.poll(5)
+    await advance(0)
+    engine.emit()
+    expect([engine.kinds, engine.graphs[0].pushed]).toEqual(['s', 21]) // lease가 남아 있는 동안은 그대로
+    second.release()
+    await advance(0)
+    expect(engine.kinds).toBe('su')
+  })
+
   it('다시 구독이 실패해 기다리는 중에 닫고 새로 열면 그 기다림은 없어진다', async () => {
     const { engine, src, lease } = await opened()
     engine.tap = null
