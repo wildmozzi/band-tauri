@@ -416,6 +416,8 @@ export interface ResamplerStats {
 export interface MixTapStats {
   /** 지금 구독 중(`engine_subscribe_mix`) — 넘침은 구독 중에만 센다 */
   subscribed: boolean
+  /** 엔진의 지금 구독 번호(`engine_subscribe_mix`의 `subscriptionId`), 없으면 0. 구독의 답이 오기 전부터 그 번호다 */
+  subscriptionId: number
   /** 탭 스레드가 늦어 버린 프레임 수(장치 레이트). 관람 방송에서만 빠진다 — 연주자가 듣는 소리와 무관. 관람자가 잃은 소리의 하한(몰려 나간 옛 소리는 mixRing이 버린다) */
   droppedFrames: number
   /** 버리기 시작한 횟수 */
@@ -424,6 +426,10 @@ export interface MixTapStats {
   sendMaxMs: number
   /** 100 ms를 넘긴(초과) 보내기 수 */
   slowSends: number
+  /** 구독을 끝낼 때 250 ms 안에 끝나지 않아(보내기가 붙잡힘) 떼어 둔 탭 스레드 수 */
+  detached: number
+  /** 그 가운데 아직 끝나지 않은 수 — 0으로 돌아오지 않으면 스레드가 새고 있다 */
+  detachedNow: number
 }
 
 export interface EngineStats {

@@ -29,9 +29,14 @@ export {
   MixSource,
   MixSourceReleasedError,
   MixSubscribeError,
+  RECONCILE_AFTER_MISMATCHES,
+  RESUBSCRIBE_BACKOFF_MAX_MS,
+  RESUBSCRIBE_BACKOFF_MS,
+  SUBSCRIBE_TIMEOUT_MS,
   UNSUBSCRIBE_TIMEOUT_MS,
   type MixGraph,
   type MixLease,
   type MixSourceDeps,
+  type MixTapView,
 } from './mixSource'
 export { levelFrameSender, LEVELS_HINT_MS, LEVELS_MAX_BUFFERED_BYTES, MixBroadcaster, type MixBroadcasterOptions, type PeerConnectionLike } from './mixBroadcaster'

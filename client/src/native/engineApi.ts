@@ -210,11 +210,29 @@ let statsInFlight: Promise<EngineStats> | null = null
  */
 export function engineStats(): Promise<EngineStats> {
   if (statsInFlight) return statsInFlight
-  const p = invoke<EngineStats>('engine_stats').finally(() => {
-    if (statsInFlight === p) statsInFlight = null
-  })
+  const p = invoke<EngineStats>('engine_stats')
+    .then((stats) => {
+      for (const watcher of statsWatchers) watcher(stats)
+      return stats
+    })
+    .finally(() => {
+      if (statsInFlight === p) statsInFlight = null
+    })
   statsInFlight = p
   return p
+}
+
+const statsWatchers = new Set<(stats: EngineStats) => void>()
+
+/**
+ * 누가 부른 것이든 `engineStats()`의 답이 올 때마다 부른다 — 따로 폴링하지 않고 이미 도는 폴링(연주 세션 500 ms 등)에 얹는다.
+ * 믹스 소스가 제 구독이 엔진에 그대로 있는지 맞춰 보는 데 쓴다(mixSource). 돌려준 함수로 그만 본다. 받는 쪽은 던지지 않아야 한다
+ */
+export function watchEngineStats(watcher: (stats: EngineStats) => void): () => void {
+  statsWatchers.add(watcher)
+  return () => {
+    statsWatchers.delete(watcher)
+  }
 }
 
 /**
@@ -249,25 +267,27 @@ export function engineCancelMeasure(): Promise<null> {
 
 /**
  * 믹스 구독. `onLevels`(P2-32)를 주면 연주자별 관객 PA 뒤 레벨 묶음도 100 ms마다 받는다(없으면 엔진이 레벨을 계산하지 않는다).
- * 구독 해제(`engineUnsubscribeMix`)에서 둘 다 끝난다
+ * `subscriptionId`: 부르는 쪽이 정하는 이 구독의 번호(0이 아닌 정수). 같은 번호의 구독 해제(`engineUnsubscribeMix`)에서 둘 다 끝나고,
+ * `EngineStats.mixTap.subscriptionId`가 엔진의 지금 구독을 이 번호로 보인다
  */
-export async function engineSubscribeMix(onChunk: (samples: Float32Array) => void, onLevels?: (levels: MixLevels) => void): Promise<void> {
+export async function engineSubscribeMix(subscriptionId: number, onChunk: (samples: Float32Array) => void, onLevels?: (levels: MixLevels) => void): Promise<void> {
   const channel = new Channel<ArrayBuffer | number[]>()
   channel.onmessage = (data) => {
     const samples = toFloat32(data)
     if (samples) onChunk(samples)
   }
   if (!onLevels) {
-    await invoke<null>('engine_subscribe_mix', { onChunk: channel })
+    await invoke<null>('engine_subscribe_mix', { subscriptionId, onChunk: channel })
     return
   }
   const levels = new Channel<MixLevels>()
   levels.onmessage = onLevels
-  await invoke<null>('engine_subscribe_mix', { onChunk: channel, onLevels: levels })
+  await invoke<null>('engine_subscribe_mix', { subscriptionId, onChunk: channel, onLevels: levels })
 }
 
-export function engineUnsubscribeMix(): Promise<null> {
-  return invoke<null>('engine_unsubscribe_mix')
+/** 그 번호의 구독이 엔진의 지금 구독일 때만 끝낸다. 이미 끝났거나 다른 구독으로 바뀌었으면 아무 일도 없다(성공으로 답한다) */
+export function engineUnsubscribeMix(subscriptionId: number): Promise<null> {
+  return invoke<null>('engine_unsubscribe_mix', { subscriptionId })
 }
 
 /**

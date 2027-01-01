@@ -7,12 +7,18 @@ import {
   MixBroadcaster,
   MixSource,
   MixSourceReleasedError,
+  MixSubscribeError,
+  RECONCILE_AFTER_MISMATCHES,
+  RESUBSCRIBE_BACKOFF_MAX_MS,
+  RESUBSCRIBE_BACKOFF_MS,
+  SUBSCRIBE_TIMEOUT_MS,
   UNSUBSCRIBE_TIMEOUT_MS,
   buildWorkletSource,
   createMixRing,
   levelFrameSender,
   type MixGraph,
   type MixSourceDeps,
+  type MixTapView,
   type PeerConnectionLike,
 } from './mixBridge'
 
@@ -123,6 +129,9 @@ class FakeGraphDeps implements MixSourceDeps {
   graphs: { closed: boolean; pushed: number }[] = []
   subscribes = 0
   unsubscribes = 0
+  /** 구독·해제에 실려 온 구독 번호(부른 순서대로) */
+  subscribeIds: number[] = []
+  unsubscribeIds: number[] = []
   holdGraph = false
   graphFail = false
   /** true면 구독 해제의 답이 오지 않는다(answerUnsubscribes()를 부를 때까지) */
@@ -158,14 +167,16 @@ class FakeGraphDeps implements MixSourceDeps {
       close: async () => { g.closed = true },
     }
   }
-  async subscribe(onChunk: (samples: Float32Array) => void, onLevels?: (levels: MixLevels) => void) {
+  async subscribe(id: number, onChunk: (samples: Float32Array) => void, onLevels?: (levels: MixLevels) => void) {
     this.subscribes++
+    this.subscribeIds.push(id)
     this.onChunks.push(onChunk)
     this.onLevels = onLevels ?? null
     if (this.holdSubscribe) await new Promise<void>((r) => { this.releaseSubscribe = r })
   }
-  async unsubscribe() {
+  async unsubscribe(id: number) {
     this.unsubscribes++
+    this.unsubscribeIds.push(id)
     if (this.holdUnsubscribe) await new Promise<void>((r) => { this.heldUnsubscribes.push(r) })
   }
 }
@@ -326,7 +337,7 @@ describe('MixSource — 구독 해제의 답이 오지 않을 때', () => {
     expect(got).toHaveLength(2)
   })
 
-  it('시한을 넘긴 답이 새 구독 뒤에 오면 한 번 더 구독한다(엔진이 해제를 새 구독 뒤에 받았을 수 있다)', async () => {
+  it('시한을 넘긴 답이 새 구독 뒤에 와도 다시 구독하지 않는다 — 해제는 제 구독 번호로 가서 새 구독을 끊지 못한다', async () => {
     const deps = new FakeGraphDeps()
     deps.holdUnsubscribe = true
     const src = new MixSource(deps)
@@ -338,14 +349,18 @@ describe('MixSource — 구독 해제의 답이 오지 않을 때', () => {
     await p
     expect(deps.subscribes).toBe(2)
     deps.answerUnsubscribes()
-    await advance(0)
-    expect(deps.subscribes).toBe(3)
+    await advance(UNSUBSCRIBE_TIMEOUT_MS * 3)
+    expect(deps.subscribes).toBe(2)
     expect(deps.unsubscribes).toBe(1)
+    // 해제는 닫은 구독의 번호로 갔다. 번호는 구독마다 다르고 0이 아니다
+    expect(deps.unsubscribeIds).toEqual([deps.subscribeIds[0]])
+    expect(deps.subscribeIds[1]).not.toBe(deps.subscribeIds[0])
+    expect(deps.subscribeIds.every((id) => Number.isSafeInteger(id) && id > 0)).toBe(true)
     expect(src.active).toBe(true)
-    // 앞의 두 구독으로 오는 것은 버리고 마지막 구독의 것만 받는다
-    deps.onChunks[1](chunk())
+    // 새 구독의 것은 그대로 받는다
+    deps.onChunks[0](chunk())
     expect(deps.graphs[1].pushed).toBe(0)
-    deps.onChunks[2](chunk())
+    deps.onChunks[1](chunk())
     expect(deps.graphs[1].pushed).toBe(1)
   })
 
@@ -404,29 +419,48 @@ describe('MixSource — 구독 해제의 답이 오지 않을 때', () => {
 
 /**
  * 호출마다 답을 따로 쥐는 가짜 엔진(리뷰 #393 M1): 구독·해제를 부른 순서대로 적어 두고, handle(i)를 부르면 엔진이 그 호출을 처리하고
- * 답한다. 엔진처럼 구독은 앞의 탭을 끝내고 제 것을 세우고, 해제는 **어느 구독인지 가리지 않고** 지금 탭을 끝낸다. emit()은 지금 탭으로 청크를 보낸다
+ * 답한다(apply(i)는 처리만 — 답을 잃은 경우, answer(i)는 답만). 엔진처럼 구독은 앞의 탭을 끝내고 제 것을 세우고, 해제는 **그 번호가
+ * 지금 구독일 때만** 탭을 끝낸다. emit()은 지금 탭으로 청크를 보내고, poll()은 지금 구독 번호를 담은 통계를 보는 쪽에 돌린다
  */
 class FakeEngine implements MixSourceDeps {
   graphs: { closed: boolean; pushed: number }[] = []
-  calls: { kind: 'subscribe' | 'unsubscribe'; onChunk?: (samples: Float32Array) => void; answer: () => void; fail: (err: unknown) => void; handled: boolean }[] = []
-  tap: ((samples: Float32Array) => void) | null = null
+  calls: { kind: 'subscribe' | 'unsubscribe'; id: number; onChunk?: (samples: Float32Array) => void; answer: () => void; fail: (err: unknown) => void; handled: boolean }[] = []
+  /** 엔진의 지금 구독 */
+  tap: { id: number; onChunk: (samples: Float32Array) => void } | null = null
+  /** false면 엔진이 꺼져 있다(통계의 mixTap이 null) */
+  running = true
+  watchers = new Set<(stats: MixTapView) => void>()
   async createGraph(): Promise<MixGraph> {
     const g = { closed: false, pushed: 0 }
     this.graphs.push(g)
     return { stream: { id: `s${this.graphs.length}` } as unknown as MediaStream, push: () => { g.pushed++ }, resume: () => {}, close: async () => { g.closed = true } }
   }
-  private record(kind: 'subscribe' | 'unsubscribe', onChunk?: (samples: Float32Array) => void): Promise<void> {
-    return new Promise((answer, fail) => { this.calls.push({ kind, onChunk, answer, fail, handled: false }) })
+  private record(kind: 'subscribe' | 'unsubscribe', id: number, onChunk?: (samples: Float32Array) => void): Promise<void> {
+    return new Promise((answer, fail) => { this.calls.push({ kind, id, onChunk, answer, fail, handled: false }) })
   }
-  subscribe = (onChunk: (samples: Float32Array) => void) => this.record('subscribe', onChunk)
-  unsubscribe = () => this.record('unsubscribe')
-  /** 엔진이 i번째 호출을 처리하고 답한다 */
-  handle(i: number, error?: unknown) {
+  subscribe = (id: number, onChunk: (samples: Float32Array) => void) => this.record('subscribe', id, onChunk)
+  unsubscribe = (id: number) => this.record('unsubscribe', id)
+  watchStats = (onStats: (stats: MixTapView) => void) => {
+    this.watchers.add(onStats)
+    return () => { this.watchers.delete(onStats) }
+  }
+  /** 엔진이 i번째 호출을 처리한다(답은 하지 않는다) */
+  apply(i: number) {
+    const call = this.calls[i]
+    if (call.kind === 'subscribe') this.tap = { id: call.id, onChunk: call.onChunk! }
+    else if (this.tap?.id === call.id) this.tap = null
+  }
+  /** i번째 호출의 답이 온다 */
+  answer(i: number, error?: unknown) {
     const call = this.calls[i]
     call.handled = true
-    this.tap = call.kind === 'subscribe' && error === undefined ? call.onChunk! : null
     if (error === undefined) call.answer()
     else call.fail(error)
+  }
+  /** 엔진이 i번째 호출을 처리하고 답한다(error를 주면 처리하지 않고 거절한다) */
+  handle(i: number, error?: unknown) {
+    if (error === undefined) this.apply(i)
+    this.answer(i, error)
   }
   /** 답을 받지 못한 채 떠 있는 호출 수 */
   get pending() {
@@ -436,17 +470,25 @@ class FakeEngine implements MixSourceDeps {
     return this.calls.map((c) => c.kind[0]).join('')
   }
   emit() {
-    this.tap?.(new Float32Array(4))
+    this.tap?.onChunk(new Float32Array(4))
+  }
+  /** 통계 폴링 한 번 */
+  poll(times = 1) {
+    for (let i = 0; i < times; i++) {
+      const stats: MixTapView = { mixTap: this.running ? { subscriptionId: this.tap?.id ?? 0 } : null }
+      for (const w of [...this.watchers]) w(stats)
+    }
   }
 }
 
-describe('MixSource — 엔진 호출은 한 줄로 간다 (리뷰 #393 M1 · L1)', () => {
+describe('MixSource — 엔진 호출은 한 줄로 가고, 해제는 구독 번호로 간다', () => {
   useFakeClock()
   let warn: ReturnType<typeof vi.spyOn>
   beforeEach(() => {
     warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   })
   afterEach(() => warn.mockRestore())
+  const warned = (text: string) => warn.mock.calls.some((args: unknown[]) => String(args[0]).includes(text))
   /** 구독 하나(calls[0])를 열고 해제의 답(calls[1])이 시한을 넘기게 한 뒤, 다시 열어 둔다(calls[2] — 답은 아직) */
   const lateSetup = async () => {
     const engine = new FakeEngine()
@@ -461,33 +503,15 @@ describe('MixSource — 엔진 호출은 한 줄로 간다 (리뷰 #393 M1 · L1
     expect(engine.kinds).toBe('sus')
     return { engine, src, second }
   }
-
-  it('늦은 답 뒤의 다시 구독이 가는 중에 닫고 새로 열어도 두 구독이 같이 뜨지 않는다 — 마지막 구독이 엔진의 탭이 된다', async () => {
-    const { engine, src, second } = await lateSetup()
-    engine.handle(2)
-    const lease = await second
-    engine.handle(1) // 늦은 답: 엔진이 해제를 구독(2) 뒤에 받았다 → 탭이 끊겼다
+  /** 열려 있는 믹스 소스 하나(calls[0] = 구독, 답이 왔다) */
+  const opened = async () => {
+    const engine = new FakeEngine()
+    const src = new MixSource(engine)
+    const p = src.acquire()
     await advance(0)
-    expect(engine.kinds).toBe('suss') // calls[3] = 다시 구독, 가는 중
-    lease.release()
-    const third = src.acquire()
-    await advance(0)
-    // 다시 구독(3)의 답이 오기 전에는 해제도 새 구독도 보내지 않는다: 엔진이 새 구독을 3보다 먼저 받을 길이 없다
-    expect(engine.kinds).toBe('suss')
-    expect(engine.pending).toBe(1)
-    engine.handle(3)
-    await advance(0)
-    expect(engine.kinds).toBe('sussu')
-    engine.handle(4)
-    await advance(0)
-    expect(engine.kinds).toBe('sussus')
-    engine.handle(5)
-    await third
-    expect(src.active).toBe(true)
-    engine.emit()
-    expect(engine.graphs.map((g) => g.pushed)).toEqual([0, 0, 1]) // 새 그래프가 소리를 받는다
-    expect(engine.graphs.map((g) => g.closed)).toEqual([true, true, false])
-  })
+    engine.handle(0)
+    return { engine, src, lease: await p }
+  }
 
   it('떠 있는 호출은 언제나 하나뿐이다(닫고 열기를 겹쳐도)', async () => {
     const engine = new FakeEngine()
@@ -506,6 +530,9 @@ describe('MixSource — 엔진 호출은 한 줄로 간다 (리뷰 #393 M1 · L1
     ;(await again).release()
     await advance(0)
     expect([engine.kinds, engine.pending]).toEqual(['susu', 1])
+    // 해제는 제가 닫는 구독의 번호로 간다
+    expect([engine.calls[1].id, engine.calls[3].id]).toEqual([engine.calls[0].id, engine.calls[2].id])
+    expect(engine.calls[2].id).not.toBe(engine.calls[0].id)
   })
 
   it('해제의 답을 기다리느라 줄에 서 있던 구독은, 그사이 닫히면 보내지 않는다', async () => {
@@ -526,111 +553,312 @@ describe('MixSource — 엔진 호출은 한 줄로 간다 (리뷰 #393 M1 · L1
     expect(engine.graphs.map((g) => g.closed)).toEqual([true, true])
   })
 
-  it('늦은 답이 둘이어도 다시 구독을 잃지 않는다 — 뒤의 답은 그때 가는 중인 구독 뒤에 한 번 더 구독한다', async () => {
+  it('엔진이 해제를 새 구독 뒤에 받아도(순서 뒤집힘) 새 구독은 끊기지 않는다 — 다시 구독하지 않는다', async () => {
     const { engine, src, second } = await lateSetup()
-    engine.handle(2)
-    ;(await second).release()
-    await advance(UNSUBSCRIBE_TIMEOUT_MS) // calls[3] = 두 번째 해제: 이것도 답이 오지 않는다
-    const third = src.acquire()
+    engine.handle(2) // 새 구독이 먼저 처리된다
+    const lease = await second
+    engine.handle(1) // 그 뒤에 옛 해제: 번호가 지금 구독이 아니라 아무 일도 없다
+    await advance(UNSUBSCRIBE_TIMEOUT_MS * 3)
+    engine.poll(5)
     await advance(0)
-    expect(engine.kinds).toBe('susus') // calls[4] = 구독, 가는 중
-    engine.handle(1) // 첫 늦은 답: 구독(4)이 가는 중 → 그 뒤에 다시 구독
-    await advance(0)
-    expect(engine.kinds).toBe('susus')
-    engine.handle(4)
-    await third
-    await advance(0)
-    expect(engine.kinds).toBe('sususs') // calls[5] = 다시 구독, 가는 중
-    engine.handle(3) // 둘째 늦은 답: 다시 구독(5)이 가는 중 → 엔진이 이 해제를 5 뒤에 받았을 수 있다
-    await advance(0)
-    expect(engine.kinds).toBe('sususs')
-    engine.handle(5)
-    await advance(0)
-    expect(engine.kinds).toBe('susus' + 'ss') // calls[6] = 한 번 더
-    engine.handle(6)
-    await advance(0)
+    expect(engine.kinds).toBe('sus')
     expect(engine.pending).toBe(0)
     expect(src.active).toBe(true)
     engine.emit()
-    expect(engine.graphs[2].pushed).toBe(1)
+    expect(engine.graphs.map((g) => g.pushed)).toEqual([0, 1]) // 새 그래프가 소리를 받는다
+    lease.release()
+    await advance(0)
+    expect(engine.calls[3]).toMatchObject({ kind: 'unsubscribe', id: engine.calls[2].id })
   })
 
-  it('구독이 가는 중에 온 늦은 답: 그 구독의 답이 온 뒤에 한 번 더 구독한다(L1)', async () => {
-    const { engine, src, second } = await lateSetup()
-    engine.handle(1) // 엔진이 해제를 구독(2) 뒤에 받았을 수 있다
+  it('구독의 답이 오지 않으면 시한 뒤 그 열기는 실패하고 줄이 풀린다 — 버린 구독은 제 번호로 해제한다', async () => {
+    const engine = new FakeEngine()
+    const src = new MixSource(engine)
+    const first = src.acquire()
+    const failed = expect(first).rejects.toThrow(MixSubscribeError)
+    await advance(SUBSCRIBE_TIMEOUT_MS - 1)
+    expect([engine.kinds, src.refCount]).toEqual(['s', 1])
+    await advance(1)
+    await failed
+    expect(warned('믹스 구독의 답이')).toBe(true)
+    expect(engine.graphs[0].closed).toBe(true)
+    expect([src.active, src.refCount]).toEqual([false, 0])
+    // 엔진이 그 구독을 세웠는지 모른다: 제 번호로 해제를 보낸다
+    expect(engine.kinds).toBe('su')
+    expect(engine.calls[1].id).toBe(engine.calls[0].id)
+    // 엔진은 구독을 세웠고 답만 잃었다: 해제가 그것을 끝낸다. 버린 구독으로 온 청크는 어디에도 가지 않는다
+    engine.apply(0)
+    engine.emit()
+    expect(engine.graphs[0].pushed).toBe(0)
+    engine.handle(1)
+    expect(engine.tap).toBeNull()
+    // 다음 열기는 그 구독에 매이지 않는다
+    const next = src.acquire()
     await advance(0)
     expect(engine.kinds).toBe('sus')
     engine.handle(2)
-    await second
-    await advance(0)
-    expect(engine.kinds).toBe('suss')
-    engine.handle(3)
-    await advance(UNSUBSCRIBE_TIMEOUT_MS * 3)
-    expect(engine.kinds).toBe('suss') // 한 번뿐이다
-    expect(src.active).toBe(true)
+    await next
     engine.emit()
     expect(engine.graphs[1].pushed).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('다시 구독이 줄에 서 있는 동안 닫히면 보내지 않는다(L1)', async () => {
-    const { engine, src, second } = await lateSetup()
-    const failed = expect(second).rejects.toThrow(MixSourceReleasedError)
-    engine.handle(1) // 다시 구독이 구독(2) 뒤에 선다
+  it('버린 구독이 해제보다 늦게 엔진에 서면, 늦게 온 그 답을 보고 한 번 더 제 번호로 해제한다', async () => {
+    const engine = new FakeEngine()
+    const src = new MixSource(engine)
+    const failed = expect(src.acquire()).rejects.toThrow(MixSubscribeError)
+    await advance(SUBSCRIBE_TIMEOUT_MS)
+    await failed
+    engine.handle(1) // 해제가 먼저 닿는다: 아직 선 구독이 없어 아무 일도 없다
     await advance(0)
-    src.invalidate() // 엔진 정지: 그래프가 닫힌다
+    engine.handle(0) // 그 뒤에 구독이 서고, 답이 늦게 온다
+    await advance(0)
+    expect(engine.kinds).toBe('suu')
+    expect(engine.calls[2].id).toBe(engine.calls[0].id)
     engine.handle(2)
     await advance(0)
-    // 다시 구독은 가지 않고, 방금 답이 온 구독(2)의 해제만 간다
-    expect(engine.kinds).toBe('susu')
-    engine.handle(3)
+    expect(engine.tap).toBeNull()
+    expect(engine.watchers.size).toBe(0) // 살아 있을 수 있는 구독이 없으면 통계를 보지 않는다
+    // 늦은 답이 거절이면(엔진이 꺼져 있었다) 해제를 더 보내지 않는다
+    const again = expect(src.acquire()).rejects.toThrow(MixSubscribeError)
+    await advance(SUBSCRIBE_TIMEOUT_MS)
+    await again
+    engine.handle(4)
+    engine.answer(3, 'engine-not-running')
+    await advance(0)
+    expect(engine.kinds).toBe('suusu')
+    expect(engine.watchers.size).toBe(0)
+  })
+
+  it('버린 구독이 새 구독 뒤에 엔진에 서면(답은 끝내 오지 않는다) 통계로 알아채 다시 구독한다', async () => {
+    const engine = new FakeEngine()
+    const src = new MixSource(engine)
+    const failed = expect(src.acquire()).rejects.toThrow(MixSubscribeError)
+    await advance(SUBSCRIBE_TIMEOUT_MS)
     await failed
-    await advance(UNSUBSCRIBE_TIMEOUT_MS)
-    expect(engine.kinds).toBe('susu')
-    expect(engine.graphs.map((g) => g.closed)).toEqual([true, true])
+    engine.handle(1) // 버린 구독(0)의 해제: 아직 서지 않아 아무 일도 없다
+    const second = src.acquire()
+    await advance(0)
+    engine.handle(2)
+    const lease = await second
+    engine.apply(0) // 버린 구독이 이제야 엔진에 서서 새 구독(2)을 밀어낸다
+    engine.emit()
+    expect(engine.graphs[1].pushed).toBe(0) // 방송이 조용하다
+    engine.poll(RECONCILE_AFTER_MISMATCHES - 1)
+    await advance(0)
+    expect(engine.kinds).toBe('sus') // 한 번 어긋난 것으로는 고치지 않는다
+    engine.poll()
+    await advance(0)
+    expect(engine.kinds).toBe('suss')
+    expect(warned('다시 구독합니다')).toBe(true)
+    engine.handle(3)
+    await advance(0)
+    engine.emit()
+    expect(engine.graphs[1].pushed).toBe(1)
+    engine.poll(5)
+    await advance(0)
+    expect(engine.kinds).toBe('suss') // 맞으면 더 하지 않는다
+    lease.release()
+    await advance(0)
+    expect(engine.calls[4]).toMatchObject({ kind: 'unsubscribe', id: engine.calls[3].id })
+  })
+
+  it('해제 요청이 엔진에 닿지 않았으면(답도 없다) 통계에 남은 제 구독을 보고 해제를 다시 보낸다', async () => {
+    const { engine, src, lease } = await opened()
+    lease.release()
+    await advance(UNSUBSCRIBE_TIMEOUT_MS) // calls[1] = 해제: 엔진에 닿지 않았다
+    expect(engine.graphs[0].closed).toBe(true)
+    expect(engine.tap?.id).toBe(engine.calls[0].id) // 엔진은 아직 그 구독으로 보낸다
+    engine.poll(RECONCILE_AFTER_MISMATCHES)
+    await advance(0)
+    expect(engine.kinds).toBe('suu')
+    expect(engine.calls[2].id).toBe(engine.calls[0].id)
+    expect(warned('엔진에 남아 있습니다')).toBe(true)
+    engine.poll(5) // 보낸 해제가 떠 있는 동안은 또 보내지 않는다
+    await advance(0)
+    expect(engine.kinds).toBe('suu')
+    engine.handle(2)
+    await advance(0)
+    expect(engine.tap).toBeNull()
+    engine.poll(5)
+    await advance(0)
+    expect(engine.kinds).toBe('suu')
+    expect(engine.watchers.size).toBe(0)
     expect(src.active).toBe(false)
   })
 
-  it('다시 구독을 보내기 전에 온 늦은 답 둘은 다시 구독 하나로 덮는다', async () => {
-    const { engine, src, second } = await lateSetup()
-    engine.handle(2)
-    ;(await second).release()
-    await advance(UNSUBSCRIBE_TIMEOUT_MS)
-    const third = src.acquire()
+  it('구독 중에 엔진의 구독이 사라지면(탭 스레드가 죽음 등) 다시 구독하고, 실패하면 간격을 늘려 가며 또 한다(알림은 한 번씩)', async () => {
+    const { engine, src } = await opened()
+    const warnings = (text: string) => warn.mock.calls.filter((args: unknown[]) => String(args[0]).includes(text)).length
+    /** 통계가 0.1초마다 오는 채로 ms만큼 지난다 */
+    const pollFor = async (ms: number) => {
+      for (let t = 0; t < ms; t += 100) {
+        await advance(100)
+        engine.poll()
+      }
+      await advance(0)
+    }
+    engine.tap = null
+    engine.poll(RECONCILE_AFTER_MISMATCHES)
     await advance(0)
-    expect(engine.kinds).toBe('susus') // calls[4] = 구독, 가는 중
-    engine.handle(1)
-    engine.handle(3)
+    expect(engine.kinds).toBe('ss')
+    // 실패가 이어지면 다음 시도까지 1 · 2 · 4 … 초, 상한 30초. 그 전에는 통계가 아무리 와도 보내지 않는다
+    let sent = 1
+    for (const wait of [1, 2, 4, 8, 16, 30, 30].map((s) => s * RESUBSCRIBE_BACKOFF_MS)) {
+      expect(wait).toBeLessThanOrEqual(RESUBSCRIBE_BACKOFF_MAX_MS)
+      engine.handle(sent, 'engine-thread-failed')
+      await pollFor(wait - 100)
+      expect(engine.calls.length, `${wait} ms가 지나기 전`).toBe(sent + 1)
+      await pollFor(100)
+      sent++
+      expect(engine.calls.length, `${wait} ms 뒤`).toBe(sent + 1)
+      expect(engine.pending).toBe(1)
+    }
+    expect(engine.kinds).toBe('s'.repeat(9))
+    expect(src.active).toBe(true)
+    // 시도마다 알리지 않는다: 처음 보낼 때 한 번, 처음 실패했을 때 한 번
+    expect([warnings('다시 구독합니다'), warnings('다시 구독 실패')]).toEqual([1, 1])
+    // 성공하면 처음으로 돌아간다: 그 뒤 다시 사라지면 바로 보내고, 다시 알린다
+    engine.handle(sent)
     await advance(0)
-    engine.handle(4)
-    await third
+    engine.emit()
+    expect(engine.graphs[0].pushed).toBe(1)
+    engine.poll(5)
     await advance(0)
-    expect(engine.kinds).toBe('sususs')
-    engine.handle(5)
-    await advance(UNSUBSCRIBE_TIMEOUT_MS * 3)
-    expect(engine.kinds).toBe('sususs')
+    expect(engine.calls.length).toBe(sent + 1)
+    engine.tap = null
+    engine.poll(RECONCILE_AFTER_MISMATCHES)
+    await advance(0)
+    expect(engine.calls.length).toBe(sent + 2)
+    expect(warnings('다시 구독합니다')).toBe(2)
   })
 
-  it('다시 구독이 실패하면 알리기만 한다 — 그 뒤의 해제·열기는 그대로 돈다', async () => {
-    const { engine, src, second } = await lateSetup()
+  it('다시 구독이 실패해 기다리는 중에 닫고 새로 열면 그 기다림은 없어진다', async () => {
+    const { engine, src, lease } = await opened()
+    engine.tap = null
+    engine.poll(RECONCILE_AFTER_MISMATCHES)
+    await advance(0)
+    engine.handle(1, 'engine-thread-failed')
+    await advance(0)
+    lease.release() // 구독이 비어 있어 해제는 가지 않는다
+    const again = src.acquire()
+    await advance(0)
+    expect(engine.kinds).toBe('sss')
     engine.handle(2)
-    const lease = await second
+    await again
+    engine.tap = null // 새로 연 구독이 사라진다: 앞의 기다림(1초)과 상관없이 바로 다시 구독한다
+    engine.poll(RECONCILE_AFTER_MISMATCHES)
+    await advance(0)
+    expect(engine.kinds).toBe('ssss')
+  })
+
+  it('통계 한 장이 우리 호출보다 먼저 떠난 옛것이어도 고치지 않는다 — 호출이 떠 있는 동안과 그 직후 한 장은 세지 않는다', async () => {
+    const engine = new FakeEngine()
+    const src = new MixSource(engine)
+    const p = src.acquire()
+    await advance(0)
+    engine.poll(5) // 구독이 가는 중: 엔진에는 아직 구독이 없다
+    await advance(0)
+    expect(engine.kinds).toBe('s')
+    const stale: MixTapView = { mixTap: { subscriptionId: 0 } }
+    engine.handle(0)
+    await p
+    for (const w of engine.watchers) w(stale) // 구독 전에 떠난 통계가 답 뒤에 닿는다
+    engine.poll()
+    for (const w of engine.watchers) w(stale)
+    engine.poll()
+    await advance(0)
+    expect(engine.kinds).toBe('s')
+    expect(src.active).toBe(true)
+    // 어긋난 한 장 뒤에 우리 호출이 지나갔으면(닫고 다시 엶) 처음부터 다시 센다: 그 뒤의 옛 통계 한 장으로 고치지 않는다
+    for (const w of engine.watchers) w(stale)
+    ;(await p).release()
+    const again = src.acquire()
+    await advance(0)
     engine.handle(1)
     await advance(0)
-    engine.handle(3, 'engine-not-running')
+    engine.handle(2)
+    await again
+    for (const w of engine.watchers) w(stale)
     await advance(0)
-    expect(warn.mock.calls.some((args: unknown[]) => String(args[0]).includes('다시 구독 실패'))).toBe(true)
+    expect(engine.kinds).toBe('sus')
+  })
+
+  it('버린 구독이 뒤늦게 엔진에 서고 그 답이 끝내 오지 않으면, 통계에서 찾아 제 번호로 해제한다 — 그동안에도 남의 구독은 건드리지 않는다', async () => {
+    const engine = new FakeEngine()
+    const src = new MixSource(engine)
+    const failed = expect(src.acquire()).rejects.toThrow(MixSubscribeError)
+    await advance(SUBSCRIBE_TIMEOUT_MS)
+    await failed
+    engine.handle(1) // 해제가 먼저 닿는다: 아직 선 구독이 없어 아무 일도 없다
+    await advance(0)
+    // 답을 받지 못한 구독은 통계에 없어도 잊지 않는다(뒤늦게 설 수 있다). 그동안 엔진에 남의 구독이 있어도 건드리지 않는다
+    engine.poll(3)
+    engine.tap = { id: 7, onChunk: () => {} }
+    engine.poll(5)
+    await advance(0)
+    expect(engine.kinds).toBe('su')
+    engine.apply(0) // 이제야 선다(답은 오지 않는다)
+    engine.poll(RECONCILE_AFTER_MISMATCHES)
+    await advance(0)
+    expect(engine.kinds).toBe('suu')
+    expect(engine.calls[2].id).toBe(engine.calls[0].id)
+    engine.handle(2)
+    await advance(0)
+    expect(engine.tap).toBeNull()
+    expect(src.active).toBe(false)
+  })
+
+  it('남의 구독(내가 보낸 적 없는 번호)과 꺼진 엔진은 건드리지 않는다', async () => {
+    const { engine, src, lease } = await opened()
+    const mine = engine.tap!
+    engine.tap = { id: 7, onChunk: () => {} } // 다른 믹스 소스의 구독이 엔진에 있다
+    engine.poll(5)
+    await advance(0)
+    expect(engine.kinds).toBe('s')
+    engine.tap = mine
+    engine.running = false // 엔진이 꺼졌다(통계의 mixTap이 null)
+    engine.poll(5)
+    await advance(0)
+    expect(engine.kinds).toBe('s')
+    engine.running = true
     lease.release()
     await advance(0)
-    expect(engine.kinds).toBe('sussu')
-    engine.handle(4)
+    engine.handle(1)
     await advance(0)
-    expect(engine.graphs[1].closed).toBe(true)
-    const next = src.acquire()
+    expect(engine.watchers.size).toBe(0)
+    // 닫힌 뒤: 남의 구독이 있어도 해제를 보내지 않는다(통계를 보지도 않는다)
+    engine.tap = { id: 7, onChunk: () => {} }
+    engine.poll(5)
     await advance(0)
-    engine.handle(5)
-    await next
-    engine.emit()
-    expect(engine.graphs[2].pushed).toBe(1)
+    expect(engine.kinds).toBe('su')
+    expect(src.active).toBe(false)
+  })
+
+  it('통계는 엔진에 살아 있을 수 있는 내 구독이 있는 동안만 본다', async () => {
+    const engine = new FakeEngine()
+    const src = new MixSource(engine)
+    expect(engine.watchers.size).toBe(0)
+    const p = src.acquire()
+    await advance(0)
+    expect(engine.watchers.size).toBe(1)
+    engine.handle(0)
+    ;(await p).release()
+    await advance(0)
+    expect(engine.watchers.size).toBe(1) // 해제의 답을 기다리는 중
+    engine.handle(1)
+    await advance(0)
+    expect(engine.watchers.size).toBe(0)
+    // 해제의 답이 끝내 오지 않았어도, 엔진이 꺼지면(통계의 mixTap이 null) 그만 본다
+    const q = src.acquire()
+    await advance(0)
+    engine.handle(2)
+    ;(await q).release()
+    await advance(UNSUBSCRIBE_TIMEOUT_MS)
+    expect(engine.watchers.size).toBe(1)
+    engine.running = false
+    engine.poll()
+    expect(engine.watchers.size).toBe(0)
   })
 })
 

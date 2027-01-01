@@ -78,9 +78,10 @@ timeline.jsonl  1초 간격 엔진 통계(최근 최대 60분): 백엔드·장�
                 이동 때의 디코드 시간입니다. 0.1초(앞서 채운 양)보다 길게 밀리면 underrunFrames가 늡니다.
                 lastStats의 feeder는 곡을 적재한 뒤 전체입니다.
                 mixTap(관람 방송용 믹스를 내보내는 쪽, 한 번이라도 방송을 구독한 세션에서 값이 바뀐 줄에만): subscribed
-                (지금 구독 중), 엔진 시작부터 누적인 droppedFrames(내보내는 스레드가 늦어 버린 프레임 수 — sampleRate로
+                (지금 구독 중)·subscriptionId(지금 구독의 번호, 없으면 0 — 화면이 구독할 때 정한 값), 엔진 시작부터 누적인 droppedFrames(내보내는 스레드가 늦어 버린 프레임 수 — sampleRate로
                 나누면 초. 관람자에게 가는 소리에서만 빠지고 연주자가 듣는 소리와는 무관)·overflows(버리기 시작한 횟수)·
-                sendMaxMs(보내기 하나에 붙잡힌 가장 긴 시간 — 엔진 시작부터의 최대)·slowSends(100 ms를 넘긴 보내기 수).
+                sendMaxMs(보내기 하나에 붙잡힌 가장 긴 시간 — 엔진 시작부터의 최대)·slowSends(100 ms를 넘긴 보내기 수)·
+                detached(구독을 끝낼 때 제때 끝나지 않아 떼어 둔 내보내는 스레드 수)·detachedNow(그 가운데 아직 끝나지 않은 수).
                 droppedFrames는 관람자가 잃은 소리의 하한입니다: 버리지 않고 늦게 몰아서 내보낸 소리는 받는 쪽(관람 방송
                 버퍼)이 지연을 줄이려고 버리므로, 0이어도 sendMaxMs가 크면 관람자에게는 끊김이 있었습니다. 키가 없는 줄은
                 직전 값 그대로이고 engine.json lastStats에는 그 세션의 마지막 값이 있습니다.
@@ -593,7 +594,8 @@ mod tests {
             // #364 리뷰: README에 sizedResyncs·clock.restarts·jumpMs 설명(의도한 변경, 해시는 README만)
             // #370 리뷰 M2: README에 backing.feeder 설명(의도한 변경, 해시는 README만)
             // P3-22b: README에 mixTap 설명(의도한 변경 — 구독한 적 없는 입력이라 새 키가 없어 engine.json·timeline.jsonl 해시는 그대로)
-            ("README.txt", "e38032a160375ece71ae0edf388729ef49da9c0e022fb1acc9ead2fcf5a4bc45"),
+            // 믹스 구독 번호: README의 mixTap 설명에 subscriptionId · detached · detachedNow(의도한 변경, 해시는 README만)
+            ("README.txt", "8b8daca1a4991f3593a540ae7c7dd5e77c388a811e69ac86ca4508f78f99faba"),
             ("meta.json", "ffcc340549f6739163e98d550d0843a5a77524ed54b420302db23a41a96a7bf5"),
             // P2-17e: engine.json의 config에 resampleQuality(null), stats에 resampler(null)가 생김(의도한 변경)
             // P1-21 2단계: engine.json의 config에 threadPolicy(null)가 생김(의도한 변경)

@@ -119,6 +119,8 @@ pub struct TapCounters {
     /// 탭 스레드가 링을 읽는 중이다(구독 중). 탭 스레드가 구독 전 쌓인 것을 비운 뒤에 켜고 끝날 때 끈다
     /// ([`TapCounters::set_active`]), 콜백은 [`TapCounters::counting`]으로 읽는다.
     active: AtomicBool,
+    /// 지금 구독의 번호(0 = 없음). 제어 평면과 탭 스레드가 탭 링의 락을 쥐고서만 바꾼다 — RT 콜백은 읽지 않는다.
+    pub subscription: AtomicU64,
     /// 구독 중에 링이 가득 차 버린 프레임 수(장치 레이트). 출력 콜백이 버린 콜백에서만 원자 덧셈 한 번.
     pub dropped_frames: AtomicU64,
     /// 넘침 횟수: 버리기 시작한 콜백의 수(이어진 콜백들은 한 번).
@@ -128,6 +130,10 @@ pub struct TapCounters {
     pub send_max_us: AtomicU64,
     /// [`TAP_SLOW_SEND_US`]를 **넘긴**(같으면 세지 않는다) 보내기 수. 탭 스레드만 쓴다.
     pub slow_sends: AtomicU64,
+    /// 구독을 끝낼 때 제때 끝나지 않아(보내기가 붙잡힘) 떼어 둔 탭 스레드 수(엔진 시작부터). 제어 평면만 쓴다.
+    pub detached: AtomicU64,
+    /// 그 가운데 아직 끝나지 않은 수. 제어 평면이 올리고 그 스레드가 끝나며 내린다.
+    pub detached_now: AtomicU64,
 }
 
 /// 믹스 탭 보내기 하나가 "느리다"고 세는 문턱(µs) = 100 ms(레벨 묶음 간격 하나).
@@ -156,11 +162,10 @@ impl TapCounters {
         }
     }
 
-    /// 탭 스레드: 보내기 하나가 걸린 시간을 적는다(쓰는 쪽이 하나라 읽고 쓴다).
+    /// 탭 스레드: 보내기 하나가 걸린 시간을 적는다. 쓰는 쪽이 둘일 수 있다(보내기에 붙잡혀 있다가 풀린 옛 탭 스레드와 새 탭
+    /// 스레드) — 큰 값이 작은 값으로 덮이지 않게 `fetch_max`.
     pub fn note_send(&self, us: u64) {
-        if us > self.send_max_us.load(Ordering::Relaxed) {
-            self.send_max_us.store(us, Ordering::Relaxed);
-        }
+        self.send_max_us.fetch_max(us, Ordering::Relaxed);
         if us > TAP_SLOW_SEND_US {
             self.slow_sends.fetch_add(1, Ordering::Relaxed);
         }
