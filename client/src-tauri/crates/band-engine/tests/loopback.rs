@@ -2441,6 +2441,172 @@ fn send_path_storm_measure() {
     }
 }
 
+/// 믹스 탭의 받는 쪽이 멈추면(P3-22b — 앱에서는 Tauri 채널 보내기가 1초쯤 멎는다, PR #392·#394) 엔진이 하는 일과 그 계수.
+///
+/// 탭 스레드가 보내기 하나에 붙잡혀 있는 동안 출력 콜백은 탭 링(상한 레이트 0.5초 = 48 kHz에서 2초)을 채우다가, 가득 차면 **새
+/// 샘플을 버린다**(덮어쓰지 않고 기다리지 않는다 — 장치 출력이 비트 단위로 같다는 것은 결정적 짝
+/// `engine::rt::tests::full_tap_ring_drops_new_samples_and_never_changes_device_output`). 여기서는 실제 스레드로 본다:
+/// - 멎기 전: 구독 중, 버린 것 0.
+/// - 멎은 동안: 링이 찬 뒤로 버린 프레임이 계속 는다(= 출력 콜백이 계속 돈다), 넘침은 한 번.
+/// - 풀린 뒤: 버리기가 멈추고, 가장 긴 보내기가 멎은 시간만큼이고, 100 ms를 넘긴 보내기가 그 하나다. 링에 남아 있던 옛 소리(2초)는
+///   한꺼번에 나간다 — 관람 방송은 그만큼 늦은 소리를 몰아서 받고, 그 뒤 버린 만큼을 건너뛴다.
+/// - 구독을 끝내면 세지 않는다(그동안 링이 다시 가득 차도), 다시 구독해도 누적 값은 이어진다.
+///
+/// 벽시계 임계는 없다(조건으로 기다린다). xrun·콜백 실행시간은 적기만 한다.
+#[test]
+fn stalled_mix_consumer_loses_new_tap_audio_and_the_loss_is_counted() {
+    let _g = RT_LOCK.lock();
+    let mut e = Engine::start(config(128, 5.0), Arc::new(sine_backend()), Arc::new(MixControls::default()), None).unwrap();
+    let tap = |e: &Engine| e.stats().mix_tap.expect("도는 엔진은 믹스 탭 통계를 낸다");
+    assert_eq!(tap(&e), Default::default(), "구독 전: 링이 가득 차 있어도 센 것이 없다");
+
+    let chunks = Arc::new(AtomicUsize::new(0));
+    let hold = Arc::new(AtomicBool::new(false));
+    let held_ms = Arc::new(AtomicUsize::new(0));
+    let (n, h, hm) = (chunks.clone(), hold.clone(), held_ms.clone());
+    e.subscribe_mix(Box::new(move |bytes| {
+        assert_eq!(bytes.len(), 960 * 2 * 4);
+        n.fetch_add(1, Ordering::Relaxed);
+        // 받는 쪽이 멎는다: 풀릴 때까지 이 보내기가 돌아오지 않는다(탭 스레드가 붙잡힌다)
+        if h.load(Ordering::Relaxed) {
+            let t0 = Instant::now();
+            while h.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            hm.store(t0.elapsed().as_millis() as usize, Ordering::Relaxed);
+        }
+    }))
+    .unwrap();
+    assert!(wait_until(HANG, || chunks.load(Ordering::Relaxed) >= 25), "믹스 청크가 오지 않는다");
+    let before = tap(&e);
+    assert!(before.subscribed && before.dropped_frames == 0 && before.overflows == 0 && before.slow_sends == 0, "멎기 전: {before:?}");
+    let (xruns0, cpu0) = (e.stats().xruns, e.stats().cpu);
+
+    // 멎는다 → 링(48 kHz에서 2초)이 차고 0.25초어치를 더 버릴 때까지
+    let t_hold = Instant::now();
+    hold.store(true, Ordering::Relaxed);
+    assert!(wait_until(HANG, || tap(&e).dropped_frames >= 12_000), "받는 쪽이 멎었는데 버린 프레임이 늘지 않는다: {:?}", tap(&e));
+    let fill_ms = t_hold.elapsed().as_millis();
+    let during = tap(&e);
+    assert!(during.subscribed && during.overflows == 1, "멎은 동안: {during:?}");
+    let (xruns1, cpu1) = (e.stats().xruns, e.stats().cpu);
+    let at_release = chunks.load(Ordering::Relaxed);
+    hold.store(false, Ordering::Relaxed);
+
+    // 풀린다: 링에 남은 옛 소리(2초 = 100청크)가 몰려 나오고, 그 뒤로는 제 속도다
+    assert!(wait_until(HANG, || chunks.load(Ordering::Relaxed) >= at_release + 100), "풀린 뒤 링에 남은 소리가 나오지 않는다");
+    let burst_ms = t_hold.elapsed().as_millis() - fill_ms;
+    let after = tap(&e);
+    let mark = chunks.load(Ordering::Relaxed);
+    assert!(wait_until(HANG, || chunks.load(Ordering::Relaxed) >= mark + 25), "풀린 뒤 믹스 청크가 이어지지 않는다");
+    let settled = tap(&e);
+    let held = held_ms.load(Ordering::Relaxed) as f32;
+    assert_eq!((settled.dropped_frames, settled.overflows), (after.dropped_frames, 1), "풀린 뒤에도 버린다: {after:?} → {settled:?}");
+    assert!(settled.dropped_frames >= during.dropped_frames, "{during:?} → {settled:?}");
+    assert_eq!(settled.slow_sends, 1, "100 ms를 넘긴 보내기는 멎은 그 하나다: {settled:?}");
+    assert!(held >= 2000.0 && (settled.send_max_ms - held).abs() <= 50.0, "가장 긴 보내기 {} ms ≠ 멎은 시간 {held} ms", settled.send_max_ms);
+
+    // 구독을 끝내면 세지 않는다(링은 다시 가득 찬다). 다시 구독하면 누적 값에서 이어진다.
+    e.unsubscribe_mix();
+    let played = |e: &Engine| e.stats().mix_tap.map(|m| m.subscribed);
+    assert_eq!(played(&e), Some(false));
+    let n2 = chunks.clone();
+    let seen = chunks.load(Ordering::Relaxed);
+    e.subscribe_mix(Box::new(move |_| {
+        n2.fetch_add(1, Ordering::Relaxed);
+    }))
+    .unwrap();
+    assert!(wait_until(HANG, || chunks.load(Ordering::Relaxed) >= seen + 25), "다시 구독한 뒤 믹스 청크가 오지 않는다");
+    let again = tap(&e);
+    assert!(again.subscribed, "{again:?}");
+    assert_eq!((again.dropped_frames, again.overflows, again.slow_sends), (settled.dropped_frames, 1, 1), "구독 사이에 찬 링을 넘침으로 셌다");
+    println!(
+        "TAP-STALL 48 kHz · 128프레임: 링이 차고 0.25초어치를 더 버리기까지 {fill_ms} ms, 멎은 시간 {held:.0} ms → 버린 소리 {:.3}초({}프레임)·넘침 {}회·가장 긴 보내기 {:.1} ms·느린 보내기 {}회; \
+         풀린 뒤 링에 남은 100청크(2초)가 나오기까지 {burst_ms} ms; xrun 멎기 전 {xruns0} → 멎은 동안 {xruns1} → 끝 {}; 출력 콜백 p99/최대 멎기 전 {:.0}/{:.0} µs → 멎은 동안 {:.0}/{:.0} µs",
+        settled.dropped_frames as f64 / 48_000.0,
+        settled.dropped_frames,
+        settled.overflows,
+        settled.send_max_ms,
+        settled.slow_sends,
+        e.stats().xruns,
+        cpu0.callback_p99_us,
+        cpu0.callback_max_us,
+        cpu1.callback_p99_us,
+        cpu1.callback_max_us,
+    );
+    e.stop();
+}
+
+/// 측정(P3-22b, 단언 없음 — PR 수치): 믹스 탭의 받는 쪽이 멎은 실행과 멎지 않은 실행을 번갈아 돌려 xrun·출력 콜백 실행시간을 견준다.
+/// 한 실행 = 엔진 하나(가짜 장치 48 kHz · 128프레임, 사인 입력)에 구독 → 2.6초(멎는 쪽은 그동안 보내기 하나가 돌아오지 않는다 — 링 2초가
+/// 차고 넘친다) → 풀고 1초(링에 남은 2초어치를 탭 스레드가 한꺼번에 리샘플·보내는 구간). 두 쪽 모두 같은 간격으로 통계를 읽는다.
+/// 횟수는 `BAND_TAP_STALL_ROUNDS`(기본 10쌍).
+#[test]
+#[ignore = "realtime: 측정 전용(단언 없음). 결정적 짝 engine::rt::tests::full_tap_ring_drops_new_samples_and_never_changes_device_output, stalled_mix_consumer_loses_new_tap_audio_and_the_loss_is_counted"]
+fn stalled_mix_consumer_vs_flowing_playback_measure() {
+    let _g = RT_LOCK.lock();
+    let rounds: usize = std::env::var("BAND_TAP_STALL_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
+    // (멎은 동안 xrun, 풀린 뒤 1초 xrun, 콜백 최대 µs — 멎은 동안, 풀린 뒤, 버린 프레임, 멎은 뒤 첫 xrun까지 ms)
+    let run = |stall: bool| -> (u64, u64, f32, f32, u64, Option<u128>) {
+        let mut e = Engine::start(config(128, 5.0), Arc::new(sine_backend()), Arc::new(MixControls::default()), None).unwrap();
+        let chunks = Arc::new(AtomicUsize::new(0));
+        let hold = Arc::new(AtomicBool::new(false));
+        let (n, h) = (chunks.clone(), hold.clone());
+        // 멎는 동안 탭 스레드는 자면서 기다린다(앱의 채널 보내기처럼 — 깨어나 돌며 기다리면 그 자체가 부하다)
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        e.subscribe_mix(Box::new(move |_| {
+            n.fetch_add(1, Ordering::Relaxed);
+            if h.swap(false, Ordering::Relaxed) {
+                let _ = released.recv();
+            }
+        }))
+        .unwrap();
+        assert!(wait_until(HANG, || chunks.load(Ordering::Relaxed) >= 50), "믹스 청크가 오지 않는다");
+        // 통계 창(2초)을 한 번 넘겨 시작 구간을 턴다
+        std::thread::sleep(Duration::from_millis(2100));
+        let _ = e.stats();
+        let phase = |e: &Engine, d: Duration| -> (u64, f32, Option<u128>) {
+            let (x0, t0) = (e.stats().xruns, Instant::now());
+            let (mut worst, mut first) = (0f32, None);
+            while t0.elapsed() < d {
+                std::thread::sleep(Duration::from_millis(10));
+                let s = e.stats();
+                worst = worst.max(s.cpu.callback_max_us);
+                if s.xruns > x0 && first.is_none() {
+                    first = Some(t0.elapsed().as_millis());
+                }
+            }
+            (e.stats().xruns - x0, worst, first)
+        };
+        hold.store(stall, Ordering::Relaxed);
+        let (x_hold, cb_hold, first) = phase(&e, Duration::from_millis(2600));
+        hold.store(false, Ordering::Relaxed);
+        let _ = release.send(());
+        let (x_after, cb_after, _) = phase(&e, Duration::from_millis(1000));
+        let dropped = e.stats().mix_tap.map_or(0, |m| m.dropped_frames);
+        e.stop();
+        (x_hold, x_after, cb_hold, cb_after, dropped, first)
+    };
+    let mut sum = [[0u64; 2]; 2];
+    let mut worst = [[0f32; 2]; 2];
+    for i in 0..rounds {
+        // 순서를 번갈아(앞뒤 치우침)
+        for stall in if i % 2 == 0 { [false, true] } else { [true, false] } {
+            let (xh, xa, ch, ca, dropped, first) = run(stall);
+            let k = stall as usize;
+            sum[k][0] += xh;
+            sum[k][1] += xa;
+            worst[k][0] = worst[k][0].max(ch);
+            worst[k][1] = worst[k][1].max(ca);
+            println!("TAP-STALL-AB {i} {}: xrun 2.6초 {xh} · 풀린 뒤 1초 {xa}, 콜백 최대 {ch:.0} · {ca:.0} µs, 버린 프레임 {dropped}, 첫 xrun {first:?} ms", if stall { "멎음" } else { "흐름" });
+        }
+    }
+    println!(
+        "TAP-STALL-AB 합({rounds}쌍): 흐름 xrun {} · {} (콜백 최대 {:.0} · {:.0} µs) / 멎음 xrun {} · {} (콜백 최대 {:.0} · {:.0} µs)",
+        sum[0][0], sum[0][1], worst[0][0], worst[0][1], sum[1][0], sum[1][1], worst[1][0], worst[1][1]
+    );
+}
+
 /// 믹스 탭 스레드(`band-mix-tap` — 관람 방송의 믹스 청크와 연주자별 레벨 묶음을 낸다)는 다른 프로그램이 코어를 다 써도 제때 깬다.
 ///
 /// 보통 우선순위(8)로 두면 같은 코어에서 도는 다른 프로그램의 스레드가 물러날 때까지 5 ms 잠에서 돌아오지 못해 레벨 묶음(기대

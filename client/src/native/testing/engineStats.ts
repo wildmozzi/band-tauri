@@ -125,6 +125,7 @@ export function engineStatsFixture(over: Partial<EngineStats> = {}): EngineStats
     outputLevel: 0,
     paLevel: 0,
     paMonitor: false,
+    mixTap: null,
     xruns: 0,
     estLatencyMs: 0,
     txFrameMs: 2.5,

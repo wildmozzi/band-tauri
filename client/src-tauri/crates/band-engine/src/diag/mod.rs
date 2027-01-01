@@ -42,6 +42,8 @@ struct Inner {
     last_send_queue: Option<(u64, f32)>,
     /// 마지막으로 타임라인에 적은 내 가명(세션, 값) — 같은 값이면 줄에 다시 넣지 않는다(format 3, #250 H1).
     last_self: Option<(u64, String)>,
+    /// 직전에 기록한 (세션, 믹스 탭 통계). 같은 세션에서 같으면 줄에 넣지 않는다.
+    last_mix_tap: Option<(u64, crate::engine::report::MixTapStats)>,
     /// 음원 진단의 직전 누적(줄의 구간 값을 만드는 기준, format 4).
     backing_seen: timeline::BackingSeen,
     /// 마지막 실행 중 줄의 음원 누적(구간 값이 아닌 `BackingSample` — 엔진이 사라진 뒤 내보내는 `lastStats.backing`, #364 리뷰 L3).
@@ -108,6 +110,7 @@ impl Diagnostics {
                 last_nat: None,
                 last_send_queue: None,
                 last_self: None,
+                last_mix_tap: None,
                 backing_seen: timeline::BackingSeen::default(),
                 backing_total: None,
             }),
@@ -163,6 +166,12 @@ impl Diagnostics {
                     }
                     None => None,
                 };
+                // 믹스 탭(P3-22b)도 값이 바뀐 줄에만: 누적 값이라 평소(넘침 없음)에는 구독 시작·끝 줄뿐이다.
+                match sample.mix_tap {
+                    Some(m) if g.last_mix_tap == Some((s.session, m)) => sample.mix_tap = None,
+                    Some(m) => g.last_mix_tap = Some((s.session, m)),
+                    None => {}
+                }
                 // 음원 정렬(format 4): 누적은 그대로, 서보 오차·시계 규칙은 직전 줄과의 차
                 sample.backing = s.stats.backing.as_ref().map(|b| timeline::BackingSample::record(b, s.backing_diag.as_ref(), s.session, Some(&mut g.backing_seen)));
                 g.backing_total = s.stats.backing.as_ref().map(|b| timeline::BackingSample::record(b, s.backing_diag.as_ref(), s.session, None));
@@ -323,6 +332,45 @@ mod tests {
         let mut other = timeline::Sample::from_stats(2, true, 10, &super::tests::snap(true).stats);
         timeline::Sample::fold_dropped(dropped, &mut other);
         assert_eq!(other.thread_policy, None, "다른 세션으로는 옮기지 않는다");
+    }
+
+    /// 믹스 탭 통계(P3-22b)는 한 번이라도 구독한 세션에서 값이 바뀐 줄에만 들어간다: 구독한 적 없으면(모든 값이 처음 그대로) 키가
+    /// 없고, 같은 값이 이어지면 다시 넣지 않고, 세션이 바뀌면 다시 넣는다. 링이 넘쳐 값이 있는 줄을 버리면 다음 줄이 물려받는다.
+    #[test]
+    fn mix_tap_is_recorded_only_when_it_changes() {
+        use crate::engine::report::MixTapStats;
+        let tap = |subscribed: bool, dropped_frames: u64, overflows: u64, send_max_ms: f32| MixTapStats { subscribed, dropped_frames, overflows, send_max_ms, slow_sends: overflows };
+        let at = |session: u64, m: MixTapStats| {
+            let mut s = snap(true);
+            s.session = session;
+            s.stats.mix_tap = Some(m);
+            s
+        };
+        let (idle, on, lost, off) = (MixTapStats::default(), tap(true, 0, 0, 0.4), tap(true, 24_000, 1, 2512.5), tap(false, 24_000, 1, 2512.5));
+        let d = Diagnostics::new(16);
+        for (i, (session, m)) in [(5, idle), (5, on), (5, on), (5, lost), (5, lost), (5, off), (6, idle), (6, on)].into_iter().enumerate() {
+            d.record(1_000 * (i as u64 + 1), Some(at(session, m)));
+        }
+        d.with_timeline(|tl, _, _| {
+            let got: Vec<_> = tl.iter().map(|s| s.mix_tap).collect();
+            assert_eq!(got, vec![None, Some(on), None, Some(lost), None, Some(off), None, Some(on)]);
+            assert_eq!(timeline::session_mix_tap(tl, 5), Some(off));
+            assert_eq!(timeline::session_mix_tap(tl, 6), Some(on));
+            let lines: Vec<String> = timeline::to_jsonl(tl).lines().map(str::to_string).collect();
+            assert!(!lines[0].contains("mixTap") && !lines[2].contains("mixTap"), "{} / {}", lines[0], lines[2]);
+            assert!(lines[3].contains(r#""mixTap":{"subscribed":true,"droppedFrames":24000,"overflows":1,"sendMaxMs":2512.5,"slowSends":1}"#), "{}", lines[3]);
+        });
+        let mut dropped = timeline::Sample::from_stats(1, true, 9, &at(9, lost).stats);
+        assert_eq!(dropped.mix_tap, Some(lost));
+        let mut next = timeline::Sample::from_stats(2, true, 9, &snap(true).stats);
+        next.mix_tap = None;
+        timeline::Sample::fold_dropped(dropped.clone(), &mut next);
+        assert_eq!(next.mix_tap, Some(lost));
+        dropped.session = 8;
+        let mut other = timeline::Sample::from_stats(2, true, 9, &snap(true).stats);
+        other.mix_tap = None;
+        timeline::Sample::fold_dropped(dropped, &mut other);
+        assert_eq!(other.mix_tap, None, "다른 세션으로는 옮기지 않는다");
     }
 
     /// NAT 추정·송신 큐 p99(format 3)는 같은 세션에서 값이 바뀐 줄에만 들어가고, 세션이 바뀌면 다시 들어간다. 링이 넘쳐 값이 있는

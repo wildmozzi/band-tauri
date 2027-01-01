@@ -342,6 +342,8 @@ pub struct OutputRt {
     bank: Arc<SourceBank>,
     controls: Arc<MixControls>,
     tap: HeapProd<TapSample>,
+    /// 직전 콜백이 구독 중에 탭 링이 가득 차 샘플을 버렸다(넘침 횟수를 이어진 콜백마다 세지 않으려고).
+    tap_full: bool,
     counters: Arc<AudioCounters>,
     scratch: Box<[f32]>,
     /// 개인 믹스(장치 출력) 버스.
@@ -385,6 +387,7 @@ pub fn output_path(counters: Arc<AudioCounters>, controls: Arc<MixControls>) -> 
         bank: bank.clone(),
         controls,
         tap: tap_p,
+        tap_full: false,
         counters,
         scratch: vec![0.0f32; RT_CHUNK_FRAMES * 2].into_boxed_slice(),
         bus: vec![0.0f32; RT_CHUNK_FRAMES * 2].into_boxed_slice(),
@@ -653,6 +656,7 @@ impl OutputRt {
         self.level_acc = [0.0; MAX_SOURCES];
         let mut sum_sq = 0.0f32;
         let mut underrun = false;
+        let mut tap_dropped = 0usize;
         let mut done = 0;
         while done < frames {
             let n = (frames - done).min(RT_CHUNK_FRAMES);
@@ -675,7 +679,8 @@ impl OutputRt {
                 underrun |= self.mix_source(s, n, rec_mix);
             }
             // 관객 PA 버스 마무리: 전체 음량 → soft clip. 이 값이 믹스 탭(관람 방송)으로 가고, "듣는 중"이면 아래에서 장치로도 간다.
-            // 믹스 탭: 구독자가 없으면 링이 가득 차 그냥 버려진다. 프레임 단위로만 기록.
+            // 믹스 탭: 링이 가득 차면 **새 샘플을 버린다**(덮어쓰지 않고 기다리지 않는다 — 링에는 옛 것이 남는다). 구독자가 없으면
+            // 링이 늘 가득 차 그냥 버려진다. 프레임 단위로만 기록하고, 버린 프레임 수는 콜백 끝에서 한 번 센다(`tap_dropped`).
             if let Some(p) = self.pa_bus.get_mut(..want) {
                 for x in p.iter_mut() {
                     *x = soft_clip(*x * pa_master);
@@ -686,6 +691,7 @@ impl OutputRt {
                 if let Some(p) = p.get(..k) {
                     self.tap.push_slice(p);
                 }
+                tap_dropped += (want - k) / 2;
             }
             // 음원(P2-38): 이 청크의 장치 프레임에 맞는 블록을 꺼낸다. 측정 자극이 출력을 대신하는 동안은 소비만 한다.
             let mut has_backing = false;
@@ -791,6 +797,9 @@ impl OutputRt {
         self.counters.out_played_frames.fetch_add(frames as u64, Ordering::Relaxed);
         self.counters.output_level.store(rms_of(sum_sq, frames * 2));
         self.counters.pa_level.store(rms_of(pa_sq, frames * 2));
+        // 믹스 탭 넘침(P3-22b): 구독 중에 버린 프레임과 넘침 횟수(이어진 콜백은 한 번). 버리지 않은 콜백(구독 중의 평소)은 원자값을
+        // 건드리지 않고, 구독이 없을 때(링이 늘 가득)는 읽기 한 번이다.
+        self.tap_full = tap_dropped > 0 && self.counters.tap.note_dropped(tap_dropped as u64, !self.tap_full);
         self.counters.out_cb_end.fetch_add(1, Ordering::SeqCst);
         self.counters.rt_timing.record_out(t0.elapsed());
     }
@@ -1011,6 +1020,76 @@ mod tests {
         // 탭 = 로컬 0.1 + 피어(0.2, 0.1), 마스터 무관
         assert!((tap[0] - 0.3).abs() < 1e-6 && (tap[1] - 0.2).abs() < 1e-6, "{tap:?}");
         assert!((feed.bank.slots[3].level.load() - 0.4).abs() < 1e-6);
+    }
+
+    /// 믹스 탭 링이 가득 찼을 때(탭 스레드가 멈춤) 출력 콜백이 하는 일(P3-22b): **새 샘플을 버린다** — 링에는 옛 것이 그대로 남고
+    /// (덮어쓰지 않는다), 장치 출력은 탭을 제때 비우는 경로와 비트 단위로 같다(콜백은 링 때문에 기다리거나 달라지지 않는다).
+    /// 버린 프레임은 구독 중(`active`)일 때만 세고, 넘침 횟수는 이어진 콜백을 한 번으로 센다.
+    #[test]
+    fn full_tap_ring_drops_new_samples_and_never_changes_device_output() {
+        const FRAMES: usize = 600;
+        let cap_frames = TAP_RING_CAPACITY / 2;
+        // 링을 채우고도 50콜백 더
+        let calls = cap_frames / FRAMES + 50;
+        let setup = || {
+            let (rt, feed, counters, controls) = out_rt();
+            activate(&feed, LOCAL_SOURCE, true);
+            activate(&feed, PEER, true);
+            apply(&feed, &controls, &PLAIN);
+            (rt, feed, counters)
+        };
+        let feed_and_run = |rt: &mut OutputRt, feed: &mut OutputFeed, i: usize| {
+            // 콜백마다 다른 신호: 링에 남은 것이 어느 콜백의 것인지 가릴 수 있게 크기를 바꾼다
+            let g = 0.1 + 0.8 * (i % 7) as f32 / 7.0;
+            let (local, peer) = signals(FRAMES);
+            feed.prods[LOCAL_SOURCE].push_slice(&local.iter().map(|x| x * g).collect::<Vec<_>>());
+            feed.prods[PEER].push_slice(&peer.iter().map(|x| x * g).collect::<Vec<_>>());
+            let mut dev = vec![0f32; FRAMES * 2];
+            rt.process(&mut dev, 2);
+            dev
+        };
+        // 기준: 탭을 콜백마다 비운다(탭 스레드가 제때 읽는다)
+        let (mut rt_a, mut feed_a, counters_a) = setup();
+        counters_a.tap.active.store(true, Ordering::Relaxed);
+        // 멈춘 쪽: 한 번도 읽지 않는다. 처음 절반은 구독 없음(세지 않는다), 그 뒤로 구독 중
+        let (mut rt_b, mut feed_b, counters_b) = setup();
+        let mut tap_a = Vec::new();
+        let mut buf = vec![0f32; FRAMES * 2];
+        for i in 0..calls {
+            let dev_a = feed_and_run(&mut rt_a, &mut feed_a, i);
+            assert_eq!(feed_a.tap.pop_slice(&mut buf), FRAMES * 2);
+            tap_a.extend_from_slice(&buf);
+            let dev_b = feed_and_run(&mut rt_b, &mut feed_b, i);
+            assert_eq!(bits(&dev_a), bits(&dev_b), "콜백 {i}: 탭 링이 찬 쪽의 장치 출력이 달라졌다");
+        }
+        let load = |c: &AudioCounters| (c.tap.dropped_frames.load(Ordering::Relaxed), c.tap.overflows.load(Ordering::Relaxed));
+        assert_eq!(load(&counters_a), (0, 0), "제때 비운 쪽은 버린 것이 없다");
+        assert_eq!(load(&counters_b), (0, 0), "구독이 없으면 가득 찬 링은 잃은 것이 아니다");
+        assert_eq!(counters_a.xruns.load(Ordering::Relaxed), counters_b.xruns.load(Ordering::Relaxed));
+        // 링에 남은 것 = 가장 오래된 것(처음 `cap_frames`프레임) — 새 것을 버렸다
+        assert_eq!(feed_b.tap.occupied_len(), TAP_RING_CAPACITY);
+        let mut kept = vec![0f32; TAP_RING_CAPACITY];
+        assert_eq!(feed_b.tap.pop_slice(&mut kept), TAP_RING_CAPACITY);
+        assert_eq!(bits(&kept), bits(&tap_a[..TAP_RING_CAPACITY]), "링에는 처음 넣은 것이 그대로 남아야 한다(덮어쓰지 않는다)");
+
+        // 구독 중: 링을 다시 채운 뒤 넘치는 만큼을 정확히 센다. 이어진 콜백은 넘침 한 번.
+        counters_b.tap.active.store(true, Ordering::Relaxed);
+        for i in 0..calls {
+            feed_and_run(&mut rt_b, &mut feed_b, i);
+        }
+        let lost = (calls * FRAMES - cap_frames) as u64;
+        assert_eq!(load(&counters_b), (lost, 1), "버린 프레임 = 넣으려던 것 − 링 용량");
+        // 조금 비우면(탭 스레드가 다시 돎) 그만큼은 들어가고, 다시 차면 넘침이 한 번 더다
+        assert_eq!(feed_b.tap.pop_slice(&mut buf), FRAMES * 2);
+        feed_and_run(&mut rt_b, &mut feed_b, 0);
+        assert_eq!(load(&counters_b), (lost, 1), "자리가 있던 콜백은 버리지 않는다");
+        feed_and_run(&mut rt_b, &mut feed_b, 1);
+        feed_and_run(&mut rt_b, &mut feed_b, 2);
+        assert_eq!(load(&counters_b), (lost + 2 * FRAMES as u64, 2));
+        // 구독이 끝나면 더 세지 않는다
+        counters_b.tap.active.store(false, Ordering::Relaxed);
+        feed_and_run(&mut rt_b, &mut feed_b, 3);
+        assert_eq!(load(&counters_b), (lost + 2 * FRAMES as u64, 2));
     }
 
     // ── 관객 PA(P2-30): 개인 믹스 ↔ 방송 믹스 분리, 전체 음량, "관객 소리 듣기" ──

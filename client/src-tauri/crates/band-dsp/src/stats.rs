@@ -105,6 +105,53 @@ impl LevelMark {
     }
 }
 
+/// 믹스 탭(출력 콜백 → 탭 링 → `band-mix-tap` 스레드 → 관람 방송의 믹스 청크·레벨 묶음) 계수. 엔진 수명 동안 누적이다.
+///
+/// 탭 링이 가득 차면 출력 콜백은 **새 샘플을 버린다**(들어갈 만큼만 프레임 단위로 넣는다 — 덮어쓰지 않고, 기다리지 않는다).
+/// 구독이 없을 때는 링이 늘 가득 차 있어 그것은 잃은 것이 아니다 — 콜백은 `active`일 때만 센다.
+#[derive(Debug, Default)]
+pub struct TapCounters {
+    /// 탭 스레드가 링을 읽는 중이다(구독 중). 탭 스레드가 구독 전 쌓인 것을 비운 뒤에 켜고 끝날 때 끈다.
+    pub active: AtomicBool,
+    /// 구독 중에 링이 가득 차 버린 프레임 수(장치 레이트). 출력 콜백이 버린 콜백에서만 원자 덧셈 한 번.
+    pub dropped_frames: AtomicU64,
+    /// 넘침 횟수: 버리기 시작한 콜백의 수(이어진 콜백들은 한 번).
+    pub overflows: AtomicU64,
+    /// 탭 스레드가 보내기(믹스 청크·레벨 묶음 콜백) 하나에 붙잡힌 가장 긴 시간(µs). 탭 스레드만 쓴다.
+    pub send_max_us: AtomicU64,
+    /// [`TAP_SLOW_SEND_US`]를 넘긴 보내기 수. 탭 스레드만 쓴다.
+    pub slow_sends: AtomicU64,
+}
+
+/// 믹스 탭 보내기 하나가 "느리다"고 세는 문턱(µs) = 100 ms(레벨 묶음 간격 하나).
+pub(crate) const TAP_SLOW_SEND_US: u64 = 100_000;
+
+impl TapCounters {
+    /// RT: 이 콜백에서 링이 가득 차 버린 프레임 수를 알린다(`dropped` > 0). `first`는 직전 콜백이 버리지 않았을 때다.
+    /// 구독 중이 아니면 세지 않고 `false`를 준다. 원자값 읽기 1, 쓰기 1~2 — 할당·락·시스템콜 없음.
+    #[inline]
+    pub fn note_dropped(&self, dropped: u64, first: bool) -> bool {
+        if !self.active.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.dropped_frames.fetch_add(dropped, Ordering::Relaxed);
+        if first {
+            self.overflows.fetch_add(1, Ordering::Relaxed);
+        }
+        true
+    }
+
+    /// 탭 스레드: 보내기 하나가 걸린 시간을 적는다(쓰는 쪽이 하나라 읽고 쓴다).
+    pub fn note_send(&self, us: u64) {
+        if us > self.send_max_us.load(Ordering::Relaxed) {
+            self.send_max_us.store(us, Ordering::Relaxed);
+        }
+        if us > TAP_SLOW_SEND_US {
+            self.slow_sends.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
 /// [`AudioCounters::read_between_callbacks`]가 콜백과 겹치면 다시 읽어 보는 횟수 상한.
 const QUIET_READ_TRIES: usize = 5;
 
@@ -152,6 +199,8 @@ pub struct AudioCounters {
     pub audio_thread: crate::prio_slot::PrioSlot,
     /// 입·출력 콜백 실행시간 히스토그램(P1-10). 콜백은 원자 덧셈만 한다.
     pub rt_timing: crate::rt_timing::RtTiming,
+    /// 믹스 탭 링의 넘침·탭 스레드 보내기 시간(P3-22b).
+    pub tap: TapCounters,
 }
 
 impl AudioCounters {

@@ -469,6 +469,9 @@ pub(crate) struct SessionReport {
     pub(crate) relay_rtt_ms: Option<Dist>,
     /// 송신 큐 p99(ms, 실행 샘플마다 직전 기록값을 이어 쓴 분포 — `sendQueueP99Ms`는 바뀐 줄에만 있다, format 3)
     pub(crate) send_queue_p99_ms: Option<Dist>,
+    /// 믹스 탭(관람 방송용 믹스를 내보내는 쪽) 누적 — `mixTap`은 값이 바뀐 줄에만 있어 세션의 마지막 값을 쓴다. 그 세션에서
+    /// 한 번도 구독하지 않았거나 옛 엔진의 zip이면 None
+    pub(crate) mix_tap: Option<MixTapReport>,
     /// 세션 누적 xrun(마지막 실행 샘플)
     pub(crate) xruns: Option<u64>,
     pub(crate) xrun_steps: Vec<XrunStep>,
@@ -486,6 +489,18 @@ pub(crate) struct SessionReport {
     /// 음원 정렬(형식 4). 곡이 적재된 줄이 없으면 None
     pub(crate) backing: Option<BackingReport>,
     pub(crate) goal: Vec<GoalRow>,
+}
+
+/// 믹스 탭 누적(`mixTap`, 엔진 시작부터): 탭 스레드가 늦어 버린 소리와 보내기 하나에 붙잡힌 시간.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MixTapReport {
+    pub(crate) dropped_frames: u64,
+    /// 버린 소리(초) = `droppedFrames / sampleRate`. 레이트를 모르면 None
+    pub(crate) dropped_s: Option<f64>,
+    pub(crate) overflows: u64,
+    pub(crate) send_max_ms: f64,
+    pub(crate) slow_sends: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1306,6 +1321,17 @@ fn analyze_session(session: u64, lines: &[&Value], cfg: Option<ConfigSummary>, i
         sq_last = f64_at(v, "sendQueueP99Ms").or(sq_last);
         send_queue.extend(sq_last);
     }
+    let sample_rate = last_run.and_then(|v| u64_at(v, "sampleRate"));
+    let mix_tap = lines.iter().rev().find_map(|v| v.get("mixTap").filter(|m| m.is_object())).map(|m| {
+        let dropped_frames = u64_at(m, "droppedFrames").unwrap_or(0);
+        MixTapReport {
+            dropped_frames,
+            dropped_s: sample_rate.filter(|r| *r > 0).map(|r| dropped_frames as f64 / r as f64),
+            overflows: u64_at(m, "overflows").unwrap_or(0),
+            send_max_ms: f64_at(m, "sendMaxMs").unwrap_or(0.0),
+            slow_sends: u64_at(m, "slowSends").unwrap_or(0),
+        }
+    });
     let mut s = SessionReport {
         session,
         network: lines.last().and_then(|v| v.get("network")).and_then(Value::as_bool),
@@ -1316,7 +1342,7 @@ fn analyze_session(session: u64, lines: &[&Value], cfg: Option<ConfigSummary>, i
         span_ms: lines.first().zip(lines.last()).map(|(a, b)| (t_of(a), t_of(b))),
         backend,
         backends,
-        sample_rate: last_run.and_then(|v| u64_at(v, "sampleRate")),
+        sample_rate,
         device_buffer: last_run.and_then(|v| u64_at(v, "deviceBuffer")),
         device_period_ms: last_run.and_then(|v| f64_at(v, "devicePeriodMs")),
         config: cfg,
@@ -1329,6 +1355,7 @@ fn analyze_session(session: u64, lines: &[&Value], cfg: Option<ConfigSummary>, i
         relay_states,
         relay_rtt_ms: Dist::of(&relay_rtt),
         send_queue_p99_ms: Dist::of(&send_queue),
+        mix_tap,
         xruns: last_run.and_then(|v| u64_at(v, "xruns")),
         xrun_steps,
         stream_errors: last_run.and_then(|v| u64_at(v, "streamErrors")),

@@ -132,6 +132,41 @@ pub struct ResamplerStats {
     pub out_delay_ms: f32,
 }
 
+/// 믹스 탭(관람 방송의 믹스 청크·레벨 묶음을 내는 `band-mix-tap` 스레드와 그 링) 통계(P3-22b). 엔진 시작부터 누적이다 —
+/// 다시 구독해도 0으로 돌아가지 않는다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MixTapStats {
+    /// 지금 구독 중이다(탭 스레드가 링을 읽는다). 아래 넘침은 구독 중일 때만 센다.
+    pub subscribed: bool,
+    /// 탭 스레드가 늦어 링이 가득 차 **버린** 프레임 수(장치 레이트 — `sampleRate`로 나누면 초). 출력 콜백은 새 샘플을 버리고
+    /// 기다리지 않는다: 관람 방송에서 그만큼의 소리가 빠진다(연주자가 듣는 소리와는 무관).
+    pub dropped_frames: u64,
+    /// 넘침 횟수(버리기 시작한 횟수 — 이어진 콜백은 한 번).
+    pub overflows: u64,
+    /// 보내기(믹스 청크 · 레벨 묶음 콜백) 하나가 탭 스레드를 붙잡은 가장 긴 시간(ms).
+    pub send_max_ms: f32,
+    /// 100 ms를 넘긴 보내기 수.
+    pub slow_sends: u64,
+}
+
+impl MixTapStats {
+    pub(crate) fn of(c: &band_dsp::stats::TapCounters) -> Self {
+        Self {
+            subscribed: c.active.load(Ordering::Relaxed),
+            dropped_frames: c.dropped_frames.load(Ordering::Relaxed),
+            overflows: c.overflows.load(Ordering::Relaxed),
+            send_max_ms: (c.send_max_us.load(Ordering::Relaxed) as f64 / 1000.0) as f32,
+            slow_sends: c.slow_sends.load(Ordering::Relaxed),
+        }
+    }
+
+    /// 한 번도 구독하지 않았다(모든 값이 처음 그대로) — 진단 타임라인은 이런 줄에 키를 넣지 않는다.
+    pub(crate) fn is_untouched(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineStats {
@@ -144,6 +179,8 @@ pub struct EngineStats {
     pub pa_level: f32,
     /// "관객 소리 듣기"가 켜져 있다(`engine_set_pa_monitor` — 장치 출력이 관객 PA 믹스). 설정 값이라 정지 상태에서도 나온다.
     pub pa_monitor: bool,
+    /// 믹스 탭 넘침·보내기 시간(P3-22b). 정지 상태면 null.
+    pub mix_tap: Option<MixTapStats>,
     pub xruns: u64,
     pub est_latency_ms: f32,
     /// 내 소리의 송신 프레임(ms, 설정 `frameMs` — 2.5 | 5 | 10). 모든 피어에게 같은 프레임으로 보낸다(코덱은 피어별 `txCodec`).
@@ -208,6 +245,7 @@ impl EngineStats {
             output_level: 0.0,
             pa_level: 0.0,
             pa_monitor: false,
+            mix_tap: None,
             xruns: 0,
             est_latency_ms: 0.0,
             tx_frame_ms: 0.0,
@@ -440,6 +478,7 @@ impl Engine {
             output_level: c.output_level.load(),
             pa_level: c.pa_level.load(),
             pa_monitor: self.controls.pa_monitor.load(Ordering::Relaxed),
+            mix_tap: Some(MixTapStats::of(&c.tap)),
             xruns: c.xruns.load(Ordering::Relaxed),
             est_latency_ms: est,
             tx_frame_ms: frame_ms,

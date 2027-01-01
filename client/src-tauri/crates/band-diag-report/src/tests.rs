@@ -1186,6 +1186,32 @@ fn cone_pair_ignores_peers_without_zip() {
     assert_eq!(r.conn.relay, 1, "전체 집계에는 남는다");
 }
 
+/// 믹스 탭(`mixTap`)은 값이 바뀐 줄에만 있다 — 누적 값이라 세션의 마지막 값을 쓰고, 버린 프레임은 장치 레이트로 초로 바꾼다.
+/// 구독한 적 없는 세션(키 없음)은 "없음"이다.
+#[test]
+fn mix_tap_uses_last_changed_row_and_reports_lost_seconds() {
+    let mut text = String::new();
+    for i in 0..10u64 {
+        let session = if i < 6 { 1 } else { 2 };
+        let mut v: serde_json::Value = serde_json::from_str(&line(i, session, "wasapiExclusive", vec![])).unwrap();
+        v["sampleRate"] = serde_json::json!(48_000);
+        if i == 1 {
+            v["mixTap"] = serde_json::json!({"subscribed": true, "droppedFrames": 0, "overflows": 0, "sendMaxMs": 0.4, "slowSends": 0});
+        }
+        if i == 4 {
+            v["mixTap"] = serde_json::json!({"subscribed": true, "droppedFrames": 24_000, "overflows": 1, "sendMaxMs": 2512.5, "slowSends": 1});
+        }
+        text += &(v.to_string() + "\n");
+    }
+    let r = report_v3("tap.zip", &text);
+    let ss = &r.files[0].sessions;
+    assert_eq!(ss[0].mix_tap, Some(MixTapReport { dropped_frames: 24_000, dropped_s: Some(0.5), overflows: 1, send_max_ms: 2512.5, slow_sends: 1 }));
+    assert_eq!(ss[1].mix_tap, None);
+    let md = markdown(&r);
+    assert!(md.contains("| 믹스 탭(관람 방송) 버린 소리 · 넘침 · 가장 긴 보내기 · 100 ms 넘긴 보내기 | 0.50초(24000프레임) · 1회 · 2512.5 ms · 1회 |"), "{md}");
+    assert!(md.contains("| 믹스 탭(관람 방송) 버린 소리 · 넘침 · 가장 긴 보내기 · 100 ms 넘긴 보내기 | 없음(관람 방송을 구독하지 않았거나 옛 엔진) |"), "{md}");
+}
+
 /// 송신 큐 p99는 바뀐 줄에만 있다 — 실행 샘플마다 앞 값을 이어 써 분포를 낸다. 요약 표에 릴레이·NAT·송신 큐가 나온다.
 #[test]
 fn send_queue_carries_forward_and_summary_shows_values() {
