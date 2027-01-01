@@ -122,6 +122,41 @@ test.describe('배치 (미리보기)', () => {
     }
   })
 
+  test('Mix Lab: 웹 글꼴이 늦게 와도, 프리셋을 바꿔도 휴대폰에서 프리셋 카드가 움직이지 않는다', async ({ page }) => {
+    // 글꼴 파일을 붙잡아 대체 글꼴로 다 그린 뒤 풀어 준다. 전에는 390px에서 대체 글꼴이면 머리글이 두 줄이라 글꼴이 들어오는
+    // 순간 카드가 56px 올라갔고(누르려던 카드가 바뀜 — P3-flake4의 원인), 375px에서는 프리셋마다 줄 수가 달랐다
+    let release!: () => void
+    const held = new Promise<void>((ok) => (release = ok))
+    await page.route('**/*.woff2', async (route) => {
+      await held
+      await route.continue()
+    })
+    const titleWidth = () => h1(page, 'Mix Lab').evaluate((el) => el.getBoundingClientRect().width)
+    const cardTop = () => preset(page, 'Dreamy FX').evaluate((el) => el.getBoundingClientRect().top + window.scrollY)
+    await page.setViewportSize(PHONE)
+    await page.goto('/mix')
+    await expect(preset(page, 'Dreamy FX')).toBeVisible()
+    const at: Record<number, number> = {}
+    for (const width of [390, 375, 360]) {
+      await page.setViewportSize({ width, height: 780 })
+      at[width] = await cardTop()
+    }
+    const fallbackTitle = await titleWidth()
+    release()
+    // 정말 글꼴이 바뀌었는지(안 바뀌었으면 이 시험은 아무것도 보지 않는다)
+    await expect.poll(titleWidth, '웹 글꼴로 바뀜').not.toBeCloseTo(fallbackTitle, 0)
+    await page.evaluate(() => document.fonts.ready)
+    for (const width of [390, 375, 360]) {
+      await page.setViewportSize({ width, height: 780 })
+      expect(await cardTop(), `${width}px: 글꼴이 들어와도 카드 자리 그대로`).toBeCloseTo(at[width], 0)
+      for (const name of ['Tight Pocket', 'Dreamy FX', 'Wide Room']) {
+        await preset(page, name).click()
+        await expect(preset(page, name)).toHaveAttribute('aria-pressed', 'true')
+        expect(await cardTop(), `${width}px: ${name}을 골라도 카드 자리 그대로`).toBeCloseTo(at[width], 0)
+      }
+    }
+  })
+
   test('PC: 녹음은 두 칸(녹음 | 보관함), Mix Lab 트랙은 한 줄에 넷', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await openRecording(page, '&rec=preview')
