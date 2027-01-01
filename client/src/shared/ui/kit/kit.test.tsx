@@ -5,6 +5,7 @@ import { createRef, StrictMode, useRef, useState } from 'react'
 import { PRESS_SETTLE_MS } from './useRowScroll'
 import { resetReducedMotion } from './glide'
 import { forceLevelSteps, installLevelMotion, resetLevelMotion } from './levelMotion'
+import { setMeterStill } from './meterState'
 import {
   Avatar,
   Checkbox,
@@ -411,6 +412,25 @@ describe('Meter', () => {
       clock.mockReturnValue(1300)
       set(0.75)
       expect(started).toHaveLength(2)
+    })
+
+    it('그리기를 쉬었다 다시 그리는 첫 번(meterStill)은 내려가는 값도 움직임 없이 바로 그린다 — 가던 움직임은 거둔다', () => {
+      const { set, container } = setup(0.5)
+      set(0.8)
+      clock.mockReturnValue(1100)
+      set(0.75)
+      expect(started).toHaveLength(2)
+      clock.mockReturnValue(61_000) // 창을 최소화해 둔 1분 뒤
+      setMeterStill(true)
+      set(0.1)
+      setMeterStill(false)
+      expect(started).toHaveLength(2)
+      expect(started.every((a) => a.cancel.mock.calls.length === 1)).toBe(true)
+      expect(fills(container)).toEqual(['90.00'])
+      clock.mockReturnValue(61_100)
+      set(0.05) // 그 뒤로는 전처럼 내려온다
+      expect(started).toHaveLength(4)
+      expect(lastFall().frames.map((f) => f.transform)).toEqual(['translateX(-90%)', 'translateX(-95%)'])
     })
 
     it('많이 내려가야 하면 바닥까지 가는 움직임을 한 번만 건다 — 그 뒤의 더 낮은 값은 아무것도 쓰지 않고, 닿을 때가 되면 그 값에서 멈춘다', () => {
