@@ -255,7 +255,8 @@ export function analyze({ page, appLevels, appChunks, appMain = null, peers, fra
         : null,
     audioContext: page.audioContext ?? null,
     // 재는 동안 탭 링이 넘쳐 버린 프레임(장치 레이트) · 넘침 횟수 · 100 ms 넘긴 보내기 수(끝 − 처음), 가장 긴 보내기(엔진 시작부터의
-    // 최대 — 처음 값과 같으면 구간 안에서 그보다 긴 것은 없었다), 구독이 구간 내내 기록기의 그 구독이었는지, 떼인 탭 스레드(해제 뒤 값).
+    // 최대 — 처음 값과 같으면 구간 안에서 그보다 긴 것은 없었다), 구독 번호가 구간의 처음 · 끝 두 점에서 기록기의 그 구독이었는지(그사이는 보지 않는다), 떼인 탭 스레드(해제 뒤 값 — 해제 뒤
+    // 통계를 못 읽었으면 빈칸이다: 해제 앞 값으로 채우지 않는다).
     // 통계를 못 읽었거나 옛 기록이면 null
     mixTap:
       tap0 || tap1 || tapAfter
@@ -267,8 +268,8 @@ export function analyze({ page, appLevels, appChunks, appMain = null, peers, fra
             sendMaxStartMs: tap0 ? round(tap0.sendMaxMs, 2) : null,
             subscriptionId: tap1?.subscriptionId ?? null,
             subscriptionKept: tap0 && tap1 && page.subscriptionId !== undefined ? tap0.subscriptionId === page.subscriptionId && tap1.subscriptionId === page.subscriptionId : null,
-            detached: (tapAfter ?? tap1)?.detached ?? null,
-            detachedNow: (tapAfter ?? tap1)?.detachedNow ?? null,
+            detached: tapAfter?.detached ?? null,
+            detachedNow: tapAfter?.detachedNow ?? null,
             start: tap0,
             end: tap1,
             after: tapAfter,
@@ -1083,9 +1084,17 @@ async function runOne(spec, o, out, tag, chromium, display) {
     }
     // 페이지가 스스로 seconds를 기다리고, 구독을 해제하고(안 돌아오면 60초 + engine_stats 10초), 기록을 보낸다
     let page
+    let peerResult
     try {
       const result = await step('/result', o.seconds * 1000 + 60_000 + 10_000 + 30_000, '기록 받기')
       page = result.body
+      // 상대 엔진의 마지막 표본을 **페이지에 답하기 전에** 받는다: 페이지는 답을 받자마자 앱 엔진을 멈추는데(`engine_stop`), 상대 쪽
+      // 표본기는 끝내라는 말을 0.1초 안에 듣고 마지막 값을 읽는다. 전에는 답한 뒤에 끝내라고 해, 멈춘 앱의 소리 최대 0.1초(링크마다
+      // 5 ms 프레임 약 20개)가 "상대가 은닉한 앱 소리"에 들었다(2027-01-01 — docs/overhaul/app-level-gap-pair-2027-01-01.md)
+      if (!o.freeze) {
+        peers.say('finish')
+        peerResult = await peers.next('결과')
+      }
       const cpu1 = cpuAt()
       if (cpu0 && cpu1) {
         const wallS = (cpu1.at - cpu0.at) / 1000
@@ -1099,8 +1108,10 @@ async function runOne(spec, o, out, tag, chromium, display) {
       throw new Error(`${e.message} — ${wrote}${alive}`)
     }
     if (o.freeze) run.freeze = { ...o.freeze, atS: o.seconds / 2, ...(freezing ? await freezing.catch((e) => ({ error: String(e.message ?? e) })) : { error: '하기 전에 끝났다' }) }
-    peers.say('finish')
-    const peerResult = await peers.next('결과')
+    if (!peerResult) {
+      peers.say('finish')
+      peerResult = await peers.next('결과')
+    }
     const sys1 = cpuTimes()
     run.systemCpuPct = (1 - (sys1.idle - sys0.idle) / (sys1.total - sys0.total)) * 100
     // 앱이 쓴 기록: 보낸 기록은 구독 해제 때, 감시 기록은 `-flush` 파일을 보면 쓴다

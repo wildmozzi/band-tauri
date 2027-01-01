@@ -917,7 +917,9 @@ impl Engine {
     }
 
     /// 다음 믹스 구독 한 번의 탭 스레드 생성을 실패로 만든다(`engine-thread-failed`). "실패한 구독은 앞의 구독을 건드리지
-    /// 않는다"를 보는 시험용이다(엔진 `tests/loopback.rs`, 앱 `commands::tests`).
+    /// 않는다"를 보는 시험용이다(엔진 `tests/loopback.rs`, 앱 `commands::tests`). 실제 `Builder::spawn`을 부르지 않고 그 자리에서
+    /// 오류를 낸다 — 시험이 보는 것은 "그 자리에서 실패하면"이지 OS의 스레드 생성 실패 자체가 아니다. 그 자리에 닿아야 쓰인다:
+    /// 그 앞에서 실패한 구독(번호 0 · 리샘플러) 뒤에는 켜진 채 남는다.
     pub fn fail_next_mix_tap_spawn(&self) {
         self.tap_spawn_fault.store(true, Ordering::Relaxed);
     }

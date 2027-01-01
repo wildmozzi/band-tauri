@@ -239,6 +239,9 @@ test('실행 요약: 믹스 탭 통계(EngineStats.mixTap)는 구간의 끝 − 
   // 끝의 통계를 못 읽었다: 차이는 빈칸, 처음 값은 남는다
   const half = analyze({ ...run, page: { ...page, mixTap1: null, mixTapAfter: null } }).mixTap
   assert.deepEqual([half.droppedFrames, half.sendMaxMs, half.sendMaxStartMs, half.subscriptionKept, half.detached], [null, null, 3.26, null, null])
+  // 해제 뒤의 통계만 못 읽었다(해제가 서 있을 법한 때): 떼인 스레드 칸은 빈칸 — 해제 앞의 0을 "해제 뒤 0"으로 싣지 않는다
+  const noAfter = analyze({ ...run, page: { ...page, mixTapAfter: null } }).mixTap
+  assert.deepEqual([noAfter.droppedFrames, noAfter.detached, noAfter.detachedNow], [48_000, null, null])
   // mixTap을 읽지 않던 옛 기록
   const old = analyze(run)
   assert.equal(old.mixTap, null)
