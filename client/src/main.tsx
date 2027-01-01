@@ -18,6 +18,10 @@ if (isNativeApp()) {
   void import('./native/windowTheme')
     .then((m) => m.syncWindowTheme(getThemeController()))
     .catch((e: unknown) => console.warn('[theme] 창 테마 동기화를 시작하지 못함:', e))
+  // 창이 최소화된 동안 레벨 막대 그리기와 CSS 애니메이션을 쉰다(WebView2는 최소화돼도 visibilityState가 visible이다). 실패하면 전처럼 계속 그린다
+  void import('./native/windowMinimized')
+    .then((m) => m.watchWindowMinimized())
+    .catch((e: unknown) => console.warn('[window] 창 최소화를 따라가지 못함:', e))
 }
 
 function render() {

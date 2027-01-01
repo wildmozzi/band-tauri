@@ -35,3 +35,15 @@ export function setMeterFall(next: MeterFall | null): void {
 export function meterFall(): MeterFall | null {
   return fall
 }
+
+/**
+ * true인 동안 막대는 내려오는 움직임 없이 온 값을 바로 그린다 — 그리기를 쉬었다가(데스크톱 앱 창 최소화, levelPaint) 다시 그리는
+ * 첫 번에 켠다. 쉬기 전에 보이던 옛 값에서 천천히 내려오지 않고 지금 값에 바로 선다
+ */
+let still = false
+export function setMeterStill(next: boolean): void {
+  still = next
+}
+export function meterStill(): boolean {
+  return still
+}
