@@ -1,6 +1,6 @@
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef } from 'react'
 import { cx } from '../cx'
-import { METER_OFF, meterBack, meterFall, meterShift, meterShown, meterStill } from './meterState'
+import { METER_OFF, meterBack, meterFall, meterShift, meterShown } from './meterState'
 import styles from './Meter.module.css'
 
 export interface MeterHandle {
@@ -38,7 +38,7 @@ function draw(bar: HTMLElement, level: number, move: boolean, vertical: boolean)
   if (same && !last.fall && last.shift === shift) return
   const win = bar.firstElementChild!.firstElementChild as HTMLElement
   const inner = win.firstElementChild as HTMLElement
-  if (move && same && !meterStill() && meterFall()?.(bar, win, inner, shift, last)) return
+  if (move && same && meterFall()?.(bar, win, inner, shift, last)) return
   // 바로 그린다(오름·처음·value 속성·움직임을 걸지 않는 곳)
   last?.fall?.stop()
   if (!same || last.inline !== shift) {

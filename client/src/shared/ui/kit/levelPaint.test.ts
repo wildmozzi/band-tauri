@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { dropLevelPaint, queueLevelPaint, resetLevelPaint, setLevelFlushHook, setLevelPaintSuspended, startLevelPaint as start } from './levelPaint'
-import { meterStill } from './meterState'
+import { dropLevelPaint, queueLevelPaint, resetLevelPaint, setLevelFlushHook, startLevelPaint as start } from './levelPaint'
 import { installLevelMotion, levelFallsOn, resetLevelMotion } from './levelMotion'
 
 /** 움직임 조각은 받지 않는다 — 살피기를 볼 때는 직접 installLevelMotion()을 부른다 */
@@ -93,94 +92,6 @@ describe('levelPaint — 레벨 그리기를 한 번에 모은다', () => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: false })
     document.dispatchEvent(new Event('visibilitychange'))
     expect(drawn).toEqual(['2'])
-  })
-
-  describe('그리기 쉬기 (데스크톱 앱 창 최소화 — setLevelPaintSuspended)', () => {
-    it('쉬는 동안은 그리지 않고, 다시 그릴 때 받는 것마다 마지막 값만 그 자리에서 그린다', async () => {
-      startLevelPaint()
-      const drawn: string[] = []
-      const a = {}
-      const b = {}
-      queueLevelPaint(a, () => drawn.push('a0'))
-      await pass(500)
-      setLevelPaintSuspended(true)
-      queueLevelPaint(a, () => drawn.push('a1'))
-      queueLevelPaint(b, () => drawn.push('b1'), true) // 오른 값도 쉰다
-      await pass(500)
-      queueLevelPaint(a, () => drawn.push('a2'))
-      await pass(60_000)
-      expect(drawn).toEqual(['a0'])
-      expect(vi.getTimerCount()).toBe(0) // 쉬는 동안 타이머도 걸지 않는다
-      setLevelPaintSuspended(false)
-      expect(drawn).toEqual(['a0', 'a2', 'b1']) // 타이머·프레임을 기다리지 않는다
-    })
-
-    it('다시 그리는 첫 번만 내려오는 움직임 없이 그린다(옛 값에서 내려오지 않고 지금 값에 선다)', async () => {
-      startLevelPaint()
-      const still: boolean[] = []
-      const bar = {}
-      const paint = () => still.push(meterStill())
-      queueLevelPaint(bar, paint)
-      setLevelPaintSuspended(true)
-      queueLevelPaint(bar, paint)
-      setLevelPaintSuspended(false)
-      expect(meterStill()).toBe(false)
-      await pass(500)
-      queueLevelPaint(bar, paint)
-      expect(still).toEqual([false, true, false])
-    })
-
-    it('쉬기 전에 걸어 둔 타이머가 쉬는 동안 울려도 그리지 않는다', async () => {
-      startLevelPaint()
-      const drawn: string[] = []
-      const bar = {}
-      queueLevelPaint(bar, () => drawn.push('1'))
-      await pass(10)
-      queueLevelPaint(bar, () => drawn.push('2')) // 80 ms 뒤에 그리기로 걸린다
-      setLevelPaintSuspended(true)
-      await pass(500)
-      expect(drawn).toEqual(['1'])
-      setLevelPaintSuspended(false)
-      expect(drawn).toEqual(['1', '2'])
-    })
-
-    it('쉬는 동안 온 값이 없으면 다시 그릴 것도 없다. 그 뒤의 값은 전처럼 그 자리에서 그린다', async () => {
-      startLevelPaint()
-      const drawn: string[] = []
-      const bar = {}
-      setLevelPaintSuspended(true)
-      setLevelPaintSuspended(true)
-      setLevelPaintSuspended(false)
-      setLevelPaintSuspended(false)
-      expect(drawn).toEqual([])
-      queueLevelPaint(bar, () => drawn.push('1'))
-      expect(drawn).toEqual(['1'])
-    })
-
-    it('사라진 받는 것은 다시 그릴 때 그리지 않는다', () => {
-      startLevelPaint()
-      const drawn: string[] = []
-      const bar = {}
-      queueLevelPaint({}, () => {})
-      setLevelPaintSuspended(true)
-      queueLevelPaint(bar, () => drawn.push('1'))
-      dropLevelPaint(bar)
-      setLevelPaintSuspended(false)
-      expect(drawn).toEqual([])
-    })
-
-    it('탭이 가려져 있으면(웹) 쉬기를 풀어도 그리지 않는다 — 다시 보일 때 그린다', () => {
-      startLevelPaint()
-      const drawn: string[] = []
-      setLevelPaintSuspended(true)
-      queueLevelPaint({}, () => drawn.push('1'))
-      Object.defineProperty(document, 'hidden', { configurable: true, value: true })
-      setLevelPaintSuspended(false)
-      expect(drawn).toEqual([])
-      Object.defineProperty(document, 'hidden', { configurable: true, value: false })
-      document.dispatchEvent(new Event('visibilitychange'))
-      expect(drawn).toEqual(['1'])
-    })
   })
 
   describe('느린 기기 살피기 (levelMotion)', () => {

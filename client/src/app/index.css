@@ -51,14 +51,3 @@ a {
   outline: 2px solid var(--ui-focus);
   outline-offset: 2px;
 }
-
-/*
- * 데스크톱 앱 창이 최소화된 동안 CSS 애니메이션(돌아가는 표시 등)을 멈춘다 — WebView2는 창이 최소화돼도 계속 그린다
- * (native/windowMinimized가 <html data-window-minimized>를 붙였다 뗀다). 멈춘 자리에서 이어 돈다. 웹에는 이 속성이 붙지 않는다.
- */
-[data-window-minimized] *,
-[data-window-minimized] *::before,
-[data-window-minimized] *::after {
-  /* stylelint-disable-next-line declaration-no-important -- 부품마다의 animation 줄임 속성(play-state를 running으로 되돌린다)을 어디서든 이겨야 한다 */
-  animation-play-state: paused !important;
-}
