@@ -85,7 +85,7 @@ pub mod engine {
         pub use crate::engine::levels::MixLevels;
     }
     pub mod report {
-        pub use crate::engine::report::{EngineSnapshot, EngineStats, PeerStats, WorkerLockWaits};
+        pub use crate::engine::report::{EngineSnapshot, EngineStats, MixTapStats, PeerStats, WorkerLockWaits};
     }
     pub mod rt {
         pub use crate::engine::rt::{

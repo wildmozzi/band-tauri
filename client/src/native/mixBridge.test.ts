@@ -9,6 +9,8 @@ import {
   MixSourceReleasedError,
   MixSubscribeError,
   RECONCILE_AFTER_MISMATCHES,
+  RESUBSCRIBE_BACKOFF_MAX_MS,
+  RESUBSCRIBE_BACKOFF_MS,
   SUBSCRIBE_TIMEOUT_MS,
   UNSUBSCRIBE_TIMEOUT_MS,
   buildWorkletSource,
@@ -685,26 +687,69 @@ describe('MixSource — 엔진 호출은 한 줄로 가고, 해제는 구독 번
     expect(src.active).toBe(false)
   })
 
-  it('구독 중에 엔진의 구독이 사라지면(탭 스레드가 죽음 등) 다시 구독하고, 실패하면 다음 통계에서 또 한다', async () => {
+  it('구독 중에 엔진의 구독이 사라지면(탭 스레드가 죽음 등) 다시 구독하고, 실패하면 간격을 늘려 가며 또 한다(알림은 한 번씩)', async () => {
     const { engine, src } = await opened()
+    const warnings = (text: string) => warn.mock.calls.filter((args: unknown[]) => String(args[0]).includes(text)).length
+    /** 통계가 0.1초마다 오는 채로 ms만큼 지난다 */
+    const pollFor = async (ms: number) => {
+      for (let t = 0; t < ms; t += 100) {
+        await advance(100)
+        engine.poll()
+      }
+      await advance(0)
+    }
     engine.tap = null
     engine.poll(RECONCILE_AFTER_MISMATCHES)
     await advance(0)
     expect(engine.kinds).toBe('ss')
-    engine.handle(1, 'engine-thread-failed')
-    await advance(0)
-    expect(warned('다시 구독 실패')).toBe(true)
+    // 실패가 이어지면 다음 시도까지 1 · 2 · 4 … 초, 상한 30초. 그 전에는 통계가 아무리 와도 보내지 않는다
+    let sent = 1
+    for (const wait of [1, 2, 4, 8, 16, 30, 30].map((s) => s * RESUBSCRIBE_BACKOFF_MS)) {
+      expect(wait).toBeLessThanOrEqual(RESUBSCRIBE_BACKOFF_MAX_MS)
+      engine.handle(sent, 'engine-thread-failed')
+      await pollFor(wait - 100)
+      expect(engine.calls.length, `${wait} ms가 지나기 전`).toBe(sent + 1)
+      await pollFor(100)
+      sent++
+      expect(engine.calls.length, `${wait} ms 뒤`).toBe(sent + 1)
+      expect(engine.pending).toBe(1)
+    }
+    expect(engine.kinds).toBe('s'.repeat(9))
     expect(src.active).toBe(true)
-    engine.poll(RECONCILE_AFTER_MISMATCHES)
-    await advance(0)
-    expect(engine.kinds).toBe('sss')
-    engine.handle(2)
+    // 시도마다 알리지 않는다: 처음 보낼 때 한 번, 처음 실패했을 때 한 번
+    expect([warnings('다시 구독합니다'), warnings('다시 구독 실패')]).toEqual([1, 1])
+    // 성공하면 처음으로 돌아간다: 그 뒤 다시 사라지면 바로 보내고, 다시 알린다
+    engine.handle(sent)
     await advance(0)
     engine.emit()
     expect(engine.graphs[0].pushed).toBe(1)
     engine.poll(5)
     await advance(0)
+    expect(engine.calls.length).toBe(sent + 1)
+    engine.tap = null
+    engine.poll(RECONCILE_AFTER_MISMATCHES)
+    await advance(0)
+    expect(engine.calls.length).toBe(sent + 2)
+    expect(warnings('다시 구독합니다')).toBe(2)
+  })
+
+  it('다시 구독이 실패해 기다리는 중에 닫고 새로 열면 그 기다림은 없어진다', async () => {
+    const { engine, src, lease } = await opened()
+    engine.tap = null
+    engine.poll(RECONCILE_AFTER_MISMATCHES)
+    await advance(0)
+    engine.handle(1, 'engine-thread-failed')
+    await advance(0)
+    lease.release() // 구독이 비어 있어 해제는 가지 않는다
+    const again = src.acquire()
+    await advance(0)
     expect(engine.kinds).toBe('sss')
+    engine.handle(2)
+    await again
+    engine.tap = null // 새로 연 구독이 사라진다: 앞의 기다림(1초)과 상관없이 바로 다시 구독한다
+    engine.poll(RECONCILE_AFTER_MISMATCHES)
+    await advance(0)
+    expect(engine.kinds).toBe('ssss')
   })
 
   it('통계 한 장이 우리 호출보다 먼저 떠난 옛것이어도 고치지 않는다 — 호출이 떠 있는 동안과 그 직후 한 장은 세지 않는다', async () => {

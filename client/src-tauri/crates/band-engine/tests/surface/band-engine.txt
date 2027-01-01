@@ -327,6 +327,8 @@ engine/mod.rs	method	config
 engine/mod.rs	method	controls
 engine/mod.rs	method	descriptor
 engine/mod.rs	method	echo_job
+engine/mod.rs	method	end_mix
+engine/mod.rs	method	end_mix_if
 engine/mod.rs	method	force_auto_opus
 engine/mod.rs	method	local_port
 engine/mod.rs	method	loopback_job
@@ -355,6 +357,7 @@ engine/mod.rs	method	subscribe_mix_as
 engine/mod.rs	method	subscribe_mix_with_levels
 engine/mod.rs	method	unsubscribe_mix
 engine/mod.rs	method	unsubscribe_mix_if
+engine/mod.rs	method	wait
 engine/mod.rs	mod	backing
 engine/mod.rs	mod	device
 engine/mod.rs	mod	levels
@@ -363,6 +366,7 @@ engine/mod.rs	mod	metronome
 engine/mod.rs	mod	record
 engine/mod.rs	mod	report
 engine/mod.rs	struct	Engine
+engine/mod.rs	struct	TapEnding
 engine/mod.rs	type	MixSubId
 engine/record/marks.rs	struct	MarkSink
 engine/record/mod.rs	mod	sidecar
@@ -420,6 +424,8 @@ engine/report.rs	field	config
 engine/report.rs	field	conn_events
 engine/report.rs	field	connect_ms
 engine/report.rs	field	cpu
+engine/report.rs	field	detached
+engine/report.rs	field	detached_now
 engine/report.rs	field	device_buffer
 engine/report.rs	field	device_lost
 engine/report.rs	field	device_period_ms

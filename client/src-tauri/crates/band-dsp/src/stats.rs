@@ -130,6 +130,10 @@ pub struct TapCounters {
     pub send_max_us: AtomicU64,
     /// [`TAP_SLOW_SEND_US`]를 **넘긴**(같으면 세지 않는다) 보내기 수. 탭 스레드만 쓴다.
     pub slow_sends: AtomicU64,
+    /// 구독을 끝낼 때 제때 끝나지 않아(보내기가 붙잡힘) 떼어 둔 탭 스레드 수(엔진 시작부터). 제어 평면만 쓴다.
+    pub detached: AtomicU64,
+    /// 그 가운데 아직 끝나지 않은 수. 제어 평면이 올리고 그 스레드가 끝나며 내린다.
+    pub detached_now: AtomicU64,
 }
 
 /// 믹스 탭 보내기 하나가 "느리다"고 세는 문턱(µs) = 100 ms(레벨 묶음 간격 하나).
@@ -158,11 +162,10 @@ impl TapCounters {
         }
     }
 
-    /// 탭 스레드: 보내기 하나가 걸린 시간을 적는다(쓰는 쪽이 하나라 읽고 쓴다).
+    /// 탭 스레드: 보내기 하나가 걸린 시간을 적는다. 쓰는 쪽이 둘일 수 있다(보내기에 붙잡혀 있다가 풀린 옛 탭 스레드와 새 탭
+    /// 스레드) — 큰 값이 작은 값으로 덮이지 않게 `fetch_max`.
     pub fn note_send(&self, us: u64) {
-        if us > self.send_max_us.load(Ordering::Relaxed) {
-            self.send_max_us.store(us, Ordering::Relaxed);
-        }
+        self.send_max_us.fetch_max(us, Ordering::Relaxed);
         if us > TAP_SLOW_SEND_US {
             self.slow_sends.fetch_add(1, Ordering::Relaxed);
         }

@@ -123,6 +123,13 @@ export const SUBSCRIBE_TIMEOUT_MS = 10_000
  */
 export const RECONCILE_AFTER_MISMATCHES = 2
 
+/**
+ * 통계로 알아채 보낸 다시 구독이 실패하면(거절 · 시한) 다음 시도까지 이만큼 기다린다: 실패가 이어질 때마다 두 배, 상한까지.
+ * 엔진이 계속 거절하는데 1초마다 끝없이 다시 보내지 않게(시도마다 Tauri 채널 둘이 생긴다). 성공하거나 닫히면 처음으로 돌아간다
+ */
+export const RESUBSCRIBE_BACKOFF_MS = 1000
+export const RESUBSCRIBE_BACKOFF_MAX_MS = 30_000
+
 export interface MixSourceOptions {
   /** 구독 해제 답을 기다리는 시한(ms, 기본 UNSUBSCRIBE_TIMEOUT_MS) */
   unsubscribeTimeoutMs?: number
@@ -195,6 +202,9 @@ export class MixSource {
   /** 엔진 통계가 잇달아 어긋난 횟수(reconcile) */
   private mismatches = 0
   private stopWatching: (() => void) | null = null
+  /** 통계로 알아채 보낸 다시 구독이 잇달아 실패한 횟수와, 다음 시도를 보내도 되는 시각(Date.now) */
+  private resubscribeFailures = 0
+  private resubscribeNotBefore = 0
   /** 답이 시한을 넘긴 횟수(알림에 적는다) */
   private timeouts = 0
   private readonly unsubscribeTimeoutMs: number
@@ -350,6 +360,8 @@ export class MixSource {
     const id = this.current
     this.graph = null
     this.current = null
+    this.resubscribeFailures = 0
+    this.resubscribeNotBefore = 0
     this.watch()
     if (id !== null) await this.call(() => this.unsubscribe(id))
     await graph?.close()
@@ -394,7 +406,8 @@ export class MixSource {
   /**
    * 엔진의 지금 구독(`EngineStats.mixTap.subscriptionId`)을 내가 바라는 것과 맞춰 본다 — 호출의 답만으로는 알 수 없는 어긋남을 잡는
    * 안전망이다. 엔진 호출이 하나도 떠 있지 않은 채로 잇달아 두 번 어긋나야 고친다(RECONCILE_AFTER_MISMATCHES).
-   * - 그래프가 열려 있는데 엔진의 구독이 내 지금 구독이 아니다(없다 · 내 옛 구독이다): 다시 구독한다. 구독이 실패해 비어 있을 때,
+   * - 그래프가 열려 있는데 엔진의 구독이 내 지금 구독이 아니다(없다 · 내 옛 구독이다): 다시 구독한다(실패가 이어지면 간격을
+   *   늘린다 — RESUBSCRIBE_BACKOFF_MS). 구독이 실패해 비어 있을 때,
    *   요청이 엔진에 닿지 않았을 때, 탭 스레드가 죽었을 때, 버린 구독이 뒤늦게 서서 지금 구독을 밀어냈을 때가 여기다.
    * - 그래프가 닫혀 있는데 엔진의 구독이 내 것이다: 그 번호로 해제를 다시 보낸다. 해제 요청이 엔진에 닿지 않았을 때, 버린 구독이
    *   뒤늦게 섰는데 그 답이 끝내 오지 않을 때가 여기다.
@@ -428,9 +441,24 @@ export class MixSource {
       void this.call(() => this.unsubscribe(engine))
       return
     }
-    console.warn('[MixBridge] 엔진에 믹스 구독이 없습니다(또는 옛 구독입니다) — 다시 구독합니다.')
+    // 앞의 다시 구독이 실패했으면 간격을 두고 다시 보낸다(그동안의 통계는 넘긴다)
+    if (Date.now() < this.resubscribeNotBefore) return
+    // 알림은 처음 보낼 때와 처음 실패했을 때 한 번씩만 — 이어지는 시도마다 찍지 않는다
+    if (this.resubscribeFailures === 0) console.warn('[MixBridge] 엔진에 믹스 구독이 없습니다(또는 옛 구독입니다) — 다시 구독합니다.')
     this.call(() => {
       if (this.graph === graph) return this.subscribe(graph)
-    }).catch((err: unknown) => console.warn('[MixBridge] 믹스 다시 구독 실패:', engineErrorMessage(err)))
+    }).then(
+      () => {
+        if (this.graph === graph) this.resubscribeFailures = 0
+      },
+      (err: unknown) => {
+        if (this.graph !== graph) return
+        const wait = Math.min(RESUBSCRIBE_BACKOFF_MAX_MS, RESUBSCRIBE_BACKOFF_MS * 2 ** this.resubscribeFailures)
+        this.resubscribeNotBefore = Date.now() + wait
+        if (this.resubscribeFailures++ === 0) {
+          console.warn(`[MixBridge] 믹스 다시 구독 실패: ${engineErrorMessage(err)} — 간격을 늘려 가며(${RESUBSCRIBE_BACKOFF_MS / 1000}초부터 ${RESUBSCRIBE_BACKOFF_MAX_MS / 1000}초까지) 다시 시도합니다.`)
+        }
+      },
+    )
   }
 }

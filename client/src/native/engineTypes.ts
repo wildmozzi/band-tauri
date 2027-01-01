@@ -426,6 +426,10 @@ export interface MixTapStats {
   sendMaxMs: number
   /** 100 ms를 넘긴(초과) 보내기 수 */
   slowSends: number
+  /** 구독을 끝낼 때 250 ms 안에 끝나지 않아(보내기가 붙잡힘) 떼어 둔 탭 스레드 수 */
+  detached: number
+  /** 그 가운데 아직 끝나지 않은 수 — 0으로 돌아오지 않으면 스레드가 새고 있다 */
+  detachedNow: number
 }
 
 export interface EngineStats {

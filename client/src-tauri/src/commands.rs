@@ -773,6 +773,11 @@ pub async fn engine_subscribe_mix<R: tauri::Runtime>(
     let m = state.0.clone();
     let on_levels: Option<Channel<MixLevels>> = on_levels.map(|id| id.channel_on(webview));
     blocking(move || {
+        // 앞의 구독을 먼저 끝내고, 그 탭 스레드가 끝나기는 엔진 락 **밖에서** 기다린다(보내기에 붙잡혀 있으면 250 ms — 그동안
+        // 다른 엔진 커맨드가 서지 않게). 그사이 다른 구독이 끼어들어도 아래 구독이 그것을 바꾼다.
+        if let Some(old) = m.with_engine(|e| Ok(e.end_mix()))? {
+            old.wait();
+        }
         m.with_engine(|e| {
             let chunks: Box<dyn FnMut(Vec<u8>) + Send> = Box::new(move |bytes| {
                 if let Err(err) = on_chunk.send(InvokeResponseBody::Raw(bytes)) {
@@ -802,13 +807,13 @@ pub async fn engine_subscribe_mix<R: tauri::Runtime>(
 /// 아무것도 하지 않고 성공으로 답한다 — 늦게 닿은 해제가 새 구독을 끊지 않는다.
 #[tauri::command]
 pub async fn engine_unsubscribe_mix(state: State<'_, EngineState>, subscription_id: u64) -> Ipc<()> {
-    // 탭 스레드가 끝나기를 기다리므로(상한 있음 — `Engine::unsubscribe_mix`) 블로킹 스레드에서
+    // 탭 스레드가 끝나기를 기다리므로(상한 있음 — `TapEnding::wait`) 블로킹 스레드에서. 기다리기는 엔진 락 밖에서 한다
     let m = state.0.clone();
     blocking(move || {
-        m.with_engine(|e| {
-            e.unsubscribe_mix_if(subscription_id);
-            Ok(())
-        })
+        if let Some(ended) = m.with_engine(|e| Ok(e.end_mix_if(subscription_id)))? {
+            ended.wait();
+        }
+        Ok(())
     })
     .await
 }

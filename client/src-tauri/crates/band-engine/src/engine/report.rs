@@ -152,6 +152,10 @@ pub struct MixTapStats {
     pub send_max_ms: f32,
     /// 100 ms를 넘긴(초과) 보내기 수.
     pub slow_sends: u64,
+    /// 구독을 끝낼 때(해제 · 교체 · 엔진 정지) 250 ms 안에 끝나지 않아 **떼어 둔** 탭 스레드 수(엔진 시작부터).
+    pub detached: u64,
+    /// 그 가운데 아직 끝나지 않은(보내기에 붙잡혀 있는) 수. 0으로 돌아오지 않으면 스레드가 새고 있다.
+    pub detached_now: u64,
 }
 
 impl MixTapStats {
@@ -163,6 +167,8 @@ impl MixTapStats {
             overflows: c.overflows.load(Ordering::Relaxed),
             send_max_ms: (c.send_max_us.load(Ordering::Relaxed) as f64 / 1000.0) as f32,
             slow_sends: c.slow_sends.load(Ordering::Relaxed),
+            detached: c.detached.load(Ordering::Relaxed),
+            detached_now: c.detached_now.load(Ordering::Relaxed),
         }
     }
 
