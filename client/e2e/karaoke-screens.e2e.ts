@@ -126,7 +126,7 @@ test.describe('배치 (미리보기)', () => {
       await expectTouchTargets(page.getByRole('tab'), '탭')
       await expectTouchTargets(page.getByRole('main').locator('label:has([role="switch"])'), '스위치 줄')
       await expectTouchTargets(page.getByRole('main').locator('input[type="range"]'), '슬라이더')
-      await expectTouchTargets(page.getByRole('progressbar', { name: '재생 위치' }), '재생 위치')
+      await expectTouchTargets(page.getByRole('slider', { name: '재생 위치' }), '재생 위치')
       await expectTouchTargets(section(page, '분리 히스토리').getByRole('listitem'), '기록 줄')
     }
   })
@@ -233,7 +233,7 @@ test.describe('누르기 (미리보기, 진짜 마우스 누름)', () => {
     await expect(stop).toBeEnabled()
 
     // 재생 위치 막대의 3/4 지점을 누르면 그 자리로
-    const seek = player.getByRole('progressbar', { name: '재생 위치' })
+    const seek = player.getByRole('slider', { name: '재생 위치' })
     const bar = (await seek.boundingBox())!
     await page.mouse.move(bar.x + bar.width * 0.75, bar.y + bar.height / 2)
     await page.mouse.down()

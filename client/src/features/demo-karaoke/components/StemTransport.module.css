@@ -26,7 +26,14 @@
   display: flex;
   align-items: center;
   height: 24px;
+  border-radius: 3px;
   cursor: pointer;
+  touch-action: pan-y; /* 옆으로 끄는 터치는 포인터 이벤트로(끌기), 위아래는 그대로 화면 스크롤 */
+}
+
+.seek:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
 }
 
 .track {

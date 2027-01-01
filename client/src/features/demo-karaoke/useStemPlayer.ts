@@ -31,6 +31,7 @@ export function useStemPlayer(hasStems: boolean) {
   const playerRef = useRef<MultiTrackPlayer | null>(null)
   const progressBarRef = useRef<HTMLDivElement>(null)
   const isDraggingRef = useRef(false)  // 드래그 상태 ref (콜백에서 참조용)
+  const dragStartRef = useRef({ progress: 0, currentTime: 0 })  // 누르기 전 자리 — 끌기가 취소되면 되돌린다
 
   // 컴포넌트 마운트 시 플레이어 초기화
   useEffect(() => {
@@ -128,11 +129,23 @@ export function useStemPlayer(hasStems: boolean) {
     }
   }
 
-  // 진행률 바 마우스 다운 (드래그 시작)
-  const handleProgressBarMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!playerRef.current || !progressBarRef.current || duration === 0) return
-    e.preventDefault()
+  /** 놓은 자리(0~1)로 옮기고 화면도 바로 그 자리를 보인다 */
+  const seekTo = (next: number) => {
+    const clamped = Math.max(0, Math.min(1, next))
+    setProgress(clamped)
+    setCurrentTime(clamped * duration)
+    playerRef.current?.seekToProgress(clamped)
+  }
 
+  // 재생 위치 막대를 누른다(마우스·터치·펜 — 포인터 이벤트 하나로): 끄는 동안의 움직임과 놓기는 아래 효과가 창에서 듣는다
+  const handleProgressBarPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!playerRef.current || !progressBarRef.current || duration === 0) return
+    // 주 단추만(오른쪽 단추는 메뉴) — 터치·펜의 button도 0이다
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.currentTarget.focus({ preventScroll: true })
+
+    dragStartRef.current = { progress, currentTime }
     isDraggingRef.current = true
     setIsDragging(true)
 
@@ -141,9 +154,26 @@ export function useStemPlayer(hasStems: boolean) {
     setCurrentTime(newProgress * duration)
   }
 
-  // 드래그 중 마우스 이동 및 마우스 업 처리
+  // 키보드로 옮긴다(슬라이더 관례): ←↓ 5초 뒤로, →↑ 5초 앞으로, PageDown·PageUp 10%, Home 처음, End 끝
+  const handleProgressBarKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!playerRef.current || duration === 0 || isDraggingRef.current) return
+    const step = 5 / duration
+    const next =
+      e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? progress - step
+      : e.key === 'ArrowRight' || e.key === 'ArrowUp' ? progress + step
+      : e.key === 'PageDown' ? progress - 0.1
+      : e.key === 'PageUp' ? progress + 0.1
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? 1
+      : null
+    if (next === null) return
+    e.preventDefault()
+    seekTo(next)
+  }
+
+  // 끄는 중 포인터 이동과 놓기(창에서 — 막대 밖으로 끌어도 따라간다). 취소(터치가 스크롤로 넘어감 등)는 놓은 것으로 보지 않는다
   useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
+    const handlePointerMove = (e: PointerEvent) => {
       if (!isDraggingRef.current || !progressBarRef.current) return
 
       const newProgress = progressAt(e.clientX, progressBarRef.current.getBoundingClientRect())
@@ -151,7 +181,7 @@ export function useStemPlayer(hasStems: boolean) {
       setCurrentTime(newProgress * duration)
     }
 
-    const handleMouseUp = (e: MouseEvent) => {
+    const handlePointerUp = (e: PointerEvent) => {
       if (!isDraggingRef.current || !progressBarRef.current) return
 
       const newProgress = progressAt(e.clientX, progressBarRef.current.getBoundingClientRect())
@@ -164,12 +194,23 @@ export function useStemPlayer(hasStems: boolean) {
       setIsDragging(false)
     }
 
-    window.addEventListener('mousemove', handleMouseMove)
-    window.addEventListener('mouseup', handleMouseUp)
+    const handlePointerCancel = () => {
+      if (!isDraggingRef.current) return
+      isDraggingRef.current = false
+      setIsDragging(false)
+      // 옮기지 않았으니 누르기 전 자리로 되돌린다(재생 중이면 다음 진행 알림이 지금 자리로 맞춘다)
+      setProgress(dragStartRef.current.progress)
+      setCurrentTime(dragStartRef.current.currentTime)
+    }
+
+    window.addEventListener('pointermove', handlePointerMove)
+    window.addEventListener('pointerup', handlePointerUp)
+    window.addEventListener('pointercancel', handlePointerCancel)
 
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove)
-      window.removeEventListener('mouseup', handleMouseUp)
+      window.removeEventListener('pointermove', handlePointerMove)
+      window.removeEventListener('pointerup', handlePointerUp)
+      window.removeEventListener('pointercancel', handlePointerCancel)
     }
   }, [duration])
 
@@ -241,7 +282,8 @@ export function useStemPlayer(hasStems: boolean) {
     handlePlay,
     handlePause,
     handleStop,
-    handleProgressBarMouseDown,
+    handleProgressBarPointerDown,
+    handleProgressBarKeyDown,
     handleStemToggle,
     handleMasterVolumeChange,
     handleStemVolumeChange,

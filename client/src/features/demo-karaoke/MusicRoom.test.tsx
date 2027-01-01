@@ -71,6 +71,11 @@ import { MusicRoom } from './MusicRoom'
 import { noticeMessages, resetNotices, stubConfirm } from '../../shared/ui/notify/testing'
 import { PlayerDisposedError } from './toneAudio'
 
+// jsdom에는 PointerEvent가 없다 — fireEvent.pointer*가 clientX·button 없는 Event를 만든다. 재생 위치 막대는 포인터 이벤트로 끌므로 MouseEvent로 대신한다
+if (typeof window.PointerEvent === 'undefined') {
+  (window as unknown as { PointerEvent: typeof MouseEvent }).PointerEvent = class PointerEvent extends MouseEvent {}
+}
+
 const STORAGE = 'https://storage.test/stems'
 const STEMS = { vocals: `${STORAGE}/vocals.ogg`, drums: `${STORAGE}/drums.ogg`, bass: `${STORAGE}/bass.ogg` }
 const mp3 = (name = '봄날.mp3') => new File(['x'], name, { type: 'audio/mpeg' })
@@ -332,7 +337,7 @@ describe('플레이어 (재생·위치·템포·음정·볼륨)', () => {
 
   it('플레이어가 알리는 진행이 재생 위치 막대와 시간에 보인다(길이는 스템을 올릴 때 읽은 값)', async () => {
     await separated()
-    const seek = screen.getByRole('progressbar', { name: '재생 위치' })
+    const seek = screen.getByRole('slider', { name: '재생 위치' })
     expect(seek.getAttribute('aria-valuetext')).toBe('0:00 / 3:20')
     act(() => player().progressCb!(0.25, 50))
     expect(seek.getAttribute('aria-valuenow')).toBe('25')
@@ -342,28 +347,70 @@ describe('플레이어 (재생·위치·템포·음정·볼륨)', () => {
 
   it('재생 위치 막대를 누르고 끌다 놓으면 놓은 자리로 seekToProgress(0~1) — 끄는 동안에는 플레이어의 진행을 받지 않는다', async () => {
     await separated()
-    const seek = screen.getByRole('progressbar', { name: '재생 위치' })
+    const seek = screen.getByRole('slider', { name: '재생 위치' })
     vi.spyOn(seek, 'getBoundingClientRect').mockReturnValue({ left: 100, width: 200 } as DOMRect)
 
-    fireEvent.mouseDown(seek, { clientX: 150 })
+    fireEvent.pointerDown(seek, { clientX: 150 })
     expect(seek.getAttribute('aria-valuenow')).toBe('25')
     expect(player().seekToProgress).not.toHaveBeenCalled()
     act(() => player().progressCb!(0.9, 180)) // 끄는 중 — 무시
     expect(seek.getAttribute('aria-valuenow')).toBe('25')
 
-    fireEvent.mouseMove(window, { clientX: 200 })
+    fireEvent.pointerMove(window, { clientX: 200 })
     expect(seek.getAttribute('aria-valuenow')).toBe('50')
     expect(seek.getAttribute('aria-valuetext')).toBe('1:40 / 3:20')
-    fireEvent.mouseUp(window, { clientX: 250 })
+    fireEvent.pointerUp(window, { clientX: 250 })
     expect(player().seekToProgress).toHaveBeenCalledTimes(1)
     expect(player().seekToProgress).toHaveBeenCalledWith(0.75)
 
     // 놓은 뒤에는 다시 플레이어의 진행을 따른다. 막대 밖으로 끌면 끝(1)에서 멈춘다
     act(() => player().progressCb!(0.8, 160))
     expect(seek.getAttribute('aria-valuenow')).toBe('80')
-    fireEvent.mouseDown(seek, { clientX: 150 })
-    fireEvent.mouseUp(window, { clientX: 999 })
+    fireEvent.pointerDown(seek, { clientX: 150 })
+    fireEvent.pointerUp(window, { clientX: 999 })
     expect(player().seekToProgress).toHaveBeenLastCalledWith(1)
+  })
+
+  it('재생 위치는 키보드로도 옮긴다(P2-41 ⑤) — 슬라이더로 Tab에 멈추고, ←→ 5초, PageUp/Down 10%, Home/End 처음·끝', async () => {
+    await separated()
+    const seek = screen.getByRole('slider', { name: '재생 위치' })
+    expect(seek.tabIndex).toBe(0)
+    act(() => player().progressCb!(0.25, 50))
+    fireEvent.keyDown(seek, { key: 'ArrowRight' })
+    expect(player().seekToProgress).toHaveBeenLastCalledWith(0.275) // 55초 / 200초
+    expect(seek.getAttribute('aria-valuetext')).toBe('0:55 / 3:20')
+    fireEvent.keyDown(seek, { key: 'ArrowLeft' })
+    expect(player().seekToProgress.mock.lastCall![0]).toBeCloseTo(0.25)
+    fireEvent.keyDown(seek, { key: 'PageUp' })
+    expect(player().seekToProgress.mock.lastCall![0]).toBeCloseTo(0.35)
+    fireEvent.keyDown(seek, { key: 'End' })
+    expect(player().seekToProgress).toHaveBeenLastCalledWith(1)
+    fireEvent.keyDown(seek, { key: 'ArrowRight' }) // 끝에서 더 가지 않는다
+    expect(player().seekToProgress).toHaveBeenLastCalledWith(1)
+    fireEvent.keyDown(seek, { key: 'Home' })
+    expect(player().seekToProgress).toHaveBeenLastCalledWith(0)
+    expect(seek.getAttribute('aria-valuenow')).toBe('0')
+    const calls = player().seekToProgress.mock.calls.length
+    fireEvent.keyDown(seek, { key: 'a' }) // 다른 키는 그대로
+    expect(player().seekToProgress).toHaveBeenCalledTimes(calls)
+  })
+
+  it('터치로 끌다 취소되면(스크롤로 넘어감) 옮기지 않고 누르기 전 자리로 돌아간다. 오른쪽 단추는 끌기가 아니다', async () => {
+    await separated()
+    const seek = screen.getByRole('slider', { name: '재생 위치' })
+    vi.spyOn(seek, 'getBoundingClientRect').mockReturnValue({ left: 100, width: 200 } as DOMRect)
+    act(() => player().progressCb!(0.1, 20))
+    fireEvent.pointerDown(seek, { clientX: 250, pointerType: 'touch' })
+    expect(seek.getAttribute('aria-valuenow')).toBe('75')
+    fireEvent.pointerCancel(window)
+    expect(seek.getAttribute('aria-valuenow')).toBe('10')
+    expect(player().seekToProgress).not.toHaveBeenCalled()
+    // 취소 뒤에는 다시 플레이어의 진행을 따른다
+    act(() => player().progressCb!(0.2, 40))
+    expect(seek.getAttribute('aria-valuenow')).toBe('20')
+
+    fireEvent.pointerDown(seek, { clientX: 250, button: 2 })
+    expect(seek.getAttribute('aria-valuenow')).toBe('20')
   })
 
   it('템포 → setTempo(배속), 음정 → setPitch(반음), 볼륨 → setMasterVolume(0~1). 값이 이름 옆에 보인다', async () => {

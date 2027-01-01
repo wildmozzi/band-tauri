@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
 
 /** 열린 모달 스택 — Esc·Tab은 맨 위 모달만 처리한다 (모달 위에 모달이 뜨는 경우) */
 const openStack: symbol[] = []
@@ -19,11 +19,13 @@ function focusablesIn(el: HTMLElement): HTMLElement[] {
  */
 export function useModalFocus(contentRef: RefObject<HTMLElement | null>, onClose: () => void): void {
   const onCloseRef = useRef(onClose)
-  useEffect(() => {
+  useLayoutEffect(() => {
     onCloseRef.current = onClose
   }, [onClose])
 
-  useEffect(() => {
+  // 그리는 것과 한 번에(useLayoutEffect) 포커스·키 듣기를 건다 — 대화상자가 이벤트 밖(약속·타이머 뒤의 갱신)에서 열리면 useEffect는
+  // 화면에 나온 뒤 따로 돈다. 그 사이에는 창이 보이는데 포커스는 연 자리에 남고 Esc·Tab이 먹지 않는다(P3-flake4 ①, notify 대신 확인 창 #371과 같다)
+  useLayoutEffect(() => {
     const me = Symbol('modal')
     openStack.push(me)
     const el = contentRef.current

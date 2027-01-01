@@ -1259,7 +1259,7 @@ test.describe('좁은 화면: 노래방 주요 조작을 진짜로 누른다 (UI
       await expect(pause, `${how}: 재생`).toBeEnabled()
       await tapOrPress(page, pause, touch)
       await expect(play, `${how}: 일시정지`).toBeEnabled()
-      const seek = player.getByRole('progressbar', { name: '재생 위치' })
+      const seek = player.getByRole('slider', { name: '재생 위치' })
       await tapOrPress(page, seek, touch, 0.75)
       await expect(seek, `${how}: 재생 위치`).toHaveAttribute('aria-valuenow', /^7[4-6]$/)
       await tapOrPress(page, stop, touch)

@@ -1,7 +1,7 @@
 import { useId, type CSSProperties } from 'react'
 import { Icon, Meter, Notice, Panel, UiButton, uiButtonClass, type IconName } from '../../../shared/ui/kit'
 import { cx } from '../../../shared/ui/cx'
-import { STATUS_COPY, type RecordingState } from '../recordingLogic'
+import { levelFill, levelText, STATUS_COPY, type RecordingState } from '../recordingLogic'
 import type { RecordingStudio } from '../useRecordingStudio'
 import styles from './RecorderPanel.module.css'
 
@@ -45,8 +45,9 @@ export function RecorderPanel({ studio, className }: { studio: RecordingStudio; 
         <span className={styles.levelLabel} aria-hidden="true">
           입력 레벨
         </span>
-        <Meter className={styles.meter} value={studio.inputLevel / 100} label="입력 레벨" />
-        <span className={styles.levelValue}>{studio.inputLevel} dBFS</span>
+        {/* 녹음 중에만 실제 마이크에서 잰다(Web Audio) — 그 밖에는 바닥과 줄표 */}
+        <Meter className={styles.meter} value={levelFill(studio.inputLevel)} label="입력 레벨" />
+        <span className={styles.levelValue}>{levelText(studio.inputLevel)}</span>
       </div>
 
       <div className={styles.waveform} data-part="waveform" aria-hidden="true">
