@@ -773,12 +773,10 @@ pub async fn engine_subscribe_mix<R: tauri::Runtime>(
     let m = state.0.clone();
     let on_levels: Option<Channel<MixLevels>> = on_levels.map(|id| id.channel_on(webview));
     blocking(move || {
-        // 앞의 구독을 먼저 끝내고, 그 탭 스레드가 끝나기는 엔진 락 **밖에서** 기다린다(보내기에 붙잡혀 있으면 250 ms — 그동안
-        // 다른 엔진 커맨드가 서지 않게). 그사이 다른 구독이 끼어들어도 아래 구독이 그것을 바꾼다.
-        if let Some(old) = m.with_engine(|e| Ok(e.end_mix()))? {
-            old.wait();
-        }
-        m.with_engine(|e| {
+        // 엔진 락 안에서는 구독을 **바꾸기만** 한다(`Engine::swap_mix_as`): 새 구독이 선 뒤에야 앞의 구독이 끝나므로, 새 구독이
+        // 실패하면(리샘플러 · 스레드 생성) 앞의 구독이 그대로 남는다. 앞의 탭 스레드가 끝나기는 락 **밖에서** 기다린다(보내기에
+        // 붙잡혀 있으면 250 ms — 그동안 다른 엔진 커맨드가 서지 않게).
+        let old = m.with_engine(|e| {
             let chunks: Box<dyn FnMut(Vec<u8>) + Send> = Box::new(move |bytes| {
                 if let Err(err) = on_chunk.send(InvokeResponseBody::Raw(bytes)) {
                     log::warn!("믹스 청크 전송 실패: {err}");
@@ -797,8 +795,12 @@ pub async fn engine_subscribe_mix<R: tauri::Runtime>(
                 Some(h) => (h.wrap_mix)(chunks, levels),
                 None => (chunks, levels),
             };
-            e.subscribe_mix_as(subscription_id.get(), chunks, levels)
-        })
+            e.swap_mix_as(subscription_id.get(), chunks, levels)
+        })?;
+        if let Some(old) = old {
+            old.wait();
+        }
+        Ok(())
     })
     .await
 }
@@ -1372,6 +1374,73 @@ mod tests {
         }
         call("engine_unsubscribe_mix", serde_json::json!({ "subscriptionId": 13 })).unwrap();
         assert_eq!(current(), Some(0));
+        manager.stop();
+    }
+
+    /// P3-22b ⑯(설계 4절 "믹스 구독 번호"): 커맨드는 새 구독이 **선 뒤에야** 앞의 구독을 끝낸다. 새 구독이 실패하면(여기서는 탭
+    /// 스레드 생성 실패) 앞의 구독이 그 번호 그대로 남아 계속 보낸다 — 전에는 커맨드가 앞의 구독을 먼저 끝내 구독이 없는 채로 남았다.
+    #[test]
+    fn failed_subscribe_mix_keeps_the_previous_subscription() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tauri::ipc::CallbackFn;
+        use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
+
+        let src: Arc<SourceFn> = Arc::new(|_: u64, _: usize, b: &mut [f32]| b.fill(0.1));
+        let manager = Arc::new(EngineManager::new(Arc::new(FakeBackend::new(48_000, src)), NetOptions::default()));
+        let app = mock_builder()
+            .manage(EngineState(manager.clone()))
+            .invoke_handler(tauri::generate_handler![engine_subscribe_mix])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let subscribe = |id: u64| -> Result<(), String> {
+            let request = tauri::webview::InvokeRequest {
+                cmd: "engine_subscribe_mix".into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }.parse().unwrap(),
+                body: InvokeBody::Json(serde_json::json!({ "subscriptionId": id, "onChunk": "__CHANNEL__:1" })),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.to_string(),
+            };
+            get_ipc_response(&window, request).map(|_| ()).map_err(|e| e.as_str().unwrap_or_default().to_string())
+        };
+        manager.start_monitor_only(EngineConfig { buffer_size: 128, ..Default::default() }).unwrap();
+        // 앞의 구독(21)은 엔진 API로 건다: 커맨드의 채널은 시험 웹뷰에서 세어 볼 수 없어 콜백으로 청크를 센다
+        let chunks = Arc::new(AtomicUsize::new(0));
+        let c = chunks.clone();
+        let count: Box<dyn FnMut(Vec<u8>) + Send> = Box::new(move |_| {
+            c.fetch_add(1, Ordering::Relaxed);
+        });
+        manager.with_engine(|e| e.subscribe_mix_as(21, count, None)).unwrap();
+        let tap = || manager.snapshot().and_then(|s| s.stats.mix_tap).unwrap();
+        let more_chunks = |n: usize| {
+            let (seen, t0) = (chunks.load(Ordering::Relaxed), std::time::Instant::now());
+            while chunks.load(Ordering::Relaxed) < seen + n && t0.elapsed() < std::time::Duration::from_secs(10) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            chunks.load(Ordering::Relaxed) >= seen + n
+        };
+        assert!(more_chunks(5), "21번 구독의 청크가 오지 않는다");
+
+        manager
+            .with_engine(|e| {
+                e.fail_next_mix_tap_spawn();
+                Ok(())
+            })
+            .unwrap();
+        let e = subscribe(22).unwrap_err();
+        assert!(e.starts_with("engine-thread-failed"), "{e}");
+        assert_eq!((tap().subscription_id, tap().subscribed), (21, true), "실패한 구독이 앞의 구독을 끝냈다");
+        assert!(more_chunks(25), "구독 실패 뒤 21번 구독의 청크가 끊겼다");
+
+        // 다음 구독은 평소처럼 바꾼다: 21번으로는 더 보내지 않는다
+        subscribe(23).unwrap();
+        assert_eq!(tap().subscription_id, 23);
+        let total = chunks.load(Ordering::Relaxed);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert_eq!(chunks.load(Ordering::Relaxed), total, "바뀐 구독(21)으로 더 보냈다");
+        assert_eq!(tap().detached, 0);
         manager.stop();
     }
 

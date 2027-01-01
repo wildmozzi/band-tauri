@@ -2590,6 +2590,62 @@ fn stale_mix_unsubscribe_does_not_end_a_newer_subscription() {
     assert_eq!(e.stats().mix_tap.map(|m| m.subscription_id).unwrap_or(0), 0, "정지 뒤에는 구독이 없다");
 }
 
+/// 실패한 구독은 앞의 구독을 건드리지 않는다(P3-22b ⑯, 설계 4절 "믹스 구독 번호"): 새 구독이 **선 뒤에야** 앞의 구독이 끝난다
+/// (`Engine::swap_mix_as`). 탭 스레드를 띄우지 못했거나 번호가 0이면 앞의 구독이 그 번호 그대로 청크 · 레벨 묶음을 이어 보내고,
+/// 실패한 쪽 콜백은 한 번도 불리지 않는다. 그 뒤의 성공한 구독은 평소처럼 바꾼다.
+#[test]
+fn failed_mix_subscribe_leaves_the_previous_subscription_delivering() {
+    let _g = RT_LOCK.lock();
+    let mut e = Engine::start(config(128, 5.0), Arc::new(sine_backend()), Arc::new(MixControls::default()), None).unwrap();
+    let counter = || {
+        let n = Arc::new(AtomicUsize::new(0));
+        let c = n.clone();
+        let cb: Box<dyn FnMut(Vec<u8>) + Send> = Box::new(move |_| {
+            c.fetch_add(1, Ordering::Relaxed);
+        });
+        (n, cb)
+    };
+    let (old, cb) = counter();
+    let bundles = Arc::new(AtomicUsize::new(0));
+    let b = bundles.clone();
+    e.subscribe_mix_as(7, cb, Some(Box::new(move |_| {
+        b.fetch_add(1, Ordering::Relaxed);
+    }))).unwrap();
+    assert!(wait_until(HANG, || old.load(Ordering::Relaxed) >= 5), "7번 구독의 청크가 오지 않는다");
+
+    // 탭 스레드 생성 실패 · 번호 0: 둘 다 오류이고 7번 구독은 그대로다
+    let mut failed = Vec::new();
+    for (id, fail_spawn, code) in [(8, true, Code::EngineThreadFailed), (0, false, Code::EngineMixUnavailable)] {
+        if fail_spawn {
+            e.fail_next_mix_tap_spawn();
+        }
+        let (n, cb) = counter();
+        let err = e.swap_mix_as(id, cb, None).map(|_| ()).expect_err("실패해야 하는 구독이 됐다");
+        assert_eq!(Code::of(&err), Some(code), "{err}");
+        failed.push(n);
+        let tap = mix_tap(&e);
+        assert_eq!((tap.subscription_id, tap.detached, tap.detached_now), (7, 0, 0), "{id}번 구독 실패 뒤");
+        let (seen, seen_bundles) = (old.load(Ordering::Relaxed), bundles.load(Ordering::Relaxed));
+        assert!(wait_until(HANG, || old.load(Ordering::Relaxed) >= seen + 25), "{id}번 구독 실패 뒤 7번 구독의 청크가 끊겼다");
+        assert!(wait_until(HANG, || bundles.load(Ordering::Relaxed) >= seen_bundles + 3), "{id}번 구독 실패 뒤 7번 구독의 레벨 묶음이 끊겼다");
+        assert!(mix_tap(&e).subscribed, "{id}번 구독 실패 뒤 넘침 세기가 꺼졌다");
+    }
+    assert!(failed.iter().all(|n| n.load(Ordering::Relaxed) == 0), "실패한 구독의 콜백이 불렸다");
+    assert_eq!(mix_tap(&e).dropped_frames, 0, "실패한 구독 때문에 7번 구독이 믹스를 잃었다");
+
+    // 실패는 한 번뿐이다: 다음 구독은 7을 바꾸고, 돌려받은 7번 탭 스레드는 제때 끝난다
+    let (new, cb) = counter();
+    let ended = e.swap_mix_as(9, cb, None).unwrap().expect("앞의 구독(7)의 탭 스레드를 돌려받아야 한다");
+    assert_eq!(mix_tap(&e).subscription_id, 9, "바꾼 순간부터 새 번호다(앞의 스레드를 기다리기 전)");
+    assert!(ended.wait(), "바뀐 구독(7)의 탭 스레드가 250 ms 안에 끝나지 않았다");
+    let old_total = old.load(Ordering::Relaxed);
+    assert!(wait_until(HANG, || new.load(Ordering::Relaxed) >= 25), "9번 구독의 청크가 오지 않는다");
+    assert_eq!(old.load(Ordering::Relaxed), old_total, "바뀐 구독(7)으로는 더 보내지 않는다");
+    let tap = mix_tap(&e);
+    assert!(tap.subscribed && tap.detached == 0, "{tap:?}");
+    e.stop();
+}
+
 /// 붙잡을 수 있는 믹스 보내기(시험용): `slow_then_hold`를 부르면 다음 보내기 하나가 `SLOW_MS` 동안 늦고(그동안 링에 소리가 쌓여
 /// 탭 스레드에 **밀린 청크**가 생긴다) 그다음 보내기가 `release`까지 돌아오지 않는다. `hold`는 바로 다음 보내기를 붙잡는다.
 struct Gate {

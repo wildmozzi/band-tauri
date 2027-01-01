@@ -327,8 +327,8 @@ engine/mod.rs	method	config
 engine/mod.rs	method	controls
 engine/mod.rs	method	descriptor
 engine/mod.rs	method	echo_job
-engine/mod.rs	method	end_mix
 engine/mod.rs	method	end_mix_if
+engine/mod.rs	method	fail_next_mix_tap_spawn
 engine/mod.rs	method	force_auto_opus
 engine/mod.rs	method	local_port
 engine/mod.rs	method	loopback_job
@@ -355,6 +355,7 @@ engine/mod.rs	method	stream_info
 engine/mod.rs	method	subscribe_mix
 engine/mod.rs	method	subscribe_mix_as
 engine/mod.rs	method	subscribe_mix_with_levels
+engine/mod.rs	method	swap_mix_as
 engine/mod.rs	method	unsubscribe_mix
 engine/mod.rs	method	unsubscribe_mix_if
 engine/mod.rs	method	wait
