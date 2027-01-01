@@ -157,6 +157,44 @@ test.describe('배치 (미리보기)', () => {
     }
   })
 
+  test('Mix Lab: 대체 글꼴이 넓든 좁든(OS마다 다름) 휴대폰에서 프리셋 카드 자리는 같다', async ({ page }) => {
+    // 위 시험은 이 기계의 대체 글꼴 하나만 본다 — Windows에서 통과하고 Linux CI(더 넓은 대체 글꼴)에서 부제가 두 줄이 돼 20px
+    // 어긋난 적이 있다. 그래서 글자 폭을 억지로 바꿔(글꼴 종류·자간) 카드 위의 어느 것도 줄 수가 바뀌지 않는지 본다.
+    // 360px 미만(웹 글꼴로도 설명이 두 줄)은 보지 않는다 — PresetPicker.module.css 주석
+    const FONTS: Record<string, string> = {
+      고정폭: '* { font-family: monospace !important }',
+      명조: '* { font-family: serif !important }',
+      넓은자간: '* { letter-spacing: 0.08em !important }',
+      좁은자간: '* { letter-spacing: -0.06em !important }',
+    }
+    const tops = () => page.getByRole('main').locator('button[aria-pressed]').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top + window.scrollY)))
+    // 카드 위 글자(머리글 전부 + 카드 이름·설명)의 폭 합 — 상자 폭은 말줄임이 있어도 같을 수 있으니 글자 범위를 잰다
+    const textWidth = () =>
+      page.getByRole('main').locator('header p, header h1, header strong, header span, button[aria-pressed] > span').evaluateAll((els) =>
+        els.reduce((sum, el) => {
+          const r = document.createRange()
+          r.selectNodeContents(el)
+          return sum + r.getBoundingClientRect().width
+        }, 0),
+      )
+    await page.goto('/mix')
+    await expect(preset(page, 'Dreamy FX')).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    for (const width of [360, 375, 383, 390, 430, 479]) {
+      await page.setViewportSize({ width, height: 780 })
+      const [want, text] = [await tops(), await textWidth()]
+      expect(want, `${width}px: 카드 셋`).toHaveLength(3)
+      for (const [name, css] of Object.entries(FONTS)) {
+        const style = await page.addStyleTag({ content: css })
+        await expect.poll(async () => Math.abs((await textWidth()) - text), `${width}px ${name}: 글자 폭이 정말 바뀜`).toBeGreaterThan(2)
+        expect(await tops(), `${width}px ${name}: 카드 자리 그대로`).toEqual(want)
+        expect(await overflowX(page), `${width}px ${name}: 가로 넘침`).toBeLessThanOrEqual(0)
+        await style.evaluate((el) => el.remove())
+      }
+      expect(await tops(), `${width}px: 되돌리면 그대로`).toEqual(want)
+    }
+  })
+
   test('PC: 녹음은 두 칸(녹음 | 보관함), Mix Lab 트랙은 한 줄에 넷', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await openRecording(page, '&rec=preview')
