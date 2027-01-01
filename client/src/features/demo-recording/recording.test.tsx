@@ -7,7 +7,12 @@ import { formatRelativeTime, levelDbfs, levelFill, levelText, MAX_TAKES } from '
 import { CLOUD_NOT_READY } from './useRecordingStudio'
 import { noticeMessages, resetNotices } from '../../shared/ui/notify/testing'
 
+/** 만든 녹음기 — 스스로 멈추는 경우를 흉내 낼 때 쓴다 */
+const recorders: FakeRecorder[] = []
 class FakeRecorder {
+  constructor() {
+    recorders.push(this)
+  }
   state: 'inactive' | 'recording' = 'inactive'
   ondataavailable: ((e: { data: Blob }) => void) | null = null
   onstop: (() => void) | null = null
@@ -26,10 +31,16 @@ const stopTrack = vi.fn()
 let urls = 0
 
 /** 가짜 Web Audio: 분석기가 돌려주는 표본은 level(진폭 0~1)의 사각파 */
-const audio = { level: 0.5, contexts: 0, closed: 0 }
+const audio = { level: 0.5, contexts: 0, closed: 0, resumed: 0, startState: 'running' as AudioContextState, sourceThrows: false }
 class FakeAudioContext {
+  state: AudioContextState
   constructor() {
     audio.contexts++
+    this.state = audio.startState
+  }
+  resume() {
+    audio.resumed++
+    return Promise.resolve()
   }
   createAnalyser() {
     return {
@@ -38,6 +49,7 @@ class FakeAudioContext {
     }
   }
   createMediaStreamSource() {
+    if (audio.sourceThrows) throw new Error('NotSupportedError')
     return { connect: () => {} }
   }
   close() {
@@ -49,7 +61,8 @@ class FakeAudioContext {
 beforeEach(() => {
   urls = 0
   resetNotices()
-  Object.assign(audio, { level: 0.5, contexts: 0, closed: 0 })
+  Object.assign(audio, { level: 0.5, contexts: 0, closed: 0, resumed: 0, startState: 'running', sourceThrows: false })
+  recorders.length = 0
   stopTrack.mockClear()
   vi.stubGlobal('MediaRecorder', FakeRecorder)
   Object.defineProperty(navigator, 'mediaDevices', {
@@ -173,6 +186,8 @@ describe('녹음 데모', () => {
       await act(async () => vi.advanceTimersByTime(150))
       expect(screen.getByText('-6 dBFS')).toBeTruthy() // 진폭 0.5 → 20·log10(0.5) ≈ -6
       expect(screen.getByRole('meter', { name: '입력 레벨' }).getAttribute('aria-valuenow')).toBe('90')
+      // 낭독기는 %가 아니라 화면과 같은 dBFS를 읽는다
+      expect(screen.getByRole('meter', { name: '입력 레벨' }).getAttribute('aria-valuetext')).toBe('-6 dBFS')
       audio.level = 0.1
       await act(async () => vi.advanceTimersByTime(100))
       expect(screen.getByText('-20 dBFS')).toBeTruthy()
@@ -206,6 +221,82 @@ describe('녹음 데모', () => {
     await act(async () => fireEvent.click(button('녹음 시작')))
     expect(screen.getByRole('alert').textContent).toBe('이 브라우저는 오디오 녹음을 지원하지 않습니다.')
   })
+})
+
+describe('녹음 데모 — 정리 (#397 리뷰 M3·L1·L2·L5)', () => {
+  const withMeter = async (run: () => Promise<void>) => {
+    vi.useFakeTimers()
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+    try {
+      await run()
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+
+  it('마이크 허용 창을 기다리는 동안 화면을 떠나면, 허용된 뒤 잡힌 마이크를 바로 놓고 녹음·레벨 재기를 시작하지 않는다', () =>
+    withMeter(async () => {
+      let allow!: () => void
+      const getUserMedia = vi.fn(() => new Promise((resolve) => (allow = () => resolve({ getTracks: () => [{ stop: stopTrack }] }))))
+      Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } })
+      const { unmount } = render(<Recording />)
+      await act(async () => fireEvent.click(button('녹음 시작')))
+      unmount()
+      await act(async () => allow())
+      expect(stopTrack).toHaveBeenCalled()
+      expect(recorders).toHaveLength(0)
+      expect(audio.contexts).toBe(0)
+    }))
+
+  it('녹음 중에 화면을 떠나면 레벨 재기를 닫고 마이크를 놓고, 떠난 뒤의 onstop으로 테이크를 만들지 않는다', () =>
+    withMeter(async () => {
+      const { unmount } = render(<Recording />)
+      await act(async () => fireEvent.click(button('녹음 시작')))
+      expect(audio.contexts).toBe(1)
+      const recorder = recorders.at(-1)!
+      unmount()
+      expect(audio.closed).toBe(1)
+      expect(stopTrack).toHaveBeenCalled()
+      expect(recorder.state).toBe('inactive')
+      expect(recorder.onstop).toBeNull()
+      expect(URL.createObjectURL).not.toHaveBeenCalled()
+    }))
+
+  it('녹음이 스스로 멈추면(마이크를 뽑음) 레벨 재기를 닫고 마이크를 놓는다 — 다음 녹음이 앞 컨텍스트를 남기지 않는다', () =>
+    withMeter(async () => {
+      render(<Recording />)
+      await act(async () => fireEvent.click(button('녹음 시작')))
+      await act(async () => vi.advanceTimersByTime(150))
+      expect(screen.getByText('-6 dBFS')).toBeTruthy()
+      await act(async () => recorders.at(-1)!.stop())
+      expect(audio.closed).toBe(1)
+      expect(stopTrack).toHaveBeenCalled()
+      expect(screen.getByText('— dBFS')).toBeTruthy()
+      await act(async () => fireEvent.click(button('녹음 시작')))
+      await act(async () => fireEvent.click(button('정지')))
+      expect([audio.contexts, audio.closed]).toEqual([2, 2])
+    }))
+
+  it('멈춰 둔(suspended) 컨텍스트는 깨우고, 돌기 전에는 -60이 아니라 줄표다', () =>
+    withMeter(async () => {
+      audio.startState = 'suspended'
+      render(<Recording />)
+      await act(async () => fireEvent.click(button('녹음 시작')))
+      expect(audio.resumed).toBe(1)
+      await act(async () => vi.advanceTimersByTime(300))
+      expect(screen.getByText('— dBFS')).toBeTruthy()
+    }))
+
+  it('마이크 소스를 만들지 못하면 만든 컨텍스트를 닫고 레벨 없이 녹음한다', () =>
+    withMeter(async () => {
+      audio.sourceThrows = true
+      render(<Recording />)
+      await act(async () => fireEvent.click(button('녹음 시작')))
+      expect(audio.closed).toBe(1)
+      expect(screen.getByRole('heading', { name: 'REC 진행 중' })).toBeTruthy()
+      await act(async () => vi.advanceTimersByTime(300))
+      expect(screen.getByText('— dBFS')).toBeTruthy()
+    }))
 })
 
 describe('레벨 계산', () => {

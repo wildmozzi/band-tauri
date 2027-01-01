@@ -46,7 +46,7 @@ export function RecorderPanel({ studio, className }: { studio: RecordingStudio; 
           입력 레벨
         </span>
         {/* 녹음 중에만 실제 마이크에서 잰다(Web Audio) — 그 밖에는 바닥과 줄표 */}
-        <Meter className={styles.meter} value={levelFill(studio.inputLevel)} label="입력 레벨" />
+        <Meter className={styles.meter} value={levelFill(studio.inputLevel)} label="입력 레벨" valueText={levelText(studio.inputLevel)} />
         <span className={styles.levelValue}>{levelText(studio.inputLevel)}</span>
       </div>
 

@@ -156,6 +156,7 @@ function MusicRoomPreview({ stems, signedIn, historyOpen, longHistory, list }: M
         if (progressBarRef.current) setProgress(progressAt(e.clientX, progressBarRef.current.getBoundingClientRect()))
       },
       onSeekKey: () => {},
+      onSeekKeyEnd: () => {},
       onTempoChange: setTempo,
       onPitchChange: setPitch,
       onMasterVolumeChange: setMasterVolume,

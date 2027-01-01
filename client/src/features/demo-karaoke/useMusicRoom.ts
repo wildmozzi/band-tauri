@@ -329,6 +329,7 @@ export function useMusicRoom() {
       onStop: player.handleStop,
       onSeekStart: player.handleProgressBarPointerDown,
       onSeekKey: player.handleProgressBarKeyDown,
+      onSeekKeyEnd: player.handleProgressBarKeyUp,
       onTempoChange: (value: number) => player.handleTempoChange(rangeEvent(value)),
       onPitchChange: (value: number) => player.handlePitchChange(rangeEvent(value)),
       onMasterVolumeChange: (value: number) => player.handleMasterVolumeChange(rangeEvent(value)),

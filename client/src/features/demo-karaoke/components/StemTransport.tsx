@@ -10,7 +10,7 @@ import styles from './StemTransport.module.css'
 /** 플레이어: 재생·일시정지·정지, 재생 위치 막대(누르거나 끌어 옮긴다), 템포·음정·볼륨 */
 export function StemTransport({ transport }: { transport: MusicRoomState['transport'] }) {
   const { progressBarRef, isPlaying, isPaused, isDragging, progress, currentTime, duration, tempo, pitch, masterVolume } = transport
-  const { onPlay, onPause, onStop, onSeekStart, onSeekKey, onTempoChange, onPitchChange, onMasterVolumeChange } = transport
+  const { onPlay, onPause, onStop, onSeekStart, onSeekKey, onSeekKeyEnd, onTempoChange, onPitchChange, onMasterVolumeChange } = transport
   const elapsed = formatPlaybackTime(currentTime)
   const total = formatPlaybackTime(duration)
   return (
@@ -38,6 +38,8 @@ export function StemTransport({ transport }: { transport: MusicRoomState['transp
           title="누르거나 끌어 재생 위치 이동"
           onPointerDown={onSeekStart}
           onKeyDown={onSeekKey}
+          onKeyUp={onSeekKeyEnd}
+          onBlur={onSeekKeyEnd}
         >
           <span className={styles.track} data-part="track">
             <span className={styles.fill} data-part="fill" />

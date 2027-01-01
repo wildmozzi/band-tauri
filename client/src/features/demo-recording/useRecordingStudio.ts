@@ -42,11 +42,13 @@ export function useRecordingStudio(): RecordingStudio {
   const takeCountRef = useRef(0)
   /** 녹음을 시작한 때(performance.now) — 테이크 길이는 실제로 녹음한 시간이다 */
   const startedAtRef = useRef(0)
-  /** 살아 있는 blob 주소 — 빠지거나 화면을 떠나면 놓아 준다 */
+  /** 살아 있는 blob 주소 — 빠지거나 화면을 떠나면 놓아 준다(보관함은 takes와 같은 값을 ref로도 둔다: 갱신 함수 밖에서 놓으려고) */
   const previewUrlRef = useRef<string | null>(null)
-  const takeUrlsRef = useRef(new Set<string>())
+  const takesRef = useRef<RecordingTake[]>([])
   /** 레벨 재기(Web Audio) 정리 */
   const stopMeterRef = useRef<(() => void) | null>(null)
+  /** 화면이 아직 있는가 — 마이크 허용 창을 기다리는 동안 떠나면 그 뒤에 잡은 스트림을 바로 놓는다(#397 리뷰 M3) */
+  const mountedRef = useRef(false)
 
   const stopMeter = () => {
     stopMeterRef.current?.()
@@ -58,39 +60,52 @@ export function useRecordingStudio(): RecordingStudio {
   const startMeter = (stream: MediaStream) => {
     const Ctx = typeof window !== 'undefined' ? (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext) : undefined
     if (!Ctx) return
+    stopMeterRef.current?.() // 앞의 재기가 남아 있으면 먼저 닫는다
+    stopMeterRef.current = null
+    let context: AudioContext | null = null
     try {
-      const context = new Ctx()
-      const analyser = context.createAnalyser()
+      context = new Ctx()
+      const ctx = context
+      const analyser = ctx.createAnalyser()
       analyser.fftSize = 1024
-      context.createMediaStreamSource(stream).connect(analyser)
+      ctx.createMediaStreamSource(stream).connect(analyser)
+      // 제스처 밖에서 만들어졌거나(Safari) 브라우저가 멈춰 둔 컨텍스트는 표본이 0이다 — 깨우고, 돌고 있을 때만 레벨을 보인다(그 밖에는 줄표)
+      if (ctx.state === 'suspended') void ctx.resume?.().catch(() => {})
       const samples = new Float32Array(analyser.fftSize)
       const timer = window.setInterval(() => {
+        if (ctx.state !== 'running') return
         analyser.getFloatTimeDomainData(samples)
         setInputLevel(levelDbfs(samples))
       }, LEVEL_INTERVAL_MS)
       stopMeterRef.current = () => {
         window.clearInterval(timer)
-        void context.close().catch(() => {})
+        void ctx.close().catch(() => {})
       }
     } catch {
-      // 잴 수 없으면 레벨 없이 녹음만 한다
+      // 잴 수 없으면 레벨 없이 녹음만 한다 — 만들다 만 컨텍스트는 닫는다
+      if (context) void context.close().catch(() => {})
     }
   }
 
   // 화면을 떠나면 녹음·마이크·레벨 재기를 멈추고 blob 주소를 모두 놓는다
   useEffect(() => {
-    const takeUrls = takeUrlsRef.current
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
       const recorder = recorderRef.current
       if (recorder) {
         recorder.onstop = null
         if (recorder.state === 'recording') recorder.stop()
       }
+      recorderRef.current = null
       streamRef.current?.getTracks().forEach((track) => track.stop())
+      streamRef.current = null
       stopMeterRef.current?.()
+      stopMeterRef.current = null
       if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
-      takeUrls.forEach((url) => URL.revokeObjectURL(url))
-      takeUrls.clear()
+      previewUrlRef.current = null
+      takesRef.current.forEach((take) => URL.revokeObjectURL(take.url))
+      takesRef.current = []
     }
   }, [])
 
@@ -112,6 +127,11 @@ export function useRecordingStudio(): RecordingStudio {
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      // 허용 창을 기다리는 동안 화면을 떠났으면 잡은 마이크를 바로 놓고 아무것도 시작하지 않는다
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
       streamRef.current = stream
       const recorder = new MediaRecorder(stream)
       recorderRef.current = recorder
@@ -122,10 +142,13 @@ export function useRecordingStudio(): RecordingStudio {
         }
       }
       recorder.onstop = () => {
+        // 정지 단추가 아니라 스스로 멈춰도(마이크를 뽑음·권한 회수로 트랙이 끝남) 레벨 재기를 닫고 마이크를 놓는다
+        stopMeter()
+        streamRef.current?.getTracks().forEach((track) => track.stop())
+        streamRef.current = null
         const blob = new Blob(chunksRef.current, { type: 'audio/webm' })
         setPreviewUrl(URL.createObjectURL(blob))
         const takeUrl = URL.createObjectURL(blob)
-        takeUrlsRef.current.add(takeUrl)
         const duration = Math.max(0, Math.round((performance.now() - startedAtRef.current) / 1000))
         takeCountRef.current += 1
         const newTake: RecordingTake = {
@@ -135,15 +158,11 @@ export function useRecordingStudio(): RecordingStudio {
           createdAt: new Date().toISOString(),
           duration,
         }
-        setTakes((prev) => {
-          const next = [newTake, ...prev]
-          // 보관함에서 빠진 테이크의 주소는 놓는다
-          for (const dropped of next.slice(MAX_TAKES)) {
-            URL.revokeObjectURL(dropped.url)
-            takeUrlsRef.current.delete(dropped.url)
-          }
-          return next.slice(0, MAX_TAKES)
-        })
+        const next = [newTake, ...takesRef.current]
+        // 보관함에서 빠진 테이크의 주소는 놓는다(갱신 함수 밖에서 한 번)
+        for (const dropped of next.slice(MAX_TAKES)) URL.revokeObjectURL(dropped.url)
+        takesRef.current = next.slice(0, MAX_TAKES)
+        setTakes(takesRef.current)
         setRecordingState('preview')
       }
       recorder.start()
