@@ -2,16 +2,18 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ENGINE_CONFIG, FIRST_SEQ, analyze, conditionSpec, flatten, freezeSpec, gapStats, parseArgs, quantile, renderMarkdown, tauriConfig, toCsv } from './app-level-gap.mjs'
+import { ENGINE_CONFIG, FIRST_SEQ, POKES, analyze, conditionSpec, flatten, freezeSpec, gapStats, matchDisplay, parseArgs, quantile, renderMarkdown, tauriConfig, toCsv } from './app-level-gap.mjs'
 
 test('조건 이름: 엔진 수 · 창 상태 · 부하 · 팔(원격 디버깅 · 다시 그리기 · 구독)', () => {
-  const base = { cdp: true, repaint: true, subscribe: true }
+  const base = { half: false, cdp: true, repaint: true, subscribe: true }
   assert.deepEqual(conditionSpec('e2-vis'), { name: 'e2-vis', engines: 2, window: 'vis', load: false, ...base })
   assert.deepEqual(conditionSpec('e6-min+load'), { name: 'e6-min+load', engines: 6, window: 'min', load: true, ...base })
+  // +half: 논리 프로세서 절반에만 부하
+  assert.deepEqual(conditionSpec('e6-vis+half~nocdp'), { name: 'e6-vis+half~nocdp', engines: 6, window: 'vis', load: false, ...base, half: true, cdp: false })
   assert.equal(conditionSpec('e3-occ').window, 'occ')
-  assert.deepEqual(conditionSpec('e6-vis~nocdp~norepaint'), { name: 'e6-vis~nocdp~norepaint', engines: 6, window: 'vis', load: false, cdp: false, repaint: false, subscribe: true })
-  assert.deepEqual(conditionSpec('e6-vis+load~nosub'), { name: 'e6-vis+load~nosub', engines: 6, window: 'vis', load: true, cdp: true, repaint: true, subscribe: false })
-  for (const bad of ['e1-vis', 'e7-vis', 'e2', 'e2-hidden', 'e2-vis+awake', 'room', 'e2-vis~cdp', 'e2-vis~nocdp~nocdp', 'e2-vis~']) assert.throws(() => conditionSpec(bad), /모르는 조건/)
+  assert.deepEqual(conditionSpec('e6-vis~nocdp~norepaint'), { name: 'e6-vis~nocdp~norepaint', engines: 6, window: 'vis', load: false, half: false, cdp: false, repaint: false, subscribe: true })
+  assert.deepEqual(conditionSpec('e6-vis+load~nosub'), { name: 'e6-vis+load~nosub', engines: 6, window: 'vis', load: true, half: false, cdp: true, repaint: true, subscribe: false })
+  for (const bad of ['e1-vis', 'e7-vis', 'e2', 'e2-hidden', 'e2-vis+awake', 'e2-vis+load+half', 'room', 'e2-vis~cdp', 'e2-vis~nocdp~nocdp', 'e2-vis~']) assert.throws(() => conditionSpec(bad), /모르는 조건/)
 })
 
 test('인자', () => {
@@ -139,8 +141,50 @@ test('측정용 앱의 TAURI_CONFIG: 미리보기 화면 + connect-src에 127.0.
   assert.deepEqual(Object.keys(c.app.security.csp), ['connect-src'])
 })
 
-test('멈춤 실험 인자', () => {
-  assert.deepEqual(freezeSpec('browser:1000'), { target: 'browser', ms: 1000 })
-  assert.deepEqual(parseArgs(['--freeze', 'gpu:300']).freeze, { target: 'gpu', ms: 300 })
-  for (const bad of ['tap:1000', 'browser', 'browser:10', 'renderer:99999']) assert.throws(() => freezeSpec(bad), /--freeze/)
+test('실험 인자(--poke, 옛 이름 --freeze)', () => {
+  assert.deepEqual(freezeSpec('browser:1000'), { target: 'browser', ms: 1000, how: 'suspend' })
+  assert.deepEqual(parseArgs(['--freeze', 'gpu:300']).freeze, { target: 'gpu', ms: 300, how: 'suspend' })
+  assert.deepEqual(parseArgs(['--poke', 'list-main:1000']).freeze, { target: 'list-main', ms: 1000, how: 'hold' })
+  assert.deepEqual(parseArgs(['--poke', 'emit-main+browser:1000']).freeze.how, 'suspend')
+  assert.deepEqual(parseArgs(['--poke', 'display-on:15000']).freeze, { target: 'display-on', ms: 15000, how: 'display' })
+  // 화면을 끄는 실험은 없다(SC_MONITORPOWER로 끄면 최신 대기 PC가 깊은 대기로 들어간다)
+  assert.throws(() => freezeSpec('display-off:1000'), /--poke/)
+  for (const k of Object.keys(POKES)) assert.equal(freezeSpec(`${k}:500`).target, k)
+  for (const bad of ['tap:1000', 'browser', 'browser:10', 'renderer:99999', 'toString:500']) assert.throws(() => freezeSpec(bad), /--poke/)
+  // 원격 디버깅 실험은 원격 디버깅을 붙이는 조건에서만
+  assert.throws(() => parseArgs(['--poke', 'cdp:1000', '--conditions', 'e6-vis~nocdp']), /원격 디버깅/)
+  assert.equal(parseArgs(['--poke', 'cdp:1000', '--conditions', 'e6-vis']).freeze.how, 'cdp')
+  assert.equal(parseArgs(['--power-request', 'system', '--bg', 'echo 1']).powerRequest, 'system')
+  assert.throws(() => parseArgs(['--power-request', 'cpu']))
+})
+
+test('긴 것의 때를 벽시계로 옮기고 화면 전원 이벤트와 맞춘다', () => {
+  // 앱 시계 0 = 벽시계 1,000,000 ms. seq 60의 레벨 보내기가 400 ms 걸렸고, 그 묶음은 JS에 450 ms 늦게 닿았다
+  const run = fakeRun(130, { 60: 450 })
+  run.appLevels.rows[60][2] = 400_000
+  run.appChunks.rows[300][2] = 950_000
+  // 프레임이 seq 60 무렵 0.9초 멎었다
+  run.page.raf = run.page.raf.filter((t) => t < 6000 || t > 6900)
+  const appMain = { epochUnixUs: 1_000_000_000, posted: 1, ran: 1, slow: [], watchLate: [], listLock: { probes: 9, maxUs: 300, slow: [] }, postMsg: { probes: 9, maxUs: 990_000, slow: [[1, 990_000]] }, heap: { probes: 9, maxUs: 40, slow: [] }, stuck: [], holds: [{ kind: 'list', ms: 1000, ok: true }], foreground: [[1, 2, 'c', 'e.exe']] }
+  const a = analyze({ ...run, appMain })
+  assert.deepEqual(a.appMain.postMsg, { probes: 9, maxMs: 990, slow: 1 })
+  assert.deepEqual([a.appMain.heap.maxMs, a.appMain.holds.length, a.appMain.foregroundChanges], [0.04, 1, 1])
+  // 보내기: 청크 300번(앱 시각 13.0초)과 레벨 seq 60(앱 시각 13.0초) — 벽시계 = 원점 + 앱 시각
+  assert.deepEqual(a.timeline.slowSends.map((x) => [x.send, x.atUnixMs, x.ms]), [['chunk', 1_013_000, 950], ['level', 1_013_000, 400]])
+  // 프레임 멈춤: 페이지 시각 5995 ms 무렵부터 — 페이지 시계는 앱 시계보다 7000 ms 뒤(가장 빠른 묶음 2 ms 포함)
+  assert.equal(a.timeline.frameStalls.length, 1)
+  assert.ok(Math.abs(a.timeline.frameStalls[0].atUnixMs - 1_012_990) < 20, String(a.timeline.frameStalls[0].atUnixMs))
+  assert.ok(a.timeline.frameStalls[0].ms > 900)
+  assert.equal(a.timeline.levelGaps.length, 1)
+  // 앱 감시 기록이 없으면 벽시계는 모른다
+  assert.equal(analyze(run).timeline.frameStalls[0].atUnixMs, null)
+  const events = [{ atUnixMs: 1_000_000, what: 'monitor-on' }, { atUnixMs: 1_012_800, what: 'monitor-off' }, { atUnixMs: 1_012_815, what: 'standby-enter' }]
+  const m = matchDisplay(a.timeline.slowSends, events)
+  // 가장 가까운 것을 붙인다(끄기 −200 ms보다 최신 대기 진입 −185 ms가 가깝다)
+  assert.deepEqual(m[0].display, { what: 'standby-enter', deltaMs: -185 })
+  assert.deepEqual(matchDisplay(a.timeline.slowSends, events.slice(0, 2))[0].display, { what: 'monitor-off', deltaMs: -200 })
+  assert.equal(matchDisplay(a.timeline.slowSends, [events[0]])[0].display, null)
+  assert.equal(matchDisplay([{ atUnixMs: null, ms: 5 }], events)[0].display, null)
+  const f = flatten({ round: 0, condition: 'e6-vis', displayEvents: events, freeze: { target: 'display-on', ms: 15000 }, result: a })
+  assert.deepEqual([f.poke, f.displayEvents, f.slowSends, f.slowSendsNearDisplay, f.frameStalls, f.frameStallsNearDisplay, f.postMsgMaxMs], ['display-on:15000', 3, 2, 2, 1, 1, 990])
 })

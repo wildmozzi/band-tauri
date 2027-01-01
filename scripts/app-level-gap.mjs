@@ -14,7 +14,7 @@
 //      보내기가 300 ms 넘게 돌아오지 않으면 그 순간의 미니덤프(`<실행>-stuck-N.dmp`)를 쓴다.
 //   측정 구간 = 레벨 묶음 seq 30(구독 뒤 약 3초)부터 구독 해제까지.
 //
-// 조건 이름: `e<엔진 수>-<창>[+load][~nocdp][~norepaint][~nosub]`
+// 조건 이름: `e<엔진 수>-<창>[+load|+half][~nocdp][~norepaint][~nosub]`
 //   엔진 수 2(나 + 상대 1명)~6, 창 `vis`(맨 위에 보임) · `min`(최소화) · `occ`(다른 창이 다 덮음),
 //   `+load` = 모든 논리 프로세서에 보통 우선순위로 헛도는 프로세스 하나씩(10절의 `+load`와 같은 부하 — 다만 앱을 코어에 묶지 않는다).
 //   기본은 원격 디버깅(CDP)을 붙여 두고(재는 동안 아무것도 보내지 않는다) 기록기가 프레임마다 2픽셀 점을 다시 그린다.
@@ -26,6 +26,8 @@
 //   TAURI_CONFIG="$(node ../../scripts/app-level-gap.mjs --tauri-config)" cargo build --release -p band --features level-probe --example level_probe_app
 //   node scripts/app-level-gap.mjs --rounds 5 --seconds 120 --conditions e2-vis,e2-vis+load,e2-min,e2-min+load,e6-vis,e6-vis+load
 //   옵션: --app-exe <level_probe_app.exe> --peers-exe <app_mesh_peers.exe>(기본: cargo target의 release) --out <폴더> --cooldown-s 5 --dry-run
+//         --poke <종류>:<ms>(재는 구간 한가운데의 실험 — 락 쥐기 · 세우기 · emit · 창 조작 · 화면 깨우기, `POKES`) --stuck-ms <ms>
+//         --power-request <system|display> --bg "<셸 명령>"(배경 작업을 되풀이)
 //
 // 결과: <out>/runs.jsonl(실행마다 한 줄 요약) · <out>/raw/<실행>.json(묶음마다의 시각) · results.md. CSV는 `--csv <파일> <결과 폴더…>`.
 // 한계는 MEASURE.md 11절: 관람자 쪽(데이터 채널 → 관람자 화면)은 재지 않는다. 가짜 장치다.
@@ -49,26 +51,44 @@ const PAGE_QUERY = 'view=performer&theme=dark&levels=live'
 /** 구독 뒤 재기 시작까지(레벨 묶음 `FIRST_SEQ`개 = 3초) */
 const WARMUP_MS = (FIRST_SEQ / 10) * 1000
 const FLAGS = ['nocdp', 'norepaint', 'nosub']
+/** 이보다 오래 걸린 보내기는 때를 따로 적는다 */
+const SLOW_SEND_US = 100_000
 
 // ── 순수 함수(시험: app-level-gap.test.mjs) ──────────────────────────────────────────────────────────────
 
 /** `e2-vis+load~nocdp` → { name, engines, window, load, cdp, repaint, subscribe } */
 export function conditionSpec(name) {
-  const m = /^e([2-6])-(vis|min|occ)(\+load)?((?:~[a-z]+)*)$/.exec(name)
+  const m = /^e([2-6])-(vis|min|occ)(\+load|\+half)?((?:~[a-z]+)*)$/.exec(name)
   const flags = m ? m[4].split('~').filter(Boolean) : []
-  if (!m || flags.some((f) => !FLAGS.includes(f)) || new Set(flags).size !== flags.length) throw new Error(`모르는 조건: ${name} (꼴: e<2~6>-<vis|min|occ>[+load][~nocdp][~norepaint][~nosub] — 예: e2-vis, e6-min+load, e6-vis~nocdp)`)
-  return { name, engines: Number(m[1]), window: m[2], load: Boolean(m[3]), cdp: !flags.includes('nocdp'), repaint: !flags.includes('norepaint'), subscribe: !flags.includes('nosub') }
+  if (!m || flags.some((f) => !FLAGS.includes(f)) || new Set(flags).size !== flags.length) throw new Error(`모르는 조건: ${name} (꼴: e<2~6>-<vis|min|occ>[+load|+half][~nocdp][~norepaint][~nosub] — 예: e2-vis, e6-min+load, e6-vis~nocdp)`)
+  return { name, engines: Number(m[1]), window: m[2], load: m[3] === '+load', half: m[3] === '+half', cdp: !flags.includes('nocdp'), repaint: !flags.includes('norepaint'), subscribe: !flags.includes('nosub') }
 }
 
-/** `browser:1000` → { target, ms } — 재는 구간 한가운데에서 앱의 WebView2 프로세스 하나를 그만큼 세운다(멈춤 실험) */
+/** 재는 구간 한가운데에서 하는 실험의 종류(`--poke <종류>:<ms>`, 옛 이름 `--freeze`) — 뜻은 MEASURE.md 11절 */
+export const POKES = {
+  // 세우기(락 없이): WebView2 프로세스 하나를 NtSuspendProcess로, 앱 메인 스레드는 재워서
+  browser: 'suspend', gpu: 'suspend', renderer: 'suspend', main: 'hold',
+  // 락을 쥔 채 세우기: 웹뷰 목록 락(다른 스레드 · 메인 스레드), 프로세스 힙의 락
+  list: 'hold', 'list-main': 'hold', heap: 'hold',
+  // 이벤트 emit(페이지의 리스너가 ms 동안 헛돈다): 다른 스레드 · 메인 스레드 · 브라우저 프로세스를 세운 동안 메인 스레드에서
+  emit: 'hold', 'emit-main': 'hold', 'emit-main+browser': 'suspend',
+  // 화면(모니터) 전원: 꺼져 있는 화면을 깨운다(1픽셀 마우스 움직임). 끄는 것은 Windows의 유휴 시한에 맡긴다(잠긴 세션은 약 40초 뒤) —
+  // **스크립트는 화면을 끄지 않는다**: SC_MONITORPOWER로 끄면 이 PC(최신 대기)는 깊은 대기로 들어가 모든 프로세스가 멎었다(12-31 20:29, 13시간).
+  // ms는 쓰지 않는다(깨운 뒤 얼마나 지켜볼지는 실행 길이로 정한다)
+  'display-on': 'display',
+  // 창 조작(옮기기 · 크기 · 최소화/복원)을 ms 동안, 원격 디버깅 호출(스크린샷 · 창 크기 · 평가)을 ms 동안
+  winops: 'winops', cdp: 'cdp',
+}
+
+/** `browser:1000` → { target, ms, how } */
 export function freezeSpec(text) {
-  const m = /^(main|browser|gpu|renderer):(\d+)$/.exec(text)
-  if (!m || Number(m[2]) < 50 || Number(m[2]) > 10_000) throw new Error(`--freeze: <main|browser|gpu|renderer>:<50~10000 ms> (받은 값: ${text})`)
-  return { target: m[1], ms: Number(m[2]) }
+  const m = /^([a-z+-]+):(\d+)$/.exec(text)
+  if (!m || !Object.hasOwn(POKES, m[1]) || Number(m[2]) < 50 || Number(m[2]) > 60_000) throw new Error(`--poke: <${Object.keys(POKES).join('|')}>:<50~60000 ms> (받은 값: ${text})`)
+  return { target: m[1], ms: Number(m[2]), how: POKES[m[1]] }
 }
 
 export function parseArgs(argv) {
-  const o = { rounds: 5, seconds: 120, conditions: ['e2-vis', 'e2-vis+load', 'e2-min', 'e2-min+load'], appExe: null, peersExe: null, out: null, cooldownS: 5, dryRun: false, csv: null, csvDirs: [], tauriConfig: false, stuckMs: null, freeze: null }
+  const o = { rounds: 5, seconds: 120, conditions: ['e2-vis', 'e2-vis+load', 'e2-min', 'e2-min+load'], appExe: null, peersExe: null, out: null, cooldownS: 5, dryRun: false, csv: null, csvDirs: [], tauriConfig: false, stuckMs: null, freeze: null, powerRequest: null, bg: null }
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]
     const val = () => {
@@ -90,12 +110,17 @@ export function parseArgs(argv) {
     else if (k === '--dry-run') o.dryRun = true
     else if (k === '--tauri-config') o.tauriConfig = true
     else if (k === '--stuck-ms') o.stuckMs = num(0)
-    else if (k === '--freeze') o.freeze = freezeSpec(val())
+    else if (k === '--freeze' || k === '--poke') o.freeze = freezeSpec(val())
+    else if (k === '--power-request') {
+      o.powerRequest = val()
+      if (!['system', 'display'].includes(o.powerRequest)) throw new Error('--power-request: system | display')
+    } else if (k === '--bg') o.bg = val()
     else if (k === '--csv') o.csv = resolve(val())
     else if (o.csv && !k.startsWith('--')) o.csvDirs.push(resolve(k))
     else throw new Error(`모르는 인자: ${k}`)
   }
-  o.conditions.forEach(conditionSpec)
+  const specs = o.conditions.map(conditionSpec)
+  if (o.freeze?.target === 'cdp' && specs.some((s) => !s.cdp)) throw new Error('--poke cdp: 원격 디버깅을 붙이는 조건이어야 한다(~nocdp 없이)')
   if (o.csv && !o.csvDirs.length) throw new Error('--csv <파일> 뒤에 결과 폴더를 하나 이상 준다')
   return o
 }
@@ -169,6 +194,15 @@ export function analyze({ page, appLevels, appChunks, appMain = null, peers, fra
   const chunkSent = chunkRows.map(([, at]) => at / 1000)
 
   const raf = page.raf.filter(within)
+  // 벽시계(유닉스 ms)로 옮기기: 앱 기록의 원점이 벽시계로 언제인지 앱이 적는다(`epochUnixUs`). 페이지 시각은 위의 `base`만큼 옮기면 앱 시각이다
+  const epochMs = appMain?.epochUnixUs ? appMain.epochUnixUs / 1000 : null
+  const wallOfApp = (us) => (epochMs === null ? null : Math.round(epochMs + us / 1000))
+  const wallOfPage = (ms) => (epochMs === null || !raw.length ? null : Math.round(epochMs + ms - base))
+  const longGaps = (times, over) => times.flatMap((t, i) => (i && t - times[i - 1] > over ? [{ atUnixMs: wallOfPage(times[i - 1]), atS: round((times[i - 1] - t0) / 1000, 1), ms: round(t - times[i - 1], 0) }] : []))
+  const slowSends = [...chunkRows.map((r) => ['chunk', r]), ...sent.map((r) => ['level', r])]
+    .filter(([, [, , us]]) => us > SLOW_SEND_US)
+    .map(([send, [, at, us]]) => ({ send, atUnixMs: wallOfApp(at), atS: s0 === null ? null : round((at - s0) / 1e6, 1), ms: round(us / 1000, 0) }))
+    .sort((a, b) => a.atS - b.atS)
   const stats = page.stats.filter(([at]) => within(at))
   const first = stats[0]?.[1] ?? null
   const last = stats.at(-1)?.[1] ?? null
@@ -198,10 +232,14 @@ export function analyze({ page, appLevels, appChunks, appMain = null, peers, fra
           slow: appMain.slow.length,
           slowMaxMs: round(Math.max(0, ...appMain.slow.map(([, us]) => us / 1000)), 1),
           watchLate: appMain.watchLate?.length ?? null,
-          listLock: appMain.listLock ? { probes: appMain.listLock.probes, maxMs: round(appMain.listLock.maxUs / 1000, 2), slow: appMain.listLock.slow.length } : null,
+          ...Object.fromEntries(['listLock', 'postMsg', 'heap'].map((k) => [k, appMain[k] ? { probes: appMain[k].probes, maxMs: round(appMain[k].maxUs / 1000, 2), slow: appMain[k].slow.length } : null])),
           stuck: appMain.stuck ?? null,
+          holds: appMain.holds ?? null,
+          foregroundChanges: appMain.foreground?.length ?? null,
         }
       : null,
+    // 긴 것들의 때(벽시계 — 시스템 이벤트 로그와 맞춰 본다): 100 ms 넘게 걸린 보내기, 200 ms 넘는 프레임 간격 · JS 레벨 간격
+    timeline: { slowSends, frameStalls: longGaps(raf, 200), levelGaps: longGaps(js.map(([, at]) => at), 200) },
     unsubscribe: page.unsubscribeMs === undefined && !page.unsubscribeTimedOut ? null : { ms: round(page.unsubscribeMs ?? null, 1), timedOut: Boolean(page.unsubscribeTimedOut), statsAfterMs: round(page.statsAfterUnsubscribeMs ?? null, 1) },
     statsRttMs: valueStats(page.rtt),
     visibility: [page.visibility0, page.visibility1],
@@ -220,6 +258,22 @@ export function analyze({ page, appLevels, appChunks, appMain = null, peers, fra
     },
     peers: peers ? { xruns: peers.xruns, fromApp: peers.fromApp, amongPeers: peers.amongPeers, stalls: peers.stall?.count ?? null, stallMaxMs: round(Math.max(0, ...(peers.stall?.stalls ?? []).map((s) => s.lenMs)), 0), watchSleepMaxUs: peers.stall?.watchSleepMaxUs ?? null } : null,
   }
+}
+
+/**
+ * 긴 것(`{ atUnixMs, ms }`)마다 그 구간에 가장 가까운 화면 전원 이벤트(`{ atUnixMs, what }`)를 붙인다. `deltaMs` = 이벤트 시각 − 긴 것이
+ * 시작한 시각(음수 = 이벤트가 먼저). `withinMs` 안에 없으면 null.
+ */
+export function matchDisplay(stalls, events, withinMs = 10_000) {
+  return stalls.map((s) => {
+    let best = null
+    for (const e of events) {
+      if (s.atUnixMs === null || s.atUnixMs === undefined) continue
+      const deltaMs = e.atUnixMs - s.atUnixMs
+      if (Math.abs(deltaMs) <= withinMs && (!best || Math.abs(deltaMs) < Math.abs(best.deltaMs))) best = { what: e.what, deltaMs }
+    }
+    return { ...s, display: best }
+  })
 }
 
 /** CSV 한 줄에 실을 값(실행 요약 → 평평한 객체) */
@@ -254,6 +308,17 @@ export function flatten(run) {
     listLockMaxMs: a.appMain?.listLock?.maxMs,
     listLockSlow: a.appMain?.listLock?.slow,
     stuckSends: a.appMain?.stuck?.length,
+    postMsgMaxMs: a.appMain?.postMsg?.maxMs,
+    postMsgSlow: a.appMain?.postMsg?.slow,
+    heapMaxMs: a.appMain?.heap?.maxMs,
+    heapSlow: a.appMain?.heap?.slow,
+    poke: run.freeze ? `${run.freeze.target}:${run.freeze.ms}` : '',
+    displayEvents: run.displayEvents?.length,
+    slowSends: a.timeline?.slowSends.length,
+    slowSendsNearDisplay: a.timeline ? matchDisplay(a.timeline.slowSends, run.displayEvents ?? []).filter((x) => x.display).length : undefined,
+    frameStalls: a.timeline?.frameStalls.length,
+    frameStallsNearDisplay: a.timeline ? matchDisplay(a.timeline.frameStalls, run.displayEvents ?? []).filter((x) => x.display).length : undefined,
+    levelSendMaxMs: a.engine ? round(a.engine.sendUs.max / 1000, 2) : undefined,
     unsubscribeMs: a.unsubscribe?.ms,
     unsubscribeTimedOut: a.unsubscribe ? (a.unsubscribe.timedOut ? 1 : 0) : undefined,
     statsAfterUnsubscribeMs: a.unsubscribe?.statsAfterMs,
@@ -357,7 +422,16 @@ export function renderMarkdown(runs, conditions) {
       ['앱 메인 스레드가 가장 길게 밀린 ms', 'appMainSlowMaxMs', cell],
       ['웹뷰 목록 락 잡기 최대 ms', 'listLockMaxMs', (r, k) => cell(r, k, 2)],
       ['웹뷰 목록 락 5 ms 넘게 걸린 횟수', 'listLockSlow', total],
+      ['PostMessageW 최대 ms', 'postMsgMaxMs', (r, k) => cell(r, k, 2)],
+      ['PostMessageW 5 ms 넘게 걸린 횟수', 'postMsgSlow', total],
+      ['힙(8 KB 잡기) 최대 ms', 'heapMaxMs', (r, k) => cell(r, k, 2)],
       ['300 ms 넘게 안 돌아온 보내기', 'stuckSends', total],
+      ['100 ms 넘게 걸린 보내기', 'slowSends', total],
+      ['— 그중 화면 전원 이벤트 10초 안', 'slowSendsNearDisplay', total],
+      ['200 ms 넘는 프레임 간격', 'frameStalls', total],
+      ['— 그중 화면 전원 이벤트 10초 안', 'frameStallsNearDisplay', total],
+      ['화면 전원 이벤트(실행 중)', 'displayEvents', total],
+      ['레벨 send 최대 ms', 'levelSendMaxMs', (r, k) => cell(r, k, 2)],
       ['청크 send 최대 ms', 'chunkSendMaxMs', (r, k) => cell(r, k, 2)],
       ['JS 청크 간격 최대 ms', 'chunkJsGapMaxMs', cell],
       ['통계 왕복 p99 ms', 'statsRttP99Ms', cell],
@@ -397,7 +471,7 @@ const within = (ms, what, promise) => {
 
 /**
  * 페이지에서 도는 기록기(앱이 페이지 읽기가 끝날 때 실행한다 — `BAND_LEVEL_PROBE_PAGE`). 제품의 `engineSubscribeMix`(Channel 둘 + invoke)와
- * 같은 호출을 한다. `__CFG__`는 `{ base, query, config, seconds, warmupMs, repaint, subscribe }`.
+ * 같은 호출을 한다. `__CFG__`는 `{ base, query, config, seconds, warmupMs, repaint, subscribe, listen, slowMs }`.
  */
 const PAGE_PROBE = `(() => {
   if (window.__levelProbe) return
@@ -451,6 +525,13 @@ const PAGE_PROBE = `(() => {
         const at = performance.now()
         try { const s = await invoke('engine_stats'); S.rtt.push(performance.now() - at); S.stats.push([at, pick(s)]) } catch {}
       }, 500)
+      // 락을 쥐는 실험용 리스너(실험할 때만 — 제품 화면은 Tauri 이벤트를 듣지 않는다): 대상을 정한 것(emit_filter의 필터가 불리게)과
+      // 불리면 slowMs 동안 헛도는 것
+      if (CFG.listen) {
+        const { listen } = window.__TAURI__.event
+        await listen('level-probe-hold', () => {}, { target: { kind: 'Webview', label: 'main' } })
+        await listen('level-probe-slow', () => { const t = performance.now(); S.slowListenerAt = t; while (performance.now() - t < CFG.slowMs); })
+      }
       if (CFG.subscribe) {
         const chunks = new Channel()
         chunks.onmessage = (data) => {
@@ -592,9 +673,9 @@ function coverWindow([l, t, r, b]) {
  * 멈춤 실험: 이 스크립트가 띄운 앱(`appPid`)의 WebView2 프로세스 하나(브라우저 · GPU · 렌더러)를 `ms` 동안 세웠다가 푼다
  * (NtSuspendProcess — 남의 프로세스는 건드리지 않는다: 앱의 자식인 브라우저 프로세스와 그 자식만 찾는다). 끝나면 `{ pids }`.
  */
-function freezeWebview(appPid, { target, ms }) {
+function freezeWebview(appPid, { target, ms }, during = '') {
   const pick = target === 'browser' ? '@($b)' : `@($all | Where-Object { $_.ParentProcessId -eq $b.ProcessId -and $_.CommandLine -match '--type=${target === 'gpu' ? 'gpu-process' : 'renderer'}' })`
-  const script = `Add-Type -Namespace W -Name N -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint a, bool i, int p); [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h); [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);'; $all = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'"; $b = $all | Where-Object { $_.ParentProcessId -eq ${appPid} } | Select-Object -First 1; if (-not $b) { throw 'no webview2 browser process' }; $t = ${pick}; if ($t.Count -eq 0) { throw 'no target process' }; $hs = $t | ForEach-Object { [W.N]::OpenProcess(0x0800, $false, $_.ProcessId) }; $sw = [Diagnostics.Stopwatch]::StartNew(); $hs | ForEach-Object { [void][W.N]::NtSuspendProcess($_) }; Start-Sleep -Milliseconds ${ms}; $hs | ForEach-Object { [void][W.N]::NtResumeProcess($_); [void][W.N]::CloseHandle($_) }; "$($sw.ElapsedMilliseconds)|$(($t | ForEach-Object { $_.ProcessId }) -join ',')"`
+  const script = `Add-Type -Namespace W -Name N -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint a, bool i, int p); [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h); [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);'; $all = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'"; $b = $all | Where-Object { $_.ParentProcessId -eq ${appPid} } | Select-Object -First 1; if (-not $b) { throw 'no webview2 browser process' }; $t = ${pick}; if ($t.Count -eq 0) { throw 'no target process' }; $hs = $t | ForEach-Object { [W.N]::OpenProcess(0x0800, $false, $_.ProcessId) }; $sw = [Diagnostics.Stopwatch]::StartNew(); $hs | ForEach-Object { [void][W.N]::NtSuspendProcess($_) }; ${during} Start-Sleep -Milliseconds ${ms}; $hs | ForEach-Object { [void][W.N]::NtResumeProcess($_); [void][W.N]::CloseHandle($_) }; "$($sw.ElapsedMilliseconds)|$(($t | ForEach-Object { $_.ProcessId }) -join ',')"`
   return new Promise((done) => {
     const child = spawn('powershell', ['-NoProfile', '-Command', script], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     let out = ''
@@ -606,6 +687,111 @@ function freezeWebview(appPid, { target, ms }) {
       done(code === 0 ? { heldMs: Number(heldMs), pids: (pids ?? '').split(',').map(Number) } : { error: err.trim().split('\n')[0] })
     })
   })
+}
+
+/**
+ * 화면 전원 · 전원 요청 · 시스템 이벤트 로그를 다루는 PowerShell 도우미 하나(오래 떠 있는다 — 명령마다 새로 띄우면 1초씩 늦는다).
+ * 줄 명령: `on`(1픽셀 마우스 움직임을 넣어 화면을 깨운다) · `state`(마지막 모니터 전원 이벤트) ·
+ * `events <유닉스 ms> <유닉스 ms>`(그 사이의 모니터 전원 · 최신 대기 이벤트) · `req <system|display|none>`(이 도우미가 전원 요청을 쥔다).
+ */
+const DISPLAY_HELPER = `$ErrorActionPreference = 'Stop'
+Add-Type -Namespace W -Name D -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, uint d, UIntPtr e); [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'
+$epoch = [DateTime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+function Events($from, $to) {
+  $f = @{ LogName = 'System'; ProviderName = 'PlatMgr', 'Microsoft-Windows-Kernel-Power'; StartTime = $epoch.AddMilliseconds($from).ToLocalTime(); EndTime = $epoch.AddMilliseconds($to).ToLocalTime() }
+  $list = @(Get-WinEvent -FilterHashtable $f -ErrorAction SilentlyContinue | Sort-Object TimeCreated | ForEach-Object {
+    $what = if ($_.ProviderName -eq 'PlatMgr') { if ($_.Message -match 'Monitor Power (On|Off)') { 'monitor-' + $Matches[1].ToLower() } else { $null } } elseif ($_.Id -eq 506) { 'standby-enter' } elseif ($_.Id -eq 507) { 'standby-exit' } else { $null }
+    if ($what) { @{ atUnixMs = [long]($_.TimeCreated.ToUniversalTime() - $epoch).TotalMilliseconds; what = $what } }
+  })
+  ConvertTo-Json -Compress -InputObject $list
+}
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  $a = $line.Trim().Split(' ')
+  $out = 'ok'
+  try {
+    if ($a[0] -eq 'on') { [W.D]::mouse_event(1, 0, 1, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40; [W.D]::mouse_event(1, 0, -1, 0, [UIntPtr]::Zero) }
+    elseif ($a[0] -eq 'state') { $e = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'PlatMgr'; Id = 300 } -MaxEvents 20 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'Monitor Power (On|Off)' } | Select-Object -First 1; $out = if ($e -and $e.Message -match 'Monitor Power Off') { 'off' } elseif ($e) { 'on' } else { 'unknown' } }
+    elseif ($a[0] -eq 'events') { $out = Events ([double]$a[1]) ([double]$a[2]) }
+    elseif ($a[0] -eq 'req') { $flags = 0x80000000; if ($a[1] -eq 'system') { $flags = $flags -bor 1 } elseif ($a[1] -eq 'display') { $flags = $flags -bor 3 }; [void][W.D]::SetThreadExecutionState([uint32]$flags) }
+  } catch { $out = 'error ' + ($_.Exception.Message -replace '\s+', ' ') }
+  [Console]::Out.WriteLine(([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()).ToString() + ' ' + $out)
+}`
+
+function startDisplayHelper() {
+  const child = spawn('powershell', ['-NoProfile', '-Command', DISPLAY_HELPER], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  let queue = Promise.resolve()
+  /** 명령 하나 → `{ atUnixMs(도우미가 답한 때), text }`. 차례로 한다 */
+  const ask = (cmd) => {
+    const job = queue.then(async () => {
+      child.stdin.write(`${cmd}\n`)
+      const { value, done } = await within(60_000, `화면 도우미(${cmd.split(' ')[0]})`, lines.next())
+      if (done) throw new Error('화면 도우미가 끝났다')
+      const i = value.indexOf(' ')
+      const text = value.slice(i + 1)
+      if (text.startsWith('error ')) throw new Error(`화면 도우미(${cmd.split(' ')[0]}): ${text.slice(6)}`)
+      return { atUnixMs: Number(value.slice(0, i)), text }
+    })
+    queue = job.catch(() => undefined)
+    return job
+  }
+  return {
+    ask,
+    events: async (from, to) => JSON.parse((await ask(`events ${from} ${to}`)).text || '[]') ?? [],
+    kill: () => child.exitCode === null && child.kill(),
+  }
+}
+
+/** 창 조작 실험: 앱 창을 `ms` 동안 옮기고 크기를 바꾸고 2초에 한 번 최소화했다 되돌린다(메인 스레드에 창 이벤트를 일으킨다) */
+function winOps(pid, ms, topmost) {
+  const script = `${WIN32}; $h = (Get-Process -Id ${pid}).MainWindowHandle; $sw = [Diagnostics.Stopwatch]::StartNew(); $i = 0; while ($sw.ElapsedMilliseconds -lt ${ms}) { $i++; [void][W.U]::SetWindowPos($h, [IntPtr]0, 100 + ($i % 5) * 20, 30 + ($i % 3) * 15, 1200 + ($i % 4) * 30, 800 + ($i % 2) * 20, 0x14); Start-Sleep -Milliseconds 150; if ($i % 8 -eq 0) { [void][W.U]::ShowWindowAsync($h, 6); Start-Sleep -Milliseconds 300; [void][W.U]::ShowWindowAsync($h, 9); Start-Sleep -Milliseconds 300 } }; [void][W.U]::ShowWindowAsync($h, 9); [void][W.U]::SetWindowPos($h, [IntPtr]${topmost ? -1 : -2}, 0, 0, 0, 0, 0x13); "$i"`
+  return new Promise((done) => {
+    const child = spawn('powershell', ['-NoProfile', '-Command', script], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+    let out = ''
+    child.stdout.on('data', (d) => (out += d))
+    child.on('exit', (code) => done(code === 0 ? { ops: Number(out.trim()) } : { error: `powershell ${code}` }))
+  })
+}
+
+/** 원격 디버깅 실험: `ms` 동안 스크린샷 · 창 크기 묻기 · 100 ms 헛도는 평가를 번갈아 부른다 */
+async function cdpOps(pg, ms) {
+  const cdp = await pg.context().newCDPSession(pg)
+  const end = Date.now() + ms
+  let calls = 0
+  let failed = 0
+  while (Date.now() < end) {
+    for (const call of [
+      () => cdp.send('Page.captureScreenshot', { format: 'png' }),
+      () => cdp.send('Browser.getWindowForTarget').then(({ windowId }) => cdp.send('Browser.getWindowBounds', { windowId })),
+      () => pg.evaluate(() => { const t = performance.now(); while (performance.now() - t < 100); }),
+    ]) {
+      calls++
+      await within(10_000, 'CDP 호출', call()).catch(() => failed++)
+    }
+  }
+  await cdp.detach().catch(() => undefined)
+  return { calls, failed }
+}
+
+/** 배경 작업(`--bg`): 셸 명령을 끝날 때마다 다시 돌린다. `stop`은 그 프로세스 나무를 PID로 끝낸다 */
+function startBackground(cmd) {
+  let child = null
+  let stopped = false
+  let runs = 0
+  const loop = () => {
+    if (stopped) return
+    runs++
+    child = spawn(cmd, { shell: true, stdio: 'ignore', windowsHide: true, cwd: ROOT })
+    child.on('exit', () => setTimeout(loop, 1000))
+  }
+  loop()
+  return {
+    runs: () => runs,
+    stop: () => {
+      stopped = true
+      if (child?.pid && child.exitCode === null) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+    },
+  }
 }
 
 function defaultTargetDir() {
@@ -641,8 +827,9 @@ function killLive() {
   live.clear()
 }
 
-async function runOne(spec, o, out, tag, chromium) {
-  const run = { condition: spec.name, engines: spec.engines, window: spec.window, load: spec.load, cdp: spec.cdp, repaint: spec.repaint, subscribe: spec.subscribe, startedAt: new Date().toISOString() }
+async function runOne(spec, o, out, tag, chromium, display) {
+  const run = { condition: spec.name, engines: spec.engines, window: spec.window, load: spec.load, half: spec.half, cdp: spec.cdp, repaint: spec.repaint, subscribe: spec.subscribe, startedAt: new Date().toISOString() }
+  const startedMs = Date.now()
   const cdpPort = spec.cdp ? await freePort(false) : null
   const udpPort = await freePort(true)
   const prefix = join(out, 'raw', tag)
@@ -662,10 +849,14 @@ async function runOne(spec, o, out, tag, chromium) {
   let pg = null
   let stage = '앱 띄우기'
   try {
+    // 화면 전원 실험: 켜진 채로 시작한다(꺼져 있으면 깨우고 가라앉기를 기다린다)
+    if (o.freeze?.how === 'display') {
+      run.displayAtRunStart = (await display.ask('state')).text
+    }
     const ctl = await startControl()
     cleanup.push(ctl.close)
     const pageJs = `${prefix}-page.js`
-    writeFileSync(pageJs, PAGE_PROBE.replace('__CFG__', JSON.stringify({ base: ctl.base, query: PAGE_QUERY, config: ENGINE_CONFIG, seconds: o.seconds, warmupMs: WARMUP_MS, repaint: spec.repaint, subscribe: spec.subscribe })))
+    writeFileSync(pageJs, PAGE_PROBE.replace('__CFG__', JSON.stringify({ base: ctl.base, query: PAGE_QUERY, config: ENGINE_CONFIG, seconds: o.seconds, warmupMs: WARMUP_MS, repaint: spec.repaint, subscribe: spec.subscribe, listen: ['list', 'list-main', 'emit', 'emit-main', 'emit-main+browser'].includes(o.freeze?.target), slowMs: o.freeze?.ms ?? 0 })))
     const app = spawn(o.appExe, [], {
       stdio: 'ignore',
       env: {
@@ -720,8 +911,9 @@ async function runOne(spec, o, out, tag, chromium) {
     await sleep(3000)
     const pre1 = cpuTimes()
     run.cpuBeforePct = (1 - (pre1.idle - pre0.idle) / (pre1.total - pre0.total)) * 100
-    if (spec.load) {
-      const spinners = startSpinners(os.cpus().map((_, i) => i), { low: false, seconds: o.seconds + 150 })
+    if (spec.load || spec.half) {
+      // +half: 논리 프로세서 하나 걸러 하나에만(PC 전체 약 50%)
+      const spinners = startSpinners(os.cpus().map((_, i) => i).filter((i) => spec.load || i % 2 === 0), { low: false, seconds: o.seconds + 150 })
       track(spinners.stop)
       run.loadProcesses = spinners.pids.length
       await sleep(2000)
@@ -732,15 +924,28 @@ async function runOne(spec, o, out, tag, chromium) {
     await sleep(WARMUP_MS)
     peers.say('measure')
     await peers.next('재기 시작')
-    // 멈춤 실험: 재는 구간 한가운데에서 WebView2 프로세스 하나를 세운다
+    // 실험(`--poke`): 재는 구간 한가운데에서 하나를 한다
     let freezing = null
     if (o.freeze) {
+      const { target, ms, how } = o.freeze
+      const holdFile = `${prefix}-hold`
       const timer = setTimeout(() => {
-        // main: 측정용 앱이 제 메인 스레드를 재운다(파일로 알린다) — 그 밖: WebView2 프로세스를 세운다
-        if (o.freeze.target === 'main') {
-          writeFileSync(`${prefix}-block-main`, String(o.freeze.ms))
+        // hold: 측정용 앱이 한다(파일로 알린다 — 락 쥐기 · 메인 스레드 재우기 · emit)
+        if (how === 'hold') {
+          writeFileSync(holdFile, `${target}:${ms}`)
           freezing = Promise.resolve({})
-        } else freezing = freezeWebview(app.pid, o.freeze)
+        } else if (how === 'suspend') {
+          // 브라우저 프로세스를 세운 동안 메인 스레드에서 emit: 세운 직후에 실험 파일을 쓴다
+          const during = target === 'emit-main+browser' ? `Start-Sleep -Milliseconds 150; Set-Content -NoNewline -Path '${holdFile.replaceAll("'", "''")}' -Value 'emit-main:0';` : ''
+          freezing = freezeWebview(app.pid, { target: target === 'emit-main+browser' ? 'browser' : target, ms }, during)
+        } else if (how === 'display') {
+          freezing = (async () => {
+            const a = await display.ask('on')
+            return { onAskedUnixMs: a.atUnixMs }
+          })()
+        } else if (how === 'winops') freezing = winOps(app.pid, ms, spec.window === 'vis')
+        else if (how === 'cdp') freezing = cdpOps(pg, ms)
+        freezing?.catch(() => undefined)
       }, o.seconds * 500)
       cleanup.push(() => clearTimeout(timer))
     }
@@ -756,7 +961,7 @@ async function runOne(spec, o, out, tag, chromium) {
       const alive = pg ? await within(10_000, '페이지 응답', pg.evaluate(() => 1)).then(() => ' · 페이지는 CDP에 답한다', () => ' · 페이지는 CDP에도 답하지 않는다') : ''
       throw new Error(`${e.message} — ${wrote}${alive}`)
     }
-    if (o.freeze) run.freeze = { ...o.freeze, atS: o.seconds / 2, ...(freezing ? await freezing : { error: '세우기 전에 끝났다' }) }
+    if (o.freeze) run.freeze = { ...o.freeze, atS: o.seconds / 2, ...(freezing ? await freezing.catch((e) => ({ error: String(e.message ?? e) })) : { error: '하기 전에 끝났다' }) }
     peers.say('finish')
     const peerResult = await peers.next('결과')
     const sys1 = cpuTimes()
@@ -768,13 +973,20 @@ async function runOne(spec, o, out, tag, chromium) {
     const appMain = await read('-main.json')
     writeFileSync(`${prefix}.json`, JSON.stringify({ tag, condition: spec.name, page: { ...page, stats: undefined, tick: undefined }, tickGapsOver50: (page.tick ?? []).flatMap((t, i, a) => (i && t - a[i - 1] > 50 ? [[a[i - 1], t]] : [])), peers: peerResult }))
     run.result = analyze({ page, appLevels, appChunks, appMain, peers: peerResult })
+    // 이 실행 동안의 화면 전원 · 최신 대기 이벤트(시스템 이벤트 로그 — 로그에 적히기를 잠깐 기다린다)
+    await sleep(1500)
+    run.displayEvents = await display.events(startedMs, Date.now()).catch((e) => {
+      run.displayEventsError = String(e.message ?? e)
+      return []
+    })
+    for (const k of ['slowSends', 'frameStalls', 'levelGaps']) run.result.timeline[k] = matchDisplay(run.result.timeline[k], run.displayEvents)
     if (spec.subscribe && !appLevels) run.error = '앱 쪽 기록 없음(level-probe 피처로 빌드한 앱인가)'
     else if (page.unsubscribeTimedOut) run.error = `구독 해제가 60초 안에 돌아오지 않았다 — 페이지는 살아 있다(이 기록을 보냈다), 그 뒤 engine_stats는 ${page.statsAfterUnsubscribeMs === null ? '10초 안에 안 돌아왔다' : `${Math.round(page.statsAfterUnsubscribeMs)} ms에 돌아왔다`}`
   } catch (e) {
     run.error = String(e.message ?? e).split('\n')[0]
   } finally {
     for (const f of cleanup.reverse()) await Promise.resolve().then(f).catch(() => undefined)
-    for (const suffix of ['-flush', '-page.js']) rmSync(prefix + suffix, { force: true })
+    for (const suffix of ['-flush', '-page.js', '-hold']) rmSync(prefix + suffix, { force: true })
   }
   return run
 }
@@ -801,12 +1013,26 @@ async function main(o) {
       process.exit(130)
     })
   process.on('exit', killLive)
+  const display = startDisplayHelper()
+  live.add(display.kill)
+  const displayAtStart = (await display.ask('state')).text
+  env.displayAtStart = displayAtStart
+  if (o.powerRequest) await display.ask(`req ${o.powerRequest}`)
+  env.powerRequest = o.powerRequest
+  let bg = null
+  if (o.bg) {
+    bg = startBackground(o.bg)
+    live.add(bg.stop)
+    env.bg = o.bg
+  }
+  if (o.freeze) env.poke = o.freeze
+  writeFileSync(join(out, 'env.json'), JSON.stringify(env, null, 2))
   const runs = []
   for (let r = 0; r < o.rounds; r++) {
     for (const cond of roundOrder(o.conditions, r)) {
       const tag = `r${r + 1}-${cond}`
       // 실행 하나가 끝없이 서지 않게(정리까지 포함한 상한)
-      const run = { round: r, ...(await within((o.seconds + 420) * 1000, '실행', runOne(specs[cond], o, out, tag, chromium)).catch((e) => {
+      const run = { round: r, ...(await within((o.seconds + 420) * 1000, '실행', runOne(specs[cond], o, out, tag, chromium, display)).catch((e) => {
         killLive()
         return { condition: cond, ...specs[cond], name: undefined, startedAt: new Date().toISOString(), error: String(e.message ?? e) }
       })) }
@@ -814,10 +1040,25 @@ async function main(o) {
       appendFileSync(join(out, 'runs.jsonl'), `${JSON.stringify(run)}\n`)
       writeFileSync(join(out, 'results.md'), renderMarkdown(runs, o.conditions))
       const f = flatten(run)
-      console.log(run.result ? `${tag}: JS 간격 p99 ${f.jsGapP99Ms} 최대 ${f.jsGapMaxMs}ms(200 넘음 ${f.jsOver200} · 500 넘음 ${f.jsOver500}) · 엔진 쪽 최대 ${f.engGapMaxMs}ms · 더한 지연 p99 ${f.pathExtraP99Ms} 최대 ${f.pathExtraMaxMs}ms · 프레임 ${f.rafFps}/초 간격 최대 ${f.rafGapMaxMs}ms · 타이머 최대 ${f.timerGapMaxMs}ms · 메인 밀림 ${f.appMainSlow}(${f.appMainSlowMaxMs}ms) · 락 최대 ${f.listLockMaxMs}ms · 청크 send 최대 ${f.chunkSendMaxMs}ms · 안 돌아온 보내기 ${f.stuckSends} · 은닉 ${f.appConcealedFrames} · 콜백 늦음 p99 ${f.appCallbackLateP99Us}µs · 멈춤 ${f.stalls} · ${f.visibility} · PC ${f.systemCpuPct}%${run.error ? ` · ${run.error}` : ''}` : `${tag}: 재지 못함 — ${run.error}`)
+      console.log(run.result ? `${tag}: JS 간격 p99 ${f.jsGapP99Ms} 최대 ${f.jsGapMaxMs}ms(200 넘음 ${f.jsOver200} · 500 넘음 ${f.jsOver500}) · 엔진 쪽 최대 ${f.engGapMaxMs}ms · 더한 지연 p99 ${f.pathExtraP99Ms} 최대 ${f.pathExtraMaxMs}ms · 프레임 ${f.rafFps}/초 간격 최대 ${f.rafGapMaxMs}ms · 타이머 최대 ${f.timerGapMaxMs}ms · 메인 밀림 ${f.appMainSlow}(${f.appMainSlowMaxMs}ms) · 락 최대 ${f.listLockMaxMs}ms · 청크 send 최대 ${f.chunkSendMaxMs}ms · PostMessage 최대 ${f.postMsgMaxMs}ms · 안 돌아온 보내기 ${f.stuckSends} · 화면 전원 이벤트 ${f.displayEvents}(느린 보내기 ${f.slowSends} 중 ${f.slowSendsNearDisplay} · 프레임 멈춤 ${f.frameStalls} 중 ${f.frameStallsNearDisplay}이 그 10초 안) · 은닉 ${f.appConcealedFrames} · 콜백 늦음 p99 ${f.appCallbackLateP99Us}µs · 멈춤 ${f.stalls} · ${f.visibility} · PC ${f.systemCpuPct}%${run.error ? ` · ${run.error}` : ''}` : `${tag}: 재지 못함 — ${run.error}`)
       await sleep(o.cooldownS * 1000)
     }
   }
+  if (bg) {
+    env.bgRuns = bg.runs()
+    bg.stop()
+    live.delete(bg.stop)
+  }
+  // 화면 전원 실험을 했으면 화면을 켜 두고 끝낸다(꺼진 채로 두지 않는다)
+  if (o.freeze?.how === 'display') {
+    if ((await display.ask('state').catch(() => ({ text: '?' }))).text !== 'on') await display.ask('on').catch(() => undefined)
+    await sleep(3000)
+    env.displayAtEnd = (await display.ask('state').catch(() => ({ text: '?' }))).text
+  }
+  env.finishedAt = new Date().toISOString()
+  writeFileSync(join(out, 'env.json'), JSON.stringify(env, null, 2))
+  display.kill()
+  live.delete(display.kill)
   // WebView2 프로필(실행마다 다시 쓴다)은 결과가 아니다 — 지운다
   rmSync(join(out, 'webview2-profile'), { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
   console.log(`\n${renderMarkdown(runs, o.conditions)}\n결과: ${out}`)

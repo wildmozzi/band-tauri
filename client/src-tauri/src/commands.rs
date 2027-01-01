@@ -64,6 +64,16 @@ pub mod probe {
         /// Tauri의 웹뷰 목록 락을 한 번 잡았다 놓는다(`get_webview_window("main")`). 측정 쪽이 걸린 시간을 잰다 —
         /// 큰 채널 메시지(믹스 청크)의 `Channel::send`가 지나는 두 락 가운데 하나다(tauri `ipc/channel.rs` `insert_if`).
         pub touch_webview_list: Box<dyn Fn() + Send + Sync>,
+        /// **부른 스레드에서** 웹뷰 목록 락을 그만큼(ms) 쥔다 — 락을 쥐는 실험(MEASURE.md 11절). Tauri 밖에서 그 락을 쥘 길은
+        /// `emit_filter`의 필터뿐이다: 필터는 `emit`이 웹뷰 목록 락(과 JS 리스너 표의 락)을 쥔 채 JS 리스너마다 부른다
+        /// (tauri `manager/mod.rs` `emit_filter` → `event/listener.rs` `emit_js_filter`). 그래서 페이지가 `level-probe-hold`
+        /// 이벤트를 **대상을 정해** 듣고 있어야 한다(대상이 `Any`인 리스너에는 필터를 부르지 않는다). 필터가 불렸으면 true.
+        pub hold_webview_list: Box<dyn Fn(u64) -> bool + Send + Sync>,
+        /// 부른 스레드에서 그 이름의 이벤트를 모든 대상에 `emit`한다(페이로드 없음).
+        pub emit: Box<dyn Fn(&str) + Send + Sync>,
+        /// 메인 창의 HWND(없으면 0). 측정 쪽이 `PostMessageW`가 걸리는 시간을 잰다 — `Channel::send`의 마지막 걸음이 그것이다
+        /// (`webview.eval` → tao `EventLoopProxy::send_event`).
+        pub main_hwnd: Box<dyn Fn() -> isize + Send + Sync>,
     }
 
     pub struct Hooks {
@@ -91,11 +101,37 @@ pub mod probe {
     /// `lib.rs`의 `setup`이 부른다.
     pub(crate) fn setup<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         let Some(h) = hooks() else { return };
-        let (a, b) = (app.clone(), app.clone());
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tauri::{Emitter, Manager};
+        let (a, b, c, d, e) = (app.clone(), app.clone(), app.clone(), app.clone(), app.clone());
         (h.on_setup)(App {
             run_on_main: Box::new(move |f| a.run_on_main_thread(f).is_ok()),
             touch_webview_list: Box::new(move || {
-                let _ = tauri::Manager::get_webview_window(&b, "main");
+                let _ = b.get_webview_window("main");
+            }),
+            hold_webview_list: Box::new(move |ms| {
+                let held = AtomicBool::new(false);
+                let _ = c.emit_filter("level-probe-hold", (), |_target| {
+                    // 리스너가 여럿이어도 한 번만 잔다
+                    if !held.swap(true, Ordering::Relaxed) {
+                        std::thread::sleep(std::time::Duration::from_millis(ms.min(10_000)));
+                    }
+                    true
+                });
+                held.load(Ordering::Relaxed)
+            }),
+            emit: Box::new(move |event| {
+                let _ = d.emit(event, ());
+            }),
+            main_hwnd: Box::new(move || {
+                #[cfg(windows)]
+                let hwnd = e.get_webview_window("main").and_then(|w| w.hwnd().ok()).map_or(0, |h| h.0 as isize);
+                #[cfg(not(windows))]
+                let hwnd = {
+                    let _ = &e;
+                    0
+                };
+                hwnd
             }),
         });
     }
