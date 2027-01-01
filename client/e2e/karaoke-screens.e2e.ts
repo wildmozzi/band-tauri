@@ -50,12 +50,9 @@ async function openSheet(page: Page, query = '') {
 }
 
 /** 진짜 누르기: 지금 자리에서 마우스를 내렸다 올린다 */
-async function press(page: Page, target: Locator) {
-  await target.scrollIntoViewIfNeeded()
-  const box = (await target.boundingBox())!
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await page.mouse.down()
-  await page.mouse.up()
+async function press(target: Locator) {
+  // 자리는 Playwright가 맞춘다(상자가 멈출 때까지 기다리고 그 점에 이 요소가 있는지 본다 — 좌표를 한 번 재고 누르면 잰 뒤 배치가 움직일 때 옆 것을 누른다)
+  await target.click()
 }
 
 /** 본문(main) 안에서 보이는 누르는 것 전부 — 숨긴 파일 입력과 투명한 네이티브 입력(스위치·체크박스·슬라이더: 줄 높이로 따로 본다)은 뺀다 */
@@ -161,9 +158,9 @@ test.describe('배치 (미리보기)', () => {
       // 끝 줄은 목록을 스크롤해야 보인다 — 스크롤해 진짜로 눌러 불러온다
       const last = history.getByRole('listitem').last()
       await expect(last).not.toBeInViewport()
-      await press(page, last.getByRole('button', { name: '불러오기' }))
+      await press(last.getByRole('button', { name: '불러오기' }))
       await expect(history).toHaveCount(0)
-      await press(page, page.getByRole('button', { name: '이전 분리 결과 보기' }))
+      await press(page.getByRole('button', { name: '이전 분리 결과 보기' }))
       await expect(section(page, '분리 히스토리').getByRole('listitem').last()).toHaveAttribute('aria-current', 'true')
     }
   })
@@ -201,22 +198,18 @@ test.describe('누르기 (미리보기, 진짜 마우스 누름)', () => {
     await openRoom(page)
     await expect(section(page, '세션 선택')).toHaveCount(0)
 
-    await press(page, page.getByRole('button', { name: '이전 분리 결과 보기' }))
+    await press(page.getByRole('button', { name: '이전 분리 결과 보기' }))
     const history = section(page, '분리 히스토리')
     await expect(history.getByRole('listitem')).toHaveCount(3)
     // 줄의 빈 곳(이름 옆)을 눌러도 불러온다
-    const row = history.getByRole('listitem').nth(1)
-    const box = (await row.boundingBox())!
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await page.mouse.down()
-    await page.mouse.up()
+    await history.getByRole('listitem').nth(1).click()
     await expect(history).toHaveCount(0)
     await expect(section(page, '세션 선택').getByRole('listitem')).toHaveCount(5)
 
     const bass = page.getByRole('switch', { name: '베이스' })
     await expect(bass).not.toBeChecked()
     await expect(page.getByRole('slider', { name: '베이스 볼륨' })).toBeDisabled()
-    await press(page, page.getByTestId('stem-bass').locator('label'))
+    await press(page.getByTestId('stem-bass').locator('label'))
     await expect(bass).toBeChecked()
     await expect(page.getByRole('slider', { name: '베이스 볼륨' })).toBeEnabled()
 
@@ -226,46 +219,44 @@ test.describe('누르기 (미리보기, 진짜 마우스 누름)', () => {
     const stop = player.getByRole('button', { name: '정지', exact: true })
     await expect(pause).toBeDisabled()
     await expect(stop).toBeDisabled()
-    await press(page, play)
+    await press(play)
     await expect(play).toBeDisabled()
-    await press(page, pause)
+    await press(pause)
     await expect(play).toBeEnabled()
     await expect(stop).toBeEnabled()
 
     // 재생 위치 막대의 3/4 지점을 누르면 그 자리로
     const seek = player.getByRole('slider', { name: '재생 위치' })
     const bar = (await seek.boundingBox())!
-    await page.mouse.move(bar.x + bar.width * 0.75, bar.y + bar.height / 2)
-    await page.mouse.down()
-    await page.mouse.up()
+    await seek.click({ position: { x: bar.width * 0.75, y: bar.height / 2 } })
     await expect(seek).toHaveAttribute('aria-valuenow', '75')
-    await press(page, stop)
+    await press(stop)
     await expect(seek).toHaveAttribute('aria-valuenow', '0')
     await expect(stop).toBeDisabled()
 
     // 기록을 다시 열면 불러온 줄이 표시돼 있다
-    await press(page, page.getByRole('button', { name: '이전 분리 결과 보기' }))
+    await press(page.getByRole('button', { name: '이전 분리 결과 보기' }))
     await expect(section(page, '분리 히스토리').getByRole('listitem').nth(1)).toHaveAttribute('aria-current', 'true')
   })
 
   test('탭 옮기기 → 가상음악: 악기 고르기(마지막 하나를 끄면 피아노로), 재생 버튼', async ({ page }) => {
     await page.setViewportSize(PC)
     await openRoom(page)
-    await press(page, page.getByRole('tab', { name: '가상음악' }))
+    await press(page.getByRole('tab', { name: '가상음악' }))
     await expect(page.getByRole('tab', { name: '가상음악' })).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByText('MusicXML 파일을 업로드하면 악보가 여기에 표시됩니다')).toBeVisible()
     await expect(page.getByRole('button', { name: '재생', exact: true })).toBeDisabled() // 올린 파일이 없다
 
     await openVirtual(page, '&score=midi')
     const instruments = page.getByRole('group', { name: '악기 선택 (복수 선택 가능)' })
-    await press(page, instruments.locator('label').filter({ hasText: '드럼' }))
+    await press(instruments.locator('label').filter({ hasText: '드럼' }))
     await expect(instruments.getByRole('checkbox', { name: '드럼' })).toBeChecked()
-    await press(page, instruments.locator('label').filter({ hasText: '피아노' }))
+    await press(instruments.locator('label').filter({ hasText: '피아노' }))
     await expect(instruments.getByRole('checkbox', { name: '피아노' })).not.toBeChecked()
-    await press(page, instruments.locator('label').filter({ hasText: '드럼' }))
+    await press(instruments.locator('label').filter({ hasText: '드럼' }))
     await expect(instruments.getByRole('checkbox', { name: '피아노' })).toBeChecked()
 
-    await press(page, page.getByRole('button', { name: '재생', exact: true }))
+    await press(page.getByRole('button', { name: '재생', exact: true }))
     await expect(page.getByRole('button', { name: '일시정지' })).toBeEnabled()
   })
 })
@@ -290,11 +281,11 @@ test.describe('악보 (미리보기, 진짜 OSMD)', () => {
     expect(Math.abs(size.h - size.w * 1.414)).toBeLessThan(4)
     expect(await shift()).toBe('')
 
-    await press(page, next)
+    await press(next)
     await expect(count).toHaveText(new RegExp(`^2 / ${await total()}$`))
     await expect.poll(shift).toMatch(/^translateY\(-\d+(\.\d+)?px\)$/)
     await expect(prev).toBeEnabled()
-    await press(page, prev)
+    await press(prev)
     await expect(count).toHaveText(new RegExp(`^1 / ${await total()}$`))
     await expect.poll(shift).toBe('')
 

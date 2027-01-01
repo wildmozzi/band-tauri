@@ -13,12 +13,9 @@ import type { MockBackend } from './mocks'
 import { expect, test } from './test'
 
 /** 마우스를 내렸다 올린다(진짜 누르기) */
-async function press(page: Page, target: Locator) {
-  await target.scrollIntoViewIfNeeded()
-  const box = (await target.boundingBox())!
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await page.mouse.down()
-  await page.mouse.up()
+async function press(target: Locator) {
+  // 자리는 Playwright가 맞춘다(상자가 멈출 때까지 기다리고 그 점에 이 요소가 있는지 본다 — 좌표를 한 번 재고 누르면 잰 뒤 배치가 움직일 때 옆 것을 누른다)
+  await target.click()
 }
 const card = (page: Page, name: string) => page.getByRole('article', { name })
 /** 머리글의 내 요금제 이름표(요금제 화면으로 가는 링크) */
@@ -40,9 +37,9 @@ test.describe('무료로 내리기', () => {
     await expect(card(page, 'Pro 플랜').getByRole('button', { name: '30일 연장' })).toBeEnabled()
 
     // 취소하면 서버에 보내지 않는다
-    await press(page, page.getByRole('button', { name: '무료로 시작하기' }))
+    await press(page.getByRole('button', { name: '무료로 시작하기' }))
     await expect(confirmDialog(page)).toContainText('유료 구독 해지를 요청합니다.')
-    await press(page, confirmDialog(page).getByRole('button', { name: '취소' }))
+    await press(confirmDialog(page).getByRole('button', { name: '취소' }))
     await expect(confirmDialog(page)).toHaveCount(0)
     expect(mock.api.callsTo('POST', '/api/payment/change-plan')).toHaveLength(0)
     await expect(planBadge(page)).toHaveText('Pro')
@@ -52,8 +49,8 @@ test.describe('무료로 내리기', () => {
       alerts++
       void dialog.dismiss()
     })
-    await press(page, page.getByRole('button', { name: '무료로 시작하기' }))
-    await press(page, confirmDialog(page).getByRole('button', { name: '무료 플랜으로 변경' }))
+    await press(page.getByRole('button', { name: '무료로 시작하기' }))
+    await press(confirmDialog(page).getByRole('button', { name: '무료 플랜으로 변경' }))
     const done = page.getByRole('status').filter({ hasText: '지금 요금제는 무료 플랜입니다.' })
     await expect(done).toBeInViewport()
     await expect(confirmDialog(page)).toHaveCount(0)
@@ -96,8 +93,8 @@ test.describe('무료로 내리기', () => {
     await openPricingAs(page, mock)
     await expect(planBadge(page)).toHaveText('Standard')
 
-    await press(page, page.getByRole('button', { name: '무료로 시작하기' }))
-    await press(page, confirmDialog(page).getByRole('button', { name: '무료 플랜으로 변경' }))
+    await press(page.getByRole('button', { name: '무료로 시작하기' }))
+    await press(confirmDialog(page).getByRole('button', { name: '무료 플랜으로 변경' }))
     await expect(confirmDialog(page).getByRole('alert')).toHaveText('결제 시스템을 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.')
     await expect(confirmDialog(page).getByRole('alert')).toBeInViewport()
     await expect(planBadge(page)).toHaveText('Standard')
@@ -106,7 +103,7 @@ test.describe('무료로 내리기', () => {
     expect(alerts).toBe(0)
 
     fail = false
-    await press(page, confirmDialog(page).getByRole('button', { name: '다시 시도' }))
+    await press(confirmDialog(page).getByRole('button', { name: '다시 시도' }))
     await expect(page.getByRole('status').filter({ hasText: '지금 요금제는 무료 플랜입니다.' })).toBeInViewport()
     await expect(confirmDialog(page)).toHaveCount(0)
     await expect(page.getByRole('alert')).toHaveCount(0)
@@ -121,8 +118,8 @@ test.describe('무료로 내리기', () => {
     await openPricingAs(page, mock)
     await expect(planBadge(page)).toHaveText('Pro')
 
-    await press(page, page.getByRole('button', { name: '무료로 시작하기' }))
-    await press(page, confirmDialog(page).getByRole('button', { name: '무료 플랜으로 변경' }))
+    await press(page.getByRole('button', { name: '무료로 시작하기' }))
+    await press(confirmDialog(page).getByRole('button', { name: '무료 플랜으로 변경' }))
     const still = page.getByRole('alert').filter({ hasText: '남은 구독이 있어 지금 요금제는 Standard 플랜입니다.' })
     await expect(still).toBeInViewport()
     await expect(still).toContainText('다시 시도해 주세요.')
@@ -137,8 +134,8 @@ test.describe('무료로 내리기', () => {
     await expect(planBadge(page)).toHaveText('Standard')
 
     // 다시 내리면 남은 구독이 해지돼 무료
-    await press(page, page.getByRole('button', { name: '무료로 시작하기' }))
-    await press(page, confirmDialog(page).getByRole('button', { name: '무료 플랜으로 변경' }))
+    await press(page.getByRole('button', { name: '무료로 시작하기' }))
+    await press(confirmDialog(page).getByRole('button', { name: '무료 플랜으로 변경' }))
     await expect(page.getByRole('status').filter({ hasText: '지금 요금제는 무료 플랜입니다.' })).toBeInViewport()
     await expect(planBadge(page)).toHaveText('무료 플랜')
     await page.reload()
@@ -171,7 +168,7 @@ test.describe('요금제는 서버가 기준', () => {
     })
     await expect(page.getByRole('status').filter({ hasText: '내 요금제를 확인하는 중' })).toBeVisible()
     await expect(page.getByRole('button', { name: /결제하기/ })).toHaveCount(0)
-    await press(page, page.getByRole('link', { name: '요금제로 돌아가기' }))
+    await press(page.getByRole('link', { name: '요금제로 돌아가기' }))
     await expect(page).toHaveURL(/\/pricing$/)
 
     release()
@@ -199,7 +196,7 @@ test.describe('요금제는 서버가 기준', () => {
     for (const name of ['무료로 시작하기', 'Standard 시작하기', 'Pro 시작하기']) await expect(page.getByRole('button', { name })).toBeDisabled()
 
     fail = false
-    await press(page, failed.getByRole('button', { name: '다시 확인' }))
+    await press(failed.getByRole('button', { name: '다시 확인' }))
     await expect(planBadge(page)).toHaveText('Standard')
     await expect(card(page, 'Standard 플랜').getByRole('button', { name: '30일 연장' })).toBeEnabled()
     await expect(page.getByRole('alert')).toHaveCount(0)
@@ -218,7 +215,7 @@ test.describe('요금제는 서버가 기준', () => {
     await openPricingAs(page, mock)
     await expect(card(page, 'Pro 플랜').getByRole('button', { name: '30일 연장' })).toBeEnabled()
 
-    await press(page, page.getByRole('button', { name: '로그아웃' }))
+    await press(page.getByRole('button', { name: '로그아웃' }))
     await expect(siteHeader(page).getByRole('link', { name: '로그인' })).toBeVisible()
     // 로그아웃은 홈으로 간다 — 새로고침 없이 뒤로가기로 요금제 화면에 돌아온다(앱 상태가 그대로 남는 길)
     await page.goBack()
@@ -249,12 +246,12 @@ test.describe('로그인 전 무료 플랜', () => {
     await expect(page.getByRole('button', { name: '현재 플랜' })).toHaveCount(0)
     const free = page.getByRole('button', { name: '무료로 시작하기' })
     await expect(free).toBeEnabled()
-    await press(page, free)
+    await press(free)
     await expect(page).toHaveURL(/\/auth$/)
 
     await page.getByPlaceholder('you@example.com').fill(ALICE.email)
     await page.getByPlaceholder('8자 이상 입력').fill(ALICE.password)
-    await press(page, signInForm(page).getByRole('button', { name: '로그인' }))
+    await press(signInForm(page).getByRole('button', { name: '로그인' }))
     await expect(page).toHaveURL(/\/rooms$/)
     await expect(planBadge(page)).toHaveText('무료 플랜')
     // 무료 플랜을 고른 것만으로는 서버의 요금제를 건드리지 않는다
@@ -274,11 +271,11 @@ test.describe('가격은 서버 가격표', () => {
     await expect(card(page, 'Pro 플랜')).toContainText('₩9,900 / 30일')
     await expect(page.getByRole('main')).not.toContainText('2,900')
 
-    await press(page, page.getByRole('button', { name: 'Standard 시작하기' }))
+    await press(page.getByRole('button', { name: 'Standard 시작하기' }))
     const pay = page.getByRole('button', { name: '₩3,300 결제하기' })
     await expect(pay).toBeDisabled()
-    await press(page, page.getByText('이용약관 및 개인정보처리방침에 동의합니다.'))
-    await press(page, pay)
+    await press(page.getByText('이용약관 및 개인정보처리방침에 동의합니다.'))
+    await press(pay)
 
     // 결제창(스텁)에는 서버 주문 금액, 완료 화면에는 서버가 승인한 금액
     await expect(page).toHaveURL(/\/payment\/success\?planType=standard&paymentKey=pk_e2e_test&orderId=order_e2e_standard_1&amount=3300$/)
@@ -302,13 +299,13 @@ test.describe('가격은 서버 가격표', () => {
     await expect(failed).toBeVisible({ timeout: 15_000 })
     await expect(page.getByRole('button', { name: /결제하기/ })).toHaveCount(0)
 
-    await press(page, page.getByRole('link', { name: '요금제로 돌아가기' }))
+    await press(page.getByRole('link', { name: '요금제로 돌아가기' }))
     await expect(page).toHaveURL(/\/pricing$/)
     await expect(page.getByRole('alert').filter({ hasText: '요금제 가격을 불러오지 못했습니다.' })).toBeVisible()
     await expect(card(page, 'Pro 플랜')).toContainText('— / 30일')
 
     fail = false
-    await press(page, page.getByRole('button', { name: '다시 시도' }))
+    await press(page.getByRole('button', { name: '다시 시도' }))
     await expect(card(page, 'Pro 플랜')).toContainText('₩6,900 / 30일')
     await expect(page.getByRole('alert')).toHaveCount(0)
     expect(mock.api.callsTo('POST', '/api/payment/orders')).toHaveLength(0)
@@ -324,21 +321,21 @@ test.describe('가격은 서버 가격표', () => {
     await page.goto('/')
     await expect(planBadge(page)).toHaveText('무료 플랜')
     await page.evaluate(() => window.dispatchEvent(new Event('offline')))
-    await press(page, planBadge(page))
+    await press(planBadge(page))
     await expect(page).toHaveURL(/\/pricing$/)
     const failed = page.getByRole('alert').filter({ hasText: '요금제 가격을 불러오지 못했습니다.' })
     await expect(failed).toBeInViewport({ timeout: 15_000 })
     expect(mock.api.callsTo('GET', '/api/payment/plans').length).toBeGreaterThan(0)
     // 오프라인인 채로 다시 시도: 요청이 실제로 나가고, 여전히 실패 안내다(받는 중으로 멈추지 않는다)
     const before = mock.api.callsTo('GET', '/api/payment/plans').length
-    await press(page, failed.getByRole('button', { name: '다시 시도' }))
+    await press(failed.getByRole('button', { name: '다시 시도' }))
     await expect.poll(() => mock.api.callsTo('GET', '/api/payment/plans').length).toBeGreaterThan(before)
     await expect(failed).toBeInViewport({ timeout: 15_000 })
 
-    await press(page, page.getByRole('button', { name: 'Standard 시작하기' }))
+    await press(page.getByRole('button', { name: 'Standard 시작하기' }))
     await expect(page.getByRole('alert').filter({ hasText: '요금제 가격을 불러오지 못해 결제를 진행할 수 없습니다.' })).toBeVisible({ timeout: 15_000 })
     await expect(page.getByRole('button', { name: /결제하기/ })).toHaveCount(0)
-    await press(page, page.getByRole('link', { name: '요금제로 돌아가기' }))
+    await press(page.getByRole('link', { name: '요금제로 돌아가기' }))
     await expect(page).toHaveURL(/\/pricing$/)
 
     // 연결이 돌아온 뒤 다시 시도하면 받는다(돌아오며 스스로 다시 받았으면 안내가 이미 없다)
@@ -359,7 +356,7 @@ test.describe('요금제 변경', () => {
   const pay = async (page: Page, mock: MockBackend, label: string, subscription?: Record<string, string>) => {
     mock.api.on('POST /api/payment/confirm', (_call, route) => route.fulfill({ status: 200, headers: CORS_JSON, body: JSON.stringify({ success: true, subscription }) }))
     await page.getByRole('checkbox', { name: /동의합니다/ }).check()
-    await press(page, page.getByRole('button', { name: label }))
+    await press(page.getByRole('button', { name: label }))
     await expect(page.getByRole('heading', { level: 1, name: '결제가 완료되었습니다!' })).toBeVisible()
     return (mock.api.callsTo('POST', '/api/payment/confirm')[0].body as { amount: number }).amount
   }
@@ -371,7 +368,7 @@ test.describe('요금제 변경', () => {
     mock.api.on('GET /api/payment/quote', (_call, route) => route.fulfill({ status: 404, headers: CORS_JSON, body: JSON.stringify({ error: 'Not Found' }) }))
     await openPricingAs(page, mock)
     await expect(card(page, '무료 플랜').getByRole('button', { name: '현재 플랜' })).toBeDisabled()
-    await press(page, card(page, 'Pro 플랜').getByRole('button'))
+    await press(card(page, 'Pro 플랜').getByRole('button'))
     await expect(page).toHaveURL(/\/payment\?plan=pro$/)
     const main = page.getByRole('main')
     await expect(main).toContainText('총 결제 금액₩6,900')
@@ -385,7 +382,7 @@ test.describe('요금제 변경', () => {
     await openPricingAs(page, mock)
     await expect(card(page, 'Standard 플랜').getByText('현재 플랜')).toBeVisible()
     await expect(card(page, 'Pro 플랜')).toContainText('지금 업그레이드: ₩5,450 (남은 기간 크레딧 ₩1,450 차감), 오늘부터 30일.')
-    await press(page, page.getByRole('button', { name: '지금 업그레이드' }))
+    await press(page.getByRole('button', { name: '지금 업그레이드' }))
     await expect(page).toHaveURL(/\/payment\?plan=pro$/)
     const main = page.getByRole('main')
     await expect(main).toContainText('요금제 가격₩6,900')
@@ -401,7 +398,7 @@ test.describe('요금제 변경', () => {
     mock.api.setSubscriptions(ALICE.id, 'pro')
     await openPricingAs(page, mock)
     await expect(card(page, 'Pro 플랜')).toContainText(/연장: ₩6,900, 지금 기간이 끝나는 \d+\/\d+부터 30일\./)
-    await press(page, card(page, 'Pro 플랜').getByRole('button', { name: '30일 연장' }))
+    await press(card(page, 'Pro 플랜').getByRole('button', { name: '30일 연장' }))
     await expect(page).toHaveURL(/\/payment\?plan=pro$/)
     await expect(page.getByTestId('checkout-change')).toContainText(/연장: ₩6,900/)
     await expect(page.getByRole('main')).toContainText(/이용 기간\d+\/\d+부터 30일 \(\d+\/\d+까지\)/)
@@ -414,7 +411,7 @@ test.describe('요금제 변경', () => {
     mock.api.setSubscriptions(ALICE.id, 'pro')
     await openPricingAs(page, mock)
     await expect(card(page, 'Standard 플랜')).toContainText(/예약: ₩2,900, 현재 기간이 끝나는 \d+\/\d+부터 Standard 30일\./)
-    await press(page, page.getByRole('button', { name: 'Standard 예약' }))
+    await press(page.getByRole('button', { name: 'Standard 예약' }))
     await expect(page).toHaveURL(/\/payment\?plan=standard$/)
     await expect(page.getByTestId('checkout-change')).toContainText(/예약: ₩2,900/)
     expect(await pay(page, mock, '₩2,900 결제하기', LATER)).toBe(2900)
@@ -440,14 +437,14 @@ test.describe('요금제 변경', () => {
     const section = page.getByRole('region', { name: '예약된 이용권' })
     await expect(section).toContainText(/Standard 플랜 · .*부터 30일 .* · 결제 금액 ₩2,900/)
     // 확인 창에서 "예약 유지"를 누르면 서버에 보내지 않는다
-    await press(page, section.getByRole('button', { name: '예약 취소 (전액 환불)' }))
+    await press(section.getByRole('button', { name: '예약 취소 (전액 환불)' }))
     const dialog = page.getByRole('dialog', { name: '예약을 취소할까요?' })
-    await press(page, dialog.getByRole('button', { name: '예약 유지' }))
+    await press(dialog.getByRole('button', { name: '예약 유지' }))
     await expect(dialog).toHaveCount(0)
     expect(mock.api.callsTo('POST', '/api/payment/scheduled/cancel')).toHaveLength(0)
 
-    await press(page, section.getByRole('button', { name: '예약 취소 (전액 환불)' }))
-    await press(page, dialog.getByRole('button', { name: '예약 취소', exact: true }))
+    await press(section.getByRole('button', { name: '예약 취소 (전액 환불)' }))
+    await press(dialog.getByRole('button', { name: '예약 취소', exact: true }))
     await expect(page.getByTestId('scheduled-cancelled')).toContainText('예약을 취소했습니다. 결제 금액은 전액 환불됩니다.')
     await expect(section).toHaveCount(0)
     const calls = mock.api.callsTo('POST', '/api/payment/scheduled/cancel')
@@ -480,7 +477,7 @@ test.describe('요금제 변경', () => {
     await expect(warn).toBeVisible()
     await expect(page.getByRole('button', { name: '무료로 시작하기' })).toBeDisabled()
     fail = false
-    await press(page, warn.getByRole('button', { name: '다시 시도' }))
+    await press(warn.getByRole('button', { name: '다시 시도' }))
     await expect(page.getByRole('button', { name: '30일 연장' })).toBeEnabled()
     await expect(warn).toHaveCount(0)
   })

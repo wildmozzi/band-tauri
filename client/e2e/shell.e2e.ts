@@ -556,8 +556,7 @@ test.describe('낮은 화면(320×568)의 메뉴 패널: 로그인·로그아웃
     await page.mouse.move(panel.x + panel.width / 2, panel.y + panel.height / 2)
     await page.mouse.wheel(0, -1000)
     await expect(signIn).toBeInViewport({ ratio: 1 })
-    const at = (await signIn.boundingBox())!
-    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
+    await signIn.click()
     await expect(page).toHaveURL(/\/auth$/)
   })
 
@@ -578,7 +577,7 @@ test.describe('낮은 화면(320×568)의 메뉴 패널: 로그인·로그아웃
     await expect(more(page)).toHaveCount(0)
     const box = (await signOut.boundingBox())!
     expect(box.y + box.height, '내리면 로그아웃이 패널 안에 보인다').toBeLessThanOrEqual(panel.y + panel.height)
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await signOut.click()
     await expect(siteHeader(page).getByRole('button', { name: '메뉴' })).toHaveAttribute('aria-expanded', 'false')
     await openSiteMenu(page)
     await expect(siteMenu(page).getByRole('link', { name: '로그인' })).toBeVisible()

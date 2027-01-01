@@ -44,13 +44,9 @@ async function openPreview(page: Page, query: string, ready: Locator) {
 const overflowX = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
 
 /** 누른 채 잠시 있다가 뗀다 — 누르는 사이에 배치가 움직이면 누름이 사라지거나 다른 것에 닿는다 */
-async function press(page: Page, target: Locator) {
-  await target.scrollIntoViewIfNeeded()
-  const box = (await target.boundingBox())!
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await page.mouse.down()
-  await page.waitForTimeout(120)
-  await page.mouse.up()
+async function press(target: Locator) {
+  // 자리는 Playwright가 맞춘다(상자가 멈출 때까지 기다리고 그 점에 이 요소가 있는지 본다 — 좌표를 한 번 재고 누르면 잰 뒤 배치가 움직일 때 옆 것을 누른다)
+  await target.click({ delay: 120 })
 }
 
 test.describe('모양 (미리보기)', () => {
@@ -204,9 +200,9 @@ test.describe('배치 (미리보기)', () => {
       const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('aria-label') ?? null, [center.x + dx, center.y + dy])
       expect(hit, `(${dx}, ${dy})`).toBe('태그 2개 더 보기')
     }
-    await press(page, more)
+    await press(more)
     await expect(myRooms(page).getByText('녹음가능')).toBeVisible()
-    await press(page, myRooms(page).getByRole('button', { name: '태그 접기' }))
+    await press(myRooms(page).getByRole('button', { name: '태그 접기' }))
     await expect(myRooms(page).getByText('녹음가능')).toHaveCount(0)
   })
 
@@ -269,21 +265,21 @@ test.describe('방 만들기 (실제 화면)', () => {
   test('진짜 누르기로 채워 만들면 그 방으로 간다', async ({ page, mock }) => {
     const id = acceptCreate(mock)
     await titleInput(page).fill('토요일 낮 잼')
-    await press(page, page.getByRole('button', { name: '커버곡', exact: true }))
+    await press(page.getByRole('button', { name: '커버곡', exact: true }))
     const tag = page.getByRole('textbox', { name: '직접 쓴 태그' })
     await tag.fill('토요일')
     await tag.press('Enter')
     await expect(page.getByRole('list', { name: '고른 태그' }).getByRole('listitem')).toHaveCount(2)
     expect(created(mock), '태그 칸의 Enter는 방을 만들지 않는다').toHaveLength(0)
     // 누를 때마다 줄이 생기고 사라지는 조작을 잇달아 누른다
-    await press(page, page.getByRole('button', { name: '커버곡 태그 빼기' }))
-    await press(page, page.getByRole('button', { name: '기타 자리 늘리기' }))
-    await press(page, page.getByRole('button', { name: '보컬 빼기' }))
+    await press(page.getByRole('button', { name: '커버곡 태그 빼기' }))
+    await press(page.getByRole('button', { name: '기타 자리 늘리기' }))
+    await press(page.getByRole('button', { name: '보컬 빼기' }))
     await page.getByRole('combobox', { name: '악기 추가' }).selectOption('other')
-    await press(page, page.getByText('합주실 목록에 공개'))
-    await press(page, page.getByText('비밀번호 사용'))
+    await press(page.getByText('합주실 목록에 공개'))
+    await press(page.getByText('비밀번호 사용'))
     await page.getByLabel('합주실 비밀번호').fill('bluenote42')
-    await press(page, createButton(page))
+    await press(createButton(page))
     await expect(page).toHaveURL(new RegExp(`/rooms/${id}$`))
     expect(created(mock)).toHaveLength(1)
     expect(created(mock)[0].body).toMatchObject({
@@ -305,7 +301,7 @@ test.describe('방 만들기 (실제 화면)', () => {
   test('제목을 비운 채 아래의 만들기를 누르면 제목 칸이 머리글에 가리지 않고 화면에 올라와 포커스를 받는다', async ({ page, mock }) => {
     acceptCreate(mock)
     await page.setViewportSize({ width: 1000, height: 420 })
-    await press(page, createButton(page))
+    await press(createButton(page))
     await expect(titleInput(page)).toBeFocused()
     await expect(titleInput(page)).toHaveAccessibleDescription('방 제목을 입력하세요.')
     const input = (await titleInput(page).boundingBox())!
@@ -324,10 +320,10 @@ test.describe('방 만들기 (실제 화면)', () => {
     consoleErrors.allow(/status of 400|Room creation error/)
     mock.api.on('POST /api/rooms', (_call, route) => fulfillJson(route, 400, { success: false, error: '방을 너무 많이 만들었습니다.' }))
     await titleInput(page).fill('월요일 잼')
-    await press(page, createButton(page))
+    await press(createButton(page))
     await expect(page.getByRole('alert')).toContainText('방을 너무 많이 만들었습니다.')
     await expect(titleInput(page)).toHaveValue('월요일 잼')
-    await press(page, page.getByRole('button', { name: '취소' }))
+    await press(page.getByRole('button', { name: '취소' }))
     await expect(page).toHaveURL(/\/rooms$/)
   })
 })
@@ -350,12 +346,12 @@ test.describe('내 합주실 (실제 화면)', () => {
     await page.keyboard.press('Enter')
     await expect(editor(page)).toBeFocused()
     await titleInput(editor(page)).fill('')
-    await press(page, editor(page).getByRole('button', { name: '저장' }))
+    await press(editor(page).getByRole('button', { name: '저장' }))
     await expect(titleInput(editor(page))).toBeFocused()
     await expect(titleInput(editor(page))).toHaveAccessibleDescription('방 제목을 입력하세요.')
     await titleInput(editor(page)).fill('일요일 록 잼')
-    await press(page, editor(page).getByText('자유 참여'))
-    await press(page, editor(page).getByRole('button', { name: '저장' }))
+    await press(editor(page).getByText('자유 참여'))
+    await press(editor(page).getByRole('button', { name: '저장' }))
     await expect(editor(page)).toHaveCount(0)
     await expect(myRooms(page).getByRole('heading', { level: 3, name: '일요일 록 잼' })).toBeVisible()
     expect(mock.supabase.db.table('rooms').find((r) => r.id === ROCK_ROOM.id)).toMatchObject({ title: '일요일 록 잼', free_join: false })
@@ -368,25 +364,25 @@ test.describe('내 합주실 (실제 화면)', () => {
   })
 
   test('삭제: 취소하면 남고, 확인하면 사라진다', async ({ page, mock, browserName }) => {
-    await press(page, page.getByRole('button', { name: '내 합주실' }))
+    await press(page.getByRole('button', { name: '내 합주실' }))
     const remove = mine(page, PRIVATE_ROOM.title).getByRole('button', { name: '삭제' })
     const ask = page.getByRole('dialog', { name: '이 합주실을 삭제할까요?' })
-    await press(page, remove)
-    await press(page, ask.getByRole('button', { name: '취소' }))
+    await press(remove)
+    await press(ask.getByRole('button', { name: '취소' }))
     await expect(ask).toHaveCount(0)
     await expect(remove).toBeVisible()
     // 확인 창을 닫으면 연 자리로(WebKit은 Safari처럼 눌러도 버튼에 포커스를 주지 않아 돌아갈 자리가 없다)
     if (browserName !== 'webkit') await expect(remove).toBeFocused()
-    await press(page, remove)
-    await press(page, ask.getByRole('button', { name: '삭제' }))
+    await press(remove)
+    await press(ask.getByRole('button', { name: '삭제' }))
     await expect(myRooms(page).getByRole('heading', { level: 3 })).toHaveText([ROCK_ROOM.title])
     expect(mock.supabase.db.table('rooms').some((r) => r.id === PRIVATE_ROOM.id)).toBe(false)
   })
 
   test('입장을 누르면 대화상자가 닫히고 그 방으로 간다', async ({ page, mock }) => {
     mock.signaling.setRoom(PRIVATE_ROOM.id, { participants: [] })
-    await press(page, page.getByRole('button', { name: '내 합주실' }))
-    await press(page, mine(page, PRIVATE_ROOM.title).getByRole('link', { name: '입장' }))
+    await press(page.getByRole('button', { name: '내 합주실' }))
+    await press(mine(page, PRIVATE_ROOM.title).getByRole('link', { name: '입장' }))
     await expect(page).toHaveURL(new RegExp(`/rooms/${PRIVATE_ROOM.id}$`))
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(page.getByRole('heading', { level: 1, name: PRIVATE_ROOM.title })).toBeVisible()

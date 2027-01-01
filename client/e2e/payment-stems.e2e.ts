@@ -5,12 +5,9 @@ import { siteHeader } from './screens'
 import { expect, test } from './test'
 
 /** 마우스를 내렸다 올린다(진짜 누르기) */
-async function press(page: Page, target: Locator) {
-  await target.scrollIntoViewIfNeeded()
-  const box = (await target.boundingBox())!
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await page.mouse.down()
-  await page.mouse.up()
+async function press(target: Locator) {
+  // 자리는 Playwright가 맞춘다(상자가 멈출 때까지 기다리고 그 점에 이 요소가 있는지 본다 — 좌표를 한 번 재고 누르면 잰 뒤 배치가 움직일 때 옆 것을 누른다)
+  await target.click()
 }
 
 test.describe('결제', () => {
@@ -38,16 +35,16 @@ test.describe('결제', () => {
     // 요금제 화면에서 진입 (직접 URL 진입은 아래 테스트)
     await page.goto('/pricing')
     await expect(siteHeader(page).getByText(ALICE.email, { exact: true })).toBeVisible()
-    await press(page, page.getByRole('button', { name: 'Standard 시작하기' }))
+    await press(page.getByRole('button', { name: 'Standard 시작하기' }))
     await expect(page).toHaveURL(/\/payment\?plan=standard$/)
     await expect(page.getByRole('heading', { name: '결제하기' })).toBeVisible()
     const pay = page.getByRole('button', { name: '₩2,900 결제하기' })
     await expect(pay).toBeDisabled()
     // 사용자가 누르는 글자(label)를 누른다 — 실제 체크박스는 보이지 않게 겹쳐 있다 (P3-12 ⑪)
     const agree = page.getByRole('checkbox', { name: '이용약관 및 개인정보처리방침에 동의합니다.' })
-    await press(page, page.getByText('이용약관 및 개인정보처리방침에 동의합니다.'))
+    await press(page.getByText('이용약관 및 개인정보처리방침에 동의합니다.'))
     await expect(agree).toBeChecked()
-    await press(page, pay)
+    await press(pay)
 
     // 토스 결제창(스텁) → successUrl → 승인 503 → 결제 확인 중
     await expect(page).toHaveURL(/\/payment\/success\?planType=standard&paymentKey=pk_e2e_test&orderId=order_e2e_standard_1&amount=2900/)
@@ -132,8 +129,8 @@ test.describe('음원 분리', () => {
     const requested = await serveStemAudio(page)
     await mock.loginAs(ALICE)
     await page.goto('/karaoke')
-    await press(page, page.getByRole('button', { name: '이전 분리 결과 보기' }))
-    await press(page, history(page).getByRole('listitem').first().getByRole('button', { name: '불러오기' }))
+    await press(page.getByRole('button', { name: '이전 분리 결과 보기' }))
+    await press(history(page).getByRole('listitem').first().getByRole('button', { name: '불러오기' }))
 
     // 그 기록에 있는 세션만(피아노·기타 없음) 받아 올린다
     await expect(page.getByRole('status')).toHaveText(`"${STEM_HISTORY[0].original_filename}" 불러오기 완료`)
@@ -146,7 +143,7 @@ test.describe('음원 분리', () => {
     await expect(seek).toHaveAttribute('aria-valuetext', '0:00 / 0:00')
 
     // 세션 끄기 → 그 볼륨이 꺼진다
-    await press(page, page.getByTestId('stem-drums').locator('label'))
+    await press(page.getByTestId('stem-drums').locator('label'))
     await expect(mixer(page).getByRole('switch', { name: '드럼' })).not.toBeChecked()
     await expect(mixer(page).getByRole('slider', { name: '드럼 볼륨' })).toBeDisabled()
 
@@ -154,10 +151,10 @@ test.describe('음원 분리', () => {
     const play = player(page).getByRole('button', { name: '재생', exact: true })
     const pause = player(page).getByRole('button', { name: '일시정지' })
     const stop = player(page).getByRole('button', { name: '정지', exact: true })
-    await press(page, play)
+    await press(play)
     await expect(pause).toBeEnabled()
     await expect(play).toBeDisabled()
-    await press(page, pause)
+    await press(pause)
     await expect(play).toBeEnabled()
     // 재생 위치는 키보드로도 옮긴다(P2-41 ⑤) — 슬라이더라 Tab에 멈추고 End·Home으로 끝·처음
     await seek.focus()
@@ -165,16 +162,16 @@ test.describe('음원 분리', () => {
     await expect(seek).toHaveAttribute('aria-valuenow', '100')
     await page.keyboard.press('Home')
     await expect(seek).toHaveAttribute('aria-valuenow', '0')
-    await press(page, stop)
+    await press(stop)
     await expect(stop).toBeDisabled()
 
     // 내려받기: 스템 주소에서 받아 "<세션>.ogg"로 저장한다
     const downloading = page.waitForEvent('download')
-    await press(page, page.getByRole('button', { name: '보컬 다운로드' }))
+    await press(page.getByRole('button', { name: '보컬 다운로드' }))
     expect((await downloading).suggestedFilename()).toBe('vocals.ogg')
 
     // 다시 열면 불러온 기록이 표시돼 있다
-    await press(page, page.getByRole('button', { name: '이전 분리 결과 보기' }))
+    await press(page.getByRole('button', { name: '이전 분리 결과 보기' }))
     await expect(history(page).getByRole('listitem').first()).toHaveAttribute('aria-current', 'true')
   })
 
@@ -203,7 +200,7 @@ test.describe('음원 분리', () => {
     await expect(submit).toBeDisabled()
     await page.getByLabel('MP3 파일', { exact: true }).setInputFiles({ name: 'new-song.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('ID3-e2e-mp3') })
     await expect(page.getByTestId('stem-upload-file')).toHaveText('new-song.mp3')
-    await press(page, submit)
+    await press(submit)
 
     await expect(page.getByRole('status')).toHaveText('음원 분리 완료!')
     expect(uploads).toHaveLength(1)
@@ -236,8 +233,8 @@ test.describe('음원 분리', () => {
     await page.goto('/karaoke')
     const name = live.original_filename.replace('.mp3', ' (1).mp3')
     await page.getByLabel('MP3 파일', { exact: true }).setInputFiles({ name, mimeType: 'audio/mpeg', buffer: Buffer.from('ID3-e2e-mp3') })
-    await press(page, page.getByRole('button', { name: '업로드 및 분리' }))
-    await press(page, page.getByRole('dialog', { name: '같은 이름의 분리 기록이 있습니다' }).getByRole('button', { name: '계속 분리' }))
+    await press(page.getByRole('button', { name: '업로드 및 분리' }))
+    await press(page.getByRole('dialog', { name: '같은 이름의 분리 기록이 있습니다' }).getByRole('button', { name: '계속 분리' }))
 
     await expect(page.getByRole('alert').filter({ hasText: /^오류:/ })).toHaveText(`오류: ${reason}`) // 화면 안 안내
     // 화면 안 안내가 있으니 알림 줄로 한 번 더 읽지 않는다
