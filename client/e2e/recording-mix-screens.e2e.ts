@@ -47,14 +47,13 @@ const openMix = (page: Page, query = '') => openPreview(page, `screen=mix${query
 /** 본문(main — 미리보기는 머리글도 든다) 안에서 보이는 누르는 것 전부(브라우저가 그리는 재생 막대는 뺀다) */
 const pressables = (page: Page) => page.getByRole('main').locator('button, a, input')
 
-/** 진짜 누르기: 마우스를 내리고 잠시 뒤 올린다 — 누르는 사이에 배치가 움직이면 누름이 사라지거나 다른 것에 닿는다 */
-async function press(page: Page, target: Locator) {
-  await target.scrollIntoViewIfNeeded()
-  const box = (await target.boundingBox())!
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await page.mouse.down()
-  await page.waitForTimeout(80)
-  await page.mouse.up()
+/**
+ * 진짜 누르기: 마우스를 내리고 잠시 뒤 올린다 — 누르는 사이에 배치가 움직이면 누름이 사라지거나 다른 것에 닿는다.
+ * 누르기 전의 자리는 Playwright가 맞춘다(상자가 멈출 때까지 기다리고, 그 점에 이 요소가 있는지 본다). 좌표를 한 번 재고
+ * page.mouse로 누르면 잰 뒤 웹 글꼴이 바뀌어 배치가 움직일 때 옆 것을 누른다(Mix Lab 머리글 두 줄→한 줄, P3-flake4)
+ */
+async function press(target: Locator) {
+  await target.click({ delay: 80 })
 }
 
 test.describe('모양 (미리보기)', () => {
@@ -149,11 +148,11 @@ test.describe('동작 (실제 화면, 진짜 누르기)', () => {
     await expect(again).toBeDisabled()
     await expect(takeBoard(page)).toContainText('첫 테이크를 기록하면 바로 공유 목록에 추가됩니다.')
 
-    await press(page, start)
+    await press(start)
     await expect(page.getByRole('heading', { name: 'REC 진행 중' })).toBeVisible()
     await expect(page.getByText('REC · 실시간 입력 중')).toBeVisible()
     await expect(start).toBeDisabled()
-    await press(page, stop)
+    await press(stop)
     await expect(page.getByRole('heading', { name: '미리듣기', exact: true })).toBeVisible()
     const preview = page.getByRole('region', { name: '녹음 미리듣기' })
     await expect(preview.getByRole('link', { name: '로컬 저장' })).toHaveAttribute('download', 'indigomuse-sketch.webm')
@@ -163,24 +162,24 @@ test.describe('동작 (실제 화면, 진짜 누르기)', () => {
 
     // 다운로드는 실제로 파일을 준다
     const download = page.waitForEvent('download')
-    await press(page, takeBoard(page).getByRole('link', { name: 'Take 01 다운로드' }))
+    await press(takeBoard(page).getByRole('link', { name: 'Take 01 다운로드' }))
     expect((await download).suggestedFilename()).toBe('Take 01.webm')
 
-    await press(page, again)
+    await press(again)
     await expect(page.getByRole('heading', { name: '대기 중' })).toBeVisible()
     await expect(preview).toHaveCount(0)
     await expect(again).toBeDisabled()
     await expect(takeBoard(page).getByRole('listitem')).toHaveCount(1)
 
-    await press(page, start)
-    await press(page, stop)
+    await press(start)
+    await press(stop)
     await expect(takeBoard(page).getByRole('listitem').first()).toContainText('Take 02')
   })
 
   test('녹음: 마이크 권한을 거절하면 알림 문구, 대기 그대로', async ({ page }) => {
     await installFakeRecorder(page, { deny: true })
     await page.goto('/recording')
-    await press(page, page.getByRole('button', { name: '녹음 시작' }))
+    await press(page.getByRole('button', { name: '녹음 시작' }))
     await expect(page.getByRole('alert')).toHaveText('마이크 권한이 필요합니다.')
     await expect(page.getByRole('heading', { name: '대기 중' })).toBeVisible()
   })
@@ -191,7 +190,7 @@ test.describe('동작 (실제 화면, 진짜 누르기)', () => {
     await expect(page.getByText('Balance Score · 34')).toBeVisible()
     await expect(preset(page, 'Wide Room')).toHaveAttribute('aria-pressed', 'true')
 
-    await press(page, preset(page, 'Tight Pocket'))
+    await press(preset(page, 'Tight Pocket'))
     await expect(preset(page, 'Tight Pocket')).toHaveAttribute('aria-pressed', 'true')
     await expect(preset(page, 'Wide Room')).toHaveAttribute('aria-pressed', 'false')
     const drums = track(page, 'Pocket Drums')

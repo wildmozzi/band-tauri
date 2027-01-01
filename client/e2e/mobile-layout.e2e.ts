@@ -33,6 +33,20 @@ const LANDSCAPE = [
 ]
 const ALL = [...NARROW, { width: 1024, height: 768 }]
 
+/**
+ * 그 자리를 손가락으로 두드리거나(터치) 마우스를 내렸다 올린다(진짜 포인터 이벤트). at은 가로 위치(0~1).
+ * Playwright의 click/tap을 쓴다: 상자가 두 프레임 같을 때까지 기다리고, 누를 점에 실제로 그 요소가 있는지 보고, 딴 요소가
+ * 받으면 다시 잰다. 좌표를 한 번 재고 page.mouse로 누르면 잰 뒤 배치가 움직일 때(웹 글꼴이 늦게 바뀌어 Mix Lab 머리글이
+ * 두 줄→한 줄이 되면 프리셋 카드가 56px 올라간다) 옆 카드를 누른다 — 부하 중 흔들림(P3-flake4).
+ */
+async function tapOrPress(target: Locator, touch: boolean, at = 0.5) {
+  // 가운데가 아니면 크기로 점을 정한다(요소 안 상대 위치 — 누를 때 Playwright가 그때의 상자에 더한다)
+  const box = at === 0.5 ? null : await target.boundingBox()
+  const position = box ? { x: box.width * at, y: box.height / 2 } : undefined
+  if (touch) return target.tap({ position })
+  await target.click({ position })
+}
+
 async function horizontalOverflow(page: Page): Promise<number> {
   return page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
 }
@@ -622,17 +636,6 @@ test.describe('좁은 화면: 커뮤니티 터치 대상 44px (P3-24 후속)', (
 })
 
 test.describe('좁은 화면: 커뮤니티 주요 버튼을 진짜로 누른다 (UI 개편 3단계 e)', () => {
-  /** 그 자리를 손가락으로 두드리거나(터치) 마우스를 내렸다 올린다 */
-  async function tapOrPress(page: Page, target: Locator, touch: boolean) {
-    await target.scrollIntoViewIfNeeded()
-    const b = (await target.boundingBox())!
-    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2]
-    if (touch) return page.touchscreen.tap(x, y)
-    await page.mouse.move(x, y)
-    await page.mouse.down()
-    await page.mouse.up()
-  }
-
   test('목록의 악기·태그·필터 해제·좋아요·글 링크, 상세의 좋아요·댓글 작성·목록으로, 글 작성', async ({ page, mock, hasTouch }) => {
     test.setTimeout(60_000)
     await mock.loginAs(BOB)
@@ -644,51 +647,41 @@ test.describe('좁은 화면: 커뮤니티 주요 버튼을 진짜로 누른다 
       const instruments = page.getByRole('group', { name: '악기' })
       await expect(board.getByRole('link', { name: GUITAR_POST.title })).toBeVisible()
 
-      await tapOrPress(page, instruments.getByRole('button', { name: '드럼' }), touch)
+      await tapOrPress(instruments.getByRole('button', { name: '드럼' }), touch)
       await expect(board.getByRole('link', { name: GUITAR_POST.title }), `${how}: 악기`).toHaveCount(0)
-      await tapOrPress(page, instruments.getByRole('button', { name: '전체' }), touch)
-      await tapOrPress(page, board.getByRole('button', { name: '#톤' }), touch)
+      await tapOrPress(instruments.getByRole('button', { name: '전체' }), touch)
+      await tapOrPress(board.getByRole('button', { name: '#톤' }), touch)
       await expect(board.getByRole('link', { name: DRUM_POST.title }), `${how}: 태그`).toHaveCount(0)
-      await tapOrPress(page, board.getByRole('button', { name: '필터 해제' }), touch)
+      await tapOrPress(board.getByRole('button', { name: '필터 해제' }), touch)
       await expect(board.getByRole('link', { name: DRUM_POST.title })).toBeVisible()
 
       const listLike = page.getByTestId(`post-like-${DRUM_POST.id}`)
       const wasLiked = await listLike.getAttribute('aria-pressed')
-      await tapOrPress(page, listLike, touch)
+      await tapOrPress(listLike, touch)
       await expect(listLike, `${how}: 목록 좋아요`).toHaveAttribute('aria-pressed', wasLiked === 'true' ? 'false' : 'true')
 
-      await tapOrPress(page, board.getByRole('link', { name: GUITAR_POST.title }), touch)
+      await tapOrPress(board.getByRole('link', { name: GUITAR_POST.title }), touch)
       await expect(page.getByRole('heading', { level: 1, name: GUITAR_POST.title }), `${how}: 글 링크`).toBeVisible()
       const detailLike = page.getByTestId('post-like-button')
       const detailLiked = await detailLike.getAttribute('aria-pressed')
-      await tapOrPress(page, detailLike, touch)
+      await tapOrPress(detailLike, touch)
       await expect(detailLike, `${how}: 상세 좋아요`).toHaveAttribute('aria-pressed', detailLiked === 'true' ? 'false' : 'true')
 
       const comments = page.getByTestId('comment')
       const before = await comments.count()
       await page.getByRole('textbox', { name: '댓글' }).fill(`${how}로 남긴 댓글`)
-      await tapOrPress(page, page.getByRole('button', { name: '댓글 작성' }), touch)
+      await tapOrPress(page.getByRole('button', { name: '댓글 작성' }), touch)
       await expect(comments, `${how}: 댓글 작성`).toHaveCount(before + 1)
 
-      await tapOrPress(page, page.getByRole('link', { name: '목록으로' }), touch)
+      await tapOrPress(page.getByRole('link', { name: '목록으로' }), touch)
       await expect(page).toHaveURL(/\/community$/)
-      await tapOrPress(page, page.getByRole('link', { name: '글 작성' }), touch)
+      await tapOrPress(page.getByRole('link', { name: '글 작성' }), touch)
       await expect(page.getByRole('heading', { level: 1, name: '새 게시물 작성' }), `${how}: 글 작성`).toBeVisible()
     }
   })
 })
 
 test.describe('좁은 화면: 녹음·Mix Lab 주요 버튼을 진짜로 누른다 (UI 개편 4단계 c)', () => {
-  async function tapOrPress(page: Page, target: Locator, touch: boolean) {
-    await target.scrollIntoViewIfNeeded()
-    const b = (await target.boundingBox())!
-    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2]
-    if (touch) return page.touchscreen.tap(x, y)
-    await page.mouse.move(x, y)
-    await page.mouse.down()
-    await page.mouse.up()
-  }
-
   test('녹음 시작·정지·다시 녹음, Mix Lab 프리셋', async ({ page, hasTouch }) => {
     await installFakeRecorder(page)
     await page.setViewportSize(PHONES[0])
@@ -696,17 +689,17 @@ test.describe('좁은 화면: 녹음·Mix Lab 주요 버튼을 진짜로 누른�
       const how = touch ? '터치' : '마우스'
       await page.goto('/recording')
       const board = page.getByRole('region', { name: '테이크 보관함' })
-      await tapOrPress(page, page.getByRole('button', { name: '녹음 시작' }), touch)
+      await tapOrPress(page.getByRole('button', { name: '녹음 시작' }), touch)
       await expect(page.getByRole('heading', { name: 'REC 진행 중' }), `${how}: 녹음 시작`).toBeVisible()
-      await tapOrPress(page, page.getByRole('button', { name: '정지' }), touch)
+      await tapOrPress(page.getByRole('button', { name: '정지' }), touch)
       await expect(page.getByRole('region', { name: '녹음 미리듣기' }), `${how}: 정지`).toBeVisible()
       await expect(board.getByRole('listitem')).toHaveCount(1)
-      await tapOrPress(page, page.getByRole('button', { name: '다시 녹음' }), touch)
+      await tapOrPress(page.getByRole('button', { name: '다시 녹음' }), touch)
       await expect(page.getByRole('heading', { name: '대기 중' }), `${how}: 다시 녹음`).toBeVisible()
 
       await page.goto('/mix')
       const tight = page.getByRole('button', { name: /^Tight Pocket/ })
-      await tapOrPress(page, tight, touch)
+      await tapOrPress(tight, touch)
       await expect(tight, `${how}: 프리셋`).toHaveAttribute('aria-pressed', 'true')
       await expect(page.getByRole('slider', { name: 'Pocket Drums 볼륨' })).toHaveValue('76')
     }
@@ -1221,33 +1214,22 @@ test.describe('좁은 화면: 메뉴 패널의 포커스 (#275 재리뷰 M-5·L-
 })
 
 test.describe('좁은 화면: 노래방 주요 조작을 진짜로 누른다 (UI 개편 4단계 b)', () => {
-  /** 그 자리를 손가락으로 두드리거나(터치) 마우스를 내렸다 올린다. at은 가로 위치(0~1) */
-  async function tapOrPress(page: Page, target: Locator, touch: boolean, at = 0.5) {
-    await target.scrollIntoViewIfNeeded()
-    const b = (await target.boundingBox())!
-    const [x, y] = [b.x + b.width * at, b.y + b.height / 2]
-    if (touch) return page.touchscreen.tap(x, y)
-    await page.mouse.move(x, y)
-    await page.mouse.down()
-    await page.mouse.up()
-  }
-
   /** 미리보기(가짜 상태)의 주요 조작을 차례로 누른다 — touches의 방식마다 한 번씩 */
   async function pressThrough(page: Page, touches: boolean[]) {
     await page.setViewportSize(PHONES[0])
     for (const touch of touches) {
       const how = touch ? '터치' : '마우스'
       await page.goto('/dev/shell?screen=karaoke&user=member')
-      await tapOrPress(page, page.getByRole('button', { name: '이전 분리 결과 보기' }), touch)
+      await tapOrPress(page.getByRole('button', { name: '이전 분리 결과 보기' }), touch)
       const history = page.getByRole('region', { name: '분리 히스토리' })
-      await tapOrPress(page, history.getByRole('listitem').first().getByRole('button', { name: '불러오기' }), touch)
+      await tapOrPress(history.getByRole('listitem').first().getByRole('button', { name: '불러오기' }), touch)
       await expect(history, `${how}: 불러오기`).toHaveCount(0)
       const mixer = page.getByRole('region', { name: '세션 선택' })
       await expect(mixer.getByRole('switch').first()).toBeVisible()
 
       const stem = mixer.getByRole('listitem').first()
       const wasOn = await stem.getByRole('switch').isChecked()
-      await tapOrPress(page, stem.locator('label'), touch)
+      await tapOrPress(stem.locator('label'), touch)
       await expect(stem.getByRole('switch'), `${how}: 세션 끄기`).toBeChecked({ checked: !wasOn })
       await expect(stem.getByRole('slider'), `${how}: 끈 세션의 볼륨`).toBeEnabled({ enabled: !wasOn })
 
@@ -1255,19 +1237,19 @@ test.describe('좁은 화면: 노래방 주요 조작을 진짜로 누른다 (UI
       const play = player.getByRole('button', { name: '재생', exact: true })
       const pause = player.getByRole('button', { name: '일시정지' })
       const stop = player.getByRole('button', { name: '정지', exact: true })
-      await tapOrPress(page, play, touch)
+      await tapOrPress(play, touch)
       await expect(pause, `${how}: 재생`).toBeEnabled()
-      await tapOrPress(page, pause, touch)
+      await tapOrPress(pause, touch)
       await expect(play, `${how}: 일시정지`).toBeEnabled()
       const seek = player.getByRole('slider', { name: '재생 위치' })
-      await tapOrPress(page, seek, touch, 0.75)
+      await tapOrPress(seek, touch, 0.75)
       await expect(seek, `${how}: 재생 위치`).toHaveAttribute('aria-valuenow', /^7[4-6]$/)
-      await tapOrPress(page, stop, touch)
+      await tapOrPress(stop, touch)
       await expect(stop, `${how}: 정지`).toBeDisabled()
 
-      await tapOrPress(page, page.getByRole('tab', { name: '가상음악' }), touch)
+      await tapOrPress(page.getByRole('tab', { name: '가상음악' }), touch)
       const instruments = page.getByRole('group', { name: '악기 선택 (복수 선택 가능)' })
-      await tapOrPress(page, instruments.locator('label').filter({ hasText: '드럼' }), touch)
+      await tapOrPress(instruments.locator('label').filter({ hasText: '드럼' }), touch)
       await expect(instruments.getByRole('checkbox', { name: '드럼' }), `${how}: 악기`).toBeChecked()
     }
   }
@@ -1292,17 +1274,6 @@ test.describe('좁은 화면: 노래방 주요 조작을 진짜로 누른다 (UI
 })
 
 test.describe('좁은 화면: 결제 주요 버튼을 진짜로 누른다 (UI 개편 4단계 a)', () => {
-  /** 그 자리를 손가락으로 두드리거나(터치) 마우스를 내렸다 올린다 */
-  async function tapOrPress(page: Page, target: Locator, touch: boolean) {
-    await target.scrollIntoViewIfNeeded()
-    const b = (await target.boundingBox())!
-    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2]
-    if (touch) return page.touchscreen.tap(x, y)
-    await page.mouse.move(x, y)
-    await page.mouse.down()
-    await page.mouse.up()
-  }
-
   test('요금제 시작하기 → 약관 동의 → 결제 버튼: 주문 한 번, 결제창(스텁)이 서버 주문 값으로 돌아온다', async ({ page, mock, hasTouch }) => {
     test.setTimeout(60_000)
     // 결제 완료 화면이 보내는 승인 — 성공으로 답한다
@@ -1316,14 +1287,14 @@ test.describe('좁은 화면: 결제 주요 버튼을 진짜로 누른다 (UI �
       const how = touch ? '터치' : '마우스'
       await page.goto('/pricing')
       await expect(page.getByRole('heading', { level: 1, name: '합주의 새로운 경험을 시작하세요' })).toBeVisible()
-      await tapOrPress(page, page.getByRole('button', { name: 'Standard 시작하기' }), touch)
+      await tapOrPress(page.getByRole('button', { name: 'Standard 시작하기' }), touch)
       await expect(page, `${how}: 요금제 버튼`).toHaveURL(/\/payment\?plan=standard$/)
 
       const pay = page.getByRole('button', { name: '₩2,900 결제하기' })
       await expect(pay).toBeDisabled()
-      await tapOrPress(page, page.getByText('이용약관 및 개인정보처리방침에 동의합니다.'), touch)
+      await tapOrPress(page.getByText('이용약관 및 개인정보처리방침에 동의합니다.'), touch)
       await expect(page.getByRole('checkbox', { name: '이용약관 및 개인정보처리방침에 동의합니다.' }), `${how}: 약관`).toBeChecked()
-      await tapOrPress(page, pay, touch)
+      await tapOrPress(pay, touch)
       await expect(page, `${how}: 결제 버튼`).toHaveURL(/\/payment\/success\?planType=standard&paymentKey=pk_e2e_test&orderId=order_e2e_standard_1&amount=2900$/)
       // 결제 완료 화면(지연 묶음)이 다 뜬 뒤에 다음 차례로 — 받는 도중에 떠나면 WebKit이 받기 실패를 콘솔에 남긴다
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
@@ -1353,7 +1324,7 @@ test.describe('좁은 화면: 결제 주요 버튼을 진짜로 누른다 (UI �
     const proCard = page.getByRole('article', { name: 'Pro 플랜' })
     await expect(proCard.getByRole('button', { name: '30일 연장' })).toBeEnabled()
 
-    await tapOrPress(page, page.getByRole('button', { name: '무료로 시작하기' }), hasTouch)
+    await tapOrPress(page.getByRole('button', { name: '무료로 시작하기' }), hasTouch)
     const dialog = page.getByRole('dialog', { name: '무료 플랜으로 변경할까요?' })
     await expect(dialog).toBeVisible()
     // 창이 화면 폭 안에 있고, 누르는 것이 44px 이상이다
@@ -1367,21 +1338,21 @@ test.describe('좁은 화면: 결제 주요 버튼을 진짜로 누른다 (UI �
     }
 
     // 거절: 창이 닫히지 않고 그 안에 이유가 보인다
-    await tapOrPress(page, dialog.getByRole('button', { name: '무료 플랜으로 변경' }), hasTouch)
+    await tapOrPress(dialog.getByRole('button', { name: '무료 플랜으로 변경' }), hasTouch)
     await expect(dialog.getByRole('alert')).toContainText('결제 시스템을 일시적으로 사용할 수 없습니다.')
     await expect(dialog.getByRole('alert')).toBeInViewport()
     await expect(dialog.getByRole('button', { name: '다시 시도' })).toBeInViewport()
 
     // 다시 시도 → 결과 안내가 보이는 곳에 뜨고 포커스가 그리로 간다
     fail = false
-    await tapOrPress(page, dialog.getByRole('button', { name: '다시 시도' }), hasTouch)
+    await tapOrPress(dialog.getByRole('button', { name: '다시 시도' }), hasTouch)
     const done = page.getByRole('status').filter({ hasText: '지금 요금제는 무료 플랜입니다.' })
     await expect(done).toBeInViewport()
     await expect(dialog).toHaveCount(0)
     expect(await done.evaluate((notice) => document.activeElement !== document.body && document.activeElement!.contains(notice))).toBe(true)
     const close = done.getByRole('button', { name: '닫기' })
     expect(Math.min(...Object.values(await close.evaluate((b) => ({ w: b.getBoundingClientRect().width, h: b.getBoundingClientRect().height }))))).toBeGreaterThanOrEqual(44)
-    await tapOrPress(page, close, hasTouch)
+    await tapOrPress(close, hasTouch)
     await expect(done).toHaveCount(0)
     await expect(page.getByRole('article', { name: '무료 플랜' }).getByRole('button', { name: '현재 플랜' })).toBeDisabled()
     expect(mock.api.callsTo('POST', '/api/payment/change-plan')).toHaveLength(2)
