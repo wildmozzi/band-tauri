@@ -218,3 +218,33 @@ test('느린 보내기만 따로 담는다', () => {
   assert.deepEqual(r.level, { n: 0, fromUs: null, toUs: null, rows: [] })
   assert.equal(r.overUs, 20_000)
 })
+
+test('실행 요약: 믹스 탭 통계(EngineStats.mixTap)는 구간의 끝 − 처음, 떼인 스레드는 해제 뒤 값 — 없던 옛 기록에는 빈칸', () => {
+  const tap = (over) => ({ subscribed: true, subscriptionId: 77, droppedFrames: 0, overflows: 0, sendMaxMs: 0.4, slowSends: 0, detached: 0, detachedNow: 0, ...over })
+  const run = fakeRun(130)
+  const page = { ...run.page, subscriptionId: 77, mixTap0: tap({ droppedFrames: 480, overflows: 1, sendMaxMs: 3.256 }), mixTap1: tap({ droppedFrames: 48_480, overflows: 3, sendMaxMs: 1012.5, slowSends: 2 }), mixTapAfter: tap({ subscribed: false, subscriptionId: 0, detached: 1, detachedNow: 1 }) }
+  const a = analyze({ ...run, page })
+  const { start, end, after, ...summary } = a.mixTap
+  assert.deepEqual(summary, { droppedFrames: 48_000, overflows: 2, slowSends: 2, sendMaxMs: 1012.5, sendMaxStartMs: 3.26, subscriptionId: 77, subscriptionKept: true, detached: 1, detachedNow: 1 })
+  assert.deepEqual([start, end, after], [page.mixTap0, page.mixTap1, page.mixTapAfter])
+  const f = flatten({ round: 0, condition: 'e2-vis', result: a })
+  assert.deepEqual([f.tapDroppedFrames, f.tapOverflows, f.tapSlowSends, f.tapSendMaxMs, f.tapSendMaxStartMs, f.tapSubscriptionId, f.tapSubscriptionLost, f.tapDetached, f.tapDetachedNow], [48_000, 2, 2, 1012.5, 3.26, 77, 0, 1, 1])
+  const md = renderMarkdown([{ round: 0, condition: 'e2-vis', result: a }], ['e2-vis'])
+  assert.match(md, /\| mixTap: 넘쳐 버린 프레임\(재는 동안\) \| 48000 \(1실행\) \|/)
+  assert.match(md, /\| mixTap: 가장 긴 보내기 ms\(엔진 시작부터, 구간 끝\) \| 1012\.5 \[1012\.5~1012\.5\] \|/)
+  // 구간 안에서 구독이 바뀌었다(끝의 번호가 기록기의 것이 아니다)
+  const swapped = analyze({ ...run, page: { ...page, mixTap1: tap({ subscriptionId: 78 }) } })
+  assert.equal(swapped.mixTap.subscriptionKept, false)
+  assert.equal(flatten({ round: 0, condition: 'e2-vis', result: swapped }).tapSubscriptionLost, 1)
+  // 끝의 통계를 못 읽었다: 차이는 빈칸, 처음 값은 남는다
+  const half = analyze({ ...run, page: { ...page, mixTap1: null, mixTapAfter: null } }).mixTap
+  assert.deepEqual([half.droppedFrames, half.sendMaxMs, half.sendMaxStartMs, half.subscriptionKept, half.detached], [null, null, 3.26, null, null])
+  // 해제 뒤의 통계만 못 읽었다(해제가 서 있을 법한 때): 떼인 스레드 칸은 빈칸 — 해제 앞의 0을 "해제 뒤 0"으로 싣지 않는다
+  const noAfter = analyze({ ...run, page: { ...page, mixTapAfter: null } }).mixTap
+  assert.deepEqual([noAfter.droppedFrames, noAfter.detached, noAfter.detachedNow], [48_000, null, null])
+  // mixTap을 읽지 않던 옛 기록
+  const old = analyze(run)
+  assert.equal(old.mixTap, null)
+  const g = flatten({ round: 0, condition: 'e2-vis', result: old })
+  assert.deepEqual([g.tapDroppedFrames, g.tapSubscriptionLost, g.tapDetached], [undefined, undefined, undefined])
+})

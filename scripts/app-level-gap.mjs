@@ -211,6 +211,11 @@ export function analyze({ page, appLevels, appChunks, appMain = null, peers, fra
   const links = last?.peers?.length ?? 0
   const concealed = first && last ? sum(last, 'concealed') - sum(first, 'concealed') : null
   const buffers = stats.flatMap(([, s]) => s.peers.map((p) => p.bufferMs))
+  // 믹스 탭 통계(EngineStats.mixTap — 엔진 시작부터 누적): 구간의 처음과 끝(구독 해제 앞)의 차이가 "재는 동안"의 값이다
+  const tap0 = page.mixTap0 ?? null
+  const tap1 = page.mixTap1 ?? null
+  const tapAfter = page.mixTapAfter ?? null
+  const tapDelta = (k) => (tap0 && tap1 ? tap1[k] - tap0[k] : null)
 
   return {
     measuredS: t0 === null ? 0 : round((t1 - t0) / 1000, 1),
@@ -249,6 +254,27 @@ export function analyze({ page, appLevels, appChunks, appMain = null, peers, fra
         ? { styleWritesPerS: round(page.draw.styleWrites / ((t1 - t0) / 1000), 1), animatesPerS: round(page.draw.animates / ((t1 - t0) / 1000), 1), minimizedAttr: page.draw.minimizedAttr }
         : null,
     audioContext: page.audioContext ?? null,
+    // 재는 동안 탭 링이 넘쳐 버린 프레임(장치 레이트) · 넘침 횟수 · 100 ms 넘긴 보내기 수(끝 − 처음), 가장 긴 보내기(엔진 시작부터의
+    // 최대 — 처음 값과 같으면 구간 안에서 그보다 긴 것은 없었다), 구독 번호가 구간의 처음 · 끝 두 점에서 기록기의 그 구독이었는지(그사이는 보지 않는다), 떼인 탭 스레드(해제 뒤 값 — 해제 뒤
+    // 통계를 못 읽었으면 빈칸이다: 해제 앞 값으로 채우지 않는다).
+    // 통계를 못 읽었거나 옛 기록이면 null
+    mixTap:
+      tap0 || tap1 || tapAfter
+        ? {
+            droppedFrames: tapDelta('droppedFrames'),
+            overflows: tapDelta('overflows'),
+            slowSends: tapDelta('slowSends'),
+            sendMaxMs: tap1 ? round(tap1.sendMaxMs, 2) : null,
+            sendMaxStartMs: tap0 ? round(tap0.sendMaxMs, 2) : null,
+            subscriptionId: tap1?.subscriptionId ?? null,
+            subscriptionKept: tap0 && tap1 && page.subscriptionId !== undefined ? tap0.subscriptionId === page.subscriptionId && tap1.subscriptionId === page.subscriptionId : null,
+            detached: tapAfter?.detached ?? null,
+            detachedNow: tapAfter?.detachedNow ?? null,
+            start: tap0,
+            end: tap1,
+            after: tapAfter,
+          }
+        : null,
     app: {
       links,
       xruns: first && last ? last.xruns - first.xruns : null,
@@ -362,6 +388,15 @@ export function flatten(run) {
     chunkEngGapMaxMs: a.chunks?.engine?.gapMs.max,
     chunkSendMaxUs: a.chunks?.engine?.sendUs.max,
     chunkSendMaxMs: a.chunks?.engine ? round(a.chunks.engine.sendUs.max / 1000, 2) : undefined,
+    tapDroppedFrames: a.mixTap?.droppedFrames,
+    tapOverflows: a.mixTap?.overflows,
+    tapSlowSends: a.mixTap?.slowSends,
+    tapSendMaxMs: a.mixTap?.sendMaxMs,
+    tapSendMaxStartMs: a.mixTap?.sendMaxStartMs,
+    tapSubscriptionId: a.mixTap?.subscriptionId,
+    tapSubscriptionLost: a.mixTap?.subscriptionKept === null || a.mixTap?.subscriptionKept === undefined ? undefined : a.mixTap.subscriptionKept ? 0 : 1,
+    tapDetached: a.mixTap?.detached,
+    tapDetachedNow: a.mixTap?.detachedNow,
     statsRttP50Ms: a.statsRttMs?.p50,
     statsRttP99Ms: a.statsRttMs?.p99,
     statsRttMaxMs: a.statsRttMs?.max,
@@ -452,6 +487,13 @@ export function renderMarkdown(runs, conditions) {
       ['레벨 send 최대 ms', 'levelSendMaxMs', (r, k) => cell(r, k, 2)],
       ['청크 send 최대 ms', 'chunkSendMaxMs', (r, k) => cell(r, k, 2)],
       ['JS 청크 간격 최대 ms', 'chunkJsGapMaxMs', cell],
+      ['mixTap: 넘쳐 버린 프레임(재는 동안)', 'tapDroppedFrames', total],
+      ['mixTap: 넘침 횟수(재는 동안)', 'tapOverflows', total],
+      ['mixTap: 100 ms 넘긴 보내기(재는 동안)', 'tapSlowSends', total],
+      ['mixTap: 가장 긴 보내기 ms(엔진 시작부터, 구간 끝)', 'tapSendMaxMs', (r, k) => cell(r, k, 2)],
+      ['mixTap: 구독 번호가 구간 처음 · 끝에 내 것이 아님', 'tapSubscriptionLost', total],
+      ['mixTap: 떼인 탭 스레드(해제 뒤)', 'tapDetached', total],
+      ['mixTap: 아직 안 끝난 떼인 스레드(해제 뒤)', 'tapDetachedNow', total],
       ['통계 왕복 p99 ms', 'statsRttP99Ms', cell],
       ['통계 왕복 최대 ms', 'statsRttMaxMs', cell],
       ['구독 해제 ms', 'unsubscribeMs', cell],
@@ -577,6 +619,10 @@ const PAGE_PROBE = `(() => {
       await post('/subscribed')
       // 여기서부터 결과를 보낼 때까지 스크립트와 주고받지 않는다
       await sleep(CFG.warmupMs)
+      // 믹스 탭 통계(EngineStats.mixTap)를 재는 구간의 처음 · 끝(구독 해제 앞) · 해제 뒤에 읽는다: 구간 동안 탭 링이 넘쳤는지 · 보내기가
+      // 느렸는지 · 구독이 그대로였는지, 해제 때 탭 스레드를 떼었는지. 통계가 안 돌아와도(10초) 측정은 간다 — 그 칸이 빈다
+      const tapNow = async () => { const r = await race(10000, invoke('engine_stats')); return r.ok && !r.error && r.v.mixTap ? r.v.mixTap : null }
+      S.mixTap0 = await tapNow()
       S.measure0 = performance.now()
       draw.on = true
       const minimized0 = minimizedAttr()
@@ -584,6 +630,7 @@ const PAGE_PROBE = `(() => {
       S.measure1 = performance.now()
       draw.on = false
       S.draw = { styleWrites: draw.styleWrites, animates: draw.animates, minimizedAttr: [minimized0, minimizedAttr()] }
+      S.mixTap1 = await tapNow()
       if (CFG.subscribe) {
         // 구독 해제가 안 돌아오면(60초) 같은 IPC로 engine_stats가 돌아오는지 본다 — 페이지는 살아 있는데 답만 안 오는지 가른다
         const at = performance.now()
@@ -596,6 +643,7 @@ const PAGE_PROBE = `(() => {
           S.statsAfterUnsubscribeMs = st.ok && !st.error ? performance.now() - at2 : null
         }
       }
+      S.mixTapAfter = await tapNow()
       running = false
       clearInterval(timer)
       clearInterval(ticker)
@@ -1036,9 +1084,17 @@ async function runOne(spec, o, out, tag, chromium, display) {
     }
     // 페이지가 스스로 seconds를 기다리고, 구독을 해제하고(안 돌아오면 60초 + engine_stats 10초), 기록을 보낸다
     let page
+    let peerResult
     try {
       const result = await step('/result', o.seconds * 1000 + 60_000 + 10_000 + 30_000, '기록 받기')
       page = result.body
+      // 상대 엔진의 마지막 표본을 **페이지에 답하기 전에** 받는다: 페이지는 답을 받자마자 앱 엔진을 멈추는데(`engine_stop`), 상대 쪽
+      // 표본기는 끝내라는 말을 0.1초 안에 듣고 마지막 값을 읽는다. 전에는 답한 뒤에 끝내라고 해, 멈춘 앱의 소리 최대 0.1초(링크마다
+      // 5 ms 프레임 약 20개)가 "상대가 은닉한 앱 소리"에 들었다(2027-01-01 — docs/overhaul/app-level-gap-pair-2027-01-01.md)
+      if (!o.freeze) {
+        peers.say('finish')
+        peerResult = await peers.next('결과')
+      }
       const cpu1 = cpuAt()
       if (cpu0 && cpu1) {
         const wallS = (cpu1.at - cpu0.at) / 1000
@@ -1052,8 +1108,10 @@ async function runOne(spec, o, out, tag, chromium, display) {
       throw new Error(`${e.message} — ${wrote}${alive}`)
     }
     if (o.freeze) run.freeze = { ...o.freeze, atS: o.seconds / 2, ...(freezing ? await freezing.catch((e) => ({ error: String(e.message ?? e) })) : { error: '하기 전에 끝났다' }) }
-    peers.say('finish')
-    const peerResult = await peers.next('결과')
+    if (!peerResult) {
+      peers.say('finish')
+      peerResult = await peers.next('결과')
+    }
     const sys1 = cpuTimes()
     run.systemCpuPct = (1 - (sys1.idle - sys0.idle) / (sys1.total - sys0.total)) * 100
     // 앱이 쓴 기록: 보낸 기록은 구독 해제 때, 감시 기록은 `-flush` 파일을 보면 쓴다

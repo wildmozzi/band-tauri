@@ -280,6 +280,9 @@ pub struct Engine {
     ended_conn: Vec<crate::net::connlog::ConnEvent>,
     /// 출력 콜백이 장치 레이트로 채우는 믹스 탭 링의 소비자. 구독 중에는 탭 스레드가 읽는다(`TapReader`).
     tap_ring: TapRing,
+    /// 시험 갈고리(`fail_next_mix_tap_spawn`): 다음 탭 스레드 생성 한 번을 실패로 친다.
+    #[cfg(any(test, feature = "test-support"))]
+    tap_spawn_fault: AtomicBool,
     /// 소스 슬롯 공유 상태. 믹스 탭 스레드가 연주자별 레벨 묶음을 만들 때 읽는다(P2-32, `levels.rs`).
     source_bank: Arc<rt::SourceBank>,
     measure: MeasureCtl,
@@ -353,6 +356,8 @@ impl Engine {
             net: None,
             ended_conn: Vec::new(),
             tap_ring: Arc::new(Mutex::new(TapSlot { cons: control.tap, owner: 0 })),
+            #[cfg(any(test, feature = "test-support"))]
+            tap_spawn_fault: AtomicBool::new(false),
             source_bank: control.bank,
             measure: MeasureCtl { shared: control.measure_sh, ends: Arc::new(Mutex::new(Some(control.measure_ends))), echo: Arc::new(control.echo) },
             timer: Some(timer),
@@ -710,14 +715,23 @@ impl Engine {
     /// `levels`(P2-32, `onLevels`)가 있으면 믹스 청크 5개(100 ms)마다 슬롯별 관객 PA 뒤 레벨을 한 묶음으로 낸다(`levels.rs`).
     /// 수명은 믹스 구독과 같다 — `unsubscribe_mix` · 엔진 정지에서 같이 끝나고, 다시 구독하면 `seq`가 0부터다. 없으면 레벨은
     /// 계산하지 않는다. 그 번호는 `unsubscribe_mix_if`와 `EngineStats.mixTap.subscriptionId`에 쓰인다.
-    pub fn subscribe_mix_as(&mut self, id: MixSubId, mut cb: MixCallback, levels: Option<levels::LevelsCallback>) -> Result<(), String> {
+    /// 앞의 구독의 탭 스레드가 끝나기를 상한까지 기다린다(`swap_mix_as` + `TapEnding::wait`). 실패하면 앞의 구독이 그대로 남는다.
+    pub fn subscribe_mix_as(&mut self, id: MixSubId, cb: MixCallback, levels: Option<levels::LevelsCallback>) -> Result<(), String> {
+        if let Some(old) = self.swap_mix_as(id, cb, levels)? {
+            old.wait();
+        }
+        Ok(())
+    }
+
+    /// `subscribe_mix_as`에서 기다리기를 뺀 것: 새 구독이 **선 뒤에야** 앞의 구독을 끝내고 그 탭 스레드를 돌려준다(없었으면
+    /// `None`). 기다리기(`TapEnding::wait`)는 부르는 쪽이 엔진 락 밖에서 한다. **실패하면(번호 0 · 리샘플러 · 스레드 생성) 앞의
+    /// 구독은 건드리지 않은 그대로다** — 링의 주인도 번호도 바뀌지 않고 청크가 이어진다.
+    pub fn swap_mix_as(&mut self, id: MixSubId, mut cb: MixCallback, levels: Option<levels::LevelsCallback>) -> Result<Option<TapEnding>, String> {
         if id == 0 {
             return Err(Code::EngineMixUnavailable.err("믹스 구독 번호는 0일 수 없습니다").into());
         }
         // 믹스 탭(관람 송출·녹음 쪽)은 지연보다 음질이라 설정과 상관없이 sinc(P2-17e). 장치가 48k면 통과.
-        // 앞의 구독을 끝내기 전에 만든다: 실패하면 앞의 구독이 그대로 남는다.
         let mut rs = StreamResampler::new(self.info.out_rate, INTERNAL_RATE, 2, ResampleQuality::HighQuality)?;
-        self.unsubscribe_mix();
         // 레벨 묶음에 필요한 것(탭 스레드로 넘긴다): 슬롯 공유 상태, PA 전체 음량, 콜백 시작·끝 횟수, ssrc → 피어 ID(녹음 트랙 이름과 같은 표).
         let level_parts = levels.map(|mut cb| {
             // 약한 참조로 넘긴다: 떼인 탭 스레드가 네트워크 상태(UDP 소켓 · 세션 키 · 피어 표)를 붙들지 않는다 — 엔진이 정지하면
@@ -738,13 +752,15 @@ impl Engine {
         let gen = TAP_GEN.fetch_add(1, Ordering::Relaxed);
         let life = Arc::new(TapLife { state: std::sync::atomic::AtomicU8::new(TAP_RUNNING), counters: self.counters.clone() });
         let alive = TapAlive(life.clone());
-        // 이제 이 구독이 링의 주인이다(스레드가 뜨기 전부터 — 구독의 답이 간 뒤의 통계는 늘 이 번호를 보인다).
-        {
-            let mut slot = self.tap_ring.lock();
-            slot.owner = gen;
-            self.counters.tap.subscription.store(id, Ordering::Relaxed);
-        }
-        let spawned = std::thread::Builder::new().name("band-mix-tap".into()).spawn(move || {
+        // 스레드를 **링 락을 쥔 채** 띄운다: 새 스레드는 첫걸음(`TapReader::begin`)에서 이 락을 기다리므로 주인이 정해진 뒤에야
+        // 링을 본다. 띄우지 못하면 주인을 바꾸지 않고 돌아간다(앞의 구독은 그동안 링 읽기가 스레드 생성 한 번만큼 늦을 뿐이다).
+        // 제어 평면 락이다 — RT 콜백은 이 락을 모른다.
+        let mut slot = self.tap_ring.lock();
+        #[cfg(any(test, feature = "test-support"))]
+        let fault = self.tap_spawn_fault.swap(false, Ordering::Relaxed).then(|| std::io::Error::other("시험: 스레드 생성 실패"));
+        #[cfg(not(any(test, feature = "test-support")))]
+        let fault: Option<std::io::Error> = None;
+        let body = move || {
             let _alive = alive;
             // 링을 넘겨받는다: 구독 전 쌓인(가득 찬) 오래된 믹스는 버리고, 이제부터 링이 가득 차 버린 것은 잃은 것이다(출력 콜백이
             // 세기 시작한다). 스레드가 어떻게 끝나든(콜백 panic 포함) 놓는다.
@@ -789,22 +805,25 @@ impl Engine {
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
-        });
-        let handle = match spawned {
-            Ok(h) => h,
-            Err(e) => {
-                TapReader::release(&self.tap_ring, &self.counters, gen);
-                return Err(Code::EngineThreadFailed.err(format!("믹스 탭 스레드 생성 실패: {e}")).into());
-            }
         };
-        self.threads.tap = Some(TapThread { id, gen, life, handle });
-        Ok(())
+        let spawned = match fault {
+            Some(fault) => Err(fault),
+            None => std::thread::Builder::new().name("band-mix-tap".into()).spawn(body),
+        };
+        let handle = spawned.map_err(|e| Code::EngineThreadFailed.err(format!("믹스 탭 스레드 생성 실패: {e}")))?;
+        // 이제 이 구독이 링의 주인이다(스레드가 링을 넘겨받기 전부터 — 구독의 답이 간 뒤의 통계는 늘 이 번호를 보인다). 앞의
+        // 구독은 이 순간 끝났다: 그 스레드는 링을 더 읽지도 더 보내지도 않는다. 넘침 세기는 새 스레드가 링을 비운 뒤에 다시 켠다.
+        slot.owner = gen;
+        self.counters.tap.subscription.store(id, Ordering::Relaxed);
+        self.counters.tap.set_active(false);
+        drop(slot);
+        Ok(self.threads.tap.replace(TapThread { id, gen, life, handle }).map(TapEnding))
     }
 
     /// 지금 구독을 끝내고(어느 구독이든) 그 탭 스레드를 돌려준다. 돌아온 순간 구독은 끝난 것이다: 링을 놓았고(`subscribed` false ·
     /// `subscriptionId` 0) 넘침을 세지 않으며, 그 스레드는 링을 더 읽지도 더 보내지도 않는다. 스레드가 끝나기를 기다리는 일은
     /// `TapEnding::wait`가 하고, 엔진 락 밖에서 불러도 된다. 구독이 없으면 `None`.
-    pub fn end_mix(&mut self) -> Option<TapEnding> {
+    pub(crate) fn end_mix(&mut self) -> Option<TapEnding> {
         let t = self.threads.tap.take()?;
         TapReader::release(&self.tap_ring, &self.counters, t.gen);
         Some(TapEnding(t))
@@ -819,7 +838,7 @@ impl Engine {
         self.end_mix()
     }
 
-    /// 지금 구독을 끝내고(엔진 정지 · 교체 · 시험) 탭 스레드가 끝나기를 상한까지 기다린다(`end_mix` + `TapEnding::wait`).
+    /// 지금 구독을 끝내고(엔진 정지 · 해제 · 시험) 탭 스레드가 끝나기를 상한까지 기다린다(`end_mix` + `TapEnding::wait`).
     pub fn unsubscribe_mix(&mut self) {
         if let Some(t) = self.end_mix() {
             t.wait();
@@ -895,6 +914,14 @@ impl Engine {
     pub fn force_auto_opus(&self, on: bool) -> Result<(), String> {
         self.started_net()?.shared().set_force_auto_opus(on);
         Ok(())
+    }
+
+    /// 다음 믹스 구독 한 번의 탭 스레드 생성을 실패로 만든다(`engine-thread-failed`). "실패한 구독은 앞의 구독을 건드리지
+    /// 않는다"를 보는 시험용이다(엔진 `tests/loopback.rs`, 앱 `commands::tests`). 실제 `Builder::spawn`을 부르지 않고 그 자리에서
+    /// 오류를 낸다 — 시험이 보는 것은 "그 자리에서 실패하면"이지 OS의 스레드 생성 실패 자체가 아니다. 그 자리에 닿아야 쓰인다:
+    /// 그 앞에서 실패한 구독(번호 0 · 리샘플러) 뒤에는 켜진 채 남는다.
+    pub fn fail_next_mix_tap_spawn(&self) {
+        self.tap_spawn_fault.store(true, Ordering::Relaxed);
     }
 }
 
