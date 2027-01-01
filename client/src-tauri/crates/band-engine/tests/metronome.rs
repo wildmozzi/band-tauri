@@ -1296,6 +1296,11 @@ mod engines {
         false
     }
 
+    /// 워커가 적용한 계획이 도는 중인가(`EngineStats.metronome.running` — 계약 JSON으로 읽는다, 필드는 크레이트 밖에 닫혀 있다).
+    fn running(e: &Engine) -> bool {
+        serde_json::to_value(e.stats().metronome).unwrap()["running"].as_bool().unwrap()
+    }
+
     #[test]
     fn clock_payload_roundtrip_and_old_engine_compat() {
         let b = clock_payload(0x0102_0304_0506_0708);
@@ -1353,22 +1358,35 @@ mod engines {
         assert!(expected_ms > 40.0, "epoch 차가 반영돼야 함: {expected_ms}");
         assert!(fol_sink.lock().iter().any(|x| *x != 0.0), "따르는 쪽 출력에 클릭이 없음");
 
-        // 정지하면 더 울리지 않는다
-        host.set_metronome(MetronomeConfig { running: false, bpm: 240.0, beats_per_bar: 4, start_us: None, bars: None, beat_unit: None, ref_peer_id: None }).unwrap();
-        std::thread::sleep(Duration::from_millis(100));
-        let c0 = host.stats().metronome.clicks;
+        // 정지하면 더 울리지 않는다 — 두 엔진 모두 멈춘다(따르는 쪽은 방장이 멈춰도 제 계획대로 계속 울린다: 앱은 계획을 둘 다에
+        // 보낸다). 시각이 아니라 워커가 멈춤을 적용했다는 보고(`running == false`)를 기다린다: 적용한 반복에서 올려 둔 클릭을
+        // 거두거나(성공) 콜백이 이미 가져가 세었으므로(실패) 그 뒤의 수는 더 늘지 않는다. 전에는 방장만 멈추고 100ms 잔 뒤
+        // 읽어, 따르는 쪽의 240BPM 클릭이 아래 1마디 셈(f0 ~ 새 계획 적용 사이)에 하나 더 끼었다(부하 중 가끔 (4, 5)).
+        for e in [&host, &fol] {
+            e.set_metronome(MetronomeConfig { running: false, bpm: 240.0, beats_per_bar: 4, start_us: None, bars: None, beat_unit: None, ref_peer_id: None })
+                .unwrap();
+        }
+        assert!(
+            wait(Duration::from_secs(5), || !running(&host) && !running(&fol)),
+            "멈춤이 적용되지 않음: host {:?} fol {:?}",
+            host.stats().metronome,
+            fol.stats().metronome
+        );
+        let (h0, f0) = (host.stats().metronome.clicks, fol.stats().metronome.clicks);
         std::thread::sleep(Duration::from_millis(600));
-        assert_eq!(host.stats().metronome.clicks, c0);
+        assert_eq!((host.stats().metronome.clicks, fol.stats().metronome.clicks), (h0, f0), "멈춘 뒤 울림");
 
         // P2-29 ①·③: 1마디(4박 @300BPM)만 — 박 0은 지금 + 1초, 두 엔진 모두 4번만 울리고 `finished`가 선다.
-        let (h0, f0) = (host.stats().metronome.clicks, fol.stats().metronome.clicks);
-        let now = host.now_us();
+        let before = host.now_us();
         let plan = host
             .set_metronome(MetronomeConfig { running: true, bpm: 300.0, beats_per_bar: 4, start_us: None, bars: Some(1), beat_unit: None, ref_peer_id: None })
             .unwrap();
+        let after = host.now_us();
         assert_eq!(plan.bars, Some(1));
-        let lead_ms = (plan.start_us - now) / 1000.0;
-        assert!((1000.0..1050.0).contains(&lead_ms), "시작 여유 {lead_ms:.1}ms");
+        // 시작 = 부른 순간의 엔진 시계 + 1초. 부르기 앞뒤로 잰 시계 사이에 있어야 한다(전: 앞 시계 + 1000~1050ms — 부른 스레드가
+        // 50ms 넘게 밀리면 틀렸다)
+        let lead = (plan.start_us - before, plan.start_us - after);
+        assert!(lead.0 >= 1_000_000.0 && lead.1 <= 1_000_000.0, "시작 여유 {:.1}~{:.1}ms", lead.1 / 1000.0, lead.0 / 1000.0);
         fol.set_metronome(MetronomeConfig {
             running: true,
             bpm: plan.bpm,
