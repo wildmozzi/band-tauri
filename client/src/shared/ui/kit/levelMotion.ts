@@ -13,6 +13,9 @@
  * 느린 기기 살피기: 레벨을 그린 뒤 가끔(네 번에 한 번) 그 프레임에 메인 스레드가 쓴 시간을 잰다 — rAF 하나와 타이머 하나, 레벨이 올 때만.
  * 레벨이 멈춰 있으면 아무것도 돌지 않는다. 그 값에 초당 그리는 횟수를 곱한 "초당 쓰는 시간"으로 판단한다(motionBudget — 순수 함수).
  * 결과는 levelFallsOn()과 <html data-level-motion>(계단인 동안 붙는다).
+ *
+ * 계단을 억지로 켜는 스위치(forceLevelSteps)는 미리보기(/dev/room?motion=step — 개발 서버와 e2e 빌드에만 있다)만 부른다:
+ * 느린 기기가 아니어도 계단 모습을 보고 그 비용을 잴 수 있게 한다. 살피기(평균·이어진 시간)는 그동안에도 그대로 돈다.
  */
 import { reducedMotion } from './glide'
 import { METER_OFF, meterBack, meterShift, meterShown, setMeterFall, type MeterShown } from './meterState'
@@ -53,7 +56,7 @@ function write(win: HTMLElement, inner: HTMLElement, vertical: boolean, shift: n
 }
 
 function fall(bar: HTMLElement, win: HTMLElement, inner: HTMLElement, shift: number, last: MeterShown): boolean {
-  if (typeof win.animate !== 'function' || !budget.smooth || reducedMotion()) return false
+  if (typeof win.animate !== 'function' || !smooth() || reducedMotion()) return false
   const now = performance.now()
   const interval = Math.min(1000, Math.max(60, now - (ticks.get(bar) ?? -Infinity))) // 다음 값이 올 때까지(어림)
   ticks.set(bar, now)
@@ -130,6 +133,12 @@ function land(bar: HTMLElement, s: MeterShown) {
 }
 
 let budget = MOTION_BUDGET_START
+/** 미리보기가 계단을 억지로 켰다(forceLevelSteps) */
+let forcedSteps = false
+/** 지금 부드럽게 내려오는가: 살핀 결과가 부드럽고, 억지로 계단을 켜지 않았다 */
+const smooth = () => budget.smooth && !forcedSteps
+/** <html data-level-motion>을 지금 상태에 맞춘다(바뀌었을 때만 부른다) */
+const mark = () => document.documentElement.toggleAttribute('data-level-motion', !smooth())
 let sampling = false
 let flushes = 0
 let lastFlush = -Infinity
@@ -167,19 +176,30 @@ function flushed() {
     setTimeout(() => {
       sampling = false
       const now = performance.now()
-      const was = budget.smooth
+      const was = smooth()
       // (다음 프레임이 화면 주기보다 늦게 시작한 만큼) + (프레임 시작부터 그리기가 끝날 때까지) = 프레임 하나의 값.
       // 거기에 초당 그리는 횟수를 곱하면 레벨을 그리는 데 초당 쓰는 시간이다 — 드물게 그리면(앱 합주실 초당 2번) 프레임이 비싸도 부담이 아니다
       const frameMs = Math.max(0, frame - wrote - vsyncMs()) + (now - frame)
       budget = nextMotionBudget(budget, (frameMs * 1000) / gapEma, now)
-      if (budget.smooth !== was) document.documentElement.toggleAttribute('data-level-motion', !budget.smooth)
+      if (smooth() !== was) mark()
     }, 0)
   })
 }
 
 /** 내려오는 움직임을 걸어도 되는가 — 기기가 느려 계단으로 바꾼 동안은 false */
 export function levelFallsOn(): boolean {
-  return budget.smooth
+  return smooth()
+}
+
+/**
+ * 시험·측정용: 기기가 느리지 않아도 계단으로 그리게 한다(on) / 살핀 결과를 다시 따른다(off).
+ * 부르는 곳은 미리보기(/dev/room?motion=step)뿐이다 — 제품 화면에는 이것을 켜는 길이 없다.
+ * 이미 걸려 있던 내려오는 움직임은 끝까지 간다(자동으로 계단이 될 때와 같다) — 다음 값부터 바로 그린다.
+ */
+export function forceLevelSteps(on: boolean): void {
+  const was = smooth()
+  forcedSteps = on
+  if (smooth() !== was) mark()
 }
 
 /**
@@ -195,6 +215,7 @@ export function installLevelMotion(onFlush?: (hook: () => void) => void): void {
 export function resetLevelMotion(): void {
   setMeterFall(null)
   budget = MOTION_BUDGET_START
+  forcedSteps = false
   sampling = false
   flushes = 0
   lastFlush = -Infinity

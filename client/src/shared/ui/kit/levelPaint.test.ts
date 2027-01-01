@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dropLevelPaint, queueLevelPaint, resetLevelPaint, setLevelFlushHook, startLevelPaint as start } from './levelPaint'
-import { installLevelMotion, levelFallsOn, resetLevelMotion } from './levelMotion'
+import { forceLevelSteps, installLevelMotion, levelFallsOn, resetLevelMotion } from './levelMotion'
 
 /** 움직임 조각은 받지 않는다 — 살피기를 볼 때는 직접 installLevelMotion()을 부른다 */
 const startLevelPaint = () => start({ motion: false })
@@ -123,6 +123,33 @@ describe('levelPaint — 레벨 그리기를 한 번에 모은다', () => {
     it('프레임이 계속 비싸면(12 ms × 초당 10번) 몇 초 안에 계단으로 바꾸고 <html>에 표시한다. 다시 싸지면 돌아온다', async () => {
       startLevelPaint()
       await run(6, 12)
+      expect(levelFallsOn()).toBe(false)
+      expect(document.documentElement.hasAttribute('data-level-motion')).toBe(true)
+      await run(12, 1)
+      expect(levelFallsOn()).toBe(true)
+      expect(document.documentElement.hasAttribute('data-level-motion')).toBe(false)
+    })
+
+    it('계단을 억지로 켜는 스위치(미리보기 ?motion=step): 빠른 기기에서도 계단이고 <html>에 표시한다. 끄면 살핀 결과로 돌아간다', async () => {
+      startLevelPaint()
+      await run(3, 2)
+      forceLevelSteps(true)
+      expect(levelFallsOn()).toBe(false)
+      expect(document.documentElement.hasAttribute('data-level-motion')).toBe(true)
+      // 켠 동안에도 살피기는 돈다 — 프레임이 싸도 스위치가 이긴다
+      await run(10, 2)
+      expect(levelFallsOn()).toBe(false)
+      expect(document.documentElement.hasAttribute('data-level-motion')).toBe(true)
+      forceLevelSteps(false)
+      expect(levelFallsOn()).toBe(true)
+      expect(document.documentElement.hasAttribute('data-level-motion')).toBe(false)
+    })
+
+    it('스위치를 꺼도 그사이 기기가 느려져 있었으면 계단 그대로다(스위치는 살핀 결과를 덮기만 한다)', async () => {
+      startLevelPaint()
+      forceLevelSteps(true)
+      await run(6, 12)
+      forceLevelSteps(false)
       expect(levelFallsOn()).toBe(false)
       expect(document.documentElement.hasAttribute('data-level-motion')).toBe(true)
       await run(12, 1)

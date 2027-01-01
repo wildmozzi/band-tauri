@@ -53,7 +53,7 @@ const ROOM = { width: 960, height: 600 }
 const WEB = { width: 1200, height: 700 }
 /** 제품 모양(창 하나)의 크기 — 실제 앱 창의 기본 크기와 같다 */
 const APP = { width: 1280, height: 800 }
-const page = (view, levels, viewport) => ({ query: `view=${view}&theme=dark&levels=${levels}`, viewport })
+const page = (view, levels, viewport, extra = '') => ({ query: `view=${view}&theme=dark&levels=${levels}${extra}`, viewport })
 
 /** 조건 → 무엇을 띄우나. `pages`가 없으면 화면 없음. */
 export function conditionSpec(name, { heavyRooms = 6 } = {}) {
@@ -95,6 +95,8 @@ export function conditionSpec(name, { heavyRooms = 6 } = {}) {
       return { name, pages: [page('performer', 'live', APP)], browser: 'chromium', dist: 'old', throttle: 1 }
     case 'roomrm': // 움직임 줄이기(prefers-reduced-motion): 막대가 계단으로 가고 다른 움직임도 꺼진다 — 3단계 자동 낮춤(계단)을 켠 것보다 조금 더 덜 그린다
       return { name, pages: [page('performer', 'live', APP)], browser: 'chromium', dist: 'new', throttle: 1, reducedMotion: true }
+    case 'roomstep': // 3단계 자동 낮춤(계단) 그 자체: 미리보기 스위치(?motion=step)로 레벨 막대만 계단으로 — 다른 움직임은 그대로다(roomrm과 다른 점)
+      return { name, pages: [page('performer', 'live', APP, '&motion=step')], browser: 'chromium', dist: 'new', throttle: 1 }
     case 'roommin': // 창을 최소화
       return { name, pages: [page('performer', 'live', APP)], browser: 'chromium', dist: 'new', throttle: 1, minimized: true }
     case 'roomlow': // 브라우저 프로세스 전부를 "보통보다 낮음" 우선순위로
@@ -102,7 +104,7 @@ export function conditionSpec(name, { heavyRooms = 6 } = {}) {
     case 'taurilow':
       return { name, pages: [live[0]], browser: 'tauri', dist: 'new', throttle: 1, lowPriority: true }
     default:
-      throw new Error(`모르는 조건: ${name} (가능: none,ui,heavy,ui4x,move,old,edge,tauri,room,roomold,roomrm,roommin,roomlow,taurilow — 뒤에 +awake·+load·+tapold·+tap9를 붙일 수 있다)`)
+      throw new Error(`모르는 조건: ${name} (가능: none,ui,heavy,ui4x,move,old,edge,tauri,room,roomold,roomrm,roomstep,roommin,roomlow,taurilow — 뒤에 +awake·+load·+tapold·+tap9를 붙일 수 있다)`)
   }
 }
 

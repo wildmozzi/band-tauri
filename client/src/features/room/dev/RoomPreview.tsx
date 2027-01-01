@@ -75,7 +75,9 @@ const RECORDING_FLAG = ['1'] as const
 const LATENCY_FLAG = ['none'] as const
 /** ?stats=jitter — levels=move·live와 함께: 틱마다 연주자별 RTT·지터·버퍼·재생 지연도 조금씩 바뀐다(실제 엔진 통계에 가깝다) */
 const STATS_FLAG = ['jitter'] as const
-const QUERY_KEYS = ['view', 'theme', 'dialog', 'ended', 'recording', 'backing', 'latency', 'pa', 'photo', 'levels', 'stats'] as const
+/** ?motion=step — 레벨 막대의 자동 낮춤(계단)을 억지로 켠다(기기가 느리지 않아도): 그 모습을 보고 비용을 잰다 */
+const MOTION_FLAG = ['step'] as const
+const QUERY_KEYS = ['view', 'theme', 'dialog', 'ended', 'recording', 'backing', 'latency', 'pa', 'photo', 'levels', 'stats', 'motion'] as const
 type PreviewDialog = (typeof DIALOGS)[number]
 
 // 악기 대화상자는 앱에서는 합주실 화면 묶음에 들어 있다 — 여기서 정적으로 import하면 그 묶음이 갈라지므로 따로 받는다
@@ -136,6 +138,8 @@ function DialogPreview({ dialog, isHost }: { dialog: PreviewDialog; isHost: bool
  *   — 없으면 조절 권한이 없는 사람의 화면이다(탭 없음). view=performer는 연주 중인 권한자, view=viewer는 연주하지 않는 권한자("방송으로 듣는 중")
  * 프로필 사진(P2-32): ?photo=some — 나·서연·하린은 사진, 유나·도윤은 이름 첫 글자, 민재는 못 불러오는 주소(첫 글자) — 없으면 모두 첫 글자
  * 연주자별 레벨 막대(P2-32, 관람 화면·연주하지 않는 권한자의 관객 PA 탭): ?levels=still(고정 값) | move(움직인다) | zero(방송 담당이 바뀌는 사이 — 0) — 없으면 막대 없음
+ * 레벨 막대 계단(UI A+ 3단계의 자동 낮춤): ?motion=step — 느린 기기에서 스스로 켜지는 계단 그리기를 억지로 켠다(<html data-level-motion>이 붙는다).
+ *   levels=move·live와 함께 쓴다. 없으면 기기 빠르기를 살핀 결과를 따른다(평소)
  * 출력 지연 보정(P2-3c, 연주 화면만): ?latency=none이면 보정 없음(클릭 소리 단추 표시·팝업의 측정 안내) — 없으면 드라이버 보고
  * ?theme=dark(기본) | light — 테마는 이 화면의 바깥 컨테이너에만 건다(웹 화면 위아래의 사이트 머리글·바닥글은 실제 테마를 따른다).
  */
@@ -153,6 +157,7 @@ export function RoomPreview() {
   const photos = pickOptional(PREVIEW_PHOTO, 'photo') !== null
   const levels = pickOptional(PREVIEW_LEVELS, 'levels')
   const statsJitter = pickOptional(STATS_FLAG, 'stats') !== null
+  const steps = pickOptional(MOTION_FLAG, 'motion') !== null
   const qc = useQueryClient()
   const runtime = useMemo<RoomRuntime>(() => {
     // 미니 플레이어의 방 이름은 방 상세 캐시에서 온다
@@ -191,6 +196,20 @@ export function RoomPreview() {
     window.addEventListener('preview-pa-remote', onRemote)
     return () => window.removeEventListener('preview-pa-remote', onRemote)
   }, [runtime])
+
+  // ?motion=step: 레벨 막대를 계단으로(자동 낮춤을 억지로 켠다). 움직임 조각은 화면과 같은 지연 조각에서 받는다 — 정적으로 import하지 않는다
+  useEffect(() => {
+    if (!steps) return
+    let left = false
+    const motion = import('../../../shared/ui/kit/levelMotion')
+    void motion.then((m) => {
+      if (!left) m.forceLevelSteps(true)
+    })
+    return () => {
+      left = true
+      void motion.then((m) => m.forceLevelSteps(false))
+    }
+  }, [steps])
 
   // 레벨을 정한 값으로: e2e가 window에 'preview-levels' 이벤트({ level: 0~1 })를 쏜다 — 막대·바늘이 그 값으로 가는 모습을 본다(잦아들다 0, 바늘의 방향)
   useEffect(() => {

@@ -160,6 +160,11 @@ test('제품 모양 조건: 창 하나, 한 가지씩만 다르다', () => {
     assert.equal(s[key], true)
     assert.deepEqual(s.pages, room.pages, `${name}: 같은 화면·같은 크기`)
   }
+  // 자동 낮춤(계단)을 억지로 켠 화면: 주소에 스위치가 붙는 것 말고는 같다(움직임 줄이기는 켜지 않는다)
+  const step = conditionSpec('roomstep')
+  assert.equal(step.pages[0].query, `${room.pages[0].query}&motion=step`)
+  assert.deepEqual(step.pages[0].viewport, room.pages[0].viewport)
+  assert.equal(step.reducedMotion, undefined)
   assert.equal(conditionSpec('roomold').dist, 'old')
   assert.deepEqual(conditionSpec('roomold').pages, room.pages, 'A+ 이전: 같은 화면·같은 레벨 공급·같은 크기')
   assert.equal(conditionSpec('taurilow').browser, 'tauri')
