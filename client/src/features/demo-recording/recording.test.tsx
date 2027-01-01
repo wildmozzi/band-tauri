@@ -253,7 +253,7 @@ describe('녹음 데모 — 정리 (#397 리뷰 M3·L1·L2·L5)', () => {
       const { unmount } = render(<Recording />)
       await act(async () => fireEvent.click(button('녹음 시작')))
       expect(audio.contexts).toBe(1)
-      const recorder = recorders.at(-1)!
+      const recorder = recorders[recorders.length - 1]
       unmount()
       expect(audio.closed).toBe(1)
       expect(stopTrack).toHaveBeenCalled()
@@ -268,7 +268,7 @@ describe('녹음 데모 — 정리 (#397 리뷰 M3·L1·L2·L5)', () => {
       await act(async () => fireEvent.click(button('녹음 시작')))
       await act(async () => vi.advanceTimersByTime(150))
       expect(screen.getByText('-6 dBFS')).toBeTruthy()
-      await act(async () => recorders.at(-1)!.stop())
+      await act(async () => recorders[recorders.length - 1].stop())
       expect(audio.closed).toBe(1)
       expect(stopTrack).toHaveBeenCalled()
       expect(screen.getByText('— dBFS')).toBeTruthy()
