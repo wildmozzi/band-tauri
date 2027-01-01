@@ -43,13 +43,9 @@ const openAuth = (page: Page, query = '') => openPreview(page, `screen=auth${que
 const openProfile = (page: Page, query = '') => openPreview(page, `screen=profile&user=member${query}`, page.getByRole('heading', { level: 1, name: '프로필 설정' }))
 
 /** 누른 채 잠시 있다가 뗀다 — 누르는 사이에 배치가 움직이면 누름이 사라지거나 다른 것에 닿는다 */
-async function press(page: Page, target: Locator) {
-  await target.scrollIntoViewIfNeeded()
-  const box = (await target.boundingBox())!
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await page.mouse.down()
-  await page.waitForTimeout(120)
-  await page.mouse.up()
+async function press(target: Locator) {
+  // 자리는 Playwright가 맞춘다(상자가 멈출 때까지 기다리고 그 점에 이 요소가 있는지 본다 — 좌표를 한 번 재고 누르면 잰 뒤 배치가 움직일 때 옆 것을 누른다)
+  await target.click({ delay: 120 })
 }
 
 test.describe('모양 (미리보기)', () => {
@@ -236,7 +232,7 @@ test.describe('로그인·회원가입 (실제 화면)', () => {
     await page.setViewportSize(PHONE)
     await page.goto('/auth')
     const form = signInForm(page)
-    await press(page, submitButton(form))
+    await press(submitButton(form))
     await expect(form.getByLabel('이메일')).toBeFocused()
     await expect(form.getByLabel('이메일')).toHaveAccessibleDescription('이메일을 입력하세요.')
     await form.getByLabel('이메일').fill('alice')
@@ -245,13 +241,13 @@ test.describe('로그인·회원가입 (실제 화면)', () => {
     await expect(form.getByRole('alert')).toHaveCount(0)
     await form.getByLabel('비밀번호').fill('short')
     // 오류가 보이는 칸에 포커스를 둔 채 누른다 — 누르는 사이에 버튼이 움직이면 누름이 사라진다
-    await press(page, submitButton(form))
+    await press(submitButton(form))
     await expect(form.getByLabel('비밀번호')).toBeFocused()
     await expect(form.getByLabel('비밀번호')).toHaveAccessibleDescription('비밀번호는 8자 이상이어야 합니다.')
-    await press(page, submitButton(form))
+    await press(submitButton(form))
     await expect(form.getByRole('alert')).toHaveCount(1)
     await form.getByLabel('비밀번호').fill(ALICE.password)
-    await press(page, submitButton(form))
+    await press(submitButton(form))
     await expect(page).toHaveURL(/\/rooms$/)
     // 제출한 값이 주소에 실리지 않고, 뒤로 가기로 로그인 화면에 돌아오지 않는다
     expect(new URL(page.url()).search).toBe('')
@@ -268,13 +264,13 @@ test.describe('로그인·회원가입 (실제 화면)', () => {
     await form.getByLabel('비밀번호').press('Enter')
     await expect(form.getByRole('alert')).toHaveText('Invalid login credentials')
     await form.getByLabel('비밀번호').fill(ALICE.password)
-    await press(page, submitButton(form))
+    await press(submitButton(form))
     await expect(page).toHaveURL(/\/rooms$/)
   })
 
   test('회원가입: 쓴 값이 그대로 가고, 가입 뒤에는 이 화면에 남아 알린다', async ({ page, mock }) => {
     await page.goto('/auth')
-    await press(page, tab(page, '회원가입'))
+    await press(tab(page, '회원가입'))
     const form = signUpForm(page)
     await form.getByLabel('이름', { exact: true }).fill('새사람')
     await form.getByLabel('닉네임').fill('새드러머')
@@ -284,7 +280,7 @@ test.describe('로그인·회원가입 (실제 화면)', () => {
     await form.getByLabel('전화번호 (선택)').fill('010-1234-5678')
     await form.getByLabel('비밀번호', { exact: true }).fill('bluenote42')
     await form.getByLabel('비밀번호 확인').fill('bluenote42')
-    await press(page, submitButton(form))
+    await press(submitButton(form))
     await expect(form.getByRole('status')).toHaveText('회원가입이 완료되었습니다! 로그인해주세요.')
     await expect(page).toHaveURL(/\/auth$/)
     const profile = { name: '새사람', nickname: '새드러머', birth_date: '1999-04-12', gender: 'female', phone: '010-1234-5678' }
@@ -433,18 +429,18 @@ test.describe('프로필 (실제 화면)', () => {
 
   test('고쳐서 저장하면 쓴 값이 가고 고치기가 끝난다, 취소는 되돌린다', async ({ page, mock }) => {
     const bio = page.getByLabel('자기소개')
-    await press(page, page.getByRole('button', { name: '수정하기' }))
+    await press(page.getByRole('button', { name: '수정하기' }))
     await bio.fill('버릴 소개')
-    await press(page, page.getByRole('button', { name: '취소' }))
+    await press(page.getByRole('button', { name: '취소' }))
     await expect(page.getByText(ALICE.bio!, { exact: true })).toBeVisible()
     await expect(bio).toHaveCount(0)
     expect(mock.supabase.userUpdates).toEqual([])
 
-    await press(page, page.getByRole('button', { name: '수정하기' }))
+    await press(page.getByRole('button', { name: '수정하기' }))
     await page.getByRole('textbox', { name: '닉네임' }).fill('앨리스베이스')
     await bio.fill('새 소개')
     await page.getByLabel('YouTube').fill('https://youtube.com/@alice')
-    await press(page, page.getByRole('button', { name: '저장' }))
+    await press(page.getByRole('button', { name: '저장' }))
     await expect(page.getByRole('button', { name: '수정하기' })).toBeVisible()
     await expect(appNotices(page, 'calm')).toHaveText('프로필이 업데이트되었습니다.')
     expect(mock.supabase.userUpdates).toEqual([
@@ -466,7 +462,7 @@ test.describe('프로필 (실제 화면)', () => {
 
   test('사진 변경을 누르면 파일을 고르는 창이 열리고, 맞지 않는 형식은 사진 옆에 알린다(알림 줄이 아니다)', async ({ page }) => {
     const chooser = page.waitForEvent('filechooser')
-    await press(page, page.getByRole('button', { name: '사진 변경' }))
+    await press(page.getByRole('button', { name: '사진 변경' }))
     await (await chooser).setFiles({ name: 'a.gif', mimeType: 'image/gif', buffer: Buffer.from('GIF89a') })
     await expect(page.getByRole('main').getByRole('alert')).toContainText('jpg, png, webp')
     await expect(page.getByTestId('app-notices').getByText('jpg, png, webp')).toHaveCount(0)
@@ -516,7 +512,7 @@ test.describe('프로필 (실제 화면)', () => {
     })
 
     const chooser = page.waitForEvent('filechooser')
-    await press(page, page.getByRole('button', { name: '사진 변경' }))
+    await press(page.getByRole('button', { name: '사진 변경' }))
     await (await chooser).setFiles({ name: 'big.png', mimeType: 'image/png', buffer: picked })
 
     const photo = page.getByRole('button', { name: '사진 변경' }).locator('img')
@@ -542,14 +538,14 @@ test.describe('프로필 (실제 화면)', () => {
   })
 
   test('요금제 탭의 링크는 요금제 화면으로 간다, 쓰던 값은 탭을 옮겨도 남는다', async ({ page }) => {
-    await press(page, page.getByRole('button', { name: '수정하기' }))
+    await press(page.getByRole('button', { name: '수정하기' }))
     await page.getByRole('textbox', { name: '닉네임' }).fill('쓰던 닉네임')
-    await press(page, page.getByRole('tab', { name: '요금제' }))
+    await press(page.getByRole('tab', { name: '요금제' }))
     await expect(page.getByRole('textbox', { name: '닉네임' })).toHaveCount(0)
-    await press(page, page.getByRole('tab', { name: '내 정보' }))
+    await press(page.getByRole('tab', { name: '내 정보' }))
     await expect(page.getByRole('textbox', { name: '닉네임' })).toHaveValue('쓰던 닉네임')
-    await press(page, page.getByRole('tab', { name: '요금제' }))
-    await press(page, page.getByRole('link', { name: '요금제 업그레이드' }))
+    await press(page.getByRole('tab', { name: '요금제' }))
+    await press(page.getByRole('link', { name: '요금제 업그레이드' }))
     await expect(page).toHaveURL(/\/pricing$/)
   })
 })

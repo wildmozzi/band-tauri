@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test'
+import type { Locator } from '@playwright/test'
 import { ALICE, BOB, BOB_COMMENT, DRUM_POST, GUITAR_POST } from './fixtures'
 import { expect, test } from './test'
 
@@ -10,13 +10,9 @@ async function expectLike(button: Locator, count: number, liked: boolean) {
 }
 
 /** 진짜 누르기: 마우스를 내리고 잠시 뒤 올린다 — 누르는 사이에 배치가 움직이면 누름이 사라지거나 다른 것에 닿는다 */
-async function press(page: Page, target: Locator) {
-  await target.scrollIntoViewIfNeeded()
-  const box = (await target.boundingBox())!
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await page.mouse.down()
-  await page.waitForTimeout(80)
-  await page.mouse.up()
+async function press(target: Locator) {
+  // 자리는 Playwright가 맞춘다(상자가 멈출 때까지 기다리고 그 점에 이 요소가 있는지 본다 — 좌표를 한 번 재고 누르면 잰 뒤 배치가 움직일 때 옆 것을 누른다)
+  await target.click({ delay: 80 })
 }
 
 test.describe('커뮤니티', () => {
@@ -30,18 +26,18 @@ test.describe('커뮤니티', () => {
     await expect(instruments.getByRole('button', { name: '전체' })).toHaveAttribute('aria-pressed', 'true')
 
     // 악기로 거르기: 드럼 글만 남는다
-    await press(page, instruments.getByRole('button', { name: '드럼' }))
+    await press(instruments.getByRole('button', { name: '드럼' }))
     await expect(page.getByText(GUITAR_POST.title)).toHaveCount(0)
     await expect(instruments.getByRole('button', { name: '드럼' })).toHaveAttribute('aria-pressed', 'true')
     // 태그로 거르기 → 필터 해제로 푼다
-    await press(page, instruments.getByRole('button', { name: '전체' }))
-    await press(page, page.getByRole('region', { name: '세션별 게시판' }).getByRole('button', { name: '#톤' }))
+    await press(instruments.getByRole('button', { name: '전체' }))
+    await press(page.getByRole('region', { name: '세션별 게시판' }).getByRole('button', { name: '#톤' }))
     await expect(page.getByText(DRUM_POST.title)).toHaveCount(0)
-    await press(page, page.getByRole('button', { name: '필터 해제' }))
+    await press(page.getByRole('button', { name: '필터 해제' }))
     await expect(page.getByText(DRUM_POST.title)).toBeVisible()
 
     // 줄의 글 링크(줄 전체를 덮는다)를 진짜로 누른다
-    await press(page, page.getByRole('link', { name: DRUM_POST.title }))
+    await press(page.getByRole('link', { name: DRUM_POST.title }))
     await expect(page).toHaveURL(new RegExp(`/community/${DRUM_POST.id}$`))
     await expect(page.getByRole('heading', { level: 1, name: DRUM_POST.title })).toBeVisible()
     await expect(page.getByText('댓글을 작성하려면 로그인이 필요합니다.')).toBeVisible()
@@ -66,7 +62,7 @@ test.describe('커뮤니티', () => {
 
     // 좋아요: 서버(존재 확인 요청)를 붙잡은 채로 화면이 먼저 바뀌어야 한다
     let held = mock.supabase.hold('GET', 'post_likes')
-    await press(page, listLike)
+    await press(listLike)
     await expectLike(listLike, DRUM_POST.likes_count + 1, true)
     await held.arrived() // 요청이 mock에 닿을 때까지 (동기 검사는 경합)
     expect(held.waiting()).toBe(1)
@@ -82,7 +78,7 @@ test.describe('커뮤니티', () => {
     const detailLike = page.getByTestId('post-like-button')
     await expectLike(detailLike, DRUM_POST.likes_count + 1, true)
     held = mock.supabase.hold('GET', 'post_likes')
-    await press(page, detailLike)
+    await press(detailLike)
     await expectLike(detailLike, DRUM_POST.likes_count, false)
     await held.arrived()
     expect(held.waiting()).toBe(1)
@@ -91,7 +87,7 @@ test.describe('커뮤니티', () => {
     await expectLike(detailLike, DRUM_POST.likes_count, false)
 
     // 목록으로 돌아가면 취소가 반영돼 있다
-    await press(page, page.getByRole('link', { name: '목록으로' }))
+    await press(page.getByRole('link', { name: '목록으로' }))
     await expectLike(page.getByTestId(`post-like-${DRUM_POST.id}`), DRUM_POST.likes_count, false)
   })
 
@@ -135,7 +131,7 @@ test.describe('커뮤니티', () => {
 
     // 작성
     await page.getByPlaceholder('댓글을 입력하세요...').fill('저도 같은 문제였는데 픽업 높이도 확인해 보세요')
-    await press(page, page.getByRole('button', { name: '댓글 작성' }))
+    await press(page.getByRole('button', { name: '댓글 작성' }))
     await expect(comments).toHaveCount(2)
     const mine = comments.filter({ hasText: '픽업 높이' })
     await expect(mine).toContainText(BOB.nickname)
@@ -143,9 +139,9 @@ test.describe('커뮤니티', () => {
     await expect(page.getByPlaceholder('댓글을 입력하세요...')).toHaveValue('')
 
     // 수정
-    await press(page, mine.getByRole('button', { name: '수정' }))
+    await press(mine.getByRole('button', { name: '수정' }))
     await mine.getByRole('textbox', { name: '댓글 수정' }).fill('픽업 높이와 줄 높이(액션)도 확인해 보세요')
-    await press(page, mine.getByRole('button', { name: '저장' }))
+    await press(mine.getByRole('button', { name: '저장' }))
     const edited = comments.filter({ hasText: '줄 높이(액션)' })
     await expect(edited).toBeVisible()
     await expect(edited).toContainText('(수정됨)')
@@ -162,7 +158,7 @@ test.describe('커뮤니티', () => {
     const first = comments.filter({ hasText: BOB_COMMENT.content }).first()
     await first.getByRole('button', { name: '답글', exact: true }).click()
     await page.getByPlaceholder('답글을 입력하세요...').fill('감사합니다')
-    await press(page, page.getByRole('button', { name: '답글 작성' }))
+    await press(page.getByRole('button', { name: '답글 작성' }))
     await expect(comments).toHaveCount(3)
     await expect(page.getByRole('heading', { name: '댓글 3개' })).toBeVisible()
     expect(mock.supabase.db.table('posts').find(p => p.id === GUITAR_POST.id)?.comments_count).toBe(3)
@@ -179,15 +175,15 @@ test.describe('커뮤니티', () => {
     await expect(page.getByRole('heading', { level: 1, name: GUITAR_POST.title })).toBeVisible()
     const readsBefore = detailReads()
 
-    await press(page, page.getByRole('button', { name: '삭제', exact: true }))
+    await press(page.getByRole('button', { name: '삭제', exact: true }))
     const dialog = page.getByRole('dialog', { name: '게시물 삭제' })
     await expect(dialog).toBeVisible()
     // 취소(Esc)하면 그대로 남는다
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
     expect(db.table('posts').some(p => p.id === GUITAR_POST.id)).toBe(true)
-    await press(page, page.getByRole('button', { name: '삭제', exact: true }))
-    await press(page, dialog.getByRole('button', { name: '삭제', exact: true }))
+    await press(page.getByRole('button', { name: '삭제', exact: true }))
+    await press(dialog.getByRole('button', { name: '삭제', exact: true }))
     await expect(page).toHaveURL(/\/community$/)
     await expect(page.getByText(DRUM_POST.title)).toBeVisible()
     await expect(page.getByText(GUITAR_POST.title)).toHaveCount(0)
@@ -203,22 +199,22 @@ test.describe('커뮤니티 글쓰기 (P3-10d: 서버 API)', () => {
     await mock.loginAs(ALICE)
     // 글쓰기·수정 화면 직접 진입은 세션 복원 전 user=null이면 /auth로 보낸다(P3-12 ⑩과 같은 종류) → 화면 이동으로 들어간다
     await page.goto('/community')
-    await press(page, page.getByRole('link', { name: '글 작성' }))
+    await press(page.getByRole('link', { name: '글 작성' }))
     await page.getByRole('textbox', { name: '제목 (필수)' }).fill('  새 합주 멤버 모집  ')
     await page.getByRole('textbox', { name: '내용 (필수)' }).fill('토요일 저녁 합주')
     // 악기·태그(Enter와 추가 버튼으로 넣고, 같은 태그는 한 번만, 빼기)
-    await press(page, page.getByRole('group', { name: '악기' }).getByRole('button', { name: '드럼' }))
+    await press(page.getByRole('group', { name: '악기' }).getByRole('button', { name: '드럼' }))
     const tagInput = page.getByRole('textbox', { name: '태그' })
     await tagInput.fill('세션구함')
     await tagInput.press('Enter')
     await expect(page).toHaveURL(/\/community\/create$/)
     for (let i = 0; i < 2; i++) {
       await tagInput.fill('주말')
-      await press(page, page.getByRole('button', { name: '추가', exact: true }))
+      await press(page.getByRole('button', { name: '추가', exact: true }))
     }
-    await press(page, page.getByRole('button', { name: '태그 세션구함 빼기' }))
+    await press(page.getByRole('button', { name: '태그 세션구함 빼기' }))
     await expect(page.getByRole('list', { name: '넣은 태그' }).getByRole('listitem')).toHaveCount(1)
-    await press(page, page.getByRole('button', { name: '게시하기' }))
+    await press(page.getByRole('button', { name: '게시하기' }))
     await expect(page).toHaveURL(/\/community$/)
     await expect(page.getByText('새 합주 멤버 모집')).toBeVisible()
 
@@ -229,13 +225,13 @@ test.describe('커뮤니티 글쓰기 (P3-10d: 서버 API)', () => {
     expect(mock.supabase.db.table('posts')[0]).toMatchObject({ author_id: ALICE.id, author_name: ALICE.nickname })
 
     await page.getByText(GUITAR_POST.title).click()
-    await press(page, page.getByRole('link', { name: '수정', exact: true }))
+    await press(page.getByRole('link', { name: '수정', exact: true }))
     await expect(page).toHaveURL(new RegExp(`/community/edit/${GUITAR_POST.id}$`))
     const title = page.getByRole('textbox', { name: '제목 (필수)' })
     await expect(title).toHaveValue(GUITAR_POST.title)
     await expect(page.getByRole('group', { name: '악기' }).getByRole('button', { name: '기타', exact: true })).toHaveAttribute('aria-pressed', 'true')
     await title.fill('기타 톤 질문 (해결)')
-    await press(page, page.getByRole('button', { name: '수정 완료' }))
+    await press(page.getByRole('button', { name: '수정 완료' }))
     await expect(page).toHaveURL(new RegExp(`/community/${GUITAR_POST.id}$`))
     await expect(page.getByRole('heading', { level: 1, name: '기타 톤 질문 (해결)' })).toBeVisible()
     expect(mock.api.callsTo('PUT', `/api/posts/${GUITAR_POST.id}`)).toHaveLength(1)

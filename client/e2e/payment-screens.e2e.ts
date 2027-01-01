@@ -48,13 +48,9 @@ const openPremium = (page: Page, query = '') => openPreview(page, `screen=home${
 const pressables = (scope: Locator) => scope.locator('button, a, label')
 
 /** 마우스를 내렸다 올린다 — 누르는 사이에 배치가 움직이면 누름이 사라지거나 다른 것에 닿는다 */
-async function press(page: Page, target: Locator) {
-  await target.scrollIntoViewIfNeeded()
-  const box = (await target.boundingBox())!
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await page.mouse.down()
-  await page.waitForTimeout(120)
-  await page.mouse.up()
+async function press(target: Locator) {
+  // 자리는 Playwright가 맞춘다(상자가 멈출 때까지 기다리고 그 점에 이 요소가 있는지 본다 — 좌표를 한 번 재고 누르면 잰 뒤 배치가 움직일 때 옆 것을 누른다)
+  await target.click({ delay: 120 })
 }
 
 test.describe('모양 (미리보기)', () => {
@@ -237,18 +233,18 @@ test.describe('진짜 누르기 (실제 화면)', () => {
     await mock.loginAs(ALICE)
     await page.goto('/pricing')
     await expect(siteHeader(page).getByText(ALICE.email, { exact: true })).toBeVisible()
-    await press(page, page.getByRole('button', { name: 'Pro 시작하기' }))
+    await press(page.getByRole('button', { name: 'Pro 시작하기' }))
     await expect(page).toHaveURL(/\/payment\?plan=pro$/)
 
     const pay = page.getByRole('button', { name: '₩6,900 결제하기' })
     await expect(pay).toBeDisabled()
-    await press(page, page.getByRole('checkbox', { name: '이용약관 및 개인정보처리방침에 동의합니다.' }).locator('..'))
+    await press(page.getByRole('checkbox', { name: '이용약관 및 개인정보처리방침에 동의합니다.' }).locator('..'))
     await expect(pay).toBeEnabled()
     // 다시 누르면 동의가 풀리고 버튼이 꺼진다
-    await press(page, page.getByText('이용약관 및 개인정보처리방침에 동의합니다.'))
+    await press(page.getByText('이용약관 및 개인정보처리방침에 동의합니다.'))
     await expect(pay).toBeDisabled()
-    await press(page, page.getByText('이용약관 및 개인정보처리방침에 동의합니다.'))
-    await press(page, pay)
+    await press(page.getByText('이용약관 및 개인정보처리방침에 동의합니다.'))
+    await press(pay)
 
     await expect(page).toHaveURL(/\/payment\/success\?planType=pro&paymentKey=pk_e2e_test&orderId=order_e2e_pro_1&amount=6900$/)
     await expect(h1(page, '결제가 완료되었습니다!')).toBeVisible()
@@ -260,12 +256,12 @@ test.describe('진짜 누르기 (실제 화면)', () => {
 
   test('결제 화면의 뒤로가기는 요금제로, 로그인 전 요금제 버튼은 로그인 화면으로', async ({ page, mock }) => {
     await page.goto('/pricing')
-    await press(page, page.getByRole('button', { name: 'Standard 시작하기' }))
+    await press(page.getByRole('button', { name: 'Standard 시작하기' }))
     await expect(page).toHaveURL(/\/auth$/)
 
     await mock.loginAs(ALICE)
     await page.goto('/payment?plan=standard')
-    await press(page, page.getByRole('link', { name: '뒤로가기' }))
+    await press(page.getByRole('link', { name: '뒤로가기' }))
     await expect(page).toHaveURL(/\/pricing$/)
     expect(mock.api.callsTo('POST', '/api/payment/orders')).toHaveLength(0)
   })
